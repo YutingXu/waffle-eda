@@ -8,8 +8,8 @@ const {projectZIP,openProjectZIP} = require("../support/browser-native-project.c
 
 async function coldFrameExports(browser) {
   for (const [action,dialogTitle,ext,includesBoard] of [
-    ["export","Export Design","kicad_sch",false],
-    ["export-altium","Export Altium Project (ASCII)","SchDoc",true]
+    ["export","Export design","kicad_sch",false],
+    ["export-altium","Export Altium project (ASCII)","SchDoc",true]
   ]) {
     const page = await browser.newPage({viewport:{width:1400,height:900},acceptDownloads:true}), errors = [];
     page.on("pageerror",error=>errors.push(error.message));
@@ -78,7 +78,7 @@ module.exports = async function infiniteFrames(browser) {
       await page.mouse.click(...await xy([-25.4,-20.32]));await page.mouse.click(...await xy([25.4,20.32]));
       const form=page.getByRole("dialog",{name:"Place frame"});
       await form.getByRole("textbox",{name:"Name"}).fill("Channel A");
-      await form.getByRole("button",{name:"OK"}).click();
+      await form.getByRole("button",{name:"Place"}).click();
       const state=()=>page.evaluate(()=>{
         const h=WaffleNavHost,d=h.doc(),f=d.items.find(WaffleSchObjects.isFrame),pin=d.items.find(i=>i.id==="test-pin");
         return f&&{id:f.id,x:f.x,y:f.y,w:f.w,h:f.h,text:f.text,pin:[pin.x,pin.y]};
@@ -110,7 +110,7 @@ module.exports = async function infiniteFrames(browser) {
       await paper.selectOption("none");assert.equal(await page.evaluate(()=>WaffleNavHost.doc().sheet.size),"A4");
       await page.evaluate(id=>WaffleNavHost.selectDocument(id),before[1]);
       await page.evaluate(()=>WaffleNavHost.act("navigator-panel"));
-      await page.getByRole("searchbox",{name:"Search the Navigator"}).fill("Channel B");
+      await page.getByRole("searchbox",{name:"Filter objects"}).fill("Channel B");
       await page.locator('.navp-row[data-type="frame"]:visible').filter({hasText:"Channel B"}).click();
       await page.waitForFunction(id=>WaffleNavHost.doc().id===id,before[0]);
       assert.equal(await page.evaluate(()=>WaffleNavHost.selection()[0]),inserted.id);

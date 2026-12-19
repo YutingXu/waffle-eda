@@ -92,7 +92,7 @@ globalThis.WaffleCalculationSheet = (() => {
   }
   const structured = a => JSON.parse(JSON.stringify(a));
   function modal(title) {
-    const dlg = element("dialog",null,"calculation-dialog"), h = element("h2",title);
+    const dlg = element("dialog",null,"calculation-dialog calculation-review"), h = element("h2",title);
     dlg.setAttribute("aria-label",title); dlg.append(h);
     return dlg;
   }
@@ -237,67 +237,83 @@ globalThis.WaffleCalculationSheet = (() => {
     refresh(request(host,doc,item,refresh));
   }
 
+  // Edit or place a calculation: one caption column for the expression, its Insert buttons and references, the
+  // display unit, the live result and the assertions. Resolves with the dialog once the kit has loaded.
   function compose(host = G.WaffleNavHost, existing = null, context = {}) {
     const project = host.project(), doc = host.doc(), revision = host.revision(), selection = host.selection();
     const instanceId = context.instanceId ?? actions().activeInstance(host,doc);
     if (!actions().writable(project,doc,host) || existing?.locked) locks();
+    return G.WaffleLazy.need("WaffleUIKit").then(K => {
     const record = existing ? records().read(existing) : {id:nextId(),source:context.source || "",bindings:[],assertions:[]};
-    const dlg = modal(existing ? "Edit calculation" : "Place calculation");
-    const formula = element("textarea"); formula.rows = 3; formula.value = record.source; formula.spellcheck = false;
+    const formula = element("textarea",null,"ui-field"); formula.rows = 3; formula.value = record.source; formula.spellcheck = false;
     if (record.primaryAssertionId) formula.dataset.calculationClause = record.primaryAssertionId;
-    label(dlg,"Expression",formula);
+    const body = [K.propRow("Expression",formula)];
     let disposeFields = null;
     G.WaffleLazy?.need?.("WaffleMentions").then(M => {
       if (dlg.open && formula.isConnected) disposeFields = M.attachInput(formula, {mentions:false, fields:true, project:() => project, doc:() => doc, label:"Part fields"});
     }, () => {});
     const selected = selection.map(id => doc.items.find(i => i.id === id)).filter(i => i?.kind === "part");
-    const refs = element("div",null,"calculation-inputs"); dlg.append(refs);
     let draftBindings = record.bindings, draftSource = record.source;
     const choices = [];
-    for (const part of selected) refs.append(button("Insert " + part.ref,() => {
+    if (selected.length) body.push(K.propRow("",K.toolbar(selected.map(part => K.button("Insert " + part.ref,{size:"sm",run:() => {
       const start = formula.selectionStart;
       formula.setRangeText(part.ref,start,formula.selectionEnd,"end");
       choices.push({name:part.ref,span:[start,start+part.ref.length],target:{scope:"item",docId:doc.id,itemId:part.id,field:"value",...(instanceId ? {instanceId} : {})}});
       formula.dispatchEvent(new Event("input")); formula.focus();
-    }));
-    const units = element("input"); units.value = record.displayUnit || ""; label(dlg,"Display unit (optional)",units);
-    const clauses = element("div",null,"calculation-clauses"); dlg.append(clauses);
-    const clauseRows = [];
-    const add = clause => {
-      const row = element("div"), input = element("input"); input.value = clause.source; input.placeholder = "assert Vout = 3.3 V ± 2%";
-      input.dataset.calculationClause = clause.id;
-      label(row,"Assertion",input);
-      const model = {input,clause}; clauseRows.push(model);
-      row.append(button("Remove assertion",() => {row.remove(); clauseRows.splice(clauseRows.indexOf(model),1);}));
-      clauses.append(row); return input;
+    }})))));
+    const units = K.field({value:record.displayUnit || "",placeholder:"Optional",short:true});
+    const preview = element("output",null,"ui-prop-value"); preview.dataset.code = ""; preview.setAttribute("aria-label","Expression preview");
+    const inputChoices = element("div",null,"calculation-references"), references = K.propRow("References",inputChoices,{top:true});
+    references.hidden = true;
+    body.push(K.propRow("Display unit",units),K.propRow("Result",preview),references);
+    // The assertions: one caption for the group, each field with its remove button and, after a refused save, its error.
+    const clauseRows = [], addRow = K.propRow("",K.button("Add assertion",{variant:"quiet",size:"sm",run:() => add({id:nextId(),source:"",bindings:[]}).focus()}));
+    const caption = () => { clauseRows.forEach((m, n) => { m.row.firstChild.textContent = n ? "" : "Assertions"; }); addRow.firstChild.textContent = clauseRows.length ? "" : "Assertions"; };
+    const flag = (model, error) => {
+      const next = K.propRow(model.row.firstChild.textContent,model.control,{error});
+      if (error) model.input.setAttribute("aria-invalid","true"); else model.input.removeAttribute("aria-invalid");
+      model.row.replaceWith(next); model.row = next;
     };
-    for (const clause of record.assertions || []) if (clause.id !== record.primaryAssertionId) add(clause);
-    dlg.append(button("Add assertion",() => add({id:nextId(),source:"",bindings:[]}).focus()));
-    const note = element("p",null,"calculation-status"); note.setAttribute("role","status");
-    const preview = element("output"); preview.setAttribute("aria-label","Expression preview"); dlg.append(preview,note);
-    const inputChoices = element("div",null,"calculation-references"); dlg.append(inputChoices);
+    const add = clause => {
+      const input = K.field({value:clause.source,placeholder:"assert Vout = 3.3 V ± 2%",label:"Assertion"});
+      input.dataset.calculationClause = clause.id;
+      const model = {input,clause};
+      model.control = K.fieldWith(input,K.iconButton("delete","Remove assertion",{run:() => {
+        const at = clauseRows.indexOf(model);
+        model.row.remove(); clauseRows.splice(at,1); caption();
+        (clauseRows[at]?.input || clauseRows[at - 1]?.input || addRow.querySelector("button")).focus();
+      }}));
+      model.row = K.propRow("",model.control);
+      addRow.before(model.row);
+      clauseRows.push(model); caption();
+      return input;
+    };
+    const assertionRows = element("div"); assertionRows.append(addRow); body.push(assertionRows);
     function renderChoices(bound) {
       inputChoices.replaceChildren();
       for (const b of bound.references || bound.bindings || []) {
-        const edit = element("details"), title = element("summary",b.name + (b.diagnostic ? " · " + b.diagnostic.message : " · Change reference"));
         const search = element("input",null,"ui-field"); search.type = "search"; search.placeholder = "Find a part or field";
         search.setAttribute("aria-label","Find replacement for " + b.name);
-        const list = element("div",null,"calculation-inputs");
+        const list = element("div",null,"calculation-inputs"), content = element("div");
+        const open = on => { row.setAttribute("aria-expanded",String(on)); content.hidden = !on; if (on) {matches(); search.focus();} };
+        const row = K.row({title:b.name + (b.diagnostic ? " · " + b.diagnostic.message : " · Change reference"),expanded:false,
+          run:() => open(row.getAttribute("aria-expanded") !== "true")});
         const choose = candidate => {
           const target = candidate.binding || candidate.target;
           if (!target) return;
           for (let n = choices.length-1; n >= 0; n--) if (choices[n].span[0] === b.span[0]) choices.splice(n,1);
           choices.push({span:b.span.slice(),target});
-          edit.open = false; previewNow(); formula.focus();
+          open(false); previewNow(); formula.focus();
         };
         const matches = () => {
           const items = search.value ? G.WaffleNoteFields?.complete(project,doc,search.value,12,{instanceId}) || [] : b.candidates || [];
           list.replaceChildren(...items.map(c => button(c.label || c.expression,() => choose(c))));
         };
-        edit.addEventListener("toggle",() => {if (edit.open) {matches(); search.focus();}});
         search.addEventListener("input",matches);
-        edit.append(title,WaffleUI.searchField(search,{type:true}),list); inputChoices.append(edit);
+        content.hidden = true; content.append(WaffleUI.searchField(search,{type:true}),list);
+        inputChoices.append(row,content);
       }
+      references.hidden = !inputChoices.childElementCount;
     }
     let ticket = 0, timer, controller;
     const previewNow = () => {
@@ -318,15 +334,17 @@ globalThis.WaffleCalculationSheet = (() => {
       },100);
     };
     formula.addEventListener("input",previewNow);
-    dlg.addEventListener("close",() => {++ticket; clearTimeout(timer); controller?.abort(); disposeFields?.();},{once:true});
     const check = () => {
       if (!dlg.open || project !== host.project() || doc !== host.doc() || revision !== host.revision() ||
         instanceId !== actions().activeInstance(host,doc) ||
         existing && (!doc.items.includes(existing) || existing.locked)) frozenTarget();
       if (!actions().writable(project,doc,host)) locks();
     };
-    const save = button(existing ? "Save calculation" : "Insert calculation",async () => {
-      save.disabled = true;
+    // An error about one assertion goes under its field; an error about the whole calculation to the footer status.
+    const save = async () => {
+      let at = null;
+      dlg.update({status:null});
+      for (const m of clauseRows) if (m.input.hasAttribute("aria-invalid")) flag(m,null);
       try {
         check();
         const source = formula.value;
@@ -335,10 +353,12 @@ globalThis.WaffleCalculationSheet = (() => {
           documentId:doc.id,instanceId,choices:picks,pinnedFunctions:record.functions});
         const bound = await bind(source,{source:draftSource,bindings:draftBindings},choices);
         const assertions = [], functions = {...bound.functions};
-        for (const {input,clause} of clauseRows) {
-          const src = input.value.trim();
+        for (const m of clauseRows) {
+          const src = m.input.value.trim(), {clause} = m;
+          at = m;
           if (!src) error("Enter a predicate or remove the empty assertion.");
           const b = await bind(src,clause,[]);
+          at = null;
           Object.assign(functions,b.functions);
           assertions.push({id:clause.id,source:src,bindings:b.bindings || []});
         }
@@ -351,27 +371,35 @@ globalThis.WaffleCalculationSheet = (() => {
         if (units.value.trim()) draft.displayUnit = units.value.trim(); else delete draft.displayUnit;
         const item = records().backing(draft,existing || {});
         if (!records().valid(item)) error("The calculation contains an invalid binding or assertion.");
-        if (existing && JSON.stringify(item) === JSON.stringify(existing)) {dlg.close(); return;}
+        if (existing && JSON.stringify(item) === JSON.stringify(existing)) return;
         commit(host,project,doc,existing ? "Edit calculation" : "Insert calculation",() => {
           if (existing) Object.assign(existing,item); else doc.items.push(item);
           if (item.calculation.primaryAssertionId || assertions.length || record.assertions?.length) calc().syncRules(project);
         },withRules(project,doc,existing ? [existing] : [item]));
-        dlg.close(); host.select?.([item.id],item.id);
-      } catch(e) {note.textContent = e.message; save.disabled = false;}
+        host.select?.([item.id],item.id);
+      } catch(e) {
+        if (at) flag(at,e.message); else dlg.update({status:K.statusLine(e.message,{tone:"danger"})});
+        return false;
+      }
+    };
+    const primary = {label:existing ? "Save calculation" : "Insert calculation",role:"primary",default:false,run:save};
+    const dlg = G.WaffleShell.dialog({title:existing ? "Edit calculation" : "Place calculation",size:"small",labelWidth:120,className:"calculation-dialog",
+      body,initialFocus:formula,actions:[{label:"Cancel",role:"dismiss"},primary]});
+    for (const clause of record.assertions || []) if (clause.id !== record.primaryAssertionId) add(clause);
+    caption();
+    dlg.addEventListener("close",() => {++ticket; clearTimeout(timer); controller?.abort(); disposeFields?.();},{once:true});
+    dlg.addEventListener("keydown",e => {if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {e.preventDefault(); primary.button.click();}});
+    previewNow(); return dlg;
     });
-    const footer = element("footer"); footer.append(button("Cancel",() => dlg.close()),save); dlg.append(footer);
-    dlg.addEventListener("keydown",e => {if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {e.preventDefault(); save.click();}});
-    save.classList.add("is-primary"); save.dataset.uiDefault = "false";
-    show(dlg,footer,formula); formula.focus(); previewNow(); return dlg;
   }
-  function focusAssertion(host,{documentId,blockId,assertionId,instanceId,span,edit} = {}) {
+  async function focusAssertion(host,{documentId,blockId,assertionId,instanceId,span,edit} = {}) {
     const doc = host.docById?.(documentId), item = doc?.items.find(i => i.id === blockId);
     if (!records().isBlock(item)) return false;
     if (host.currentId() !== doc.id) host.selectDocument(doc.id);
     if (instanceId) G.WaffleConnectionPreview?.activateInstance?.(doc.id,instanceId);
     host.select([item.id],item.id);
     host.zoomTo?.([item.x,item.y,item.x+item.w,item.y+item.h]);
-    const root = edit ? compose(host,item,{instanceId}) : document.getElementById("inspector");
+    const root = edit ? await compose(host,item,{instanceId}) : document.getElementById("inspector");
     const field = [...root?.querySelectorAll("[data-calculation-clause]") || []].find(e => e.dataset.calculationClause === assertionId);
     if (field) {field.focus(); if (Array.isArray(span)) field.setSelectionRange?.(span[0],span[1]);}
     return true;

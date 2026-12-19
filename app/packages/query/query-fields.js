@@ -18,7 +18,7 @@ globalThis.WaffleQueryFields=(()=>{
   add("voltage","quantity","V","Voltage",["voltage","rated voltage","voltage rating"],["part","resistor","capacitor","inductor","signal","net"]);
   add("tolerance","quantity","%","Tolerance",["tolerance"],["part","resistor","capacitor","inductor"]);
   add("tcr","quantity","ppm/K","Temperature coefficient",["tcr","temperature coefficient","tempco"],["part","resistor","capacitor","inductor"]);
-  const geometry=["track","arc","via","pad","hole","fill","region","text","label","netlabel","busentry","graphic","textframe","noerc","image","imagemarkup","part","component","wire","net","room","polygon","object"];
+  const geometry=["track","arc","via","pad","hole","fill","region","text","label","netlabel","power","port","offsheet","junction","busentry","graphic","textframe","note","noerc","image","imagemarkup","part","component","wire","net","room","polygon","object"];
   for(const id of ["width","length","x","y","diameter","height","clearance"])add(id,"quantity","mm",id[0].toUpperCase()+id.slice(1),[id],geometry);
   add("holeDiameter","quantity","mm","Hole diameter",["holeDiameter","hole","drill","holeSize"],geometry);
   add("rotation","quantity","deg","Rotation",["rotation","angle"],geometry);
@@ -235,5 +235,9 @@ globalThis.WaffleQueryFields=(()=>{
     declareVersion++;
     return {...owner,name,parameterId:id};
   }
-  return Object.freeze({describe,complete,fieldValue,adapt,declare,parameters});
+  // The object kinds only one document kind holds: a query for one searches only those documents (query-filter.js,
+  // query-service.js), and a headless command given a board-only one goes to a PCB layout (commands-headless.js).
+  const PCB_ONLY_KINDS=new Set(["track","via","pad","polygon","region","fill","keepout","room","hole"]);
+  const SCH_ONLY_KINDS=new Set(["wire","bus","busentry","netlabel","port","offsheet","power","powerport","sheetsymbol","junction","pin"]);
+  return Object.freeze({describe,complete,fieldValue,adapt,declare,parameters,PCB_ONLY_KINDS,SCH_ONLY_KINDS});
 })();

@@ -53,7 +53,7 @@ async function firstProjectAndExport(page) {
   await page.getByRole("button", {name:"Continue to editor", exact:true}).press("Enter");
   await page.locator("dialog.sp-dialog[open]").waitFor({state:"hidden"});
   const file = await fileMenu(page);
-  await file.getByRole("menuitem", {name:"New Project…", exact:true}).press("Enter");
+  await file.getByRole("menuitem", {name:"New project…", exact:true}).press("Enter");
   const prompt = page.getByRole("dialog", {name:"New project", exact:true});
   await prompt.waitFor();
   await noMotion(prompt);
@@ -69,8 +69,8 @@ async function firstProjectAndExport(page) {
 
   await fileMenu(page);
   await file.getByRole("menuitem", {name:"Export", exact:true}).press("ArrowRight");
-  await file.getByRole("menuitem", {name:"Export Design…", exact:true}).press("Enter");
-  const dialog = page.getByRole("dialog", {name:"Export Design", exact:true});
+  await file.getByRole("menuitem", {name:"Export design…", exact:true}).press("Enter");
+  const dialog = page.getByRole("dialog", {name:"Export design", exact:true});
   await dialog.waitFor();
   await noMotion(dialog);
   const exportButton = dialog.getByRole("button", {name:"Export", exact:true});
@@ -108,7 +108,7 @@ async function firstProjectAndExport(page) {
 }
 
 async function undoAndRedo(page) {
-  await page.getByRole("button", {name:"Try the Demo", exact:true}).press("Enter");
+  await page.getByRole("button", {name:"Try the demo", exact:true}).press("Enter");
   await page.waitForFunction(() => WaffleNavHost.doc().items.some(item => item.kind === "part"));
   await page.evaluate(async () => {
     await WaffleLazy.need(["WaffleMotion", "WaffleUndoStore"]);

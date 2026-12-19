@@ -557,7 +557,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       report?.("Pads with inconsistent, non-finite or out-of-range dimensions omitted.");
       return null;
     }
-    const npth = d > 0 && (o.plated === false || o.layer === "Mechanical" || (!o.number && Math.abs(w - d) < 1e-6 && Math.abs(h - d) < 1e-6));
+    const npth = d > 0 && (o.plated === false || o.layer === "Mechanical" || (o.plated !== true && !o.number && Math.abs(w - d) < 1e-6 && Math.abs(h - d) < 1e-6));
     const layer = o.layer || (d > 0 ? "Multi" : "Top");
     const l = KR.waffleLayerToKiCad(layer, {technical: false, wildcards: false});
     const type = npth ? "np_thru_hole" : d > 0 ? "thru_hole" : o.kicadPadType === "connect" ? "connect" : "smd";
@@ -588,15 +588,13 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       ? globalThis.WaffleResolvedLand.shape(rawShape, w, Math.abs(w - h) < 1e-6 ? w : h, true)
       : (rawShape === "round" || rawShape === "circle" ? (Math.abs(w - h) < 1e-6 ? "circle" : "obround") : rawShape === "oval" ? "obround" : rawShape);
     const outline = land === "custom" && Array.isArray(o.poly) && o.poly.length > 2 && o.poly.every(okPt) ? o.poly : null;
-    const native = outline && !turn ? parametricPad(outline) : null;
+    const native = outline && !turn && !o.sourceAnchor ? parametricPad(outline) : null;
 
     let shape, extra = "", size = [w, h];
     if (land === "rect") shape = "rect";
     else if (land === "roundrect") {
       shape = "roundrect";
-      const rawRatio = Atr?.padCornerRatio ? Atr.padCornerRatio(o) : finOr(o.roundrectRadiusRatio, 0.25);
-      const ratio = Math.min(0.5, Math.max(0, finOr(rawRatio, 0.25)));
-      extra = " (roundrect_rratio " + n(ratio) + ")";
+      extra = " (roundrect_rratio " + n(Atr.padCornerRatio(o)) + ")";
     } else if (land === "circle") shape = "circle";
     else if (land === "obround" && !turn) shape = "oval";
     else if (native) ({shape, size, extra} = native);
@@ -697,7 +695,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         lineSpacing: fin(s.lineSpacing) && s.lineSpacing > 0 ? s.lineSpacing * 3 / 5 : undefined,
         justify: justParts.join(" ")
       });
-      return ["(fp_text user " + q(textStr) + " " + at([s.x, s.y], finOr(s.angle, 0)) + (s.upright === false ? " unlocked" : "") +
+      // "unlocked" belongs inside the position (kicad-export.js text): KiCad 8+ refuses it after (at).
+      const place = at([s.x, s.y], finOr(s.angle, 0));
+      return ["(fp_text user " + q(textStr) + " " + (s.upright === false ? place.slice(0, -1) + " unlocked)" : place) +
         " " + layerStr + " " + eff + " " + stamp() + ")"];
     }
     if (s.kind === "circle") {
@@ -716,7 +716,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       const pArc = Atr?.pathArc?.(s);
       if (pArc && Math.abs(Atr.arcSweep(pArc)) < 359.999) {
         const sweep = Atr.arcSweep(pArc);
-        const a = s.points[0], m = Atr.arcPoint(pArc, pArc.start + sweep / 2), b = s.points[s.points.length - 1];
+        const written = p => point(p).split(" ").map(Number);
+        const a = s.points[0], b = s.points[s.points.length - 1], mid = Atr.arcPoint(pArc, pArc.start + sweep / 2);
+        const m = okPt(mid) ? KR.settledMid(a, mid, b, written) : mid;
         if (okPt(m)) {
           return ["(fp_arc (start " + point(a) + ") (mid " + point(m) + ") (end " + point(b) + ") " +
             strokeStr + " " + layerStr + " " + stamp() + ")"];

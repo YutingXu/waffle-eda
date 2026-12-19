@@ -21,6 +21,10 @@ class FakeNode {
   get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
   set textContent(t) { this.children = []; this._text = String(t); }
   get isConnected() { return !!this.parentNode; }
+  get childNodes() { return this.children; } // the dialog builder reads childNodes and toggles attributes
+  toggleAttribute(k, on) { if (on ?? !this.hasAttribute(k)) this.setAttribute(k, ""); else this.removeAttribute(k); }
+  contains(node) { return this.all().includes(node); }
+  getClientRects() { return [this.getBoundingClientRect()]; }
   get parentElement() { return this.parentNode; }
   append(...nodes) { for (const n of nodes) { const c = typeof n === "string" ? Object.assign(new FakeNode("#text"), {_text: n}) : n; c.remove?.(); c.parentNode = this; this.children.push(c); } }
   prepend(...nodes) { const old = this.children; this.children = []; this.append(...nodes); this.children.push(...old); }
@@ -78,6 +82,7 @@ function installDOM() {
   globalThis.document = {nodeType: 9, defaultView: globalThis, body, documentElement: new FakeNode("html"), activeElement: null,
     createElement: create, createElementNS: (_, t) => create(t), createTextNode: t => Object.assign(new FakeNode("#text"), {nodeType: 3, _text: t}),
     querySelector: selector => body.querySelector(selector), querySelectorAll: selector => body.querySelectorAll(selector), getElementById: () => null, addEventListener() {}, removeEventListener() {}};
+  globalThis.getComputedStyle = () => ({visibility: "visible"});
   globalThis.Option = class extends FakeNode { constructor(text, value) { super("option"); this.textContent = text; this.value = value; } };
   return body;
 }
@@ -174,13 +179,13 @@ async function importDXF() {
   const handle = await WaffleBoardShapeUI.open(ctx, {tab: "import"});
   const d = handle?.root;
   assert.ok(d, "the Board Shape tool opens on a board");
-  assert.ok(d.find(n => n.attributes["aria-label"] === "Close Board Shape"), "the tool surface adds the header close button");
+  assert.ok(d.find(n => n.attributes["aria-label"] === "Close Board shape"), "the tool surface adds the header close button");
   const footer = d.querySelector(".ui-tool-foot");
   assert.ok(footer && !footer.hidden, "the tool surface adopts the Board Shape footer actions");
   const primary = footer.find(n => n.tagName === "BUTTON" && n.dataset?.variant === "primary");
   assert.equal(primary?.textContent, "Import", "the footer's action is the tab's primary button");
   const importAs = () => d.find(n => n.tagName === "SELECT" && n.attributes["aria-label"] === "Import as");
-  const choose = d.find(n => n.tagName === "BUTTON" && n.textContent === "Choose DXF file…");
+  const choose = d.find(n => n.tagName === "BUTTON" && n.textContent === "Open file…");
   assert.ok(choose);
   await choose.onclick();
   assert.ok(importAs(), "the DXF loaded and its options are shown");
@@ -285,4 +290,4 @@ function dfaViolationRow() {
 }
 
 const restoreWorker = require("../support/import-worker.cjs")({client: true});
-globalThis.__testDone = importDXF().finally(restoreWorker).then(sharedPerformanceOwners).then(dfaViolationRow).then(() => console.log("typing-regressions: ok"));
+require("../support/async-suite.cjs")(() => importDXF().finally(restoreWorker).then(sharedPerformanceOwners).then(dfaViolationRow).then(() => console.log("typing-regressions: ok")));

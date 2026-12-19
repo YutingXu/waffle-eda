@@ -1,0 +1,4 @@
+/* A component file: its symbol and footprint side by side, each well one size, drawing or not. */
+.member-previews {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--s-16)}
+.member-previews .ui-cad-well {display:grid;place-items:center;block-size:104px}
+.member-previews .ui-cad-well > canvas {block-size:100%}

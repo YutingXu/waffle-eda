@@ -34,4 +34,4 @@ async function main(){
   for(const [,file] of html.matchAll(/<script src="([^"]+)"/g))assert.ok(fs.existsSync(path.resolve(__dirname,file)),file);
   console.log("PASS deterministic 25,600-object workload, percentiles, missed-slot estimates, JSON, UI state, phase timing and cancellation");
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

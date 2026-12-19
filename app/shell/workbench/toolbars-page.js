@@ -1,18 +1,20 @@
 "use strict";
-// Preferences › Toolbars: the Active Bar for each document kind (docs/design/customisable-bars.md).
+// Preferences › Toolbars: the Active bar for each document kind and the status bar, two groups on one page
+// (docs/design/customisable-bars.md).
 // Lazy (bars.js registers the page and loads this when it first renders). Every control is from the
 // UI kit; the button list is K.reorderable (keyboard, mouse, pen and touch). Each edit is stored in
 // "workbench.bars" at once, so the real bar follows while Preferences stays open.
 globalThis.WaffleToolbarsPage = (() => {
   const G = globalThis, D = G.document, K = G.WaffleUIKit, B = () => G.WaffleBars, S = () => G.WaffleStatusBar, SEP = "|";
   const t = G.WaffleI18n.define({
-    "toolbars.bar": "Active Bar",
-    "toolbars.status_bar": "Status Bar",
-    "toolbars.views": "Bar to customise",
-    "toolbars.side": "Status bar side",
+    "toolbars.bar": "Active bar",
+    "toolbars.status_bar": "Status bar",
+    "toolbars.of": "{count} of {total}",
+    "toolbars.side": "Side",
+    "toolbars.status_side": "Status bar side",
     "toolbars.side_left": "Left",
     "toolbars.side_right": "Right",
-    "toolbars.status_items": "Status Bar items",
+    "toolbars.status_items": "Status bar items",
     "toolbars.status_shown": "{shown} of {total} shown",
     "toolbars.status_reset_title": "Put the status bar back to the default",
     "toolbars.status_toggle": "Show {name}",
@@ -21,19 +23,19 @@ globalThis.WaffleToolbarsPage = (() => {
     "toolbars.kind_schematic": "Schematic",
     "toolbars.kind_pcb": "PCB",
     "toolbars.kind_drawing": "Drawing",
-    "toolbars.buttons": "Active Bar buttons",
+    "toolbars.buttons": "Active bar buttons",
     "toolbars.separator": "Separator",
-    "toolbars.add_separator": "Add Separator",
+    "toolbars.add_separator": "Add separator",
     "toolbars.reset": "Reset",
     "toolbars.reset_title": "Put this kind’s bar back to the default",
     "toolbars.add": "Add a button",
     "toolbars.search": "Search commands and macros",
     "toolbars.remove": "Remove {name}",
     "toolbars.more": "More actions for {name}",
-    "toolbars.move_up": "Move Up",
-    "toolbars.move_down": "Move Down",
-    "toolbars.into_flyout": "Add to Flyout of Previous Button",
-    "toolbars.out_of_flyout": "Move Out of Flyout",
+    "toolbars.move_up": "Move up",
+    "toolbars.move_down": "Move down",
+    "toolbars.into_flyout": "Add to flyout of previous button",
+    "toolbars.out_of_flyout": "Move out of flyout",
     "toolbars.flyout": "Flyout: {names}",
     "toolbars.unavailable": "Not available now; kept for when it returns",
     "toolbars.not_here": "Not shown on this kind",
@@ -49,51 +51,50 @@ globalThis.WaffleToolbarsPage = (() => {
   const clone = x => JSON.parse(JSON.stringify(x));
   const kinds = () => [["schematic", t("toolbars.kind_schematic")], ["pcb", t("toolbars.kind_pcb")], ["drawing", t("toolbars.kind_drawing")]];
   let kind = (D.body.dataset.kind && kinds().some(([k]) => k === D.body.dataset.kind)) ? D.body.dataset.kind : "schematic";
-  let activeTab = "active", statusSide = "left", switchTabFn = null;
+  let statusSide = "left", wanted = "active", groups = null;
   // Expanded groups, by the item's face id: a move or an edit above keeps the same group expanded.
   const open = new Set();
 
   // Reset disables its own button and Preferences redraws the page for a reset key, so focus goes to the first
-  // row of whichever list is on the page once it has settled, not to the dialog body.
-  const focusFirstRow = () => requestAnimationFrame(() => /** @type {HTMLElement} */ (D.querySelector(".prf-page :is([role=listbox],[role=tree]) > .ui-row"))?.focus());
+  // row of the group's list once it has settled, not to the dialog body.
+  const focusFirstRow = list => requestAnimationFrame(() => /** @type {HTMLElement} */ (list.querySelector(":scope > .ui-row"))?.focus());
+  // A group's heading: its title, a count after it, and its actions at the end.
+  const group = (into, title, count, actions) => {
+    const g = K.settingGroup(title, {actions});
+    g.querySelector(".ui-settings-group-title").append(" ", count);
+    into.append(g);
+    return g;
+  };
+  // Help keys (Alt+Up, Alt+Down) are inline keycaps.
+  const note = key => {
+    const p = K.el("p", "ui-settings-note");
+    p.append(...G.WaffleNavCommon.shortcutParts(t(key, {up:"{up}", down:"{down}"}), {up:"Alt+Up", down:"Alt+Down"}, {variant:"inline-keycap"}));
+    return p;
+  };
 
+  // Customise opens the page at the bar it came from: the Active bar's or the status bar's group.
   function selectTab(tab) {
     if (tab !== "active" && tab !== "status") return;
-    activeTab = tab;
-    switchTabFn?.(tab);
+    wanted = tab;
+    if (groups?.[tab]?.isConnected) groups[tab].scrollIntoView({block:"start"});
   }
 
-  function render(into, api) {
-    if (S()?.consumePendingTab?.()) activeTab = "status";
-    const host = K.el("div");
-    const tabs = K.tabs([["active", t("toolbars.bar")], ["status", t("toolbars.status_bar")]], {
-      value: activeTab, strip: true, label: t("toolbars.views"), panel: host, onChange: v => mountTab(v)
-    });
-    let cleanup = null;
-    function mountTab(next) {
-      activeTab = next;
-      tabs.select(next);
-      cleanup?.(); cleanup = null;
-      host.replaceChildren();
-      cleanup = next === "status" ? renderStatusBar(host, api) : renderActiveBar(host, api);
-    }
-    switchTabFn = tab => { if (tabs.isConnected) mountTab(tab); };
-    into.append(tabs, host);
-    mountTab(activeTab);
+  function render(into) {
+    if (S()?.consumePendingTab?.()) wanted = "status";
+    const stops = [renderActiveBar(into), renderStatusBar(into)];
+    selectTab(wanted);
+    return () => { for (const stop of stops) stop?.(); groups = null; };
   }
 
-  function renderStatusBar(into, api) {
-    const card = api.group(into);
+  function renderStatusBar(into) {
     const sides = [["left", t("toolbars.side_left")], ["right", t("toolbars.side_right")]];
-    const seg = K.segmented(sides, {value: statusSide, label: t("toolbars.side"), onChange: v => { statusSide = v; draw(); }});
-    const reset = K.button(t("toolbars.reset"), {variant: "quiet", size: "sm", title: t("toolbars.status_reset_title"), run: () => { S().reset(); draw(); focusFirstRow(); }});
-    const count = K.el("span", "prf-help");
+    const seg = K.segmented(sides, {value: statusSide, label: t("toolbars.status_side"), onChange: v => { statusSide = v; draw(); }});
+    const reset = K.button(t("toolbars.reset"), {variant: "quiet", size: "sm", title: t("toolbars.status_reset_title"), run: () => { S().reset(); draw(); focusFirstRow(list); }});
+    const count = K.count("");
     const list = K.list([], {label: t("toolbars.status_items")});
-    const help = K.el("p", "prf-help", t("toolbars.status_help", {
-      up: G.WaffleKeymap?.display("Alt+Up") || "Alt+↑",
-      down: G.WaffleKeymap?.display("Alt+Down") || "Alt+↓"
-    }));
-    card.append(K.toolbar([seg, "->", count, reset], {label: t("toolbars.status_bar"), wrap: true}), list, help);
+    const card = group(into, t("toolbars.status_bar"), count, [reset]);
+    card.append(K.settingRow(t("toolbars.side"), seg), list, note("toolbars.status_help"));
+    (groups ||= {}).status = card;
     card.dataset.search = (t("toolbars.status_bar") + " status bar coordinates grid snap zoom problems variant revision git branch").toLowerCase();
 
     function move(from, to) {
@@ -109,9 +110,10 @@ globalThis.WaffleToolbarsPage = (() => {
 
     function draw() {
       const eff = S().effective(), ids = eff[statusSide];
-      for (const [value] of sides) seg.querySelector('[value="' + value + '"]')?.setAttribute("aria-pressed", String(value === statusSide));
+      seg.select(statusSide);
       const shown = ids.filter(id => !eff.hidden.has(id)).length;
-      count.textContent = t("toolbars.status_shown", {shown, total: ids.length});
+      count.textContent = t("toolbars.of", {count: shown, total: ids.length});
+      count.setAttribute("aria-label", t("toolbars.status_shown", {shown, total: ids.length}));
       reset.disabled = !eff.customized;
       const rows = ids.map((id, i) => {
         const title = S().labelOf(id), detail = S().detailOf(id), visible = !eff.hidden.has(id);
@@ -138,21 +140,20 @@ globalThis.WaffleToolbarsPage = (() => {
     return () => off?.();
   }
 
-  function renderActiveBar(into, api) {
-    const card = api.group(into);
-    const status = K.el("p", "prf-help"); status.setAttribute("role", "status");
+  function renderActiveBar(into) {
+    const status = K.el("p", "ui-settings-note"); status.setAttribute("role", "status");
     const seg = K.segmented(kinds(), {value:kind, label:t("toolbars.kind"), onChange:v => { kind = v; draw(); }});
-    const reset = K.button(t("toolbars.reset"), {variant:"quiet", size:"sm", title:t("toolbars.reset_title"), run:() => { B().reset(kind); open.clear(); draw(); focusFirstRow(); }});
+    const reset = K.button(t("toolbars.reset"), {variant:"quiet", size:"sm", title:t("toolbars.reset_title"), run:() => { B().reset(kind); open.clear(); draw(); focusFirstRow(list); }});
     const addSep = K.button(t("toolbars.add_separator"), {variant:"quiet", size:"sm", run:() => edit(list => list.push(SEP))});
-    const count = K.el("span", "prf-help");
+    const count = K.count("");
     const list = K.list([], {label:t("toolbars.buttons"), role:"tree"});
-    const help = K.el("p", "prf-help", t("toolbars.help", {up:G.WaffleKeymap?.display("Alt+Up") || "Alt+↑", down:G.WaffleKeymap?.display("Alt+Down") || "Alt+↓"}));
-    card.append(K.toolbar([seg, "->", count, addSep, reset], {label:t("toolbars.bar"), wrap:true}), list, help, status);
-    card.dataset.search = (t("toolbars.bar") + " toolbar active bar buttons").toLowerCase();
-    const add = api.group(into, t("toolbars.add"));
     const results = K.list([], {label:t("toolbars.add")});
     const search = K.search({placeholder:t("toolbars.search"), onInput:() => found()});
-    add.append(search, results);
+    const card = group(into, t("toolbars.bar"), count, [addSep, reset]);
+    search.style.flex = "1"; // the search fills the control column, as a field does (.ui-settings-control sizes only fields)
+    card.append(K.settingRow(t("toolbars.kind"), seg), list, note("toolbars.help"), K.settingRow(t("toolbars.add"), search), results, status);
+    (groups ||= {}).active = card;
+    card.dataset.search = (t("toolbars.bar") + " toolbar active bar buttons " + t("toolbars.add")).toLowerCase();
     let meta = [];
     K.reorderable(list, {canMove:(from, to) => target(from, to) != null, onMove:(from, to) => move(from, target(from, to))});
 
@@ -170,8 +171,9 @@ globalThis.WaffleToolbarsPage = (() => {
     function draw() {
       const items = B().effective(kind), rows = [];
       meta = [];
-      for (const [b, label] of kinds()) seg.querySelector('[value="' + b + '"]')?.setAttribute("aria-pressed", String(b === kind));
-      count.textContent = t("toolbars.count", {count:items.length, limit:B().LIMITS.bar});
+      seg.select(kind);
+      count.textContent = t("toolbars.of", {count:items.length, total:B().LIMITS.bar});
+      count.setAttribute("aria-label", t("toolbars.count", {count:items.length, limit:B().LIMITS.bar}));
       reset.disabled = !B().listFor(kind) && !Object.keys(B().faces(kind)).length;
       items.forEach((x, i) => {
         if (x === SEP) {
@@ -293,7 +295,7 @@ globalThis.WaffleToolbarsPage = (() => {
       }
       for (const n of D.querySelectorAll(".menubar [data-power-net]:not([data-power-net=''])")) {
         const id = "power:" + n.dataset.powerNet, label = B().info(id, kind).label;
-        if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power Port");
+        if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power port");
       }
       for (const c of G.WaffleKeymap?.commands() || []) {
         const label = c.titles?.[kind] || c.title;
@@ -310,11 +312,11 @@ globalThis.WaffleToolbarsPage = (() => {
         const info = B().info(c.id, kind);
         return K.row({title:c.label || info.label, detail:c.detail, icon:info.icon || undefined, meta:info.key ? G.WaffleShortcut.render(info.key, {variant:"inline"}) : undefined,
           run:() => edit(list => list.push(c.id))});
-      }) : [K.el("p", "prf-help", t("toolbars.no_match"))]));
+      }) : [K.el("p", "ui-settings-note", t("toolbars.no_match"))]));
     }
     const offs = [B().PREF, B().FACES].map(key => G.WafflePrefs?.on?.(key, () => { if (card.isConnected) draw(); else for (const off of offs) off?.(); }));
     draw();
-    B().loadIcons?.().then(() => { if (card.isConnected) draw(); });
+    B().loadIcons?.()?.then(() => { if (card.isConnected) draw(); });
     return () => { for (const off of offs) off?.(); };
   }
   return Object.freeze({render, selectTab});

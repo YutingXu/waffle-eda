@@ -8,13 +8,13 @@
 //                        electrical types): a board-only net edit that shorts two outputs. Pins the
 //                        schematic already joins are left to ERC.
 //   cross.intent         intent the layout cannot meet: a differential or bus signal (WaffleSignals) whose
-//                        nets are missing on a board that has its parts, and every finding of the
-//                        impedance checks module through the adapter seam below.
+//                        nets are missing on a board that has its parts, and the findings of the intent
+//                        sources below. Impedance profile findings are DRC's (impedance-checks.js under the
+//                        Width and Differential Pairs Routing rules, layout.width and layout.diffPairsRouting).
 //   cross.footprintPins  a footprint pad no symbol pin maps to, and the reverse, per placed component.
 //
-// Adapter seam for intent checks from other modules (app/impedance-checks.js and later ones):
+// Adapter seam for intent checks from other modules:
 //   WaffleChecksCross.intentSource({id, run(project, board, env) → findings})
-//   or a module global WaffleImpedanceChecks with check(project, board, env) → findings, read when present.
 //   A finding: {check?: "cross.intent.<what>", severity?: error|warning|hint, text, signal?, net?, objects?:
 //   [{doc, id}], at?: [{doc, point}], measure?: {actual, required, limit, unit}, sig?}. env: {scopeEnv,
 //   model, defs}. Keys follow checks.js: check + objects + sig (no positions).
@@ -51,10 +51,17 @@ globalThis.WaffleChecksCross = (() => {
   // ---------------------------------------------------------------- the checks
   const defsOf = p => new Map((p.library || []).map(d => [d.id, d]));
   const partsOf = d => d.items.filter(i => i.kind === "part");
+  // The board designators of schematic part i on sheet s (WaffleHierarchy.boardRefs: on a repeated sheet R1
+  // places R1_CH1 and R1_CH2, or a plain R1). Channels are read on first use.
+  function boardRefs(p) {
+    let channels;
+    return (s, i) => G.WaffleHierarchy.boardRefs(channels ??= G.WaffleHierarchy.projectChannels(p), s, i);
+  }
   // A board's comparison is reused while the sheets, library and board comparison inputs hold: the
   // synchronous checks keep the plan, the live client the worker's findings. Only the presence of
   // copper on a net affects whether a change is reported, so routing on existing nets compares nothing.
-  const plans = new WeakMap(), PLAN = {scope: "*", direction: "pcb", layout: false};
+  // No scope: each board is compared with what it expects (Waffle.boardExpects).
+  const plans = new WeakMap(), PLAN = {direction: "pcb", layout: false};
   function stampOf(p, b) {
     const U = G.WaffleUndoStore, parts = [], copper = new Set();
     let stamp = "";
@@ -70,7 +77,9 @@ globalThis.WaffleChecksCross = (() => {
       if (i.kind === "part") parts.push(i);
       else if (typeof i.net === "string" && i.net) copper.add(i.net);
     }
-    return stamp + "|" + v0.library + "|" + v0.project + "|" + v0.parameters + "|" + v0.outer + "|" + U.reconciledVersion?.() + "|" + JSON.stringify([parts, [...copper].sort()]);
+    // Other boards' scopes and shared parts change what this board expects (Waffle.boardExpects).
+    return stamp + "|" + v0.library + "|" + v0.project + "|" + v0.parameters + "|" + v0.outer + "|" + U.reconciledVersion?.() + "|" + JSON.stringify([parts, [...copper].sort()]) +
+      "|" + G.Waffle.boardExpects(p, b).print;
   }
   // The remembered comparison of board b, when its stamp still holds: {plan?, findings?}.
   function remembered(p, b, stamp) {
@@ -102,8 +111,8 @@ globalThis.WaffleChecksCross = (() => {
   function pinMatrix(p, out) {
     const E = G.WaffleERC;
     if (!E?.settings) return;
-    const cfg = E.settings(p), defs = defsOf(p), sch = schematicNets(p), schDefs = new Map();
-    for (const s of p.documents.filter(d => d.kind === "schematic")) for (const i of partsOf(s)) if (defs.get(i.def)?.symbol) schDefs.set(up(i.ref), defs.get(i.def));
+    const cfg = E.settings(p), defs = defsOf(p), sch = schematicNets(p), schDefs = new Map(), refs = boardRefs(p);
+    for (const s of p.documents.filter(d => d.kind === "schematic")) for (const i of partsOf(s)) if (defs.get(i.def)?.symbol) for (const r of refs(s, i)) schDefs.set(r, defs.get(i.def));
     const CLASS = {Warning: "warning", Error: "error", Fatal: "error"}, PIN = E.PIN_TYPES;
     for (const b of p.documents.filter(d => d.kind === "pcb")) {
       const nets = new Map();
@@ -137,10 +146,10 @@ globalThis.WaffleChecksCross = (() => {
   }
   function footprintPins(p, out) {
     const defs = defsOf(p), seen = new Set(), sheets = p.documents.filter(d => d.kind === "schematic");
-    const schByRef = new Map();
-    for (const s of sheets) for (const i of partsOf(s)) if (!schByRef.has(up(i.ref))) schByRef.set(up(i.ref), {i, s});
+    const schByRef = new Map(), refs = boardRefs(p);
+    for (const s of sheets) for (const i of partsOf(s)) for (const r of refs(s, i)) if (!schByRef.has(r)) schByRef.set(r, {i, s});
     for (const b of p.documents.filter(d => d.kind === "pcb")) for (const part of partsOf(b)) {
-      const fd = defs.get(part.def), fp = G.Waffle?.resolveFootprint ? G.Waffle.resolveFootprint(fd, part) : fd?.footprint;
+      const fd = defs.get(part.def), fp = G.Waffle.placedFootprint(defs, part, b);
       const sc = schByRef.get(up(part.ref)), sd = defs.get(sc?.i.def);
       if (!fp || !sd?.symbol || G.WaffleSchObjects?.notElectrical?.(sc.i, sd)) continue;
       const k = sd.id + "|" + fd.id + "|" + (part.footprintName || "");
@@ -172,10 +181,8 @@ globalThis.WaffleChecksCross = (() => {
         out.push({check: "cross.intent", severity: "warning", doc: b.id, domain: "layout", objects: [], at: [], sig: s.id + "|" + missing.join(","), subject: {signal: s.name},
           text: (s.kind === "diff" ? "Differential" : "Bus") + " signal " + s.name + ": " + missing.slice(0, 4).join(", ") + (missing.length > 4 ? " and " + (missing.length - 4) + " more" : "") + " not on " + b.name});
       }
-      // Other modules' intent checks (impedance targets and the like).
-      const sources = [...intentSources.values()];
-      if (G.WaffleImpedanceChecks?.check && !intentSources.has("impedance")) sources.push({id: "impedance", run: (pp, bb, e) => G.WaffleImpedanceChecks.check(pp, bb, e)});
-      for (const src of sources) {
+      // Other modules' intent checks.
+      for (const src of intentSources.values()) {
         let got = [];
         try { got = src.run(p, b, {scopeEnv: env, model: M, defs}) || []; } catch (e) { notes.push(b.name + ": " + src.id + ": " + e.message); }
         for (const f of got) out.push({check: /^cross\.intent(\.|$)/.test(f.check || "") ? f.check : "cross.intent", severity: f.severity || "warning", doc: f.doc ?? b.id, domain: "layout",
@@ -274,9 +281,9 @@ globalThis.WaffleChecksCross = (() => {
     try { b = G.WaffleNavCommon?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
     return b ? [b[2], b[1]] : [it.x, it.y];
   }
-  // A document's parts by designator, read when a problem first asks for one: with no problem to
-  // show, which is the usual case after an edit, the document's items are not read at all.
-  const partsByRef = d => { let map = null; return () => map ??= new Map(partsOf(d).map(i => [up(i.ref), i])); };
+  // A document's parts by board designator (refs: boardRefs), read when a problem first asks for one: with
+  // no problem to show, which is the usual case after an edit, the document's items are not read at all.
+  const partsByRef = (d, refs) => { let map = null; return () => map ??= new Map(partsOf(d).flatMap(i => (refs ? refs(d, i) : [up(i.ref)]).map(r => [r, i]))); };
   function visibleSchematicBadges(d, list) {
     if (d?.kind !== "schematic" || !list.length) return list;
     const hidden = G.WaffleSchChannels?.hiddenIds?.(d);
@@ -304,6 +311,7 @@ globalThis.WaffleChecksCross = (() => {
     if (cache.rev !== C.revision() || cache.project !== p) cache = {rev: C.revision(), project: p, byDoc: new Map()};
     if (cache.byDoc.has(d.id)) return visibleSchematicBadges(d, cache.byDoc.get(d.id));
     byIdOf = new WeakMap();
+    const refs = boardRefs(p);
     // at: a point, or a function giving it (evaluated once per badge).
     const badges = new Map(), add = (key, at, v, label, meta) => {
       let b = badges.get(key);
@@ -316,7 +324,7 @@ globalThis.WaffleChecksCross = (() => {
       if ((C.SEV_RANK[v.severity] ?? 9) < (C.SEV_RANK[b.severity] ?? 9)) b.severity = v.severity;
     };
     if (d.kind === "schematic") {
-      const graph = C.live?.().result?.graphs?.find(g => g.doc === d), byRef = partsByRef(d);
+      const graph = C.live?.().result?.graphs?.find(g => g.doc === d), byRef = partsByRef(d, refs);
       // (Layout findings are published under a board or the project: the sheets' own layers are not read.)
       const scopes = new Set(["project", ...p.documents.filter(x => x.kind === "pcb").map(x => x.id)]);
       for (const v of C.violations({domain: "layout", scopes})) {
@@ -355,8 +363,10 @@ globalThis.WaffleChecksCross = (() => {
           const sheet = sheets.get(o.doc ?? v.doc);
           const it = sheet && itemsById(sheet).get(o.id);
           if (it?.kind !== "part") continue;
-          const bp = byRef().get(up(it.ref));
-          if (bp) add("part:" + bp.id, () => corner(h, d, bp), v, it.ref);
+          for (const r of refs(sheet, it)) {
+            const bp = byRef().get(r);
+            if (bp) add("part:" + bp.id, () => corner(h, d, bp), v, bp.ref);
+          }
         }
       }
     }

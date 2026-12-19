@@ -405,9 +405,9 @@ namespace Waffle.Windows
             ApplyTheme();
             var menu = Native.GetSystemMenu(Handle, false);
             Native.AppendMenuW(menu, Native.MF_SEPARATOR, UIntPtr.Zero, null);
-            Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)MenuOpenRecent, "Open Recent…");
-            Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)MenuPause, "Pause All Extensions\tCtrl+Shift+Pause");
-            Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)MenuFullScreen, "Full Screen");
+            Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)MenuOpenRecent, "Open recent…");
+            Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)MenuPause, "Pause all extensions\tCtrl+Shift+Pause");
+            Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)MenuFullScreen, "Full screen");
             // Windows sends each setting's current value at once, then every change, as WM_POWERBROADCAST.
             foreach (var setting in new[] { PowerSaving.PowerSavingStatus, PowerSaving.EnergySaverStatus })
             {
@@ -742,7 +742,7 @@ namespace Waffle.Windows
                     Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)paths.Count, ((string)entry["name"]).Replace("&", "&&"));
                 }
                 if (paths.Count > 0) Native.AppendMenuW(menu, Native.MF_SEPARATOR, UIntPtr.Zero, null);
-                Native.AppendMenuW(menu, paths.Count > 0 ? Native.MF_STRING : Native.MF_GRAYED, (UIntPtr)1000, paths.Count > 0 ? "Clear Menu" : "No Recent Projects");
+                Native.AppendMenuW(menu, paths.Count > 0 ? Native.MF_STRING : Native.MF_GRAYED, (UIntPtr)1000, paths.Count > 0 ? "Clear menu" : "No recent projects");
                 var at = PointToScreen(new Point(12, 12));
                 int chosen = Native.TrackPopupMenuEx(menu, Native.TPM_RETURNCMD | Native.TPM_NONOTIFY, at.X, at.Y, Handle, IntPtr.Zero);
                 if (chosen == 1000) host.ClearRecent();

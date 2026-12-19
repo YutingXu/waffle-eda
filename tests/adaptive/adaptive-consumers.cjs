@@ -784,7 +784,7 @@ test("palette: contextualSearch records context frecency and boosts context-matc
     doc: () => project.documents.find(d => d.id === current),
     selection: () => selection,
     units: () => "mm",
-    registerAction() {}, on(t, f) {(listeners[t] ||= []).push(f);},
+    registerAction() {}, on(t, f) {(listeners[t] ||= []).push(f);}, onEdit(f, o) { return this.on("change", f, o); },
     selectDocument(id) { current = id; }, select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() {}
   };
 
@@ -869,7 +869,7 @@ test("palette: privacy prefix allowlist, imported frecency on empty search.usage
     doc: () => project.documents.find(d => d.id === current),
     selection: () => [],
     units: () => "mm",
-    registerAction() {}, on() {},
+    registerAction() {}, on() {}, onEdit() {},
     selectDocument(id) { current = id; }, select() {}, zoomTo() {}, info() {}, setHighlight() {}, act() {}, canvas() {}
   };
 
@@ -1015,8 +1015,4 @@ async function main() {
   }
   console.log("adaptive-consumers: " + passed + " tests passed");
 }
-globalThis.__testDone = main();
-globalThis.__testDone.catch(err => {
-  console.error(err);
-  if (typeof process !== "undefined") process.exitCode = 1;
-});
+require("../support/async-suite.cjs")(main);

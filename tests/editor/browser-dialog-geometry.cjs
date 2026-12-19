@@ -87,7 +87,7 @@ async function openFixture(browser, profile) {
       ({source:`app/${name}`, line:Number(line), column:Number(column)}));
     const observe = (element, kind) => {
       const sites = (constructors.get(element) || []).concat(frames());
-      if (["palette", "library-dialog"].includes(element.id)) sites.unshift({source:"app/index.html", template:element.id});
+      if (element.id === "palette") sites.unshift({source:"app/index.html", template:element.id});
       const sources = [...new Set(sites.map(site => site.source))];
       const id = element.dataset.geometrySurface ||= String(++next);
       log[id] = {id, kind, sources, sites, ...(kind === "tool" ? {tool:element.dataset.toolSurface} : {})};
@@ -187,13 +187,13 @@ async function preferences(page, session, profile, report, save) {
       const title = scope.locator(".prf-page-title:visible");
       assert.equal(await title.count(), 1, "The selected Preferences page has one visible title.");
       assert.equal(await title.textContent(), entry.title);
-      const restore = scope.getByRole("button", {name:"Restore Defaults…", exact:true});
+      const restore = scope.getByRole("button", {name:"Restore defaults…", exact:true});
       const quiet = await restore.evaluate(node => {
         const style = getComputedStyle(node);
         return node.dataset.variant === "quiet" && style.backgroundColor === "rgba(0, 0, 0, 0)" &&
           (parseFloat(style.borderLeftWidth) === 0 || style.borderLeftColor === "rgba(0, 0, 0, 0)");
       });
-      assert.ok(quiet, "Restore Defaults is a quiet action.");
+      assert.ok(quiet, "Restore defaults… is a quiet action.");
       const renderProblems = await scope.getByText(/^This page failed to load:/).allTextContents();
       if (renderProblems.length) report.errors.push(...renderProblems.map(problem => `${entry.title}: ${problem}`));
       const items = await G.fields(page, session, scope), geometry = await G.preferenceGeometry(page);
@@ -253,8 +253,8 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   const firstSelect = rows.nth(0).locator(".prf-control select"), secondSelect = rows.nth(1).locator(".prf-control select");
   const firstControl = rows.nth(0).locator(".prf-control"), secondControl = rows.nth(1).locator(".prf-control");
   const helpRow = scope.locator(".prf-row:has(.prf-help):has(.prf-label)").first(), help = helpRow.locator(".prf-help");
-  const secondGroup = scope.locator(".prf-group").nth(1), heading = secondGroup.locator(".prf-heading");
-  const list = secondGroup.locator(".prf-card"), secondRow = secondGroup.locator(".prf-row").nth(1);
+  const secondGroup = scope.locator(".ui-settings-group").nth(1), heading = secondGroup.locator(".ui-settings-group-title");
+  const list = secondGroup.locator(".prf-row").first(), secondRow = secondGroup.locator(".prf-row").nth(1);
   const measure = (kind, label) => async () => (await G.preferenceGeometry(page)).result.find(metric => metric.kind === kind && metric.label === label)?.actual;
   const helpLabel = (await helpRow.locator(".prf-label").textContent()).trim();
   const groupName = (await heading.textContent()).trim();
@@ -311,16 +311,16 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   await number.press("Enter");
   assert.equal(await page.evaluate(() => WafflePrefs.get("general.autosaveMinutes")), original + 2);
   const before = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
-  await scope.getByRole("button", {name:"Restore Defaults…", exact:true}).click();
+  await scope.getByRole("button", {name:"Restore defaults…", exact:true}).click();
   const warning = page.getByRole("dialog", {name:"Restore defaults for General?", exact:true});
   await warning.waitFor();
   await auditDialogs(page, session, report, "Restore Preferences defaults", "preferences", before);
   await warning.getByRole("button", {name:"Cancel", exact:true}).click();
-  assert.equal(Number(await number.inputValue()), original + 2, "Cancelling Restore Defaults preserves the edited value.");
-  await scope.getByRole("button", {name:"Restore Defaults…", exact:true}).click();
-  await warning.getByRole("button", {name:"Restore Defaults", exact:true}).click();
+  assert.equal(Number(await number.inputValue()), original + 2, "Cancelling Restore defaults preserves the edited value.");
+  await scope.getByRole("button", {name:"Restore defaults…", exact:true}).click();
+  await warning.getByRole("button", {name:"Restore defaults", exact:true}).click();
   await page.waitForFunction(expected => WafflePrefs.get("general.autosaveMinutes") === expected, original);
-  assert.equal(Number(await number.inputValue()), original, "Confirming Restore Defaults restores the page's value.");
+  assert.equal(Number(await number.inputValue()), original, "Confirming Restore defaults restores the page's value.");
   const beforeReset = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
   await scope.getByRole("button", {name:"Reset all settings…", exact:true}).click();
   const resetWarning = page.getByRole("dialog", {name:"Reset all settings?", exact:true});
@@ -466,7 +466,9 @@ async function shortcuts(page, session, profile, report) {
       WaffleKeymap.setBindings("new", [chord]);
     }, profile.chord);
     const home = page.locator(".sp-dialog[open] [data-start-action=new]");
-    samples.push(await renderedShortcut(home.locator(shortcut), "Start page"));
+    // A chord of more than three keys would wrap the start action's label: it moves to the row's tooltip (b7-25).
+    if (await page.evaluate(chord => WaffleKeymap.displayKeys(chord)[0].length, profile.chord) <= 3) samples.push(await renderedShortcut(home.locator(shortcut), "Start page"));
+    else assert.ok(await home.getAttribute("data-tooltip-shortcut") && !await home.locator(".ui-shortcut-cap").count(), "a chord of more than three keys is in the New project tooltip, not on the row");
     await auditDialogs(page, session, report, "Start page", "shortcuts", new Set());
     if (profile.touch) {
       report.touchWelcome = await page.locator(".sp-dialog[open] :is([data-start-action=new],[data-start-action=open])").evaluateAll(buttons =>
@@ -514,7 +516,7 @@ async function shortcuts(page, session, profile, report) {
   await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
   const palette = page.locator("#palette[open]");
   await palette.getByRole("combobox").fill(">save");
-  const result = palette.locator('[role=option]').filter({has:page.locator(".nav-palette-label", {hasText:/^Save Project$/})}).first();
+  const result = palette.locator('[role=option]').filter({has:page.locator(".nav-palette-label", {hasText:/^Save project$/})}).first();
   samples.push(await renderedShortcut(result.locator(shortcut), "Command palette"));
   await auditDialogs(page, session, report, "Command palette", "shortcuts", new Set());
   await page.keyboard.press("Escape");
@@ -576,7 +578,7 @@ async function shortcuts(page, session, profile, report) {
   report.sequence = sequence;
   report.controls.push(await G.changesByPixel(row.locator(shortcut).first(), "column-gap",
     async () => distance(await renderedShortcut(row.locator(shortcut).first(), "Perturbed gap")), "shortcut sequence gap"));
-  await editor.getByRole("button", {name:"Done", exact:true}).click();
+  await editor.getByRole("button", {name:"Close", exact:true}).click();
 }
 
 async function actions(page, kind) {
@@ -629,10 +631,16 @@ async function auditDialogs(page, session, report, action, context, original) {
     const locator = page.locator(`${surfaces}[data-geometry-surface="${surface.id}"]`);
     if (!await locator.isVisible()) continue;
     try {
+      // Another suite's own check of each opened surface, in place of the geometry (browser-accessible-names.cjs).
+      if (report.audit) {
+        report.dialogs.push({...surface, action, context, ...await report.audit(page, session, surface), failures:[]});
+        continue;
+      }
       const items = await G.fields(page, session, locator), sections = await G.dialogSections(locator);
       const fieldText = await G.measureFieldText(page, session, locator);
       const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
       const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...sections, ...await G.keyListGeometry(locator), ...await G.viewportGeometry(locator)];
+      measurements.push(...await G.sectionHeads(locator), ...await G.tableGeometry(locator));
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
         fieldText, census, measurements, failures:G.failures(measurements)});
@@ -660,7 +668,7 @@ async function auditDialogs(page, session, report, action, context, original) {
         assert.equal(refresh.writes, 0, "Refresh keeps Chromium's existing rendered placeholder text.");
         report.controls.push({label:"Insert palette provider refresh", ...refresh});
       }
-      if (surface.name === "Add Comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
+      if (surface.name === "Add comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
         const readComment = async () => (await G.measureFieldText(page,session,locator)).find(item => item.control === "Comment");
         const comment = fieldText.find(item => item.control === "Comment");
         assert.equal(comment?.mode,"multiline","The review form centres its caption on its first visible textarea line.");
@@ -672,23 +680,23 @@ async function auditDialogs(page, session, report, action, context, original) {
           report.controls.push(...await G.assertFieldTextPerturbations(caption,readComment,{move:"caption"}));
         } finally { await field.fill(originalValue); }
       }
-      if (surface.name === "Edit table" && !report.controls.some(probe => probe.label.startsWith("Column width (mm) "))) {
-        // An 11 px caption beside a 12 px field: centred on the field's box, so a 1px move of either must fail.
-        const readWidth = async () => (await G.measureFieldText(page,session,locator)).find(item => item.label === "Column width (mm)");
-        const caption = locator.locator("label.table-field > span", {hasText:/^Column width \(mm\)$/});
+      if (surface.name === "Edit table" && await locator.locator(".ui-workspace-controls").count() && !report.controls.some(probe => probe.label.startsWith("Column width "))) {
+        // The inspector's caption beside a number with its unit inside: centred on the field's box, so a 1px move of either must fail.
+        const readWidth = async () => (await G.measureFieldText(page,session,locator)).find(item => item.label === "Column width");
+        const caption = locator.locator(".ui-prop-row > span", {hasText:/^Column width$/});
         assert.deepEqual(G.failures(G.fieldTextResults([await readWidth()])),[]);
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readWidth,{move:"caption"}));
-        report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::input[1]"),readWidth,{move:"field"}));
+        report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::*[1]"),readWidth,{move:"field"}));
       }
-      if (surface.name === "Auto Place (Proposal)" && report.profile === "touch") {
+      if (surface.name === "Auto place · Sensor board" && report.profile === "touch") {
         // The draft opens before the proposal arrives. Check the enlarged, settled form as well.
-        await locator.locator(".autoplace-alt").first().waitFor();
+        await locator.locator(".ui-list[role=radiogroup] > .ui-row").first().waitFor();
         const current = () => G.measureFieldText(page,session,locator);
         const prepared = (await current()).filter(row => ["Place","Strategy","Seed"].includes(row.label));
         assert.equal(prepared.length,3);
         assert.deepEqual(G.failures(G.fieldTextResults(prepared)),[]);
         const readPlace = async () => (await current()).find(item => item.label === "Place");
-        const caption = locator.locator("label.autoplace-field > span",{hasText:/^Place$/});
+        const caption = locator.locator("label.ui-toolbar-field > span",{hasText:/^Place$/});
         report.controls.push(...await G.assertFieldTextPerturbations(caption,readPlace,{move:"caption"}));
       }
       report.strays.push(...strays.map(issue => ({...issue, surface:surface.name})));
@@ -896,7 +904,8 @@ async function run(browser, options = {}) {
   let failures = 0, firstFailure;
   for (const report of reports) {
     const metrics = [...report.preferences, ...(report.preferenceStates || []), ...(report.narrowPreferences || []), ...report.dialogs]
-      .flatMap(row => row.failures.map(metric => ({...metric, surface:row.name, action:row.action, context:row.context})));
+      .flatMap(row => row.failures.filter(metric => !G.allowedClip(row.name, metric))
+        .map(metric => ({...metric, surface:row.name, action:row.action, context:row.context})));
     const [metric] = [...metrics, ...report.shortcutFailures, ...report.strays];
     const [unreached] = exhaustive ? report.unreachedSites : [];
     // The inventory runner retains only the assertion's first line on failure.
@@ -916,10 +925,22 @@ async function run(browser, options = {}) {
         `${site.source}:${site.line}`).join(", ")}`);
     }
   }
+  // Clipped field allow-list (#528): an exhaustive run fails on an entry that no longer clips, so the list shrinks.
+  if (exhaustive) {
+    const stale = G.staleClippedFields(reports.flatMap(report => [...report.preferences, ...(report.preferenceStates || []),
+      ...(report.narrowPreferences || []), ...report.dialogs]));
+    if (stale.length) {
+      console.error(`Clipped fields no longer clipped; remove them from CLIPPED_FIELDS: ${JSON.stringify(stale)}`);
+      failures += stale.length;
+      firstFailure ||= `stale clipped field ${stale[0].join(" / ")}`;
+    }
+  }
   assert.equal(failures, 0, `dialog geometry ${firstFailure || "shortcuts and inventory coverage"}`);
 }
 
 module.exports = run;
+// The page setup and the fixtures, for a suite that checks the same surfaces for something else.
+Object.assign(run, {profiles, fixtureGroups, openFixture, demo, prepareDialogProject, shortcuts, dialogs, dialogFixtures, dismiss});
 if (require.main === module) {
   (async () => {
     const browser = await chromium.launch({...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}),

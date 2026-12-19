@@ -81,7 +81,7 @@ globalThis.WaffleVisualHistory = (() => {
     const rows=new Map();
     let revealCurrent=false,state,chosen,shown=false,source,gitLoading=false,gitDone=false,commits=[],binding,snapshot;
     let epoch=0,paintFrame=0,previewFrame=0,worker=null,watch=null,session=null,project=null;
-    const liveBinding=()=>G.WaffleHost?.historyPath||G.WaffleHost?.folderGitGrant||G.WaffleHost?.projectPath||null;
+    const liveBinding=()=>G.WaffleHost?.historyPath||G.WaffleHost?.folderGitGrant||null;
     let savedBinding;
     const onBinding=event=>{if(event.detail?.fromSave)savedBinding=liveBinding();};
     G.addEventListener("atrium-git-binding",onBinding);
@@ -116,24 +116,12 @@ globalThis.WaffleVisualHistory = (() => {
       const message=r.applied?(keepLine?"Forked":"Restored")+" “"+selected.label+"”":"No remaining fields to restore";
       if(r.applied)clear();host.info(message+(r.preserved?" · "+r.preserved+" newer or peer changes kept":""));
     }
+    // A changed selection creates nothing; the History view shares the dialog.
     function branchDialog(){
       if(!chosen?.commit||!source)return;
-      const selection=chosen,owner=source,dialog=el("dialog","work-dialog"),heading=el("h2",null,"Create Git branch");
-      const field=el("input","ui-field");field.placeholder="Branch name";field.setAttribute("aria-label","Branch name");field.autocomplete="off";
-      const note=el("p",null,"Create a local branch at "+selection.commit.revision.slice(0,8)+". Your current checkout stays open.");
-      const error=el("p");error.setAttribute("role","status");
-      const ok=button("Create branch",async()=>{
-        if(!field.value.trim()||selection!==chosen||owner!==source||!owner.current())return;
-        ok.disabled=true;
-        try{const r=await owner.query("createBranch",{name:field.value.trim(),revision:selection.commit.revision,confirm:true});host.info("Created branch "+r.branch);dialog.close();gitDone=false;loadGit();}
-        catch(e){error.textContent=e.message;ok.disabled=false;}
-      });
-      const footer=el("div");
-      ok.dataset.variant="primary";
-      footer.append(button("Cancel",()=>dialog.close()),ok);
-      dialog.append(heading,note,field,error,footer);
-      G.WaffleUI.adoptDialog(dialog,{title:heading,body:[note],actions:footer});
-      dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();field.focus();
+      const selection=chosen,owner=source;
+      G.WaffleLazy.need("WaffleGitPicker").then(P=>P.createBranch(selection.commit,{query:owner.query,active:()=>selection===chosen&&owner===source&&owner.current(),
+        done:()=>{gitDone=false;loadGit();}})).catch(e=>host.info(e.message));
     }
     function display(model){
       if(!chosen)return;

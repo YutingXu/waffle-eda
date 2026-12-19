@@ -27,8 +27,12 @@
 #               the JS unit suites (scripts/test-jsc.sh / node).
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
-#            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice)
-#   static   CSS tokens, UI library lint, reachability, shortcuts, startup budget, generated assets and Git hygiene,
+#            the generated contract suite (mcp-contract.py; --full adds every in-range value)
+#            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice,
+#            Butter commands and transport, design queries, notebook calculations)
+#   static   CSS tokens, UI library lint, CI suite coverage (tests/maintenance/ci-suites.py), module closure and silent fallbacks (tests/core/module-closure.cjs and
+#            silent-fallbacks.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
+#            reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
 #            (scripts/typecheck.sh: tsc over types/baseline.json; installs the pinned Node and
 #            TypeScript under ~/.cache/atrium-ci on first use)
@@ -37,8 +41,9 @@
 #   windows  cross-build the Windows host: its shared-core tests, then the portable zip
 #            (scripts/build-windows.sh), with a pinned .NET 8 SDK installed in user space
 #            (scripts/ci/install-dotnet.sh; DOTNET=/path/to/dotnet to use another)
-#   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session)
-#   click    scripts/click-through.sh pcb, then schematic (warm + cold passes)
+#   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session; runs in the background unless
+#            HARNESS_FOREGROUND=1, see run.sh)
+#   click    tests/support/click-through-cold-test.py, then scripts/click-through.sh pcb and schematic (warm + cold passes)
 #   perf     scripts/perf-canvas.sh, scripts/perf-pour.sh (tiled live repour budgets), scripts/perf-view-feel.sh (no blank zoom
 #            frames, part-drag work per move), then scripts/perf-ui.sh (UI-shell p95 budgets) and scripts/perf-sch.sh
 #            (30-sheet schematic budgets) and scripts/perf-sch.sh --board (idle on the 25.6k-object board, Efficiency
@@ -76,14 +81,26 @@ jsc_known() {
   cat $scratch/jsc.log
   python3 scripts/ci/check-results.py jsc $scratch/jsc.log
 }
-e2e_full() {
+# $NODE, else the pinned Node (installed under ~/.cache/atrium-ci on first use).
+pinned_node() {
   local node=${NODE:-} ver
   if [[ -z $node ]]; then
     ver=$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)
     node=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}/node-$ver/bin/node
     [[ -x $node ]] || PREFIX=${node:h:h} sh scripts/ci/install-node.sh >&2 || return 1
   fi
-  local rc=0
+  print -r -- $node
+}
+# Module closure and silent fallbacks in one process (one parse of app/). In a Git checkout their
+# baselines may not have grown since origin/main; without a merge base (a shallow clone) that fails.
+app_script_checks() {
+  local node since=(); node=$(pinned_node) || return 1
+  [[ -e .git ]] && since=(--since-main) || print "SKIP baseline growth since origin/main: source archive"
+  $node tests/support/ratchet.cjs $since tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
+}
+e2e_full() {
+  local node rc=0
+  node=$(pinned_node) || return 1
   # The gates' own self-test (also in node tests/run.cjs): checks, BOM header aliases, limit bounds.
   $node tests/e2e/test-gates.cjs || rc=$?
   python3 tests/e2e/run.py --node $node --fetch --mutations || rc=$?
@@ -125,13 +142,27 @@ gpu_pour_lod() {
 }
 rust_equivalence() { local m; for m in wasm js; do ATRIUM_ENGINE=$m scripts/test-jsc.sh engine engine-pour pour-fuzz pour-fuzz-board drc-equivalence connectivity || return 1; done; }
 swift_typecheck() {
-  xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos12.0 -module-cache-path $scratch/swift-cache \
+  xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $scratch/swift-cache \
     native/macos/main.swift native/macos/FolderTransactions.swift native/macos/FolderWatch.swift native/macos/ProjectWrites.swift native/macos/HostState.swift native/macos/ExternalTools.swift native/macos/LanRelay.swift native/macos/NotebookMedia.swift native/macos/NotebookFolderMedia.swift
 }
 folder_transactions() {
   xcrun swiftc -O -swift-version 5 -module-cache-path "$scratch/swift-cache" \
     native/macos/FolderTransactions.swift native/tests/folder-transaction/main.swift -o "$scratch/folder-transaction" &&
     python3 native/tests/folder-transaction/macos.py "$scratch/folder-transaction"
+}
+# One list of host-message cases (native/tests/host-conformance) against the macOS store, the Linux backend
+# and the browser suites' double here, and against the Windows host in the windows group.
+host_conformance() {
+  local pinned=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}/node-$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)/bin/node
+  local node=${NODE:-$pinned}
+  [[ -x $node ]] || node=$(command -v node) || { node=$pinned; PREFIX=${pinned:h:h} sh scripts/ci/install-node.sh >&2 || return 1; }
+  python3 -B native/tests/host-conformance/run.py --only macos,linux,double --require macos,linux,double \
+    --swift-driver "$scratch/folder-transaction" --node=$node
+}
+windows_conformance() {
+  local dotnet=${DOTNET:-}
+  [[ -n $dotnet ]] || dotnet=$(scripts/ci/install-dotnet.sh) || return 1
+  DOTNET=$dotnet python3 -B native/tests/host-conformance/run.py --only windows --require windows
 }
 # run.sh can exit 0 although the harness printed FAIL lines ("RESULT 3 failed"), so judge its output.
 harness() {
@@ -157,10 +188,10 @@ for step in $steps; do
   case $step in
     jsc)     run "test-jsc vs tests/known-failures.txt" jsc_known ;;
     equiv|e2e) run "Format Equivalency, full tier (fetched corpora, pour oracle, edit flow, census, mutations)" e2e_full ;;
-    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
+    mcp)     for test_path in tests/automation/mcp.py tests/automation/mcp_runner.py tests/automation/headless-parity.py tests/integration/eco-e2e.py tests/formats/compat-mcp.py tests/project/mcp-source-save.py tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-contract.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/notebook/notebook-media-license.py tests/analysis/si-ngspice.py tests/automation/butter-ai-mcp.py tests/automation/butter-macros-mcp.py tests/automation/butter-transport.py tests/automation/mcp-bridge-and-transplant.py tests/automation/mcp-butter-numeric.py tests/checks/butter-query-mcp.py tests/checks/query-lint-and-render-mcp.py tests/checks/apricot-query-cross-cli.py tests/checks/apricot-rule-scope-merge.py tests/editor/butter-motion-mcp.py tests/notebook/notebook-mcp.py tests/notebook/calculation-output.py tests/notebook/calculation-query-cli.py; do run "tests/${test_path##*/}" python3 "$test_path"; done
              run "batch DRC parity in CLI and MCP" python3 -B tests/checks/mcp-drc-parity.py
              run "native compatibility corpus in CLI and MCP" python3 tests/formats/mcp-format-2.py
-             run "Slides in CLI and MCP" python3 tests/automation/butter-acceptance.py --feature slides
+             run "Butter commands of every feature in CLI and MCP" python3 tests/automation/butter-acceptance.py
              run "Slides vector PDF and presenter state in MCP" python3 tests/notebook/butter-slides.py
              run "ODB++ opt-in and native output routes" python3 tests/formats/butter-odb.py
              run "Butter tables on the native MCP transport" python3 -B tests/automation/mcp-butter-tables.py
@@ -176,6 +207,10 @@ for step in $steps; do
              run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
              run "UI library lint" python3 -B tests/maintenance/ui-library-lint.py
              run "single geometry owner" python3 -B tests/maintenance/single-owner.py
+             run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
+             run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
+             run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
+             run "module closure and silent fallbacks (tests/support/ratchet.cjs)" app_script_checks
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
              run "release version mirrors" python3 -B scripts/release-version.py --check
@@ -195,17 +230,25 @@ for step in $steps; do
              run "extension registry publisher" python3 -B tests/extensions/registry-entry.py
              run "gen-schema --check" python3 integrations/vscode/scripts/gen-schema.py --check
              run "bundle-viewer --check" python3 integrations/vscode/scripts/bundle-viewer.py --check
-             run "typecheck (tsc --noEmit, types/baseline.json)" scripts/typecheck.sh ;;
+             run "typecheck (tsc --noEmit, types/baseline.json)" scripts/typecheck.sh
+             # After typecheck, which installs the pinned Node that offered.cjs runs on.
+             run "host message interface" python3 -B native/tests/host-conformance/interface.py
+             run "host conformance ratchet" python3 -B native/tests/host-conformance/run.py --ratchet ;;
     swift)   run "swift typecheck native/macos" swift_typecheck
              run "macOS folder transaction and conflict recovery" folder_transactions
+             run "host conformance: macOS, Linux backend, browser double" host_conformance
              run "build-mac.sh (universal, ad hoc)" build_app
-             for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
-    windows) run "Windows host: core tests + cross-built package" windows_build ;;
+             for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done
+             run "Linux host window router without a display" python3 -B tests/native-bridge/window-workspace-gtk-routing.py
+             run "History source revisions through the native reader" python3 -B tests/real-history/source_test.py ;;
+    windows) run "Windows host: core tests + cross-built package" windows_build
+             run "host conformance: Windows host" windows_conformance ;;
     harness) run "macos-harness" harness
-             run "macOS component move, Edit menu Undo/Redo and durable reopen" env HARNESS_BACKGROUND=1 native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
+             run "macOS component move, Edit menu Undo/Redo and durable reopen" native/tests/macos-harness/component-undo.sh "$scratch/component-undo"
              run "macOS saves and recovery without Git" python3 native/tests/folder-transaction/git-independent-desktop.py
              run "Slides second native WKWebView" python3 tests/notebook/slides-presenter-native.py ;;
-    click)   run "click-through pcb" scripts/click-through.sh pcb
+    click)   run "click-through cold pass with a worker started as a frame reports" python3 -B tests/support/click-through-cold-test.py
+             run "click-through pcb" scripts/click-through.sh pcb
              run "click-through schematic" scripts/click-through.sh schematic ;;
     perf)    run "perf-canvas" scripts/perf-canvas.sh
              run "perf-pour" scripts/perf-pour.sh

@@ -1,8 +1,8 @@
 "use strict";
 // Document tab context menu (app/shell/navigation/doc-tabs.js, context-menu.js explorer) in the real editor DOM (LinkeDOM, as
-// tests/integration/integration.cjs): Close, Close Others, Close Documents to the Right / Left, Close All, Close All <type>
-// Documents and Close Saved Documents; one unsaved-changes prompt per batch (Save All / Save Selected, Don't
-// Save, Cancel); split panes (Left and Right count in the strip that was clicked); the keyboard Close Document;
+// tests/integration/integration.cjs): Close, Close others, Close documents to the right / Left, Close all, Close all <type>
+// Documents and Close saved documents; one unsaved-changes prompt per batch (Save All / Save Selected, Don't
+// Save, Cancel); split panes (Left and Right count in the strip that was clicked); the keyboard Close document;
 // the web view's own menu never appears; and Preferences › Schematic › General › Single "\" negation
 // redrawing the open sheets. Node: node tests/editor/doc-tabs-ui.cjs
 const assert = require("node:assert/strict");
@@ -60,16 +60,16 @@ async function run() {
     assert.equal(e.defaultPrevented, true, "the native menu (Reload …) is suppressed");
     await until(() => menu(), "menu");
     const l = labels();
-    assert.deepEqual(l.slice(0, 7), ["Close", "Close Others", "Close Documents to the Right", "Close Documents to the Left", "Close All",
-      "Close All Schematic Documents", "Close Saved Documents"]);
-    for (const x of ["Open Document", "Rename Document…", "Save Project", "Compare With…", "Validate Project (ERC)"]) assert.ok(l.includes(x), x + " is kept");
+    assert.deepEqual(l.slice(0, 7), ["Close", "Close others", "Close documents to the right", "Close documents to the left", "Close all",
+      "Close all schematic documents", "Close saved documents"]);
+    for (const x of ["Open document", "Rename document…", "Save project", "Compare with…", "Validate project (ERC)"]) assert.ok(l.includes(x), x + " is kept");
     assert.ok(!l.some(x => /reload|inspect/i.test(x)));
     menu().dispatchEvent(Object.assign(new window.Event("keydown", {bubbles: true}), {key: "Escape"}));
     globalThis.WaffleContextMenu.close();
     rightClick(tab("Sensor board"));
     await until(() => menu(), "board menu");
-    assert.ok(labels().includes("Close All PCB Documents"));
-    const first = [...menu().querySelectorAll(".nav-menu-item")].find(b => b.textContent.startsWith("Close Documents to the Left"));
+    assert.ok(labels().includes("Close all PCB documents"));
+    const first = [...menu().querySelectorAll(".nav-menu-item")].find(b => b.textContent.startsWith("Close documents to the left"));
     assert.equal(first.disabled, visible()[0] === "Sensor board", "Left is disabled on the first tab");
     globalThis.WaffleContextMenu.close();
   });
@@ -90,16 +90,16 @@ async function run() {
     const order = visible(), at = order.indexOf("Power");
     H.selectDocument(byName("Power").id); await step();
     await choose(tab("Power"), "Close"); assert.ok(!visible().includes("Power")); assert.equal(docs().length, ALL.length); reset();
-    await choose(tab("Power"), "Close Others"); assert.deepEqual(visible(), ["Power"]); reset();
-    await choose(tab("Power"), "Close Documents to the Right"); assert.deepEqual(visible(), order.slice(0, at + 1)); reset();
-    await choose(tab("Power"), "Close Documents to the Left"); assert.deepEqual(visible(), order.slice(at)); reset();
-    await choose(tab("Power"), "Close All Schematic Documents"); assert.deepEqual(visible(), ["Sensor board"]); reset();
-    await choose(tab("Power"), "Close Saved Documents"); assert.deepEqual(visible(), [], "all saved tabs close: "+JSON.stringify({current:H.doc().name,local:H.folderProject().localState.openTabs,dialogs:$$("dialog[open]").map(d=>d.className),dirty:H.isDirty()})); reset();
+    await choose(tab("Power"), "Close others"); assert.deepEqual(visible(), ["Power"]); reset();
+    await choose(tab("Power"), "Close documents to the right"); assert.deepEqual(visible(), order.slice(0, at + 1)); reset();
+    await choose(tab("Power"), "Close documents to the left"); assert.deepEqual(visible(), order.slice(at)); reset();
+    await choose(tab("Power"), "Close all schematic documents"); assert.deepEqual(visible(), ["Sensor board"]); reset();
+    await choose(tab("Power"), "Close saved documents"); assert.deepEqual(visible(), [], "all saved tabs close: "+JSON.stringify({current:H.doc().name,local:H.folderProject().localState.openTabs,dialogs:$$("dialog[open]").map(d=>d.className),dirty:H.isDirty()})); reset();
     await until(() => !$("dialog[open]") || ($("dialog[open]").close(), true), "start page");
-    await choose(tab("Power"), "Close All"); assert.deepEqual(visible(), []);
-    assert.ok($("dialog.start-page[open], dialog[open]"), "the Start Page opens when every tab is closed");
+    await choose(tab("Power"), "Close all"); assert.deepEqual(visible(), []);
+    assert.ok($("dialog.start-page[open], dialog[open]"), "the Start page opens when every tab is closed");
     $("dialog[open]").close(); await step();
-    assert.deepEqual(visible(), [name(H.currentId())], "closing the Start Page brings back the shown document's tab");
+    assert.deepEqual(visible(), [name(H.currentId())], "closing the Start page brings back the shown document's tab");
     reset();
     H.act("reopen-document"); assert.equal(docs().length, ALL.length);
   });
@@ -109,15 +109,15 @@ async function run() {
     const mcu = byName("MCU"), saved = JSON.stringify(mcu);
     H.edit(() => mcu.items.push({id: A.id(), kind: "netlabel", x: 5, y: 5, text: "NEW"}));
     assert.equal(T.modified(mcu.id), true); assert.equal(T.modified(byName("Power").id), false, "only the edited document counts as changed");
-    await choose(tab("Power"), "Close Others");
+    await choose(tab("Power"), "Close others");
     assert.ok(dialog(), "the prompt"); assert.match(dialog().querySelector("h2").textContent, /MCU/);
     await press("Cancel");
     assert.equal(visible().length, ALL.length, "Cancel: nothing closed"); assert.ok(byName("MCU").items.some(i => i.text === "NEW"), "and nothing reverted");
-    await choose(tab("Power"), "Close Others"); await press("Don’t Save");
+    await choose(tab("Power"), "Close others"); await press("Don’t save");
     assert.deepEqual(visible(), ["Power"]); assert.equal(JSON.stringify(byName("MCU")), saved, "MCU is back to its saved state");
     H.act("undo"); assert.ok(byName("MCU").items.some(i => i.text === "NEW"), "Undo brings the change back");
     reset(); const before = folders.commits.length;
-    await choose(tab("Power"), "Close Documents to the Right");
+    await choose(tab("Power"), "Close documents to the right");
     assert.ok(dialog(), "MCU (to the right) asks again"); await press("Save");
     await until(() => !H.isDirty(), "saved");
     assert.ok(folders.commits.length > before, "a native owner was committed"); assert.ok(byName("MCU").items.some(i => i.text === "NEW"), "Save keeps the change");
@@ -129,22 +129,22 @@ async function run() {
     const mcu = byName("MCU"), con = byName("Connectors"), savedCon = JSON.stringify(con);
     H.edit(() => { mcu.items.push({id: A.id(), kind: "netlabel", x: 9, y: 9, text: "M2"}); con.items.push({id: A.id(), kind: "netlabel", x: 9, y: 9, text: "C2"}); });
     let opened = 0; const S = globalThis.WaffleShell, dlgFn = S.dialog; S.dialog = (...a) => { opened++; return dlgFn(...a); };
-    await choose(tab("Analog front end"), "Close All Schematic Documents");
+    await choose(tab("Analog front end"), "Close all schematic documents");
     S.dialog = dlgFn;
     assert.equal(opened, 1, "asked once for the whole batch");
     const boxes = [...dialog().querySelectorAll("input[type=checkbox]")];
     assert.deepEqual(boxes.map(b => name(b.dataset.doc)).sort(), ["Connectors", "MCU"]);
     boxes.find(b => name(b.dataset.doc) === "Connectors").checked = false;
     boxes.find(b => name(b.dataset.doc) === "Connectors").dispatchEvent(new window.Event("change"));
-    const primary = dialog().querySelector(".work-actions .is-primary"); assert.equal(primary.textContent, "Save Selected");
+    const primary = dialog().querySelector(".work-actions .is-primary"); assert.equal(primary.textContent, "Save selected");
     primary.click(); await until(() => !H.isDirty(), "saved");
     assert.deepEqual(visible(), ["Sensor board"]);
     assert.ok(byName("MCU").items.some(i => i.text === "M2"), "MCU saved with its change");
     assert.equal(JSON.stringify(byName("Connectors")), savedCon, "Connectors reverted");
     reset(); await step();
-    // Close Saved Documents leaves the changed ones.
+    // Close saved documents leaves the changed ones.
     T.capture(); H.edit(() => byName("Power").items.push({id: A.id(), kind: "netlabel", x: 1, y: 1, text: "P2"}));
-    await choose(tab("MCU"), "Close Saved Documents"); assert.deepEqual(visible(), ["Power"]);
+    await choose(tab("MCU"), "Close saved documents"); assert.deepEqual(visible(), ["Power"]);
     reset(); await H.saveProject(); await step(); T.capture();
   });
 
@@ -157,7 +157,7 @@ async function run() {
     assert.ok(zero.length >= 4, "the first pane keeps every document: " + zero.join(", "));
     const pane0 = n => strips[0].querySelector('[data-tab="' + byName(n).id + '"]');
     const at = zero.indexOf("Power");
-    await choose(pane0("Power"), "Close Documents to the Right");
+    await choose(pane0("Power"), "Close documents to the right");
     assert.deepEqual(ids(0), zero.slice(0, at + 1)); assert.deepEqual(ids(1), one, "the other pane is untouched");
     assert.ok(!dialog());
     await step(); assert.deepEqual(ids(0), zero.slice(0, at + 1), "closed tabs do not come back on the next refresh");
@@ -169,7 +169,7 @@ async function run() {
     H.act("split-close"); await step(); H.act("undo"); await H.saveProject(); await step(); T.capture();
   });
 
-  await test("keyboard: Close Document (Ctrl/⌘+F4) closes the active tab through the same path; Ctrl+W stays Altium's wire and route", async () => {
+  await test("keyboard: Close document (Ctrl/⌘+F4) closes the active tab through the same path; Ctrl+W stays Altium's wire and route", async () => {
     reset(); H.selectDocument(byName("Power").id); await step();
     await H.act("close-document"); await step(); await step();
     assert.ok(!visible().includes("Power")); assert.notEqual(name(H.currentId()), "Power");
@@ -211,4 +211,4 @@ async function run() {
 
   console.log("PASS doc-tabs-ui: " + passed + " groups");
 }
-run().then(() => process.exit(0), e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(run, {exit: true});

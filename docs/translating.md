@@ -20,7 +20,7 @@ comes from contributors.
 | Tooling | `scripts/i18n-extract.py` | Extracts the strings, generates the pseudo-locale and loaders, and runs the CI check. |
 
 **Keys.** A key is `<namespace>.<slug of the English text>`, for example
-`menu.new_project_more` → `New Project…`. The namespace tells you where the text appears:
+`menu.new_project_more` → `New project…`. The namespace tells you where the text appears:
 
 | Namespace | Where the text appears |
 |---|---|
@@ -39,7 +39,7 @@ Keys from a module's `define()` table, used through `t(key, params)`, are writte
 To find out where a string is used:
 
 ```sh
-python3 scripts/i18n-extract.py --where "New Project…"
+python3 scripts/i18n-extract.py --where "New project…"
 ```
 
 **Matching rendered text.** `i18n-dom.js` inverts `en.json` for each namespace. A text node or a
@@ -116,7 +116,7 @@ term better than any translation. Follow these rules, in this order:
    design (Top Layer, Mechanical 1), designators (R1, U3) or anything a user typed.
 5. **One term, one translation.** Keep a glossary table at the top of your pull request and use
    it consistently. Reviewers check it first.
-6. **Match the English capitalisation style of your language.** Menus are Title Case in English.
+6. **Match the English capitalisation style of your language.** Menus are sentence case in English.
    Use your platform's convention (sentence case in German, French and most other languages).
 
 ## Review process

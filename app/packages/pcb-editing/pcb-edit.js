@@ -120,7 +120,7 @@ globalThis.WafflePCBEdit = (() => {
    */
   function flipPlan(doc, defs, ids, opts = {}) {
     const set = ids instanceof Set ? ids : new Set(ids || []);
-    const parts = doc.items.filter(i => i.kind === "part" && set.has(i.id) && defs.get(i.def)?.footprint);
+    const parts = doc.items.filter(i => i.kind === "part" && set.has(i.id) && Waffle.placedFootprint(defs, i, doc));
     const about = opts.about || (parts.length > 1 ? "center" : "each");
     let cx = 0;
     if (parts.length) { const xs = parts.map(p => p.x); cx = (Math.min(...xs) + Math.max(...xs)) / 2; }
@@ -566,7 +566,7 @@ globalThis.WafflePCBEdit = (() => {
       field("plated", "Plated", item => item.drill > 0 ? item.plated !== false : ""),
       netField],
     part: [
-      field("footprint", "Footprint", (item, doc, defs) => defs.get(item.def)?.footprint?.name || ""),
+      field("footprint", "Footprint", (item, doc, defs) => Waffle.placedFootprint(defs, item, doc)?.name || ""),
       field("value", "Comment", item => item.value || ""), field("side", "Side"), field("angle", "Rotation"),
       field("prefix", "Designator prefix", item => (item.ref || "").replace(/\d.*$/, "")),
       field("componentClass", "Component class", (item, doc) => ccText(doc, item)),
@@ -656,7 +656,7 @@ globalThis.WafflePCBEdit = (() => {
       else if (i.kind === "pad") { if (k.pads) consider([i.x, i.y], "pad", i.id); }
       else if (i.kind === "track") { if (k.tracks) for (let m = 0; m < i.points.length; m++) consider(i.points[m], "track", i.id); }
       else if (i.kind === "part" && k.pads) {
-        const fp = defs.get(i.def)?.footprint; if (!fp) continue;
+        const fp = Waffle.placedFootprint(defs, i, doc); if (!fp) continue;
         if (Math.abs(i.x - x) > r + 60 || Math.abs(i.y - y) > r + 60) continue;
         // The point in the part's own frame (placing is a rotation, after a mirror): a pad farther than the
         // radius along either axis there is farther in the board too, and is not placed.
@@ -1010,7 +1010,7 @@ globalThis.WafflePCBEdit = (() => {
     let ghostDefs = null;
     function renderDefs(defs, ghost) {
       if (!ghostFlip || !ghost || ghost.kind !== "part") return defs;
-      const def = defs.get(ghost.def); if (!def?.footprint) return defs;
+      const def = defs.get(ghost.def); if (!Waffle.placedFootprint(defs, ghost)) return defs;
       const m = def.mirrorOf && defs.get(def.mirrorOf) || previewDef(def);
       if (!ghostDefs || ghostDefs.base !== defs || ghostDefs.id !== m.id) { const map = new Map(defs); map.set(m.id, m); ghostDefs = {base: defs, id: m.id, map}; }
       ghost.def = m.id; ghost.layer = isBottom(ghost) ? "Top" : "Bottom"; ghost.angle = norm(-(ghost.angle || 0));
@@ -1053,13 +1053,14 @@ globalThis.WafflePCBEdit = (() => {
     }
     // The section is the same node for as long as it would be built the same: Properties is rebuilt after
     // an edit of the selection and on every selection, and the class list alone can be hundreds of options.
+    // (The board it was built for is held weakly: a closed board is not kept by the section kept for it.)
     let filterBuilt = null;
     function filterBar(panel) {
       const docKind = ctx.pcb() ? "pcb" : "schematic", kinds = docKind === "pcb" ? KINDS : SCH_KINDS, f = filters[docKind];
       const CC = docKind === "pcb" ? globalThis.WaffleComponentClasses : null;
       const key = JSON.stringify([docKind, f, CC ? [CC.filterValue?.(), CC.names?.(ctx.doc(), ctx.project())] : null, globalThis.WaffleI18n?.locale?.() ?? null]);
       // (Put back as it was, its tooltips stand: tooltip.js does not read it again.)
-      if (filterBuilt?.key === key && filterBuilt.ctx === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
+      if (filterBuilt?.key === key && filterBuilt.doc.deref() === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
       const changed = () => {
         ctx.pruneSelection?.();
         ctx.inspect();
@@ -1067,7 +1068,7 @@ globalThis.WafflePCBEdit = (() => {
       const section = el("section", null, "inspect-section pcb-edit-filter-section");
       section.dataset.collapseKey = "Selection Filter";
       const header = el("div", null, "inspect-section-heading");
-      const head = el("h3", "Selection Filter"), count = kinds.filter(([k]) => f[k]).length;
+      const head = el("h3", "Selection filter"), count = kinds.filter(([k]) => f[k]).length;
       if (count < kinds.length) head.append(el("span", " " + count + "/" + kinds.length, "pcb-edit-filter-count"));
       const bar = el("div", null, "pcb-edit-filter"); bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "Selection filter");
       bar.id = "selection-filter";
@@ -1081,20 +1082,18 @@ globalThis.WafflePCBEdit = (() => {
         b.setAttribute("aria-pressed", String(f[k])); b.title = (f[k] ? "Exclude " : "Include ") + label.toLowerCase() + " (Alt-click: only " + label.toLowerCase() + ")";
         bar.append(b);
       }
-      const all = el("a", "Select all", "selection-filter-all");
-      all.href = "#selection-filter";
-      all.dataset.selectionKind = "all";
-      all.onclick = e => {
-        e.preventDefault();
+      // Select all acts on the whole section: a quiet small button on its heading row.
+      const all = WaffleUI.nativeButton("Select all", () => {
         if (count === kinds.length) return;
         for (const [k] of kinds) if (!f[k]) setFilter(k, true, docKind);
         changed();
-      };
+      }, "selection-filter-all", null, {variant: "quiet", size: "sm"});
+      all.dataset.selectionKind = "all";
       header.append(head, all);
       section.append(header, bar);
       if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, changed);
       panel.append(section);
-      filterBuilt = {key, ctx: ctx.doc(), section};
+      filterBuilt = {key, doc: new WeakRef(ctx.doc()), section};
     }
 
     // After every editor edit (editor.js calls this inside the same undo step).

@@ -4840,6 +4840,9 @@
               "properties": {
                 "net": {
                   "type": "string"
+                },
+                "auto": {
+                  "type": "boolean"
                 }
               }
             }

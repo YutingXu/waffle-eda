@@ -5,7 +5,7 @@ const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/translator-worker/import-link.js");require("../../app/packages/connectivity/connectivity.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/drc/drc.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/packages/pcb-routing/length-tuning.js");
 require("../../app/shell/commands-keymap/keymap-editor.js");
-require("../../app/shell/workbench/nav-common.js");require("../../app/shell/palette-search/palette.js");require("../../app/shell/navigation/crossprobe.js");
+require("../../app/kernel/model/hierarchy.js");require("../../app/shell/workbench/nav-common.js");require("../../app/shell/palette-search/palette.js");require("../../app/shell/navigation/crossprobe.js");
 require("../../app/packages/drc/drc-view.js");require("../../app/shell/navigation/nets-panel.js");require("../../app/packages/pcb-editing/pcb-list.js");
 require("../support/drc-geometry.cjs");
 const A=Waffle,C=WaffleNavCommon,P=WafflePalette,X=WaffleCrossProbe,N=WaffleNetsPanel,L=WafflePCBList,D=WaffleDRCView;
@@ -34,7 +34,7 @@ assert.equal(P.search(entries,"",{recent:["cmd:nets"]})[0].key,"cmd:nets","recen
 assert.equal(P.search(entries,"design",{recent:["cmd:rules"]})[0].key,"cmd:rules","recent boosts ranking");
 // Every keymap command is offered, extension commands included.
 WaffleKeymap.registerCommand({id:"ext.hello",title:"Say hello",run(){}});
-P.attach({doc:()=>pcb,registerAction(){},on(){}});
+P.attach({doc:()=>pcb,registerAction(){},on(){},onEdit(){}});
 const cmds=P.entries(">");
 assert.ok(cmds.some(e=>e.label==="Say hello"),"registered commands appear automatically");
 assert.ok(cmds.some(e=>e.key==="cmd:drc"&&e.detail),"built-in commands carry a category");
@@ -184,7 +184,11 @@ if(KM.describeWhen){
   assert.equal(KM.describeWhen("canvas && !placing && cursorAt && tool == select"),"Canvas focused, not placing, keyboard cursor shown, with the Select tool");
   assert.equal(KM.describeWhen("selection && !pcb"),"Not on boards, something selected");
   assert.equal(KM.describeWhen(""),"");
-  assert.equal(KM.describeWhen("(a || b) && c"),"(a || b) && c");
+  assert.equal(KM.describeWhen("(placing || dragging) && schematic"),"On schematics, either while placing or while dragging");
+  assert.equal(KM.describeWhen("placing || dragging"),"While placing or while dragging");
+  assert.equal(KM.describeWhen("pcb && !(view3d && selection) && !sticky"),"On boards, unless in 3D view and something selected, no objects following the pointer");
+  assert.equal(KM.contextOf("pcb","pcb && !placing"),"pcb && !placing","the command's scope is named once");
+  assert.equal(KM.contextOf("pcb || schematic","selection"),"(pcb || schematic) && selection","an alternative scope keeps its brackets");
   const pcbState={kind:"pcb",tool:"select",canvas:true},schState={kind:"schematic",tool:"select",canvas:true};
   assert.equal(KM.resolve("Mod+Shift+P",pcbState),"command-palette");assert.equal(KM.resolve("F1",schState),"command-palette");
   assert.equal(KM.resolve("Shift+F1",schState),"shortcuts");assert.equal(KM.resolve("J C",pcbState),"goto-object");
@@ -215,7 +219,7 @@ if(KM.describeWhen){
   const definitions=new Map(p.library.map(def=>[def.id,def])), custom=new Map(definitions);
   const names=["B","A","Pad fallback","Missing"], h=[], f=[];
   let drag=null, live=p;
-  X.attach({project:()=>live,doc:()=>board,defs:()=>definitions,revision:()=>1,drag:()=>drag,registerAction(){},on(){},addRenderer(){}});
+  X.attach({project:()=>live,doc:()=>board,defs:()=>definitions,revision:()=>1,drag:()=>drag,registerAction(){},on(){},onEdit(){},addRenderer(){}});
   U.reset(p); U.mark(p);
   const scan=doc=>new Map(names.map(name=>[name,X.netObjects(doc,custom,name)]));
   const batch=doc=>X.netObjectsBatch(doc,definitions,names);

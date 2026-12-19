@@ -5,7 +5,7 @@
 # Usage (in the container): linux-steps.sh STEP
 #   node       Node suites that do not need the Chromium image (known failures filtered)
 #   mcp        MCP tests, headless parity and the ECO end-to-end flow (JavaScriptCore-GTK and Node)
-#   static     design tokens, shortcuts doc, eager-JS budget, generated bundles, VS Code schema,
+#   static     design tokens, module closure, silent fallbacks, shortcuts doc, eager-JS budget, generated bundles, VS Code schema,
 #              type check (scripts/typecheck.sh, TypeScript from the image's lockfile install)
 #   native     Python syntax of the Linux host, MCP and scripts; native/tests/*.py
 #   webkitgtk  WebKitGTK web view boots the editor; native/linux/waffle.py starts and stays up;
@@ -14,7 +14,7 @@
 #   deb-install  test the package rename, install the package from /out and run the commands
 #   soak       quick-fix retention and the five-minute editing session (Chromium image)
 #   rust       cargo test and the reproducible build check of app/engine-core.js (rust image)
-#   browser    reachability (needs Chromium; its static fallback is incomplete), click-through pcb + schematic, perf-canvas, perf-pour, perf-ui, perf-sch, integration-browser (Chromium image),
+#   browser    reachability (needs Chromium; its static fallback is incomplete), click-through (its cold-pass test, pcb, schematic), perf-canvas, perf-pour, perf-ui, perf-sch, integration-browser (Chromium image),
 #              format 2 folder Git history and review in Chromium,
 #              the GPU renderer pixel test (scripts/gpu-pixels.sh; skipped when the container's Chromium has no WebGL2)
 set -u
@@ -69,7 +69,7 @@ case $step in
     run "Rust kernels: cargo test + reproducible engine-core.js" python3 scripts/build-engine.py --check ;;
   node)
     node --version
-    SKIP="integration-browser palette-actions.browser collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-polygon-actions browser-board-cutouts browser-pour-cutout browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
+    SKIP="integration-browser browser-extension-dialogs palette-actions.browser browser-bus-reroute collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-plane-planner-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish browser-net-tags browser-polygon-actions browser-board-cutouts browser-pour-cutout browser-waffle-icon browser-keepout-restrictions browser-stackup-field-solver browser-rules-query-ui browser-annotate-quick browser-project-name-first-save browser-folder-outside-change browser-accessible-names browser-project-prompts browser-pcb-dialogs browser-checks-dialogs browser-history-dialogs browser-pcb-tool-dialogs browser-section9-ui browser-declared-edits-board browser-declared-edits-board2 browser-declared-edits-library browser-declared-edits-library2 browser-declared-edits-rules browser-declared-edits-rules2 browser-declared-edits-schematic browser-declared-edits-shell browser-declared-edits-shell2 butter-macros-browser math-sheet-performance browser-live-equals-cold-open browser-project-name-agrees browser-release-refused browser-consumers-wait-for-members ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
     run "node suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/node.log ;;
   mcp)
     run "tests/automation/mcp.py" python3 tests/automation/mcp.py
@@ -96,6 +96,9 @@ case $step in
     fi
     run "tests/maintenance/css-tokens.py" python3 tests/maintenance/css-tokens.py
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
+    run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
+    run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
+    run "module closure and silent fallbacks (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check
@@ -111,12 +114,15 @@ case $step in
     run "gen-extension-api --check" python3 scripts/gen-extension-api.py --check
     run "gen-schema --check" python3 integrations/vscode/scripts/gen-schema.py --check
     run "bundle-viewer --check" python3 integrations/vscode/scripts/bundle-viewer.py --check
+    run "host message interface" python3 -B native/tests/host-conformance/interface.py
+    run "host conformance ratchet" python3 -B native/tests/host-conformance/run.py --ratchet
     run "typecheck (tsc --noEmit, types/baseline.json)" sh scripts/typecheck.sh ;;
   native)
     run "python syntax" python3 -m compileall -q -x '/(target|node_modules)/' native mcp scripts tests
     run "waffle.py imports" python3 -c "import importlib.util as u; s=u.spec_from_file_location('waffle','native/linux/waffle.py'); m=u.module_from_spec(s); s.loader.exec_module(m); assert callable(m.main)"
     run "waffle.py --version" python3 native/linux/waffle.py --version
     run "standalone native member recovery" python3 native/tests/folder-transaction/linux-standalone.py
+    run "host conformance: Linux backend and browser double" python3 -B native/tests/host-conformance/run.py --only linux,double --require linux,double
     for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
@@ -165,6 +171,7 @@ case $step in
     export CHROME=/usr/local/bin/chromium-ci
     "$CHROME" --version
     run "reachability --check" python3 scripts/reachability.py --check
+    run "click-through cold pass with a worker started as a frame reports" python3 -B tests/support/click-through-cold-test.py
     run "click-through pcb" zsh scripts/click-through.sh pcb
     run "click-through schematic" zsh scripts/click-through.sh schematic
     run "perf-canvas" zsh scripts/perf-canvas.sh
@@ -180,6 +187,7 @@ case $step in
     scripts/ci/node-suites.sh integration-browser palette-actions.browser > /work/browser.log; cat /work/browser.log
     run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/browser.log
     run "Dialog geometry in Chromium (light, dark and touch)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs
+    run "Every control the dialog fixtures open has an accessible name, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-accessible-names.cjs
     run "Dialog safe area and Footprint Editor quick add in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-safe-area.cjs
     run "Dialog, menu and popover motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-surface-motion.cjs
     run "Document tabs and workbench motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-workbench-spatial.cjs
@@ -204,12 +212,48 @@ case $step in
     run "Foreign import recovery in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-foreign-drafts.js
     run "Leave-project prompts, cancels and recovery copy in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-leave-project.js
     run "Clean opens stay saved; derived folder changes are saved, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-clean-open.js
+    run "Project switches tell change-only views, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-switch.js
+    run "First Save and Save As name an untitled project after its folder, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-first-save.cjs
+    run "Outside folder changes install new parts with their definitions; PDFs wait for every member, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-outside-change.cjs
+    run "Extension, keymap, macro, script and AI dialogs do their job through their controls, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/extensions/browser-extension-dialogs.cjs
+    run "Teardrops, Length tuning properties' Enter and the layer-set and class choosers' keys, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/pcb/browser-pcb-dialogs.cjs
+    run "Checks dialogs: fixes, waivers, testpoints, rule sets, project options, rules editor and calculation, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/checks/browser-checks-dialogs.cjs
+    run "The prompts that guard work do what their buttons say, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-prompts.cjs
+    run "After outside changes the open window equals a fresh open of the folder, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-live-equals-cold-open.cjs
+    run "Chosen, stored and shown project names agree, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-agrees.cjs
+    run "Release revision is refused with its reason and writes nothing, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-release-refused.cjs
+    run "Whole-project commands wait for every sheet and definition, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-consumers-wait-for-members.cjs
     run "Multi-project window support in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-multi-project.js
     run "A closed project is released in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-close-releases-project.js
     run "Remembered foreign export targets in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-export-target.cjs
     run "Browser source picker and remembered export in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-source-picker.js
     run "Apricot Preview Labs on file and HTTP in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-preview-labs.js
-    run "Butter table authoring, clipboard and viewport" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables.js ;;
+    run "Butter table authoring, clipboard and viewport" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables.js
+    run "Rich notes pan without paragraph layout in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-rich-note-pan.js
+    run "Constraint and Testpoint Managers in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/checks/browser-section9-ui.cjs
+    run "Connection preview gestures in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/connection-preview/browser.cjs
+    run "Connection preview hover cards in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/connection-preview/hover-cards.cjs
+    run "Drop targets and transfer status in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-butter-drop-ui.js
+    run "Approved media drop, staging and Undo in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-butter-drop.js
+    run "Motion developer extension in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-butter-motion-ui.js
+    run "Palette extension providers, forms and equations in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-palette-extensions.js
+    run "Personal palette items and Preferences targets in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-palette-personal.js
+    run "PowerPoint export read independently in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/extensions/browser-pptx-export.js
+    run "ODB++ output card in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-butter-odb-ui.js
+    run "Gerber Viewer Mode without a project in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-gerber-viewer-mode.js
+    run "History dock pager, preview and restore in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/history/browser-butter-visual-history-ui.js
+    run "Windows list states in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/native-bridge/browser-butter-windows-ui.js
+    run "Datasheet reader in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-datasheets-ui.js
+    run "Table editor in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables-ui.js
+    run "Drawing, image, page and equation dialogs in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-documents-dialogs.js
+    run "Mentions in notes and reviews in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-mentions.js
+    run "Rich notes input, Markdown and inline TeX in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-rich-notes.js
+    run "Sheet Overview navigation in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-sheet-overview.js
+    run "Saved views panel in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-butter-saved-views-ui.js
+    run "Folder schematic closure on demand in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-folder-schematic.js
+    run "Links open from every opener in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-links-open.cjs
+    run "Saved views capture, Undo and vector PDF in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-saved-views.js
+    run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js ;;
   *) echo "unknown step $step" >&2; exit 2 ;;
 esac
 exit $fail

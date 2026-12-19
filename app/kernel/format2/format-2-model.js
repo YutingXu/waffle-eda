@@ -31,7 +31,7 @@ globalThis.WaffleFormat2Model = (() => {
     panel: DOCUMENT_RECORDS, library: LIBRARY_RECORDS, block: BLOCK_RECORDS, snapshot: SNAPSHOT_RECORDS};
   const SOURCE_DOCUMENT = new Set(["sourceName", "sourceEncoding", "sourceSha256", "sourceProject", "sourceRules",
     "sourceRuleChecks", "sourceRuleLayers", "sourceClasses", "kicadUuid", "kicadInstances", "kicadInstanceList", "importPlaceholder"]);
-  const SOURCE_ITEM = new Set(["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "kicadSourceId", "kicadPath",
+  const SOURCE_ITEM = new Set(["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "kicadPath",
     "kicadPaths", "kicadUuid", "sourceDrillTool"]);
   const LOCAL = new Set(["ui", "view", "history", "activeVariant", "variantApplied", "atriumCompat"]);
   const MEDIA = Object.freeze({snapshot: "application/vnd.waffle.snapshot+jsonl", text: "application/vnd.waffle.records+jsonl",
@@ -180,9 +180,25 @@ globalThis.WaffleFormat2Model = (() => {
   function legacyIds(document, id) {
     return [id, ...document.items.map(item => item.id).filter(Boolean)];
   }
+  // A path component the portable path check accepts: unsafe characters become "-" and the
+  // 64-character cut can end in a dot or space, which Windows drops, so trim after cutting too.
+  // The cut never separates a mark, joiner, variation selector or skin tone from its character, nor the two
+  // letters of a flag, so the shortened name does not read as a different one.
+  const joins = /^[\p{M}‌‍︀-️\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]$/u, flagLetter = /^[\u{1f1e6}-\u{1f1ff}]$/u;
+  function cut(text, limit) {
+    const points = Array.from(text);
+    if (points.length <= limit) return text;
+    let end = limit;
+    while (end > 0 && (joins.test(points[end]) || points[end - 1] === "‍")) end--;
+    let flags = 0;
+    while (flags < end && flagLetter.test(points[end - 1 - flags])) flags++;
+    if (flags % 2 && flagLetter.test(points[end] || "")) end--;
+    return points.slice(0, end).join("");
+  }
   function namePart(name, fallback) {
-    const s = String(name || "").normalize("NFC").replace(/[\\/< >:"|?*\u0000-\u001f]/g, ch => ch === " " ? " " : "-").trim().replace(/[. ]+$/, "");
-    let candidate = s ? Array.from(s).slice(0, 64).join("") : fallback;
+    const trim = text => text.trim().replace(/[. ]+$/, "");
+    const safe = trim(String(name || "").normalize("NFC").replace(/[\\/<>:"|?*\u0000-\u001f\u007f-\u009f\ud800-\udfff]/gu, "-"));
+    const candidate = trim(cut(safe, 64)) || fallback;
     try { return F.portablePath(candidate); }
     catch { return F.portablePath("_" + candidate); }
   }
@@ -270,6 +286,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function modelFor(value, state, blobs, local) {
     if (value.model) return modelRef(value.model);
+    if (state?.valuesOnly) return undefined; // quantize reads numbers: it stages no model payload.
     if (typeof value.stepText === "string" && value.stepText.length) return attachedModel(state, encodeText(value.stepText));
     if (typeof value.zlib === "string" && value.zlib.length) return attachedModel(state, legacyZlib(value.zlib));
     if (value.sha256 && typeof blobs?.[value.sha256]?.stepText === "string") {
@@ -278,6 +295,14 @@ globalThis.WaffleFormat2Model = (() => {
     if (typeof value.assetId === "string") return local?.(value.assetId);
     return undefined;
   }
+  // A model's file is stored by name: a path names a disk the next reader does not have. A reference through
+  // KiCad's model folder variable (${KICAD8_3DMODEL_DIR}/Lib.3dshapes/R.step) names no disk and is the only
+  // way to find the model again, so it is kept whole, with forward slashes.
+  const VARIABLE_FILE = /^\$\{KICAD[0-9]*_3DMODEL_DIR\}(?:\/(?!\.)[^/<>:"|?*$\u0000-\u001f\u007f]+)+$/i;
+  const modelFile = file => {
+    const whole = file.length <= 2100 ? file.replace(/\\/g, "/") : "";
+    return VARIABLE_FILE.test(whole) ? whole : file.split(/[\\/]/).at(-1);
+  };
   function modelLink(value, state, blobs) {
     const data = fields(value, new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]));
     const model = modelFor(value, state, blobs);
@@ -285,7 +310,7 @@ globalThis.WaffleFormat2Model = (() => {
     else if (state && typeof data.file === "string" && data.file) {
       state.modelDiagnostics.push({name: data.file.split(/[\\/]/).at(-1), reason: "Missing model payload."});
     }
-    if (typeof data.file === "string") data.file = data.file.split(/[\\/]/).at(-1);
+    if (typeof data.file === "string") data.file = modelFile(data.file);
     return data;
   }
   function resolveAliases(models, state, blobs) {
@@ -303,8 +328,8 @@ globalThis.WaffleFormat2Model = (() => {
     return models.map(entry => {
       const alias = fields(entry, new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]));
       const model = resolve(entry.id);
-      if (typeof alias.file === "string") alias.file = alias.file.split(/[\\/]/).at(-1);
-      if (!model && state && alias.file) state.modelDiagnostics.push({id: alias.id, name: alias.file, reason: "Missing model payload."});
+      if (typeof alias.file === "string") alias.file = modelFile(alias.file);
+      if (!model && state && alias.file) state.modelDiagnostics.push({id: alias.id, name: alias.file.split("/").at(-1), reason: "Missing model payload."});
       return model ? {...alias, model} : alias;
     });
   }
@@ -638,6 +663,7 @@ globalThis.WaffleFormat2Model = (() => {
       }
     }
   }
+  const emptyShell = value => Array.isArray(value) ? !value.length : object(value) && Object.values(value).every(emptyShell);
   function metadataEdits(base, doc, before) {
     const nextSettings = documentSettings(doc), beforeSettings = before && documentSettings(before);
     if (beforeSettings && sameNativeValue(beforeSettings,nextSettings)) return {rows:[],removed:[]};
@@ -674,13 +700,16 @@ globalThis.WaffleFormat2Model = (() => {
       const id = current.id;
       rows.push(retainedValue(current, {kind:"documentSettings",id,value:V.encode(V.decode(projected.value))},
         {kind:"documentSettings",id,value}));
-    } else if (Object.keys(value).length) {
+    } else if (!emptyShell(value)) {
+      // An owner without a settings row stays without one while its settings hold only member lists.
       rows.push({kind:"documentSettings",id:allocate(),value});
     }
     return {rows:rows.filter(row => !sameNativeValue(base.get(row.id),row)),
       removed: [...earlier.keys()].filter(key => !claimed.has(key))};
   }
-  const tableEditStale="The saved table changed before the cell edit could be applied.";
+  // A cell edit made against a table that is no longer the saved one. The code says so to a reader that
+  // does not load this model (the folder session retries with whole records).
+  const staleTable=()=>new F.FormatError("table-edit-stale","The saved table changed before the cell edit could be applied.");
   function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state} = {}) {
     if (doc && doc.id !== base.header.id || settingsBefore && settingsBefore.id !== base.header.id)
       fail("The edit belongs to a different document.");
@@ -707,7 +736,7 @@ globalThis.WaffleFormat2Model = (() => {
     const editedTables=new Set();
     for(const edit of tableCells){
       const change=!removed.has(edit.id) && !editedTables.has(edit.id) && tableFormat().editCell(base,edit);
-      if(!change)fail(tableEditStale);
+      if(!change)throw staleTable();
       editedTables.add(edit.id);
       if(change.put)rows.push(change.put);else removed.add(change.remove);
     }
@@ -716,7 +745,7 @@ globalThis.WaffleFormat2Model = (() => {
       updateCount(-1);
     }
     for (let item of put) {
-      if(editedTables.has(item.id))fail(tableEditStale);
+      if(editedTables.has(item.id))throw staleTable();
       const prior = base.get(item.id), table = tableItem(item), previousTable = prior?.kind === "notebookTable";
       const order = validOrder(item.order) ? item.order : prior ? prior.order : (tail = between(tail));
       if (table || previousTable) {
@@ -1022,6 +1051,10 @@ globalThis.WaffleFormat2Model = (() => {
     ["savedQueries", "savedQuery"], ["savedViews", "savedView"], ["slides", "slide"],
     ["datasheets", "datasheetRef"], ["datasheetAnnotations", "datasheetAnnotation"]];
   const optionalProjectField = name => [...PROJECT_LISTS,...LINK_MAPS].some(([key,kind]) => key === name && F.isOptionalManifestKind(kind));
+  // Project fields the manifest does not store: the window's own state, the members (documents, library and layout
+  // blocks), and what other files keep. Every other field of a project is the manifest's, known to this version or not.
+  const UNSTORED = new Set([...LOCAL, "documents", "library", "layoutBlocks", "revisions", "revisionStore", "blobs", "sourceDrillPlots", "source"]);
+  const manifestField = key => !UNSTORED.has(key);
   function queryRecords() {
     if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../../kernel/records/design-query-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
@@ -1153,9 +1186,9 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function projectRows(project, manifestId, references, state, releases, previous) {
     const allocate = idPool([manifestId, ...references.map(ref => ref.id), ...releases.map(row => row.id)]);
-    const rows = [...references, ...releases], skip = new Set([...LOCAL, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
-      "format", "version", "formatVersion", "documents", "library", "layoutBlocks", "rules", "signals", "review",
-      "revisions", "releaseDescriptors", "revisionStore", "blobs", "sourceDrillPlots", "source"]);
+    // Fields stored as their own records, or not at all, are not project settings.
+    const rows = [...references, ...releases], skip = new Set([...UNSTORED, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
+      "format", "version", "formatVersion", "rules", "signals", "review", "releaseDescriptors"]);
     const savedSettings = new Map(), prior = previous && priorMembers(previous);
     if (previous) for (const row of previous.records()) if (row.kind === "projectSetting") savedSettings.set(row.key, row.id);
     function setting(key, value) {
@@ -1461,6 +1494,73 @@ globalThis.WaffleFormat2Model = (() => {
       if (put.length) member.file = F.edit(member.file, {put});
     }
   }
+  // A save's members as the editor model: the project its manifest names, with every document and
+  // library member read back the way a reopened project reads it (renderAsset aside).
+  function readBack(result) {
+    const {project, members} = manifest(result.manifest), names = new Map(members.map(m => [m.id, m.name]));
+    for (const {file} of result.files.slice(1)) {
+      const {kind, id} = file.header;
+      if (kind === "library") project.library.push(library(file));
+      else if (Object.hasOwn(F.documentSuffix, kind)) project.documents.push(document(file, {name: names.get(id), nativeAssets: true}));
+    }
+    return project;
+  }
+  // The live value as the file gives it back: the reader's values in the reader's key order (rule and
+  // room digests read the order), then what the file does not hold, kept from the live value (model
+  // and image payloads, source bookkeeping). Of the fields only the file supplies, the import takes the
+  // record IDs that name pins and pads (terminalProjection) and the copper basis a save certifies.
+  const fileFields = new Set([...terminalProjection, "copperBasis"]);
+  function asRead(live, read) {
+    const composite = value => value !== null && typeof value === "object";
+    if (!composite(live) || !composite(read)) return !composite(live) && !composite(read) && typeof live === typeof read ? read : live;
+    if (Array.isArray(live) || Array.isArray(read))
+      return Array.isArray(live) && Array.isArray(read) ? live.map((value, index) => asRead(value, read[index])) : live;
+    const out = {};
+    for (const key of Object.keys(read)) {
+      if (Object.hasOwn(live, key)) out[key] = asRead(live[key], read[key]);
+      else if (fileFields.has(key)) out[key] = read[key];
+    }
+    for (const key of Object.keys(live)) if (!Object.hasOwn(out, key)) out[key] = live[key];
+    return out;
+  }
+  // An import holds what its native file will hold. The project is written as its first save writes it
+  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
+  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
+  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
+  // import itself makes no pour stale. Returns the exact values the rounding dropped, which the first
+  // save binds as the import's precision residuals (fromEditor).
+  function quantize(project) {
+    assignMissingIds(project);
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true};
+    const read = readBack(writeProject(project, {}, state));
+    const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
+    project.documents = project.documents.map(doc => {
+      const back = documents.get(doc.id), items = new Map(back.items.map(item => [item.id, item]));
+      const quantised = asRead(doc, {...back, items: doc.items.map(item => items.get(item.id))});
+      if (!quantised.pcbDrawing?.pourSignatures) return quantised;
+      // The file keeps no live signatures: a verified pour is known by its copper basis.
+      const {pourSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
+      return {...quantised, pcbDrawing: drawing};
+    });
+    project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));
+    for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);
+    return state.residuals;
+  }
+  // A quantised import (quantize) hands its precision rows to its first save, as rows of that save's own.
+  // A value the save rounds itself has a newer exact value: its own row replaces the import's.
+  function withPrecision(residuals, precision) {
+    if (!precision?.rows?.length) return residuals;
+    const key = row => row.owner + "\0" + row.id + "\0" + row.property, own = new Set(residuals.map(key));
+    return [...precision.rows.filter(row => !own.has(key(row))).map(row => ({...row})), ...residuals];
+  }
+  // The save's writer: copper verified on the live values is certified again over the written ones.
+  function writeProject(project, options, state) {
+    // The live signature includes rule IDs. Verify it before assigning durable IDs,
+    // and certify only those contours against the canonical native records afterward.
+    const currentCopper = currentCertifiedPours(project);
+    assignRuleIds(project);
+    return buildFiles(project, options, state, currentCopper);
+  }
   function fromEditor(input, options = {}) {
     const translated = input?.format === "atrium" ? null : input?.model;
     let provenance = input?.provenance ?? options.provenance;
@@ -1482,11 +1582,12 @@ globalThis.WaffleFormat2Model = (() => {
       if (credit) definition.source = credit;
     }
     const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false};
-    // The live signature includes rule IDs. Verify it before assigning durable IDs,
-    // and certify only those contours against the canonical native records afterward.
-    const currentCopper = currentCertifiedPours(project);
-    assignRuleIds(project);
-    const result = buildFiles(project, options, state, currentCopper);
+    const result = writeProject(project, options, state);
+    if (provenance?.precision) {
+      const {precision, ...rest} = provenance;
+      if (state.trackResiduals) state.residuals = withPrecision(state.residuals, precision);
+      provenance = rest;
+    }
     const encodeModel = options.encodeModel ?? G.WaffleFormat2Models?.encode;
     const models = [...state.models.values()].map(model =>
       encodeModel ? {...model, bytes: encodeModel(model.raw)} : model);
@@ -1498,8 +1599,8 @@ globalThis.WaffleFormat2Model = (() => {
     return F.edit(project, {remove: ids});
   }
 
-  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField,
+  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
     parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, restoreResidual,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, tableEditStale, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();

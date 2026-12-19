@@ -36,6 +36,7 @@ self.onmessage = async ({data: message}) => {
       self.postMessage({requestId,ok:true,result:value},[value.bytes.buffer]);
     } else self.postMessage({requestId,ok:true,result:value});
   } catch (e) {
-    self.postMessage({requestId,ok:false,error:e?.message || String(e)});
+    // The error's code and member path, where its thrower gave them, travel with its message.
+    self.postMessage({requestId,ok:false,error:e?.message || String(e),code:e?.code,path:e?.path});
   }
 };

@@ -1,7 +1,7 @@
 "use strict";
 // Related components (Altium "Related Components"): a library part names its alternates (parts
 // that can replace it) and its associated hardware (heatsinks, sockets, screws, mating
-// connectors: parts fitted with it). Design › Library › Related Components…, MCP
+// connectors: parts fitted with it). Design › Library › Related components…, MCP
 // related_components. Stored on the library part (format 1.3), optional:
 //   def.related = [{kind:"alternate"|"associated", def?, mpn?, manufacturer?, qty?, note?}]
 // An entry names a library part (def, by id) or an orderable part (mpn). qty is per placed part
@@ -82,70 +82,61 @@ globalThis.WaffleRelated = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function button(text, act, variant, title) { const b = el("button", text, "ui-button"); b.type = "button"; b.onclick = act; if (variant) b.dataset.variant = variant; if (title) b.title = title; return b; }
-  function open(host) {
+  // One library part's alternates and hardware over the form that adds one; Add keeps the dialog open, its result and
+  // errors on the footer's status line. Enter in a field adds nothing, as on main (Add is no default action).
+  let shown = null;
+  async function open(host) {
+    const K = globalThis.WaffleUIKit || await WaffleLazy.need("WaffleUIKit");
     const p = host.project(), doc = host.doc(), sel = new Set(host.selection?.() || []);
     const placed = (doc?.items || []).find(i => sel.has(i.id) && i.kind === "part");
     let current = placed?.def || p.library[0]?.id || null;
-    document.querySelectorAll("dialog.related-components-dialog").forEach(x => x.close());
-    const d = el("dialog", null, "work-dialog ui-dialog related-components-dialog", {"aria-label": "Related components"});
-    const field = (label, input) => {
-      const row = el("label", null, "related-components-field ui-field-row");
-      input.classList.add("ui-field");
-      row.append(el("span", label), input);
-      return row;
+    if (shown?.open) shown.close();
+    const pick = K.select([...p.library].sort((a, b) => String(a.name).localeCompare(String(b.name))).map(x => [x.id, x.name]),
+      {value: current || "", label: "Library part", onChange: v => { current = v; paint(); }});
+    const kind = K.select(KINDS.map(k => [k, KIND_NAMES[k]]), {label: "Kind", onChange: () => syncQty()});
+    const lib = K.select([["", "Part number only"], ...p.library.map(x => [x.id, x.name])], {label: "Related library part"});
+    const text = (label, max) => { const f = K.field({label}); f.maxLength = max; return f; };
+    const mpn = text("Manufacturer part number", 120), mfr = text("Manufacturer", 120), note = text("Note", 500);
+    const qty = K.stepper({value: 1, min: 1, max: 1000, step: 1, label: "Quantity per part"});
+    const syncQty = () => { qty.input.disabled = kind.value !== "associated"; };
+    syncQty();
+    const rows = WaffleNavCommon.el("div"), back = WaffleNavCommon.el("p");
+    const say = (t, tone) => d.update({status: t ? K.statusLine(t, {tone}) : null});
+    const edit = (change, done) => {
+      try { host.edit(change, undefined, [{library: [current]}]); } catch (err) { say(err.message, "danger"); return false; }
+      done(); return true;
     };
-    const pick = el("select", null, null, {"aria-label": "Library part"});
-    for (const x of [...p.library].sort((a, b) => String(a.name).localeCompare(String(b.name)))) pick.add(new Option(x.name, x.id));
-    pick.value = current || "";
-    pick.onchange = () => { current = pick.value; paint(); };
-    const rows = el("div", null, "rel-rows"), back = el("p", null, "rel-back"), status = el("p", null, "rel-status", {role: "status", "aria-live": "polite"});
-    const say = t => { status.textContent = t; };
-    const kind = el("select", null, null, {"aria-label": "Kind"}); for (const k of KINDS) kind.add(new Option(KIND_NAMES[k], k));
-    const lib = el("select", null, null, {"aria-label": "Related library part"}); lib.add(new Option("— part number only —", ""));
-    for (const x of p.library) lib.add(new Option(x.name, x.id));
-    const mpn = el("input", null, null, {type: "text", maxlength: "120", placeholder: "MPN", "aria-label": "Manufacturer part number"});
-    const mfr = el("input", null, null, {type: "text", maxlength: "120", placeholder: "Manufacturer", "aria-label": "Manufacturer"});
-    const qty = el("input", null, null, {type: "number", min: "1", max: "1000", step: "1", value: "1", "aria-label": "Quantity per part"});
-    const note = el("input", null, null, {type: "text", maxlength: "500", placeholder: "Note", "aria-label": "Note"});
-    const syncQty = () => { qty.disabled = kind.value !== "associated"; }; kind.onchange = syncQty; syncQty();
-    const form = el("fieldset", null, "related-components-form", {"aria-label":"Related component to add"});
-    const addActions = el("div", null, "related-components-add");
-    addActions.append(button("Add", () => {
-      try {
-        const e = {kind: kind.value, ...(lib.value ? {def: lib.value} : {}), mpn: mpn.value, manufacturer: mfr.value, note: note.value, ...(kind.value === "associated" ? {qty: Math.max(1, Math.round(+qty.value || 1))} : {})};
-        host.edit(() => add(p, current, e), undefined, [{library: [current]}]);
-        mpn.value = mfr.value = note.value = ""; lib.value = ""; paint(); say("Added.");
-      } catch (err) { say(err.message); }
-    }, "primary"));
-    form.append(field("Kind",kind),field("Related library part",lib),field("Manufacturer part number",mpn),
-      field("Manufacturer",mfr),field("Quantity per part",qty),field("Note",note),addActions);
-    function paint() {
-      rows.replaceChildren(); back.textContent = "";
-      if (!current) { rows.append(el("p", "The library is empty.")); return; }
-      const items = list(p, current);
-      if (!items.length) rows.append(el("p", "No alternates or associated hardware yet.", "ui-empty rel-empty"));
-      for (const k of KINDS) {
-        const mine = items.filter(e => e.kind === k);
-        if (!mine.length) continue;
-        rows.append(el("h3", KIND_NAMES[k]));
-        for (const e of mine) {
-          const r = el("div", null, "rel-row");
-          r.append(el("span", e.label + (e.qty > 1 ? " × " + e.qty : "") + (e.missing ? " (not in the library)" : "")), el("span", e.note || "", "rel-note"),
-            button("Remove", () => { try { host.edit(() => remove(p, current, e.index), undefined, [{library: [current]}]); paint(); say("Removed."); } catch (err) { say(err.message); } }, "", "Remove this related component"));
-          rows.append(r);
-        }
-      }
+    function paint(focusAt) {
+      back.textContent = "";
+      if (!current) { rows.replaceChildren(K.empty({text: "The library is empty."})); return; }
+      const items = list(p, current), removers = [];
+      const groups = KINDS.map(k => [k, items.filter(e => e.kind === k)]).filter(([, mine]) => mine.length).map(([k, mine]) =>
+        K.section(KIND_NAMES[k], {quiet: true}, K.list(mine.map(e => {
+          const title = e.label + (e.qty > 1 ? " × " + e.qty : "") + (e.missing ? " (not in the library)" : "");
+          const drop = K.iconButton("delete", "Remove " + title, {size: "sm", run: () => edit(() => remove(p, current, e.index), () => { paint(items.indexOf(e)); say("Removed."); })});
+          removers.push(drop);
+          return K.row({title, detail: e.note || "", role: "listitem", reveal: false, actions: [drop]});
+        }), {role: "list", label: KIND_NAMES[k]})));
+      rows.replaceChildren(...(groups.length ? groups : [K.empty({text: "No alternates or associated hardware yet."})]));
+      // After a removal the focus stays in the list: the next row's Remove, or the library part when none is left.
+      if (focusAt != null) (removers[Math.min(focusAt, removers.length - 1)] || pick).focus();
       const by = usedBy(p, current);
+      back.hidden = !by.length;
       if (by.length) back.textContent = "Listed as related by: " + by.map(b => b.name + " (" + b.kinds.map(k => KIND_NAMES[k].toLowerCase()).join(", ") + ")").join(", ");
     }
-    const head = el("h2", "Related Components", "ui-dialog-title");
-    const foot = el("div", null, "work-actions"); foot.append(button("Close", () => d.close()));
-    d.append(head, field("Library part",pick), el("p", "Alternates can replace this part; associated hardware is fitted with it (heatsinks, sockets, screws, mating connectors).", "rel-help"), rows, back, form, status, foot);
-    d.addEventListener("close", () => d.remove(), {once: true});
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:head, body:[rows,back,form,status], actions:foot, initialFocus:pick});
-    document.body.append(d); paint(); d.showModal(); pick.focus();
+    const addEntry = () => {
+      const e = {kind: kind.value, ...(lib.value ? {def: lib.value} : {}), mpn: mpn.value, manufacturer: mfr.value, note: note.value,
+        ...(kind.value === "associated" ? {qty: Math.max(1, Math.round(+qty.input.value || 1))} : {})};
+      edit(() => add(p, current, e), () => { mpn.value = mfr.value = note.value = ""; lib.value = ""; paint(); say("Added."); });
+      return false;
+    };
+    const d = shown = WaffleShell.dialog({title: "Related components", labelWidth: 160,
+      body: [K.propRow("Library part", pick, {help: "Alternates can replace this part; associated hardware is fitted with it (heatsinks, sockets, screws, mating connectors)."}),
+        K.section("Alternates and hardware", {quiet: true}, rows, back),
+        K.section("Add a related component", {}, K.propRow("Kind", kind), K.propRow("Related library part", lib), K.propRow("Manufacturer part number", mpn),
+          K.propRow("Manufacturer", mfr), K.propRow("Quantity per part", qty), K.propRow("Note", note))],
+      actions: [{label: "Close", role: "dismiss"}, {label: "Add", role: "primary", default: false, run: addEntry}], initialFocus: pick});
+    paint();
     return d;
   }
   function install(host) { host.registerAction?.("related-components", () => open(host)); }

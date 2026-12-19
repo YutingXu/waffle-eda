@@ -323,6 +323,9 @@ globalThis.WaffleProposal = (() => {
         if (checkCurrent && !owner) fail("Operation " + (n + 1) + " refers to an object that is not in this project.");
         if ((o.target === "project" || o.target === "document") && CODE_FIELDS.has(o.path[0]))
           fail("Operation " + (n + 1) + " edits " + o.path[0] + ", which holds code. Proposals cannot change it.");
+        // A saved project keeps no frozen revision yet (issue 577, revisions-ui.js): no proposal releases one or changes one.
+        if (o.target === "project" && (o.path[0] === "revisions" || o.path[0] === "revisionStore"))
+          fail("Operation " + (n + 1) + " changes a frozen revision, which a saved project does not keep yet. Revisions cannot be released in this version.");
         if (o.target === "project" && ["documents", "library", "atriumCompat"].includes(o.path[0]) || o.target === "document" && o.path[0] === "items" ||
             (o.target === "item" || o.target === "document" || o.target === "library") && o.path[0] === "id")
           fail("Operation " + (n + 1) + " edits a protected field.");

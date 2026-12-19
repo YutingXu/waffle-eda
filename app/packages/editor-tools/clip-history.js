@@ -1,5 +1,5 @@
 "use strict";
-// Clipboard history: Window › Panels › Clipboard, Edit › Clipboard History… (Mod+Alt+V, a
+// Clipboard history: Window › Panels › Clipboard, Edit › Clipboard history… (Mod+Alt+V, a
 // picker at the cursor like Windows' Win+V). Lazy; selection-clipboard.js records every copy
 // and cut here when the clipboard is used.
 //
@@ -548,13 +548,10 @@ globalThis.WaffleClipHistory = (() => {
 
   // One row; the panel and the picker both use it. Design text goes in with textContent only.
   function row(e, o) {
-    const r = el("div", "ui-row ui-card-row clip-item"); r.setAttribute("role", "option"); r.id = o.prefix + e.id; r.dataset.id = e.id;
+    const r = el("div", "ui-row ui-card-row clip-item"); r.setAttribute("role", "option");
     if (e.id === currentId) r.classList.add("is-current");
     if (e.pinned) r.classList.add("is-pinned");
-    const d = host?.doc?.();
-    if (d && d.kind !== e.kind) r.classList.add("is-other-kind");
-    const thumb = el("canvas", "clip-thumb"); thumb.setAttribute("aria-hidden", "true"); thumb.width = 1; thumb.height = 1;
-    thumb.dataset.kind = e.kind;
+    const {frame, thumb} = thumbFrame(e);
     const text = el("div", "ui-dock-text");
     const top = el("div", "clip-line");
     top.append(el("span", "clip-name", nameOf(e)));
@@ -565,7 +562,6 @@ globalThis.WaffleClipHistory = (() => {
     if (e.source) src.append(el("span", "clip-source", e.source));
     src.append(el("time", "clip-time", ago(e.time)));
     text.append(top, meta, src);
-    const frame = el("div", "clip-frame"); frame.append(thumb, el("span", "ui-overlay-label clip-kind clip-kind-" + e.kind, kindName(e.kind)));
     r.append(frame, text);
     if (o.actions) {
       const acts = el("div", "clip-actions");
@@ -577,6 +573,14 @@ globalThis.WaffleClipHistory = (() => {
       acts.append(p, iconButton("clip-rename", "Rename (F2)", ICON.rename, () => startRename(e.id)), iconButton("clip-delete ui-dismiss-glyph ui-dismiss-glyph-small", "Delete (Delete)", null, () => doRemove(e.id)));
       (butter() ? text : frame).append(acts);
     }
+    return finishRow(r, e, o, thumb);
+  }
+  // What both rows share: the id, the tooltip (a clip of the other kind says where it pastes), dragging to a canvas
+  // and the thumbnail's artwork.
+  function finishRow(r, e, o, thumb) {
+    const d = host?.doc?.();
+    r.id = o.prefix + e.id; r.dataset.id = e.id;
+    if (d && d.kind !== e.kind) r.classList.add("is-other-kind");
     r.title = (o.title || "") + (d && d.kind !== e.kind ? " · " + kindName(e.kind) + " objects: paste them into a " + (e.kind === "pcb" ? "PCB layout" : "schematic") : "");
     r.draggable = true;
     r.addEventListener("dragstart", ev => {
@@ -586,6 +590,12 @@ globalThis.WaffleClipHistory = (() => {
     r.addEventListener("dragend", () => { dragging = null; });
     o.observe?.(thumb, e);
     return r;
+  }
+  function thumbFrame(e) {
+    const thumb = el("canvas", "clip-thumb"), frame = el("span", "clip-frame");
+    thumb.setAttribute("aria-hidden", "true"); thumb.width = 1; thumb.height = 1; thumb.dataset.kind = e.kind;
+    frame.append(thumb, el("span", "ui-overlay-label clip-kind clip-kind-" + e.kind, kindName(e.kind)));
+    return {frame, thumb};
   }
   let dragging = null;
 
@@ -614,12 +624,14 @@ globalThis.WaffleClipHistory = (() => {
     return true;
   }
   // Search applies to the panel and to the keyboard picker.
-  function searchBar(onChange) {
-    // The library search field (WaffleUIKit adopts it: clear button, Escape, match count) and a soft-fill Pinned toggle.
-    const bar=el("div","clip-search"),input=el("input","ui-field"),pins=el("button","ui-button clip-filter","Pinned");
-    input.type="search";input.placeholder="Search clipboard";input.setAttribute("aria-label","Search clipboard");
+  // The panel's bar has a soft-fill Pinned toggle; the picker's is a field with a quiet toggle at its end.
+  function searchBar(onChange,{picker=false}={}) {
+    // The library search field (WaffleUIKit adopts it: clear button, Escape, match count) and the Pinned toggle.
+    const bar=el("div",picker?"ui-field-with":"clip-search"),input=el("input","ui-field"),pins=el("button","ui-button clip-filter","Pinned");
+    input.type="search";input.placeholder=picker?"Filter clips":"Search clipboard";input.setAttribute("aria-label","Search clipboard");
     const field=WaffleUI.searchField(input);
     pins.type="button";pins.dataset.size="sm";pins.setAttribute("aria-pressed","false");
+    if(picker)pins.dataset.variant="quiet";
     input.oninput=onChange;pins.onclick=()=>{pins.setAttribute("aria-pressed",String(pins.getAttribute("aria-pressed")!=="true"));onChange();};
     bar.append(field,pins);
     return {bar,items:()=> {
@@ -643,7 +655,7 @@ globalThis.WaffleClipHistory = (() => {
       let saved=cache.get(e.id);
       if (!saved || saved.stamp!==stamp) {
         if(saved){surface.watch?.forget(saved.node.querySelector(".clip-thumb"));saved.node.remove();}
-        const node=row(e,{...options,observe:(target,clip)=>want(clip,target,surface.watch)});
+        const node=(options.make||row)(e,{...options,observe:(target,clip)=>want(clip,target,surface.watch)});
         saved={stamp,node};cache.set(e.id,saved);
       }
       const node=saved.node,selected=String(options.selected===e.id);
@@ -748,37 +760,44 @@ globalThis.WaffleClipHistory = (() => {
 
   // ------------------------------------------------------------------ picker (Mod+Alt+V)
   let picker = null, pickUi = null, pickSel = null, pointerAt = null;
-  function openPicker() {
+  // A picker row: the thumbnail leading it at its own size, the name and its Current badge, the counts, source and time as its
+  // detail, and Pinned as its meta.
+  function pickRow(K, e, o) {
+    const {frame, thumb} = thumbFrame(e);
+    const r = K.row({title:nameOf(e), lead:frame, meta:e.pinned ? "Pinned" : null,
+      detail:[butter() && e.media, describe(e.counts), e.source, ago(e.time)].filter(Boolean).join(" · ")});
+    r.classList.add("clip-item");
+    if (e.id === currentId) r.querySelector(".ui-row-title").append(" ", K.badge("Current", "success"));
+    return finishRow(r, e, o, thumb);
+  }
+  // The key hints in the footer status: inline keycaps from the keymap's own names.
+  function hints(K) {
+    const line = K.statusLine(""), text = line.querySelector(".ui-status-text");
+    for (const [key, verb, i] of [["Enter", "pastes", 0], ["Space", "copies", 1], ["P", "pins", 2]])
+      text.append(...(i ? [" · "] : []), WaffleShortcut.render(key, {variant:"inline-keycap", node:el("span")}), " " + verb);
+    return line;
+  }
+  async function openPicker() {
     if (!hasDOM()) return false;
     closePicker();
-    picker = el("dialog", "ui-popover clip-picker"); picker.setAttribute("aria-label", "Clipboard history");
-    const head = el("header", "clip-picker-head"), title = el("h2", null, "Clipboard history");
-    head.append(title, WaffleShortcut.render(binding("clipboard-picker"), {variant:"inline", node:el("span", "clip-picker-key")}));
-    const listBox = el("div", "ui-list ui-dock-list"); listBox.dataset.layout = "flush"; listBox.dataset.selectOnFocus = ""; listBox.setAttribute("role", "listbox"); listBox.setAttribute("aria-label", "Clipboard history"); listBox.tabIndex = 0;
-    const empty = emptyState();
-    const foot = el("p", "ui-dock-foot", "Enter pastes · Space copies · P pins · Esc closes");
-    const more = el("button", "clip-open-panel ui-button", "Open Clipboard panel"); more.type = "button"; more.dataset.size = "sm";
-    more.onclick = () => { closePicker(); toggle(true); };
-    const bar = el("div", "clip-picker-foot"); bar.append(foot, more);
-    const search=searchBar(paintPicker);
-    picker.append(head, search.bar, listBox, empty, bar);
-    WaffleShell.adoptDialog(picker, {title, body:[search.bar, listBox, empty], actions:bar});
-    doc.body.append(picker);
-    pickUi = {list: listBox, empty,search,watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
-    bindList(listBox, {panel: false});
-    const opened = picker;
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const listBox = K.list([], {label:"Clipboard history", fixed:true}); listBox.tabIndex = 0;
+    const empty = K.empty({}), search = searchBar(paintPicker, {picker:true});
+    const paste = {label:"Paste", role:"primary", run:() => { const id = pickSel; queueMicrotask(() => recopy(id, {paste:true})); }};
+    const opened = picker = WaffleShell.dialog({title:"Clipboard history", className:"clip-picker", body:[search.bar, listBox, empty], status:hints(K),
+      actions:[{label:"Open clipboard panel", role:"utility", run:() => { queueMicrotask(() => toggle(true)); }}, {label:"Cancel", role:"dismiss"}, paste],
+      initialFocus:listBox, onClose:() => { watch?.close(); if (picker === opened) { picker = null; pickUi = null; } }});
+    pickUi = {list:listBox, empty, search, paste:paste.button, make:(e, o) => pickRow(K, e, o), watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
     const watch = pickUi.watch;
-    picker.addEventListener("close", () => {
-      watch?.close();
-      opened.remove();
-      if (picker === opened) { picker = null; pickUi = null; }
+    bindList(listBox, {panel: false});
+    // A press outside the dialog closes it, as a picker at the pointer does.
+    picker.addEventListener("click", ev => {
+      const r = opened.getBoundingClientRect();
+      if (ev.target === opened && (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom)) closePicker();
     });
-    picker.addEventListener("click", ev => { if (ev.target === picker) closePicker(); });
     pickSel = currentId && find(currentId) ? currentId : entries[0]?.id || null;
-    picker.showModal();
     paintPicker();
     place();
-    listBox.focus({preventScroll: true});
     return true;
   }
   function place() {
@@ -791,18 +810,25 @@ globalThis.WaffleClipHistory = (() => {
   function paintPicker() {
     if (!pickUi) return;
     const visible=pickUi.search.items();if(!visible.some(e=>e.id===pickSel))pickSel=visible[0]?.id||null;
-    paintRows(pickUi,visible,{prefix:"clip-pick-",selected:pickSel,actions:false,title:"Click or Enter to paste"});
+    paintRows(pickUi,visible,{prefix:"clip-pick-",selected:pickSel,make:pickUi.make,title:"Click or Enter to paste"});
     pickUi.list.setAttribute("aria-activedescendant", pickSel ? "clip-pick-" + pickSel : "");
-    paintEmpty(pickUi.empty,visible);pickUi.list.hidden = !visible.length;
+    pickUi.list.hidden = !visible.length; pickUi.empty.hidden = !!visible.length; pickUi.paste.disabled = !pickSel;
+    if (!visible.length) {
+      const line = el("p");
+      if (entries.length) line.textContent = "No matching clips.";
+      else line.append(...emptyState().childNodes);
+      pickUi.empty.replaceChildren(...(entries.length ? [] : [el("p", "ui-empty-title", "No clips yet")]), line);
+    }
     pickUi.list.querySelector('[aria-selected="true"]')?.scrollIntoView?.({block: "nearest"});
   }
-  function closePicker() { if (picker?.open) picker.close(); else { picker?.remove(); picker = null; pickUi = null; } }
+  function closePicker() { if (picker?.open) picker.close(); }
 
   // ------------------------------------------------------------------ preferences page
   function prefsPage(P) {
     P.on?.("butter.visualHistory", paint);
     P.registerPage({id: "clipboard", title: "Clipboard", order: 7, keywords: "clipboard history copy paste pin recent", render(c, api) {
-      const g = api.group(c, "Clipboard history");
+      const g = api.group(c, "Clipboard history", {actions: [api.headAction("Clear clipboard history", () => { clear(false); say("Clipboard history cleared; pinned clips stay."); })]});
+      g.dataset.search = "clear clipboard history";
       const n = api.el("div", "prf-row"); n.dataset.search = "history size clipboard entries recent copies";
       const l = api.el("label", "prf-label", "Recent copies to keep"); l.htmlFor = "prf-clip-size";
       const input = api.el("input", "ui-field"); input.type = "number"; input.id = "prf-clip-size"; input.min = String(SIZE.min); input.max = String(SIZE.max); input.step = "1"; input.value = String(limit());
@@ -818,9 +844,6 @@ globalThis.WaffleClipHistory = (() => {
       const detail = api.el("small", "prf-help", "Store this history on your computer, outside the project.");
       detail.id = box.id + "-help"; box.setAttribute("aria-describedby", detail.id); k.append(kl, detail);
       g.append(k);
-      const b = api.el("div", "prf-row prf-link"); b.dataset.search = "clear clipboard history";
-      b.append(api.button("Clear clipboard history", () => { clear(false); say("Clipboard history cleared; pinned clips stay."); }, "prf-button"));
-      g.append(b);
     }});
     P.on?.("clipboard.", ({key}) => { if (key === PREF_SIZE) { trim(); changed(false); } schedule(); });
   }

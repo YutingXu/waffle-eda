@@ -663,3 +663,80 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.equal(dedupBodies.entries.length, 2, "C5: footprints with different bodies3d are not collapsed");
   console.log("PASS Round-2 C3/C4/C5/C6 KiCad library export regressions (alternate footprints, displayModes, pasteApertures, bodies3d, partSwapGroup)");
 }
+
+// Imported symbol arcs and Béziers and footprint arcs stay exact curves: the export writes the
+// source's own arc, bezier and fp_arc records, not the sampled points.
+{
+  const records = (tree, tag, out = []) => {
+    if (Array.isArray(tree)) { if (tree[0] === tag) out.push(tree); for (const k of tree) records(k, tag, out); }
+    return out;
+  };
+  // The same arc: the same middle and the same two ends, in either order (a symbol arc has no direction).
+  const ends = n => ["start", "mid", "end"].map(k => S.one(n, k).slice(1, 3).map(Number)), at = (p, q) => near(p[0], q[0], 1e-4) && near(p[1], q[1], 1e-4);
+  const sameArc = (a, b) => { const [s, m, e] = ends(a), [s2, m2, e2] = ends(b); return at(m, m2) && (at(s, s2) && at(e, e2) || at(s, e2) && at(e, s2)); };
+  const symText = `(kicad_symbol_lib (version 20220914) (generator test)
+ (symbol "CURVY" (in_bom yes) (on_board yes)
+  (property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
+  (property "Value" "CURVY" (at 0 0 0) (effects (font (size 1.27 1.27))))
+  (symbol "CURVY_1_1"
+   (arc (start 2.54 0) (mid 0 2.54) (end -2.54 0) (stroke (width 0.254) (type default)) (fill (type none)))
+   (arc (start 5.08 -2.54) (mid 3.5921 -6.1321) (end 0 -7.62) (stroke (width 0.254) (type default)) (fill (type none)))
+   (bezier (pts (xy 0 0) (xy 1 2) (xy 3 2) (xy 4 0)) (stroke (width 0.254) (type default)) (fill (type none)))
+   (pin input line (at -5.08 0 0) (length 2.54) (name "A" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27))))))))`;
+  const def = LI.readSymbols(symText, {file: "c.kicad_sym"}).symbols[0].def, paths = def.symbol.shapes.filter(s => s.kind === "path" && !s.pinArt && s.points.length > 2);
+  const C = globalThis.WaffleSchCurves;
+  assert.deepEqual(paths.map(s => !!C.arc(s) + "," + !!C.bezier(s)), ["true,false", "true,false", "false,true"], "symbol arcs and the bezier are exact curves");
+  const src = S.parse(symText), out = S.parse(LE.exportSymLib([def], {name: "c"}).content);
+  assert.equal(records(out, "polyline").length, 0, "no sampled polylines");
+  const [arcs, srcArcs] = [records(out, "arc"), records(src, "arc")];
+  assert.equal(arcs.length, 2);
+  for (const a of srcArcs) assert.ok(arcs.some(b => sameArc(a, b)), "symbol arc " + JSON.stringify(a.slice(1, 4)));
+  assert.deepEqual(records(out, "bezier").map(b => S.all(S.one(b, "pts"), "xy").map(p => p.slice(1).map(Number))), [[[0, 0], [1, 2], [3, 2], [4, 0]]], "the bezier's control points");
+
+  // The 2020 form (centre, radius and angles) is the same exact arc.
+  const radiusForm = LI.readSymbols(`(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
+   (arc (start 2 0) (end 0 2) (radius (at 0 0) (length 2) (angles 0 90)) (stroke (width 0.254)) (fill (type none))))))`, {file: "r.kicad_sym"}).symbols[0].def;
+  assert.ok(C.arc(radiusForm.symbol.shapes.find(s => s.kind === "path")), "a radius-form arc is exact");
+  for (const [a0, a1] of [[0, 330], [10, 355], [-90, 269], [45, 44]]) {
+    const def = LI.readSymbols(`(kicad_symbol_lib (version 20200908) (generator test) (symbol "R" (property "Reference" "U" (at 0 0 0)) (symbol "R_1_1"
+   (arc (start 0 0) (end 0 0) (radius (at 1 2) (length 3) (angles ${a0} ${a1})) (stroke (width 0.254)) (fill (type none))))))`, {file: "r.kicad_sym"}).symbols[0].def;
+    const g = C.arc(def.symbol.shapes.find(s => s.kind === "path"));
+    assert.ok(g && g.x === 1 && g.y === -2 && g.r === 3, "a radius-form arc from " + a0 + " to " + a1 + " is exact");
+    assert.ok(Math.abs(g.end - g.start - (((a1 - a0) % 360 + 360) % 360)) < 1e-9, "and keeps its sweep");
+  }
+  assert.ok(sameArc(records(S.parse(LE.exportSymLib([radiusForm], {name: "r"}).content), "arc")[0], ["arc", ["start", "2", "0"], ["mid", "1.4142", "1.4142"], ["end", "0", "2"]]));
+
+  const modText = `(footprint "ARCY" (version 20221018) (generator test) (layer "F.Cu")
+ (fp_arc (start -1 0) (mid 0 -1) (end 1 0) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+ (fp_arc (start -50 0) (mid 0 -50) (end 50 0) (stroke (width 0.12) (type solid)) (layer "F.Fab"))
+ (fp_arc (start 3 3) (mid 2.1213 5.1213) (end 0 6) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+ (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))`;
+  const fp = LI.readFootprint(modText, {file: "ARCY.kicad_mod", library: "X"}), fdef = fp.def || fp;
+  assert.ok(fdef.footprint.shapes.filter(s => s.kind === "path").every(s => A.pathArc(s)), "footprint arcs are exact");
+  const fout = S.parse(LE.exportFootprint(fdef, {}).content);
+  assert.equal(records(fout, "fp_line").length + records(fout, "fp_poly").length, 0, "no sampled lines");
+  const fArcs = records(fout, "fp_arc");
+  assert.equal(fArcs.length, 3);
+  for (const a of records(S.parse(modText), "fp_arc")) assert.ok(fArcs.some(b => sameArc(a, b)), "fp_arc " + JSON.stringify(a.slice(1, 4)));
+  console.log("PASS imported KiCad symbol and footprint curves export as the same arcs and Béziers");
+}
+
+// ------------------------------------------------------------------ KiCad 8 and later open the footprint, and it saves the same
+// A text that turns with its footprint writes "unlocked" inside its position: KiCad 8 and later read a
+// bare word after (at …) as (unlocked yes|no) and refuse the file. An arc's middle is written as one a
+// reader fits back to itself; this arc's moved by the last digit on every round trip.
+{
+  const modText = `(footprint "TURNS" (version 20221018) (generator test) (layer "F.Cu")
+ (fp_text user "\${REFERENCE}" (at 0 0.5 unlocked) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+ (fp_text user "KEY" (at 0 -0.5 90 unlocked) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+ (fp_arc (start 0.71016 1.955766) (mid -0.141759 1.807899) (end -0.799363 1.246484) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+ (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))`;
+  const save = text => LE.exportFootprint(LI.readFootprint(text, {file: "TURNS.kicad_mod", library: "X"}).def, {}).content;
+  const first = save(modText), second = save(first), third = save(second);
+  const texts = S.all(S.parse(first), "fp_text").filter(t => t[1] === "user");
+  assert.deepEqual(texts.map(t => S.one(t, "at").slice(1)), [["0", "0.5", "unlocked"], ["0", "-0.5", "90", "unlocked"]], "unlocked inside the position");
+  assert.doesNotMatch(first, /\) unlocked/, "never a bare word after the position");
+  assert.equal(third, second, "saved again, the same footprint");
+  assert.equal(second, first, "the same from its first save");
+  console.log("PASS KiCad footprint text that turns with its footprint, and arcs that save the same each time");
+}

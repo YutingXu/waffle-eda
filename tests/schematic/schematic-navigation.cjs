@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/kernel/model/hierarchy.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/shell/navigation/crossprobe.js");
 require("../../app/packages/onboarding-compat/altium-keys.js");
@@ -206,7 +207,7 @@ assert.equal(X.pinNet(project.documents[1], preview, placed, "preview"), "", "a 
   assert.equal(X.netOf(sch, ndefs, sch.items[4]), "", "unnamed power port has no net");
   let litNet = "", infoMsg = "";
   const prevHost = {
-    project:() => netProj, doc:() => sch, defs:() => ndefs, drag:() => null, revision:() => 0, highlight:() => litNet,
+    project:() => netProj, doc:() => sch, currentId:() => sch.id, defs:() => ndefs, drag:() => null, revision:() => 0, highlight:() => litNet,
     setHighlight:n => {litNet = n;}, clearHighlight:() => {const had = !!litNet; litNet = ""; return had;},
     info:m => {infoMsg = m;}, on() {}, registerAction() {}, addRenderer() {}
   };

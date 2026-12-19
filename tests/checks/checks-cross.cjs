@@ -1,7 +1,7 @@
 "use strict";
 // Cross-domain checks and projection (app/shell/problems-diagnostics/checks-cross.js):
 // cross.sync (Update PCB differences), cross.pinMatrix (the ERC matrix on board nets the schematic keeps
-// apart), cross.intent (signals missing on the board; the impedance-checks adapter seam),
+// apart), cross.intent (signals missing on the board; the intent-source adapter seam),
 // cross.footprintPins (pads without pins and the reverse), and board problems projected onto the sheet
 // (and schematic problems onto the board) as one badge per net or component.
 // Run: scripts/test-jsc.sh checks-cross   (or node tests/checks/checks-cross.cjs)
@@ -87,13 +87,38 @@ test("components not on the board: one finding per sheet, a marker off the part'
   K.clear();
 });
 
-test("intent: the adapter seam for impedance checks and other modules", () => {
+test("two boards, each implementing its own sheet: neither reports the other's components", () => {
+  const p = design(), board2 = {kind: "pcb", id: "b2", name: "Board 2", outline: [], items: [
+    {kind: "part", id: "bu3", def: "drv", ref: "U3", x: 10, y: 10, angle: 0, layer: "Top", link: "L3", pinNets: {"1": "", "2": "", "3": ""}}]};
+  p.documents.push({kind: "schematic", id: "s2", name: "Sheet 2", items: [{kind: "part", id: "su3", def: "drv", ref: "U3", x: 0, y: 0, angle: 0, link: "L3"}]}, board2);
+  const added = () => X.run(p, {checks: ["cross.sync"]}).list.filter(v => /not on the board/.test(v.text)).map(v => v.text).sort();
+  // Without stored scopes the populated boards share every sheet (Waffle.boardExpects): neither asks for the other's components.
+  assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "boards without a stored scope share the sheets");
+  // A component neither board holds is expected on each of them; once Board holds it, Board 2 stops asking,
+  // with Board 2 itself unchanged (its remembered comparison is keyed on what it expects).
+  const U = WaffleUndoStore, commit = () => { U.touch(p); U.sync(p); };
+  U.reset(); commit();
+  p.documents[2].items.push({kind: "part", id: "su9", def: "drv", ref: "U9", x: 40, y: 0, angle: 0, link: "L9"}); commit();
+  const both = added();
+  assert.ok(both.some(t => /^Board out of sync: 1 component on Sheet 2 not on the board \(U9\)$/.test(t)) && both.some(t => /^Board 2 out of sync: 1 component on Sheet 2 not on the board \(U9\)$/.test(t)), both.join("\n"));
+  p.documents[1].items.push({kind: "part", id: "bu9", def: "drv", ref: "U9", x: 40, y: 10, angle: 0, layer: "Top", link: "L9", pinNets: {"1": "", "2": "", "3": ""}}); commit();
+  assert.ok(!added().some(t => /U9/.test(t)), "another board taking the component updates this board's findings");
+  p.documents[1].items.pop(); p.documents[2].items.pop(); commit(); U.reset();
+  p.documents[1].sync = {scope: ["s"]}; board2.sync = {scope: ["s2"]};
+  assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "each board compares the sheet it implements (OUT2 is the design's own difference)");
+  delete p.documents[1].sync;
+  assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "an unscoped board leaves out the sheet Board 2 claims");
+});
+
+test("intent: the adapter seam for other modules' intent checks", () => {
   const p = design();
   X.intentSource({id: "test", run: (pp, b) => [{text: "USB_D: 78 Ω on L1, target 90 Ω ± 10 %", signal: "USB_D", severity: "error", objects: [{doc: b.id, id: "t1"}], at: [{doc: b.id, point: [20, 10]}], measure: {actual: 78, required: 90, limit: "min", unit: "Ω"}}]});
-  globalThis.WaffleImpedanceChecks = {check: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]};
+  X.intentSource({id: "width", run: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]});
+  // Impedance profile findings are DRC's (layout.width, layout.diffPairsRouting): the impedance module adds no cross rows.
+  globalThis.WaffleImpedanceChecks = {check: () => [{text: "a second copy of a DRC finding"}]};
   const list = X.run(p, {checks: ["cross.intent"]}).list;
   delete globalThis.WaffleImpedanceChecks;
-  assert.equal(list.length, 2);
+  assert.equal(list.length, 2, list.map(v => v.text).join("; "));
   const a = list.find(v => v.subject?.signal === "USB_D");
   assert.equal(a.severity, "error"); assert.equal(a.measure.unit, "Ω"); assert.deepEqual(a.raw.origin, {kind: "intent", source: "test"});
   assert.equal(list.find(v => v.check === "cross.intent.width").subject.net, "OUT1");
@@ -119,6 +144,29 @@ test("projection: board problems as one badge per net on the sheet, schematic pr
   const brd = X.projected(host, board);
   assert.ok(brd.length >= 1 && brd.every(b => b.problems.every(v => v.domain === "schematic")), "schematic problems at their footprints");
   K.clear();
+});
+
+// A repeated sheet places U1 as U1_CH1 and U1_CH2 (WaffleHierarchy.channelRefsFor): the pin check and both
+// projections match the board designators to the one schematic symbol.
+test("multichannel: channel designators find their schematic part in the pin check and both projections", () => {
+  const p = design(), [sheet, board] = p.documents, host = {project: () => p, docById: id => p.documents.find(d => d.id === id), doc: () => sheet};
+  p.documents.unshift({kind: "schematic", id: "top", name: "Top", items: [WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,2)", sheet: "s"})]});
+  sheet.items = sheet.items.filter(i => i.id !== "su2" && i.id !== "lab2");
+  board.items = [{...board.items[0], id: "bu1", ref: "U1_CH1", link: undefined}, {...board.items[0], id: "bu2", ref: "U1_CH2", x: 30, link: undefined}];
+  K.clear(); K.compiled(p, E.run(p));
+  try {
+    const fp = X.run(p).list.filter(v => v.check === "cross.footprintPins");
+    assert.equal(fp.length, 1, "U1_CH1's footprint is checked against U1's symbol");
+    assert.deepEqual(fp[0].objects.map(o => o.id), ["su1", "bu1"]);
+    K.publish("b", "drc", [{type: "clearance", ruleName: "Clearance", id: "bu2", at: [30, 10], actual: .1, required: .2, title: "Pad"}], v => K.fromDRC(v, "b"));
+    assert.deepEqual(X.projected(host, sheet).filter(b => b._partId).map(b => [b._partId, b.label]), [["su1", "U1_CH2"]], "a problem on U1_CH2 badges U1's symbol");
+    K.publish("s", "erc", [{key: "erc|su1", check: "schematic.test", source: "erc", severity: "warning", domain: "schematic", doc: "s", objects: [{doc: "s", id: "su1"}], at: [], text: "U1 warning"}], v => v);
+    assert.deepEqual(X.projected(host, board).map(b => b.label).sort(), ["U1_CH1", "U1_CH2"], "a problem on U1 badges every channel's footprint");
+    // A board that keeps the plain designator still matches the repeated sheet's symbol (WaffleHierarchy.boardRefs).
+    board.items = [{...board.items[0], ref: "U1"}];
+    K.clear(); K.compiled(p, E.run(p));
+    assert.deepEqual(X.run(p).list.filter(v => v.check === "cross.footprintPins").map(v => v.objects.map(o => o.id)), [["su1", "bu1"]], "plain U1 is checked against U1's symbol");
+  } finally { K.clear(); }
 });
 
 test("PCB projection ignores board-owned ERC and pending schematic hints without removing findings", () => {

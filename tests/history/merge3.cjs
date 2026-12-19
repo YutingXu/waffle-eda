@@ -94,6 +94,19 @@ function run() {
     assert.ok(!pcb(r.project).items.some(i => i.net === net), "no object is left on the old name");
     assert.equal(pcb(r.project).items.at(-1).id, "added-part", "theirs' new object keeps its place after its predecessor");
   }
+  // Every net tag kind (Waffle.isNetTag) carries a rename: theirs' new net label and off-sheet connector on CLK follow ours' CLK → SYSCLK.
+  {
+    const design = Waffle.project("Tag rename", WaffleParts.catalogue), sheet = sch(design);
+    sheet.items.push({id: "nl", kind: "netlabel", x: 0, y: 0, text: "CLK"}, {id: "os", kind: "offsheet", x: 10, y: 0, text: "CLK"});
+    const ours = clone(design), theirs = clone(design);
+    for (const i of sch(ours).items) if (i.text === "CLK") i.text = "SYSCLK";
+    sch(theirs).items.push({id: "nl2", kind: "netlabel", x: 0, y: 5, text: "CLK"}, {id: "os2", kind: "offsheet", x: 10, y: 5, text: "CLK"},
+      {id: "pw2", kind: "power", x: 20, y: 5, text: "CLK"});
+    const result = M.merge(design, ours, theirs);
+    assert.deepEqual(result.renames.ours, {CLK: "SYSCLK"});
+    assert.deepEqual(["nl", "os", "nl2", "os2", "pw2"].map(id => sch(result.project).items.find(i => i.id === id).text), Array(5).fill("SYSCLK"),
+      "new net labels, off-sheet connectors and power ports follow the merged rename");
+  }
   // A retarget beside a deletion is incomplete evidence for a net rename.
   {
     const design = Waffle.project("Partial net edit", WaffleParts.catalogue);
@@ -433,5 +446,4 @@ function run() {
   }
   console.log("PASS three-way merge: different parts auto-merge, the same part conflicts (ours/theirs/both), net rename + added part auto-merge, comments, deletes, document fields, driver entry, file layout, 25.6k board.");
 }
-globalThis.__testDone = Promise.resolve().then(run);
-globalThis.__testDone.catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(() => Promise.resolve().then(run));

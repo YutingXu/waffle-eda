@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT / "mcp"))
 sys.dont_write_bytecode = True
 from board_runner import BoardRunner, ToolLimit, jsc_cli_path, load_jsc, resolve
-from server import Server
+from server import Server, error_result
 import sys as _test_sys
 from pathlib import Path as _TestPath
 _test_sys.path.insert(0, str((_TestPath(__file__).resolve().parent / "../support").resolve()))
@@ -86,6 +86,34 @@ class BoardRunnerTests(unittest.TestCase):
                     finally:
                         server.close()
             self.assertEqual(authored_files(temp), before)
+
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_propose_planes_fails_without_its_track_width_modules(self):
+        # plane-planner.js sizes plane necks with IPC-2152 through WaffleCalc. Without either module the tool fails
+        # with the reason; it no longer returns wider IPC-2221 widths that hid the missing module (#239).
+        import board_runner
+        full = board_runner.resolve
+        with tempfile.TemporaryDirectory() as temp:
+            path = make_sample(temp)
+            for missing, message in (("calculators", "Track widths need the calculators module"),
+                                     ("ipc2152", "The IPC-2152 module (ipc2152.js) is not loaded.")):
+                with self.subTest(missing=missing):
+                    server = Server(path)
+                    server.board_runner = BoardRunner("jsc")
+                    self.addCleanup(server.board_runner.close)
+                    without = lambda names: [entry for entry in full(names) if entry[0] != missing]  # noqa: E731
+                    with patch.object(board_runner, "resolve", side_effect=without):
+                        with self.assertRaises(ValueError) as failed:
+                            server.call("propose_planes", {"mode": "plan"})
+                    result = error_result(failed.exception)
+                    self.assertTrue(result["isError"])
+                    self.assertEqual(result["structuredContent"]["error"]["code"], "tool_failed")
+                    self.assertIn(message, result["content"][0]["text"])
+            server = Server(path)
+            server.board_runner = BoardRunner("jsc")
+            self.addCleanup(server.board_runner.close)
+            nets = server.call("propose_planes", {"mode": "plan"})["nets"]
+            self.assertTrue(nets and all(n["method"].startswith("IPC-2152") for n in nets), nets)
 
     @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
     def test_in_process_performance_ignores_wall_clock_changes(self):
@@ -164,6 +192,37 @@ class BoardRunnerTests(unittest.TestCase):
         self.assertEqual(engines[0].report("board_connectivity",self.doc,[])["shorts"][0]["nets"],["USB+","USB-"])
         self.assertRaises(ValueError,engines[0].report,"unknown",self.doc,[])
 
+    def test_board_connectivity_joins_current_pours_under_the_project_rules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Pour.waffle"
+            pad = lambda ident, x: {"id":ident, "kind":"pad", "number":ident, "shape":"rect", "layer":"Top", "w":1, "h":1, "x":x, "y":10, "net":"GND"}
+            board = {"id":"pcb", "kind":"pcb", "name":"Board", "grid":0.25, "outline":[[0,0],[30,0],[30,20],[0,20]], "notes":[],
+                     "items":[pad("a", 5), pad("b", 25),
+                              {"id":"pour", "kind":"polygon", "layer":"Top", "net":"GND", "closed":True, "connectStyle":"direct",
+                               "points":[[2,2],[28,2],[28,18],[2,18]]}]}
+            write_design(path, {"name":"Pour", "documents":[board], "library":[]})
+
+            def airwires():
+                server = Server(path, read_only=True)
+                try:
+                    return server.call("board_connectivity", {"section":"airwires"})["totals"]["airwires"]
+                finally:
+                    server.close()
+
+            self.assertEqual(airwires(), 1)
+            server = Server(path, allow_write=True)
+            try:
+                # A rule book that differs from the defaults: the pour is then current only under the project's rules.
+                server.call("propose_rule_change", {"mode":"write", "changes":[{"action":"update", "rule_id":"width-1", "set":{"min":0.04}}]})
+                self.assertEqual([p["state"] for p in server.call("pour_polygons", {"mode":"write"})["pours"]], ["current"])
+            finally:
+                server.close()
+            self.assertEqual(airwires(), 0)
+            design = read_design(path)
+            next(i for i in design["documents"][0]["items"] if i["kind"] == "polygon")["points"][0] = [3,3]
+            write_design(path, design)
+            self.assertEqual(airwires(), 1, "a stale pour joins nothing")
+
     def test_first_nearby_query_uses_real_copper_on_both_runtimes(self):
         backends = []
         if load_jsc():
@@ -229,6 +288,30 @@ class BoardRunnerTests(unittest.TestCase):
                     finally:
                         server.close()
                     self.assertEqual(authored_files(temp), before)
+
+    def test_query_tool_builds_a_large_nearby_index_on_both_javascriptcore_engines(self):
+        # The jsc helper's timers never fire between calls: a build that paused on one waited out the tool limit.
+        backends = (["jsc"] if load_jsc() else []) + (["jsc-cli"] if jsc_cli_path() else [])
+        if not backends:
+            self.skipTest("JavaScriptCore is required")
+        anchor = {"id":"anchor", "name":"Anchor", "footprint":{"shapes":[], "courtyard":[-1,-1,1,1],
+                  "pads":[{"number":"1", "shape":"rect", "x":0, "y":0, "w":0.8, "h":0.8, "layer":"Top"}]}}
+        vias = [{"id":"v%d" % i, "kind":"via", "layer":"Multi", "x":i % 64 * 2, "y":i // 64 * 2 + 2, "diameter":0.4, "drill":0.2}
+                for i in range(4096)]
+        board = {**self.doc, "items":[{"id":"u3", "kind":"part", "def":"anchor", "ref":"U3", "value":"", "x":0, "y":0,
+                                       "angle":0, "layer":"Top"}, *vias]}
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"ATRIUM_MCP_TIMEOUT_S":"10"}):
+            path = write_design(Path(temp)/"Vias.waffle", {"name":"Vias", "format":"atrium", "version":1,
+                                                           "library":[anchor], "documents":[board]})
+            for backend in backends:
+                with self.subTest(backend=backend):
+                    server = Server(path, read_only=True)
+                    server.board_runner = BoardRunner(backend)
+                    try:
+                        result = server.call("query", {"query":"via near U3 within 1.5 mm", "document_id":"pcb"})
+                        self.assertEqual([row["id"] for row in result["untrusted_design_text"]["rows"]], ["v0", "v1"])
+                    finally:
+                        server.close()
 
     def test_packaged_mcp_resolves_sibling_app_scripts(self):
         ensure_native_host()
@@ -431,7 +514,7 @@ class BoardRunnerTests(unittest.TestCase):
             self.assertIn("folder_project", server.automation.SLOW_OPS)
             with patch.dict(os.environ, {"ATRIUM_MCP_MEMORY_MB": "3072"}):
                 self.assertEqual(server.automation.limits("import")[1], 3072 << 20)
-            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}}, None)) as tr:
+            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}, "report": {"kinds": [], "modelObjects": []}}, None)) as tr:
                 server.automation.tool_import_design({"paths": [path.name], "translator": "altium", "mode": "preview"})
                 self.assertEqual(tr.call_args.args[5], 2048 << 20)
 
@@ -443,7 +526,7 @@ class BoardRunnerTests(unittest.TestCase):
             with patch.object(server.folder, "run", wraps=server.folder.run) as frun, \
                  patch.object(server.folder, "export_originals") as f_orig, \
                  patch.object(server.automation, "js", side_effect=[({"modules": []}, None), ({"working": False}, "{}")]), \
-                 patch.object(server.automation.runner(), "translate", return_value=({"files": []}, None)):
+                 patch.object(server.automation.runner(), "translate", return_value=({"files": [], "report": {"kinds": [], "modelObjects": []}}, None)):
                 server.automation.loaded = (server.digest, server.automation.runner().generation)
                 with server.automation.translated_output("kicad", {}):
                     pass
@@ -539,6 +622,67 @@ class ScriptSandboxTests(unittest.TestCase):
         self.assertRaisesRegex(ToolLimit, "memory limit", context.run, (b"x",), "Grow", 30, 200 << 20)
         self.assertEqual(context.run((b"x",), "Ok", 5, 1 << 30), "x!")
 
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_configured_memory_limit_says_how_to_raise_it(self):
+        from board_runner import JavaScriptCore, MemoryLimit
+        context = JavaScriptCore(load_jsc(), ())
+        self.addCleanup(context.close)
+        context.evaluate("globalThis.Grow = function () { const a = []; for (;;) a.push(new Array(1e5).fill(1)); };")
+        with self.assertRaises(ToolLimit) as raised:
+            context.run((b"x",), "Grow", 30, MemoryLimit(200 << 20))
+        self.assertIn("set ATRIUM_MCP_MEMORY_MB (megabytes, now 200, at most 16384), for example to 400.", str(raised.exception))
+        self.assertEqual(MemoryLimit(16384 << 20).hint(), "")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Signals.PcbDoc"
+            shutil.copy2(ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc", path)
+            server = Server(path)
+            self.addCleanup(server.close)
+            with patch.dict(os.environ, {"ATRIUM_MCP_MEMORY_MB": "3072"}):
+                self.assertIn("now 3072", server.automation.limits("import")[1].hint())
+
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_text_decoder_polyfill_decodes_every_label_across_chunks(self):
+        from board_runner import JavaScriptCore
+        context = JavaScriptCore(load_jsc(), ("headless",))
+        self.addCleanup(context.close)
+        context.evaluate("globalThis.DecodeCases = json => JSON.stringify(JSON.parse(json).map(([label, options, bytes]) => {"
+                         "try { return new TextDecoder(label, options).decode(new Uint8Array(bytes)); } catch (e) { return '!' + e.name; } }));")
+        text = "a" * 8191 + "\U0001f600" + "\u00e9" * 9000 + "\u4e2d" + "\U0001f600" * 5000
+        undefined_1252 = (0x81, 0x8d, 0x8f, 0x90, 0x9d)
+        cases = [
+            ("utf-8", {}, b"", ""),
+            ("utf-8", {"fatal": True}, bytes(range(32, 127)) * 300, bytes(range(32, 127)).decode() * 300),
+            ("utf-8", {"fatal": True}, text.encode(), text),
+            ("utf-8", {}, b"\xef\xbb\xbfhi", "hi"),
+            ("utf-8", {"ignoreBOM": True}, b"\xef\xbb\xbfhi", "\ufeffhi"),
+            ("utf-8", {}, b"a\xffb\xed\xa0\x80c", "a\ufffdb\ufffd\ufffd\ufffdc"),
+            ("utf-8", {"fatal": True}, b"a\xffb", "!TypeError"),
+            ("utf-16le", {}, b"\xff\xfe" + text.encode("utf-16-le") + b"\x00", text + "\ufffd"),
+            ("utf-16be", {}, text.encode("utf-16-be"), text),
+            ("windows-1252", {}, bytes(range(256)) * 40,
+             "".join(chr(b) if b in undefined_1252 else bytes([b]).decode("cp1252") for b in range(256)) * 40),
+        ]
+        got = json.loads(context.run((json.dumps([[label, options, list(data)] for label, options, data, _ in cases]).encode(),), "DecodeCases"))
+        for (label, options, _, expected), value in zip(cases, got):
+            self.assertEqual(value, expected, (label, options))
+
+    @unittest.skipUnless(load_jsc(), "JavaScriptCore is required")
+    def test_text_decoder_polyfill_memory_stays_near_its_output(self):
+        # A new array per 8192-unit chunk held about six bytes per decoded byte in JavaScriptCore,
+        # which pushed a 95 MB import payload over the default MCP memory limit. The output string
+        # takes two bytes per character and the input one, so 64 MB stays well under 300 MB.
+        script = ("import resource, sys; sys.path.insert(0, %r)\n"
+                  "from board_runner import JavaScriptCore, load_jsc\n"
+                  "c = JavaScriptCore(load_jsc(), ('headless',))\n"
+                  "c.evaluate(\"globalThis.Decode = n => String(new TextDecoder('utf-8', {fatal: true}).decode(new Uint8Array(+n).fill(97)).length);\")\n"
+                  "base = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+                  "length = c.run((b'67108864',), 'Decode')\n"
+                  "scale = 1 if sys.platform == 'darwin' else 1024\n"
+                  "print(length, (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - base) * scale >> 20)\n") % str(ROOT / "mcp")
+        out = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True, timeout=300, check=True).stdout.split()
+        self.assertEqual(out[0], str(64 << 20))
+        self.assertLess(int(out[1]), 300)
+
     def test_child_processes_are_killed_at_the_deadline(self):
         from board_runner import _run_child
         started = time.monotonic()
@@ -593,6 +737,72 @@ class ScriptSandboxTests(unittest.TestCase):
                 # Ignores extensionless POSIX shim in `first` and resolves dotted executable via fallback PATHEXT.
                 self.assertEqual(safe_which("node"), os.path.abspath(os.path.join(second, "node.EXE")))
                 self.assertEqual(safe_which("python3.12"), os.path.abspath(os.path.join(second, "python3.12.EXE")))
+
+
+class SandboxEnvTests(unittest.TestCase):
+    """A sandboxed child gets none of the server's variables, except what Windows needs to start a process."""
+    PARENT = {"SystemRoot": "C:\\Windows", "windir": "C:\\Windows", "SystemDrive": "C:", "PATH": "C:\\Tools",
+              "USERPROFILE": "C:\\Users\\someone", "TEMP": "C:\\Users\\someone\\Temp", "GITHUB_TOKEN": "secret",
+              "ATRIUM_ALLOW_NODE_SCRIPTS": "1"}
+    WINDOWS = {"SYSTEMROOT": "C:\\Windows", "SYSTEMDRIVE": "C:", "WINDIR": "C:\\Windows"}
+
+    def test_sandbox_env_per_platform(self):
+        from board_runner import sandbox_env
+        with patch.dict(os.environ, self.PARENT, clear=True):
+            with patch.object(os, "name", "nt"):
+                self.assertEqual(sandbox_env(), self.WINDOWS)
+                self.assertEqual(sandbox_env({"EXTRA": "1"}), dict(self.WINDOWS, EXTRA="1"))
+            with patch.object(os, "name", "posix"):
+                self.assertEqual(sandbox_env(), {})
+
+    def test_extension_host_and_pdf_reader_start_with_the_sandbox_env(self):
+        import butter_datasheets
+        from board_runner import sandbox_env
+        import extensions
+        started = {}
+
+        def on_windows(extra=()):
+            with patch.object(os, "name", "nt"):
+                return sandbox_env(extra)
+
+        def run_child(command, parts, timeout, **options):
+            started["extension"] = options["env"]
+            return '{"ok":true,"result":{"extensions":[]}}\n'
+
+        def run(command, **options):
+            started["pdf"] = options["env"]
+            return subprocess.CompletedProcess(command, 0, b"{}", b"")
+
+        class Automation:
+            server = type("Server", (), {"read_only": True})()
+            def runner(self):
+                return type("Runner", (), {"node": "node"})()
+            def limits(self, op):
+                return 10, 1 << 28
+
+        with patch.dict(os.environ, self.PARENT, clear=True), \
+                patch("extensions.sandbox_env", on_windows, create=True), patch("board_runner.sandbox_env", on_windows), \
+                patch.object(extensions, "_node_major", return_value=24), \
+                patch.object(extensions, "_node_sandbox_flags", return_value=[]), \
+                patch.object(extensions, "_run_child", run_child), \
+                patch("board_runner.safe_which", return_value="node"), \
+                patch.object(butter_datasheets.subprocess, "run", run):
+            extensions.run_host(Automation(), "list", {}, b"")
+            butter_datasheets.extract("text", {}, b"")
+        self.assertEqual(started, {"extension": self.WINDOWS, "pdf": self.WINDOWS})
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required")
+    def test_extension_worker_uses_the_host_permission_flag(self):
+        # Node 20 to 22.12 accept only --experimental-permission, so the worker reuses the host's spelling.
+        script = """const {permissionFlag} = require(process.argv[1]);
+          const flags = [["--max-old-space-size=256", "--experimental-permission", "--allow-fs-read=/app"],
+                         ["--permission", "--allow-child-process"], ["--max-old-space-size=256"]];
+          console.log(JSON.stringify(flags.map(argv => { try { return permissionFlag(argv); } catch (e) { return e.message; } })));"""
+        out = subprocess.run([shutil.which("node"), "-e", script, str(ROOT / "mcp" / "extension-host.cjs")],
+                             capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(json.loads((out.stdout.splitlines() or ["null"])[0]), ["--experimental-permission", "--permission",
+                                                            "The extension host was started without Node's permission model."],
+                         out.stderr)
 
 
 if __name__ == "__main__":

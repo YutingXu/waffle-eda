@@ -103,8 +103,7 @@ globalThis.WafflePaneHost = (() => {
       const d = hooks.doc();
       hooks.assignSelection(linkedIds(d, oldDoc, oldIds));
       G.WaffleExtensions?.notify("activeDocumentChanged");
-      const tools = $("tools");
-      if (tools) p.stage.append(tools);
+      adoptFloats(p.stage);
       hooks.refresh();
       hooks.navEmit("document");
     }
@@ -238,11 +237,10 @@ globalThis.WafflePaneHost = (() => {
         activePane = first;
         first.docId = hooks.currentId();
         hooks.adoptPrimaryAfterSplitClose(first, cam);
-        const tools = $("tools");
-        if (tools) first.stage.append(tools);
       } else if (hooks.docById(p.docId)) {
         docViews.set(p.docId, {view: p.view.camera(), ...p.state});
       }
+      adoptFloats(first.stage);
       paneObserver.unobserve?.(p.canvas);
       G.WaffleCanvasGPU?.release?.(p.view.internals());
       p.view.dispose(); p.stage.remove(); $("canvas-sash")?.remove();
@@ -276,7 +274,7 @@ globalThis.WafflePaneHost = (() => {
         C?.shortcutTitle(toggle, label, hooks.shortcutBinding("split-toggle", kind));
         toggle.setAttribute("aria-label", label);
       }
-      const counterpartLabel = hooks.isPcb() ? "Split with Schematic" : "Split with Board";
+      const counterpartLabel = hooks.isPcb() ? "Split with schematic" : "Split with board";
       const label = G.WaffleI18n?.text?.(counterpartLabel, "menu") ?? counterpartLabel;
       for (const n of document.querySelectorAll('[data-action="split-counterpart"]')) {
         if (n.getAttribute("role") === "menuitem") {
@@ -383,5 +381,103 @@ globalThis.WafflePaneHost = (() => {
     };
   }
 
-  return Object.freeze({create, linkedIds, clampRatio, chromeAttribute, chromeFlag});
+  // ---- floating cards: a .ui-popover card (channel cards, Selection Memory, View Configuration) in a pane's stage,
+  // its parent. A card sits beside what it is about (anchor, a viewport rectangle): after it, else before it, else
+  // below or above it; with no anchor, at the stage's top end. It stays inside the stage and clear of the controls
+  // floating over the canvas: the Active Bar at the top, and the minimap, Insert at pointer and the touch modifiers
+  // at the bottom. When no place holds the whole card, its body scrolls in the height left. A card the user has
+  // dragged (data-moved) keeps its place, inside the stage, and its body scrolls in the height below it.
+  // The cards live here, with the panes, because a card that follows the active pane (Selection Memory, View
+  // Configuration) moves with the Active Bar when another pane becomes active or its pane closes (adoptFloats).
+  const EDGE = 8, MIN_CARD_H = 160, SHORT_CARD_H = 96;
+  const OBSTACLES = ".ui-canvas-tools, .palette-insert-launch, .cam-minimap, .touch-modifiers";
+  const cardAnchors = new WeakMap(), cardWatches = new WeakMap(), followers = new Set();
+  function placeCard(card, anchor = cardAnchors.get(card) || null) {
+    const stage = card.parentElement;
+    cardWatches.get(card)?.track();
+    if (!stage?.getBoundingClientRect || !card.offsetWidth) return;
+    cardAnchors.set(card, anchor);
+    card.style.maxBlockSize = "";
+    const sb = stage.getBoundingClientRect(), W = stage.clientWidth, H = stage.clientHeight, w = card.offsetWidth, h = card.offsetHeight;
+    // Controls floating over the stage, in stage pixels: those in its upper half push the card down, the rest
+    // end the card above them.
+    const obstacles = [...card.ownerDocument.querySelectorAll(OBSTACLES)].map(n => [n, n.getBoundingClientRect()])
+      .filter(([, r]) => r.width && r.height && r.right > sb.left && r.left < sb.right && r.bottom > sb.top && r.top < sb.bottom)
+      .map(([n, r]) => ({l: r.left - sb.left, r: r.right - sb.left, t: r.top - sb.top, b: r.bottom - sb.top, minimap: n.matches(".cam-minimap")}));
+    const room = (x, minimap = true) => {
+      let top = EDGE, bottom = H - EDGE;
+      for (const o of obstacles) {
+        if (x >= o.r || x + w <= o.l || (o.minimap && !minimap)) continue;
+        if (o.t + o.b < H) top = Math.max(top, o.b + EDGE);
+        else bottom = Math.min(bottom, o.t - EDGE);
+      }
+      return {top, bottom};
+    };
+    const clampX = x => Math.max(EDGE, Math.min(W - EDGE - w, x)), clampY = y => Math.max(EDGE, Math.min(H - EDGE - h, y));
+    const clear = ([x, y]) => [x, Math.max(y, room(x).top)];
+    const a = anchor && {l: anchor.left - sb.left, t: anchor.top - sb.top, r: anchor.right - sb.left, b: anchor.bottom - sb.top};
+    const end0 = G.getComputedStyle(stage).direction === "rtl" ? EDGE : W - EDGE - w; // the stage's top end
+    const spots = (a ? [[a.r + EDGE, clampY(a.t)], [a.l - EDGE - w, clampY(a.t)], [clampX(a.l), a.b + EDGE], [clampX(a.l), a.t - EDGE - h]] : [[end0, EDGE]]).map(clear);
+    const fits = ([x, y]) => x >= EDGE && x + w <= W - EDGE && y >= room(x).top && y + h <= room(x).bottom;
+    const moved = "moved" in card.dataset;
+    let [x, y] = moved ? [clampX(card.offsetLeft), Math.max(EDGE, Math.min(H - EDGE - Math.min(h, MIN_CARD_H), card.offsetTop))] : spots.find(fits) || [];
+    let end = moved ? H - EDGE : x === undefined ? 0 : room(x).bottom;
+    if (x === undefined) {
+      // Nothing holds the whole card: the first place, as high as it can go below the Active Bar, with a body that
+      // scrolls. Where that leaves less than SHORT_CARD_H above the bottom controls, the card covers the minimap.
+      x = clampX(spots[0][0]);
+      const {top, bottom} = room(x);
+      y = Math.max(top, Math.min(spots[0][1], bottom - h));
+      end = bottom - y >= SHORT_CARD_H ? bottom : room(x, false).bottom;
+    }
+    card.style.left = Math.round(x) + "px";
+    card.style.top = Math.round(y) + "px";
+    // A card is never shorter than MIN_CARD_H (or the stage below it): in a very short pane it covers what it must.
+    card.style.maxBlockSize = Math.floor(Math.max(end - y, Math.min(MIN_CARD_H, H - EDGE - y))) + "px";
+    if (x + w / 2 > W / 2) card.dataset.anchor = "right";
+    else delete card.dataset.anchor;
+  }
+  // A card follows its own growth (a warning, more rows, a touch screen's taller rows) and its stage's size (a window
+  // or a split pane resized): it is placed again, beside the same anchor. Its content (the part that scrolls) is
+  // watched as well as the card, as a card held to the height left does not grow itself. Only the card's current
+  // stage and rows are watched: a stage it left, or a row taken out, is let go. With follow, the card belongs to the
+  // active pane (adoptFloats).
+  function watchCard(card, content = card, {follow = false} = {}) {
+    if (follow) followers.add(card);
+    if (typeof ResizeObserver !== "function") return;
+    const size = () => [content.scrollHeight, card.offsetWidth, card.parentElement?.clientWidth, card.parentElement?.clientHeight].join();
+    let last = size(), stage = null;
+    const ro = new ResizeObserver(() => {
+      if (!card.isConnected) { ro.disconnect(); stage = null; return; }
+      if (size() === last) return;
+      placeCard(card);
+      last = size();
+    });
+    const track = () => {
+      if (card.parentElement === stage) return;
+      if (stage) ro.unobserve(stage);
+      stage = card.parentElement;
+      if (stage) ro.observe(stage);
+    };
+    cardWatches.set(card, {track});
+    for (const node of [card, ...content.children]) ro.observe(node);
+    track();
+    new MutationObserver(records => {
+      for (const r of records) for (const n of r.removedNodes) if (n.nodeType === 1) ro.unobserve(n);
+      for (const n of content.children) ro.observe(n);
+    }).observe(content, {childList: true});
+  }
+  // The active pane's floats: the Active Bar and the cards that follow it move into its stage, so a card stays open
+  // when another pane becomes active or its own pane closes.
+  function adoptFloats(stage) {
+    const tools = G.document.getElementById("tools");
+    if (tools && tools.parentElement !== stage) stage.append(tools);
+    for (const card of followers) {
+      if (!card.parentElement || card.parentElement === stage) continue; // never shown, or already here
+      stage.append(card);
+      placeCard(card);
+    }
+  }
+
+  return Object.freeze({create, linkedIds, clampRatio, chromeAttribute, chromeFlag, placeCard, watchCard});
 })();

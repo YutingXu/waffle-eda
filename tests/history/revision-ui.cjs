@@ -9,7 +9,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 const {setup} = require("../integration/integration.cjs");
 
 async function check(workers) {
-  const {window,document,ruleFiles,folders}=await setup();
+  const {window,document,ruleFiles,folders,writes}=await setup();
   const pool=globalThis.WaffleWorkerPool;
   globalThis.WaffleWorkerPool={...pool,script(name){
     const local=String(name).split("/").pop();
@@ -33,13 +33,15 @@ async function check(workers) {
     await until(()=>document.querySelector('dialog[open][aria-label="Change table"]'),"open change table");
   };
   const dialog=()=>node('dialog[open][aria-label="Change table"]');
-  const status=()=>node('[role="status"]',dialog()).textContent;
+  // The footer's status line, present once a comparison has something to say.
+  const status=()=>dialog().querySelector('[role="status"]')?.textContent||"";
   const button=(name,scope=dialog())=>{
     const n=[...scope.querySelectorAll("button")].find(b=>b.textContent.trim()===name);
     assert.ok(n,"missing button "+name+" in "+scope.textContent.slice(0,160));return n;
   };
   const list=()=>node('[role="listbox"][aria-label="Changed objects"]',dialog());
-  const options=()=>Array.from(list().querySelectorAll('[role="option"]'));
+  // With no matching change the body is the empty state, so the list is absent until a change matches again.
+  const options=()=>Array.from(dialog().querySelector('[role="listbox"][aria-label="Changed objects"]')?.querySelectorAll('[role="option"]')||[]);
   const selected=()=>node('[role="option"][aria-selected="true"]',list());
   const details=()=>node('[aria-label="Change details"]',dialog());
   const tick=()=>new Promise(resolve=>setTimeout(resolve,6));
@@ -143,7 +145,17 @@ async function check(workers) {
   assert.deepEqual(rowValues("Value"),["Value","18 kΩ","10 kΩ"]);
   assert.ok(node('svg[role="img"]',details()).getAttribute("aria-label").includes("Before and after"));
   assert.ok(list().querySelector('[role="group"][aria-label="'+board.name+'"]'));
-  await button("Choose project ZIP…").onclick();assert.equal(options().length,1);assert.deepEqual(rowValues("Value"),["Value","18 kΩ","10 kΩ"]);
+  await clickAndWait("Choose project ZIP…",()=>options().length===1);
+  // Loaded, the sources are the footer's utilities (before a comparison they are the empty state's own actions).
+  assert.ok([...dialog().querySelectorAll(".ui-split-foot-start button")].some(b=>b.textContent==="Choose project ZIP…"),"the loaded table offers its sources in the footer");
+  // Each report button writes its own format under its own name.
+  for(const [label,name,head] of [["Export Markdown","design-changes.md",/^# /],["Export HTML","design-changes.html",/^<!doctype html>/i],["Export JSON","design-changes.json",/^\{/]]){
+    const before=writes.length;button(label).click();
+    await until(()=>writes.length>before,label);
+    assert.equal(writes.at(-1).name,name,label+" names its file");
+    assert.match(String(writes.at(-1).text),head,label+" writes its format");
+  }
+  assert.doesNotThrow(()=>JSON.parse(writes.at(-1).text),"Export JSON writes JSON");assert.deepEqual(rowValues("Value"),["Value","18 kΩ","10 kΩ"]);
   const recreated=WaffleParts.example();recreated.id=live.id;
   await choose(recreated,"Recreated sensor.zip");
   await clickAndWait("Choose project ZIP…",()=>status().includes("Recreated sensor.zip")&&status().includes("No differences"));
@@ -220,24 +232,21 @@ async function check(workers) {
     assert.match(status(),/^HEAD .*Working design/);
 
     late=holdHead();
-    const lateHead=button("Compare with HEAD"), click=lateHead.onclick;
-    let operation;
-    lateHead.onclick=event=>{operation=click(event);};
-    lateHead.click();
+    button("Compare with HEAD").click();
     await until(late.pending,"pending native read before closing");
     assert.equal(status(),"Reading Git HEAD…");
-    button("Done").click();host.folderGitGrant=null;await openTable();
+    button("Close").click();host.folderGitGrant=null;await openTable();
     assert.ok(button("Compare with HEAD").hidden);
     await choose(earlier,"Earlier.zip");await clickAndWait("Choose project ZIP…",()=>status().includes("Earlier.zip"));
     const activeList=list(), activeRow=selected(), prior=status();
     activeRow.click();
     assert.equal(focused,activeList,"the user focused the new report's change list");
-    late.release();await operation;
+    late.release();for(let i=0;i<20;i++)await tick();
     assert.equal(status(),prior);
     assert.equal(selected(),activeRow);
     assert.equal(focused,activeList,"the late response does not move the new dialog's focus");
-    assert.equal(document.querySelectorAll("dialog.revision-dialog[open]").length,1);
-    button("Done").click();assert.deepEqual(await folders.save(),live);
+    assert.equal(document.querySelectorAll('dialog[open][aria-label="Change table"]').length,1);
+    button("Close").click();assert.deepEqual(await folders.save(),live);
   } finally {
     failed?.release(); late?.release();
     host.gitQuery=originalQuery;
@@ -250,5 +259,5 @@ async function run(){
   try {await check(workers);}
   finally {await Promise.all(workers.map(worker=>worker.terminate()));}
 }
-if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)require("../support/async-suite.cjs")(run);
 module.exports={run};

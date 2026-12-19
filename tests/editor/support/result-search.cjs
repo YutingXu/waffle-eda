@@ -40,7 +40,8 @@ async function find({page,type,repeat}) {
   for(let i=0;i<repeat;i++) {
     const target=refs[i%2];
     await type("project-find-matching-row",box,target.ref,t=>()=> {
-      const row=Array.from(document.querySelectorAll(".fr-hit")).find(e=>e.querySelector("mark")?.textContent===t.ref && e.querySelector(".fr-doc")?.textContent===t.doc);
+      // A result row: the match marked in its title, "kind · document" as its meta.
+      const row=Array.from(document.querySelectorAll('[data-tool-surface="find-replace"] .ui-list .ui-row')).find(e=>e.querySelector("mark")?.textContent===t.ref && e.querySelector(".ui-row-meta")?.textContent.endsWith(" · "+t.doc));
       return row?.getClientRects().length && t;
     },target);
   }
@@ -106,7 +107,7 @@ async function wizard({page,repeat,clipboard,measure,workload}) {
     // The stage repaints after parsing, building the symbol and fitting its camera.
     const proto=CanvasRenderingContext2D.prototype,fillText=proto.fillText;
     proto.fillText=function(s,...args){
-      if(this.canvas.matches(".sw-canvas")) window.waffleWizardText?.add(String(s));
+      if(this.canvas.matches('[aria-label="Symbol preview"]')) window.waffleWizardText?.add(String(s));
       return fillText.call(this,s,...args);
     };
   });
@@ -117,7 +118,7 @@ async function wizard({page,repeat,clipboard,measure,workload}) {
     await ta.focus(); await ta.press("ControlOrMeta+a");
     await measure("symbol-pin-paste-preview",{type:"paste",selector:".sw-paste"},({tag,n})=>{
       window.waffleWizardText=new Set();
-      return ()=>document.querySelector(".sw-preview .sw-note")?.textContent.startsWith(n+" pins") &&
+      return ()=>[...document.querySelectorAll("dialog.sw-dialog[open] p")].some(p=>p.textContent.startsWith(n+" pins")) &&
         Array.from(window.waffleWizardText).some(s=>s.includes(tag)) && n;
     },{tag,n},()=>page.keyboard.press("ControlOrMeta+v"));
   }

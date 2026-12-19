@@ -34,7 +34,7 @@ globalThis.WaffleTeardrops = (() => {
         const size = Math.min(i.w || 0, i.h || 0);
         if (size > 0 && !(i.drill >= size)) out.push({id: i.id, at: [i.x, i.y], r: size / 2, net: i.net || "", layer: i.layer || (i.drill > 0 ? "Multi" : "Top"), kind: "pad"});
       } else if (i.kind === "part" && o.pads) {
-        const fp = defs.get(i.def)?.footprint; if (!fp) continue;
+        const fp = Waffle.placedFootprint(defs, i, doc); if (!fp) continue;
         for (const p of fp.pads || []) {
           const size = Math.min(p.w || 0, p.h || 0); if (!(size > 0) || p.drill >= size) continue;
           const layer = p.layer || (p.drill > 0 ? "Multi" : i.layer || "Top");
@@ -97,6 +97,15 @@ globalThis.WaffleTeardrops = (() => {
     // Existing teardrops in scope are replaced; locked ones stay, and no copy is added next to them.
     const remove = pairs ? [] : doc.items.filter(i => isTeardrop(i) && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
     const kept = new Set(doc.items.filter(i => isTeardrop(i) && i.locked === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
+    // Track segments per layer and net in the spatial grid, for the T-junction search.
+    const lanes = new Map(), lane = t => t.layer + "\0" + (t.net || "");
+    if (o.tjunctions) {
+      for (const s of tracks) {
+        if (!lanes.has(lane(s))) lanes.set(lane(s), []);
+        for (let k = 1; k < s.points.length; k++) lanes.get(lane(s)).push({s, a: s.points[k - 1], b: s.points[k]});
+      }
+      for (const [key, list] of lanes) lanes.set(key, WaffleSpatial.create(list, e => [Math.min(e.a[0], e.b[0]), Math.min(e.a[1], e.b[1]), Math.max(e.a[0], e.b[0]), Math.max(e.a[1], e.b[1])]));
+    }
     const add = [], skipped = [];
     let world = null, rules = null;
     const R = globalThis.WaffleRouter;
@@ -112,8 +121,8 @@ globalThis.WaffleTeardrops = (() => {
       const ctx = C.makeContext(W, rules, {layer, hw: 0, net: nid, netName: net});
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
-      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, m = C.candidates(W, cx, cy, cx, cy, Math.hypot(x1 - x0, y1 - y0) / 2 + 1e-3, li, li);
-      for (const f of Array.from(W.qb.subarray(0, m))) {
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, m = C.candidates(W, cx, cy, cx, cy, Math.hypot(x1 - x0, y1 - y0) / 2 + 1e-3, li, li, "copper");
+      for (const f of W.qb.slice(0, m)) {
         if (W.own[f] < 0 || C.required(ctx, f) < 0) continue;
         if (inside([W.ax[f], W.ay[f]], pts)) return true;
       }
@@ -122,7 +131,7 @@ globalThis.WaffleTeardrops = (() => {
     // A failed check skips the teardrop: output copper is never added unchecked.
     const legal = (pts, layer, net) => {
       if (!world || !rules) return !(o.strict && o.clearance);
-      try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
+      try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net, target: "copper"}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
     };
     const emit = (anchorId, owner, c, r, track, end, u, room) => {
       const key = pairs && endKey(track.id, anchorId, end === 0 ? 0 : 1);
@@ -162,16 +171,11 @@ globalThis.WaffleTeardrops = (() => {
           continue;
         }
         if (!o.tjunctions) continue;
-        // T junction: this end lies on the interior of another same-net track segment.
-        for (const s of tracks) {
-          if (s === t || s.layer !== t.layer || (s.net || "") !== (t.net || "") || s.width < t.width) continue;
-          let hit = false;
-          for (let k = 1; k < s.points.length && !hit; k++) {
-            const a = s.points[k - 1], b = s.points[k];
-            if (A().nearSegment(p, a, b) < 1e-4 && dist(p, a) > s.width && dist(p, b) > s.width) hit = true;
-          }
-          if (hit && inScope(t.id, s.id)) { emit(s.id + "@" + round(p).join(","), s.id, p, s.width / 2 * 1.4, t, end, u, len); break; }
-        }
+        // T junction: this end lies on the interior of another same-net track segment (the first such
+        // track in board order, as the grid returns segments in the order they were added).
+        const on = lanes.get(lane(t)).query([p[0] - 1e-4, p[1] - 1e-4, p[0] + 1e-4, p[1] + 1e-4]).find(({s, a, b}) =>
+          s !== t && s.width >= t.width && A().nearSegment(p, a, b) < 1e-4 && dist(p, a) > s.width && dist(p, b) > s.width && inScope(t.id, s.id));
+        if (on) emit(on.s.id + "@" + round(p).join(","), on.s.id, p, on.s.width / 2 * 1.4, t, end, u, len);
       }
     }
     return pairs ? {add, remove, skipped, keys, ms: Date.now() - t0} : {add, remove, skipped, ms: Date.now() - t0};
@@ -200,7 +204,7 @@ globalThis.WaffleTeardrops = (() => {
     const path = s => { const pts = Array.isArray(s.points) && s.points.length ? GC.pathPoints(s, .001) || s.points : null; return pts?.length ? pts : null; };
     try {
       if (i.kind === "part") {
-        const fp = defs.get(i.def)?.footprint; if (!fp) return null;
+        const fp = Waffle.placedFootprint(defs, i); if (!fp) return null;
         let bySide = cache.get(fp); if (!bySide) cache.set(fp, bySide = new Map());
         const side = i.layer || "Top";
         let r = bySide.get(side);
@@ -342,51 +346,36 @@ globalThis.WaffleTeardrops = (() => {
 
   // ---------------------------------------------------------------- dialog
   let prefs = {...DEFAULTS};
-  function open(ctx) {
+  async function open(ctx) {
     if (ctx.doc.kind !== "pcb") { ctx.info?.("Open a PCB layout to add teardrops."); return; }
     document.querySelectorAll("dialog.teardrop-dialog").forEach(d => d.close());
-    const el = (t, x, c) => WaffleNavCommon.el(t, x, c);
-    const d = el("dialog", null, "ui-dialog message-dialog teardrop-dialog"); d.setAttribute("aria-label", "Teardrops");
-    const form = el("form"); form.method = "dialog";
-    const body = el("div", null, "ui-dialog-body");
-    const row = (label, input, unit) => {
-      const l = el("label", null, "teardrop-field ui-field-row");
-      input.classList.add("ui-field");
-      l.append(el("span", label));
-      if (unit) {
-        const measure = el("span", null, "ui-field-measure");
-        input.setAttribute("aria-label", label + " (" + unit + ")");
-        measure.append(input, el("span", unit, "ui-field-unit"));
-        l.append(measure);
-      } else l.append(input);
-      body.append(l);
-      return input;
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const percent = (label, v) => {
+      const box = K.field({type: "number", value: v, unit: "% of pad size", label}), n = box.querySelector("input");
+      n.dataset.numericUnit = "%"; n.min = "10"; n.max = "300"; n.step = "5";
+      return box;
     };
-    const select = (v, opts) => { const s = el("select"); for (const [k, t] of opts) s.add(new Option(t, k)); s.value = v; return s; };
-    const num = v => { const n = el("input"); n.type = "number"; n.dataset.numericUnit = "%"; n.min = "10"; n.max = "300"; n.step = "5"; n.value = String(v); return n; };
-    const check = (label, v) => { const l = el("label", null, "pcb-edit-check"), b = el("input", null, "ui-checkbox"); b.type = "checkbox"; b.checked = v; l.append(b, el("span", " " + label)); body.append(l); return b; };
-    form.append(el("h2", "Teardrops", "ui-dialog-title"), body);
-    const scope = row("Scope", select(ctx.selection?.length ? "selection" : "all", [["all", "All objects"], ["selection", "Selected objects only"]]));
-    const style = row("Style", select(prefs.style, [["curved", "Curved"], ["straight", "Straight (line)"]]));
-    const length = row("Length", num(prefs.length), "% of pad size"), width = row("Width", num(prefs.width), "% of pad size");
-    const pads = check("Pads", prefs.pads), vias = check("Vias", prefs.vias), tj = check("Track T-junctions", prefs.tjunctions);
-    const note = el("p", "Teardrops that would break clearance to other nets are skipped.", "side-note"); body.append(note);
-    const opts = () => ({scope: scope.value, selection: ctx.selection, style: style.value, length: +length.value || 100, width: +width.value || 90, pads: pads.checked, vias: vias.checked, tjunctions: tj.checked, project: ctx.project});
-    const btn = (t, f, variant) => { const b = el("button", t, "ui-button"); b.type = "button"; b.onclick = f; if (variant) b.dataset.variant = variant; return b; };
-    const actions = el("div", null, "ui-dialog-actions");
-    actions.append(btn("Cancel", () => d.close()),
-      btn("Remove", () => { const p = removePlan(ctx.doc, opts()); if (p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p)); ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : "")); d.close(); }, "danger"),
-      btn("Add", () => {
-        prefs = {...prefs, ...opts()}; delete prefs.selection; delete prefs.project;
-        let p; try { p = plan(ctx.doc, ctx.defs, opts()); } catch (e) { note.textContent = e.message; return; }
-        if (p.add.length || p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p));
-        const n = r => p.skipped.filter(s => s.reason === r).length, clr = n("clearance"), lk = n("locked");
-        ctx.info(p.add.length + " teardrops added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms."); d.close();
-      }, "primary"));
-    form.append(actions);
-    d.append(form); document.body.append(d); d.addEventListener("close", () => d.remove(), {once: true});
-    globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: scope, actions, defaultAction: false});
-    d.showModal();
+    const scope = K.select([["all", "All objects"], ["selection", "Selected objects only"]], {value: ctx.selection?.length ? "selection" : "all", label: "Scope"});
+    const style = K.select([["curved", "Curved"], ["straight", "Straight (line)"]], {value: prefs.style, label: "Style"});
+    const length = percent("Length", prefs.length), width = percent("Width", prefs.width);
+    const pads = K.checkbox("Pads", {checked: prefs.pads}), vias = K.checkbox("Vias", {checked: prefs.vias}), tj = K.checkbox("Track T-junctions", {checked: prefs.tjunctions});
+    const on = row => row.querySelector("input").checked, value = box => +box.querySelector("input").value;
+    const note = K.el("p", null, "Teardrops that would break clearance to other nets are skipped.");
+    const opts = () => ({scope: scope.value, selection: ctx.selection, style: style.value, length: value(length) || 100, width: value(width) || 90, pads: on(pads), vias: on(vias), tjunctions: on(tj), project: ctx.project});
+    const remove = () => { const p = removePlan(ctx.doc, opts()); if (p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p)); ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : "")); };
+    const add = () => {
+      prefs = {...prefs, ...opts()}; delete prefs.selection; delete prefs.project;
+      let p; try { p = plan(ctx.doc, ctx.defs, opts()); } catch (e) { note.textContent = e.message; return false; }
+      if (p.add.length || p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p));
+      const n = r => p.skipped.filter(s => s.reason === r).length, clr = n("clearance"), lk = n("locked");
+      ctx.info(p.add.length + " teardrops added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms.");
+    };
+    const rows = K.el("div");
+    rows.append(K.propRow("Scope", scope), K.propRow("Style", style), K.propRow("Length", length), K.propRow("Width", width),
+      K.propRow("Apply to", pads), K.propRow("", vias), K.propRow("", tj));
+    // Enter in a field does not add (as on main): adding changes the board, so it takes a press on Add.
+    WaffleShell.dialog({title: "Teardrops", size: "small", labelWidth: 120, className: "teardrop-dialog", body: [rows, note], initialFocus: scope,
+      actions: [{label: "Remove", run: remove}, {label: "Cancel", role: "dismiss"}, {label: "Add", role: "primary", default: false, run: add}]});
   }
   return Object.freeze({DEFAULTS, isTeardrop, shape, plan, rebuild, removePlan, apply, open});
 })();

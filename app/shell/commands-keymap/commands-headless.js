@@ -12,8 +12,7 @@
 // touches the DOM, storage or the network, and no argument is ever evaluated as code.
 //
 // Selection: commands that act on objects take `ids` (item IDs) and/or `designators`
-// (part references) in one document, `document_id` (default: the document that holds the
-// given `id` or first of `ids`, else the first document of the kind the command needs).
+// (part references) in one document, `document_id` (default: see docOf).
 // The editor's selection is replaced by these explicit lists; `select` and `find_similar`
 // return such lists. `where` gives a Design Query Language expression instead
 // (docs/query-language.md): the query package resolves it to ids once, before the command
@@ -26,18 +25,108 @@ globalThis.WaffleCommandsHeadless = (() => {
   const {read, allowsLockedRevision} = need("WaffleLegacyCommandContract", "shell/commands-keymap/legacy-command-contract.js");
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+  const appearance = () => need("WaffleSchAppearance", "packages/schematic-authoring/sch-appearance.js");
+  const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet"}, named = k => KIND_NAMES[k] || k;
+  // Keys agents send for an add_items field, and the field they mean.
+  const NEAR_KEYS = {hole: "drill", holeSize: "drill", drillSize: "drill", rotation: "angle"};
+  // The IDs of new items the server generated (WaffleUUID's format): an ID the caller chose is design text.
+  const newIds = items => items.map(i => i.id).filter(globalThis.WaffleUUID.isV7);
+  // A board's layer keys (WafflePCBAppearance, with the copper of its stack): key(name) -> the key or null; list for a refusal.
+  // A layer an item of the board already carries is its own key, so an item read from the board adds back on its layer.
+  function layersOf(doc, defs) {
+    const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), copper = need("WaffleStackup", "packages/pcb-stackup/stackup.js").copperLayers(doc, defs);
+    let carried = null;
+    return {key: name => PA.canonicalLayer(name, copper) ?? ((carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : null), list: PA.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
+  }
+  // A part's designator where the board draws it now, in the frame part.designator keeps (designator-place.js): the reference
+  // WafflePCBAppearance.partText draws while it shows (an imported label, refAt or the default anchor), centred on the ink
+  // WafflePCBText measures. A reference the board hides (an imported hidden label) is found too and comes back
+  // hidden, so resizing it does not show it. -> {x, y, angle, hidden?} or null when the part has none.
+  function drawnDesignator(doc, part, def) {
+    const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), T = need("WafflePCBText", "packages/pcb-editing/pcb-text.js");
+    for (const hidden of [false, true]) for (const t of PA.partText(doc, {...part, designator: undefined, ...(hidden ? {showRef: true} : {})}, def)) {
+      if (t.field !== "ref") continue;
+      const b = T.hitBox(t.text, {layer: t.text.layer}), q = A().rotate([(b[0] + b[2]) / 2 - part.x, (b[1] + b[3]) / 2 - part.y], -(part.angle || 0));
+      return {x: round(part.mirror ? -q[0] : q[0]), y: round(q[1]), angle: (((t.text.angle || 0) - (part.angle || 0)) % 360 + 360) % 360, ...(hidden ? {hidden} : {})};
+    }
+    return null;
+  }
+  // Schematic objects placed at exact mm stay there; ERC's offGrid check names those off the sheet grid.
+  const offGridWarning = (doc, items, defs) => doc.kind === "schematic" ? need("WaffleERC", "packages/erc/erc.js").offGridWarning(doc, items, defs) : null;
 
-  // Without document_id, the document that holds the given item (`id`, else the first of `ids`).
-  function docOf(p, a, kind) {
-    const fits = x => !kind || x.kind === kind, item = typeof a.id === "string" ? a.id : Array.isArray(a.ids) ? a.ids[0] : null;
-    const ref = a.document_id != null ? String(a.document_id).toLowerCase() : null;
-    const d = a.document_id != null
-      ? p.documents.find(x => x.id === a.document_id) || p.documents.find(x => x.name === a.document_id) ||
-        p.documents.find(x => String(x.name || "").toLowerCase() === ref)
-      : item != null && p.documents.find(x => fits(x) && x.items.some(i => i.id === item)) || p.documents.find(fits) || p.documents[0];
-    if (!d) fail(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no " + (kind === "pcb" ? "PCB layout." : kind === "schematic" ? "schematic." : "documents."));
-    if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document." : "Choose a schematic document.");
-    return d;
+  // add_items builds schematic objects as the editor and the authoring tools do: WaffleSchObjects.make
+  // fills what the caller leaves out (a power port's glyph from its net name, a port's io), and the
+  // caller's own fields win. Values the caller did not give and make leaves unset are dropped.
+  const schematicObject = (doc, i) => doc.kind === "schematic" && !!globalThis.WaffleSchObjects?.KINDS.has(i.kind);
+  const made = (i, fields) => Object.fromEntries(Object.entries({...WaffleSchObjects.make(i.kind, [i.x, i.y], fields), ...fields}).filter(([, v]) => v !== undefined));
+  // A part is made as the Place command makes one (Waffle.instantiate: angle, link, pinNets), the caller's fields winning.
+  const placed = (p, def, i) => ({...A().instantiate(p, def, [i.x, i.y], 0, i), ...i});
+  // The model validator says only that the project is invalid. Name the item it refuses (each new item
+  // is checked alone against its document) and, when one field decides it, that field: the first whose
+  // default (for a schematic object) or removal makes the item valid. The batch stays all-or-nothing.
+  function rejected(error, project, draft, added) {
+    const valid = item => {
+      try { A().validate(project, {normalize: false, scoped: new Map([[draft, [item]]])}); return true; } catch { return false; }
+    };
+    const idx = added.findIndex(item => !valid(item));
+    if (idx < 0) return error;
+    const item = added[idx], fallback = schematicObject(draft, item) ? made(item, {}) : {};
+    const field = Object.keys(item).filter(k => k !== "id" && k !== "kind").find(k => {
+      const trial = {...item};
+      if (Object.hasOwn(fallback, k) && fallback[k] !== item[k]) trial[k] = fallback[k]; else delete trial[k];
+      return valid(trial);
+    });
+    const S = globalThis.WaffleSchObjects, choices = S && {style: Object.keys(S.POWER), io: S.IO, side: S.SIDES}[field];
+    return Error("item[" + idx + "] (" + item.kind + ")" + (field ? ": " + field + " " + String(JSON.stringify(item[field])).slice(0, 80) + " is not valid" +
+      (choices && schematicObject(draft, item) ? "; it is one of " + choices.join(", ") : "") : " is not valid") + ". Nothing was added.");
+  }
+
+  // The document kind item kinds need. Board-only: the query package's PCB_ONLY_KINDS. Sheet-only: the schematic
+  // objects (WaffleSchObjects.KINDS), net tags, wires, junctions and image annotations, but not text frames and images,
+  // which a board holds too (model.js validate refuses only a frame, a widget, math or an asset image there). arg(i) names the argument of kinds[i].
+  // With groups, kinds may also be selection-filter groups (WafflePCBEdit KINDS on a board, SCH_KINDS on a sheet): one only a board
+  // or only a sheet has implies that document; one both have implies nothing.
+  // -> {kind, by: the first argument that needs it, with its kind} or null.
+  function impliedKind(kinds, arg, groups = false) {
+    const board = need("WaffleQueryFields", "packages/query/query-fields.js").PCB_ONLY_KINDS, objects = need("WaffleSchObjects", "packages/schematic-authoring/sch-objects.js").KINDS;
+    const sheet = k => (objects.has(k) || A().NET_TAG_KINDS.includes(k) || ["wire", "junction", "imageMarkup"].includes(k)) && k !== "textframe" && k !== "image", by = {};
+    const PE = groups && need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), has = (table, k) => table.some(([g]) => g === k);
+    const group = k => PE && has(PE.KINDS, k) !== has(PE.SCH_KINDS, k) ? (has(PE.KINDS, k) ? "pcb" : "schematic") : null;
+    kinds.forEach((k, i) => {
+      const on = board.has(k) ? "pcb" : sheet(k) ? "schematic" : group(k);
+      if (on) by[on] ??= arg(i) + " " + JSON.stringify(k);
+    });
+    if (by.pcb && by.schematic) fail(by.pcb + " goes on a PCB layout and " + by.schematic + " on a schematic sheet: send them in separate calls.");
+    const kind = by.pcb ? "pcb" : by.schematic ? "schematic" : null;
+    return kind && {kind, by: by[kind]};
+  }
+  // document_id, else the document holding every target given (`id`, `ids`, `designators`). With a kind (the command's
+  // or the one its item kinds imply), the first document of that kind holding them, else the first of that kind. Without,
+  // targets on several documents or none are refused, and with no target it is the first PCB layout, else the first document (as list_items).
+  function docOf(p, a, kind, implied) {
+    kind ||= implied?.kind;
+    if (a.document_id != null) {
+      const ref = String(a.document_id).toLowerCase();
+      const d = p.documents.find(x => x.id === a.document_id) || p.documents.find(x => x.name === a.document_id) ||
+        p.documents.find(x => String(x.name || "").toLowerCase() === ref) ||
+        fail("document_id: The project has no document " + a.document_id + ". list_documents lists the documents with their IDs.");
+      if (kind && d.kind !== kind) fail("document_id " + JSON.stringify(a.document_id) + (a.document_id !== d.name ? " (" + d.name + ")" : "") + " is a " + named(d.kind) + "; " +
+        (implied ? implied.by + " goes on a " : "this command takes a ") + named(kind) + ". list_documents lists the documents with their IDs.");
+      return d;
+    }
+    const ids = [typeof a.id === "string" ? a.id : null, ...(a.ids || [])].filter(id => id != null), refs = a.designators || [];
+    const holds = d => {
+      const byId = ids.length ? new Set(d.items.map(i => i.id)) : null, byRef = refs.length ? new Set(d.items.filter(i => i.kind === "part").map(i => String(i.ref).toUpperCase())) : null;
+      return ids.every(id => byId.has(id)) && refs.every(r => byRef.has(String(r).toUpperCase()));
+    };
+    if (kind || !ids.length && !refs.length)
+      return (ids.length || refs.length) && p.documents.find(d => d.kind === kind && holds(d)) || p.documents.find(d => d.kind === (kind || "pcb")) ||
+        (!kind && p.documents[0]) || fail("The project has no " + (kind ? named(kind) : "documents") + ".");
+    const held = p.documents.filter(holds), what = [["id", a.id], ["ids", a.ids], ["designators", refs]].filter(([, v]) => v?.length)
+      .map(([k, v]) => k + " " + [].concat(v).join(", ")).join(" and ");
+    if (held.length === 1) return held[0];
+    fail((held.length ? "More than one document holds " + what + " (" + held.map(d => d.name).join(", ") + ")" : "No one document holds " + what) +
+      ". Give document_id; list_documents lists the documents.");
   }
   // One run() at a time: the project a `where` is evaluated in, and what it resolved to.
   let active = null;
@@ -52,13 +141,18 @@ globalThis.WaffleCommandsHeadless = (() => {
     return hit.ids;
   }
   // The explicit selection: ids and designators, all of which must exist, or one where query.
-  function targets(doc, a, {required = true, min = 1} = {}) {
+  // idsArg: the argument the ids came in, which a refusal names.
+  function targets(doc, a, {required = true, min = 1, idsArg = "ids"} = {}) {
     if (a.where != null) return where(doc, a, min);
     const out = new Set(), byId = new Set(doc.items.map(i => i.id));
-    for (const id of a.ids || []) { if (!byId.has(id)) fail("Document " + doc.name + " has no object " + id + "."); out.add(id); }
+    for (const id of a.ids || []) {
+      if (!byId.has(id)) fail(idsArg + ": Document " + doc.name + " has no object with ID " + id + "." + (doc.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(id).toUpperCase()) ?
+        " " + id + " is a designator: pass it in designators." : " list_items lists the objects with their IDs."));
+      out.add(id);
+    }
     for (const ref of a.designators || []) {
       const hit = doc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === String(ref).toUpperCase());
-      if (!hit.length) fail("Document " + doc.name + " has no component " + ref + ".");
+      if (!hit.length) fail("designators: Document " + doc.name + " has no component " + ref + ". list_components lists the components with their designators.");
       for (const i of hit) out.add(i.id);
     }
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
@@ -91,11 +185,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     // ---------------------------------------------------------------- selection (read)
     query: {run: (p, a) => need("WaffleQuery", "packages/query/query.js").headless(p, a)},
     select: {run(p, a) {
-      const doc = docOf(p, a), defs = defsOf(p), kinds = a.kinds ? new Set(a.kinds) : null;
+      const doc = docOf(p, a, null, a.kinds && impliedKind(a.kinds, i => "kinds[" + i + "]", true)), defs = defsOf(p), kinds = a.kinds ? new Set(a.kinds) : null;
       const box = a.within;
-      const PE = globalThis.WafflePCBEdit;
+      const PE = kinds && need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js");
       const hits = doc.items.filter(i => {
-        if (kinds && !kinds.has(i.kind) && !(PE && kinds.has(PE.kindOf(i, doc.kind)))) return false;
+        if (kinds && !kinds.has(i.kind) && !kinds.has(PE.kindOf(i, doc.kind))) return false;
         if (a.layer != null && (i.layer || (i.kind === "part" ? "Top" : "")) !== a.layer) return false;
         if (a.net != null && i.net !== a.net && !Object.values(i.pinNets || {}).includes(a.net)) return false;
         if (a.locked != null && (i.locked === true) !== a.locked) return false;
@@ -110,6 +204,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     find_similar: {run(p, a) {
       const doc = docOf(p, a), defs = defsOf(p);
       const item = doc.items.find(i => i.id === a.id) || fail("Document " + doc.name + " has no object " + a.id + ".");
+      if (a.within_ids) targets(doc, {ids: a.within_ids}, {required: false, min: 0, idsArg: "within_ids"}); // each must be on the document
       if (doc.kind === "schematic") {
         // Schematic Find Similar (sch-similar.js): parts, pins (pin = a part's pin number), wires, labels, ports, power ports.
         const S = need("WaffleSchSimilar", "packages/schematic-authoring/sch-similar.js"), o = {pin: a.pin ?? null};
@@ -130,10 +225,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     find_replace: {readWhen: a => a?.replacement == null, run(p, a) {
       const F = need("WaffleFindReplace", "packages/editor-tools/find-replace.js");
       if (a.regex && a.query.length > 200) fail("Regular expressions are limited to 200 characters.");
-      const scope = a.scope || "project", doc = scope === "project" ? null : docOf(p, a);
-      const o = {query: a.query, scope, docId: doc?.id, selection: a.ids, matchCase: !!a.match_case, wholeWord: !!a.whole_word, regex: !!a.regex, fields: a.fields};
+      // document_id and ids are resolved whatever the scope: a wrong one is refused, never ignored.
+      const scope = a.scope || "project", doc = scope === "project" && a.document_id == null ? null : docOf(p, a);
+      const o = {query: a.query, scope, docId: scope === "project" ? undefined : doc?.id, selection: a.ids, matchCase: !!a.match_case, wholeWord: !!a.whole_word, regex: !!a.regex, fields: a.fields};
       if (o.scope === "selection" && !a.ids?.length) fail("Give ids for scope selection.");
-      if (o.scope === "selection") targets(doc, {ids: a.ids}); // every id must be on the searched document
+      if (a.ids?.length) targets(doc || docOf(p, a), {ids: a.ids}); // every id must be on the searched document
       const hits = F.search(p, o);
       const out = {hits: hits.length, matches: hits.slice(0, 200).map(h => ({document_id: h.docId, id: h.id, kind: h.kind, field: h.field, key: h.key, text: h.text}))};
       if (a.replacement == null) return out;
@@ -185,8 +281,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     union: {run(p, a) {
       const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a, "pcb");
-      const plan = PE.unionPlan(doc, targets(doc, a), a.op, a.primary);
-      if (!plan.set.length) fail(plan.message);
+      const ids = targets(doc, a), plan = PE.unionPlan(doc, ids, a.op, a.primary);
+      if (!plan.set.length) fail(plan.message + " ids, designators or where chose " + ids.length + " object" + (ids.length === 1 ? "" : "s") + ".");
       PE.applyUnion(doc, plan);
       return {document_id: doc.id, union_id: plan.unionId || null, objects: plan.set.length, message: plan.message};
     }},
@@ -213,12 +309,13 @@ globalThis.WaffleCommandsHeadless = (() => {
         for (const i of shown.length ? shown : plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
       }
       if (schPlaced.length) globalThis.WaffleWireEdit?.finish?.(doc, defsOf(p), schPlaced, {allowSplit: count === 1});
-      return {document_id: doc.id, added: added.length, items: added.slice(0, 500)};
+      return {document_id: doc.id, added: added.length, ids: newIds(added), items: added.slice(0, 500)};
     }},
 
     // ---------------------------------------------------------------- objects
     add_items: {run(p, a) {
-      const doc = docOf(p, a), used = new Set(p.documents.flatMap(d => d.items.map(i => i.id))), added = [];
+      const doc = docOf(p, a, null, impliedKind(a.items.map(i => i?.kind), i => "items[" + i + "].kind")), used = new Set(p.documents.flatMap(d => d.items.map(i => i.id))), added = [], layers = [];
+      const boardLayers = doc.kind === "pcb" ? layersOf(doc, defsOf(p)) : null;
       const numOk = v => typeof v === "number" && Number.isFinite(v);
       const strOk = v => typeof v === "string" && v.length > 0;
       const ptsOk = (pts, min) => Array.isArray(pts) && pts.length >= min && pts.every(q => Array.isArray(q) && q.length === 2 && numOk(q[0]) && numOk(q[1]));
@@ -228,10 +325,11 @@ globalThis.WaffleCommandsHeadless = (() => {
         "keepout", "keepoutRestrictions", "planeVoid"]);
       const kindKeys = {
         track: new Set(["points", "width", "arc", "teardrop", "sourcePour", "meander", "length"]),
-        wire: new Set(["points", "width", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
+        wire: new Set(["points", "width", "signal", "polarity", "tags", "netClass", "diffPair", "implicitNet", "schPaint"]),
         bus: new Set(["points", "width", "schPaint"]),
-        graphic: new Set(["points", "width", "arc", "closed", "fill", "strokeOutline", "regionShape", "teardrop", "sourcePour", "fillRect", "r", "style", "schPaint"]),
-        polygon: new Set(["points", "outline", "name", "clearance", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle",
+        graphic: new Set(["points", "width", "arc", "closed", "fill", "strokeOutline", "regionShape", "teardrop", "teardropTrack", "teardropAnchor",
+          "teardropStyle", "sourcePour", "fillRect", "r", "style", "schPaint"]),
+        polygon: new Set(["points", "width", "outline", "name", "clearance", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle",
           "reliefConductorWidth", "reliefEntries", "reliefAirGap", "reliefAngle", "minPrimLength", "arcApproximation", "islandAreaThreshold",
           "boardClearance", "pourIndex", "priority", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "neckWidth",
           "connectOverrides", "sourcePourOver", "powerPlane", "regionShape", "closed", "poured", "regions", "islands", "pourSignature"]),
@@ -241,19 +339,20 @@ globalThis.WaffleCommandsHeadless = (() => {
           "roundrectRadiusRatio", "poly", "padStack", "stackMode", "tent", "backdrill", "fabTestpoint", "assyTestpoint", "sourceDrillTool", "thermal",
           "relief", "expansion", "paste", "solderMask", "thermalVia", "maskExpansion", "pasteExpansion"]),
         part: new Set(["x", "y", "angle", "def", "ref", "value", "pinNets", "mirror", "unit", "part", "alt", "parameters", "paramShow",
-          "channel", "sourceLink", "link", "refAt", "valueAt", "model3d", "dnp", "excluded", "boardLabels", "hiddenBoardLabels", "bodies3d", "schPaint",
+          "channel", "channelGroup", "sourceLink", "link", "refAt", "valueAt", "showRef", "showValue", "designator", "footprintName", "displayMode",
+          "partChoices", "componentKind", "model3d", "dnp", "excluded", "excludeFromBOM", "boardLabels", "hiddenBoardLabels", "bodies3d", "schPaint",
           "padFabTestpoints", "padAssyTestpoints"]),
         label: new Set(["x", "y", "angle", "text", "size", "fontWidth", "width", "font", "strokeFont", "family", "bold", "italic",
           "justify", "align", "mirrored", "upright", "lineSpacing", "inverted", "frame", "margin", "barcode", "sourceTextBox", "schPaint"]),
         netlabel: new Set(["x", "y", "angle", "text", "size", "fontWidth", "width", "font", "strokeFont", "justify", "align",
           "signal", "polarity", "tags", "netClass", "diffPair", "autoName", "schPaint"]),
         power: new Set(["x", "y", "angle", "text", "style", "direction", "showName", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
-        port: new Set(["x", "y", "angle", "text", "io", "width", "height", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
-        offsheet: new Set(["x", "y", "angle", "text", "io", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
+        port: new Set(["x", "y", "angle", "text", "io", "width", "height", "harnessType", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
+        offsheet: new Set(["x", "y", "angle", "text", "io", "harnessType", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
         sheetsymbol: new Set(["x", "y", "w", "h", "name", "sheet", "file", "entries", "repeat", "schPaint"]),
-        junction: new Set(["x", "y", "schPaint"]),
+        junction: new Set(["x", "y", "auto", "schPaint"]),
         busentry: new Set(["x", "y", "angle", "size", "schPaint"]),
-        noerc: new Set(["x", "y", "angle", "schPaint"]),
+        noerc: new Set(["x", "y", "angle", "checks", "symbol", "color", "schPaint"]),
         textframe: new Set(["x", "y", "w", "h", "angle", "text", "size", "role", "note", "border", "fill", "math", "richText",
           "calculation", "widget", "sticky", "callout", "ink", "schPaint"]),
         image: new Set(["x", "y", "w", "h", "angle", "src", "asset", "name", "extent", "crop", "caption", "alt", "clip", "schPaint"]),
@@ -276,8 +375,12 @@ globalThis.WaffleCommandsHeadless = (() => {
           fail("track item[" + idx + "]: use arc: {kind: 'arc', c: [cx, cy], r, start, end, ccw} instead of bulge.");
         if ((i.kind === "graphic" || i.kind === "polygon") && Object.hasOwn(i, "isKeepout"))
           fail(i.kind + " item[" + idx + "]: use keepout: true (and optional keepoutRestrictions: 0..31), not isKeepout.");
-        if (doc.kind === "pcb" && (i.layer === "Top Overlay" || i.layer === "Bottom Overlay"))
-          fail("item[" + idx + "]: use canonical layer name 'Silk' or 'Bottom silk' instead of '" + i.layer + "'.");
+        // Only a layer key the board plots is stored (an unknown one never reaches a Gerber); a display or Altium name maps to its key.
+        if (doc.kind === "pcb" && i.layer != null) {
+          const key = boardLayers.key(i.layer);
+          if (!key) fail("items[" + idx + "].layer " + JSON.stringify(i.layer) + " is no layer of " + doc.name + ". Its layers: " + boardLayers.list + ".");
+          if (key !== i.layer) { layers.push({item: idx, given: i.layer, layer: key}); i.layer = key; }
+        }
         if (["track", "wire", "graphic", "bus"].includes(i.kind) && !ptsOk(i.points, 2))
           fail(i.kind + " item[" + idx + "]: requires points as [[x, y], ...] with at least 2 points" + (i.kind === "track" || i.kind === "graphic" ? " (or arc)" : "") + ".");
         if (i.kind === "polygon" && !ptsOk(i.points, 3))
@@ -295,6 +398,12 @@ globalThis.WaffleCommandsHeadless = (() => {
           fail("via item[" + idx + "]: requires x, y, and diameter > 0.");
         if (i.kind === "pad" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.w) || i.w <= 0 || !numOk(i.h) || i.h <= 0))
           fail("pad item[" + idx + "]: requires x, y, w > 0, and h > 0.");
+        if (i.kind === "image" && !i.asset) {
+          if (!numOk(i.x) || !numOk(i.y) || !numOk(i.w) || i.w <= 0 || !numOk(i.h) || i.h <= 0)
+            fail("image item[" + idx + "]: requires x, y, w > 0, and h > 0.");
+          if (!/^data:image\/[^,]+,.+/.test(typeof i.src === "string" ? i.src : ""))
+            fail("image item[" + idx + "]: src must be a data:image/... URL (such as data:image/png;base64,...), not " + String(JSON.stringify(i.src ?? null)).slice(0, 40) + ".");
+        }
         if ((i.kind === "label" || i.kind === "netlabel") && (!numOk(i.x) || !numOk(i.y) || !strOk(i.text)))
           fail(i.kind + " item[" + idx + "]: requires x, y, and non-empty text.");
         if (i.kind === "power") {
@@ -303,10 +412,13 @@ globalThis.WaffleCommandsHeadless = (() => {
           if (!strOk(i.text) && strOk(i.net))
             fail("power item[" + idx + "]: use text (not net) for the power port name, or use add_power_port.");
         }
+        if (i.kind === "junction" && Object.hasOwn(i, "auto") && i.auto !== true)
+          fail("junction item[" + idx + "]: auto is true (an automatic junction, as a read returns it) or absent (a manual one), not " + JSON.stringify(i.auto) + ".");
+        let def = null;
         if (i.kind === "part") {
           if (!numOk(i.x) || !numOk(i.y) || typeof i.ref !== "string" || typeof i.value !== "string")
             fail("part item[" + idx + "]: requires x, y, string ref, and string value.");
-          const def = p.library.find(d => d.id === i.def);
+          def = p.library.find(d => d.id === i.def);
           if (!def) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
           const primary = def.mirrorOf ? p.library.find(d => d.id === def.mirrorOf) || def : def;
           const placeable = globalThis.WaffleLibraryStore?.isPlaceable ? WaffleLibraryStore.isPlaceable(primary) : String(primary?.state || "").trim().toLowerCase() !== "obsolete";
@@ -317,19 +429,29 @@ globalThis.WaffleCommandsHeadless = (() => {
         const allowed = Object.hasOwn(kindKeys, i.kind) ? kindKeys[i.kind] : null;
         if (allowed) {
           const unknown = Object.keys(i).filter(k => !commonKeys.has(k) && !allowed.has(k));
-          if (unknown.length) fail(i.kind + " item[" + idx + "]: unknown key(s): " + unknown.join(", ") + ".");
+          if (unknown.length) fail("items[" + idx + "]." + unknown[0] + ": unknown key(s): " + unknown.join(", ") +
+            unknown.filter(k => allowed.has(NEAR_KEYS[k])).map(k => " (" + k + ": did you mean " + NEAR_KEYS[k] + "?)").join("") +
+            ". A " + i.kind + " takes " + [...allowed].join(", ") + "; every item also takes " + [...commonKeys].join(", ") + ".");
         }
-        added.push(i);
+        added.push(def ? placed(p, def, i) : schematicObject(doc, i) ? made(i, i) : i);
       }
-      const draft = {...doc, items: doc.items.concat(added)};
-      /** @type {(project: unknown, options: {normalize: boolean}) => Project} */
-      const validate = A().validate;
-      validate({...p, documents: p.documents.map(d => d === doc ? draft : d)}, {normalize: false});
+      const draft = {...doc, items: doc.items.concat(added)}, next = {...p, documents: p.documents.map(d => d === doc ? draft : d)};
+      try {
+        A().validate(next, {normalize: false});
+      } catch (error) {
+        throw rejected(error, next, draft, added);
+      }
       for (const item of added) doc.items.push(item);
-      return {document_id: doc.id, added: added.map(item => item.id)};
+      // Added junctions follow the rule for a moved or pasted one (WaffleWireEdit.finish): an automatic dot
+      // where no T needs it is removed, or made manual (a new id) where it joins wires that are otherwise apart.
+      const dots = doc.kind === "schematic" ? added.filter(i => i.kind === "junction") : [];
+      const manual = dots.length ? (globalThis.WaffleWireEdit?.finish?.(doc, defsOf(p), dots) || []).filter(i => !added.includes(i)) : [];
+      const live = new Set(doc.items);
+      const kept = [...added, ...manual].filter(item => live.has(item)), warning = offGridWarning(doc, kept, defsOf(p));
+      return {document_id: doc.id, added: kept.map(item => item.id), ids: newIds(kept), ...(layers.length ? {layers} : {}), ...(warning ? {warnings: [warning]} : {})};
     }},
     sheet_cross_refs: {run(p, a) {
-      // Tools › Cross References: the generated [sheet zone] text beside ports and off-sheet connectors.
+      // Tools › Cross references: the generated [sheet zone] text beside ports and off-sheet connectors.
       const CT = need("WaffleChannelTabs", "packages/schematic-authoring/channel-tabs.js");
       if (a.action === "clear") return {cleared: CT.clearCrossReferences(p)};
       need("WaffleSheetConnections", "packages/schematic-authoring/sheet-connections.js");
@@ -346,13 +468,12 @@ globalThis.WaffleCommandsHeadless = (() => {
     edit_components: {run(p, a) {
       if (!Array.isArray(a.changes) || !a.changes.length) fail("Give at least one component change.");
       const scopedDoc = a.document_id != null ? docOf(p, a) : null;
-      const fallbackDoc = scopedDoc || docOf(p, a);
       const defs = defsOf(p), PE = globalThis.WafflePCBEdit, updated = [], schBatches = new Map();
-      const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt"];
-      // Every where is resolved against the design as it was read, before the first change applies.
+      const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt", "designator_height", "show_ref"];
+      // Every where is resolved against the design as it was read, before the first change applies (without document_id, the query refuses).
       const selected = a.changes.map(c => {
         if (c?.where == null) return c?.expect_count != null ? fail(UNUSED_COUNT) : null;
-        return new Set(where(fallbackDoc, c, 1, !!scopedDoc, c.component_id != null || c.designator != null));
+        return new Set(where(scopedDoc, c, 1, !!scopedDoc, c.component_id != null || c.designator != null));
       });
       for (let idx = 0; idx < a.changes.length; idx++) {
         const c = a.changes[idx];
@@ -364,20 +485,25 @@ globalThis.WaffleCommandsHeadless = (() => {
             const hit = d.items.find(i => i.kind === "part" && i.id === c.component_id);
             if (hit) { targetDoc = d; matches = [hit]; break; }
           }
-          if (!matches.length) fail((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component " + c.component_id + ".");
+          if (!matches.length) {
+            const named = (scopedDoc ? [scopedDoc] : p.documents).some(d => d.items.some(i => i.kind === "part" && String(i.ref).toUpperCase() === String(c.component_id).toUpperCase()));
+            fail((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component with ID " + c.component_id + "." +
+              (named ? " " + c.component_id + " is a designator: pass it as designator (with document_id)." : " list_components lists the components with their IDs."));
+          }
         } else if (c.designator != null) {
-          targetDoc = fallbackDoc;
+          targetDoc = scopedDoc || docOf(p, {designators: [c.designator]});
           const want = String(c.designator).toUpperCase();
           matches = targetDoc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === want);
           if (!matches.length) fail("Document " + targetDoc.name + " has no component " + c.designator + ".");
         } else if (c.where != null) {
-          targetDoc = fallbackDoc;
+          targetDoc = scopedDoc;
           matches = targetDoc.items.filter(i => selected[idx].has(i.id));
           if (matches.some(i => i.kind !== "part")) fail("changes[" + idx + "]: the where query must select components, for example part where value = \"10k\".");
           const single = ["ref", "x", "y"].filter(k => c[k] != null);
           if (matches.length > 1 && single.length) fail("changes[" + idx + "]: " + single.join(", ") + " cannot be set on the " + matches.length + " components the where query selects.");
         } else {
-          fail("changes[" + idx + "] requires component_id, designator or where.");
+          fail("changes[" + idx + "] requires component_id, designator or where" + (c.ref != null ? ": ref renames the component and designator selects it, so " +
+            JSON.stringify({ref: c.ref}) + " alone names no component (to select it, pass designator " + JSON.stringify(c.ref) + ")." : "."));
         }
         for (const item of matches) {
           if (item.locked === true && !a.include_locked)
@@ -416,6 +542,16 @@ globalThis.WaffleCommandsHeadless = (() => {
             if (lk) item.link = lk; else delete item.link;
           }
           if (c.dnp != null) { if (c.dnp) item.dnp = true; else delete item.dnp; }
+          // The board designator's text height (its stroke follows the height, WaffleDesignators.metrics) and whether it shows.
+          // A part with no placed designator gets one where the board draws its reference now, so it stays drawn at the new height.
+          if (c.designator_height != null) {
+            if (targetDoc.kind !== "pcb") fail("changes[" + idx + "].designator_height sets a PCB designator's text height; " + (item.ref || item.id) + " is on schematic sheet " + targetDoc.name + ". Pass a PCB layout's document_id.");
+            const {hidden, ...placed} = Number.isFinite(item.designator?.x) && Number.isFinite(item.designator?.y) ? item.designator :
+              drawnDesignator(targetDoc, item, defs.get(item.def)) || fail("changes[" + idx + "].designator_height: the board draws no designator for " + (item.ref || item.id) + " to resize. Run place_designators first.");
+            item.designator = {...placed, height: c.designator_height};
+            if (hidden) item.showRef = false;
+          }
+          if (c.show_ref != null) { if (c.show_ref) delete item.showRef; else item.showRef = false; }
           if (Object.hasOwn(c, "parameters")) {
             if (c.parameters === null) delete item.parameters;
             else {
@@ -446,7 +582,9 @@ globalThis.WaffleCommandsHeadless = (() => {
         if (d?.kind === "pcb" && PE?.settle) try { PE.settle(d, p, defs); } catch {}
       }
       A().validate(p, {normalize: false});
-      return {document_id: scopedDoc ? scopedDoc.id : touchedDocs.size === 1 ? updated[0].document_id : null, updated, count: updated.length, ...(split ? {split_wire: true} : {})};
+      const warnings = [...schBatches].map(([sd, batch]) => { const live = new Set(sd.items); return offGridWarning(sd, [...new Set(batch.moved)].filter(i => live.has(i)), defs); }).filter(Boolean);
+      return {document_id: scopedDoc ? scopedDoc.id : touchedDocs.size === 1 ? updated[0].document_id : null, updated, count: updated.length, ...(split ? {split_wire: true} : {}),
+        ...(warnings.length ? {warnings} : {})};
     }},
 
     // ---------------------------------------------------------------- document settings
@@ -465,14 +603,24 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (a.on) doc.hopOvers = true; else delete doc.hopOvers;
       return {document_id: doc.id, hop_overs: !!a.on};
     }},
+    // Properties › Document settings › Sheet size and Orientation, through the inspector's writer. Without
+    // size and orientation it reads the setup.
+    sheet_setup: {readWhen: a => a?.size == null && a?.orientation == null, run(p, a) {
+      const doc = docOf(p, a, "schematic"), before = appearance().sheetSetup(doc);
+      if (a.size == null && a.orientation == null) return {document_id: doc.id, ...before};
+      return {document_id: doc.id, before, ...appearance().setSheetSetup(doc, a)};
+    }},
     add_document: {run(p, a) {
       const name = a.name.trim() || fail("Give the document a name.");
       const key = name.toLowerCase();
       if (p.documents.some(d => String(d.name || "").toLowerCase() === key)) fail("A document is already named " + name + ".");
+      const setup = a.size != null || a.orientation != null;
+      if (setup && a.kind !== "schematic") fail((a.size != null ? "size" : "orientation") + " sets up a schematic sheet; kind is \"" + a.kind + "\", so leave it out or use kind \"schematic\".");
       const d = A().sheet ? A().sheet(a.kind, name) : null;
       if (!d) fail("This build cannot create documents.");
+      const sheet = setup ? appearance().setSheetSetup(d, a) : null;
       p.documents.push(d);
-      return {document_id: d.id, kind: d.kind, name: d.name};
+      return {document_id: d.id, kind: d.kind, name: d.name, ...(sheet ? {sheet} : {})};
     }},
     rename_document: {run(p, a) {
       const doc = docOf(p, a), name = a.name.trim() || fail("Give the document a name.");
@@ -513,7 +661,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     // Board revisions and variant edits (revisions.js; mcp/commands.py loads it with every command).
     list_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("list_revisions", p, a); }},
-    variant_bom: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_bom", p, a); }},
+    variant_bom: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_bom", p, a, {page}); }},
     compare_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("compare_revisions", p, a); }},
     new_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("new_revision", p, a); }},
     release_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("release_revision", p, a); }},
@@ -587,6 +735,9 @@ globalThis.WaffleCommandsHeadless = (() => {
       const D = need("WaffleDiffPair", "packages/pcb-routing/diffpair.js"), R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (a.gap_mode === "custom" && !(a.gap > 0)) fail("Give a gap for gap_mode custom.");
       const o = {ids: targets(doc, a, {required: !a.pair}), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p};
+      // The objects retrace takes a pair from (diffpair.js retrace): one on a net of a differential pair.
+      if (!a.pair && !o.ids.some(id => { const t = doc.items.find(i => i.id === id); return t?.net && D.find(doc, t.net, o); }))
+        fail("ids, designators or where chose nothing on a net of a differential pair. Choose its tracks, or give pair.");
       if (a.width > 0) o.width = a.width;
       if (a.pair) o.pair = a.pair;
       const plan = D.retrace(doc, defsOf(p), o);
@@ -655,6 +806,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const row = r => ({id: r.id, name: r.name, points: r.points, members: Ro.members(doc, r).map(i => i.ref || i.id), ...(r.componentClass ? {component_class: r.componentClass} : {}), ...(r.channel ? {channel: r.channel} : {})});
       if (a.action === "add") {
         if (!a.points) fail("Give the room's points.");
+        if (new Set(a.points.map(q => q.join(","))).size < 3) fail("points needs at least three distinct vertices for a room.");
         const bound = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : a.empty ? [] : undefined;
         const room = Ro.add(doc, {points: a.points, name: a.name, members: bound, componentClass: a.component_class, channel: a.channel, project: p});
         return {document_id: doc.id, room: row(room)};
@@ -687,7 +839,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     swap_footprint: {run(p, a) {
       const S = need("WaffleSwap", "packages/library/component-swap.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), ids = targets(doc, a);
-      const part = doc.items.find(i => i.id === ids[0] && i.kind === "part") || fail("Give a component.");
+      const part = doc.items.find(i => i.id === ids[0] && i.kind === "part") || fail("ids, designators or where chose no component on " + doc.name + ".");
       const target = a.def_id || S.nextVariant(doc, defs, part.id, a.direction === "previous" ? -1 : 1);
       if (!target) fail("No other sizes of this footprint for " + part.ref + ". Pass def_id.");
       const same = a.all_same ? doc.items.filter(i => i.kind === "part" && i.def === part.def).map(i => i.id) : ids;

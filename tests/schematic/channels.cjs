@@ -4,7 +4,7 @@
 // net isolation vs shared power/toggled nets, row/col/grid layout on grid, frames,
 // ERC/connectivity/ECO compatibility, and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "component-match", "channels", "wire-edit"]) {
+for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 
@@ -305,7 +305,7 @@ function makeChannelFixture() {
     const rk = board.items.find(i => i.kind === "part" && i.ref === "R1_CH" + k);
     assert.ok(Math.abs((rk.x - tkOrigin[0]) - (movedX - ch1Origin[0])) < 0.05, "R1_CH" + k + " replicated X offset");
     assert.ok(Math.abs((rk.y - tkOrigin[1]) - (movedY - ch1Origin[1])) < 0.05, "R1_CH" + k + " replicated Y offset");
-    const copper = WaffleRooms.copperIn(board, tkRoom);
+    const copper = WaffleRooms.roomCopper(board).get(tkRoom).owned;
     assert.ok(copper.some(i => i.kind === "track") && copper.some(i => i.kind === "via"), "CH" + k + " received replicated track & via");
   }
 }
@@ -350,7 +350,7 @@ function makeChannelFixture() {
   A.validate(p);
   for (const name of ["CH2", "CH3"].map(room)) {
     const r = rooms.find(x => x.name === name);
-    assert.ok(WaffleRooms.copperIn(board, r).length > 0, name + " cloned copper from pre-routed CH1");
+    assert.ok(WaffleRooms.roomCopper(board).get(r).owned.length > 0, name + " cloned copper from pre-routed CH1");
   }
 
   // Reverse ECO ("Update Schematic from PCB") handles inline channels cleanly without merging channels
@@ -798,6 +798,22 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
   assert.ok(!separate(), "the channel wire ending on the crossing joins both");
   C.resetOverride(p, sch, defs, Wc.id, "points");
   assert.ok(separate(), "Reset leaves no junction shorting the bare crossing");
+}
+
+// A channel copy of an automatic junction is automatic too (#382): deleting the copy's T wire prunes it.
+{
+  const {p, sch, defs} = makeChannelFixture(), g = 2.54;
+  const X = {id: A.id(), kind: "wire", points: [[60 * g, 40 * g], [66 * g, 40 * g]]}, T = {id: A.id(), kind: "wire", points: [[63 * g, 40 * g], [63 * g, 44 * g]]};
+  sch.items.push(X, T);
+  const [dot] = WaffleWireEdit.finish(sch, defs, [T]);
+  assert.equal(dot?.auto, true, "the T gets an automatic junction");
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, [X.id, T.id, dot.id], {count: 2, prefix: "CH", layout: "row"}));
+  const members = group.channels[1].members, copy = sch.items.find(i => i.id === members[dot.id]), stem = sch.items.find(i => i.id === members[T.id]);
+  assert.equal(copy?.auto, true, "the channel copy of the junction is automatic");
+  const before = WaffleWireEdit.wireSnapshot(sch, defs, [stem]);
+  A.takeItems(sch, new Set([stem.id]));
+  WaffleWireEdit.finish(sch, defs, [], {beforePolys: before});
+  assert.ok(!sch.items.includes(copy), "deleting the copy's T wire prunes the copied junction");
 }
 
 // Repeat finishes the copies' wires: a copy whose wire ends on a wire already on the sheet gets the

@@ -373,14 +373,17 @@ globalThis.WaffleHierarchy = (() => {
 
     const byDoc = new Map(), byInstance = new Map();
     for (const inst of insts) {
-      const byPin = new Map(), byWire = new Map();
-      for (const g of L(inst.doc).nets) {
-        const n = groups.get(root(key(inst, g.index)));
-        if (!n?.name) continue;
-        for (const c of g.pins) byPin.set(c.i.id + "/" + c.pin.number, n.name);
-        for (const w of g.wires) byWire.set(w.id, n.name);
+      const byPin = new Map(), byWire = new Map(), byTag = new Map(), loc = L(inst.doc);
+      const netAt = index => index == null ? null : groups.get(root(key(inst, index)))?.name;
+      for (const g of loc.nets) {
+        const name = netAt(g.index);
+        if (!name) continue;
+        for (const c of g.pins) byPin.set(c.i.id + "/" + c.pin.number, name);
+        for (const w of g.wires) byWire.set(w.id, name);
       }
-      const m = {instance: inst, byPin, byWire};
+      // byTag: as Waffle.connectivity's, the net each net tag and junction is on.
+      for (const i of inst.doc.items) if (i.kind === "junction" || A.isNetTag(i)) {const name = netAt(loc.netOfKey(A.pointKey([i.x, i.y]))); if (name) byTag.set(i.id, name);}
+      const m = {instance: inst, byPin, byWire, byTag};
       byInstance.set(inst.id, m);
       if (!byDoc.has(inst.doc.id)) byDoc.set(inst.doc.id, m);
     }
@@ -417,7 +420,7 @@ globalThis.WaffleHierarchy = (() => {
 
   function compileCached(project, opts = {}) {
     const defs = defsOf(project, opts.defs), scope = opts.scope || scopeSetting(project), docs = sheetsOf(project);
-    const entries = new Map(docs.map(d => [d, A.sheetEntry(project, d, defs)]));
+    const entries = new Map(docs.map(d => [d, A.sheetEntry(project, d, defs, opts.host)]));
     const certified = docs.length && docs.every(d => entries.get(d));
     const channels = globalThis.WaffleMultichannel, tree = hierVer(project), naming = mcNaming(project);
     const owner = entries.get(docs[0])?.projectCache, last = owner?.compiled;
@@ -437,9 +440,110 @@ globalThis.WaffleHierarchy = (() => {
     for (const d of sheetsOf(project)) for (const s of symbolsOf(d)) if (s.sheet === docId && d.id !== docId) return {doc: d, symbol: s};
     return null;
   }
-  function sheetNets(project, doc, defs) {
-    try { const m = compileCached(project, {defs}).byDoc.get(doc.id); if (m) return m; } catch {}
-    return A.sheetNets(project, doc, defs);
+  // A sheet's nets by their compiled names: instanceId's (the instance a view shows, WaffleNavCommon.paletteInstance),
+  // or the sheet's own on a sheet placed once. A sheet placed more than once, with no instance, reads its sheet-local
+  // nets: one channel's names would be wrong on every other. host: the editor, so its uncommitted drag is never cached.
+  const placements = new WeakMap();
+  // With no project (a sheet read on its own) there is nothing to compile.
+  function sheetNets(project, doc, defs, host, instanceId) {
+    if (!project) return A.sheetNets(project, doc, defs, host);
+    const c = compileCached(project, {defs, host}), inst = instanceId && c.byInstance.get(instanceId);
+    if (inst?.instance.doc.id === doc.id) return inst;
+    let counts = placements.get(c);
+    if (!counts) { placements.set(c, counts = new Map()); for (const i of c.instances) counts.set(i.doc.id, (counts.get(i.doc.id) || 0) + 1); }
+    return counts.get(doc.id) === 1 && c.byDoc.get(doc.id) || A.sheetNets(project, doc, defs, host);
+  }
+  // ------------------------------------------------------------------ channel designators
+  // A part on a repeated sheet is placed once per channel: R1 is R1_CH1 and R1_CH2 on the board
+  // (WaffleMultichannel's designator, else the channel suffix; KiCad's instanceRefs). Cross-probe,
+  // split follow and the cross checks match board and schematic parts with these.
+  const upper = s => String(s || "").trim().toUpperCase();
+  const cleanRef = ref => {const r = upper(ref); return r && !/[?*]/.test(r) ? r : "";};
+  function projectChannels(project) {
+    const M = globalThis.WaffleMultichannel;
+    let insts = [], known = false;
+    if (project) {
+      insts = instancesCached(project).instances;
+      known = !!M || insts.some(i => i.suffix);
+    }
+    const byDoc = new Map(), suffixes = new Set();
+    for (const inst of insts) {
+      if (!inst.suffix || !inst.doc?.id) continue;
+      suffixes.add(upper(inst.suffix));
+      let list = byDoc.get(inst.doc.id);
+      if (!list) byDoc.set(inst.doc.id, list = []);
+      list.push(inst);
+    }
+    for (const d of project?.documents || []) {
+      if (d.kind !== "pcb") continue;
+      for (const r of d.rooms || []) if (r.channel && r.name) suffixes.add("_" + upper(r.name));
+    }
+    // roomFallback: no repeated sheet, but the board's channel rooms (or _CHn designators) may carry the suffix.
+    return {byDoc, known, roomFallback:!byDoc.size && (!known || suffixes.size > 0), suffixes:[...suffixes].sort((a, b) => b.length - a.length)};
+  }
+  function docSuffixes(channels, docId) {
+    const insts = channels.byDoc.get(docId);
+    if (!insts?.length) return [];
+    return [...new Set(insts.map(i => upper(i.suffix)).filter(Boolean))].sort((a, b) => b.length - a.length);
+  }
+  function stripChannelSuffix(ref, suffixes) {
+    if (!ref) return "";
+    if (suffixes?.length) {
+      for (const s of suffixes) if (ref.length > s.length && ref.endsWith(s)) return ref.slice(0, -s.length);
+      return ref;
+    }
+    const m = /^(.*?)((?:_CH\d+)+)$/i.exec(ref);
+    return m && m[1] ? m[1] : ref;
+  }
+  // The designator one sheet instance gives a part.
+  const instanceRef = (inst, part) => cleanRef(inst.designator ? inst.designator(part) : cleanRef(part.ref) + inst.suffix);
+  function channelRefsFor(channels, doc, part, preferredInstanceId) {
+    if (!cleanRef(part?.ref)) return [];
+    const insts = channels.byDoc.get(doc.id);
+    if (!insts?.length) return [];
+    const ordered = preferredInstanceId
+      ? [...insts.filter(i => i.id === preferredInstanceId), ...insts.filter(i => i.id !== preferredInstanceId)]
+      : insts;
+    const out = new Set();
+    for (const inst of ordered) {const r = instanceRef(inst, part); if (r) out.add(r);}
+    if (part?.instanceRefs) {
+      if (preferredInstanceId && part.instanceRefs[preferredInstanceId]) {const r = cleanRef(part.instanceRefs[preferredInstanceId]); if (r) out.add(r);}
+      for (const v of Object.values(part.instanceRefs)) {const r = cleanRef(v); if (r) out.add(r);}
+    }
+    return [...out];
+  }
+  // The sheet instance whose channel designator for part is boardRef, or null.
+  function channelInstance(channels, doc, part, boardRef) {
+    const b = cleanRef(boardRef);
+    return b && channels.byDoc.get(doc.id)?.find(inst => cleanRef(part.instanceRefs?.[inst.id]) === b || instanceRef(inst, part) === b) || null;
+  }
+  // The board designators schematic part `part` on `sheet` may carry, best first: on a repeated sheet its
+  // channel designators (preferred instance first), its own plus a channel suffix of the sheet, then its
+  // plain designator; on any other sheet its own designator.
+  function boardRefs(channels, sheet, part, preferredInstanceId) {
+    const ref = cleanRef(part?.ref);
+    if (!ref) return [];
+    if (!channels.byDoc.has(sheet.id)) return [ref];
+    return [...new Set([...channelRefsFor(channels, sheet, part, preferredInstanceId), ...docSuffixes(channels, sheet.id).map(s => ref + s), ref])];
+  }
+  // How well a board designator names schematic part `part` on `sheet`, lower is better, -1 for no match:
+  // 0 its own designator on a sheet placed once, 1 + i the i-th of boardRefs on a repeated sheet, and with no
+  // repeated sheet (channels.roomFallback) 1 for its own designator plus a channel room's suffix.
+  function boardMatch(channels, sheet, part, preferredInstanceId) {
+    const ref = cleanRef(part?.ref), repeated = channels.byDoc.has(sheet.id), refs = repeated ? boardRefs(channels, sheet, part, preferredInstanceId) : [];
+    return boardRef => {
+      const b = cleanRef(boardRef);
+      if (!ref || !b) return -1;
+      if (repeated) {const i = refs.indexOf(b); return i < 0 ? -1 : 1 + i;}
+      return b === ref ? 0 : channels.roomFallback && stripChannelSuffix(b, channels.suffixes) === ref ? 1 : -1;
+    };
+  }
+  // The IDs of the given sheets and every sheet below them in the hierarchy.
+  function subtree(project, ids) {
+    const out = new Set(ids);
+    // Instances list each parent before its children.
+    for (const inst of instancesCached(project).instances) if (inst.parent && out.has(inst.parent.doc.id)) out.add(inst.doc.id);
+    return out;
   }
   function tree(project, insts = instancesCached(project).instances) {
     const seen = new Map(), out = [];
@@ -451,5 +555,5 @@ globalThis.WaffleHierarchy = (() => {
     }
     return out;
   }
-  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
+  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType};
 })();

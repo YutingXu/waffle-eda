@@ -1,5 +1,5 @@
 "use strict";
-// Smart placement of support components (Tools › Component Placement › Place Decoupling,
+// Smart placement of support components (Tools › Component placement › Place decoupling,
 // Place Terminations, Place Support Components; MCP place_support_components).
 //
 // Associations are inferred from the netlist on the board (pad nets) and the schematic
@@ -28,6 +28,7 @@
 globalThis.WaffleSupportPlace = (() => {
   const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
+  const Draw = () => globalThis.WafflePCBDraw || fail("Support placement needs the board drawing module (pcb-draw.js) for keep-outs.");
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const snap = (v, g = 0.05) => r4(Math.round(v / g) * g);
@@ -102,7 +103,7 @@ globalThis.WaffleSupportPlace = (() => {
     const parts = [], byId = new Map(), nets = new Map();
     for (const it of board.items) {
       if (it.kind !== "part") continue;
-      const def = defs.get(it.def), fp = def?.footprint;
+      const def = defs.get(it.def), fp = Waffle.placedFootprint(defs, it, board);
       if (!fp) continue;
       const s = sch.get(baseLink(it.link)) || null, sdef = s ? defs.get(s.item.def) : (def.symbol ? def : defs.get(def.mirrorOf));
       const names = new Map();
@@ -333,7 +334,8 @@ globalThis.WaffleSupportPlace = (() => {
     roles = roles.filter(r => moving.has(r.id));
     // Obstacles per side: every part that stays put, plus copper near the targets.
     const obstacles = {Top: [], Bottom: []};
-    for (const p of M.parts) if (!moving.has(p.id)) obstacles[p.side].push(p.box);
+    const staying = M.parts.filter(p => !moving.has(p.id));
+    for (const p of staying) obstacles[p.side].push(p.box);
     const near = roles.map(r => r.target && M.byId.get(r.target.id)?.box).filter(Boolean);
     if (near.length) {
       const zone = near.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]).map((v, i) => v + (i < 2 ? -15 : 15));
@@ -348,6 +350,10 @@ globalThis.WaffleSupportPlace = (() => {
         }
       }
     }
+    // Keep-outs that stay put: the board's and those in the footprints that do not move (WafflePCBDraw.boardKeepouts,
+    // the DRC's reader). A part that moves takes its own along (carried), and they hold off the parts in M.bodies.
+    M.keepouts = Draw().boardKeepouts(board, M.defs, staying.map(p => p.item));
+    M.bodies = staying.map(p => ({part: p, side: p.side, box: p.box}));
     const moves = [], order = {crystal: 0, load: 1, decoupling: 2, bulk: 3, termination: 4, pullup: 5, pulldown: 5, connector: 6};
     // Per pin: smaller capacitors first, so the smallest value sits closest.
     roles.sort((a, b) => order[a.kind] - order[b.kind] || natural(a.target?.ref || "", b.target?.ref || "") || natural(a.target?.pin || "", b.target?.pin || "") ||
@@ -355,11 +361,12 @@ globalThis.WaffleSupportPlace = (() => {
     const placed = new Map();
     for (const r of roles) {
       const part = M.byId.get(r.id);
-      const m = r.kind === "connector" ? edgeMove(part, outline, obstacles, P) : place(M, part, r, obstacles, P, placed, outline);
+      const m = r.kind === "connector" ? edgeMove(M, part, outline, obstacles, P) : place(M, part, r, obstacles, P, placed, outline);
       if (!m) { skipped.push({id: r.id, ref: r.ref, reason: "no room"}); continue; }
       m.kind = r.kind; m.role = r; m.text = explain(r);
       m.far = m.distance != null && m.distance > P.maxDistance + 1e-6;
       moves.push(m); obstacles[m.to.layer].push(m.box); placed.set(r.id, m);
+      M.bodies.push({part, side: m.to.layer, box: m.box}); M.keepouts.push(...carried(M, part, m.to.layer, m.to));
     }
     const far = moves.filter(m => m.far);
     if (far.length) notes.push(far.length + " part" + (far.length === 1 ? " is" : "s are") + " farther than " + P.maxDistance + " mm from " + (far.length === 1 ? "its" : "their") + " pin: " + far.map(m => m.ref).join(", ") + ".");
@@ -437,13 +444,40 @@ globalThis.WaffleSupportPlace = (() => {
       if (side === t.side && hits(box, tb, gap - 1e-6)) continue;
       if (obs.some(o => hits(box, o, gap))) continue;
       if (inOutline && !boxInside(outline, box)) continue;
+      if (keptOut(M, part, side, box, c)) continue;
       const it = part.item, angle = side === part.side ? c.angle : c.angle;
-      const via = r.kind === "decoupling" || r.kind === "bulk" ? viaFor(part, pads, nearPad, c, side === t.side ? dir : [-dir[0], -dir[1]], r.ground) : null;
+      let via = r.kind === "decoupling" || r.kind === "bulk" ? viaFor(part, pads, nearPad, c, side === t.side ? dir : [-dir[0], -dir[1]], r.ground) : null;
+      if (via && viaKeptOut(M, via)) via = null;
       return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to: {x: c.x, y: c.y, angle, layer: side},
         target: r.target, anchor: anchor.map(r4), near: c.near.map(r4), distance: r4(Math.hypot(c.near[0] - anchor[0], c.near[1] - anchor[1])), box: box.map(r4), via};
     }
     return null;
   }
+  // Keep-outs (WafflePCBDraw): one holds a part off when it restricts a kind the part's footprint holds on
+  // the keep-out's layers (keepoutHoldsPart), and a suggested via when it restricts vias.
+  function holds(M, k, part, side) {
+    const kinds = (part.keepoutKinds ??= {})[side] ??= new Map();
+    return Draw().keepoutHoldsPart(k, side === part.side ? part.item : {...part.item, layer: side}, M.defs, M.board, kinds);
+  }
+  // A part at `to` on `side` (courtyard `box`) is kept out when a keep-out holds it off, or when one of its own
+  // holds off a part that stays put or moved before it, or covers free copper it restricts (keepoutCopperTest, the
+  // DRC's decision; built on the first part that carries a keep-out).
+  function keptOut(M, part, side, box, to) {
+    if (M.keepouts.some(k => hits(box, k.box) && holds(M, k, part, side))) return true;
+    return carried(M, part, side, to).some(k => M.bodies.some(b => b.part !== part && hits(k.box, b.box) && holds(M, k, b.part, b.side)) ||
+      (M.copper ??= Draw().keepoutCopperTest(M.board, M.defs))(k.k, k.layers, k.box));
+  }
+  // A moving part's own keep-outs where `to` puts them: its footprint's (WafflePCBDraw.footprintKeepouts) in its own
+  // frame, mirrored with it to the other side (as applyFlip mirrors its footprint), then turned and moved.
+  function carried(M, part, side, to) {
+    const local = part.keeps ??= Draw().footprintKeepouts({...part.item, x: 0, y: 0, angle: 0}, M.defs, M.board);
+    if (!local.length) return local;
+    const flip = side !== part.side, inner = flip ? globalThis.WafflePCBEdit?.innerCount(M.board, M.defs) ?? 0 : 0;
+    return local.map(({k, box: b, layers}) => ({k, box: worldBox(flip ? [-b[2], b[1], -b[0], b[3]] : b, to.x, to.y, to.angle),
+      layers: flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers}));
+  }
+  const viaKeptOut = (M, v) => M.keepouts.some(k => A().keepoutBlocks(k.k, "via") &&
+    hits([v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2], k.box));
   // A suggested ground via just beyond the ground pad, along the outward direction.
   function viaFor(part, pads, nearPad, c, dir, ground) {
     const g = pads.find(p => p !== nearPad && p.net === ground);
@@ -451,15 +485,16 @@ globalThis.WaffleSupportPlace = (() => {
     const q = A().rotate(g.local, c.angle), reach = Math.max(g.w, g.h) / 2 + 0.55;
     return {at: [snap(c.x + q[0] + dir[0] * reach), snap(c.y + q[1] + dir[1] * reach)], net: ground, diameter: 0.6, drill: 0.3};
   }
-  function edgeMove(part, outline, obstacles, P) {
+  function edgeMove(M, part, outline, obstacles, P) {
     if (!outline) return null;
     const ob = A().bounds(outline), b = part.box, c = center(b), it = part.item;
     const d = [c[0] - ob[0], ob[2] - c[0], c[1] - ob[1], ob[3] - c[1]], k = d.indexOf(Math.min(...d));
     const dx = k === 0 ? ob[0] - b[0] : k === 1 ? ob[2] - b[2] : 0, dy = k === 2 ? ob[1] - b[1] : k === 3 ? ob[3] - b[3] : 0;
     if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return null;
     const box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
-    if (obstacles[part.side].some(o => hits(box, o, P.gap))) return null;
-    return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to: {x: snap(it.x + dx), y: snap(it.y + dy), angle: it.angle || 0, layer: part.side},
+    const to = {x: snap(it.x + dx), y: snap(it.y + dy), angle: it.angle || 0, layer: part.side};
+    if (obstacles[part.side].some(o => hits(box, o, P.gap)) || keptOut(M, part, part.side, box, to)) return null;
+    return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to,
       target: null, anchor: null, near: null, distance: null, box: box.map(r4), via: null};
   }
 
@@ -517,11 +552,8 @@ globalThis.WaffleSupportPlace = (() => {
   }
   function headless(a, h) {
     const planOnly = a.mode === "plan", p = planOnly ? h.project() : h.mutable(), board = h.board(p, a.document_id);
-    const ids = [];
-    if (a.components?.length) {
-      const want = new Set(a.components.map(s => String(s).toUpperCase()));
-      for (const i of board.items) if (i.kind === "part" && (want.has(String(i.ref).toUpperCase()) || want.has(i.id))) ids.push(i.id);
-    }
+    // Components by ID or designator (Waffle.findPart): one that is not on the board is refused, not skipped.
+    const ids = [...new Set((a.components || []).map(c => globalThis.Waffle.findPart(board, c, "components").id))];
     const prop = propose(p, board, {set: a.set || "support", kinds: a.kinds, ids, scope: a.scope, side: a.side, termination: a.termination, connectors: a.connectors,
       maxDistance: a.max_distance_mm, gap: a.gap_mm});
     let applied = {moved: 0, vias: 0};
@@ -582,10 +614,11 @@ globalThis.WaffleSupportPlace = (() => {
     const sel = new Set(H.selection());
     return board.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
   }
-  const TITLES = {decoupling: "Place Decoupling", terminations: "Place Terminations", support: "Place Support Components"};
-  function open(set) {
+  const TITLES = {decoupling: "Place decoupling", terminations: "Place terminations", support: "Place support components"};
+  async function open(set) {
     const board = H.doc();
     if (!board || board.kind !== "pcb") { H.info("Open a board layout to place support components."); return; }
+    const K = await WaffleLazy.need("WaffleUIKit");
     const switching = !!card;
     closeCard(true);
     const ids = scopeIds(board), project = H.project();
@@ -598,71 +631,53 @@ globalThis.WaffleSupportPlace = (() => {
       return;
     }
     session = {set, board, proposal: prop, on: new Set(prop.moves.map(m => m.id)), focus: null, vias: !!prop.prefs.vias, ids};
-    card = el("section", null, "spc-card ui-popover"); card.dataset.anchor = "right";
-    card.setAttribute("role", "dialog"); card.setAttribute("aria-labelledby", "spc-title");
-    const head = el("div", null, "spc-head"), title = el("h2", TITLES[set], "spc-title"); title.id = "spc-title";
-    head.append(title, el("span", prop.moves.length + " part" + (prop.moves.length === 1 ? "" : "s") + (ids.length ? " · selection" : " · unplaced"), "spc-sub"));
-    const close = el("button", null, "ui-button spc-icon spc-close"); close.type = "button"; close.dataset.variant = "quiet"; close.dataset.size = "sm";
-    close.title = "Cancel"; close.setAttribute("aria-label", "Cancel"); close.onclick = () => closeCard();
-    head.append(close);
-    const intro = el("p", "Each part goes next to the pin it serves. Arrows point from the part to its pin. Untick a row to leave that part where it is.", "spc-intro");
-    const opts = el("div", null, "spc-opts");
-    const select = (label, value, options, onchange) => {
-      const l = el("label", null, "spc-opt ui-field-row"), s = el("select", null, "ui-field");
-      for (const [v, t] of options) s.add(new Option(t, v));
-      s.setAttribute("aria-label",label);
-      s.value = value; s.onchange = () => onchange(s.value); l.append(el("span", label), s); return l;
-    };
     const P = prop.prefs;
     const refresh = patch => {
       try { H.edit(() => setPrefs(board, patch), undefined, SYNC(board)); } catch (e) { H.info(e.message); }
-      const keep = session; open(set); if (!session && keep) H.info("Nothing left to place with these settings.");
+      const keep = session; open(set).then(() => { if (!session && keep) H.info("Nothing left to place with these settings."); });
     };
-    if (set !== "terminations") opts.append(select("Side", P.side, [["same", "Same side as the IC"], ["opposite", "Opposite side, behind the pin"]], v => refresh({side: v})));
-    if (set !== "decoupling") opts.append(select("Terminations", P.termination, [["source", "At the driver (source)"], ["receiver", "At the receiver"]], v => refresh({termination: v})));
-    const dist = el("label", null, "spc-opt ui-field-row"), dIn = el("input", null, "ui-field ui-field-number"); dIn.type = "number"; dIn.min = "0.5"; dIn.max = "50"; dIn.step = "0.5"; dIn.dataset.numericUnit = "mm"; dIn.value = String(P.maxDistance);
-    dIn.setAttribute("aria-label","Max distance (mm)");
+    const opts = [];
+    const select = (label, value, options, onchange) => opts.push(K.propRow(label, K.select(options, {value, onChange: onchange})));
+    if (set !== "terminations") select("Side", P.side, [["same", "Same side as the IC"], ["opposite", "Opposite side, behind the pin"]], v => refresh({side: v}));
+    if (set !== "decoupling") select("Terminations", P.termination, [["source", "At the driver (source)"], ["receiver", "At the receiver"]], v => refresh({termination: v}));
+    const dist = K.field({type: "number", value: String(P.maxDistance), unit: "mm"}), dIn = dist.querySelector("input");
+    dIn.min = "0.5"; dIn.max = "50"; dIn.step = "0.5"; dIn.dataset.numericUnit = "mm";
     dIn.onchange = () => refresh({maxDistance: +dIn.value});
-    const measure = el("span", null, "ui-field-measure");
-    measure.append(dIn,el("span","mm","ui-field-unit"));
-    dist.append(el("span", "Max distance"),measure); opts.append(dist);
-    const flag = (label, on, title, fn) => { const l = el("label", null, "spc-opt spc-check"), b = el("input", null, "ui-checkbox"); b.type = "checkbox"; b.checked = on; b.onchange = () => fn(b.checked); l.title = title; l.append(b, el("span", label)); return l; };
-    if (set === "support") opts.append(flag("Snap connectors to the board edge", !!P.connectors, "Connectors move to the nearest board edge.", v => refresh({connectors: v})));
-    if (set !== "terminations") opts.append(flag("Add ground vias", session.vias, "Adds the suggested ground via beside each decoupling capacitor.", v => { session.vias = v; H.redraw(); }));
-    const list = el("ul", null, "spc-list");
-    const rows = new Map();
+    opts.push(K.propRow("Max distance", dist));
+    const flag = (label, on, title, fn) => { const row = K.checkbox(label, {checked: on, onChange: fn}); row.title = title; opts.push(row); };
+    if (set === "support") flag("Snap connectors to the board edge", !!P.connectors, "Connectors move to the nearest board edge.", v => refresh({connectors: v}));
+    if (set !== "terminations") flag("Add ground vias", session.vias, "Adds the suggested ground via beside each decoupling capacitor.", v => { session.vias = v; H.redraw(); });
+    // The parts: a row each, ticked to place it; hovering one marks it on the board, a press zooms to it.
+    const list = el("div", null, "spc-list");
     for (const m of prop.moves) {
-      const li = el("li", null, "spc-row" + (m.far ? " is-far" : "")), box = el("input", null, "ui-checkbox"), lab = el("label");
-      box.type = "checkbox"; box.checked = true; box.setAttribute("aria-label", "Place " + m.ref);
-      box.onchange = () => { if (box.checked) session.on.add(m.id); else session.on.delete(m.id); li.classList.toggle("is-off", !box.checked); count(); H.redraw(); };
-      const text = el("span", null, "spc-text");
-      text.append(el("b", m.ref), document.createTextNode(" " + (m.text || LABEL[m.kind])));
-      const dist2 = el("span", m.distance == null ? "edge" : m.distance.toFixed(1) + " mm", "spc-dist");
-      if (m.far) dist2.title = "Farther than " + P.maxDistance + " mm: the area next to the pin is taken.";
-      lab.append(box, text); li.append(lab, dist2);
-      li.onmouseenter = li.onfocusin = () => { session.focus = m.id; H.redraw(); };
-      li.onclick = e => { if (e.target === box) return; session.focus = m.id; H.zoomTo?.([m.box[0] - 6, m.box[1] - 6, m.box[2] + 6, m.box[3] + 6]); H.redraw(); };
-      rows.set(m.id, li); list.append(li);
+      const distance = el("span", m.distance == null ? "edge" : m.distance.toFixed(1) + " mm", "ui-row-meta" + (m.far ? " spc-far" : ""));
+      if (m.far) distance.title = "Farther than " + P.maxDistance + " mm: the area next to the pin is taken.";
+      const row = K.checkbox(m.ref, {checked: true, detail: m.text || LABEL[m.kind], meta: distance, onChange: on => {
+        if (on) session.on.add(m.id); else session.on.delete(m.id);
+        row.classList.toggle("spc-off", !on); count(); H.redraw();
+      }});
+      row.querySelector("input").setAttribute("aria-label", "Place " + m.ref);
+      row.onmouseenter = row.onfocusin = () => { session.focus = m.id; H.redraw(); };
+      // As on 0.8: ticking the box itself does not move the view; a press on the row's words or distance zooms.
+      row.onclick = e => { if (e.target?.tagName === "INPUT") return; session.focus = m.id; H.zoomTo?.([m.box[0] - 6, m.box[1] - 6, m.box[2] + 6, m.box[3] + 6]); H.redraw(); };
+      list.append(row);
     }
-    const notes = el("ul", null, "spc-notes");
-    for (const n of prop.notes.slice(0, 6)) notes.append(el("li", n));
-    const foot = el("div", null, "spc-actions"), status = el("span", "", "spc-count");
-    const cancel = el("button", "Cancel", "ui-button"); cancel.type = "button"; cancel.onclick = () => closeCard();
-    const ok = el("button", "Apply", "ui-button spc-primary"); ok.type = "button"; ok.dataset.variant = "primary";
-    const count = () => { const n = session?.on.size || 0; status.textContent = n + " of " + prop.moves.length + " selected"; ok.disabled = !n; ok.textContent = n ? "Apply " + n : "Apply"; };
-    ok.onclick = () => {
+    const body = [el("p", "Each part goes next to the pin it serves. Arrows point from the part to its pin. Untick a row to leave that part where it is."), ...opts, list];
+    if (prop.notes.length) { const notes = el("ul", null, "spc-notes"); for (const n of prop.notes.slice(0, 6)) notes.append(el("li", n)); body.push(notes); }
+    const status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");
+    const ok = K.button("Place", {variant: "primary", run: () => {
       const s = session; if (!s) return;
       let r = null;
       try { H.edit(() => { r = apply(H.project(), s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: r?.library || []}]); } catch (e) { H.info(e.message); return; }
       closeCard();
       H.info(r.moved + " part" + (r.moved === 1 ? "" : "s") + " placed next to their pins" + (r.vias ? ", " + r.vias + " ground via" + (r.vias === 1 ? "" : "s") + " added" : "") + ". Undo reverts all of them.");
-    };
-    foot.append(status, cancel, ok);
-    card.append(head, intro, opts, list);
-    if (prop.notes.length) card.append(notes);
-    card.append(foot);
+    }});
+    const count = () => { const n = session?.on.size || 0; statusText.textContent = n + " of " + prop.moves.length + " selected"; ok.disabled = !n; ok.textContent = n ? "Place " + n : "Place"; };
+    // The × and Escape leave the parts where they are; an outside press does not close the card.
+    card = K.popover({title: TITLES[set], body, actions: [ok], status, labelWidth: 120, onClose: () => closeCard()});
+    card.classList.add("spc-card"); card.dataset.anchor = "right";
+    card.querySelector(".ui-popover-head .ui-section-title").after(K.badge(ids.length ? "Selection" : "Unplaced"));
     (document.querySelector("#editor-panes") || document.body).append(card);
-    card.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCard(); } });
     count(); H.redraw();
     const all = prop.moves.map(m => m.box).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
     // Fit the moves into the canvas left of the card.
@@ -737,7 +752,7 @@ globalThis.WaffleSupportPlace = (() => {
   // (parts on the same nets share them). A part without a role has no section.
   function roleSection(panel, item) {
     const board = H.doc(), anchor = panel.lastChild;
-    let s = null, explained, reason, kindSel, pinSel, roleRow, pinRow, place, cands = [], pins = null, offered = null;
+    let s = null, explained, reason, kindSel, pinSel, roleRow, pinRow, place, cands = [], pins = null, offered = null, shownKey = null;
     const idle = () => !cands.length || !kindSel.value || kindSel.value === "none" || kindSel.value === "connector";
     // The pins on offer. A select that cannot be opened (the role is automatic, or needs no pin) holds only
     // the pin it shows, in one option of its own; it is given them all when a role that takes a pin enables it.
@@ -820,9 +835,14 @@ globalThis.WaffleSupportPlace = (() => {
       pins = v.pins;
       cands = pins.cands;
       if (kindSel.options[0].text !== auto) kindSel.options[0].text = auto;
-      kindSel.value = o?.kind || "";
+      // Shown again for the same part and the same stored role and pin (a Properties refresh owed to the selection
+      // can run on the first input of a pick), the selects keep what is being picked instead of going back.
+      const key = item.id + "\u0000" + (o?.kind || "") + "\u0000" + cur, same = key === shownKey;
+      shownKey = key;
+      if (!same) kindSel.value = o?.kind || "";
       pinSel.disabled = idle();
-      offer(cur, !cur);
+      const picking = same && !pinSel.disabled && pinSel.value;
+      offer(picking ? pinSel.value : cur, !picking && !cur);
       if (cands.length) { if (!pinRow.parentNode) roleRow.after(pinRow); } else if (pinRow.parentNode) pinRow.remove();
       if (r && r.kind !== "connector") { if (!place.parentNode) (pinRow.parentNode ? pinRow : roleRow).after(place); } else if (place.parentNode) place.remove();
     }

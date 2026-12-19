@@ -51,7 +51,7 @@ async function activateBoard(page) {
 async function openBlocks(page) {
   const menu = page.locator('.work-menu[data-menu="project"]');
   await menu.locator("summary").click();
-  await menu.getByRole("menuitem", {name: "Layout Blocks…", exact: true}).click();
+  await menu.getByRole("menuitem", {name: "Layout blocks…", exact: true}).click();
   return page.getByRole("dialog", {name: "Layout blocks", exact: true});
 }
 
@@ -129,6 +129,8 @@ async function placement(browser, portable, blockName) {
     assert.deepEqual(beforeCapture.tracks.map(track => track.sourceId), [trackId]);
     assert.deepEqual(beforeCapture.original, {ref: "R5", net: "GND"});
     const place = await openBlocks(page);
+    // Place is a row action: it shows on the row under the pointer.
+    await place.locator(".ui-row").first().hover();
     await place.getByRole("button", {name: "Place", exact: true}).click();
     await placeAt(page, "Layout block", [13, 7]);
     const capturedPlaced = await snapshot(page);
@@ -215,7 +217,7 @@ async function objectHistory(browser, portable, blockName) {
       const menu = page.locator('.work-menu[data-menu="project"]');
       await menu.locator("summary").click();
       await menu.getByRole("menuitem", {name: "Git", exact: true}).click();
-      await menu.getByRole("menuitem", {name: "Show History of This Object", exact: true}).click();
+      await menu.getByRole("menuitem", {name: "Show history of this object", exact: true}).click();
       const view = page.locator('[role="tabpanel"][data-view="history"]:visible');
       const filter = view.getByRole("searchbox", {name:"Filter history"});
       await filter.waitFor();

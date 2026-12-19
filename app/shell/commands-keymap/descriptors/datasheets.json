@@ -2,8 +2,8 @@
   "feature": "datasheets",
   "title": "Datasheets",
   "editorActions": [
-    {"id":"reader","title":"Datasheet Reader","module":"WaffleDatasheetReader"},
-    {"id":"open-pdf","title":"Open Datasheet PDF…","module":"WaffleDatasheetReader"}
+    {"id":"reader","title":"Datasheet reader","module":"WaffleDatasheetReader"},
+    {"id":"open-pdf","title":"Open datasheet PDF…","module":"WaffleDatasheetReader"}
   ],
   "mcpAdapter": true,
   "modules": {

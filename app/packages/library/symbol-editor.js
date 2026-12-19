@@ -22,7 +22,7 @@ globalThis.WaffleSymbolEditor = (() => {
   const clone = v => JSON.parse(JSON.stringify(v));
   const G = 2.54;
   const ORIENT = ["left", "up", "right", "down"];
-  const DIR = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
+  const DIR = A.PIN_DIR;
 
   // ------------------------------------------------------------------ pure geometry helpers
   function arcPoints(x, y, r, start, end) {
@@ -335,18 +335,20 @@ globalThis.WaffleSymbolEditor = (() => {
 
   function open(ctx = {}) {
     const L = WaffleLibrary, ui = L.ui, el = ui.el, S = store(), FE = WaffleFootprintEditor, SH = FE._shared;
-    if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(() => {});
+    if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(e => globalThis.WaffleNavHost.info(e.message));
     const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components", state: "draft"};
     const tabId = "symbol-editor:" + source.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
     if (openTab) return openTab;
-    const model = source.symbol ? L.symbolModel(source.symbol) : {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}], parts: 1, alternate: false, displayModes: ["Normal"]};
+    const model = source.symbol ? L.symbolModel(source.symbol, source) : {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}], parts: 1, alternate: false, displayModes: ["Normal"]};
     if (!Array.isArray(model.displayModes) || !model.displayModes.length) model.displayModes = displayModesOf(model);
     const meta = {name: source.name, prefix: source.prefix || "U", value: source.value || "", description: source.description || "", state: S?.lifecycleOf ? S.lifecycleOf(source) : (source.state || "draft"), parameters: {...(source.parameters || {})}};
     const simModels = {
       spice: S ? S.readSpiceModel(source) : (source.spiceModel ? clone(source.spiceModel) : null),
       ibis: S ? S.readIbisModel(source) : (source.ibisModel ? clone(source.ibisModel) : null)
     };
-    const dlg = ui.editorSurface("Symbol Editor", "se-dialog", {tabId, icon: "schematic", hostTab: !!ctx.asTab}), title = dlg.heading.querySelector("h2");
+    const frame = SH.editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "schematic", editor: "Symbol editor", className: "se-dialog", rotateLabel: "Rotate pin",
+      onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
+    const {dlg, saveButton, placeButton} = frame, K = globalThis.WaffleUIKit;
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", rotate: "Space"});
     let tool = "select", gate = 1, displayMode = 0, selection = {pins: new Set(), shapes: new Set()}, pointer = [0, 0], screenPointer = null, drag = null, drawing = null;
     let template = {number: "1", name: "", electrical: 4, length: 2 * G, orientation: "left"}, tab = "props";
@@ -381,7 +383,8 @@ globalThis.WaffleSymbolEditor = (() => {
       }
       clearSel(); refresh();
     }
-    const hist = SH.createHistory({snapshot, restore, refresh, confirmMessage: "Discard the changes to this symbol?", dlg});
+    const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false),
+      reveal: ctx.asTab ? () => globalThis.WaffleDocViews?.show(tabId) : null});
     const {undo, redo, change, doUndo, tryClose} = hist;
     const selPins = () => [...selection.pins].map(i => model.pins[i]).filter(Boolean);
     const selShapes = () => [...selection.shapes].map(i => model.shapes[i]).filter(Boolean);
@@ -400,7 +403,8 @@ globalThis.WaffleSymbolEditor = (() => {
     function built() { return L.buildSymbol(model); }
     function def() {
       const b = built();
-      return {...source, name: meta.name, symbol: filterGate(b.symbol, gate, displayMode), schDrawing: b.schDrawing || undefined};
+      // Drawn as save (build) stores it: the editor's own pin text, no longer a style-preference drawing.
+      return {...source, name: meta.name, symbol: filterGate(b.symbol, gate, displayMode), schDrawing: b.schDrawing || undefined, sourceSymbolShapes: undefined};
     }
 
     // ---------------- layout
@@ -410,23 +414,17 @@ globalThis.WaffleSymbolEditor = (() => {
       ["circle", "Circle", "C"], ["ellipse", "Ellipse", "E"], ["bezier", "Bezier", "B"], ["text", "Text", "T"]
     ];
     const {bar, toolButtons} = SH.buildToolbar(ui, el, TOOLS, "Symbol tools", setTool);
-    bar.append(el("span", null, "fe-sep"));
     const gates = el("div", null, "se-gates"); bar.append(gates);
     const canvas = el("canvas", null, "fe-canvas se-canvas"); canvas.tabIndex = 0; canvas.setAttribute("aria-label", "Symbol canvas");
     const statusLine = el("div", null, "fe-status"), coords = el("span", null, "fe-coords"), hint = el("span", null, "fe-hint"); statusLine.append(coords, hint);
     const centre = el("div", null, "fe-centre"); centre.append(canvas, statusLine);
-    const side = el("aside", null, "fe-side se-side"), tabs = el("div", null, "se-tabs ui-tabs"), pane = el("div", null, "se-pane"), checks = el("div", null, "fe-checks");
-    tabs.dataset.strip = "";
-    tabs.setAttribute("role", "tablist");
-    tabs.setAttribute("aria-label", "Symbol inspector");
-    for (const [k, t] of [["props", "Properties"], ["pins", "Pin table"], ["models", "Models"]]) {
-      const b = el("button", t, "ui-tab"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = k;
-      b.onclick = () => { tab = k; renderSide(); }; tabs.append(b);
-    }
+    // The inspector's three views switch its region (strip tabs over it); Checks stay at its foot.
+    const side = el("aside", null, "ed-inspector"), pane = el("div", null, "ui-workspace-controls ed-props"), checks = el("div", null, "ui-workspace-controls ed-checks");
+    const tabs = K.tabs([["props", "Properties"], ["pins", "Pins"], ["models", "Models"]], {value: tab, strip: true, label: "Symbol inspector", panel: pane,
+      onChange: k => { tab = k; renderSide(); }});
     side.append(tabs, pane, checks);
-    const body = el("div", null, "fe-body"); body.append(bar, centre, side);
-    const {footer, saveButton, placeButton} = SH.buildFooter(ui, el, {rotateLabel: "Rotate pin", onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    dlg.append(body, footer);
+    const body = el("div", null, "ui-split-workspace ed-frame"), layout = el("div", null, "ed-body"); layout.append(bar, centre, side); body.append(layout);
+    frame.mount(body);
     const stage = ui.stage(canvas, {kind: "schematic", def, overlay, item: () => ({part: gate, displayMode, alt: displayMode === 1}), input: {
       tool: () => tool, undo: doUndo, precision: {
         point: p => drag?.aim || snapG(p),
@@ -710,7 +708,7 @@ globalThis.WaffleSymbolEditor = (() => {
     });
 
     // ---------------- side panel
-    const field = ui.propertyFields(), section = ui.editorSection;
+    const field = ui.propertyFields(), section = SH.inspectorSection;
     const rowBox = (parent, cls = "fe-pair") => SH.makeRowBox(el, parent, cls);
     const ELEC = L.ELECTRICAL.map((t, i) => [String(i), t]);
     const modeOptions = () => [["all", "All modes"], ...model.displayModes.map((m, i) => [String(i), m])];
@@ -744,11 +742,7 @@ globalThis.WaffleSymbolEditor = (() => {
       if (pins.length === 1) { const pq = rowBox(s); field(pq, "X", pins[0].x, v => set("x", v), {number: true}); field(pq, "Y", pins[0].y, v => set("y", v), {number: true}); }
     }
     function renderSide() {
-      for (const b of tabs.children) {
-        const active = b.dataset.tab === tab;
-        b.setAttribute("aria-selected", String(active));
-        b.setAttribute("aria-pressed", String(active));
-      }
+      tabs.select(tab);
       pane.replaceChildren();
       if (tab === "pins") { pinTable(); return; }
       if (tab === "models") { modelsTab(); return; }
@@ -843,34 +837,31 @@ globalThis.WaffleSymbolEditor = (() => {
     function componentProps() {
       const s = section(pane, "Component");
       field(s, "Name", meta.name, v => change(() => { meta.name = String(v).trim(); }));
-      const pr = rowBox(s);
-      field(pr, "Prefix", meta.prefix, v => change(() => { meta.prefix = String(v).trim(); })); field(pr, "Default value", meta.value, v => change(() => { meta.value = v; }));
+      field(s, "Prefix", meta.prefix, v => change(() => { meta.prefix = String(v).trim(); }));
+      field(s, "Default value", meta.value, v => change(() => { meta.value = v; }));
       field(s, "Description", meta.description, v => change(() => { meta.description = v; }));
       field(s, "Lifecycle", meta.state, v => change(() => { meta.state = v; }), {values: SH.lifecycleOptions()});
-      const g = section(pane, "Gates and display modes"), row = rowBox(g);
-      field(row, "Gates", model.parts, v => change(() => { const n = Math.max(1, Math.min(26, Math.round(v))); if (n > 1 && model.parts <= 1) { model.pins.forEach(p => { if (p.part == null) p.part = 1; }); model.shapes.forEach(s => { if (s.part == null && s.style !== "pin") s.part = 1; }); } model.parts = n; if (n <= 1) { model.pins.forEach(p => delete p.part); model.shapes.forEach(s => delete s.part); } gate = Math.min(gate, n); }), {number: true, min: 1});
-      field(row, "De Morgan view", model.alternate, v => change(() => {
+      const g = section(pane, "Gates and display modes", [K.iconButton("plus", "Add display mode", {size: "sm", run: () => change(() => { displayMode = addDisplayMode(model); })})]);
+      field(g, "Gates", model.parts, v => change(() => { const n = Math.max(1, Math.min(26, Math.round(v))); if (n > 1 && model.parts <= 1) { model.pins.forEach(p => { if (p.part == null) p.part = 1; }); model.shapes.forEach(s => { if (s.part == null && s.style !== "pin") s.part = 1; }); } model.parts = n; if (n <= 1) { model.pins.forEach(p => delete p.part); model.shapes.forEach(s => delete s.part); } gate = Math.min(gate, n); }), {number: true, min: 1});
+      field(g, "De Morgan view", model.alternate, v => change(() => {
         if (v) { if (model.displayModes.length < 2) addDisplayMode(model, "De Morgan"); }
         else { while (model.displayModes.length > 1) removeDisplayMode(model, model.displayModes.length - 1); displayMode = 0; }
       }), {check: true});
-      const modeList = rowBox(g, "se-mode-list");
+      // Each display mode is a named field on the caption column; every mode but the first can be removed.
       model.displayModes.forEach((mName, mi) => {
-        const mr = rowBox(modeList, "se-mode-row"), inp = el("input", null, "ui-field");
-        inp.value = mName; inp.setAttribute("aria-label", "Display mode " + (mi + 1) + " name");
+        const inp = K.field({value: mName, label: "Display mode " + (mi + 1) + " name"});
         inp.onchange = () => change(() => { renameDisplayMode(model, mi, inp.value); });
-        mr.append(inp);
-        if (mi > 0) {
-          const rmRun = () => change(() => { removeDisplayMode(model, mi); if (displayMode >= model.displayModes.length) displayMode = model.displayModes.length - 1; });
-          mr.append(globalThis.WaffleUIKit ? WaffleUIKit.iconButton("minus", "Remove display mode " + mName, {size: "sm", run: rmRun}) : ui.button("−", rmRun, "lib-mini", "quiet"));
-        }
+        const rmRun = () => change(() => { removeDisplayMode(model, mi); if (displayMode >= model.displayModes.length) displayMode = model.displayModes.length - 1; });
+        g.append(K.propRow("Display mode", mi > 0 ? K.fieldWith(inp, K.iconButton("minus", "Remove display mode " + mName, {size: "sm", run: rmRun})) : inp));
       });
-      const modeActs = rowBox(g, "se-table-actions");
-      modeActs.append(ui.button("Add display mode", () => change(() => { displayMode = addDisplayMode(model); }), "lib-mini"));
-      if (model.parts > 1) modeActs.append(ui.button("Copy gate " + gateName(gate) + " drawing to every gate", () => change(() => copyGate()), "lib-mini"));
+      if (model.parts > 1) g.append(K.button("Copy gate " + gateName(gate) + " drawing to every gate", {size: "sm", run: () => change(() => copyGate())}));
       g.append(el("p", "Pins in gate 0 (\"All gates\") — usually power — appear on every gate. Display modes switch alternate symbol views (Normal, De Morgan, IEEE, …).", "fe-note"));
-      const fpS = section(pane, "Footprints"), K = globalThis.WaffleUIKit;
       const fps = footprintChoices(ctx.library || [], {excludeId: source.id});
       const attached = S?.footprintsOf ? S.footprintsOf(source) : (source.footprint ? [source.footprint] : []);
+      const attachedNames = new Set(attached.map(f => String(f.name || "").trim().toUpperCase()));
+      const addChoices = S ? fps.filter(d => !attachedNames.has(String(d.footprint?.name || d.name || "").trim().toUpperCase())) : [];
+      const fpS = section(pane, "Footprints", addChoices.length ? [K.menuButton("Add alternate", addChoices.map(d => ({label: d.label,
+        run: () => change(() => { S.addFootprint(source, d.footprint, {activate: !source.footprint}); })})))] : []);
       const activeFpName = (S?.activeFootprintName ? S.activeFootprintName(source) : (source.activeFootprint || source.footprint?.name || "")).toUpperCase();
       field(fpS, "Use footprint of", "", v => {
         const d = fps.find(x => x.id === v);
@@ -878,13 +869,8 @@ globalThis.WaffleSymbolEditor = (() => {
           if (S && Array.isArray(source.footprints) && source.footprints.length) S.addFootprint(source, d.footprint, {activate: true, replace: true});
           else { source.footprint = clone(d.footprint); if (source.footprint.name) source.footprintName = source.footprint.name; }
         });
-      }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "— none —"], ...fps.map(d => [d.id, d.label])]});
-      if (S) {
-        const attachedNames = new Set(attached.map(f => String(f.name || "").trim().toUpperCase()));
-        const addChoices = fps.filter(d => !attachedNames.has(String(d.footprint?.name || d.name || "").trim().toUpperCase()));
-        if (addChoices.length) field(fpS, "Add alternate", "", v => { const d = addChoices.find(x => x.id === v); if (d) change(() => { S.addFootprint(source, d.footprint, {activate: !source.footprint}); }); }, {values: [["", "— attach footprint —"], ...addChoices.map(d => [d.id, d.label])]});
-      }
-      if (attached.length > 1 && K?.list && K?.row && S && globalThis.WaffleLibraryInspector?.buildFootprintList) {
+      }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "None"], ...fps.map(d => [d.id, d.label])]});
+      if (attached.length > 1 && S && globalThis.WaffleLibraryInspector?.buildFootprintList) {
         fpS.append(WaffleLibraryInspector.buildFootprintList(attached, activeFpName, {
           label: "Attached footprints",
           canRemove: () => true,
@@ -898,9 +884,9 @@ globalThis.WaffleSymbolEditor = (() => {
         fpS.append(c, el("p", (source.footprint.name || "Footprint") + " · " + n + (n === 1 ? " pad" : " pads"), "fe-note"));
         requestAnimationFrame(() => { if (c.isConnected) try { WaffleCanvas.preview(c, {footprint: source.footprint}, "pcb"); } catch {} });
       }
-      const pm = section(pane, "Parameters");
+      const addParameter = () => change(() => { let k = "Parameter", n = 1; while (k in meta.parameters) k = "Parameter " + ++n; meta.parameters[k] = ""; });
+      const pm = section(pane, "Parameters", [K.iconButton("plus", "Add parameter", {size: "sm", run: addParameter})]);
       for (const [k, v] of Object.entries(meta.parameters)) { const r = rowBox(pm, "fe-pair se-param"); field(r, "Name", k, nk => change(() => { const val = meta.parameters[k]; delete meta.parameters[k]; if (String(nk).trim()) meta.parameters[String(nk).trim()] = val; })); field(r, "Value", v, nv => change(() => { meta.parameters[k] = nv; })); }
-      pm.append(ui.button("Add parameter", () => change(() => { let k = "Parameter", n = 1; while (k in meta.parameters) k = "Parameter " + ++n; meta.parameters[k] = ""; }), "lib-mini"));
     }
     function copyGate() {
       const mine = model.shapes.filter(s => s.part === gate);
@@ -1053,14 +1039,14 @@ globalThis.WaffleSymbolEditor = (() => {
 
     // ---------------- pin table
     function pinTable() {
-      const s = el("div", null, "se-table-wrap");
-      const table = el("table", null, "ui-table se-table ui-sheet-fields"), head = el("tr");
+      const s = el("div", null, "ed-pin-table");
+      const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr");
       table.dataset.checkboxCells = "";
       const cols = [
-        ["number", "#"], ["name", "Name"], ["electrical", "Type"], ["orientation", "Side"], ["length", "Len"],
+        ["number", "#"], ["name", "Name"], ["electrical", "Type"], ["orientation", "Side"], ["length", "Length"],
         ...(model.parts > 1 ? [["part", "Gate"]] : []),
         ...(hasModes() ? [["displayMode", "Mode"]] : []),
-        ["swapGroup", "Pin Swap"], ["partSwapGroup", "Part Swap"], ["hidden", "Hid"], ["", ""]
+        ["swapGroup", "Pin swap"], ["partSwapGroup", "Part swap"], ["hidden", "Hidden"], ["", ""]
       ];
       for (const [, t] of cols) head.append(el("th", t));
       const thead = el("thead"); thead.append(head); table.append(thead);
@@ -1073,7 +1059,7 @@ globalThis.WaffleSymbolEditor = (() => {
         return sel;
       };
       model.pins.forEach((p, i) => {
-        const tr = el("tr"); if (selection.pins.has(i)) tr.className = "sel";
+        const tr = el("tr"); if (selection.pins.has(i)) tr.setAttribute("aria-selected", "true");
         for (const [k] of cols) {
           const td = el("td");
           if (!k) {
@@ -1112,22 +1098,19 @@ globalThis.WaffleSymbolEditor = (() => {
         e.preventDefault();
         change(() => applyRows(L.pinsFromTable(text), +(e.target.dataset?.row ?? model.pins.length), false));
       });
-      pane.append(s);
-      const actions = rowBox(pane, "se-table-actions");
-      actions.append(
-        ui.button("Add pin", () => change(() => { const last = model.pins.at(-1); model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: nextPinNumber(), name: "", electrical: 4, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last ? last.x : -5.08 - 2 * G, y: last ? r6(last.y + G) : 0, ...(model.parts > 1 ? {part: gate} : {})}); }), "lib-mini"),
-        ui.button("Copy as TSV", () => globalThis.navigator?.clipboard?.writeText(L.tableFromPins(model.pins, model.parts)), "lib-mini"),
-        ...(selection.pins.size ? swapButtons(selection.pins, "Pin swap selected", "Part swap selected") : [])
-      );
-      const box = section(pane, "Paste or generate from a pin list");
-      const ta = el("textarea", null, "se-paste"); ta.rows = 6; ta.placeholder = "Number, Name, Type, Side — paste CSV or TSV from a datasheet or spreadsheet.\n1\tVDD\tpower\n2\tPA0\tio\n3\tGND\tpower";
+      // The pin table first: the whole list's actions on its head, the selected pins' swaps under it.
+      const addPin = () => change(() => { const last = model.pins.at(-1); model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: nextPinNumber(), name: "", electrical: 4, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last ? last.x : -5.08 - 2 * G, y: last ? r6(last.y + G) : 0, ...(model.parts > 1 ? {part: gate} : {})}); });
+      pane.append(K.section("Pins", {actions: [K.count(model.pins.length), K.button("Copy as TSV", {variant: "quiet", size: "sm", run: () => globalThis.navigator?.clipboard?.writeText(L.tableFromPins(model.pins, model.parts))}),
+        K.iconButton("plus", "Add pin", {size: "sm", run: addPin})], foot: selection.pins.size ? swapButtons(selection.pins, "Pin swap selected", "Part swap selected") : []}, s));
+      const box = section(pane, "Pin list");
+      const ta = el("textarea", null, "ui-field se-paste"); ta.rows = 6; ta.placeholder = "Number, Name, Type, Side — paste CSV or TSV from a datasheet or spreadsheet.\n1\tVDD\tpower\n2\tPA0\tio\n3\tGND\tpower";
       ta.setAttribute("aria-label", "Pin list"); ta.spellcheck = false; box.append(ta);
       const parsed = el("p", null, "fe-note"); box.append(parsed);
       ta.oninput = () => { const rows = L.pinsFromTable(ta.value); parsed.textContent = rows.length ? rows.length + " pins: " + rows.slice(0, 6).map(r => r.number + " " + r.name).join(", ") + (rows.length > 6 ? "…" : "") : ""; };
       rowBox(box, "se-table-actions").append(
-        ui.button("Generate symbol", () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }, "lib-primary"),
-        ui.button("Update pins by number", () => { change(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }, "lib-mini"),
-        ui.button("Symbol Wizard…", () => { globalThis.WaffleLazy?.need("WaffleSymbolWizard").then(W => W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => { change(() => { model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts; model.alternate = false; model.displayModes = ["Normal"]; gate = 1; displayMode = 0; clearSel(); }); stage.fit(); }}), e => { hint.textContent = e.message; }); }, "lib-mini")
+        K.button("Generate symbol", {size: "sm", run: () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }}),
+        K.button("Update pins by number", {size: "sm", run: () => { change(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }}),
+        K.button("Symbol wizard…", {size: "sm", run: () => { globalThis.WaffleLazy?.need("WaffleSymbolWizard").then(W => W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => { change(() => { model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts; model.alternate = false; model.displayModes = ["Normal"]; gate = 1; displayMode = 0; clearSel(); }); stage.fit(); }}), e => { hint.textContent = e.message; }); }})
       );
       box.append(el("p", "Generate lays the pins out around a fresh body: power on top, ground at the bottom, inputs left, outputs right, buses together in order. Update keeps positions and changes names and types of matching numbers, adding new pins below.", "fe-note"));
     }
@@ -1177,15 +1160,13 @@ globalThis.WaffleSymbolEditor = (() => {
         ...allWarnings.map(message => ({level: "warning", message})),
         ...(off.length ? [{level: "warning", message: off.length + " pin tip(s) are off the 2.54 mm grid; wires may not connect."}] : [])
       ];
-      const summary = allErrors.length ? allErrors.length + " error(s)" : allWarnings.length || off.length ? (allWarnings.length + (off.length ? 1 : 0)) + " warning(s)" : "All clear";
-      const tone = allErrors.length ? "danger" : (allWarnings.length || off.length) ? "warning" : "success";
+      const {summary, tone} = SH.checkSummary(items);
       const stats = model.pins.length + " pins" + (model.parts > 1 ? " · " + model.parts + " gates" : "") + (hasModes() ? " · " + model.displayModes.length + " modes" : "");
       SH.renderChecksSection(checks, {items, summary, tone, stats, listLabel: "Symbol checks", ui, el});
     }
-    function heading() { return "Symbol Editor — " + meta.name; }
     function refresh() {
-      title.textContent = heading();
-      saveButton.textContent = hist.isDirty() ? "Save •" : "Save";
+      frame.setTitle(meta.name);
+      saveButton.textContent = hist.isDirty() ? "Save •" : "Save"; // the unsaved mark, in the dialog and in the tab
       SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
@@ -1205,7 +1186,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function save(place) {
       const d = build();
-      if (!SH.validateSave(d, place, hint, L)) return;
+      if (!SH.validateSave(d, place, hint, L)) return false;
       hist.markSaved(); dlg.close(); ctx.commit?.(d, place);
     }
     ui.paletteSurface(dlg, "symbol", canvas, stage, {
@@ -1220,8 +1201,8 @@ globalThis.WaffleSymbolEditor = (() => {
       },
       commands: () => SH.undoCommands("symbol", "Symbol Editor", undo, redo, doUndo)
     });
-    title.textContent = heading();
-    ui.showSurface(dlg);
+    frame.setTitle(meta.name);
+    frame.show();
     setTool("select"); refresh(); stage.observe(); canvas.focus();
     return dlg.editor = {
       dialog: dlg, model, meta, simModels, stage, setTool, build, change,

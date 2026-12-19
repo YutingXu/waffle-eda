@@ -27,7 +27,11 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
     else out.push(0xf0|cp>>18,0x80|(cp>>12)&63,0x80|(cp>>6)&63,0x80|cp&63);}return new Uint8Array(out);}
   function strictUtf8(u){let i=0;while(i<u.length){const c=u[i];let n=c<0x80?0:c>=0xc2&&c<0xe0?1:c>=0xe0&&c<0xf0?2:c>=0xf0&&c<0xf5?3:-1;
     if(n<0||i+n>=u.length+0&&n>0&&i+n>u.length-1+1)throw new TypeError("invalid utf-8");for(let k=1;k<=n;k++)if((u[i+k]&0xc0)!==0x80)throw new TypeError("invalid utf-8");i+=n+1;}}
-  G.TextDecoder=class{constructor(enc="utf-8",opts={}){this.encoding=String(enc).toLowerCase();this.fatal=!!opts.fatal;}
+  // The labels this stand-in decodes, to their WHATWG names; any other is refused as TextDecoder refuses an unknown label.
+  const decodes={"utf-8":"utf-8",utf8:"utf-8","unicode-1-1-utf-8":"utf-8","utf-16":"utf-16le","utf-16le":"utf-16le","utf-16be":"utf-16be",
+    "windows-1252":"windows-1252",cp1252:"windows-1252","x-cp1252":"windows-1252","iso-8859-1":"windows-1252","iso8859-1":"windows-1252",latin1:"windows-1252",l1:"windows-1252",ascii:"windows-1252","us-ascii":"windows-1252"};
+  G.TextDecoder=class{constructor(enc="utf-8",opts={}){const label=String(enc).trim().toLowerCase();
+    if(!Object.hasOwn(decodes,label))throw new RangeError("The encoding label provided ('"+enc+"') is invalid.");this.encoding=decodes[label];this.fatal=!!opts.fatal;}
     decode(b){if(!b)return "";const u=b instanceof Uint8Array?b:ArrayBuffer.isView(b)?new Uint8Array(b.buffer,b.byteOffset,b.byteLength):new Uint8Array(b);
       if(/utf-?16/.test(this.encoding)){const be=/be/.test(this.encoding);let s="";let i=(be?(u[0]===0xfe&&u[1]===0xff):(u[0]===0xff&&u[1]===0xfe))?2:0;for(;i+1<u.length;i+=2)s+=String.fromCharCode(be?u[i]<<8|u[i+1]:u[i+1]<<8|u[i]);return s;}
       if(this.fatal&&!/1252|latin|ascii/.test(this.encoding))strictUtf8(u);

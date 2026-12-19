@@ -9,15 +9,20 @@
 // (docs/headless-parity.json) plus every runtime menu, palette and keymap action, in the
 // schematic and the board editor; every menu-bar menu and submenu; the canvas, object, project
 // and document-tab context menus; the command bar; a toast; and the app-bar tooltips. It runs in a
-// roomy window and in the smallest one the macOS host allows, where popovers run out of room. After each one it checks that
+// roomy window and in the smallest one the macOS host allows, where popovers run out of room, and in a touch profile
+// (Insert at pointer shows only on touch), with a panel document as well as a sheet and a board. After each one it checks that
 //   - no visible element outside a title-bar row (the app bar, a full-window surface's
 //     .ui-fullwindow-bar, or the caption Waffle draws on Windows) has a box inside the caption band, and
-//   - nothing at all, title-bar rows' own content included, sits on the traffic lights.
+//   - nothing at all, title-bar rows' own content included, sits on the traffic lights, and
+//   - unless a modal dialog is open, the centre of every canvas control (the Active Bar's tools, Insert at pointer,
+//     the touch modifiers, the minimap) and of every dock tab hit-tests to that control: no card or control floating
+//     in a canvas stage covers it, and no control of its own (a tab's close) takes it. The known overlaps are
+//     listed by name in ALLOWED, each with what is still wrong, and printed when they occur.
 // Boxes are clipped by their scroll containers; hit testing over the band also catches
 // pseudo-elements. A modal dialog's ::backdrop may tint the band (it carries no content).
 // Actions that would replace the project, leave the page or need a native-only path are skipped
 // by name below; actions that reach a file chooser or save panel are stubbed and listed.
-// Run: node tests/editor/browser-titlebar-safe-area.cjs [--windows] [--only action,action] [--viewport 770x500] [--verbose]
+// Run: node tests/editor/browser-titlebar-safe-area.cjs [--windows] [--only action,action] [--viewport 770x500 [--touch]] [--verbose]
 // (NODE_PATH for Playwright Core, CHROME for a Chromium binary).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -128,6 +133,41 @@ function install() {
     }
     return [...out].map(([k, v]) => k + " " + v);
   }
+  // Canvas controls and dock tabs: the centre of each one shown hit-tests to it.
+  // What floats in a canvas stage: its children, except a view that replaces the canvas (History, Sheet overview…).
+  const stageFloats = () => document.querySelectorAll(".split-pane > :not(.doc-view)");
+  // Known overlaps, each named with what is still wrong. The list may only shrink: a fix removes its entry.
+  const ALLOWED = [
+    {name:"short pane", why:"a pane under 240 px tall has no room for the 220×150 minimap beside the Active Bar: the minimap covers the Active Bar (a size decision, #528)",
+      test:(el, float) => float.matches(".cam-minimap") && float.parentElement.clientHeight < 240},
+    {name:"card over minimap", why:"where a card does not fit between the Active Bar and the minimap, the card the user opened covers the minimap (WafflePaneHost.placeCard)",
+      test:(el, float) => {
+        const tools = float.matches(".ui-popover") && el.matches(".cam-minimap") && el.parentElement.querySelector(":scope > .ui-canvas-tools");
+        return !!tools && el.getBoundingClientRect().top - tools.getBoundingClientRect().bottom - 16 < 96;
+      }},
+    {name:"floating dock over the Active Bar", why:"a floating dock (ECO) opens over the Active Bar, and on touch its selected tab's × covers a tool: floating docks are not placed clear of the canvas controls (#528)",
+      test:(el, float, top) => el.matches("#tools > .tool") && !!top.closest(".dock-in-float")},
+  ];
+  const allowedHits = new Map();
+  function reach() {
+    if (document.querySelector(":modal")) return [];
+    const out = [];
+    for (const el of document.querySelectorAll("#tools > .tool, .palette-insert-launch, .touch-modifiers button, .cam-minimap, .dock-tab")) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || !el.checkVisibility({opacityProperty:true, visibilityProperty:true})) continue;
+      const x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+      if (!top || top === el || el.contains(top)) continue;
+      // Only what floats with them counts: a card or control in a canvas stage (Selection Memory and View
+      // Configuration wherever they are), or a tab's close. A view that replaces the canvas (History, Sheet
+      // overview…) is the pane's content, not a float over it.
+      const float = top.closest(".ui-tab-close, .cam-panel, .vc-panel") || [...stageFloats()].find(n => n.contains(top));
+      if (!float) continue;
+      const allowed = ALLOWED.find(a => a.test(el, float, top));
+      if (allowed) { allowedHits.set(allowed.name, allowed.why); continue; }
+      out.push(name(el) + " is covered at its centre " + JSON.stringify([x, y].map(Math.round)) + " by " + name(top));
+    }
+    return out;
+  }
 
   const frame = () => new Promise(r => requestAnimationFrame(r));
   const frames = () => frame().then(frame);
@@ -157,6 +197,8 @@ function install() {
     globalThis.WaffleContextMenu?.close?.(false);
     // A tool surface is not a dialog and stays open: close it like one, or its float covers the next step.
     for (const id of globalThis.WaffleToolSurface?.list?.() || []) try { globalThis.WaffleToolSurface.get(id)?.close(); } catch {}
+    // So does a panel card in a canvas stage (Gerber Overlay): press its own Close.
+    for (const x of document.querySelectorAll(".split-pane > .ui-panel:not([hidden]) > .ui-panel-head > .ui-close")) x.click();
     for (const n of document.querySelectorAll('[role="dialog"]:not(dialog), .ui-fullwindow')) if (n.isConnected && n.getClientRects().length)
       n.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
     globalThis.WaffleUIGallery?.unmount?.();
@@ -191,7 +233,7 @@ function install() {
     await selectEditor(kind);
     const result = await run(action);
     let found;
-    try { found = check(); } catch (e) { found = ["check failed: " + e.message]; }
+    try { found = [...check(), ...reach()]; } catch (e) { found = ["check failed: " + e.message]; }
     settle();
     return {...result, found};
   }
@@ -206,11 +248,11 @@ function install() {
     for (const a of globalThis.WaffleLazy?.actions?.() || []) out.add(a);
     return [...out].filter(a => typeof a === "string" && a);
   }
-  globalThis.__titlebar = {check, run, step, settle, selectEditor, actions, frames};
+  globalThis.__titlebar = {check, reach, run, step, settle, selectEditor, actions, frames, allowed:() => [...allowedHits]};
 }
 
-async function openApp(browser, viewport, platform) {
-  const context = await browser.newContext({viewport, reducedMotion:"reduce", acceptDownloads:false});
+async function openApp(browser, {touch, ...viewport}, platform) {
+  const context = await browser.newContext({viewport, hasTouch:!!touch, reducedMotion:"reduce", acceptDownloads:false});
   if (platform === "windows") {
     // As the Windows host loads the page (MainWindow.StartWebView): its message channel, then the caption script.
     await context.addInitScript(() => {
@@ -240,6 +282,14 @@ async function openApp(browser, viewport, platform) {
     root.style.setProperty("--macos-caption-right-inset", "0px");
     root.style.setProperty("--macos-caption-height", caption + "px");
   }, [CAPTION, LIGHTS]);
+  // A panel document beside the sheet and the board (the Active Bar shows other tools there).
+  await page.evaluate(async () => {
+    const H = globalThis.WaffleNavHost, project = structuredClone(H.project());
+    project.documents.push((await globalThis.WaffleLazy.need("WafflePanel")).create(project, {rows:1, cols:2}));
+    await H.replaceProject(project, {force:true, dirty:false});
+  });
+  // The last press was a finger's: touch shows what a mouse reveals on hover (shell.js sets this on a touch press).
+  if (touch) await page.evaluate(() => { document.documentElement.dataset.pointer = "touch"; });
   return {context, page, errors};
 }
 
@@ -255,7 +305,7 @@ async function loadEverything(page) {
 // Every action in the inventory and on the live menus, in the schematic and the board editor.
 async function sweepActions(page, problems, report, only) {
   const listed = inventory();
-  for (const kind of ["schematic", "pcb"]) {
+  for (const kind of ["schematic", "pcb", "panel"]) {
     await page.evaluate(kind => __titlebar.selectEditor(kind), kind);
     const live = await page.evaluate(kind => __titlebar.actions(kind), kind);
     const all = [...new Set([...listed, ...live])].filter(a => !only || only.includes(a)).sort();
@@ -349,36 +399,43 @@ async function sweepChrome(page, problems, report) {
 }
 
 // A roomy window and the smallest one the macOS host allows (window.minSize), where the app bar
-// collapses and menus and popovers run out of room.
-const VIEWPORTS = [{width:1440, height:900}, {width:770, height:500}];
+// collapses and menus and popovers run out of room; and a touch screen.
+const VIEWPORTS = [{width:1440, height:900}, {width:770, height:500}, {width:1280, height:800, touch:true}];
 
 async function titlebarSafeArea(browser, options = {}) {
   const problems = [];
   for (const viewport of options.viewports || VIEWPORTS) problems.push(...await sweep(browser, viewport, options));
-  assert.deepEqual(problems, [], options.platform === "windows" ? "Surfaces drawn under the caption Waffle draws on Windows"
-    : `Surfaces drawn under the macOS title bar (${CAPTION} px caption, window controls in the first ${LIGHTS} px)`);
+  assert.deepEqual(problems, [], options.platform === "windows" ? "Surfaces drawn under the caption Waffle draws on Windows, or over canvas controls and dock tabs"
+    : `Surfaces drawn under the macOS title bar (${CAPTION} px caption, window controls in the first ${LIGHTS} px), or over canvas controls and dock tabs`);
   console.log("ok titlebar safe area" + (options.platform === "windows" ? " (Windows)" : ""));
 }
 
 async function sweep(browser, viewport, options) {
   const started = Date.now();
   const {context, page, errors} = await openApp(browser, viewport, options.platform);
-  const problems = new Set(), report = {ran:0, skipped:new Map(), pickers:new Map(), verbose:!!options.verbose};
+  const problems = new Set(), report = {ran:0, skipped:new Map(), pickers:new Map(), allowed:[], verbose:!!options.verbose};
   try {
     await loadEverything(page);
     await page.evaluate(install);
     const rest = await page.evaluate(() => __titlebar.check());
     assert.deepEqual(rest, [], "the app at rest keeps the caption band to the app bar");
+    for (const kind of ["schematic", "pcb", "panel"]) {
+      const covered = await page.evaluate(async kind => { await __titlebar.selectEditor(kind); await __titlebar.frames(); return __titlebar.reach(); }, kind);
+      for (const f of covered) problems.add(`at rest (${kind}): ${f}`);
+    }
     await sweepActions(page, problems, report, options.only);
-    if (!options.only) await sweepChrome(page, problems, report);
+    // The menus and context menus are pointer surfaces; the touch profile sweeps the actions only.
+    if (!options.only && !viewport.touch) await sweepChrome(page, problems, report);
+    report.allowed = await page.evaluate(() => __titlebar.allowed());
   } finally { await context.close(); }
-  const where = options.platform === "windows" ? `${viewport.width}×${viewport.height}, Windows caption`
-    : `${viewport.width}×${viewport.height}, ${CAPTION} px caption, window controls in the first ${LIGHTS} px`;
+  const size = `${viewport.width}×${viewport.height}${viewport.touch ? " touch" : ""}`;
+  const where = options.platform === "windows" ? `${size}, Windows caption` : `${size}, ${CAPTION} px caption, window controls in the first ${LIGHTS} px`;
   console.log(`titlebar safe area (${where}): ${report.ran} surfaces checked in ${Math.round((Date.now() - started) / 1000)} s`);
   console.log(`  skipped by name: ${[...report.skipped].map(([a, why]) => a + " (" + why + ")").join("; ")}`);
+  if (report.allowed.length) console.log(`  known overlaps allowed: ${report.allowed.map(([n, why]) => n + " (" + why + ")").join("; ")}`);
   if (report.pickers.size) console.log(`  reached a native picker (stubbed; the surface before it was checked): ${[...report.pickers].map(([a, p]) => a + " → " + p).join("; ")}`);
   if (errors.length && options.verbose) console.log(`  page errors while sweeping (not a failure here): ${[...new Set(errors)].slice(0, 10).join(" | ")}`);
-  return [...problems].map(p => `${viewport.width}×${viewport.height} ${p}`);
+  return [...problems].map(p => `${size} ${p}`);
 }
 
 module.exports = titlebarSafeArea;
@@ -390,7 +447,7 @@ async function main() {
   const executablePath = process.env.CHROME;
   const browser = await chromium.launch({headless:true, args:["--allow-file-access-from-files"], ...(executablePath ? {executablePath} : {channel:"chrome"})});
   const at = process.argv.indexOf("--only"), size = process.argv.indexOf("--viewport");
-  const viewports = size < 0 ? undefined : [process.argv[size + 1].split("x").map(Number)].map(([width, height]) => ({width, height}));
+  const viewports = size < 0 ? undefined : [process.argv[size + 1].split("x").map(Number)].map(([width, height]) => ({width, height, touch:process.argv.includes("--touch")}));
   try { await titlebarSafeArea(browser, {viewports, platform:process.argv.includes("--windows") ? "windows" : "macos",
     verbose:process.argv.includes("--verbose"), only:at < 0 ? null : process.argv[at + 1].split(",")}); }
   finally { await browser.close(); }

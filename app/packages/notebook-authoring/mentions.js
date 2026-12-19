@@ -79,9 +79,7 @@ globalThis.WaffleMentions = (() => {
     }
     for (const d of orderedDocs(project, doc)) {
       for (const item of d.items || []) {
-        if (item.kind === "netlabel" && item.text) put(item.text, {docId: d.id, itemId: item.id, docName: d.name});
-        else if ((item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && (item.text || item.name))
-          put(item.text || item.name, {docId: d.id, itemId: item.id, docName: d.name});
+        if (G.Waffle.netTagName(item)) put(G.Waffle.netTagName(item), {docId: d.id, itemId: item.id, docName: d.name});
         else if (item.net) put(item.net, {docId: d.id, itemId: item.id, docName: d.name});
       }
       if (d.kind === "schematic" && G.Waffle?.sheetNets) {
@@ -240,7 +238,7 @@ globalThis.WaffleMentions = (() => {
     }
 
     if (ok("view")) {
-      const views = G.WaffleSavedViews?.list?.(project) ?? project.savedViews ?? [];
+      const views = project.savedViews ?? [];
       for (const v of views) {
         if (!v?.name) continue;
         const docName = project.documents?.find(d => d.id === v.documentId)?.name || "";
@@ -346,7 +344,7 @@ globalThis.WaffleMentions = (() => {
     }
 
     // 5. Saved views & slides
-    const views = G.WaffleSavedViews?.list?.(project) ?? project.savedViews ?? [];
+    const views = project.savedViews ?? [];
     const view = views.find(v => lower(v?.name) === key);
     if (view) {
       const href = linkFor(project, view.id);

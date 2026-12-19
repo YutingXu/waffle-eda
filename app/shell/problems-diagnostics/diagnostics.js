@@ -121,7 +121,7 @@ globalThis.WaffleDiagnostics = (() => {
   function notify(at = now()) {
     if (at - lastNotice < 30000) return;
     lastNotice = at;
-    try { G.WaffleNavHost?.info?.("Internal error. See Help › Troubleshooting › Crash Diagnostics."); }
+    try { G.WaffleNavHost?.info?.("Internal error. See Help › Troubleshooting › Crash diagnostics."); }
     catch { /* the editor may be starting */ }
   }
   function noteError(error, handled = false) {

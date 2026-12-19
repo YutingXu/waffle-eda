@@ -9,11 +9,11 @@
 //   - Panels in one group are tabs: every group has its tab strip, one tab or many, so each panel has its tab,
 //     its × and the ⋯ menu, and is dragged by its tab. A floating window's tab strip is its title bar. Sashes resize the
 //     side bars, the bottom area and the groups; a double click (or Enter) restores the default.
-//   - Window › Move Panel… does every docking move from the keyboard; F6 / Shift+F6 move focus
+//   - Window › Move panel… does every docking move from the keyboard; F6 / Shift+F6 move focus
 //     through the parts (side-bar groups, editor panes, bottom groups, floating windows).
-//   - Window › Layouts: Save Current…, Manage…, Default, Schematic Capture, PCB Routing, Review
-//     and saved layouts; Switch by Document Kind (off by default) applies Schematic Capture to
-//     sheets and PCB Routing to boards, remembering changes per kind. Ctrl/⌘+K Z is Zen mode.
+//   - Window › Layouts: Save current…, Manage…, Default, Schematic capture, PCB routing, Review
+//     and saved layouts; Switch by document kind (off by default) applies Schematic capture to
+//     sheets and PCB routing to boards, remembering changes per kind. Ctrl/⌘+K Z is Zen mode.
 //
 // Layouts live in the user's preferences (WafflePref / WafflePrefs), never in the project, so
 // Export / Import Settings carry them:
@@ -28,7 +28,7 @@
 //   WaffleDock.register({id, title, element | match, area: "left"|"right"|"bottom", action, scope})
 // Any <section class="panel panel-x"> a module appends to a side bar is adopted as "x".
 //
-// Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), normalize(layout), locate(layout, id),
+// Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), builtinName(name), normalize(layout), locate(layout, id),
 // remove(layout, id), move(layout, id, target), place(layout, id, area), activate(layout, id), isCustom(layout).
 globalThis.WaffleDock = (() => {
   const PREF = "workbench.layout", NAMED = "workbench.layouts", SLOTS = "workbench.kindLayouts", AUTO = "general.layoutByKind", TOOL_SLOTS = "workbench.toolSlots";
@@ -51,7 +51,7 @@ globalThis.WaffleDock = (() => {
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
     {id: "calculators", title: "Calculators", match: ".panel-calc", area: "right", action: "calculators"},
     {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right"},
-    {id: "scripting", title: "Scripting Console", match: ".script-console", area: "right", action: "scripting-console"}
+    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"}
   ];
   const known = id => KNOWN.find(k => k.id === id);
   const STARTUP = KNOWN.filter(k => k.startup).map(k => k.id);
@@ -65,9 +65,9 @@ globalThis.WaffleDock = (() => {
     default: {name: "Default", areas: {left: [G(["projects"], {auto: true})], right: [G(["properties", "components", "library", "nets", "messages", "pcb-list", "scripting"])], bottom: []}, floats: [], sizes: {}, hide: {}, open: []},
     // One convention in every layout, as in Altium: the project tree and Navigator on the left; Properties,
     // Components, Library, Nets and the other browse panels on the right.
-    schematic: {name: "Schematic Capture", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
+    schematic: {name: "Schematic capture", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
       right: [G(["properties", "components", "library", "comments", "messages", "scripting"])], bottom: []}, floats: [], sizes: {}, hide: {}, open: ["library"]},
-    pcb: {name: "PCB Routing", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
+    pcb: {name: "PCB routing", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
       right: [G(["properties", "components"]), G(["nets", "filter", "messages", "pcb-list", "scripting"])], bottom: []},
       floats: [], sizes: {right: 344}, hide: {left: true}, open: ["nets"]},
     review: {name: "Review", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
@@ -151,8 +151,11 @@ globalThis.WaffleDock = (() => {
     return normalize(o);
   }
   function activate(L, id) {const o = clone(L), at = locate(o, id); if (at) at.group.active = id; return normalize(o);}
+  // A built-in's name as saved by an older version ("Schematic Capture") is that built-in's name today.
+  function builtinName(name) {return Object.values(BUILTINS).find(b => b.name.toLowerCase() === String(name).toLowerCase())?.name ?? name;}
   function restoreLayout(saved) {
     const layout = saved ? normalize(saved) : builtin("default");
+    if (layout.name) layout.name = builtinName(layout.name);
     // Only a stock layout bears the Default name: a move, a sash or a float renames it. Migrate an older
     // version's Default (its tools elsewhere, Components in a group of its own under Properties) to today's,
     // and leave every layout the user arranged as it is.
@@ -187,7 +190,7 @@ globalThis.WaffleDock = (() => {
   // ------------------------------------------------------------------ DOM
   const D = globalThis.document;
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
-  if (!live) return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
+  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
 
   const reg = new Map(); // id -> {id, title, el, action, startup, area, scope, transient, ...}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null, floatZ = 1, floatsRoot = null;
@@ -339,8 +342,8 @@ globalThis.WaffleDock = (() => {
     const label = n + " more " + (n === 1 ? "tab" : "tabs");
     if (over.getAttribute("aria-label") !== label) {over.setAttribute("aria-label", label); over.title = label;}
   }
-  // Tabs that do not fit first shrink: their labels end in an ellipsis (the full name stays the tab's name and becomes
-  // its tooltip), each down to about eight characters (tabMin; or its own width, if less). Only when the strip cannot hold them at that width do
+  // Tabs that do not fit first shrink: their labels end in an ellipsis (the full name stays the tab's name and is
+  // its tooltip, tooltip.js), each down to about eight characters (tabMin; or its own width, if less). Only when the strip cannot hold them at that width do
   // the last ones leave it for the counted overflow button (», how many), which lists them; the active tab never
   // leaves (it takes the last slot). Measured once per render or resize of the strip, never per frame, so neither
   // hover nor the × changes a width.
@@ -398,13 +401,20 @@ globalThis.WaffleDock = (() => {
       }
       shrinkTo(keep.map(i => tabs[i]), keep.map(i => natural[i]), keep.map(i => mins[i]), budget);
     }
-    // A label cut short shows its full name as the tab's tooltip.
-    for (const w of tabs) {
-      const t = w.firstElementChild, name = t?.querySelector(".dock-tab-label");
-      if (!name) continue;
-      const cut = !w.classList.contains("dock-tab-hidden") && name.scrollWidth > name.clientWidth + .5;
-      if (cut) t.dataset.tooltip = name.textContent; else delete t.dataset.tooltip;
-    }
+    markTight(tabs);
+  }
+  // A tight tab: its ×, where it is drawn, would cover the tab's centre or leave its label less room than the × itself,
+  // so a press meant for the tab could land on it. controls.css then shows that × only on the selected tab under a
+  // pointer, never on touch. Read once the widths are set; the × takes no room, so marking a tab changes no width.
+  function markTight(tabs) {
+    const rtl = tabs[0] && getComputedStyle(tabs[0]).direction === "rtl";
+    const tight = tabs.map(w => {
+      const r = w.getBoundingClientRect(), c = w.querySelector(":scope > .dock-tab-close")?.getBoundingClientRect(), l = w.querySelector(".dock-tab-label")?.getBoundingClientRect();
+      if (!r.width || !c?.width || !l) return false;
+      const start = rtl ? r.right - c.right : c.left - r.left, room = rtl ? l.right - c.right : c.left - l.left;
+      return start <= r.width / 2 || room < c.width;
+    });
+    tabs.forEach((w, i) => w.toggleAttribute("data-tight", tight[i]));
   }
   // The tabs the strip has no room for, in strip order.
   function hiddenTabs(strip) {
@@ -1060,54 +1070,64 @@ globalThis.WaffleDock = (() => {
   }
 
   // ---- dialogs (Save Current…, Manage…, Move Panel…)
-  function dialog(opts) {return globalThis.WaffleShell.dialog({sheet: true, ...opts});}
-  function field(label, control) {const l = el("label", "work-row"); control.classList.add("ui-field"); l.append(el("span", null, label), control); return l;}
-  function saveDialog() {
-    const input = el("input"); input.type = "text"; input.maxLength = 80; input.value = L.name && !BUILTINS[Object.keys(BUILTINS).find(k => BUILTINS[k].name === L.name)] ? L.name : "";
-    input.placeholder = "My layout"; input.setAttribute("aria-label", "Layout name");
-    const note = el("small", null, "Saved with your preferences (not the project), so Export Settings carries it. The open panels are saved too.");
-    const err = el("p", "dock-error"); err.setAttribute("role", "alert"); err.hidden = true;
+  const kit = () => globalThis.WaffleLazy.need("WaffleUIKit");
+  function dialog(opts) {return globalThis.WaffleShell.dialog({size: "small", labelWidth: 120, ...opts});}
+  async function saveDialog() {
+    const K = await kit();
+    const input = K.field({value: L.name && !BUILTINS[Object.keys(BUILTINS).find(k => BUILTINS[k].name === L.name)] ? L.name : "", placeholder: "My layout", label: "Layout name"});
+    input.maxLength = 80;
+    // One field, so no caption (the title names it). The note sits under it; an error takes the note's place.
+    const note = el("p", null, "Saved with your preferences (not the project), so Export settings carries it. The open panels are saved too.");
+    let shown = note;
+    const show = next => { shown.replaceWith(next); shown = next; };
+    const refuse = text => { show(K.statusLine(text, {tone: "danger"})); shown.setAttribute("role", "alert"); input.setAttribute("aria-invalid", "true"); return false; };
+    input.addEventListener("input", () => { show(note); input.removeAttribute("aria-invalid"); });
     const run = () => {
       const name = input.value.trim();
-      if (!name) {err.textContent = "Enter a name."; err.hidden = false; return false;}
-      if (Object.values(BUILTINS).some(b => b.name.toLowerCase() === name.toLowerCase())) {err.textContent = "“" + name + "” is a built-in layout: choose another name."; err.hidden = false; return false;}
+      if (!name) return refuse("Enter a name.");
+      if (Object.values(BUILTINS).some(b => b.name.toLowerCase() === name.toLowerCase())) return refuse("“" + name + "” is a built-in layout: choose another name.");
       const o = snapshot(); o.name = name; o.open = currentOpen();
       setPref(NAMED, {...named(), [name]: o}); L.name = name; syncMenus(); save();
       info("Saved layout “" + name + "”. Window › Layouts lists it."); return true;
     };
-    const d = dialog({title: "Save current layout", className: "dock-dialog", body: [field("Name", input), err, note],
-      actions: [{label: "Cancel"}, {label: "Save", variant: "primary", default: true, run}]});
+    const slot = el("div");
+    slot.append(note);
+    const d = dialog({title: "Save current layout", body: [input, slot],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run}]});
     input.focus(); input.select();
     return d;
   }
-  function manageDialog() {
-    const list = el("div", "dock-manage"); list.setAttribute("role", "list");
+  async function manageDialog() {
+    const K = await kit(), place = el("div");
     const draw = () => {
-      list.replaceChildren();
-      const n = named(), names = Object.keys(n).sort((a, b) => a.localeCompare(b));
-      if (!names.length) list.append(el("p", "empty-state", "No saved layouts yet. Window › Layouts › Save Current… adds one."));
-      for (const name of names) {
-        const row = el("div", "dock-manage-row"); row.setAttribute("role", "listitem");
-        const use = el("button", "ui-button", "Apply"), del = el("button", "ui-button", "Delete"); use.type = del.type = "button";
+      const names = Object.keys(named()).sort((a, b) => a.localeCompare(b));
+      if (!names.length) { place.replaceChildren(K.empty({title: "No saved layouts yet", text: "Window › Layouts › Save current… adds one."})); return; }
+      const rows = names.map(name => {
+        const use = K.button("Apply", {size: "sm", run: () => {applyNamed(name); place.closest("dialog")?.close();}});
+        const del = K.button("Delete", {size: "sm", run: () => {
+          const m = named(); delete m[name]; setPref(NAMED, m); if (L.name === name) L.name = null; syncMenus(); draw();
+          (place.querySelector(".ui-row") || place.closest("dialog")?.querySelector(".ui-dialog-actions button"))?.focus();
+        }});
         use.setAttribute("aria-label", "Apply " + name); del.setAttribute("aria-label", "Delete " + name);
-        use.onclick = () => {applyNamed(name); list.closest("dialog")?.close();};
-        del.onclick = () => {const m = named(); delete m[name]; setPref(NAMED, m); if (L.name === name) L.name = null; syncMenus(); draw(); (list.querySelector("button") || list.closest("dialog")?.querySelector(".ui-dialog-actions button"))?.focus();};
-        row.append(el("span", "dock-manage-name", name), use, del); list.append(row);
-      }
+        const row = K.row({title: name, role: "listitem", actions: [use, del]});
+        row.tabIndex = -1;
+        return row;
+      });
+      place.replaceChildren(K.list(rows, {role: "list", label: "Saved layouts"}));
     };
     draw();
-    const auto = el("input", "ui-checkbox"); auto.type = "checkbox"; auto.checked = !!pref(AUTO, false);
-    auto.onchange = () => setAuto(auto.checked);
-    const autoRow = el("label", "dock-auto-row"); autoRow.append(auto, el("span", null, " Switch layout by document kind (Schematic Capture for sheets, PCB Routing for boards)"));
-    return dialog({title: "Workspace layouts", className: "dock-dialog", body: [list, autoRow], actions: [{label: "Close", variant: "primary"}]});
+    const auto = K.switchRow("Switch layout by document kind", {checked: !!pref(AUTO, false), hideLabel: true, onChange: setAuto});
+    return dialog({title: "Workspace layouts", body: [place,
+      K.settingRow("Switch layout by document kind", auto, {help: "Schematic capture for sheets, PCB routing for boards"})],
+    actions: [{label: "Close", role: "primary"}]});
   }
   function panelAt(node) {const n = node?.closest?.("[data-dock-panel]"); return n ? reg.get(n.dataset.dockPanel) : null;}
-  function moveDialog(preset) {
+  async function moveDialog(preset) {
+    const K = await kit();
     const panels = [...reg.values()].filter(isOpen).sort((a, b) => title(a).localeCompare(title(b)));
-    const which = el("select"); which.setAttribute("aria-label", "Panel");
-    for (const p of panels) which.add(new Option(title(p), p.id));
+    const which = K.select(panels.map(p => [p.id, title(p)]), {label: "Panel"});
     const cur = preset || panelAt(D.activeElement)?.id || lastFocused; if (cur && panels.some(p => p.id === cur)) which.value = cur;
-    const where = el("select"); where.setAttribute("aria-label", "Destination");
+    const where = K.select([], {label: "Destination"});
     const fill = () => {
       where.replaceChildren();
       const id = which.value, from = locate(L, id);
@@ -1137,11 +1157,12 @@ globalThis.WaffleDock = (() => {
       return true;
     };
     const key = globalThis.WaffleKeymap?.hintKey("focus-part-next", host?.doc?.()?.kind);
-    const note = el("small", null, "Drag a tab or a panel's title bar to do the same with the mouse.");
+    const note = el("p", null, "Drag a tab or a panel's title bar to do the same with the mouse.");
     if (key) note.append(" ", WaffleShortcut.render(key, {variant:"inline"}), " moves focus between panels.");
-    const d = dialog({title: "Move panel", className: "dock-dialog", body: [field("Panel", which), field("Move to", where),
-      note],
-    actions: [{label: "Cancel"}, {label: "Move", variant: "primary", default: true, run}]});
+    const rows = el("div");
+    rows.append(K.propRow("Panel", which), K.propRow("Move to", where));
+    const d = dialog({title: "Move panel", body: [rows, note],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Move", role: "primary", run}]});
     if (!panels.length) info("Open a panel first (Window › Panels).");
     which.focus();
     return d;
@@ -1220,7 +1241,7 @@ globalThis.WaffleDock = (() => {
     syncMenus();
     try {globalThis.dispatchEvent(new Event("resize"));} catch {}
     const KM = globalThis.WaffleKeymap, key = KM?.bindingsFor?.("zen-mode")?.[0]?.key;
-    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen Mode") + " again restores the panels." : "Zen mode off.");
+    info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen mode") + " again restores the panels." : "Zen mode off.");
     if (now) (host?.canvas?.() || D.getElementById("canvas"))?.focus();
   }
 
@@ -1233,7 +1254,7 @@ globalThis.WaffleDock = (() => {
     const id = h.dataset.dockTab || h.closest("[data-dock-panel]")?.dataset.dockPanel;
     const p = id && reg.get(id);
     if (!p) return;
-    if (p.tearable) globalThis.WaffleLazy?.need?.("WaffleToolWindow")?.catch?.(() => {});
+    if (p.tearable) globalThis.WaffleLazy?.need?.("WaffleToolWindow")?.catch?.(e => info(e.message));
     const fw = h.closest(".dock-float"), fr = fw?.getBoundingClientRect();
     drag = {id, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId, target: null, outsideDetach: false,
       baseTitle: title(p), offX: fr ? e.clientX - fr.left : 40, offY: fr ? e.clientY - fr.top : 12};
@@ -1563,7 +1584,13 @@ globalThis.WaffleDock = (() => {
   // ---- tabs: click, keys, close
   function tabClick(e) {
     const x = e.target.closest?.("[data-dock-close]");
-    if (x) {e.stopPropagation(); closePanel(x.dataset.dockClose); return;}
+    if (x) {
+      e.stopPropagation();
+      // A tight tab's close appears over its centre once the tab is selected, so the second click of a
+      // double-click that selected it would land there: that click is still for the tab.
+      if (!(e.detail > 1 && x.closest("[data-tight]"))) closePanel(x.dataset.dockClose);
+      return;
+    }
     const more = e.target.closest?.(".dock-tab-more");
     if (more) {e.stopPropagation(); overflowMenu(more); return;}
     const hidden = e.target.closest?.(".dock-tab-hidden-button");
@@ -1601,7 +1628,7 @@ globalThis.WaffleDock = (() => {
     kindSeen = k;
     if (pref(AUTO, false) && k && was) {
       const slot = (pref(SLOTS, {}) || {})[k];
-      if (slot) apply(slot, {quiet: true, name: slot.name}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
+      if (slot) apply(slot, {quiet: true, name: slot.name && builtinName(slot.name)}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
       info("Layout for " + (k === "pcb" ? "boards" : "schematics") + ": " + (L.name || "custom") + " (Window › Layouts)");
     } else if ([...reg.values()].some(p => p.transient && p.scope && p.scope !== "any")) {
       render();
@@ -1654,7 +1681,6 @@ globalThis.WaffleDock = (() => {
     wrapProperties();
     const stored = pref(PREF, null);
     L = restoreLayout(stored);
-    if (stored?.name) L.name = stored.name; else if (!stored) L.name = "Default";
     lastSaved = stored ? JSON.stringify(stored) : "";
     for (const q of globalThis.WaffleDockPending || []) register(q);
     globalThis.WaffleDockPending = {push: s => register(s)};
@@ -1698,7 +1724,7 @@ globalThis.WaffleDock = (() => {
   }
   init();
 
-  return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
+  return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient,
     register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
     adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
     previewExternalDrop, clearExternalDrop,

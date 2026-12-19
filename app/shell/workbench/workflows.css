@@ -1,6 +1,7 @@
-.work-dialog h3 {font-size:var(--fs-13);line-height:1.3;margin:16px 0 6px;}
+/* Legacy dialog headings. A section head's title and a settings group's title keep the library face; :where() keeps this rule at 0,1,1. */
+.work-dialog h3:where(:not(.ui-section-head > .ui-section-title,.ui-settings-group-title)) {font-size:var(--fs-13);line-height:round(1.3em,1px);margin:16px 0 6px;}
 .work-dialog summary {margin:12px 0;cursor:default;}
-.work-dialog pre {padding:12px 0;overflow:auto;font:var(--fs-11)/1.5 var(--mono);color:var(--ink);}
+.work-dialog pre:where(:not(.ui-code-block)) {padding:12px 0;overflow:auto;font:var(--fs-11)/1.5 var(--mono);color:var(--ink);}
 .work-list {max-height:47vh;overflow:auto;}
 .work-row {display:flex;align-items:baseline;gap:8px;min-height:calc(34px + var(--d-row));padding:6px 0;line-height:1.4;}
 .source-rule {border-bottom:1px solid var(--line);padding:2px 0 4px;}
@@ -8,30 +9,8 @@
 .rule-properties {display:grid;grid-template-columns:minmax(112px,1fr) 2fr;gap:4px 12px;font:var(--fs-11)/1.5 var(--mono);}
 .rule-properties dt,.rule-properties dd {overflow-wrap:anywhere;margin:0;}
 .rule-properties dt {color:var(--muted);}
-.review-line {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);}
-.review-line strong {font-weight:560;}
-.pair-actions {display:flex;gap:4px;}
-.connection-card label {display:grid;gap:4px;color:var(--muted);}
-.connection-card input {width:100%;}
-.connection-card [data-copy-status] {margin-left:8px;color:var(--muted);}
-.revision-dialog {
-  width:min(1000px,calc(100vw - 48px));max-height:min(85vh,830px);padding:0;overflow:auto;
-}
-.rev-header,.rev-sources,.rev-controls {padding-inline:24px}
-.rev-header {display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-top:21px}
-.rev-header h2 {margin:0}
-.rev-header .rev-status {margin:4px 0 0;font-size:var(--fs-12);overflow-wrap:anywhere}
-.revision-dialog .rev-done {min-width:58px}
-.rev-sources {display:flex;flex-wrap:wrap;gap:6px;padding-top:12px;padding-bottom:16px}
-.rev-overview {padding:0 24px 12px;display:grid;gap:8px}
 .rev-severity {display:flex;gap:6px;flex-wrap:wrap}
 .rev-headline {margin:0;padding-left:18px;font-size:var(--fs-12);overflow-wrap:anywhere}
-.rev-export {display:flex;gap:6px;flex-wrap:wrap}
-.rev-controls {display:flex;align-items:center;gap:8px;border-block:1px solid var(--line);padding-block:8px}
-.rev-controls .rev-search {min-width:95px;flex:1}
-.rev-controls select {max-width:25%}
-.rev-split {display:grid;grid-template-columns:minmax(215px,.8fr) minmax(300px,1.2fr);height:clamp(270px,53vh,510px)}
-.rev-nav {display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--line)}
 .rev-list {--ui-row-selected-ink:currentColor;flex:1;overflow:auto;min-height:0;overscroll-behavior:contain;padding:8px}
 .rev-group h4 {font-size:var(--fs-11);font-weight:600;color:var(--muted);margin:12px 8px 4px;overflow-wrap:anywhere}
 .rev-option {display:flex;gap:8px;align-items:baseline;min-height:38px;padding:6px 8px;border-radius:var(--r-sm);line-height:1.35}
@@ -59,14 +38,7 @@
 .revision-geometry > svg {display:block;width:100%;height:140px;background:var(--sheet);border-radius:var(--r-sm)}
 .revision-geometry figcaption {margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--muted);font-size:var(--fs-10)}
 @media(max-width:680px){
-  .revision-dialog {width:calc(100vw - 18px);max-height:94vh}
-  .rev-header,.rev-sources,.rev-controls,.rev-detail {padding-inline:12px}
-  .rev-split {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(135px,25vh) minmax(210px,1fr);height:58vh}
-  .rev-nav {border-right:0;border-bottom:1px solid var(--line)}
-  .rev-detail {padding-top:12px}
-  .rev-controls {flex-wrap:wrap}
-  .rev-controls .rev-search {flex:1 0 100%}
-  .rev-controls select {max-width:48%}
+  .rev-detail {padding-inline:12px;padding-top:12px}
 }
 
 /* Label + control rows: labels share one column so every control starts at the same x
@@ -93,21 +65,5 @@
 .work-dialog:has(.work-form.work-list) .work-form {overflow:auto}
 .work-dialog .work-note {font-size:var(--fs-12);color:var(--muted);line-height:1.5;margin:8px 0 12px}
 .work-dialog .work-toolbar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
-.work-dialog .work-item {display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
-.work-dialog .work-item > div {flex:1;min-width:90px;overflow-wrap:anywhere}
-.work-dialog .work-item small {margin-top:2px}
-.symbol-styles-dialog {--ui-settings-control-width:200px}
-.symbol-previews {display:flex;gap:var(--s-12);margin:var(--s-12) 0 0}
-.symbol-search {flex:none;inline-size:200px}
-.symbol-mappings {max-block-size:26vh;overflow:auto}
 .work-dialog .work-error {color:var(--error-ink)}
-.symbol-previews canvas {inline-size:100px;block-size:44px;background:var(--sheet);border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--preview-edge)}
-.ai-integration-dialog {--ui-dialog-width:min(620px,calc(100vw - 40px))}
-.ai-settings-body {display:grid;grid-template-columns:minmax(0,1fr)}
-.ai-settings-body > .ui-settings-note:first-child {margin-block-end:var(--s-16)}
-.ai-raw-config,.ai-setup {margin-block-start:var(--s-8)}
 .ai-steps {margin:var(--s-6) 0 var(--s-8);padding-inline-start:18px;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-loose)}
-.ai-code-block {margin:var(--s-6) 0;padding:var(--s-8) var(--s-12);border:1px solid var(--line);border-radius:var(--chrome-control-radius);background:var(--app);color:var(--ink);font:var(--fs-11)/1.45 var(--mono);overflow:auto;max-block-size:160px}
-.ai-code-actions {display:flex;align-items:center;justify-content:flex-end;gap:var(--s-8);margin-block-start:var(--s-6)}
-.ai-code-actions > .ui-status-line {margin-inline-end:auto}
-.ai-assistant-note {margin-block:var(--s-16) 0 0}

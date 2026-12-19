@@ -59,7 +59,7 @@ function editor(p) {
   }
   const h = {
     project: () => p, doc: () => pcb(p), defs: () => library, revision: () => revision, stageEdit: queue.stage,
-    on(t, fn) { if (t === "change") listeners.push(fn); }, redraw() {}, invalidate() {},
+    on(t, fn) { if (t === "change") listeners.push(fn); }, onEdit(f, o) { return this.on("change", f, o); }, redraw() {}, invalidate() {},
     edit(fn) { U.checkpoint(history, future, U.mark(p, {current: pcb(p).id}), "Edit"); fn(pcb(p)); changed(); },
     derive(fn, detail) { fn(); changed(detail?.source); },
     jump(n) { U.jump(history, future, U.mark(p, {current: pcb(p).id}), n); p = U.root(); changed("undo"); }
@@ -228,7 +228,7 @@ function olderStamps() {
   assert.equal(R.matchesSignature(d, defs(p)), false, "a board stamp that no longer holds");
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   await checkEdits(); importedFilms(); olderStamps(); changedRegion();
   console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings and PiDP-11 reference copper passed");
-})().catch(e => { console.error(e); process.exitCode = 1; throw e; });
+});

@@ -228,7 +228,7 @@ globalThis.WaffleBlame = (() => {
     if (!isObj(item)) return out;
     if (typeof item.net === "string" && item.net) out.add(item.net);
     if (isObj(item.pinNets)) for (const v of Object.values(item.pinNets)) if (typeof v === "string" && v) out.add(v);
-    if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port") && typeof item.text === "string") out.add(item.text);
+    if (G.Waffle.isNetTag(item) && typeof item.text === "string") out.add(item.text);
     return out;
   }
   // One selected-net transition. Null when the object is off that net or unchanged.
@@ -279,7 +279,7 @@ globalThis.WaffleBlame = (() => {
     const doc = host.doc();
     return {key: itemKey(doc.id, item.id), docId: doc.id, item, label: (item.ref || item.name || item.text || item.kind) + "", net: null};
   }
-  const unsure = "Object history is ambiguous. This KiCad import has no unique source identifier for the selected object. Use File History to compare the revisions.";
+  const unsure = "Object history is ambiguous. This KiCad import has no unique source identifier for the selected object. Use File history to compare the revisions.";
   function kicadItem(project, item, source) {
     const value = {...item};
     delete value.id; delete value.kicadSourceId;

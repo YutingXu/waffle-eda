@@ -180,11 +180,13 @@ ${inst("R1", 50.8, 50.8, "MR90")}${inst("R2", 101.6, 50.8, "MR270")}${inst("R3",
     ["SYMBOL/frame1.esym", rows([["DOCTYPE", "SYMBOL", "1.1"], ["HEAD", {symbolType: 20}]])],
     ["FOOTPRINT/fp1.efoo", rows([["DOCTYPE", "FOOTPRINT", "1.8"],
       ["PAD", "e1", 0, "", 1, "1", -20, 0, 0, null, ["RECT", 20, 24, 0], [], 0, 0, null, 0, 0, 2, 2, 0, 0, 0, null, null, null, null, []],
-      ["PAD", "e2", 0, "", 12, "2", 20, 0, 0, ["ROUND", 12, 12], ["ELLIPSE", 30, 30], [], 0]])],
+      ["PAD", "e2", 0, "", 12, "2", 20, 0, 0, ["ROUND", 12, 12], ["ELLIPSE", 30, 30], [], 0],
+      ["ARC", "e3", 0, "", 3, 0, 0, 200 / .0254, 0, 180, 5]])],
     ["SHEET/s1/1.esch", rows([["DOCTYPE", "SCH", "1.1"],
       ["COMPONENT", "c0", "", 0, 0, 0, 0, {}, 0], ["ATTR", "f1", "c0", "Symbol", "frame1"],
       ["COMPONENT", "c1", "RES.1", 100, 100, 0, 0, {}, 0], ["ATTR", "x1", "c1", "Designator", "R1"], ["ATTR", "x2", "c1", "Device", "dev1"],
-      ["COMPONENT", "c2", "", 140, 100, 0, 0, {}, 0], ["ATTR", "x3", "c2", "Symbol", "gnd1"], ["ATTR", "x4", "c2", "Name", "GND"]])],
+      ["COMPONENT", "c2", "", 140, 100, 0, 0, {}, 0], ["ATTR", "x3", "c2", "Symbol", "gnd1"], ["ATTR", "x4", "c2", "Name", "GND"],
+      ["CIRCLE", "k1", 2000, 2000, 100 / .254, "st"]])],
     ["PCB/b1.epcb", rows([["DOCTYPE", "PCB", "1.8"],
       ["COMPONENT", "e9", 0, 1, 1000, -1000, 0, {}, 0], ["ATTR", "t1", 0, "e9", 3, null, null, "Designator", "R1"], ["ATTR", "t2", 0, "e9", 3, null, null, "Device", "dev1"],
       ["ATTR", "t3", 0, "e9", 3, null, null, "Footprint", "fp1"], ["PAD_NET", "e9", "1", "SIG", "e1"], ["PAD_NET", "e9", "2", "GND", "e2"]])]]);
@@ -192,6 +194,12 @@ ${inst("R1", 50.8, 50.8, "MR90")}${inst("R2", 101.6, 50.8, "MR270")}${inst("R3",
   valid(rs);
   const board = rs[0].documents.find(d => d.kind === "pcb"), sheet = rs[0].documents.find(d => d.kind === "schematic");
   const r1 = board.items.find(i => i.ref === "R1"), fp = defs.get(r1.def).footprint;
+  // Footprint arcs (mil) and sheet circles (10 mil) take the 0.005 mm tolerance in their own units:
+  // a semicircle and a circle of r 100 mm get 158 and 315 segments.
+  const arcSegments = fp.shapes.find(s => s.points?.length > 2).points.length - 1, circle = sheet => sheet.items.find(i => i.kind === "graphic" && i.points.length > 100);
+  assert.ok(arcSegments >= 158 && arcSegments <= 160, "footprint arc segments " + arcSegments);
+  const ring = circle(rs[0].documents.find(d => d.kind === "schematic")).points.length - 1;
+  assert.ok(ring >= 315 && ring <= 317, "sheet circle segments " + ring);
   assert.deepEqual(r1.pinNets, {1: "SIG", 2: "GND"}, "PAD_NET rows");
   assert.equal(r1.value, "RC0402FR-0710KL", "={Manufacturer Part} resolves");
   const pad1 = fp.pads.find(p => p.number === "1"), pad2 = fp.pads.find(p => p.number === "2");

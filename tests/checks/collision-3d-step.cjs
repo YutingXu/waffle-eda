@@ -946,3 +946,98 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   const m2 = Math.max(f2.horizontal / 0.2, f2.vertical / 1.0);
   near(m2, 0.95 / 1.095, 5e-3, "refinement also tightens bestM when L2 pair already hit (< 1.0)");
 }
+
+// ============================================================================
+// 8. STEP mesh BVHs are kept per tessellation and placement between checks
+// ============================================================================
+{
+  const lib = [stepDef("L", L_BRACKET_STEP), stepDef("c4", cubeStep(4, 4, 3, "C4"))];
+  const board = shift => makeFlatBoard([
+    {def: "L", ref: "U1", x: 15, y: 15}, {def: "c4", ref: "U2", x: 22.1 + shift, y: 15},
+    {def: "c4", ref: "U3", x: 15, y: 22.3}, {def: "c4", ref: "U4", x: 40, y: 40, angle: 30}
+  ], lib);
+  const show = r => r.findings.map(f => [f.kind, f.a.ref, f.b.ref, f.actual, f.at, f.at3d].join(" ")).sort();
+  const {doc, defs, project} = board(0), opts = {gap: 0.4, vertical: 0.3, project};
+  const first = C.check(doc, defs, opts);
+  assert.equal(first.stats.meshBuilds, 3, "the first check builds the three meshes it tests");
+  const again = C.check(doc, defs, opts);
+  assert.equal(again.stats.meshBuilds, 0, "an unchanged board builds nothing");
+  assert.deepEqual(show(again), show(first));
+  doc.items[1].x += 0.05;
+  const moved = C.check(doc, defs, opts);
+  assert.equal(moved.stats.meshBuilds, 1, "only the moved part is rebuilt");
+  assert.notDeepEqual(show(moved), show(first));
+  doc.items[1].x -= 0.05;
+  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "the placement two checks back is still kept");
+  // A check keeps what the two checks before it used: one check elsewhere keeps the board's
+  // meshes, two drop them.
+  const elsewhere = k => {
+    const far = board(k);
+    far.doc.items.forEach(i => { i.y += 10; });
+    C.check(far.doc, far.defs, {...opts, project: far.project});
+  };
+  elsewhere(1);
+  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "kept across one other check");
+  elsewhere(2); elsewhere(3);
+  const back = C.check(doc, defs, opts);
+  assert.equal(back.stats.meshBuilds, 3, "meshes no recent check used are dropped");
+  assert.deepEqual(show(back), show(first));
+  // Folded, a through-hole part's mesh against the board is clipped at its seat: it is kept
+  // apart from the whole mesh its neighbour is tested against.
+  const tht = {id: "tht8", name: "tht8", prefix: "J", footprint: {name: "tht8",
+    pads: [{number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: 1, shape: "round", layer: "Multi", plated: true}],
+    model3d: {stepText: makeStepSolids("THT8", [{name: "Body", loops: [rectLoop(-2, -2, 2, 2)], z0: 0, z1: 3},
+      {name: "Pin", loops: [S.circleLoop([0, 0], 0.3, true)], z0: -2.5, z1: 0}]), offset: [0, 0, 0], rotation: [0, 0, 0]}}};
+  const flex = makeRigidFlexBoard(90, [{def: "tht8", ref: "J1", x: 15, y: 15}, {def: "tht8", ref: "J2", x: 19.2, y: 15}], [tht]);
+  const folded = C.check(flex.doc, flex.defs, {gap: 0.25, vertical: 0.25, t: 1, project: flex.project});
+  assert.deepEqual(folded.findings.map(f => f.kind + " " + f.a.ref + " " + (f.b?.ref || "board")), ["horizontal J1 J2"], "no board collision from the pins");
+}
+
+// ============================================================================
+// 9. Dual-BVH search and triangle pair: exact results, the tied contact points it picks and the
+//    number of triangle pairs it tests (the values main gave before the shared traversal)
+// ============================================================================
+{
+  const mesh = (x0, y0, z0, x1, y1, z1, loop = rectLoop(x0, y0, x1, y1)) => {
+    const res = WaffleSTEPImport.ensure(makeStepSolids("B", [{name: "B", loops: [loop], z0, z1}]));
+    let n = 0; for (const p of res.parts) n += p.indices.length / 3;
+    const T = new Float64Array(n * 9); let o = 0;
+    for (const p of res.parts) for (let i = 0; i < p.indices.length; i++) {
+      const v = p.indices[i] * 3; T[o++] = p.positions[v]; T[o++] = p.positions[v + 1]; T[o++] = p.positions[v + 2];
+    }
+    return C.buildBVH(T);
+  };
+  const a = mesh(0, 0, 0, 4, 4, 4), b = mesh(5.25, 0.5, 0, 9.25, 4.5, 4), c = mesh(3.5, 1, 0.5, 7.5, 5, 4.5), d = mesh(1, 4.3, 1, 3, 6, 3.5);
+  const pick = r => r && {d: r.d, pA: r.pA, pB: r.pB, hit: r.hit, penetration: r.penetration, tests: r.tests};
+  assert.deepEqual([C.bvhMeshDistance(a, b, 2), C.bvhMeshDistance(a, c, 1), C.bvhMeshDistance(a, d, 1), C.bvhMeshDistance(c, d, 3)].map(pick), [
+    {d: 1.25, pA: [4, 4, 4], pB: [5.25, 4, 4], hit: false, penetration: 0, tests: 52},
+    {d: 0, pA: [3.7916666666666665, 2.5, 2.613095238095238], pB: [3.7916666666666665, 2.5, 2.613095238095238], hit: true, penetration: 0.5, tests: 24},
+    {d: 0.3000001907348633, pA: [1, 4, 1], pB: [1, 4.300000190734863, 1], hit: false, penetration: 0, tests: 20},
+    {d: 0.5, pA: [3.5, 5, 1], pB: [3, 5, 1], hit: false, penetration: 0, tests: 28}
+  ]);
+  const cylinder = mesh(0, 0, -1, 0, 0, 6, S.circleLoop([3, 2], 2.5, true));
+  assert.equal(cylinder.count, 100);
+  // Each half-cylinder face is a strip: every quad's first triangle has two bottom corners. The wall's angles at
+  // both heights can differ in the last bit of atan2 (Node, not JavaScriptCore); that tie must not flip a quad.
+  const wall = WaffleSTEPImport.ensure(makeStepSolids("B", [{name: "B", loops: [S.circleLoop([3, 2], 2.5, true)], z0: -1, z1: 6}])).parts.flatMap(p => {
+    const out = []; for (let i = 0; i < p.indices.length; i += 3) out.push([0, 1, 2].map(k => p.positions[p.indices[i + k] * 3 + 2]));
+    return out;
+  }).filter(z => z.includes(-1) && z.includes(6));
+  assert.ok(wall.length === 52 && wall.every((z, i) => z.filter(v => v === -1).length === (i % 2 ? 1 : 2)), "strip quads start at the bottom");
+  // The tied contact point follows that triangulation.
+  assert.deepEqual(pick(C.bvhMeshDistance(cylinder, a, 3)), {d: 0, pA: [0.94121109301443, 1.9845400430893694, 2.000168866989872],
+    pB: [0.94121109301443, 1.9845400430893694, 2.000168866989872], hit: true, penetration: 1.736560533338581, tests: 72}, "a contact tightens the bound");
+  const T1 = new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), T2 = new Float64Array([1 + 1e-11, 0, 0, 2, 0, 0, 1.5, 1, 0]), T3 = new Float64Array([0.2, 0.2, 1, 0.4, 0.2, 1, 0.2, 0.4, 2]);
+  assert.deepEqual(C.triTriDistance(T1, 0, T2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1.00000000001, 0, 0], hit: true}, "edges 1e-11 apart touch");
+  assert.deepEqual(C.triTriDistance(T1, 0, T3, 0, 4), {dSq: 1, pA: [0.19999999999999998, 0.19999999999999998, 0], pB: [0.2, 0.2, 1], hit: false});
+  assert.equal(C.triTriDistance(T1, 0, T3, 0, 0.5), null, "farther than the limit");
+  const U1 = new Float64Array([0, 0, 0, 2, 0, 0, 0.3, -0.5, 0]), U2 = new Float64Array([1, -1, 1e-11, 1, 1, 1e-11, 1, 0, 1e-3]);
+  assert.deepEqual(C.triTriDistance(U1, 0, U2, 0, 1), {dSq: 0, pA: [1, 0, 0], pB: [1, 0, 1e-11], hit: true}, "skew edges 1e-11 apart touch");
+  assert.equal(C.gjk(new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3])), 2.886751345948129, "GJK between tetrahedra");
+  // Point clouds whose distance depends on GJK keeping only the closest feature of its simplex.
+  const F = a => new Float64Array(a);
+  assert.equal(C.gjk(F([1.987, 0.527, 1.029, 0.258, 0.789, 1.934, 1.784, 0.064, 1.109, 1.181, 1.231, 0.252]),
+    F([2.555, 1.294, 1.786, 2.041, 1.283, 1.38, 1.916, 2.106, 0.22, 2.294, 1.74, 1.533])), 0.8014095855859205);
+  assert.equal(C.gjk(F([0.435, 0.969, 1.937, 0.522, 1.737, 0.005, 0.446, 0.549, 0.56, 0.117, 1.997, 0.786, 0.137, 1.302, 1.078, 0.119, 1.208, 1.886, 0.413, 0.337, 0.931, 0.968, 1.317, 1.526]),
+    F([1.892, 3.964, 2.246, 0.561, 3.49, 2.573, 1.618, 3.571, 2.057, 0.716, 3.485, 3.269, 0.297, 4.687, 2.615, 1.494, 3.951, 1.799, 1.195, 3.017, 3.221, 1.663, 4.433, 1.542])), 2.267148224424665);
+}

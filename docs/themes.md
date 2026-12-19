@@ -8,10 +8,10 @@ operating system's light/dark setting, and install themes that extensions contri
 
 | Where | What |
 |---|---|
-| **Ctrl/⌘+K Ctrl/⌘+T**, View › Theme › Color Theme… | Quick pick: ↑/↓ previews each theme live, Enter keeps it, Esc puts the previous one back, typing filters |
+| **Ctrl/⌘+K Ctrl/⌘+T**, View › Theme › Colour theme… | Quick pick: ↑/↓ previews each theme live, Enter keeps it, Esc puts the previous one back, typing filters |
 | Preferences › Appearance (Ctrl/⌘+,) | Gallery with a thumbnail of each theme (the sample board and sheet drawn in its colours), preferred light and dark themes, accent, density, font size, motion, canvas overrides |
-| View › Theme › Customize Theme… | Theme editor: every token and canvas colour, live preview, contrast check, Export theme… / Import theme… |
-| View › Theme | Every built-in theme as a menu item, Follow System, Toggle Light/Dark |
+| View › Theme › Customise theme… | Theme editor: every token and canvas colour, live preview, contrast check, Export theme… / Import theme… |
+| View › Theme | Every built-in theme as a menu item, Follow system, Toggle light/dark |
 | Preferences › Appearance › Import VS Code theme… | A VS Code `.json` or `.vsix`; it becomes one of your themes |
 
 ## Built-in themes
@@ -24,8 +24,8 @@ checks (3:1 for focus rings and markers), and its copper layers are told apart b
 |---|---|---|---|---|
 | Dark | dark | The default; Altium's board colours | 4.5:1+ (CSS preset) | 29.0 (Altium layers) |
 | Light | light | VS Code Light+-like workbench | 4.5:1+ | 29.0 |
-| High Contrast Dark | hc-dark | Black, cyan outlines, blue fallback focus | 6.5:1 | 29.0 |
-| Classic Grey | light | Windows-era grey | 4.5:1+ | 29.0 |
+| High contrast dark | hc-dark | Black, cyan outlines, blue fallback focus | 6.5:1 | 29.0 |
+| Classic grey | light | Windows-era grey | 4.5:1+ | 29.0 |
 | **Ember** | dark | Warm charcoal, amber accent | 5.30:1 | 31.1 |
 | **Fjord** | dark | Cool blue slate, glacial cyan accent | 5.35:1 | 26.7 |
 | **Obsidian** | dark | True black for OLED: pixels off wherever nothing is drawn | 5.73:1 | 25.1 |
@@ -33,7 +33,7 @@ checks (3:1 for focus rings and markers), and its copper layers are told apart b
 | **Soldermask** | dark | Just for fun: a green solder-mask bench, gold copper, white silk | 5.00:1 | 36.5 |
 | **Haze** | light | Soft, low-glare warm grey instead of white | 4.67:1 | 29.0 (Altium layers) |
 | **Vellum** | light | Paper and ink, with a light board, for review and screenshots | 4.68:1 | 27.3 |
-| **High Contrast Light** | hc-light | Black on white, dark-blue outlines, red focus | 5.73:1 | 29.0 |
+| **High contrast light** | hc-light | Black on white, dark-blue outlines, red focus | 5.73:1 | 29.0 |
 
 ΔE is CIE76 in CIE L\*a\*b\* between every pair of Top, Bottom and Inner 1–6. A theme that sets its
 own layers must keep every pair at **ΔE ≥ 25** and every copper layer at **3:1 or more on the board**.

@@ -159,6 +159,27 @@ test("dense leftovers fall back to smaller text before giving up", () => {
   assert.ok(r.stats.shrunk > 0, "rows too tight for 1 mm text use the smaller height");
 });
 
+test("text the planner shrank grows back once there is room; a hand-set height stays", () => {
+  const items = [];
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) items.push(part("std-c", 2.5 + i * 3.6, 2.5 + j * 2.2, 0, {ref: "C" + (200 + i * 8 + j)}));
+  const doc = {kind: "pcb", grid: .25, items, outline: [[0, 0], [30, 0], [30, 21], [0, 21]]};
+  const r = D.plan(doc, catalogue);
+  D.apply(doc, r);
+  assert.ok(r.shrunk.length > 1, "rows too tight for 0.8 mm text");
+  doc.items = doc.items.filter(i => r.shrunk.includes(i.ref)).filter((i, k) => k % 3 === 0);
+  const [hand, ...rest] = doc.items;
+  hand.designator.height = 1.2;
+  D.apply(doc, D.plan(doc, catalogue));
+  assert.deepEqual([hand.designator.height, ...new Set(rest.map(i => i.designator.height))], [1.2, .8]);
+  // With a fab preset the planner's text is at least its floor, run after run.
+  doc.fabPreset = {id: "jlcpcb-2l"};
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["rules", "query", "stackup", "impedance", "fab-presets", "packages/fab-outputs/presets/jlcpcb"]) require(appFile(m + ".js"));
+  const floor = D.textFloor(doc);
+  for (let run = 0; run < 2; run++) D.apply(doc, D.plan(doc, catalogue));
+  assert.deepEqual([hand.designator.height, ...new Set(rest.map(i => i.designator.height))], [1.2, floor]);
+});
+
 test("relayout keeps a moved part's clean designator and re-places one it now covers", () => {
   const a = part("std-c", 5, 5), b = part("std-c", 12, 5);
   const doc = {kind: "pcb", grid: .25, items: [a, b], outline: [[0, 0], [20, 0], [20, 12], [0, 12]]};
@@ -177,6 +198,35 @@ test("relayout keeps a moved part's clean designator and re-places one it now co
   assert.equal(again.stats.kept, 1);
   assert.ok(!again.moves.some(m => m.id === b.id));
   void bBefore;
+});
+
+test("designators meet the fab preset's minimum text, and a hand-set height stays", () => {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["rules", "query", "stackup", "impedance", "fab-presets", "packages/fab-outputs/presets/jlcpcb"]) require(appFile(m + ".js"));
+  const L = WaffleFabPresets.limits("jlcpcb-2l"), def = catalogue.get("std-c");
+  const board = extra => {
+    const items = [part("std-c", 6, 6), part("std-c", 16, 6), part("std-c", 6, 16)];
+    return {kind: "pcb", grid: .25, items, outline: [[0, 0], [30, 0], [30, 24], [0, 24]], ...extra};
+  };
+  const heights = doc => doc.items.map(i => D.label(i, def).height);
+  const plain = board();
+  D.apply(plain, D.plan(plain, catalogue));
+  assert.deepEqual(heights(plain), [.8, .8, .8], "with no preset the default stands");
+  const fab = board({fabPreset: {id: "jlcpcb-2l"}});
+  D.apply(fab, D.plan(fab, catalogue));
+  for (const i of fab.items) {
+    const l = D.label(i, def);
+    assert.ok(l.height >= L.silkHeight && l.stroke >= L.silkWidth, i.ref + " is " + l.height + " mm with a " + l.stroke + " mm stroke");
+  }
+  verify(fab, catalogue);
+  const [first, second] = fab.items;
+  first.designator.height = 1.2;
+  D.apply(fab, D.plan(fab, catalogue));
+  assert.equal(first.designator.height, 1.2, "a re-run keeps the hand-set height");
+  const covered = D.label(second, def);
+  first.x = covered.center[0]; first.y = covered.center[1] + 2;
+  D.apply(fab, D.relayout(fab, catalogue, [first.id]));
+  assert.equal(first.designator.height, 1.2, "a moved part keeps the hand-set height");
 });
 
 test("sample board: every designator placed, legal and readable", () => {

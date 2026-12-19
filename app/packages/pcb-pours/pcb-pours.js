@@ -7,8 +7,6 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 globalThis.WafflePCBPours=(()=>{
   const unit=.00000254,none=0xffff,decoder=new TextDecoder("windows-1252");
   const yes=s=>/^(true|1)$/i.test(s||"");
-  // The footprint a part places (its own choice among the definition's footprints, Waffle.resolveFootprint).
-  const partFootprint=(def,item)=>globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(def,item):def?.footprint;
   const encode=bytes=>globalThis.WaffleBase64.encode(bytes);
   const decode=text=>globalThis.WaffleBase64.decode(text);
   function walk(bytes,count,visit){
@@ -27,10 +25,10 @@ globalThis.WafflePCBPours=(()=>{
     }
     if(cursor!==bytes.length)throw Error("Unrecognized Regions6 contour trailer.");
   }
-  // ids[i]: the Waffle polygon item made from Polygons6 record i, if any. Its
-  // stored islands are tagged with it (region.polygon), so they become that
+  // pours[i]: the Waffle polygon item made from Polygons6 record i, if any. Its
+  // stored islands are tagged with its id (region.polygon), so they become that
   // pour's current copper until it is repoured.
-  function read(bytes,zones,nets,toLayer,properties,ids,extended=false){
+  function read(bytes,zones,nets,toLayer,properties,pours,extended=false){
     const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),regions=[];
     let pos=0,total=0;
     while(pos<bytes.length){
@@ -60,7 +58,7 @@ globalThis.WafflePCBPours=(()=>{
         island={layer,net:nets.get(net)||"",bounds,count,data:encode(contours)};
       }
       // links:[] until WafflePolygonPour.adopt() finds the copper the island touches.
-      if(ids?.[poly]){island.polygon=ids[poly];island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
+      if(pours?.[poly]){island.polygon=pours[poly].id;island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
       regions.push(island);
     }
     return {regions,total};
@@ -271,7 +269,7 @@ globalThis.WafflePCBPours=(()=>{
       if(i.keepout){text("keepout");value(i.keepout);}
       for(const k of ["arc","fillRect","sourcePour","planeVoid"])if(i[k]!=null){text(k);value(i[k]);}
       if(scoped)value([i.name,i.ref,i.number]);
-      if(i.kind==="part"&&variable){const def=defs.get(i.def);value([i.ref,i.value,def?.name,def?.value,def?.footprintName,partFootprint(def,i)?.name]);}
+      if(i.kind==="part"&&variable){const def=defs.get(i.def);value([i.ref,i.value,def?.name,def?.value,def?.footprintName,Waffle.placedFootprint(defs,i,doc)?.name]);}
     };
     const footprintText=g=>{value(g?.pads||[]);value(g?.shapes||[]);};
     if(memo&&(memo.scoped!==scoped||memo.variable!==variable||memo.defs!==defs||!memo.items)){
@@ -293,7 +291,7 @@ globalThis.WafflePCBPours=(()=>{
       if(i.kind==="netlabel" || i.kind==="label" && !/^(?:Top|Bottom|Multi|Inner \d+)$/.test(i.layer))continue;
       if(memo)kept(memo.items,i,itemText);else itemText(i);
       if(i.kind==="part"){
-        const g=partFootprint(defs.get(i.def),i);
+        const g=Waffle.placedFootprint(defs,i,doc);
         if(!used.has(g)){used.set(g,used.size);if(memo)kept(memo.footprints,g,footprintText);else footprintText(g);}
         text("def"+used.get(g));
       }

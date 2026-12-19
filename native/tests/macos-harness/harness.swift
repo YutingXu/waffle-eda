@@ -113,6 +113,7 @@ extension Desktop {
 
     @discardableResult
     func expectFocus(_ window: NSWindow, _ name: String, wasActive: Bool, timeout: Double = 5, keyOnly: Bool = false) async -> Bool {
+        guard HarnessScreen.needsActiveApp(name) else { return false }
         var observedActivation = wasActive
         let focused = await until(timeout) {
             guard NSApp.isActive else { return false }
@@ -258,7 +259,7 @@ extension Desktop {
                 const h = WaffleNavHost;
                 const dialog = [...document.querySelectorAll('dialog[open]')].find(d => d.querySelector('h2')?.textContent === 'Recover private draft');
                 return h.project().name === name && !h.isDirty() &&
-                    !![...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore Draft');
+                    !![...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore draft');
                 """, ["name": name])
         }
     }
@@ -266,7 +267,7 @@ extension Desktop {
     func restoreDraft(_ name: String) async -> Bool {
         guard await truthy("""
             const dialog = [...document.querySelectorAll('dialog[open]')].find(d => d.querySelector('h2')?.textContent === 'Recover private draft');
-            const restore = [...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore Draft');
+            const restore = [...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore draft');
             if (!restore) return false;
             restore.click(); return true;
             """) else { return false }
@@ -340,13 +341,13 @@ extension Desktop {
         return inside
     }
 
-    func keyEquivalentPause() {
-        d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    /// Sends ⌘⇧Esc to the editor window; returns the route it took.
+    func keyEquivalentPause() -> String {
+        HarnessScreen.present(d.window, web: d.web)
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.window.windowNumber,
                                      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
-        NSApp.sendEvent(event)
+        return HarnessScreen.send(key: event, to: d.window)
     }
 
     func postKey(_ key: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [.command]) {
@@ -370,9 +371,10 @@ extension Desktop {
             """)
         log(ready, "the native keyboard fixture opens a board")
         guard ready else { return }
+        // Every check below types into the key window through the active app's event queue.
+        guard HarnessScreen.needsActiveApp("the keys suite's native key events") else { return }
         let wasActive = NSApp.isActive
-        d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        HarnessScreen.present(d.window, web: d.web)
         guard await expectFocus(d.window, "the keyboard test window has focus", wasActive: wasActive, timeout: 4, keyOnly: true) else { return }
         _ = d.window.makeFirstResponder(d.web)
         _ = await js("WaffleNavHost.canvas().focus(); return true")
@@ -623,7 +625,7 @@ extension Desktop {
             const hint = document.querySelector('#editor-area > .editor-tabbar + .import-save-hint');
             return pending?.translator === 'altium' && pending.state === 'unsaved' &&
                 hint?.querySelector('.import-save-source')?.textContent === 'Imported from ' + pending.formatLabel &&
-                hint.querySelector('button')?.textContent === 'Save as Waffle Project…' &&
+                hint.querySelector('button')?.textContent === 'Save as Waffle project…' &&
                 !h.folderProject() && !WaffleHost.folderGitGrant && !document.querySelector('dialog[open]');
             """) }
         log(banner && w.window.representedURL == nil && noSiblingWrites(),
@@ -635,7 +637,7 @@ extension Desktop {
         }
 
         _ = await probe.js("document.querySelector('.import-save-hint button').click(); return true")
-        let nativeChoice = "Save as Waffle Project…"
+        let nativeChoice = "Save as Waffle project…"
         let exportChoice = "Export to \(format)…"
         guard let first = await probe.sheet(), let cancel = findButton("Cancel", in:first.contentView) else {
             log(false, "the import Save link opens the native first Save sheet"); return
@@ -769,8 +771,8 @@ extension Desktop {
         export.performClick(nil)
         let ready = await until(22) { await self.truthy("""
             const dialog = document.querySelector('dialog.import-save-sheet[open]');
-            return !!dialog?.querySelector('.import-save-group li') &&
-                dialog.querySelector('.import-save-remember')?.textContent.trim() === 'Remember for this project';
+            return !!dialog?.querySelector('.ui-section .ui-row') &&
+                dialog.querySelector('.ui-checkbox-row')?.textContent.trim() === 'Remember for this project';
             """) }
         log(ready, "the export report lists actual fidelity and offers Remember for this project",
             await js("return document.querySelector('dialog.import-save-sheet[open]')?.textContent.slice(0,240)"))
@@ -782,7 +784,7 @@ extension Desktop {
         UserDefaults.standard.set(out.path,forKey:"NSNavLastRootDirectory")
         _ = await js("""
             const d = document.querySelector('dialog.import-save-sheet[open]');
-            d.querySelector('.import-save-remember input').click();
+            d.querySelector('.ui-checkbox-row input').click();
             [...d.querySelectorAll('button')].find(b => b.textContent === 'Export').click();
             return true;
             """)
@@ -869,14 +871,14 @@ extension Desktop {
 
         var cancelled: Bool?
         Desktop.reviewBeforeQuit { cancelled = $0 }
-        let label = "Not saved yet (imported from \(format))"
+        let label = "was imported from \(format) and is not saved yet."
         let asked = await until(12) { await self.truthy("""
             const d = document.querySelector('dialog.foreign-import-close[open]');
             return !!d && d.textContent.includes(label) &&
-                [['save','Save'],['keep','Keep for Later'],['discard','Discard'],['cancel','Cancel']].every(([key,text]) =>
+                [['save','Save'],['keep','Keep for later'],['discard','Don’t save'],['cancel','Cancel']].every(([key,text]) =>
                     d.querySelector('[data-choice='+key+']')?.textContent === text);
             """, ["label":label]) }
-        log(asked, "Quit identifies the unsaved import and offers Save, Keep for Later, Discard, and Cancel",
+        log(asked, "Quit identifies the unsaved import and offers Save, Keep for later, Don’t save and Cancel",
             await js("return document.querySelector('dialog.foreign-import-close[open]')?.textContent"))
         guard asked else { return finish() }
         _ = await js("document.querySelector('dialog.foreign-import-close[open] [data-choice=cancel]').click(); return true")
@@ -890,7 +892,7 @@ extension Desktop {
         // A real application quit must wait for the private draft rather than create a sibling.
         RunLoop.main.perform(inModes:[.default]) { NSApp.terminate(nil) }
         guard await until(12, { await self.truthy("return !!document.querySelector('dialog.foreign-import-close[open] [data-choice=keep]')") }) else {
-            log(false, "the real quit offers Keep for Later"); return finish()
+            log(false, "the real quit offers Keep for later"); return finish()
         }
         print("RESULT kept foreign draft"); fflush(stdout)
         _ = await js("document.querySelector('dialog.foreign-import-close[open] [data-choice=keep]').click(); return true")
@@ -1051,10 +1053,9 @@ extension Desktop {
             && extInfo?["value"] as? Double == 4700 && extInfo?["sandbox"] as? String == "allow-scripts"
             && extInfo?["srcdoc"] as? Bool == true, "extension activates in the sandboxed about:srcdoc frame", ext)
 
-        // 3. Pause All Extensions with ⌘⇧Esc
-        keyEquivalentPause()
+        // 3. Pause all extensions with ⌘⇧Esc
+        var how = keyEquivalentPause()
         var paused = await until(3) { await truthy("return WaffleExtensions.safeMode === true") }
-        var how = "key event through NSApp.sendEvent"
         if !paused {
             if let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: d.window.windowNumber,
                                          context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
@@ -1064,7 +1065,7 @@ extension Desktop {
             how = "main menu key equivalent"
         }
         let after = await js("return {safe: WaffleExtensions.safeMode, workers: WaffleExtensions.workers.length, status: WaffleExtensions.list().find(e => e.id === 'waffle.calculators')?.status}")
-        log(paused, "⌘⇧Esc pauses all extensions (" + how + ")", after)
+        log(paused, "⌘⇧Esc pauses all extensions", ["route": how, "state": after ?? NSNull()])
         await shot("02-extensions-paused")
         _ = await js("WaffleExtensions.setSafeMode(false); return true")
 
@@ -1129,11 +1130,11 @@ extension Desktop {
         let originalBound = await bound(to: demo)
         log(editor(for: other) != nil && originalBound, "a second project opens in its own window")
         let file = NSApp.mainMenu?.items.first { $0.submenu?.title == "File" }?.submenu
-        let recentMenu = file?.items.first { $0.title == "Open Recent" }?.submenu
+        let recentMenu = file?.items.first { $0.title == "Open recent" }?.submenu
         if let menu = recentMenu {
             d.menuNeedsUpdate(menu)
             let titles = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
-            log(titles == ["Other.waffle", "Demo.waffle", "—", "Clear Menu"] && titles.last == "Clear Menu", "File › Open Recent lists the projects", titles)
+            log(titles == ["Other.waffle", "Demo.waffle", "—", "Clear menu"] && titles.last == "Clear menu", "File › Open recent lists the projects", titles)
             if let index = menu.items.firstIndex(where: { $0.title == "Demo.waffle" }) {
                 let wasActive = NSApp.isActive
                 menu.performActionForItem(at: index)
@@ -1350,6 +1351,10 @@ extension Desktop {
         log(["push", "exec", "bad", "ref", "legacy"].allSatisfy { (q[$0] as? String).map { $0 != "RAN" } ?? false },
             "the native Git bridge refuses writes, unknown keys, option-like values and old single-file reads",
             q.filter { ["push","exec","bad","ref","legacy"].contains($0.key) })
+        // The page renders as on screen, also for unattended runs with the display asleep or the window behind
+        // others: the picker starts its log read after an animation frame, which a hidden page never gets.
+        HarnessScreen.present(d.window, web: d.web)
+        _ = await js("WafflePower.host({occluded:false}); return true")
         // Revision picker
         _ = await js("WaffleLazy.need('WaffleGitPicker').then(() => WaffleGitPicker.pickPair({title: 'Compare revisions', after: {type: 'working'}})); return true")
         _ = await until(15) { await truthy("return document.querySelectorAll('dialog.gp-dialog[open] .gp-row').length === 7") }
@@ -1361,18 +1366,12 @@ extension Desktop {
             const chips = tone => [...dialog.querySelectorAll(`.gp-row .gp-chip.ui-badge[data-tone="${tone}"]`)].map(chip => chip.textContent).sort();
             return {rows: dialog.querySelectorAll('.gp-row').length,
                 lanes: [0, 1].filter(lane => dialog.querySelector(`.gp-graph path.gp-lane-${lane}`)).length,
-                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.gp-status')?.textContent};
+                branches: chips('accent'), tags: chips('info'), status: dialog.querySelector('.ui-dialog-status')?.textContent};
             """) as? [String:Any] ?? [:]
         log(graph["rows"] as? Int == 7 && graph["lanes"] as? Int == 2 &&
             graph["branches"] as? [String] == ["feature/connector", "main"] && graph["tags"] as? [String] == ["v0.1"],
             "revision picker: commit graph with lanes, branch and tag chips", graph)
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
-        // Use the UI harness's on-screen setting for unattended runs with the display asleep.
-        let screen = UIProbes(self)
-        screen.setOcclusionDetection(false)
-        d.window.orderOut(nil); d.window.orderFrontRegardless(); d.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        _ = await js("WafflePower.host({occluded:false}); return true")
         // The native file-origin worker must produce real design summaries and previews.
         _ = await js("WaffleNavHost.act('project-history'); return true")
         let visual = await until(20) { await truthy("""
@@ -1387,7 +1386,6 @@ extension Desktop {
         log(visual, "Project History renders first-parent design summaries in a file-origin worker", await js("return {power:WafflePower.state(), hidden:document.hidden, height:document.querySelector('.hv-scroll')?.clientHeight, rows:document.querySelectorAll('.hv-row').length, line:document.querySelector('.hv-headline')?.textContent}"))
         await shot("project-history")
         _ = await js("WaffleHistoryView.close(); return true")
-        screen.setOcclusionDetection(true)
         // File history
         _ = await js("WaffleNavHost.act('file-history'); return true")
         let fh = await until(15) { await truthy("""
@@ -1436,20 +1434,20 @@ extension Desktop {
         _ = await js("WaffleNavHost.act('merge-conflicts'); return true")
         let mg = await until(15) { await truthy("return document.querySelectorAll('dialog.mg-dialog[open] .mg-row').length === 1") }
         let checked = await until(15) { await truthy("""
-            const check = document.querySelector('dialog.mg-dialog[open] .mg-checks')?.textContent || '';
+            const check = document.querySelector('dialog.mg-dialog[open] .ui-dialog-status')?.textContent || '';
             return /DRC \\d+/.test(check) && /ERC errors \\d+/.test(check);
             """) }
         await shot("24-git-merge")
         let info = await js("""
             const d = document.querySelector('dialog.mg-dialog[open]');
-            return {conflict: d?.querySelector('.mg-row strong')?.textContent, sub: d?.querySelector('.mg-sub')?.textContent, checks: d?.querySelector('.mg-checks')?.textContent,
-              auto: [...(d?.querySelectorAll('.mg-auto-text') || [])].map(n => n.textContent)}
+            return {conflict: d?.querySelector('.mg-row .ui-row-title')?.textContent, sub: d?.querySelector('.ui-split-meta')?.textContent, checks: d?.querySelector('.ui-dialog-status')?.textContent,
+              auto: [...(d?.querySelectorAll('.mg-auto .ui-row-title') || [])].map(n => n.textContent)}
             """) as? [String: Any] ?? [:]
         log(mg && checked && (info["conflict"] as? String)?.contains("R1") == true && ((info["auto"] as? [String]) ?? []).contains { $0.contains("U1") },
             "merge view: R1 is the one conflict; U1's move merged by itself; live DRC/ERC", info)
         if mg {
-            _ = await js("[...document.querySelectorAll('dialog.mg-dialog[open] .mg-take-btn')].find(b => b.textContent === 'Take Theirs')?.click(); return true")
-            let preview = await until(12) { await truthy("return document.querySelector('dialog.mg-dialog[open] .mg-checks')?.textContent.includes('All conflicts resolved')") }
+            _ = await js("[...document.querySelectorAll('dialog.mg-dialog[open] .ui-segment')].find(b => b.textContent === 'Take theirs')?.click(); return true")
+            let preview = await until(12) { await truthy("return document.querySelector('dialog.mg-dialog[open] .ui-dialog-status')?.textContent.includes('All conflicts resolved')") }
             log(preview && git(["diff", "--name-only", "--diff-filter=U"], in: root).1 == conflicts,
                 "Take Theirs updates the preview while leaving the actual Git conflict untouched")
             await shot("25-git-merge-theirs")
@@ -1499,15 +1497,15 @@ extension Desktop {
         let expectedHost = ["architecture": SupportDiagnostics.architecture,
                             "displays": SupportDiagnostics.displayCount(NSScreen.screens.count)]
         let diagnostic = await until(8) { await truthy("""
-            const text = document.querySelector('dialog.diagnostics-dialog[open] textarea')?.value;
+            const text = document.querySelector('dialog.diagnostics-dialog[open] .ui-code-block')?.textContent;
             if (!text) return false;
             const report = JSON.parse(text);
             return report.format === 'waffle-diagnostics' && report.host.platform === 'macos' &&
               report.host.architecture === architecture && report.rendererTerminations.terminated === 'one' &&
               report.host.availableDisplays === displays && !['Private fixture draft', 'Demo.waffle', 'file://'].some(value => text.includes(value));
             """, expectedHost) }
-        log(diagnostic, "Crash Diagnostics exposes the local renderer failure without project data")
-        if diagnostic, let preview = await js("return document.querySelector('dialog.diagnostics-dialog[open] textarea').value") as? String {
+        log(diagnostic, "Crash diagnostics exposes the local renderer failure without project data")
+        if diagnostic, let preview = await js("return document.querySelector('dialog.diagnostics-dialog[open] .ui-code-block').textContent") as? String {
             let copied = await truthy("""
                 const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
                 let copied;
@@ -1908,6 +1906,6 @@ let application = NSApplication.shared
 let desktop = Desktop()
 application.delegate = desktop
 if suite.hasPrefix("startup") { StartupFrames.applyAppearance(); StartupFrames.begin { desktop.window } }
-application.setActivationPolicy(ProcessInfo.processInfo.environment["HARNESS_BACKGROUND"] == "1" ? .accessory : .regular)
+application.setActivationPolicy(HarnessScreen.activationPolicy)
 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Task { @MainActor in await Harness(desktop).run() } }
 application.run()

@@ -81,6 +81,13 @@ function nativeImportRoundTrip(project,originals,priorProvenance) {
   const saved=nativeImported(project,originals,priorProvenance);
   return WaffleTranslatorProvenance.toLegacy(saved.project,saved.provenance);
 }
+// An import beside what its first save reads back (format-2-model.js quantize): documents and library,
+// 3D model payloads left out (a save stores them by reference, format-2-models.js).
+function importAndReopened({model, provenance}) {
+  const reopened = storedRoundTrip(encodeEditor({model, provenance}));
+  const view = p => JSON.parse(JSON.stringify({documents:p.documents, library:p.library}, (key, value) => key === "bodyModels" ? undefined : value));
+  return [view(model), view(reopened)];
+}
 function* nativeCADCases() {
   for(const name of ["sample-sensor","signal-board","eco-benchmark","design-diff","families","calculation",
     "frame-channel-hyphen","frame-channel-underscore","imported-captions","infinite-canvas","source-geometry","source-metadata"]) {
@@ -91,4 +98,4 @@ function* nativeCADCases() {
     yield ["design-diff/"+label,nativeCAD("design-diff",label)];
   }
 }
-module.exports = {nativeCAD, nativeRecords, nativeRoundTrip, projectFromRecords, nativeCADCases, nativeImported, nativeImportRoundTrip};
+module.exports = {nativeCAD, nativeRecords, nativeRoundTrip, projectFromRecords, nativeCADCases, nativeImported, nativeImportRoundTrip, importAndReopened};

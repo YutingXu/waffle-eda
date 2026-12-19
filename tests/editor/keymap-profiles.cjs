@@ -228,6 +228,77 @@ assert.equal(labelProblems.length, 0, `${labelProblems.length} shortcut label mi
 assert.equal(problems.length, 0, `${problems.length} shortcut mismatches\n${[...new Set(problems)].slice(0, 30).join("\n")}`);
 console.log(`PASS all ${presets.length} profiles (${counts.join(", ")}), ${labels} visual/spoken labels, ${variants} physical bindings and ${trials} dispatches across three platforms and ${states.length} editor states.`);
 
+// Keyboard Shortcuts and docs/shortcuts.md show each binding's context as contextOf(command scope,
+// binding context) in describeWhen's words. Every chip names each clause once, in words only, and the
+// combined context runs exactly as the key does.
+const contextProblems = [], wordings = new Map();
+let contexts = 0;
+// The top-level && clauses, which describeWhen separates with commas (a group inside one reads "either … or …").
+const clauses = words => words.toLowerCase().split(", ");
+const sameEverywhere = (a, b) => {
+  const [x, y] = [keymap.compileWhen(a), keymap.compileWhen(b)];
+  return states.every(state => (x ? x(state, state.canvas) : true) === (y ? y(state, state.canvas) : true));
+};
+for (const preset of presets) {
+  keymap.setPreset(preset.id);
+  const byCommand = keymap.table().byCommand;
+  for (const command of keymap.commands()) {
+    const records = byCommand.get(command.id) || [];
+    for (const record of records.length ? records : [{when: "", test: null}]) {
+      const expression = records.length ? keymap.contextOf(command.when, record.when) : command.when;
+      const words = keymap.describeWhen(expression), where = `${preset.id} ${command.id} “${words}” (${expression})`;
+      contexts++;
+      if (/&&|\|\||[()!=<>]/.test(words)) contextProblems.push(`${where}: raw syntax`);
+      if (new Set(clauses(words)).size !== clauses(words).length) contextProblems.push(`${where}: a repeated clause`);
+      if (keymap.contextOf(expression, "") !== expression) contextProblems.push(`${where}: does not print back the same`);
+      if (!wordings.has(words)) wordings.set(words, new Set());
+      wordings.get(words).add(expression);
+      const combined = keymap.compileWhen(expression);
+      if (record.test && states.some(state => (combined ? combined(state, state.canvas) : true) !== record.test(state, state.canvas)))
+        contextProblems.push(`${where}: does not match when the key runs`);
+    }
+  }
+}
+// Two contexts that run differently never read the same, including a group beside other clauses.
+for (const expression of ["canvas && (selection || placing)", "canvas && selection || placing"]) {
+  const words = keymap.describeWhen(expression);
+  if (!wordings.has(words)) wordings.set(words, new Set());
+  wordings.get(words).add(expression);
+}
+for (const [words, expressions] of wordings) {
+  const [first, ...rest] = expressions;
+  for (const other of rest) if (!sameEverywhere(first, other)) contextProblems.push(`“${words}” names both ${first} and ${other}`);
+}
+assert.equal(contextProblems.length, 0, `${contextProblems.length} shortcut contexts read wrong\n${contextProblems.slice(0, 30).join("\n")}`);
+console.log(`PASS ${contexts} shortcut contexts in ${presets.length} profiles name each clause once, in words, as the key runs.`);
+
+// No preset uses every comparison, so each operator is checked directly: how it runs, its words, and its source.
+const counted = n => ({kind: "pcb", selected: n > 0, selectionCount: n});
+const operators = {"==": (a, b) => a === b, "!=": (a, b) => a !== b, ">": (a, b) => a > b, "<": (a, b) => a < b,
+  ">=": (a, b) => a >= b, "<=": (a, b) => a <= b};
+const operatorWords = new Set();
+for (const [op, expected] of Object.entries(operators)) {
+  const expression = `selection.count ${op} 2`, test = keymap.compileWhen(expression);
+  for (const n of [1, 2, 3]) assert.equal(test(counted(n), true), expected(n, 2), `${expression} with ${n} selected`);
+  for (const source of [expression, `kind ${op} 2`, `tool ${op} route`]) {
+    const words = keymap.describeWhen(source);
+    assert.ok(!/undefined|NaN|[=<>!]/.test(words), `${source} reads “${words}”`);
+    assert.equal(keymap.contextOf(source, ""), source, `${source} prints back the same`);
+    operatorWords.add(words);
+  }
+}
+assert.equal(operatorWords.size, 18, "each operator has its own words");
+assert.equal(keymap.compileWhen("tool != route")({tool: "route"}, true), false);
+assert.equal(keymap.compileWhen("tool != route")({tool: "via"}, true), true);
+for (const source of [`tool == 'a"b'`, `tool == "it's"`, String.raw`tool == 'a\b'`]) {
+  const printed = keymap.contextOf(source, "");
+  assert.doesNotThrow(() => keymap.compileWhen(printed), `${source} prints as ${printed}`);
+  assert.equal(keymap.contextOf(printed, ""), printed, `${source} round-trips`);
+  const value = source.slice(source.indexOf("==") + 4, -1);
+  assert.equal(keymap.compileWhen(printed)({tool: value}, true), true, `${printed} still matches ${value}`);
+}
+console.log("PASS every comparison runs, reads in words and prints back; quoted strings round-trip.");
+
 keymap.setPreset("altium");
 const board = states.find(s => s.kind === "pcb" && s.tool === "select" && s.canvas);
 const sheet = states.find(s => s.kind === "schematic" && s.tool === "select" && s.canvas);

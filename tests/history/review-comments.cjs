@@ -4,7 +4,7 @@
 // security test with hostile comment text rendered by the real panel code into a recording DOM.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-for (const m of ["model", "proposal", "review-comments"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "sch-objects", "proposal", "review-comments"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleReviewComments;
 
 function project() {
@@ -28,6 +28,9 @@ assert.equal(opts[1].net, "GND");
 assert.deepEqual(C.candidates(board, defs, null, [1, 2]).map(o => o.kind), ["point"]);
 const partAnchor = C.candidates(board, defs, board.items[0], [10, 10])[0];
 assert.equal(partAnchor.kind, "part"); assert.equal(partAnchor.label, "R1");
+// A comment on any net tag (Waffle.isNetTag) names it, not only its kind.
+assert.deepEqual(["netlabel", "power", "port", "offsheet"].map(kind => C.candidates(p.documents[1], defs, {id: "tag-" + kind, kind, x: 0, y: 0, text: "VCC"}, [0, 0])[0].label),
+  ["Net label VCC", "Power port VCC", "Port VCC", "Off sheet connector VCC"]);
 const t1 = C.add(p, {doc: "board-1", anchor: partAnchor, text: "Check R1 value with @alice and @bob.", author: "Carol", now: "2026-11-01T10:00:00Z", id: "c-one"});
 const t2 = C.add(p, {doc: "board-1", anchor: opts[1], text: "GND stitching looks thin", author: "Dan", now: "2026-11-01T11:00:00Z", id: "c-two"});
 const t3 = C.add(p, {doc: "sheet-1", anchor: {kind: "point", at: [3, 4]}, text: "Pull-up missing?", author: "Eve", now: "2026-11-01T09:00:00Z", id: "c-three"});
@@ -128,7 +131,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
   ];
   const created = [], violations = [];
   class Node {
-    constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.attributes = {}; this.dataset = {}; this.style = {}; this._text = "";
+    constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.attributes = {}; this.dataset = {}; this.style = {setProperty() {}, removeProperty() {}}; this._text = "";
       this.classList = {add: c => { this.className = ((this.className || "") + " " + c).trim(); }, remove() {}, toggle() {}, contains: () => false}; created.push(this); }
     set innerHTML(v) { violations.push("innerHTML on " + this.tagName); }
     get innerHTML() { return ""; }
@@ -137,8 +140,8 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     set textContent(v) { this._text = String(v); this.children = []; }
     get textContent() { return this._text + this.children.map(c => c.textContent).join(""); }
     setAttribute(k, v) { this.attributes[k] = String(v); if (/^on/i.test(k) || k === "href" || k === "src") violations.push("attribute " + k); }
-    getAttribute(k) { return this.attributes[k] ?? null; }
-    removeAttribute(k) { delete this.attributes[k]; }
+    getAttribute(k) { return this.attributes[k] ?? null; } hasAttribute(k) { return k in this.attributes; }
+    removeAttribute(k) { delete this.attributes[k]; } matches() { return false; } replaceWith() {}
     append(...n) { for (const c of n) this.children.push(typeof c === "string" ? new Text(c) : c); }
     prepend(...n) { this.children.unshift(...n); }
     replaceChildren(...n) { this.children = []; this.append(...n); }
@@ -163,7 +166,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
     registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
-  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleReviewComments", "WaffleNoteFields", "WaffleMentions", "__pwned"];
+  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleUIKit", "WaffleShell", "WaffleReviewComments", "WaffleNoteFields", "WaffleMentions", "__pwned"];
   const saved = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
     globalThis.document = fakeDocument;
@@ -172,6 +175,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     load("shell/workbench/nav-common.js");
     Object.assign(globalThis.WaffleNavCommon, {ready: f => { attached = f; }, setChecked() {}});
     load("shell/ui/dialog.js");
+    load("shell/ui/kit.js");
     globalThis.__pwned = 0;
     load("packages/review/review-comments.js");
     const UI = globalThis.WaffleReviewComments;
@@ -189,9 +193,13 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     assert.ok(!rendered.includes("x".repeat(C.MAX_TEXT + 1)), "text is capped");
     assert.ok(rendered.includes("@admin"), "mentions stay plain text");
     assert.deepEqual(acted.filter(a => !a.startsWith("register")), [], "rendering and opening comments dispatch no editor action");
-    // The composer takes hostile anchor labels as option text only.
+    // The composer takes hostile anchor labels as option text only. Its dialog is the shared one (recorded here).
+    const composed = [];
+    globalThis.WaffleShell = {dialog: spec => { composed.push(spec); return {done: Promise.resolve(null)}; }};
     UI.compose(hp.documents[0], [{kind: "point", at: [0, 0], label: HOSTILE[0]}]);
     assert.deepEqual(violations, []);
+    assert.deepEqual(composed.map(spec => spec.title), ["Add comment"]);
+    assert.deepEqual(composed[0].actions.map(a => [a.label, a.role, a.default]), [["Cancel", "dismiss", undefined], ["Comment", "primary", false]], "Cancel dismisses; Enter in Attach to commits nothing");
 
     // With WaffleMentions loaded: resolved design @mentions render as <button class="ui-mention rc-mention">
     // via textContent + JS .onclick only, while hostile @admin remains an inert <span>.

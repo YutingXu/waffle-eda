@@ -4,6 +4,7 @@
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/schematic-authoring/sch-appearance.js");
 require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
@@ -20,6 +21,8 @@ assert.equal(parts.length,7);assert.deepEqual(Object.keys(parts[0]),["ref"],"fie
 assert.equal(api.items.list({doc:sheet.id,kind:"wire"}).length,7);
 assert.equal(api.items.count({kinds:["track","via"]}),21);
 assert.equal(api.items.list({kind:"part",limit:2,offset:1}).length,2);
+// parts.list is items.list with the kind fixed: the same rows, whatever kind the filter names.
+assert.deepEqual(api.parts.list({fields:["ref"]}),parts);assert.deepEqual(api.parts.list({kinds:["track"],limit:2,offset:1}),api.items.list({kind:"part",limit:2,offset:1}));
 const track=board.items.find(i=>i.kind==="track");
 assert.equal(api.items.get(track.id).document,board.id);
 assert.equal(api.items.list({where:{net:"VIN"},kind:"track"}).length,board.items.filter(i=>i.kind==="track"&&i.net==="VIN").length);
@@ -31,6 +34,17 @@ const nets=api.nets.list();
 assert.ok(nets.some(n=>n.name==="GND"&&n.objects>3));
 assert.ok(api.nets.list({doc:sheet.id}).some(n=>n.name==="FILTER"));
 assert.ok(api.nets.items("VIN",{fields:["id","kind"]}).some(i=>i.kind==="track"));
+// A sheet net's items are every net tag on it (Waffle.connectivity byTag): power ports, ports and off-sheet connectors too,
+// and a net label whose name lost a naming conflict.
+{
+  require("../../app/packages/schematic-authoring/sch-objects.js");
+  const p=A.clone(base),s=p.documents.find(d=>d.id===sheet.id);
+  const O=WaffleSchObjects,tag=(kind,x,text)=>({...O.make(kind,[x,0],{text}),id:kind+"-"+text});
+  s.items.push({...A.clone(s.items.find(i=>i.kind==="wire")),id:"w-clk",points:[[200,0],[220,0]]},{...A.clone(s.items.find(i=>i.kind==="netlabel")),id:"netlabel-CLK",x:200,y:0,text:"CLK"},
+    tag("power",205,"CLK"),tag("port",210,"CLK"),tag("offsheet",215,"CLK"),{...A.clone(s.items.find(i=>i.kind==="netlabel")),id:"netlabel-CLK_ALT",x:220,y:0,text:"CLK_ALT"});
+  const tags=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.nets.items("CLK",{doc:s.id,fields:["id"]}).map(i=>i.id).sort();
+  assert.deepEqual(tags,["netlabel-CLK","netlabel-CLK_ALT","offsheet-CLK","port-CLK","power-CLK","w-clk"],"nets.items lists every net tag on a sheet net");
+}
 const u1=ref(base,board,"U1"),pins=api.parts.pins(u1.id);
 assert.equal(pins.length,5);assert.ok(pins.every(p=>Number.isFinite(p.x)&&typeof p.net==="string"));
 assert.equal(pins.find(p=>p.number==="2").net,"GND");
@@ -64,6 +78,13 @@ const spice=api.project.netlist({format:"spice"}).text;
 assert.match(spice,/^\* /);assert.match(spice,/\n\.end\n$/);assert.match(spice,/^R1 VIN FILTER \S+$/m);
 assert.ok(!/GND/.test(spice.split("\n").filter(l=>/^C\d/.test(l)).join(" ")),"ground nets become node 0");
 assert.throws(()=>api.project.netlist({format:"edif"}),/json and spice/);
+// A component on an alternate footprint lists that footprint, not the definition's default.
+{
+  const p=A.clone(base),s=p.documents.find(d=>d.id===sheet.id),r1=s.items.find(i=>i.ref==="R1"),def=p.library.find(d=>d.id===r1.def);
+  def.footprints=[def.footprint,{...def.footprint,name:"R_ALT"}];r1.footprintName="R_ALT";
+  const row=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.project.netlist().components.find(c=>c.ref==="R1");
+  assert.equal(row.footprint,"R_ALT");
+}
 assert.match(spice,/^C1 FILTER 0 10n$/m,"unit letters are dropped: SPICE reads F as femto");
 
 // A small, repeated board move produces the full-diff oracle in document/item order.
@@ -139,6 +160,23 @@ assert.equal(api.items.get(sr1.id).x,sr1.x+2.54);
   }finally{if(had)globalThis.WaffleSchObjects=had;else delete globalThis.WaffleSchObjects;}
 }
 
+// ------------------------------------------- a schematic's sheet size and orientation
+// setDocument sets them through the Properties inspector's writer (WaffleSchAppearance.setSheetSetup), as one
+// step. The writer replaces the sheet record, so a draft leaves the live one as it was.
+{
+  const h=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}),live=()=>h.project.documents.find(d=>d.id===sheet.id);
+  live().sheet={titleBlock:"iso",zones:{x:3}};
+  const set={op:"document",doc:sheet.id,set:{sheet:{size:"A3",orientation:"portrait"}}};
+  assert.ok(h.api.proposals.draft("transaction",{ops:[set]}).changes?.length,"the draft proposes the new setup");
+  assert.deepEqual(live().sheet,{titleBlock:"iso",zones:{x:3}},"a draft changes nothing live");
+  assert.ok(h.api.transaction("Sheet",tx=>tx.setDocument(sheet.id,set.set)).applied);
+  assert.deepEqual(WaffleSchAppearance.sheetSetup(live()),{size:"A3",orientation:"portrait",width:297,height:420});
+  assert.deepEqual(live().sheet,{titleBlock:"iso",size:"A3",orientation:"portrait"},"the zones of the old paper go");
+  assert.equal(h.steps.length,1);
+  assert.ok(h.api.transaction("Sheet",tx=>tx.setDocument(sheet.id,{sheet:{size:"none"}})).applied);
+  assert.equal(live().sheet.infinite,true);
+}
+
 // ------------------------------------------------- validation rejects bad edits
 const bad=[
   [tx=>tx.add({kind:"blob",x:0,y:0}),/unknown object kind/],
@@ -150,6 +188,9 @@ const bad=[
   [tx=>tx.remove("missing-id"),/does not exist/],
   [tx=>tx.setDocument(board.id,{grid:-1}),/invalid grid/],
   [tx=>tx.setDocument(board.id,{kind:"schematic"}),/cannot be set/],
+  [tx=>tx.setDocument(board.id,{sheet:{size:"A3"}}),/^Error: Operation 1 \(document\): The sheet setup belongs to a schematic; this document is a pcb\.$/],
+  [tx=>tx.setDocument(sheet.id,{sheet:{size:"B5"}}),/^Error: Operation 1 \(document\): size "B5" is not a size this sheet offers; it is one of A4, A3, .*, none \(none: an infinite sheet\)\.$/],
+  [tx=>tx.setDocument(sheet.id,{sheet:{titleBlock:"iso"}}),/sheet takes size and orientation/],
   [tx=>tx.add({kind:"via",id:track.id,x:0,y:0,diameter:.5}),/already used/],
   [tx=>tx.add({kind:"via",x:0,y:0,diameter:-1}),/not valid/],
   [tx=>{tx.update(r1.id,{ref:"R99"});tx.add({kind:"via",x:0,y:0,diameter:0});},/not valid/]
@@ -249,7 +290,7 @@ assert.ok(API.describe().some(m=>m.method==="transaction.commit"&&m.permission==
 
 // ------------------------------------------------------------ runHeadless
 assert.equal(JSON.stringify(base),frozen,"the fixture is untouched");
-const done=(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const renumber=`
     const parts = await api.items.list({kind: "part", fields: ["id", "ref", "x"]});
     const caps = parts.filter(p => p.ref.startsWith("C")).sort((a, b) => b.x - a.x);
@@ -327,6 +368,25 @@ const done=(async()=>{
     if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
     if(hadLazy)globalThis.WaffleLazy=hadLazy;else delete globalThis.WaffleLazy;
   }
+  // A folder project: a call that reads or edits the project waits until every member and definition is
+  // loaded; settings and slides (which load their own source) do not; a permission revoked meanwhile refuses.
+  {
+    const p=A.clone(base),board2=p.documents.pop(),loads=[];let complete=false,release,perms={"read:project":true};
+    const folder={completeFor:purpose=>complete,requireClosure:o=>{loads.push(o.purpose);return new Promise(r=>release=()=>{p.documents.push(board2);complete=true;r();});}};
+    const fh={project:()=>p,documentId:()=>p.documents[0].id,revision:()=>0,edit:f=>f(),folderProject:()=>folder};
+    const core=API.create(fh,{extension:{id:"x",get permissions(){return perms;}}});
+    assert.equal(typeof core.call("units.get"),"string","a setting needs no member");
+    const listed=core.call("documents.list");
+    assert.equal(typeof listed.then,"function");assert.deepEqual(loads,["extension"]);
+    release();
+    assert.deepEqual((await listed).map(d=>d.id),base.documents.map(d=>d.id),"the board loaded meanwhile is listed");
+    assert.equal(core.call("documents.list").length,2,"once loaded, calls answer at once");
+    complete=false;const denied=core.call("items.list",[{kind:"part"}]);perms={};release();
+    await assert.rejects(denied,/read:project/);
+    perms={"read:project":true};complete=false;
+    await Promise.resolve(core.call("slides.list")).catch(()=>{});
+    assert.deepEqual(loads,["extension","extension"],"slides load their own source");
+  }
   // Security regressions: own fields only, no code-bearing proposals.
   {
     const s2=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api;
@@ -335,6 +395,4 @@ const done=(async()=>{
       assert.throws(()=>s2.proposals.submit({format:"atrium-ai",version:2,project:s2.project.info().name,ops:[{op:"set",target:"project",path:[field],after:[]}]}),/code/);
   }
   console.log("atrium-api tests passed");
-})();
-// Runners that understand it (tests/jsc-shim.js with the proposed patch) wait for this promise.
-globalThis.__testDone=done.catch(e=>{console.error(e);if(globalThis.process)process.exitCode=1;throw e;});
+});

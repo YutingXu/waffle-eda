@@ -2,7 +2,7 @@
 
 // What a person sees when they edit an imported board in place and save it back.
 // Drives the real app in Chromium: Open from Welcome, pointer drags on the canvas, the first
-// Save sheet, File › Export › Export Design and the browser's own download. The harness supplies
+// Save sheet, File › Export › Export design and the browser's own download. The harness supplies
 // only the user's picker selections (Chromium's real file handles, in OPFS) and frames the view.
 //   KiCad:  open demo.kicad_pcb, drag a footprint and a via, Save › Export to KiCad, reopen the file.
 //   Altium: open the edit flow's PcbDoc, a locked footprint refuses to move, slide a via and write
@@ -160,7 +160,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await page.locator('details[data-menu="file"] > summary').click();
     await page.locator("#sub-file-export > .submenu-trigger").hover();
     await page.locator('[data-action="export"]').click();
-    const dialog = page.getByRole("dialog", {name: "Export Design", exact: true});
+    const dialog = page.getByRole("dialog", {name: "Export design", exact: true});
     await dialog.waitFor();
     // The retained source format loads with the import reports.
     await page.waitForFunction(() => [...document.querySelectorAll('dialog[open] [aria-label="Format"] option')].length > 0);
@@ -173,7 +173,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await dialog.getByRole("button", {name: "Choose original…", exact: true}).click();
     await (await choosing).setFiles(ALTIUM);
     await page.waitForFunction(() => {
-      const d = [...document.querySelectorAll("dialog[open]")].find(d => d.querySelector("h2")?.textContent === "Export Design");
+      const d = [...document.querySelectorAll("dialog[open]")].find(d => d.querySelector("h2")?.textContent === "Export design");
       const line = d?.querySelector('[role="status"]')?.textContent || "";
       const write = [...d?.querySelectorAll("button") || []].find(b => b.textContent === "Export");
       return line && !/^(Reading original|Checking native records)…$/.test(line) || write && !write.disabled;
@@ -469,7 +469,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       assert.match(result.status, refusals, "'" + candidate.name + "' is refused, but not with a writer refusal from " +
         "WRITER_REFUSALS: " + JSON.stringify(result.status));
       assert.match(result.status, /KiCad|Waffle/, "the refusal names KiCad/Waffle recovery: " + result.status);
-      console.log("NOTE refused (" + candidate.name + ") in the Export Design dialog status line: " + result.status);
+      console.log("NOTE refused (" + candidate.name + ") in the Export design dialog status line: " + result.status);
       await shot(a, "altium-refused");
       // Export stays disabled, and trying it anyway writes nothing.
       const write = dialog.getByRole("button", {name: "Export", exact: true});
@@ -577,7 +577,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.equal(await status(a), "No unsaved changes");
 
     assert.deepEqual(altium.errors, []);
-    console.log("PASS Altium save-back: silent locked-object padlock cue, binary copy via Save & durable Export Design clears Unsaved, " +
+    console.log("PASS Altium save-back: silent locked-object padlock cue, binary copy via Save & durable Export design clears Unsaved, " +
       "browser download & multi-doc keep Unsaved, refusal (" + refused + ") isolates accepted edits, exports to KiCad, and Cmd+S clean guard passes");
   } finally {
     for (const context of contexts) await context.close().catch(() => {});

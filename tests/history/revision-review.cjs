@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {performance}=require("node:perf_hooks");
-for(const m of ["model","parts","rules","altium-rules","blocks","revision-review"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","sch-objects","parts","rules","altium-rules","blocks","revision-review"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const A=Waffle,R=WaffleRevisionReview;
 const orig=WaffleParts.example(),p=A.clone(orig),[sch,pcb]=p.documents;
 const [oldSch,oldBoard]=orig.documents;
@@ -63,6 +63,13 @@ assert.ok(R.findRows(report,"","Changed","r47",pcb.id).some(r=>r.name==="R47"));
 assert.deepEqual(R.findRows(report,"","Changed","r47",sch.id),[]);
 assert.deepEqual(R.findRows(report,"PCB","Changed","r47",pcb.id).map(r=>r.key),
   rows.filter(r=>r.name==="R47"&&r.document===pcb.id).map(r=>r.key));
+// A net label reads as its net; other net tags (Waffle.isNetTag) are named by kind and net, so a GND and a VCC power port are told apart.
+{
+  const tagged=A.clone(orig),tags=[["power","GND"],["power","VCC"],["port","CLK"],["offsheet","CLK"],["netlabel","CLK"]];
+  tagged.documents[0].items.push(...tags.map(([kind,text],n)=>({...(WaffleSchObjects.KINDS.has(kind)?WaffleSchObjects.make(kind,[n*10,90],{text}):{kind,x:n*10,y:90,text}),id:"tag"+n})));
+  assert.deepEqual(R.compare(orig,tagged).rows.filter(r=>r.status==="Added").map(r=>r.name),
+    ["Power port GND","Power port VCC","Port CLK","Off sheet connector CLK","CLK"]);
+}
 // Mix deletions, insertions, a transfer and relative order changes. Number only
 // shared positions in the owning document, retain just the displaced names.
 const ordered=A.project("Ordered"),left=ordered.documents[1];left.name="Left";
@@ -154,4 +161,4 @@ async function gitFixture(){
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }
 async function main(){await gitFixture();await dialogCheck();await benchmarks();}
-globalThis.__testDone=main().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

@@ -15,8 +15,6 @@ globalThis.WaffleQueryFilter = (() => {
 
   const NATIVE_CLAUSE_TAIL_RE = /^\s+(?:where|in|on|near)\b/i;
   const FIELD_COMPARE_RE = /^([A-Za-z_][A-Za-z0-9_.]*)\s*(?:>=|<=|!=|==|[<>]|=|\blike\b)\s*\S/i;
-  const PCB_ONLY_KINDS = new Set(["track", "via", "pad", "polygon", "region", "fill", "keepout", "room", "hole"]);
-  const SCH_ONLY_KINDS = new Set(["wire", "bus", "busentry", "netlabel", "port", "offsheet", "power", "powerport", "sheetsymbol", "junction", "pin"]);
   const FALLBACK_KINDS = new Set(["object", "part", "component", "resistor", "capacitor", "inductor", "led", "track", "arc", "via", "pad", "pin", "hole", "net", "polygon", "region", "fill", "keepout", "room", "wire", "bus", "port", "power"]);
 
   let cachedClassicRe = null, cachedClassicSource = null;
@@ -87,15 +85,12 @@ globalThis.WaffleQueryFilter = (() => {
   function collectItemNets(project, doc, item, nets, schNetsCache) {
     if (!item) return;
     if (item.net) nets.add(lower(item.net));
-    if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && (item.text || item.name)) {
-      nets.add(lower(item.text || item.name));
-    }
     if (item.pinNets && typeof item.pinNets === "object") {
       for (const n of Object.values(item.pinNets)) if (n) nets.add(lower(n));
     }
-    if (doc?.kind === "schematic" && item.kind === "wire") {
-      const wn = getSheetNets(project, doc, schNetsCache)?.byWire?.get?.(item.id);
-      if (wn) nets.add(lower(wn));
+    if (doc?.kind === "schematic") {
+      const n = G.Waffle.itemNet(doc, item, () => getSheetNets(project, doc, schNetsCache));
+      if (n) nets.add(lower(n));
     }
   }
 
@@ -191,10 +186,10 @@ globalThis.WaffleQueryFilter = (() => {
     // Skip incompatible document kinds when searching across multiple documents.
     if (rawDocs.length > 1) {
       const parsedKind = G.WaffleDesignQueryParser?.parse?.(expr)?.kind;
-      if (parsedKind && PCB_ONLY_KINDS.has(parsedKind)) {
+      if (parsedKind && G.WaffleQueryFields.PCB_ONLY_KINDS.has(parsedKind)) {
         const pcbs = rawDocs.filter(d => d.kind === "pcb");
         if (pcbs.length) rawDocs = pcbs;
-      } else if (parsedKind && SCH_ONLY_KINDS.has(parsedKind)) {
+      } else if (parsedKind && G.WaffleQueryFields.SCH_ONLY_KINDS.has(parsedKind)) {
         const schs = rawDocs.filter(d => d.kind === "schematic");
         if (schs.length) rawDocs = schs;
       }
@@ -330,7 +325,7 @@ globalThis.WaffleQueryFilter = (() => {
         if (!item) return false;
         if (ids.has(item.id)) return true;
         if (sawNetQuery) {
-          const n = item.net || ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") ? (item.text || item.name) : "");
+          const n = item.net || G.Waffle.netTagName(item);
           if (n && nets.has(lower(n))) return true;
           if (item.pinNets && typeof item.pinNets === "object") {
             for (const pn of Object.values(item.pinNets)) if (pn && nets.has(lower(pn))) return true;

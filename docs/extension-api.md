@@ -8,7 +8,7 @@ New to extensions? Start with [extensions.md](extensions.md) (a first extension 
 
 ## Permissions
 
-Declare capabilities under `permissions` in `waffle-extension.json`. Browse Extensions and direct package installation use this same list. Revoking a permission takes effect on the next call. [API version compatibility](upgrading.md#extensions)
+Declare capabilities under `permissions` in `waffle-extension.json`. Browse extensions and direct package installation use this same list. Revoking a permission takes effect on the next call. [API version compatibility](upgrading.md#extensions)
 
 | Permission | What it allows (as the install prompt says it) |
 | --- | --- |
@@ -163,6 +163,7 @@ Users can stop everything with **Ctrl/⌘+Shift+Esc**, **Esc** three times while
 | [`api.items.count`](#api-items-count) | read:project |
 | [`api.defs.list`](#api-defs-list) | read:project |
 | [`api.defs.get`](#api-defs-get) | read:project |
+| [`api.parts.list`](#api-parts-list) | read:project |
 | [`api.parts.pins`](#api-parts-pins) | read:project |
 | [`api.nets.list`](#api-nets-list) | read:project |
 | [`api.nets.items`](#api-nets-items) | read:project |
@@ -440,6 +441,21 @@ console.log(def.footprint?.pads.length);
 ## Parts
 
 Pins and pads of a placed component.
+
+<a id="api-parts-list"></a>
+### `api.parts.list(filter)`
+
+The placed components of a document: `items.list` with the kind fixed to `part`.
+
+- **Permission:** read:project
+- **Parameters:**
+  - `filter` (object): As `items.list`, without `kind` and `kinds`.
+- **Returns:** `[object]`: each a copy with the requested `fields` (all fields when omitted).
+- **Limit:** Objects per read: 20,000; page with `limit` and `offset`, or narrow the filter.
+
+```js
+const parts = await api.parts.list({doc: boardId, fields: ["id", "ref", "value", "x", "y"]});
+```
 
 <a id="api-parts-pins"></a>
 ### `api.parts.pins(partId)`
@@ -741,7 +757,7 @@ Connectivity of a document.
 - **Permission:** read:project
 - **Parameters:**
   - `options` (object): `{doc}`: document id (default: the active document).
-- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}}`. Boards: the editor's connectivity report as plain data.
+- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data.
 
 ```js
 const c = await api.query.connectivity();
@@ -791,7 +807,7 @@ Collect edits and apply them as one guarded proposal and one undo step.
 - **Permission:** propose:edits or write:edits
 - **Parameters:**
   - `label` (string): Undo label (optional; `transaction(fn)` works).
-  - `fn` (function(tx)): Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline})`, `addDefinition(def) → id`, `select(ids)`. May be async.
+  - `fn` (function(tx)): Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline, sheet})` (`sheet` is a schematic's `{size, orientation}`, the choices of Properties › Document settings), `addDefinition(def) → id`, `select(ids)`. May be async.
 - **Returns:** `{applied, added: [ids], removed, result}`; `{applied: 0, declined: true}` when the user discards a review. `result` is what `fn` returned.
 - **Limit:** Operations per transaction: 200,000.
 
@@ -1549,7 +1565,7 @@ The bill of materials report.
 
 - **Permission:** read:project
 - **Parameters:**
-  - `settings` (object): BOM view settings: `{columns, groupBy, variant, …}` as in Reports › Bill of Materials.
+  - `settings` (object): BOM view settings: `{columns, groupBy, variant, …}` as in Reports › Bill of materials.
 - **Returns:** `{title, project, source, columns: [{key, label}], rows: [[cell]], totalParts, lineCount, excluded, …}`
 
 ```js
@@ -1818,4 +1834,4 @@ There is no `document`, `window`, `localStorage`, `indexedDB`, `importScripts`, 
 | `context.settings` | The settings' values when the extension activated (read fresh ones with `api.settings.get()`). |
 | `context.subscriptions` | Push anything with `dispose()` here; it is disposed when the extension stops, reloads or is disabled. |
 
-_99 calls._
+_100 calls._

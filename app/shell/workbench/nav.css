@@ -67,7 +67,17 @@
 /* The existing canvas tool remains reachable without a hardware keyboard. */
 .palette-insert-launch {position:absolute;inset-inline-end:var(--s-12);inset-block-end:var(--s-12);z-index:2;min-width:var(--ctl-h-touch);min-height:var(--ctl-h-touch);display:none;place-items:center;padding:0;border-radius:var(--r-pill);font-size:var(--fs-20);box-shadow:var(--elev-1)}
 @media (any-pointer:coarse) {.palette-insert-launch {display:grid}}
+/* It slides above the minimap and back (camera.css) as a control moving on screen does; at once under Reduced motion.
+   The rest is the library button's own transition. */
+.palette-insert-launch {transition:translate calc(var(--motion-base) * var(--motion-move)) var(--ease-standard),
+  background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear}
 .palette-insert-launch[hidden] {display:none}
+/* A library editor's launcher (library-panel.js) follows its canvas in the editor's flex flow. Its negative start
+   margins make it take no room, so it sits on the canvas's bottom-end corner, clear of the editor's footer, and
+   goes with the canvas when the canvas is hidden (the Footprint Editor's 3D view). */
+dialog .palette-insert-launch {position:relative;inset:auto;flex:none;align-self:flex-end;
+  margin-block:calc(-1 * (var(--ctl-h-touch) + var(--s-12))) var(--s-12);margin-inline:calc(-1 * (var(--ctl-h-touch) + var(--s-12))) var(--s-12)}
+dialog [hidden] + .palette-insert-launch {display:none}
 
 /* ---------------------------------------------------------------- context menu, flyouts */
 .nav-menu {position:fixed;z-index:var(--z-float);min-width:200px;max-width:min(340px,90vw);padding:4px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--menu-bg);color:var(--ink);box-shadow:var(--elev-2)}
@@ -96,7 +106,7 @@
 .active-bar > [data-overflow] {display:none}
 .active-bar .tool:has(> .tool-text) {inline-size:auto;max-inline-size:calc(var(--chrome-icon-width) * 4);padding:0 var(--s-8)}
 .active-bar .tool-text {display:block;overflow:hidden;font-size:var(--fs-12);line-height:1;white-space:nowrap;text-overflow:ellipsis}
-.active-bar .tool[data-tool-group]:not([data-tool-group=overflow])::after {content:"";position:absolute;inset-inline-end:var(--s-2);inset-block-end:var(--s-2);width:5px;height:5px;
+.active-bar .tool.has-flyout:not([data-tool-group=overflow])::after {content:"";position:absolute;inset-inline-end:var(--s-2);inset-block-end:var(--s-2);width:5px;height:5px;
   background:currentColor;opacity:.6;clip-path:polygon(100% 0,100% 100%,0 100%);pointer-events:none}
 
 /* ---------------------------------------------------------------- status bar */
@@ -106,11 +116,10 @@
 .panel-nets[hidden] {display:none}
 .nets-close {margin-left:auto}
 .nets-tools {display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px;border-bottom:1px solid var(--line)}
-.nets-search {--ui-search-height:calc(20px + var(--d-row));flex:1 1 100%}
+.nets-search {--ui-search-height:calc(20px + var(--d-row));flex:1 1 140px}
 .nets-tools select {flex:1 1 auto;min-width:0;height:20px}
 .nets-tools select[hidden],.nets-tools button[hidden] {display:none}
 .nets-small {white-space:nowrap}
-.nets-override[aria-pressed=true] {border-color:var(--accent);color:var(--accent-text)}
 .nets-table:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-2px}
 .nets-table {width:100%;border-collapse:collapse;font-size:var(--fs-11);table-layout:fixed}
 .nets-table thead th {position:sticky;top:0;z-index:1;background:var(--panel-head);text-align:left;font-weight:500;color:var(--muted);padding:0}
@@ -122,9 +131,11 @@
 .nets-table .num {text-align:right;font-variant-numeric:tabular-nums}
 .nets-table .nets-sw {width:22px}
 .nets-table .nets-col-name {width:auto}
-.nets-table th.nets-col-cls {width:17%}
-.nets-table th.nets-col-nodes,.nets-table th.nets-col-unrouted {width:13%}
-.nets-table th.nets-col-length {width:17%}
+/* Number columns as wide as their headers with the sort mark, so Nodes and Unrouted are never cut. */
+.nets-table th.nets-col-cls {width:15%}
+.nets-table th.nets-col-nodes {width:52px}
+.nets-table th.nets-col-length {width:58px}
+.nets-table th.nets-col-unrouted {width:68px}
 .nets-table tbody tr:hover td {background:var(--hover)}
 .nets-table tbody tr[aria-selected=true] td {background:var(--selection);color:var(--selection-ink)}
 .nets-table tbody tr.is-lit td.nets-col-name {font-weight:600;color:var(--accent-text)}
@@ -132,7 +143,8 @@
 .nets-table .is-bad {color:var(--error-ink)}
 .nets-table .is-warn {color:var(--warn-ink)}
 .nets-swatch {display:inline-block;width:12px;height:12px;border-radius:var(--r-sm);border:1px solid var(--swatch-edge);vertical-align:middle;cursor:default}
-.nets-swatch.is-empty {background:repeating-linear-gradient(45deg,transparent 0 2px,var(--line) 2px 3px)}
+/* No colour: an empty swatch with a dashed edge (as the colour well's data-empty), not a hatch that reads as a checkbox. */
+.nets-swatch.is-empty {border:1px dashed var(--muted)}
 .nets-picker {position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .nav-spacer td {padding:0!important;border:0!important}
 
@@ -140,8 +152,7 @@
 .pl-panel {position:relative;z-index:4;order:1;flex:none;height:min(32vh,300px);min-height:120px;max-height:70vh;display:flex;flex-direction:column;
   background:var(--panel);color:var(--ink);border-top:1px solid var(--app);font-size:var(--fs-12)}
 .pl-panel[hidden] {display:none}
-.pl-head input {width:110px;padding:0 6px}
-.pl-count,.pl-label {color:var(--muted);white-space:nowrap}
+.pl-head input {padding:0 6px}
 .pl-apply {white-space:nowrap}
 .pl-grid {flex:1 1 auto;min-height:0;overflow:auto;outline-offset:-2px}
 .pl-grid:focus-visible {outline:1px solid var(--focus)}

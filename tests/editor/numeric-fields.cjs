@@ -34,6 +34,19 @@ const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
   assert.deepEqual(branch.points,[[8,0],[8,4]]);
 }
 {
+  // A field whose object a live-session peer is dragging is read-only (WaffleCollabLive.objectsBlocked).
+  const project=Waffle.project("Numeric peer lock",[]), doc=project.documents[0], held={id:"held",kind:"junction",x:0,y:0};
+  doc.items.push(held);
+  const asked=[];
+  globalThis.WaffleCollabLive={objectsBlocked:ids=>{asked.push(...ids);return ids.includes("held");}};
+  try {
+    assert.equal(N.writeAllowed(project,held,doc),false);
+    assert.deepEqual(asked,["held"]);
+    globalThis.WaffleCollabLive={objectsBlocked:()=>false};
+    assert.equal(N.writeAllowed(project,held,doc),true);
+  } finally { delete globalThis.WaffleCollabLive; }
+}
+{
   // A typed rotation keeps a power port on its pin: a half turn puts pin 1 where GND sat.
   const A=Waffle, R=WaffleParts.catalogue.find(d=>d.id==="std-r"), defs=new Map([[R.id,R]]);
   const project=A.project("Numeric turn",[R]), doc=project.documents[0], part=A.instantiate(project,R,[0,0]);
@@ -223,4 +236,4 @@ async function main() {
   }
   console.log("PASS numeric fields: mixed units, SI grid, dimension errors, full precision, domain limits, local geometry, identity and tolerance.");
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(main);

@@ -112,23 +112,17 @@ globalThis.WaffleSchChannels = (() => {
     return attached;
   }
 
-  function lockedNotebook(item) {
-    return G.WaffleLabs?.notebookEnabled?.() === false && !!A()?.notebookItemKind?.(item);
-  }
-
   function collectSelection(doc, defs, seedIds, {includeAttached = false} = {}) {
     if (!doc || doc.kind !== "schematic") return {items: [], sourceFrame: null, attachedIds: [], bounds: null};
     const seeds = new Set(seedIds || []);
     const picked = new Set();
     let sourceFrame = null;
     for (const item of doc.items) {
-      if (!seeds.has(item.id) || lockedNotebook(item)) continue;
+      if (!seeds.has(item.id)) continue;
       if (isFrame(item)) {
         if (!sourceFrame) sourceFrame = item;
         if (S()?.frameContents) {
-          for (const member of S().frameContents(doc, item, defs)) {
-            if (!lockedNotebook(member)) picked.add(member.id);
-          }
+          for (const member of S().frameContents(doc, item, defs)) picked.add(member.id);
         }
       } else {
         picked.add(item.id);
@@ -138,7 +132,7 @@ globalThis.WaffleSchChannels = (() => {
     const imageIds = new Set(doc.items.filter(i => picked.has(i.id) && i.kind === "image").map(i => i.id));
     if (imageIds.size) {
       for (const item of doc.items) {
-        if (item.kind === "imageMarkup" && imageIds.has(item.imageId) && !lockedNotebook(item)) picked.add(item.id);
+        if (item.kind === "imageMarkup" && imageIds.has(item.imageId)) picked.add(item.id);
       }
     }
     const baseItems = doc.items.filter(i => picked.has(i.id));
@@ -1372,6 +1366,7 @@ globalThis.WaffleSchChannels = (() => {
   let explosion = null;   // active commit explosion animation state
   let rendererOff = null;
   let unbindEvents = null;
+  let followReplace = null; // install's: the UI follows a same-project replace (cancel(replaced))
 
   const lastPrefs = {
     count: 4,
@@ -2236,7 +2231,7 @@ globalThis.WaffleSchChannels = (() => {
     const d = HOST.doc(), defs = HOST.defs(), v = HOST.view();
     const b = boxOf(picker.a, picker.b);
     const items = v.enclosed ? v.enclosed(d, defs, b, {hidden: new Set()}) : [];
-    picker.hits = items.filter(i => !lockedNotebook(i) && HOST.selectable?.(i) !== false).map(i => i.id);
+    picker.hits = items.filter(i => HOST.selectable?.(i) !== false).map(i => i.id);
     HOST.info(picker.hits.length
       ? plural(picker.hits.length, "object") + " in the region. Release, or click the second corner, to repeat them as channels."
       : "Drag, or click two corners, around the circuit to repeat as channels. Escape cancels.");
@@ -2270,82 +2265,24 @@ globalThis.WaffleSchChannels = (() => {
     if (!d || d.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
     ensureRenderer();
     picker = {docId: d.id, a: null, b: null, hits: [], dragging: false, downScreen: null};
-    const pane = activePane();
-    if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
+    markPicker();
     HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
     HOST.redrawOverlay?.();
   }
+  function markPicker() {
+    const pane = activePane();
+    if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
+  }
 
   // ------------------------------------------------------------------ floating cards
-  // The repeater and the channel group card are .ui-popover cards in the canvas stage (channels.css places
-  // them). A card sits beside what it is about (anchor, a viewport rectangle): after it, else before it,
-  // else below or above it; with no anchor, at the stage's top end. It stays inside the stage and clear of
-  // the floating canvas controls: the Active Bar at the top and, on touch, Insert at pointer at the bottom.
-  // When no place holds the whole card, its body scrolls in the height left.
-  const EDGE = 8, MIN_CARD_H = 160;
-  const OBSTACLES = ".ui-canvas-tools, .palette-insert-launch";
+  // The repeater and the channel group card are .ui-popover cards in the canvas stage (channels.css sizes them),
+  // placed beside what they are about and clear of the canvas controls by the pane host (WafflePaneHost.placeCard).
   function activeStage() {
     return activePane()?.stage || G.document.getElementById("canvas-stage") || G.document.body;
   }
-
-  function placeCard(card, anchor = cardAnchors.get(card) || null) {
-    const stage = card.parentElement;
-    if (!stage?.getBoundingClientRect) return;
-    cardAnchors.set(card, anchor);
-    card.style.maxBlockSize = "";
-    const sb = stage.getBoundingClientRect(), W = stage.clientWidth, H = stage.clientHeight, w = card.offsetWidth, h = card.offsetHeight;
-    // Controls floating over the stage, in stage pixels: those in its upper half push the card down, the rest
-    // end the card above them.
-    const obstacles = [...card.ownerDocument.querySelectorAll(OBSTACLES)].map(n => n.getBoundingClientRect())
-      .filter(r => r.width && r.height && r.right > sb.left && r.left < sb.right && r.bottom > sb.top && r.top < sb.bottom)
-      .map(r => ({l: r.left - sb.left, r: r.right - sb.left, t: r.top - sb.top, b: r.bottom - sb.top}));
-    const room = x => {
-      let top = EDGE, bottom = H - EDGE;
-      for (const o of obstacles) {
-        if (x >= o.r || x + w <= o.l) continue;
-        if (o.t + o.b < H) top = Math.max(top, o.b + EDGE);
-        else bottom = Math.min(bottom, o.t - EDGE);
-      }
-      return {top, bottom};
-    };
-    const clampX = x => Math.max(EDGE, Math.min(W - EDGE - w, x)), clampY = y => Math.max(EDGE, Math.min(H - EDGE - h, y));
-    const clear = ([x, y]) => [x, Math.max(y, room(x).top)];
-    const a = anchor && {l: anchor.left - sb.left, t: anchor.top - sb.top, r: anchor.right - sb.left, b: anchor.bottom - sb.top};
-    const spots = (a ? [[a.r + EDGE, clampY(a.t)], [a.l - EDGE - w, clampY(a.t)], [clampX(a.l), a.b + EDGE], [clampX(a.l), a.t - EDGE - h]] : [[W - EDGE - w, EDGE]]).map(clear);
-    const fits = ([x, y]) => x >= EDGE && x + w <= W - EDGE && y >= room(x).top && y + h <= room(x).bottom;
-    let [x, y] = spots.find(fits) || [];
-    if (x === undefined) {
-      // Nothing holds the whole card: the first place, as high as it can go, with a body that scrolls.
-      x = clampX(spots[0][0]);
-      const {top, bottom} = room(x);
-      y = Math.max(EDGE, Math.min(Math.max(top, Math.min(spots[0][1], bottom - h)), bottom - MIN_CARD_H));
-    }
-    card.style.left = Math.round(x) + "px";
-    card.style.top = Math.round(y) + "px";
-    card.style.maxBlockSize = Math.max(0, Math.floor(room(x).bottom - y)) + "px";
-    if (x + w / 2 > W / 2) card.dataset.anchor = "right";
-    else delete card.dataset.anchor;
-  }
-
-  // A card follows its own growth (a warning, more net chips, a touch screen's taller rows) and the
-  // stage's size (a window or a split pane resized): it is placed again, beside the same anchor. Its
-  // content is watched as well as the card, as a card held to the height left does not grow itself.
-  const cardAnchors = new WeakMap();
-  function watchCard(card) {
-    if (typeof ResizeObserver !== "function") return;
-    const content = card.querySelector(":scope > .sch-channels-body") || card;
-    const size = () => [content.scrollHeight, card.offsetWidth, card.parentElement?.clientWidth, card.parentElement?.clientHeight].join();
-    let last = size();
-    const ro = new ResizeObserver(() => {
-      if (!card.isConnected) { ro.disconnect(); return; }
-      if (size() === last) return;
-      placeCard(card);
-      last = size();
-    });
-    const observe = () => { for (const node of [card, card.parentElement, ...content.children]) ro.observe(node); };
-    observe();
-    new MutationObserver(observe).observe(content, {childList: true});
-  }
+  const EDGE = 8;
+  const placeCard = (card, anchor) => G.WafflePaneHost.placeCard(card, anchor);
+  const watchCard = card => G.WafflePaneHost.watchCard(card, card.querySelector(":scope > .sch-channels-body") || card);
 
   // While the focus is in a card, the canvas's shortcuts are off (data-modal, editor.js keyState); when the
   // focus moves to another control (the dock, another pane, the canvas) they work there again. Focus that
@@ -2658,7 +2595,7 @@ globalThis.WaffleSchChannels = (() => {
             }, null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push})
           ]
         });
-        row.title = title + ": " + detail;
+        row.dataset.cutTooltipHold = ""; // a hold shows a cut override (tooltip.js)
         return row;
       });
       sections.push(K.section("Overrides", {}, K.list(rows, {label: "Channel overrides"})));
@@ -2669,7 +2606,7 @@ globalThis.WaffleSchChannels = (() => {
     if (mark) focusBack(card, mark);
     else if (!reuse) {
       G.WaffleSurfaceMotion?.popover?.(card, true);
-      displaySeg.querySelector("[aria-pressed=true]")?.focus({preventScroll: true});
+      displaySeg.querySelector("[aria-checked=true]")?.focus({preventScroll: true});
     }
   }
 
@@ -2689,8 +2626,8 @@ globalThis.WaffleSchChannels = (() => {
       title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
-        {label: "Cancel", focus: true},
-        {label: "Unlink and " + verb.toLowerCase() + " here", run: () => {
+        {label: "Cancel", role: "dismiss", focus: true},
+        {label: "Unlink and " + verb.toLowerCase() + " here", role: "alternative", run: () => {
           choice = () => {
             copy();
             const targetIds = new Set(targets.map(t => t.id));
@@ -2706,7 +2643,7 @@ globalThis.WaffleSchChannels = (() => {
             HOST.select?.([], null);
           };
         }},
-        {label: verb + " in all channels", variant: "danger", run: () => {
+        {label: verb + " in all channels", role: "primary", variant: "danger", run: () => {
           choice = () => {
             copy();
             // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.
@@ -2809,10 +2746,16 @@ globalThis.WaffleSchChannels = (() => {
     }
     return owner.size ? items.map(i => owner.get(i.id)).filter(Boolean) : [];
   }
-  // Whether Repeat as channels on these objects manages an existing channel group, so its menu entry and
-  // Properties button can say "Manage channel group…".
+  // The owner entry of the one channel group all these owners belong to, else null (none, or several groups).
+  const soleOwner = owners => owners.length && owners.every(o => o.group === owners[0].group) ? owners[0] : null;
+  // Whether Repeat as channels on these objects manages an existing channel group (opens its card), so its
+  // menu entry and Properties button can say "Manage channel group…".
   function managesGroup(doc, defs, ids) {
-    return doc?.kind === "schematic" && !!ids?.length && channelGroupsOf(doc).length > 0 && ownersOf(doc, collectSelection(doc, defs, ids).items).length > 0;
+    return doc?.kind === "schematic" && !!ids?.length && channelGroupsOf(doc).length > 0 && !!soleOwner(ownersOf(doc, collectSelection(doc, defs, ids).items));
+  }
+  // The menu label of Repeat as channels on these objects: the Edit menu here and the canvas menu (context-menu.js).
+  function repeatLabel(doc, defs, ids, {frame = false} = {}) {
+    return managesGroup(doc, defs, ids) ? "Manage channel group…" : frame ? "Repeat frame as channels…" : "Repeat as channels…";
   }
 
   // A longer prefix would crowd the channel labels on the canvas.
@@ -2889,12 +2832,8 @@ globalThis.WaffleSchChannels = (() => {
   }
   const nameList = names => names.length <= 3 ? names.join(", ") : names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " more";
   const sentences = text => String(text || "").replace(/\.\s+/g, ".\n").split("\n").filter(Boolean);
-  // A card's warning: one note to a line, its full text in the tooltip when the card is too narrow for it.
-  function warningLine(K, text) {
-    const line = K.statusLine(text, {tone: "warning"});
-    line.title = text;
-    return line;
-  }
+  // A card's warning: one note to a line, its full text in the tooltip when the card is too narrow for it (tooltip.js).
+  function warningLine(K, text) { return K.statusLine(text, {tone: "warning"}); }
 
   // The free part of the canvas beside the repeater card, in canvas pixels.
   function freeArea() {
@@ -2924,7 +2863,7 @@ globalThis.WaffleSchChannels = (() => {
 
   async function openDialog(seedIdsOverride) {
     if (!HOST) return;
-    const doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
+    let doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
     if (!doc || doc.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
 
     const seedIds = seedIdsOverride || HOST.selection?.() || [];
@@ -2954,14 +2893,13 @@ globalThis.WaffleSchChannels = (() => {
       return;
     }
     // A selection inside one channel group opens that group's card instead.
-    const owners = ownersOf(doc, initialCollect.items);
+    const owners = ownersOf(doc, initialCollect.items), owner = soleOwner(owners);
+    if (owner) {
+      openGroupPopover(owner.group.id, owner.channel.id);
+      return;
+    }
     if (owners.length) {
-      const distinctGroups = new Set(owners.map(o => o.group.id));
-      if (distinctGroups.size === 1) {
-        openGroupPopover(owners[0].group.id, owners[0].channel.id);
-      } else {
-        HOST.info("Selection overlaps an existing channel group. Click its channel pill to manage or unlink it.");
-      }
+      HOST.info("Selection overlaps an existing channel group. Click its channel pill to manage or unlink it.");
       return;
     }
     const autoAttach = initialCollect.attachedIds.length > 0 && !initialCollect.items.some(i => i.kind === "wire");
@@ -2980,13 +2918,10 @@ globalThis.WaffleSchChannels = (() => {
       sharedNets: new Set()
     };
 
-    // A form, so Enter in a field repeats: WaffleNumericFields submits the form after it takes a typed count.
-    const card = K.el("form", "ui-popover sch-channels-card");
-    card.noValidate = true;
-    card.addEventListener("submit", e => { e.preventDefault(); commit(); });
-    trackModal(card);
-    card.setAttribute("role", "dialog");
-    card.setAttribute("aria-label", "Repeat as channels");
+    // The body is a form, so Enter in a field repeats: WaffleNumericFields submits the form after it takes a typed count.
+    const form = K.el("form", "sch-channels-body");
+    form.noValidate = true;
+    form.addEventListener("submit", e => { e.preventDefault(); commit(); });
 
     // The numeric field (WaffleNumericFields) rejects a count out of range and marks the field invalid;
     // Repeat stays disabled until the field holds a count it accepted.
@@ -3032,9 +2967,9 @@ globalThis.WaffleSchChannels = (() => {
       if (Number.isFinite(parsed) && parsed >= 0) e.target.value = String(U.value(parsed, unit));
     });
     const refSelect = K.select([
-      ["suffix", "Channel suffix (R1_CH1, R1_CH2…)"],
-      ["index", "Channel index (R101, R201…)"],
-      ["sequence", "Sequential (R1, R2, R3…)"]
+      ["suffix", "Suffix (R1_CH1…)"],
+      ["index", "Index (R101, R201…)"],
+      ["sequence", "Sequential (R1, R2…)"]
     ], {
       value: state.designatorMode,
       label: "Designator naming",
@@ -3051,48 +2986,49 @@ globalThis.WaffleSchChannels = (() => {
     });
     const netChips = K.chips([], "Nets shared across channels");
     const netNote = K.el("p", "ui-section-note");
-    // A switch whose caption is short; its accessible name says what it does.
-    const switchProp = (caption, label, checked, onChange) => {
-      const row = K.switchRow("", {checked, onChange});
-      row.firstElementChild.remove();
-      row.querySelector("input").setAttribute("aria-label", label);
-      const prop = K.propRow(caption, row);
-      prop.title = label;
-      return prop;
-    };
+    // Options applied with Repeat: checkboxes that say what they do.
     const attachCount = initialCollect.attachedIds.length;
     const options = [
-      ...attachCount ? [switchProp("Attached", "Include " + plural(attachCount, "attached wire or label", "attached wires and labels"), state.includeAttached,
-        on => { state.includeAttached = on; renderNets(); recompute(); })] : [],
-      switchProp("Frames", "Wrap each channel in a frame", state.wrapFrames, on => { state.wrapFrames = on; recompute(); }),
-      switchProp("Fit view", "Fit the view to the channels after repeating", state.fitView, on => { state.fitView = on; })
+      ...attachCount ? [K.checkbox("Include " + plural(attachCount, "attached wire or label", "attached wires and labels"), {checked: state.includeAttached,
+        onChange: on => { state.includeAttached = on; renderNets(); recompute(); }})] : [],
+      K.checkbox("Wrap each channel in a frame", {checked: state.wrapFrames, onChange: on => { state.wrapFrames = on; recompute(); }}),
+      K.checkbox("Fit the view to the channels after repeating", {checked: state.fitView, onChange: on => { state.fitView = on; }})
     ];
 
     const summary = K.statusLine("");
-    // The warnings, one to a line: nets the channels would join first, as they change the circuit.
+    // The warnings, one to a line above the footer: nets the channels would join first, as they change the circuit.
     const warnings = K.el("div");
-    const cancelBtn = K.button("Cancel", {run: () => closeSession(true)});
     const goBtn = K.button("Repeat", {variant: "primary", run: () => commit()});
-    const actions = K.el("div", "ui-dialog-actions");
-    actions.append(cancelBtn, goBtn);
-    G.WaffleUI?.orderActions?.(actions);
 
-    // The body scrolls when the stage is short; the summary, the warnings, Cancel and Repeat stay in view below it.
-    const body = K.el("div", "sch-channels-body");
-    body.append(
-      K.section("Repeat as channels", {actions: [K.iconButton("fit", "Show all channels", {size: "sm", run: () => fitBeside(session?.plan?.bounds)})]},
-        K.propRow("Channels", countStepper), K.propRow("Prefix", prefixInput), K.propRow("Layout", layoutSeg),
-        K.propRow("Gap", gapField), K.propRow("Designators", refSelect)),
+    // A popover that commits: its head with Show all channels and the ×, which cancel as Escape does; the body
+    // scrolls when the stage is short, and the warnings, the count and Repeat stay in view below it.
+    form.append(K.propRow("Channels", countStepper), K.propRow("Prefix", prefixInput), K.propRow("Layout", layoutSeg),
+      K.propRow("Gap", gapField), K.propRow("Designators", refSelect),
       K.section("Nets", {}, K.propRow("Naming", netModeSelect), netChips, netNote),
       K.section("Options", {}, ...options));
-    card.append(body, summary, warnings, actions);
+    const card = K.popover({title: "Repeat as channels", body: [form, warnings], status: summary, actions: [goBtn], opener,
+      headActions: [K.iconButton("fit", "Show all channels", {size: "sm", run: () => fitBeside(session?.plan?.bounds)})], onClose: () => closeSession(true)});
+    card.classList.add("sch-channels-card");
+    trackModal(card);
     activeStage().append(card);
 
-    session = {docId: doc.id, card, state, opener, plan: null, prevOffsets: null, morphT: 1, morphTrack: null, issues: null, obstacles: null};
+    session = {docId: doc.id, card, state, opener, plan: null, prevOffsets: null, morphT: 1, morphTrack: null, issues: null, obstacles: null, follow};
+
+    // The same project shown again (cancel(replaced)): the card reads its sheet again, with the objects it repeats
+    // that are still there. Returns false when the sheet or all of them are gone.
+    function follow() {
+      const d = HOST.doc();
+      if (d?.id !== doc.id) return false;
+      const have = new Set(d.items.map(i => i.id)), seeds = state.seedIds.filter(id => have.has(id));
+      if (!seeds.length) return false;
+      doc = d; project = HOST.project(); defs = HOST.defs(); state.seedIds = seeds; session.obstacles = null;
+      renderNets();
+      recompute();
+      return true;
+    }
 
     function showSummary(text, tone) {
       summary.querySelector(".ui-status-text").textContent = text;
-      summary.title = text;
       if (tone) summary.dataset.tone = tone;
       else delete summary.dataset.tone;
     }
@@ -3213,10 +3149,19 @@ globalThis.WaffleSchChannels = (() => {
     }
 
     if (unbindEvents) return;
-    const onDocChange = () => {
-      if (picker) stopPicker(false);
-      if (session) closeSession();
-      closeGroupPopover();
+    // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
+    // group card follow it onto the new project, else they end.
+    const onDocChange = follow => {
+      if (follow) {
+        if (picker && picker.docId !== host.currentId?.()) stopPicker(false);
+        else if (picker) { markPicker(); updatePickerHits(); }
+        if (session && !session.follow()) closeSession();
+        if (groupPopover && groupPopover.docId !== host.currentId?.()) closeGroupPopover(); // (else the change after it reopens it)
+      } else {
+        if (picker) stopPicker(false);
+        if (session) closeSession();
+        closeGroupPopover();
+      }
       hoveredPillKey = null;
       lastPillBoxes = [];
       stopExplosion();
@@ -3233,10 +3178,27 @@ globalThis.WaffleSchChannels = (() => {
       }
       if (groupPopover?.groupId) openGroupPopover(groupPopover.groupId, groupPopover.channelId);
     };
-    const offDoc = host.on?.("document", onDocChange);
-    const offChg = host.on?.("change", onChange);
-    const offRep = host.on?.("replace", () => { groupBaselines.clear(); onDocChange(); });
+    // The Edit menu entry says what it does to the selection, as the canvas menu and Properties do.
+    let labelQueued = false;
+    const syncMenuLabel = () => {
+      if (labelQueued) return;
+      labelQueued = true;
+      queueMicrotask(() => {
+        labelQueued = false;
+        G.WaffleNavCommon?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
+      });
+    };
+    const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
+    const offChg = host.on?.("change", info => { onChange(info); syncMenuLabel(); });
+    // A replace of the same project (a workspace window's refresh after every edit, a History branch switch, Save
+    // As reopening its folder) keeps them, as it keeps Lasso, Annotate and the tool surfaces (#381): the editor's
+    // reset after it calls cancel(replaced) once that project is current (a branch switch announces its replace
+    // before), and they follow it there. Another project ends them here, before that reset.
+    const offRep = host.on?.("replace", replaced => { if (!replaced?.sameProject) { groupBaselines.clear(); onDocChange(); } syncMenuLabel(); });
+    followReplace = () => { groupBaselines.clear(); onDocChange(true); };
+    host.on?.("selection", syncMenuLabel);
     onDocChange();
+    syncMenuLabel();
 
     if (typeof window !== "undefined") {
       const pillAt = (pane, e) => {
@@ -3370,7 +3332,7 @@ globalThis.WaffleSchChannels = (() => {
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("contextmenu", onCtx, true);
       unbindEvents = () => {
-        offDoc?.(); offChg?.(); offRep?.();
+        offDoc?.(); offChg?.(); offRep?.(); followReplace = null;
         window.removeEventListener("pointerdown", onDown, true);
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", onUp, true);
@@ -3380,7 +3342,8 @@ globalThis.WaffleSchChannels = (() => {
     }
   }
 
-  function cancel() {
+  function cancel(replaced) {
+    if (replaced?.sameProject && followReplace) { followReplace(); return; }
     if (picker) stopPicker(false);
     if (session) closeSession();
     closeGroupPopover();
@@ -3420,6 +3383,7 @@ globalThis.WaffleSchChannels = (() => {
     hiddenIds,
     openGroupPopover,
     managesGroup,
+    repeatLabel,
     guardDelete,
     inspectItem,
     open: openDialog,

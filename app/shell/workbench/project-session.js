@@ -7,7 +7,16 @@
 // belongs to a ProjectSession and is released cleanly on dispose().
 globalThis.WaffleProjectSession = (() => {
   const G = globalThis;
-  let seq = 0;
+
+  // The name a new project has until the user names it (the starter, New Project, Close Project), in the
+  // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
+  // English default or the active language's.
+  const t = G.WaffleI18n?.define?.({"project.untitled": "Untitled"}) || (() => "Untitled");
+  const untitledName = () => t("project.untitled");
+  function untitled(name) {
+    const text = String(name ?? "").trim();
+    return !text || text === "Untitled" || text === untitledName();
+  }
 
   // Abortable lifetime scope: register disposers or observe AbortSignal;
   // dispose() is idempotent and isolates disposer errors so cleanup always completes.
@@ -76,12 +85,31 @@ globalThis.WaffleProjectSession = (() => {
     return !!(imp && (!imp.exported && imp.state !== "exported" && imp.state !== "export-preferred" || dirty));
   }
 
+  // projectEpoch: which project a session holds. Another project taking its place (Open into it, Close Project's
+  // empty workspace) gives it a new value (newProjectEpoch), and the editor's undo states keep the value of the
+  // project they hold, so an undo or redo that brings a project back brings its value back. The same project under
+  // a new object (undo, redo, Add Existing, a workspace window's mirror refresh) keeps it.
+  let epochs = 0;
+  // What a command that waits on the person (a menu, a file chooser, a name dialog) holds of the project it was
+  // asked for: hold(host, id)() is that project's session while it is open and no other project has taken its
+  // place, else null. The session's project is the project as it is now.
+  function hold(host, id = host.activeProjectId()) {
+    const epoch = id != null ? host.session(id)?.projectEpoch : undefined;
+    return () => {
+      const session = epoch !== undefined && host.session(id);
+      return session && session.projectEpoch === epoch ? session : null;
+    };
+  }
+
   function create(project, currentId, o = {}) {
-    const id = o.id || (G.WaffleUUIDv7?.next ? G.WaffleUUIDv7.next() : "proj-" + (++seq));
+    // The open project's key in this window (explorer rows, activateProject); not saved and not shared.
+    const id = o.id || G.WaffleUUID.next();
     const finalizers = new Set();
     return {
       id,
       project,
+      projectEpoch: ++epochs,
+      newProjectEpoch() { this.projectEpoch = ++epochs; },
       current: currentId,
       starter: !!o.starter,
       dirty: !!o.dirty,
@@ -106,7 +134,7 @@ globalThis.WaffleProjectSession = (() => {
       tabState: o.tabState || {split: null},
       scope: createScope(),
       disposed: false,
-      get name() { return this.project?.name || "Untitled"; },
+      get name() { return this.project?.name || untitledName(); },
       get folder() { return this.fileSession?.folder || null; },
       get imported() { return this.fileSession?.imported || null; },
       isNativeFolder() { return isNativeFolderSession(this.fileSession); },
@@ -172,5 +200,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession});
+  return Object.freeze({create, hold, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
 })();

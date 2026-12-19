@@ -10,8 +10,9 @@ const {parseArgs} = require("node:util");
 const {chromium} = require("playwright-core");
 const {corpus} = require("./check-math-reference.cjs");
 
-const mathFiles = ["shared/encoding-crypto/base64.js", "shared/pdf-fonts/vendor/stix-two-math.js", "packages/notebook-authoring/math-font.js", "packages/notebook-authoring/math-tex.js", "packages/notebook-authoring/math.js"];
-const printFiles = ["shared/geometry-graphics/path-record.js", "shared/pdf-fonts/pdf.js", "shared/pdf-fonts/pdf-fonts.js", "packages/fab-outputs/print.js", "packages/notebook-authoring/math-pdf.js"];
+const mathFiles = ["shared/encoding-crypto/base64.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/vendor/stix-two-math.js", "packages/notebook-authoring/math-font.js", "packages/notebook-authoring/math-tex.js", "packages/notebook-authoring/math.js"];
+// pdf.js names font subsets with WaffleGeometry's FNV-1a.
+const printFiles = ["shared/geometry-graphics/geometry.js", "shared/geometry-graphics/path-record.js", "shared/pdf-fonts/pdf.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js", "packages/fab-outputs/print.js", "packages/notebook-authoring/math-pdf.js"];
 const surfaces = ["canvas", "svg", "standalone-svg"];
 
 async function main() {

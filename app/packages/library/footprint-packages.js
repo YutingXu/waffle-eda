@@ -86,16 +86,42 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   // Through-hole pins: [{n, x, y, shape?}]. Hole and land from lead + nearest pin (IPC-7251-style).
   function thtPins(spec, ctx, list, o = {}) {
     const g = goal("tht", lv(ctx)); push(ctx, g.flagged);
-    let room = Infinity;
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) room = Math.min(room, Math.max(Math.abs(list[i].x - list[j].x), Math.abs(list[i].y - list[j].y)));
     const lead = tol(spec.lead, "lead size"), diag = spec.leadT != null ? Math.hypot(lead.max, tol(spec.leadT, "lead thickness").max) : lead.max;
-    const t = thtLand(diag, Number.isFinite(room) ? room : 0, g, {minHole: spec.minHole});
+    const oval = spec.padShape === "oval" && o.oval !== false, one = Math.max(0, list.findIndex(q => String(q.n) === "1"));
+    const shapes = list.map((q, i) => q.shape || (i === one && o.pin1Square !== false ? "rect" : oval ? "oval" : "round"));
+    const near = neighbours(list, shapes);
+    const t = thtLand(diag, near.pitch, g, {minHole: spec.minHole, gap: near.gap});
     push(ctx, t.note);
-    const oval = spec.padShape === "oval" && o.oval !== false, long = oval ? up(Math.max(t.land * 1.45, t.land + .5), .05) : t.land;
-    const one = Math.max(0, list.findIndex(q => String(q.n) === "1")), [w, h] = o.ovalAxis === "x" ? [long, t.land] : [t.land, long];
-    list.forEach((q, i) => ctx.fp.pads.push(thPad(q.n, q.x, q.y, w, t.hole, q.shape || (i === one && o.pin1Square !== false ? "rect" : oval ? "oval" : "round"), h)));
+    const long = oval ? up(Math.max(t.land * 1.45, t.land + .5), .05) : t.land, [w, h] = o.ovalAxis === "x" ? [long, t.land] : [t.land, long];
+    list.forEach((q, i) => ctx.fp.pads.push(thPad(q.n, q.x, q.y, w, t.hole, shapes[i], h)));
     ctx.ipc.hole = t.hole; ctx.ipc.land = t.land;
     return {g, ...t};
+  }
+  // The nearest centre distance and the edge gap gap(L) between the closest lands of size L. A round land
+  // is a disc, any other an L × L box, so a pair is a box of half-size kL/2 grown by a disc of (2 − k)L/2
+  // (k = boxes in the pair): exact for round neighbours on staggered grids, where the larger of |dx| and
+  // |dy| understates the room. Every pair's gap is at least its distance / √2 − L, so only pairs within
+  // √2 × the nearest distance can be the closest; the spatial grid finds them.
+  function neighbours(list, shapes) {
+    if (list.length < 2) return {pitch: 0};
+    const xs = list.map(q => q.x), ys = list.map(q => q.y);
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const within = r => {
+      const grid = WaffleSpatial.create(list.map((q, i) => i), i => [xs[i], ys[i], xs[i], ys[i]], r), out = [];
+      for (let i = 0; i < list.length; i++) for (const j of grid.query([xs[i] - r, ys[i] - r, xs[i] + r, ys[i] + r])) {
+        const dx = Math.abs(xs[i] - xs[j]), dy = Math.abs(ys[i] - ys[j]), d = Math.hypot(dx, dy);
+        if (j > i && d <= r) out.push({dx, dy, d, k: (shapes[i] !== "round") + (shapes[j] !== "round")});
+      }
+      return out;
+    };
+    let r = Math.max(span / Math.max(1, Math.sqrt(list.length) - 1), 1e-3), pairs, d;
+    for (;;) {
+      pairs = within(r); d = pairs.reduce((m, p) => Math.min(m, p.d), Infinity);
+      if (d * Math.SQRT2 <= r) break;
+      r = pairs.length ? d * Math.SQRT2 + 1e-9 : 2 * r;
+    }
+    pairs = pairs.filter(p => p.d <= d * Math.SQRT2 + 1e-9);
+    return {pitch: r6(d), gap: L => pairs.reduce((m, p) => Math.min(m, Math.hypot(Math.max(p.dx - p.k * L / 2, 0), Math.max(p.dy - p.k * L / 2, 0)) - (2 - p.k) * L / 2), Infinity)};
   }
   const NPTH = (x, y, d) => ({number: "", x: r6(x), y: r6(y), w: r6(d), h: r6(d), drill: r6(d), shape: "round", angle: 0, layer: "Multi", plated: false});
   const silkDot1 = (fp, side = "left") => dot(...pin1Dot(padOne(fp), side));
@@ -929,7 +955,7 @@ globalThis.WaffleFootprintPackages = function footprintPackages(K) {
     return out;
   }
 
-  // Families built by connector-gen.js (generic parts). It loads with Place › Generic Part (the
+  // Families built by connector-gen.js (generic parts). It loads with Place › Generic part (the
   // dialog loads it on demand); headless callers load generic-parts.js and connector-gen.js.
   function connectorFamily(id, title, group, presets, types, keywords) {
     const keys = ["type", "pitch", "rows", "cols", "numbering", "gender", "orientation", "mount", "shrouded", "key", "pegs"];

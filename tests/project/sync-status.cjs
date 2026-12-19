@@ -26,7 +26,7 @@ let revision = 0, plans = 0;
 const graphReads = [];
 globalThis.WaffleHierarchy = {...hierarchy, local(d, ds) { graphReads.push(d.id); return hierarchy.local(d, ds); }};
 globalThis.WaffleECO = {...E, planAsync(p, o, current) { plans++; return E.planAsync(p, o, current); }};
-const options = {board: board.id, scope: "*", direction: "pcb"};
+const options = {board: board.id, direction: "pcb"}; // the status's plan: the board's stored scope
 function fullPlan() {
   return E.plan(A.clone(project), options).changes.filter(c => c.selected || c.conflict);
 }
@@ -61,10 +61,10 @@ globalThis.document = {querySelector: () => null};
 try {
   S.install({project: () => activeProject, doc: () => activeBoard, defs: () => activeDefs, revision: () => revision,
     stageEdit: (...args) => pipeline?.stage(...args),
-    on: (event, fn) => hostListeners.set(event, fn), addRenderer() {}});
+    on: (event, fn) => hostListeners.set(event, fn), onEdit: fn => hostListeners.set("edit", fn), addRenderer() {}});
 } finally { globalThis.setTimeout = timer; delete globalThis.document; }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   assert.equal(readConnect(), "SIGNAL");
   const before = await S.refresh();
   assert.equal(before.count, fullPlan().length);
@@ -181,16 +181,16 @@ globalThis.__testDone = (async () => {
     const beforeGeometry = plans;
     for (let i = 0; i < 8; i++) {
       edit(() => { route.points[1][1] += 1; });
-      hostListeners.get("change")();
+      hostListeners.get("edit")();
       assert.equal(timers.size + idle.size, 0, "committed copper geometry does not start a check");
     }
     hostListeners.get("document")();
-    cover(); edit(() => { route.points[1][1] += 1; }); hostListeners.get("change")(); uncover();
+    cover(); edit(() => { route.points[1][1] += 1; }); hostListeners.get("edit")(); uncover();
     assert.equal(timers.size + idle.size, 0, "an unchanged comparison does not restart on show");
     assert.equal(plans, beforeGeometry);
     assertStatus(project, board, S.state());
     edit(() => { shared.symbol.pins[0].x = 2; });
-    hostListeners.get("change")();
+    hostListeners.get("edit")();
     const oldTimer = timers.values().next().value;
     assert.equal(oldTimer.delay, 1800, "visible automatic checks respect the Efficiency debounce");
     cover();
@@ -198,7 +198,7 @@ globalThis.__testDone = (async () => {
     oldTimer();
     assert.equal(idle.size, 0, "a stale timer cannot enqueue an ECO check");
     edit(() => { shared.symbol.pins[0].x = 2; });
-    hostListeners.get("change")(); hostListeners.get("change")();
+    hostListeners.get("edit")(); hostListeners.get("edit")();
     assert.equal(timers.size, 0, "hidden edits only mark the status stale");
     uncover(); runOne(timers);
     const oldIdle = idle.values().next().value;
@@ -235,7 +235,7 @@ globalThis.__testDone = (async () => {
       () => power.visible(), fn => frame.push(fn));
     globalThis.WaffleECO = engine;
     edit(() => { route.net = "ALTERNATE"; });
-    hostListeners.get("change")();
+    hostListeners.get("edit")();
     runOne(timers);
     assert.equal(idle.size, 0, "the shared scheduler waits until the editor's frame");
     const retired = frame.shift();
@@ -266,6 +266,14 @@ globalThis.__testDone = (async () => {
     assert.equal(plans, previous + 1, "an explicit refresh starts immediately, without the debounce or editor frame");
     assertStatus(activeProject, activeBoard, await explicit);
     assert.equal(timers.size + idle.size + frame.length, 0, "the explicit check retires the background replacement job");
+    // A project shown is checked 300 ms after its "replace"; the "change" that announces it (SHOWN) does not put
+    // that off to an edit's 900 ms.
+    hostListeners.get("replace")();
+    const replaced = [...timers.values()].map(t => t.delay);
+    hostListeners.get("change")?.(Object.freeze({shown: true}));
+    assert.deepEqual([...timers.values()].map(t => t.delay), replaced, "a project shown keeps its replacement check");
+    assert.equal(replaced.length, 1);
+    timers.clear();
   } finally {
     globalThis.setTimeout = timer;
     globalThis.clearTimeout = nativeClearTimeout;
@@ -273,5 +281,34 @@ globalThis.__testDone = (async () => {
     globalThis.WaffleLazy = loader;
     globalThis.WaffleECO = engine;
   }
-  console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+
+  // Two boards, each implementing its own sheet (board.sync.scope): a board's status leaves out the other sheet.
+  const two = A.project("Two boards", project.library), [main, mainBoard] = two.documents, cart = A.sheet("schematic", "Cartridge"), cartBoard = A.sheet("pcb", "Cartridge board");
+  two.documents.push(cart, cartBoard);
+  const twoDefs = new Map(two.library.map(d => [d.id, d]));
+  for (const [s, b, ref] of [[main, mainBoard, "U1"], [cart, cartBoard, "U2"]]) {
+    const part = {...A.instantiate(two, twoDefs.get("other"), [0, 0]), ref};
+    s.items.push(part); b.items.push({...A.instantiate(two, twoDefs.get("other"), [10, 10], 0, part), id: "board-" + ref});
+  }
+  mainBoard.sync = {scope: [main.id]}; cartBoard.sync = {scope: [cart.id]};
+  activeProject = two; activeBoard = cartBoard; activeDefs = twoDefs; revision++;
+  // Recorded edits, so a refresh may reuse its comparison while nothing it reads has changed.
+  U.reset(); U.mark(two, {current: cartBoard.id}); U.record(two);
+  const record = fn => { const before = U.mark(two, {current: cartBoard.id}); fn(); U.checkpoint([], [], before); U.record(two); revision++; };
+  const scoped = await S.refresh(true);
+  assert.equal(scoped.count, 0, "the board's stored scope is compared");
+  assertStatus(two, cartBoard, scoped);
+  delete cartBoard.sync; revision++;
+  assert.equal((await S.refresh(true)).count, 0, "an unscoped board leaves out the sheets another board's stored scope claims");
+  delete mainBoard.sync; revision++;
+  // Without stored scopes the populated boards share the sheets (Waffle.boardExpects): neither expects the other's part.
+  assert.equal((await S.refresh(true)).count, 0, "boards without a stored scope share the sheets");
+  assertStatus(two, cartBoard, S.state());
+  // A part neither board holds is expected on each; once the main board holds it, the Cartridge board no longer asks for it.
+  const u3 = {...A.instantiate(two, twoDefs.get("other"), [20, 0]), ref: "U3"};
+  record(() => cart.items.push(u3));
+  assert.ok((await S.refresh()).count > 0, "a part no board holds is expected");
+  record(() => mainBoard.items.push({...A.instantiate(two, twoDefs.get("other"), [20, 10], 0, u3), id: "board-U3"}));
+  assert.equal((await S.refresh()).count, 0, "another board taking the part changes this board's status");
+  console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes, and each board's stored scope");
+});

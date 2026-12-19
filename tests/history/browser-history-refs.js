@@ -69,7 +69,7 @@ async function demoHistoryDirty(browser) {
   try {
     await page.goto("http://127.0.0.1:" + server.address().port + "/app/index.html");
     const start = page.locator("dialog.sp-dialog[open]");
-    await start.getByRole("button", {name:"Try the Demo",exact:true}).click();
+    await start.getByRole("button", {name:"Try the demo",exact:true}).click();
     await start.waitFor({state:"hidden"});
     await page.waitForFunction(() => globalThis.WaffleHistoryEntry?.status().installed && !WaffleNavHost.isDirty());
     return await page.evaluate(() => {

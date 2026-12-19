@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+require("../../app/kernel/model/model.js"); // merge3 reads net tags from Waffle.isNetTag
 require("../../app/kernel/format2/source-file.js");
 require("../../app/kernel/format2/format-2-codec.js");
 require("../../app/kernel/format2/format-2-units.js");
@@ -110,7 +111,7 @@ async function reviewStage(inputs, formatVersion, document = sheet) {
   return (await run({bundle:{objects, revisions}, reviewStages:[{path, stages:["base", "ours", "theirs"]}]})).value;
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const competing = contents(sheet, label("item", {angle:3}), label("remove"));
   const review = await reviewStage([baseline, left, competing], "2.0");
   assert.equal(review.exact, false);
@@ -146,4 +147,4 @@ async function reviewStage(inputs, formatVersion, document = sheet) {
   await assert.rejects(run({resolveOwner:{...request,current:{...current,bytes:encode(right)},chooseEdit:true}}), /changed on disk/);
   await assert.rejects(run({resolveOwner:{...request,path:"Unrelated.wsch",chooseEdit:true}}), /membership changed/);
   console.log("Native record merge preserves independent edits, ordering, opaque data, and original conflict inputs.");
-})();
+});

@@ -1,7 +1,8 @@
 "use strict";
 // Leave project: the one transaction behind every switch to another project (open, import, new, close, restore,
 // join). Every place that holds unsaved work registers a participant with an explicit order, and the switch asks
-// each in turn: editor tabs, review-note drafts, notebook editors, foreign drafts, then the project's own save prompt.
+// each in turn: fields being edited (committed, as their blur would), editor tabs, review-note drafts, notebook
+// editors, foreign drafts, then the project's own save prompt.
 //
 //   const t = WaffleLeaveProject.begin(host, {reason, settled, confirmClean, prompt})
 //   if (!await t.ask()) return false;      // the user kept the project (every participant was told: keep)
@@ -23,14 +24,19 @@
 // prompt({dirty, name}) -> true when the project may go (it may save first); the save prompt participant calls it.
 // t.current(): the project being left is still the editor's (a same-project replace keeps it current).
 //
-//   WaffleLeaveProject.register(name, {order, ask(t), keep?(t), commit?(t)}) -> unregister
+//   WaffleLeaveProject.register(name, {order, ask(t), unsaved?(t), keep?(t), commit?(t)}) -> unregister
 //     ask returns true, false or a promise of one. Asked again with nothing changed, it answers at once (no promise).
+//     unsaved(t) says, at once and asking nobody, whether ask(t) would ask about unsaved work; a participant without
+//     it never asks (it commits its input, as the Constraint Manager does).
+//   WaffleLeaveProject.unsaved(host, o) -> the name of the first participant that holds unsaved work a switch made
+//     with options o would ask about, or null. For a step that changes the project but cannot wait for an answer (an
+//     undo or redo of an Open), which then does not happen.
 //   WaffleLeaveProject.draft(name, order, {state(t), message, discard?(t)}): a participant for one piece of unsaved
 //     input. state() is a token for it, or null; confirm(message) asks once per token; discard runs at commit.
-//   WaffleLeaveProject.order: {tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
+//   WaffleLeaveProject.order: {input, tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
 globalThis.WaffleLeaveProject = (() => {
   const G = globalThis, participants = new Map();
-  const order = Object.freeze({tabs: 10, notes: 20, notebook: 30, foreign: 40, project: 50});
+  const order = Object.freeze({input: 0, tabs: 10, notes: 20, notebook: 30, foreign: 40, project: 50});
   const SAME = new Set(["branch", "mirror", "save-reopen"]);
   const same = reason => SAME.has(reason);
   const ordered = () => [...participants.entries()].sort((a, b) => a[1].order - b[1].order || (a[0] < b[0] ? -1 : 1)).map(e => e[1]);
@@ -43,6 +49,7 @@ globalThis.WaffleLeaveProject = (() => {
   }
   function draft(name, at, {state, message, discard}) {
     return register(name, {order: at,
+      unsaved: t => !t.sameProject && !t.inactive && state(t) != null,
       ask(t) {
         if (t.sameProject || t.inactive) return true;
         const s = state(t);
@@ -54,30 +61,40 @@ globalThis.WaffleLeaveProject = (() => {
       commit(t) { if (t.answers.has(name)) discard?.(t); }});
   }
 
-  // Standard Save / Don’t Save / Cancel prompt shared by Close Project and native window close.
+  // Standard Save / Don’t save / Cancel prompt shared by Close Project and native window close. Resolves "Save",
+  // "Don’t Save" (the value its callers compare, whatever the label says), "Cancel" or null. Focus starts on Cancel.
   async function confirmSave(name) {
     const label = name || "Untitled", S = G.WaffleShell;
     if (S?.dialog && typeof document !== "undefined") {
       const p = document.createElement("p");
       p.textContent = "Your changes to “" + label + "” are lost if you close it without saving.";
       return S.dialog({title: "Save changes to “" + label + "” before closing?", body: [p], className: "close-project-dialog",
-        actions: [{label: "Cancel"}, {label: "Don’t Save"}, {label: "Save", primary: true}]}).done;
+        actions: [{label: "Don’t save", value: "Don’t Save"}, {label: "Cancel", role: "dismiss", focus: true}, {label: "Save", role: "primary"}]}).done;
     }
     return G.confirm?.("Close " + label + " without saving?") ? "Don’t Save" : null;
   }
 
-  function begin(host, o = {}) {
+  // What every participant reads of a switch (its reason, the session it leaves, the answers given so far).
+  function transaction(host, o, stateOf) {
     const reason = o.reason || "switch";
     const session = o.session || host?.activeSession?.() || null;
-    const startProject = o.session?.project;
     const isInactive = () => !!(o.session && host?.activeSession && o.session !== host.activeSession());
     const targetRevision = () => isInactive()
       ? (session?.authoredRevision ?? session?.revision ?? 0)
       : (host?.authoredRevision?.() ?? host?.revision?.() ?? 0);
-    let state = "open", stale = false;
-    const t = {host, reason, session, get inactive() { return isInactive(); }, get revision() { return targetRevision(); },
+    return {host, reason, session, get inactive() { return isInactive(); }, get revision() { return targetRevision(); },
       sameProject: same(reason), settled: !!o.settled, confirmClean: !!o.confirmClean, prompt: o.prompt || null,
-      answers: new Map(), get state() { return state; }};
+      answers: new Map(), get state() { return stateOf(); }};
+  }
+  function unsaved(host, o = {}) {
+    const t = transaction(host, o, () => "open");
+    for (const p of ordered()) if (p.unsaved?.(t)) return p.name;
+    return null;
+  }
+
+  function begin(host, o = {}) {
+    let state = "open", stale = false;
+    const t = transaction(host, o, () => state), startProject = o.session?.project;
     // Another project replacing this one ends the transaction; a same-project replace keeps it.
     // Session-targeted transactions survive focus switches between open projects (including promotion to active)
     // and only go stale if that session is closed or replaced by another project object.
@@ -112,14 +129,15 @@ globalThis.WaffleLeaveProject = (() => {
   }
 
   // The project's own unsaved changes, last: the caller's prompt (Save, Don't Save, Cancel), once per state.
-  register("project", {order: order.project, ask(t) {
-    // An unsaved foreign import's review (foreign-drafts.js) is this project's prompt.
-    const foreignReview = t.inactive ? !!t.session?.needsForeignReview?.() : !!G.WaffleForeignDrafts?.needsReview?.(t.host);
-    if (t.sameProject || t.settled || foreignReview) return true;
+  // An unsaved foreign import's review (foreign-drafts.js) is this project's prompt.
+  const ownPrompt = t => !(t.sameProject || t.settled ||
+    (t.inactive ? !!t.session?.needsForeignReview?.() : !!G.WaffleForeignDrafts?.needsReview?.(t.host)));
+  const isDirty = t => t.inactive ? !!t.session?.isDirty?.() : !!t.host.isDirty?.();
+  register("project", {order: order.project, unsaved: t => ownPrompt(t) && !!t.prompt && isDirty(t), ask(t) {
+    if (!ownPrompt(t)) return true;
     const h = t.host;
-    const isDirty = () => t.inactive ? !!t.session?.isDirty?.() : !!h.isDirty?.();
-    const key = () => (isDirty() ? "dirty:" : "clean:") + t.revision;
-    const dirty = isDirty(), held = t.answers.get("project");
+    const key = () => (isDirty(t) ? "dirty:" : "clean:") + t.revision;
+    const dirty = isDirty(t), held = t.answers.get("project");
     if (!dirty && (!t.confirmClean || held) || held === key()) return true;
     if (!t.prompt) return true;
     const name = (t.inactive ? t.session?.name : h.project?.()?.name) || "Untitled";
@@ -138,5 +156,5 @@ globalThis.WaffleLeaveProject = (() => {
     discard: () => { for (const {dialog} of notebookDialogs()) try { dialog.close(); } catch { /* already closed */ } }
   });
 
-  return Object.freeze({begin, register, draft, same, order, notebookDialogs, confirmSave});
+  return Object.freeze({begin, unsaved, register, draft, same, order, notebookDialogs, confirmSave});
 })();

@@ -2,6 +2,7 @@
 // Physical component correspondence for Update PCB and design comparison. Inputs are compact
 // records (see describe). Only equal coordinate spaces are compared: sheet mm are never PCB mm.
 // steps() yields during candidate scoring and assignment for cancellable idle/UI consumers.
+// assign() is the Hungarian solver itself (maximum weight); run it to the end with finish().
 globalThis.WaffleComponentMatch = (() => {
   const norm = s => String(s ?? "").trim().toUpperCase();
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -42,8 +43,9 @@ globalThis.WaffleComponentMatch = (() => {
   function describe(p, def, context = {}) {
     const ref = norm(p.ref);
     const prefix = norm(def?.prefix || ref.match(/^[^\d?*]+/)?.[0]);
-    const terminals = def?.symbol?.pins || def?.footprint?.pads || [];
     const A = globalThis.Waffle;
+    // Without a symbol the pads of the footprint this part uses: its chosen alternate or the default.
+    const terminals = def?.symbol?.pins || (A?.resolveFootprint ? A.resolveFootprint(def, p) : def?.footprint)?.pads || [];
     const pinCount = def?.pinMap && def?.symbol?.pins && A?.padsForPin
       ? new Set(def.symbol.pins.filter(t => t.number != null && t.number !== "").flatMap(t => A.padsForPin(def, t.number))).size
       : new Set(terminals.filter(t => !t.thermalVia && t.number != null && t.number !== "").map(t => String(t.number))).size;
@@ -790,5 +792,5 @@ globalThis.WaffleComponentMatch = (() => {
     }
     return null;
   }
-  return {describe, boardPins, boardLocations, steps, finish, inSlices};
+  return {describe, boardPins, boardLocations, steps, assign, finish, inSlices};
 })();

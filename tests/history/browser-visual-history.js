@@ -3,6 +3,7 @@ const assert=require("node:assert/strict"),path=require("node:path");
 const {pathToFileURL}=require("node:url");
 const fs=require("node:fs/promises");
 const {appServer}=require("./browser-project-history");
+const {closeTab}=require("../support/window-panels.cjs");
 function durableMedia({id,present}) {
   return new Promise((resolve,reject)=>{
     const request=indexedDB.open("waffle-clipboard-media",1);
@@ -33,7 +34,7 @@ async function run(browser){
     await page.locator('.ui-dock-panel[data-dock="history"] .ui-dock-list:visible').first().waitFor();
     await page.locator(".hist-scrub").waitFor();
     assert.equal(await page.locator(".ui-dock-list > .hist-row").count(),0,"only reviewed Undo rows are mounted");
-    await page.getByRole("button",{name:"Close History",exact:true}).click();
+    await closeTab(page,"history");
     await page.evaluate(async()=>{
       const prefs=await WaffleLazy.need("WafflePrefs");
       prefs.set("butter.visualHistory",true);
@@ -89,7 +90,7 @@ async function run(browser){
       assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id===histCase.id).value),"Butter test");
       await list.focus();await page.keyboard.press("Home");await panel.locator(".hist-preview:not([hidden])").waitFor();
       await page.keyboard.press("Escape");await panel.locator(".hist-preview").waitFor({state:"hidden"});
-      await page.getByRole("button",{name:"Close History",exact:true}).click();
+      await closeTab(page,"history");
       await page.evaluate(async()=>{
         const h=WaffleNavHost,d=h.doc(),i=d.items.find(x=>x.kind==="part");h.select([i.id]);
         const transfer=new DataTransfer();h.canvas().dispatchEvent(new ClipboardEvent("copy",{bubbles:true,cancelable:true,clipboardData:transfer}));
@@ -103,7 +104,7 @@ async function run(browser){
       await rows.first().getByRole("button",{name:/^Pin/}).click();
       await clip.getByRole("button",{name:"Pinned",exact:true}).click();await rows.first().waitFor();
       if(process.env.WAFFLE_HISTORY_SHOTS)await clip.screenshot({path:path.join(process.env.WAFFLE_HISTORY_SHOTS,kind+"-clips.png")});
-      await page.getByRole("button",{name:"Close Clipboard",exact:true}).click();
+      await closeTab(page,"clipboard");
     }
     await page.evaluate(()=>WaffleNavHost.act("clipboard-picker"));
     const picker=page.getByRole("dialog",{name:"Clipboard history"});await picker.waitFor();
@@ -145,7 +146,13 @@ async function run(browser){
     await sessionPanel.locator(".hist-branches summary").click();
     await sessionPanel.locator(".hist-branch").first().getByRole("button",{name:"Preview"}).click();
     await sessionPanel.locator(".hist-design-preview[data-ready=true]").waitFor();
-    await page.getByRole("button",{name:"Close History",exact:true}).click();
+    // Switch makes the branch current as a new step, in the file session it is made in: the editor keeps working.
+    const part=()=>page.evaluate(()=>{const d=WaffleNavHost.doc(),p=d.items.find(i=>i.kind==="part");return [d.id,p.id,p.x,p.y];});
+    const tip=await page.evaluate(()=>{const tip=WaffleUndoStore.branches().at(-1).trees.at(-1),d=WaffleUndoStore.project(tip).documents.find(x=>x.id===WaffleNavHost.currentId()),p=d.items.find(i=>i.kind==="part");return [d.id,p.id,p.x,p.y];});
+    assert.notDeepEqual(await part(),tip,"the branch differs from the current design");
+    await sessionPanel.locator(".hist-branch").first().getByRole("button",{name:"Switch"}).click();
+    assert.deepEqual(await part(),tip,"Switch shows the branch's last state");
+    await closeTab(page,"history");
 
     const photo=await page.evaluate(async()=>{
       const c=document.createElement("canvas");c.width=24;c.height=12;
@@ -266,7 +273,7 @@ async function measure(browser){
       latencies.push(performance.now()-start);
       peaks.push((await cdp.send("Runtime.getHeapUsage")).usedSize);
     }
-    await page.getByRole("button",{name:"Close History",exact:true}).click();
+    await closeTab(page,"history");
     await cdp.send("HeapProfiler.collectGarbage");
     const idleStart=await page.evaluate(()=>WaffleHistoryArtwork.stats());
     const task=async()=>Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map(({name,value})=>[name,value])).TaskDuration;
@@ -296,7 +303,7 @@ async function measure(browser){
       assert.deepEqual(actual,expected,"incremental search agrees with the full result list");
       searches.push(performance.now()-t);heap.push((await cdp.send("Runtime.getHeapUsage")).usedSize);
     }
-    await page.getByRole("button",{name:"Close Clipboard",exact:true}).click();
+    await closeTab(page,"clipboard");
     const clipStart=await page.evaluate(()=>WaffleHistoryArtwork.stats().draws);
     await cdp.send("HeapProfiler.collectGarbage");await new Promise(resolve=>setTimeout(resolve,1000));
     const stats=await page.evaluate(()=>({...WaffleClipHistory.stats(),art:WaffleHistoryArtwork.stats()}));

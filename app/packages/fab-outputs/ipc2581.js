@@ -1,6 +1,6 @@
 "use strict";
 
-// IPC-2581 revision C (default) and revision B export (File → Output Job Sets, MCP run_output_job).
+// IPC-2581 revision C (default) and revision B export (File → Output job sets, MCP run_output_job).
 //
 // Revision C (IPC-2581C, 2020) is the default output revision and adds
 // rigid-flex sub-stackups, Zones/StackupRefs, BendAreas, Backdrill Specs,
@@ -241,29 +241,17 @@ globalThis.WaffleIPC2581 = (() => {
           clockwise:g.ccw ? "false" : "true"}, lineRef(width)));
       }).join("");
     }
+    // A contour planned by WaffleFabOutputs.contourPlan on the output grid. Cutter arcs
+    // ({center, radius, start, sweep}) are read in the Board Shape form first.
     const shapeLoop = (c, el) => {
-      const S = globalThis.WaffleBoardShape;
-      if (!c.length) return "";
-      const firstPt = c[0].kind === "arc" && c[0].sweep != null ? A.arcPoint({c: c[0].center, r: c[0].radius}, c[0].start) : S.head(c[0]);
-      const first = xy(firstPt);
+      const segments = c.map(g => g.kind === "arc" && g.sweep != null ? {kind: "arc", c: g.center, r: g.radius, start: g.start, end: g.start + g.sweep, ccw: g.sweep > 0} : g);
+      const plan = F().contourPlan(segments, p => { const v = xy(p); return [v.x, v.y]; });
+      if (!plan?.ops.length) return "";
+      const at = q => ({x: q[0], y: q[1]}), first = at(plan.first);
       const out = ["<" + el + ">", tag("PolyBegin", first)];
-      let prev = first, lastKind = null, prevBeforeLast = null;
-      for (const g of c) {
-        if (g.kind === "arc") {
-          const cc = xy(g.center ?? g.c), cutter = g.sweep != null;
-          const sweep = cutter ? g.sweep : A.arcSweep(g);
-          const q = xy(cutter ? A.arcPoint({c: g.center, r: g.radius}, g.start + g.sweep) : S.tail(g));
-          if (q.x === prev.x && q.y === prev.y && Math.abs(sweep) < 180) continue;
-          out.push(tag("PolyStepCurve", {...q, centerX: cc.x, centerY: cc.y, clockwise: String(cutter ? g.sweep < 0 : !g.ccw)}));
-          prevBeforeLast = prev; prev = q; lastKind = "curve";
-        } else {
-          const q = xy(g.b);
-          if (q.x === prev.x && q.y === prev.y) continue;
-          out.push(tag("PolyStepSegment", q));
-          prevBeforeLast = prev; prev = q; lastKind = "segment";
-        }
-      }
-      if (out.length === 2) return "";
+      for (const op of plan.ops) out.push(op.kind === "arc" ? tag("PolyStepCurve", {...at(op.q), centerX: op.c[0], centerY: op.c[1], clockwise: String(!op.ccw)}) : tag("PolyStepSegment", at(op.q)));
+      const prev = at(plan.ops.at(-1).q), lastKind = plan.ops.at(-1).kind === "arc" ? "curve" : "segment";
+      const prevBeforeLast = plan.ops.length > 1 ? at(plan.ops.at(-2).q) : first;
       if (prev.x !== first.x || prev.y !== first.y) {
         const gap = Math.hypot(Number(prev.x) - Number(first.x), Number(prev.y) - Number(first.y));
         if (lastKind === "segment" && gap <= 1e-4) {
@@ -433,6 +421,10 @@ globalThis.WaffleIPC2581 = (() => {
     // ---- layer features
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
+    // A via net point is exposed where the solder mask film plots an opening for it.
+    const opened = new Set(), openingKey = (face, f) => face + "\0" + f.sourceId + "\0" + (f.instance ?? "");
+    if (options.phyNets !== false) for (const face of ["Top", "Bottom"])
+      for (const f of model.layers.get(face + " mask") || []) if (f.t === "flash" && f.sourceId != null && FO.plotPad(f, o)) opened.add(openingKey(face, f));
     const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
     const flatRing = pts => pts.flatMap(p => [p[0], p[1]]);
     const boardOutlinePts = () => {
@@ -493,15 +485,19 @@ globalThis.WaffleIPC2581 = (() => {
           stats.pads++;
           if (cu && net && (L.key === "Top" || L.key === "Bottom") && options.phyNets !== false) {
             if (!phy.has(net)) phy.set(net, []);
-            const via = isVia(f), tented = via && o.tentVias;
+            const via = isVia(f), tented = via && !opened.has(openingKey(L.key, f));
             phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: tented ? "COVERED" : "EXPOSED", via: via ? "true" : undefined},
               tag("StandardPrimitiveRef", {id})));
           }
         } else if (f.t === "clear") {
           set("clear", {polarity: "NEGATIVE"}).pads.push("<Pad>" + tag("Location", xy(f.at)) + tag("StandardPrimitiveRef", {id: prim({shape: "circle", w: f.d, h: f.d})}) + "</Pad>");
         } else if (f.t === "pour") {
-          const rings = f.rings.map(r => { const pts = []; for (let i = 0; i < r.length; i += 2) pts.push([r[i], r[i + 1]]); return pts; });
-          const c = contour(rings[0], rings.slice(1));
+          // True-arc rings as curves, as the Gerber and ODB++ writers do; the rest as polygons.
+          const rings = globalThis.WafflePCBPours.contourSegments(f, f.rings).map((ring, i) => {
+            const el = i ? "Cutout" : "Polygon";
+            return ring.some(g => g.kind === "arc") ? shapeLoop(ring, el) : poly(ring.map(g => g.a), el);
+          });
+          const c = rings[0] ? "<Contour>" + rings.join("") + "</Contour>" : "";
           if (c) { set("pour|" + net, {net: net || undefined, geometry: "POUR"}).features.push(feature(c)); stats.contours++; }
         } else if (f.t === "region") {
           const p = f.contour ? shapeLoop(f.contour, "Polygon") : "";

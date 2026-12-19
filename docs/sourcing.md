@@ -26,8 +26,8 @@ chip model, and select the package to see its symbol and footprint together. Use
 also shows the family and chip headings. Click an exact package row to start placement, or focus the
 row to review both previews and choose **Place**.
 
-1. Choose **Manage families…**, select **New family…**, and enter the family name. Find each existing
-   library definition with **Component to add** and choose **Add component**. Set the same **Chip model**
+1. Choose **Manage families…**, select **New family…**, and enter the family name. Under **New member**,
+   find each existing library definition with **Find** and **Component**, and choose **Add**. Set the same **Chip model**
    for definitions that represent package options for one chip. Give each distinct chip its own label,
    then choose **Save family**.
 2. For a symbol without a footprint, select it and choose **Attach footprint…**. From a standalone
@@ -58,7 +58,7 @@ variant takes priority, including when one source spells the field `MPN` and ano
 1. **By hand.** Select the part in the Library panel and edit its parameters in the symbol editor,
    or select a placed part on a schematic sheet and edit its parameters in the Properties panel. Type the `LCSC #`, `MPN` and
    `Manufacturer` from the datasheet or distributor page of the part you chose.
-2. **From a parts CSV you supply (offline).** Open **Reports › Bill of Materials**, choose
+2. **From a parts CSV you supply (offline).** Open **Reports › Bill of materials**, choose
    **Optimise**, then **Suppliers**. Enable *JLCPCB parts library (offline CSV)* and choose
    **Import CSV…**. Use a file you are allowed to use, such as JLCPCB's parts-library download or
    your own stock list. Waffle reads it on your machine; nothing is uploaded.

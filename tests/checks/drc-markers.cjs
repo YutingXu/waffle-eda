@@ -740,9 +740,9 @@ test("coarse overlap ties follow paint order and an isolated marker needs no ret
 test("tooltip: rule, measured against required, objects and location", () => {
   const d = M.describe({type: "clearance", ruleName: "Clearance", id: "a", otherId: "b", title: "Track (Top) GND ↔ Pad U1-3 (Top) VCC", actual: .15, required: .2, limit: "min", at: [1, 2]}, "mm");
   assert.equal(d.title, "Clearance · Clearance");
-  assert.match(d.measured, /Measured 0\.15 ?mm · required ≥ 0\.2 ?mm/);
+  assert.match(d.measured, /Measured 0\.15\u00a0mm · required ≥ 0\.2\u00a0mm/);
   assert.deepEqual(d.objects, ["Track (Top) GND", "Pad U1-3 (Top) VCC"]);
-  assert.match(d.where, /at 1 ?mm, 2 ?mm/);
+  assert.match(d.where, /at 1\u00a0mm, 2\u00a0mm/);
   const w = M.describe({type: "width", ruleName: "Width", what: "Impedance width", actual: .3, required: .25, limit: "max", title: "Track", at: [0, 0]}, "mil");
   assert.match(w.measured, /impedance width .*mil · required ≤ .*mil/);
   const t = M.describe({type: "delay", ruleName: "Delay", detail: "Delay 120.0 ps < 150.0 ps", delay: {actual: 120, required: 150, limit: "min"}, title: "Net A", at: [0, 0]});

@@ -1,7 +1,7 @@
 "use strict";
 // Project templates (templates.js) and the start page's recent-projects adapter (start-page.js).
 const assert=require("node:assert/strict");
-for(const m of ["model","parts","library-panel","footprint-wizard","starter-library","impedance","stackup","viastack","polygon-pour","rules","rigid-flex","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","templates","start-page"])
+for(const m of ["model","parts","library-panel","footprint-wizard","starter-library","impedance","stackup","viastack","polygon-pour","rules","rigid-flex","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","labs","prefs","templates","start-page"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const T=WaffleTemplates,A=Waffle,S=WaffleStackup,RF=WaffleRigidFlex;
 const run=async()=>{
@@ -72,8 +72,10 @@ const run=async()=>{
   assert.equal(opened.length,0);
   await r[0].open();await r[1].open();assert.deepEqual(opened,["host:/p/motor.waffle","host:/p/other.waffle"]);
   const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfL8AAAAASUVORK5CYII=";
-  globalThis.WaffleRecent={list:async()=>[{name:"From store",path:"/q/a.wsch",modified:"2026-10-20T14:20:00Z",branch:"refs/heads/release",thumbnail:png},
-    {file:"/q/board.PCBDoc ",thumbnail:"https://example.test/board.png",time:"9"}],open:e=>opened.push("recent:"+e.name)};
+  // Autosave and the native host are the only recent sources: a page global named WaffleRecent is not one.
+  globalThis.WaffleRecent={list:()=>[]};
+  globalThis.WaffleAutosave={recent:()=>[{slot:"q1",name:"From store",path:"/q/a.wsch",modified:"2026-10-20T14:20:00Z",branch:"refs/heads/release",thumbnail:png},
+    {slot:"q2",file:"/q/board.PCBDoc ",thumbnail:"https://example.test/board.png",time:"9"}],refreshRecent:async()=>{},openRecent:s=>opened.push("slot:"+s)};
   nativeFiles=[{path:"/p/design.PrjPcb",openedAt:1234}, {path:"/p/board.wpcb"}];
   const pending=WaffleStartPage.recent();assert.strictEqual(WaffleStartPage.recent(),pending,"overlapping views share one read of each provider");
   r=await pending;
@@ -84,11 +86,11 @@ const run=async()=>{
   assert.equal(r[1].badge,"Altium");assert.equal(r[1].badgeKind,"format");
   assert.equal(r[2].path,"/q/board.PCBDoc ");assert.equal(r[2].when,null);assert.equal(r[2].thumbnail,null);
   assert.equal(r[3].kind,"pcb");assert.equal(r[3].when,null);
-  await r[0].open();assert.equal(opened.at(-1),"recent:From store");
+  await r[0].open();assert.equal(opened.at(-1),"slot:q1");
   nativeFiles=[];
   r=await WaffleStartPage.recent();assert.deepEqual(r.map(x=>x.name),["From store","board.PCBDoc "],"refreshed removals cannot leave stale rows");
   let scanned=0;
-  globalThis.WaffleRecent.list=()=>({*[Symbol.iterator](){for(let n=0;n<200;n++){scanned++;yield {slot:"bounded-"+n,name:"Stored "+n,time:n+1};}}});
+  globalThis.WaffleAutosave.recent=()=>({*[Symbol.iterator](){for(let n=0;n<200;n++){scanned++;yield {slot:"bounded-"+n,name:"Stored "+n,time:n+1};}}});
   r=await WaffleStartPage.recent();assert.equal(scanned,40);assert.equal(r.length,10);assert.equal(r[0].name,"Stored 39");
   const format=WaffleStartPage.formatRecentTime, now=new Date(2026,10,22,18,0).getTime();
   assert.match(format(new Date(2026,10,22,14,20).getTime(),now,"en-GB"),/^Today, 14:20$/);
@@ -100,4 +102,4 @@ const run=async()=>{
   assert.deepEqual(await WaffleStartPage.recent(),[]);
   console.log("SHIM-OK start-page");
 };
-run().catch(e=>{console.log("SHIM-FAIL "+e.message+"\n"+e.stack);});
+require("../support/async-suite.cjs")(run);

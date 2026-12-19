@@ -90,7 +90,7 @@ async function contextMenu(page) {
   await step(page, "declare a signal from a net", async () => {
     await page.evaluate(async () => {
       const C = WaffleContextMenu, ctx = C.context(WaffleNavHost);
-      const find = list => { for (const e of list) { const hit = Array.isArray(e) ? e[0] === "Declare Signal from Net" && e : e?.items && find(e.items); if (hit) return hit; } };
+      const find = list => { for (const e of list) { const hit = Array.isArray(e) ? e[0] === "Declare signal from net" && e : e?.items && find(e.items); if (hit) return hit; } };
       await find(C.TYPES[ctx.type])[2].run(ctx);
     });
     await page.waitForFunction(() => WaffleNavHost.project().signals?.signals?.length);
@@ -185,14 +185,14 @@ async function projectRecords(page) {
   await show(page, "board");
   await step(page, "starter library", async () => {
     await page.evaluate(() => WaffleLazy.need("WafflePrefs").then(p => p.open("library")));
-    await page.getByRole("button", {name: "Add the starter library to this project"}).click();
+    await page.getByRole("button", {name: "Add starter library", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().library.some(d => /^starter-/.test(d.id)));
     await page.keyboard.press("Escape");
   });
   await step(page, "save a script in the project", async () => {
     await act(page, "scripting-console");
     await page.getByRole("button", {name: "Save this script"}).click();
-    const dialog = page.locator("dialog.script-save[open]");
+    const dialog = page.getByRole("dialog", {name: "Save script", exact: true});
     await dialog.getByLabel("Script name").fill("Tidy");
     await dialog.getByLabel("Save location").selectOption("project");
     await dialog.getByRole("button", {name: "Save", exact: true}).click();
@@ -200,7 +200,7 @@ async function projectRecords(page) {
   await step(page, "cross-sheet connection scope", async () => {
     await page.evaluate(async () => { await WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"]); WaffleProjectConnections.open(WaffleNavHost); });
     const dialog = page.locator("dialog#project-connections-dialog[open]");
-    await dialog.locator("select#project-net-scope").selectOption("flat");
+    await dialog.locator("input[name=project-net-scope][value=flat]").check();
     await dialog.getByRole("button", {name: "Apply"}).click();
   });
 }
@@ -228,7 +228,7 @@ async function boardAndDocuments(page) {
         "main.js": "module.exports.activate = () => {};"});
       await WaffleExtensions.addToProject("driver.note");
     });
-    await page.locator("dialog.ext-prompt[open]").getByRole("button", {name: "Install"}).click();
+    await page.locator("dialog.ext-consent[open]").getByRole("button", {name: "Install"}).click();
     await installed;
   });
 }

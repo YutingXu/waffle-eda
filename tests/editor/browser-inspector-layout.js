@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {audit} = require("./browser-button-audit.js");
+const {closeTab} = require("../support/window-panels.cjs");
 
 const MPN = "TPS7A4700RGWR-LONG-ORDERING-CODE-0123456789ABCDEF0123456789";
 const URL_PARAM = "https://www.example.com/a/very/long/path/to/the/datasheet/tps7a4700-revision-c-final.pdf";
@@ -22,7 +23,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   const inspector = page.locator("#inspector");
   // The board's Properties keep the Board Shape controls in their own disclosure (ce384db9), with the
   // origin actions as shared Buttons.
-  const board = inspector.locator("details.inspector-disclosure > summary[data-t='Board Shape']");
+  const board = inspector.locator("details.inspector-disclosure > summary[data-t='Board shape']");
   const pick = inspector.getByRole("button", {name:"Pick point…", exact:true});
   const filter = inspector.getByRole("combobox", {name:"Component class filter"});
   const classes = page.locator('[data-tool-surface="component-classes"]');
@@ -36,10 +37,11 @@ async function inspectorControls(page, {touch = false} = {}) {
     return {board:board.name, included:included.id, excluded:excluded.id};
   });
   assert.equal(fixture.board, "Sensor board");
+  await classes.getByRole("button", {name:"New class", exact:true}).click();
   await classes.getByLabel("New class name").fill("Fixture members");
-  await classes.getByRole("button", {name:"New", exact:true}).click();
+  await classes.getByLabel("New class name").press("Enter");
   assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
-  await page.locator('[data-dock-close="component-classes"]').click(); // a tool closes from its dock tab
+  await closeTab(page, "component-classes", {touch}); // a tool closes from its dock tab
   await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
   const filterToggle = inspector.locator(".pcb-edit-filter-section .section-toggle");
   if (await filterToggle.getAttribute("aria-expanded") === "false") await filterToggle[touch ? "tap" : "click"]();
@@ -123,9 +125,8 @@ async function inspectorControls(page, {touch = false} = {}) {
   }
 
   await page.evaluate(() => WaffleNavHost.act("component-classes"));
-  // The dialog's footer holds an ordinary secondary Button. "New" beside the class-name field is
-  // not one: the library sizes a manager side-foot Button to the field height.
-  const reference = classes.getByRole("button", {name:"Design Rules…", exact:true});
+  // The tool's footer holds an ordinary secondary Button.
+  const reference = classes.getByRole("button", {name:"Design rules…", exact:true});
   await reference.waitFor();
   // Compare settled faces: the float host's opening transition scales it for a moment.
   await classes.evaluate(panel => Promise.allSettled((panel.closest(".dock-float") || panel).getAnimations({subtree:true}).map(animation => animation.finished)));
@@ -151,7 +152,7 @@ async function inspectorControls(page, {touch = false} = {}) {
       if (value) style.setProperty("--button-face", value); else style.removeProperty("--button-face");
     }, oldToken);
   }
-  await page.locator('[data-dock-close="component-classes"]').click(); // a tool closes from its dock tab
+  await closeTab(page, "component-classes", {touch}); // a tool closes from its dock tab
 }
 
 module.exports = async function inspectorLayout(browser) {
@@ -186,11 +187,11 @@ module.exports = async function inspectorLayout(browser) {
       });
       const rows = await page.evaluate(() => {
         const box = document.getElementById("inspector").getBoundingClientRect();
-        // Read-only rows: one line each; a value cut by an ellipsis keeps its full text in the row's tooltip.
+        // Read-only rows: one line each; a value cut by an ellipsis shows its full text as the tooltip.
         return [...document.querySelectorAll("#inspector div.ui-prop-row:has(> .ui-prop-value)")].filter(r => r.getClientRects().length).map(r => {
           const [label, value] = [r.children[0], r.children[1]], a = label.getBoundingClientRect(), b = value?.getBoundingClientRect();
           return {label: label.textContent, value: value?.textContent, labelW: a.width, valueX: b?.left, valueW: b?.width, rowW: r.getBoundingClientRect().width,
-            tooltip: r.getAttribute("data-tooltip") || r.title || "", lines: value ? Math.round(b.height / parseFloat(getComputedStyle(value).lineHeight)) : 1,
+            tooltip: WaffleTooltip.text(r), lines: value ? Math.round(b.height / parseFloat(getComputedStyle(value).lineHeight)) : 1,
             inside: (b?.right ?? 0) <= box.right + 1 && a.right <= box.right + 1, overflow: value ? value.scrollWidth > value.clientWidth + 1 : false,
             selectable: value ? getComputedStyle(value).userSelect !== "none" : true};
         });
@@ -227,16 +228,17 @@ module.exports = async function inspectorLayout(browser) {
         clipped:n.scrollWidth > n.clientWidth + 1 || getComputedStyle(n).textOverflow === "ellipsis" && n.scrollWidth > n.clientWidth
       })));
       assert.ok(names.some(n => n.text === "Manufacturer Part Number") && names.every(n => !n.clipped), theme + ": schematic parameter names wrap instead of hiding behind an ellipsis " + JSON.stringify(names));
-      await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component Catalogue… (Place › Component opens the Library dock)
-      await page.locator("#library-dialog[open] #new-library-component").waitFor();
+      await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component catalogue… (Place › Component opens the Library dock)
+      const catalogue = page.getByRole("dialog", {name: "Component library", exact: true});
+      await catalogue.getByRole("button", {name: "New"}).waitFor();
       await buttons("the component library");
-      const heading = await page.evaluate(() => [...document.querySelectorAll("#library-dialog .dialog-heading button:not(.ui-icon-button)")].map(b => {
-        const s = getComputedStyle(b);
-        return {text: b.textContent.trim(), border: parseFloat(s.borderTopWidth), style: s.borderTopStyle};
-      }));
-      assert.ok(heading.length >= 4 && heading.every(b => b.border >= 1 && b.style === "solid"), theme + ": library heading buttons are outlined " + JSON.stringify(heading));
-      await page.locator("#new-library-component").focus();
-      await page.keyboard.press("Tab");
+      // The four creation commands are the head's New menu (a quiet menu button), not outlined buttons.
+      await catalogue.getByRole("button", {name: "New"}).click();
+      await page.getByRole("menuitem").first().waitFor();
+      assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["New component…", "Manage families…", "Symbol wizard…", "IPC wizard…"], theme + ": the New menu");
+      await page.keyboard.press("Escape");
+      await catalogue.getByRole("button", {name: "Place", exact: true}).focus();
+      await page.keyboard.press("Shift+Tab");
       const ring = await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 1; });
       assert.ok(ring, theme + ": a keyboard-focused library button shows a focus ring");
       await page.keyboard.press("Escape");

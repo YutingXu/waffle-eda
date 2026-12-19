@@ -75,7 +75,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
       const merge = await WaffleLazy.need("WaffleMergeUI");
       merge.open(h, {base:ours, ours, theirs});
     });
-    const merge = page.getByRole("dialog", {name:"Resolve merge conflicts"});
+    const merge = page.getByRole("dialog", {name:/^Merge result · /});
     await merge.getByRole("status").getByText(/ERC errors 0 \(-1 vs ours\)/).waitFor();
     assert.ok(await page.evaluate(() => WaffleCalculations.stats().jobs) >= beforePeer + 2);
     await merge.getByRole("button", {name:"Cancel", exact:true}).click();
@@ -84,7 +84,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     if (capture) await capture(page, "problem");
 
     await page.evaluate(() => WaffleNavHost.act("rules"));
-    const rules = page.getByRole("dialog", {name:"Rules and Constraints Editor"});
+    const rules = page.getByRole("dialog", {name:"Rules and constraints"});
     await rules.getByRole("treeitem", {name:/Calculations 50/}).click();
     await rules.getByLabel("Resistors (%)", {exact:true}).waitFor();
     const logic = rules.getByRole("treeitem", {name:/Logic control 30/});
@@ -98,7 +98,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     if (capture) await capture(page, "rules");
     await logic.click();
     assert.equal(await rules.getByRole("button", {name:"Edit predicate…", exact:true}).count(), 30);
-    await rules.getByRole("button", {name:"Close", exact:true}).click();
+    await page.evaluate(() => WaffleDocViews.close("rules")); // the tab's ×, without saving
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await page.waitForFunction(() => WaffleNavHost.project().rules.calculationTolerances == null);
 

@@ -160,7 +160,82 @@ function nativeSchematicFields() {
   assert.deepEqual(reopened.items.find(i=>i.id===region.id).regionShape.cutouts,region.regionShape.cutouts);
 }
 
+// Found by tracing imported corpus projects through save and reopen.
+async function savedNamesAndValues() {
+  const V = WaffleFormat2Values;
+  // A clockwise angle reads back as the decimal that was saved, not 123.45599999999999.
+  for (const angle of [123.456, 24.8, 0.1, 359.999, 90])
+    assert.equal(V.decode(V.encode({angle})).angle, angle, "angle " + angle);
+  // A long name cut on a space or dot, and C1 controls or a lone surrogate, still give a portable file name.
+  const project = Waffle.project("Names", [{id:"long-definition", name:"C".repeat(63) + ".0402 capacitor", footprint:{pads:[], shapes:[]}}]);
+  const names = ["S".repeat(63) + " sheet", "Line\u0085break", "Lone\ud800half"];
+  project.documents[0].name = names[0];
+  project.documents[1].name = names[1];
+  project.documents.push({...Waffle.sheet("schematic", names[2]), id:"lone"});
+  const saved = M.fromEditor(project), paths = saved.files.map(row => row.path);
+  assert.deepEqual(paths.slice(1), ["S".repeat(63) + ".wsch", "Line-break.wpcb", "Lone-half.wsch", "libraries/" + "C".repeat(63) + ".wlib"]);
+  assert.equal(M.manifest(M.parse(F.serialize(saved.manifest))).members.length, 4);
+  // The 64-character cut keeps a combining mark with its letter and the two letters of a flag together.
+  const cutNames = Waffle.project("Cuts");
+  cutNames.documents[0].name = "Q".repeat(63) + "q̃ tilde";
+  cutNames.documents[1].name = "Q".repeat(63) + "\u{1f1e9}\u{1f1ea} flag";
+  assert.deepEqual(M.fromEditor(cutNames).files.slice(1).map(row => row.path), ["Q".repeat(63) + ".wsch", "Q".repeat(63) + ".wpcb"]);
+
+  // Half of a surrogate pair is saved as U+FFFD, and the save reports it instead of failing.
+  const halves = Waffle.project("Halves");
+  halves.documents[0].items.push({kind:"label", id:"half", x:0, y:0, text:"10k\ud800X"});
+  const converter = WaffleFolderProjectEngine.create();
+  const conversion = await converter.run({op:"convert", project:halves, manifest:"Halves.waffle"});
+  assert.equal(conversion.textRepairs, 1);
+  assert.match(conversion.modelDiagnostics.at(-1), /^1 character was half of a Unicode pair/);
+  const written = (await converter.run({op:"conversionPlan", importIndexes:[], extraMembers:[], extras:[]})).plan
+    .map(row => new TextDecoder().decode(Uint8Array.from(atob(row.data), ch => ch.charCodeAt(0)))).join("");
+  assert.ok(written.includes('"text":"10k�X"'));
+
+  // A part with two spellings of one purchasing field reads the same field before and after a save,
+  // which writes object keys in code point order.
+  const sourcing = {id:"sourcing", name:"Header", parameters:{mfg_pn:"DF40C-100DP", "Manufacturer Part Number 1":"DF40HC-100DS"},
+    footprint:{pads:[], shapes:[]}};
+  const reread = M.library(M.parse(F.serialize(M.createLibrary(sourcing))));
+  const mpn = def => Waffle.partParameters.fieldOf(Waffle.partParameters.parameters({}, def)).mpn;
+  assert.deepEqual(Object.keys(reread.parameters), ["Manufacturer Part Number 1", "mfg_pn"]);
+  assert.equal(mpn(sourcing), mpn(reread));
+
+  // An owner written without a settings row keeps having none when its settings hold only member lists.
+  const drawing = F.create({kind:"drawing", formatVersion:"2.0", id:"drawing"},
+    [{kind:"drawingView", id:"view", order:"V", value:{id:"view-1", at:[1000000, 2000000]}}]);
+  const {items, ...settings} = M.document(drawing);
+  assert.deepEqual(items, []);
+  assert.deepEqual(M.documentEdits(drawing, settings, {put:[], settings:true}), {put:[], remove:[]});
+
+  // A new or renamed member whose path the reader would refuse is refused before anything is written.
+  const design = Waffle.project("Members");
+  design.documents[0].name = "Straße";
+  design.documents[1].name = "Maße";
+  const converted = M.fromEditor(design), engine = WaffleFolderProjectEngine.create();
+  const record = (path, file) => { const bytes = F.serialize(file); return {path, bytes, sha256:F.sha256(bytes)}; };
+  const root = await engine.run({op:"manifest", record:record(converted.manifestPath, converted.manifest)});
+  for (const ref of root.members.filter(ref => ref.kind !== "library"))
+    await engine.run({op:"owner", ref, record:record(ref.path, converted.files.find(row => row.path === ref.path).file)});
+  const sheet = root.members.find(ref => ref.kind === "schematic");
+  const fresh = (name, kind = "schematic") => ({id:"fresh", kind, name, put:[], remove:[],
+    owner:{...Waffle.sheet(kind, name), id:"fresh", items:[]}});
+  // The rename check in the editor folds case with toUpperCase().toLowerCase(), which keeps "MA\u1e9eE" apart from "Ma\u00dfe".
+  const refused = [[fresh("STRASSE"), /Duplicate manifest member path STRASSE\.wsch/],
+    [fresh("MA\u1e9eE", "pcb"), /Duplicate manifest member path MA\u1e9eE\.wpcb/],
+    [fresh("COM\u00b9"), /Choose a valid Waffle document name/], [fresh("Line\u0085break"), /Choose a valid Waffle document name/],
+    [{id:sheet.id, kind:"schematic", name:"CONIN$", put:[], remove:[]}, /Choose a valid Waffle document name/]];
+  for (const [change, message] of refused)
+    await assert.rejects(engine.run({op:"plan", changes:[change], attachments:[]}), message, change.name);
+  assert.equal((await engine.run({op:"plan", changes:[fresh("Strasse 2")], attachments:[]})).plan.length, 2);
+  const half = JSON.stringify({kind:"label", id:"half", x:0, y:0, text:"\udc00 end"});
+  const repaired = await engine.run({op:"plan", changes:[{id:sheet.id, kind:"schematic", put:[half], remove:[]}], attachments:[]});
+  assert.equal(repaired.textRepairs, 1);
+  assert.equal(repaired.plan.length, 1);
+}
+
 async function main() {
+  await savedNamesAndValues();
   nativeSchematicFields();
   const unkeyed = {format: "atrium", version: 1, name: "Unkeyed", library: [], documents: [{
     kind: "schematic", name: "Sheet", grid: 1.2700004, outline: [], notes: [],
@@ -529,6 +604,17 @@ async function main() {
     assert.equal(P.state(rboard, rdefs, {project: reopened}), "source");
     assert.equal(R.matchesSignature(rboard, rdefs, reopened), true);
   }
+  {
+    // A model named through a variable keeps its whole reference, so KiCad's model folder still finds it
+    // after a save or an import. A path on someone's disk, or one that climbs out of the folder, keeps its name.
+    const model = (id, file) => ({id, name: id, footprint: {name: id, shapes: [], pads: [], model3d: {file, offset: [0, 0, 0], rotation: [0, 0, 0]}}});
+    const kicad = "${KICAD8_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603.step";
+    const project = Waffle.project("Models", [model("kept", kicad), model("windows", kicad.replace(/\//g, "\\")),
+      model("disk", "C:\\Users\\someone\\models\\tray.step"), model("unix", "/home/someone/models/tray.step"),
+      model("climb", "${KICAD8_3DMODEL_DIR}/../secret/tray.step"), model("home", "${HOME}/clients/secret/tray.step")]);
+    M.quantize(project);
+    assert.deepEqual(project.library.map(d => d.footprint.model3d.file), [kicad, kicad, "tray.step", "tray.step", "tray.step", "tray.step"]);
+  }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
-globalThis.__testDone=main().catch(error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(main);

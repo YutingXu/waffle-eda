@@ -70,7 +70,7 @@ globalThis.__uiProbes = {async run() {
   };
   try {
     if (["source", "source-warning", "kicad"].includes(expected.phase)) {
-      await check(WaffleHost.historyPath === (expected.name || "maxout_conn.PrjPcb") && !WaffleHost.projectPath && !WaffleHost.baseToken,
+      await check(WaffleHost.historyPath === (expected.name || "maxout_conn.PrjPcb") && !h.folderProject(),
         "The original source opens with read-only history and no native save target");
     } else await check(h.project().name === "SNES-Tap", "The native window opened the imported design", h.project().name);
     await WaffleTheme.set({preset: "light"}, {persist: false});
@@ -81,7 +81,7 @@ globalThis.__uiProbes = {async run() {
       await until(() => historyState()?.commits === expected.subjects.length && !historyState().more, "Read file history");
       results.fileHistoryMs = Math.round(performance.now() - at);
       const subjects = subjectsOf();
-      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "File History exactly matches git log for the saved file", subjects);
+      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "File history exactly matches git log for the saved file", subjects);
       await screenshot("file-history");
       historyCommits().at(-1).click(); await compareHistory();
       await until(() => globalThis.WaffleDiffView?.session()?.metrics.diffDone, "Compare the first native import with its parent");
@@ -113,7 +113,7 @@ globalThis.__uiProbes = {async run() {
       const tab = query('#document-tabs [data-tab="' + sheet.id + '"]');
       const box = tab.getBoundingClientRect();
       tab.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.x + 10, clientY:box.y + 8}));
-      const withHead = await until(() => nodes('.nav-menu button, .dv-menu button').find(b => /Compare With HEAD/i.test(b.textContent)), "Find Compare With HEAD");
+      const withHead = await until(() => nodes('.nav-menu button, .dv-menu button').find(b => /Compare with HEAD/i.test(b.textContent)), "Find Compare with HEAD");
       at = performance.now(); withHead.click();
       await until(() => globalThis.WaffleDiffView?.session()?.metrics.diffDone, "Compare the working design");
       results.compareMs = Math.round(performance.now() - at);
@@ -126,7 +126,7 @@ globalThis.__uiProbes = {async run() {
       }
       await check(rows.length === 2 && changes.some(([s, b, a]) => s.includes("C1") && b === "10p" && a === "15p")
         && changes.some(([s, b, a]) => s.includes("C2") && b === "10p" && a === "22p"),
-        "Compare With HEAD shows both the uncommitted file edit and the separate unsaved inspector edit", changes);
+        "Compare with HEAD shows both the uncommitted file edit and the separate unsaved inspector edit", changes);
       await screenshot("compare-working");
       action("undo");
       const refresh = await until(() => button(".dv-outdated button", "Refresh comparison"), "Invalidate the edited working side on Undo");
@@ -136,20 +136,21 @@ globalThis.__uiProbes = {async run() {
       await check(nodes(".dv-row").length === 1 && query(".dv-row").textContent.includes("C1"), "After Undo only the disk edit remains", nodes(".dv-row").map(r => r.textContent));
       query(".dv-close").click();
       action("git-merge-driver");
-      const setup = await until(() => nodes(".gp-confirm button").find(b => b.textContent === "Set Up" && !b.disabled), "Read the merge driver setup plan");
+      const driver = () => nodes("dialog[open]").find(d => d.querySelector("h2")?.textContent === "Set up the Waffle merge driver");
+      const setup = await until(() => [...driver()?.querySelectorAll("button") || []].find(b => b.textContent === "Set up" && !b.disabled), "Read the merge driver setup plan");
       setup.click();
-      await until(() => query(".gp-confirm .gp-status")?.textContent.startsWith("Done."), "Install the merge driver in this clone");
-      query(".gp-confirm").close();
+      await until(() => driver()?.querySelector(".ui-dialog-status")?.textContent.startsWith("Done."), "Install the merge driver in this clone");
+      driver().close();
       const shared = h.doc().id;
       const files = await WaffleHost.openRecent({path: expected.sibling});
       const opened = h.openFiles(files);
-      const replace = await until(() => nodes(".message-dialog button").find(b => ["Don’t Save", "Replace project"].includes(b.textContent)), "Confirm Open here");
+      const replace = await until(() => nodes(".message-dialog button").find(b => ["Don’t save", "Replace project"].includes(b.textContent)), "Confirm Open here");
       replace.click(); await opened;
       await check(h.project().name === "SNES-Tap previous" && h.project().documents.some(d => d.id === shared)
-        && WaffleHost.projectPath === expected.sibling, "Open here binds a different saved copy with the same document IDs");
+        && h.folderProject()?.manifestPath === expected.sibling.split(/[\\/]/).pop(), "Open here binds a different saved copy with the same document IDs");
       action("undo");
       await until(() => h.project().name === "SNES-Tap", "Undo Open");
-      await check(!WaffleHost.projectPath && !WaffleHost.baseToken, "Undo Open detaches the other file and its native write token");
+      await check(!h.folderProject(), "Undo Open detaches the other file and its native write token");
       const saved = h.saveProject();
       const panel = await post("cancelSavePanel");
       await check(panel && await saved === false, "Save asks for a destination after Undo Open and respects cancellation");
@@ -159,7 +160,7 @@ globalThis.__uiProbes = {async run() {
         "Find the missing-library source commit");
       row.click(); await compareHistory();
       const notice = await until(() => query(".dv-source-notice"), "Show the missing historical library notice in Compare");
-      await check(notice.textContent === "1 referenced library unavailable", "File History Compare preserves the historical source library warning");
+      await check(notice.textContent === "1 referenced library unavailable", "File history Compare preserves the historical source library warning");
     } else if (expected.phase === "kicad") {
       const pcb = h.project().documents.find(d => d.kind === "pcb");
       h.selectDocument(pcb.id);
@@ -189,7 +190,7 @@ globalThis.__uiProbes = {async run() {
       field.value = "Edited J10"; field.dispatchEvent(new Event("change", {bubbles:true}));
       (await until(() => button("#inspector .blame-show", "Show history"), "Recheck the edited placement")).click();
       await until(() => query("#inspector .blame-line")?.textContent.includes("Not committed: Value"), "Show the real uncommitted KiCad edit");
-      await check(!WaffleHost.projectPath, "A genuine editor change stays uncommitted and keeps the KiCad source read-only");
+      await check(!h.folderProject(), "A genuine editor change stays uncommitted and keeps the KiCad source read-only");
       const unknown = pcb.items.find(i => !i.kicadSourceId);
       await check(!!unknown, "The public board contains an item without a retained source identifier");
       h.select([unknown.id], unknown.id);
@@ -203,7 +204,7 @@ globalThis.__uiProbes = {async run() {
       await until(() => query(".hv-foot")?.textContent.includes(expected.commitCount + " first-parent commits checked"), "Filter all original source commits");
       results.fileHistoryMs = Math.round(performance.now() - at);
       const subjects = subjectsOf();
-      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "Source File History matches the five original commits touching the Altium directory", subjects.length);
+      await check(JSON.stringify(subjects) === JSON.stringify(expected.subjects), "Source File history matches the five original commits touching the Altium directory", subjects.length);
       // The fixture's public author names are kept out of the shared screenshots.
       hideNames();
       await screenshot("upstream-file-history");
@@ -231,24 +232,24 @@ globalThis.__uiProbes = {async run() {
       const pending = await until(() => button("#inspector .blame-show", "Show history"), "Find source attribution after editing");
       pending.click();
       await until(() => query("#inspector .blame-line")?.textContent.includes("Not committed: Value"), "Show the unsaved source value edit");
-      await check(!WaffleHost.projectPath, "A source edit appears as uncommitted and keeps the source read-only");
+      await check(!h.folderProject(), "A source edit appears as uncommitted and keeps the source read-only");
     } else {
       select("C1");
       const at = performance.now();
       action("merge-conflicts");
       await until(() => nodes(".mg-row").length, "Read the three Git stages");
       results.mergeViewMs = Math.round(performance.now() - at);
-      await check(nodes(".mg-row").length === 1 && query(".mg-row strong").textContent.includes("C1"), "The merge view lists only the C1 conflict", query(".mg-row").textContent);
-      const row = nodes(".mg-dialog tr").find(r => r.firstChild?.textContent === "value");
+      await check(nodes(".mg-row").length === 1 && query(".mg-row .ui-row-title").textContent.includes("C1"), "The merge view lists only the C1 conflict", query(".mg-row").textContent);
+      const row = nodes(".mg-dialog tr").find(r => r.firstChild?.textContent === "Value");
       const stages = [...(row?.children || [])].slice(1).map(n => n.textContent);
       await check(JSON.stringify(stages) === JSON.stringify(expected.stageValues), "Base, Ours and Theirs match all three Git stage blobs", stages);
-      const automatic = nodes(".mg-auto-text").map(n => n.textContent);
+      const automatic = nodes(".mg-auto .ui-row-title").map(n => n.textContent);
       await check(automatic.length === 2 && automatic.some(s => s.includes("C3")) && automatic.some(s => s.includes("C4")),
         "Independent changes to C3 and C4 merged automatically", automatic);
       query(".mg-auto").open = true;
       await screenshot("merge-conflict");
-      button(".mg-take-btn", "Take Theirs").click();
-      button(".mg-dialog button", "Apply to Editor").click();
+      button(".mg-dialog .ui-segment", "Take theirs").click();
+      button(".mg-dialog button", "Apply to editor").click();
       const value = ref => h.project().documents.find(d => d.kind === "schematic").items.find(i => i.ref === ref).value;
       await until(() => ["C1", "C3", "C4"].map(value).join() === "18p,27p,33p", "Apply the chosen resolution");
       await check(await h.saveProject(), "File Save writes the resolved design through the native bridge");

@@ -44,14 +44,14 @@ globalThis.WafflePCBLayerBar = (() => {
     "pcb_layers.near": "Layers near current",
     "pcb_layers.all_copper": "All copper",
     "pcb_layers.used": "Used layers",
-    "pcb_layers.outer": "Top and Bottom",
+    "pcb_layers.outer": "Top and bottom",
     "pcb_layers.sets": "Visibility sets",
-    "pcb_layers.save_set": "Save Current Set…",
-    "pcb_layers.manage_sets": "Manage Layer Sets…",
+    "pcb_layers.save_set": "Save current set…",
+    "pcb_layers.manage_sets": "Manage layer sets…",
     "pcb_layers.select_layer": "Select layer",
     "pcb_layers.copper_tabs": "Copper tabs",
-    "pcb_layers.controls": "Layer Controls",
-    "pcb_layers.make_current": "Make Current Layer",
+    "pcb_layers.controls": "Layer controls",
+    "pcb_layers.make_current": "Make current layer",
     "pcb_layers.show_layer": "Show {layer}",
     "pcb_layers.hide_layer": "Hide {layer}"
   });
@@ -67,7 +67,7 @@ globalThis.WafflePCBLayerBar = (() => {
     const other = layer => layer && WafflePCBAppearance.index(layer) < 0;
     if (other(item.layer)) add(item.layer);
     if (item.kind !== "part") return;
-    const footprint = defs.get(item.def)?.footprint;
+    const footprint = Waffle.placedFootprint(defs, item);
     if (!footprint) return;
     let names = memo.get(footprint);
     if (!names) {
@@ -102,7 +102,7 @@ globalThis.WafflePCBLayerBar = (() => {
       for (const name of state.counts.keys()) names.add(name);
       tallied = state;
     } else {
-      if (!summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => {}); }
+      if (!summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => { /* silent: optional-cache */ }); }
       const add = name => names.add(name), memo = new Map();
       for (const item of doc.items) otherNames(item, defs, add, memo);
       tallied = null;

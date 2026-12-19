@@ -1,5 +1,5 @@
 "use strict";
-// Fab Capability Presets (Design › Fab Preset…).
+// Fab Capability Presets (Design › Apply fab profile…).
 //
 // A preset is one board house's offer as data: design rules, the layer stack (with the house's
 // own impedance stack-up and calculator inputs), board limits, DFM limits and the files the house
@@ -322,15 +322,16 @@ globalThis.WaffleFabPresets = (() => {
     return {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, defs, p), unverified: unverified(p), noop,
       summary: summaryOf(rules, stack, recordSame)};
   }
-  function summaryOf(rules, stack, recordSame) {
+  // noun: what the dialog calls a preset ("profile"); headless results keep "preset".
+  function summaryOf(rules, stack, recordSame, noun = "preset") {
     const n = k => rules.rows.filter(r => r.kind === k).length, bits = [];
     if (n("added")) bits.push(n("added") + " rule" + (n("added") === 1 ? "" : "s") + " added");
     if (n("changed")) bits.push(n("changed") + " changed");
     if (n("removed")) bits.push(n("removed") + " removed");
     if (stack?.ok && !stack.same) bits.push("layer stack: " + stack.changes.length + " change" + (stack.changes.length === 1 ? "" : "s"));
     if (stack && !stack.ok) bits.push("layer stack not changed");
-    if (!recordSame) bits.push("preset recorded on the board");
-    return bits.join(", ") || "Nothing to change: the board already uses this preset.";
+    if (!recordSame) bits.push(noun + " recorded on the board");
+    return bits.join(", ") || "Nothing to change: the board already uses this " + noun + ".";
   }
   // Applies a plan (or a preset id) to the board. Call inside one undoable edit.
   // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: the rules
@@ -402,8 +403,10 @@ globalThis.WaffleFabPresets = (() => {
   }
   function headless(op, a = {}, env = {}) {
     if (op === "fab_presets_list") {
+      if (a.id && list().length && !list().some(p => p.id === a.id)) fail("id " + a.id + " names no fab preset. list_fab_presets without id lists them with their IDs.");
       const rows = list().filter(p => !a.vendor || p.vendor === a.vendor).filter(p => !a.layers || p.layers === a.layers);
       const doc = env.project ? (env.project().documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id)) : null;
+      if (env.project && a.document_id && !doc) fail("No board layout " + a.document_id + ". list_documents lists the documents with their IDs and kinds.");
       const up = doc ? update(env.project(), doc) : null;
       return {presets: rows.map(p => presetRow(p, a.detail === true || a.id === p.id)).filter(r => !a.id || r.id === a.id), board_preset: doc?.fabPreset || null,
         update_available: !!up?.outdated, notice: [...data.values()][0]?.notice || ""};
@@ -425,118 +428,127 @@ globalThis.WaffleFabPresets = (() => {
     fail("Unknown fab preset operation " + op + ".");
   }
 
-  // ---------------------------------------------------------------- dialog (Design › Fab Preset…)
+  // ---------------------------------------------------------------- dialog (Design › Apply fab profile…)
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function button(text, act, cls, title) { const b = el("button", text, cls); b.type = "button"; b.classList.add("ui-button"); b.onclick = act; if (title) b.title = title; return b; }
   const fmtMM = v => v == null ? "—" : Array.isArray(v) ? v.join(" × ") + " mm" : typeof v === "number" ? round(v) + " mm" : String(v);
   const LIMIT_ROWS = [["track", "Min track"], ["space", "Min spacing"], ["viaDrill", "Min via drill"], ["viaDiameter", "Min via diameter"], ["pthRing", "Min PTH annular ring"],
     ["minHole", "Min hole"], ["npthMin", "Min NPTH"], ["npthSlotMin", "Min unplated slot"], ["pthSlotMin", "Min plated slot"], ["holeToHolePad", "Pad hole to hole"],
     ["edgeClearance", "Copper to routed edge"], ["vScoreClearance", "Copper to V-score"], ["maskWeb", "Min solder mask web"], ["silkWidth", "Min silkscreen line"],
     ["silkHeight", "Min text height"], ["silkToPad", "Silkscreen to pad"], ["drillTolPlus", "Drill tolerance (+)"], ["acidTrapAngle", "Acid-trap angle"]];
-  function open(ctx, opts = {}) {
+  // A library table: header cells, then rows of cells (text or nodes). Number columns are end-aligned.
+  function table(head, rows, numbers = []) {
+    const t = el("table", null, "ui-table fps-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
+    head.forEach((h, i) => hr.append(el("th", h, numbers.includes(i) ? "is-number" : null, {scope: "col"})));
+    for (const cells of rows) {
+      const tr = el("tr");
+      cells.forEach((c, i) => { const td = el("td", null, numbers.includes(i) ? "is-number" : null); td.append(c ?? ""); tr.append(td); });
+      tb.append(tr);
+    }
+    thead.append(hr); t.append(thead, tb);
+    return t;
+  }
+  // The twins Apply fab profile and Fab profiles (fab-profiles.js) share one manager: a side list of rows under their
+  // group heads, and the selected item's detail scrolling beside it. Each group is a K.list picker (its keys: one tab
+  // stop, arrows, Enter or Space or a press picks).
+  function manager(K, {heading} = {}) {
+    const body = el("div", null, "ui-split-manager"), side = el("div", null, "ui-manager-side"), lists = el("div", null, "ui-manager-side-list");
+    const main = el("div", null, "ui-manager-main"), detail = el("div", null, "fps-detail");
+    side.append(heading ? K.section(heading.title, {quiet: true, actions: heading.actions}, lists) : lists);
+    main.append(detail); body.append(side, main);
+    const selected = () => lists.querySelector(".ui-row[aria-selected=true]");
+    // rows: [{id, group, title, detail, meta}]; pick(id) repaints, and the picked row keeps the focus.
+    function paintList(rows, current, pick) {
+      const groups = new Map();
+      for (const r of rows) {
+        const row = K.row({title: r.title, detail: r.detail, meta: r.meta, selected: r.id === current});
+        row.dataset.id = r.id;
+        if (!groups.has(r.group)) groups.set(r.group, []);
+        groups.get(r.group).push(row);
+      }
+      const onSelect = row => { pick(row.dataset.id); selected()?.focus({preventScroll: true}); };
+      lists.replaceChildren(...[...groups].map(([group, list]) => K.section(group, {quiet: true}, K.list(list, {label: group, onSelect}))));
+    }
+    return {body, detail, paintList, selected};
+  }
+  const KIND = {added: ["Added", "success"], changed: ["Changed", "warning"], removed: ["Removed", "danger"], unchanged: ["Unchanged"]};
+  const CHECK_TONE = {error: "danger", warning: "warning"};
+  // Rule fields read as words: diameterMin → "min diameter", holePreferred → "preferred hole".
+  const fieldName = f => { const w = String(f).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(" "); if (w.length > 1 && /^(min|max|preferred)$/.test(w[w.length - 1])) w.unshift(w.pop()); return w.join(" "); };
+  async function open(ctx, opts = {}) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout to choose a fab preset."); return null; }
     const presets = list();
     if (!presets.length) { ctx.info?.("No fab presets are loaded."); return null; }
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     let current = opts.preset || doc.fabPreset?.id || presets[0].id;
     if (!get(current)) current = presets[0].id;
-    const d = el("dialog", null, "work-dialog ui-dialog fps-dialog", {"aria-label": "Fab preset"});
-    const head = el("div", null, "fps-head");
-    const title = el("h2", "Fab Preset");
-    head.append(title, el("span", (doc.name || "Board") + (doc.fabPreset ? " · uses " + doc.fabPreset.name : ""), "fps-sub"));
-    const body = el("div", null, "fps-body"), side = el("div", null, "ui-list fps-list", {role: "listbox", "aria-label": "Fab presets", "data-layout": "stacked", "data-row-focus": ""}), main = el("div", null, "fps-main");
-    const status = el("p", null, "fps-status ui-dialog-status", {role: "status", "aria-live": "polite"});
-    body.append(side, main);
+    const view = manager(K), main = view.detail;
     const up = update(ctx.project, doc, {defs: ctx.defs});
-    function paintList() {
-      side.replaceChildren();
-      let group = null;
-      for (const p of presets) {
-        const g = p.vendor + " · " + p.layers + " layers";
-        if (g !== group) { group = g; side.append(el("div", g, "fps-group")); }
-        const it = el("div", null, "ui-row fps-item", {role: "option", tabindex: "0", "aria-selected": String(p.id === current)});
-        const tier = val(p.costTier) || "base";
-        it.append(el("strong", p.variant ? p.variant : p.name), el("small", (tier === "base" ? "Lowest-cost options" : tier === "extra" ? "Extra-cost option" : "Standard option") + (p.stackup?.name ? " · " + p.stackup.name : ""), "ui-row-subtitle"));
-        if (doc.fabPreset?.id === p.id) it.append(el("span", "Applied", "fps-badge"));
-        const pick = () => { current = p.id; paint(); };
-        it.onclick = pick; it.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { pick(); e.preventDefault(); } };
-        side.append(it);
-      }
-    }
+    const tier = p => { const t = val(p.costTier) || "base"; return t === "base" ? "Lowest-cost options" : t === "extra" ? "Extra-cost option" : "Standard option"; };
+    const rows = () => presets.map(p => ({id: p.id, group: p.vendor + " · " + p.layers + " layers", title: p.variant ? p.variant : p.name,
+      detail: tier(p) + (p.stackup?.name ? " · " + p.stackup.name : ""), meta: doc.fabPreset?.id === p.id ? K.badge("Applied") : null}));
     let pl = null;
     function paintMain() {
-      const p = get(current);
-      main.replaceChildren();
-      main.append(el("h3", p.name), el("p", p.summary || "", "fps-note"));
-      if (up?.outdated && up.recorded.id === p.id) main.append(el("p", "The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it.", "ui-notice fps-warn", {"data-tone": "warning"}));
-      const warn = el("div", null, "ui-notice fps-warn", {role: "note", "data-tone": "warning"});
-      const uv = unverified(p);
-      const warnText = el("span", null, "ui-notice-text");
-      warnText.append(el("strong", "Read from " + p.vendor + "'s pages on " + p.retrieved + ". "), el("span", uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering."));
-      warn.append(warnText);
-      main.append(warn);
-      try { pl = plan(ctx.project, doc, p, {defs: ctx.defs}); } catch (e) { main.append(el("p", e.message, "fps-error")); pl = null; return; }
-      // Changes.
-      const ch = el("section", null, "fps-section"); ch.append(el("h4", "Changes: " + pl.summary));
-      const rt = el("table", null, "ui-table fps-table"), rb = el("tbody");
-      rt.append(el("thead")); rt.firstChild.append(row(["Rule", "Change", "Value"], "th"));
-      const KIND = {added: "Added", changed: "Changed", removed: "Removed", unchanged: "Unchanged"};
-      // Rule fields read as words: diameterMin → "min diameter", holePreferred → "preferred hole".
-      const fieldName = f => { const w = String(f).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(" "); if (w.length > 1 && /^(min|max|preferred)$/.test(w[w.length - 1])) w.unshift(w.pop()); return w.join(" "); };
-      for (const r of pl.rules.rows) {
-        const tr = row([r.name, KIND[r.kind] + (r.diff?.length ? ": " + r.diff.map(x => fieldName(x.field) + " " + fmtMM(x.from) + " → " + fmtMM(x.to)).join(", ") : ""), r.text]);
-        tr.className = "fps-" + r.kind; rb.append(tr);
-      }
-      rt.append(rb); ch.append(rt);
+      const p = get(current), uv = unverified(p);
+      const outdated = up?.outdated && up.recorded.id === p.id ? " The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it." : "";
+      main.replaceChildren(K.section(p.name, {quiet: true, note: p.summary || ""}, K.notice({tone: "warning", title: "Read from " + p.vendor + "'s pages on " + p.retrieved + ".",
+        text: uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering." + outdated})));
+      try { pl = plan(ctx.project, doc, p, {defs: ctx.defs}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; d.update({status: null}); return; }
+      // Rule changes: the kind as a badge, changed fields as before → after; the whole rule as the row's tooltip.
+      const rules = table(["Rule", "Kind", "Change"], pl.rules.rows.map(r => {
+        const what = r.kind !== "changed" ? r.text : el("span");
+        if (r.kind === "changed") r.diff.forEach((x, i) => what.append(i ? ", " : "", fieldName(x.field) + " ", K.diff(fmtMM(x.from), fmtMM(x.to))));
+        return [r.name, K.badge(...KIND[r.kind]), what];
+      }));
+      pl.rules.rows.forEach((r, i) => { rules.tBodies[0].rows[i].title = r.text; });
+      main.append(K.section("Rule changes", {}, rules, ...pl.board.map(b => K.statusLine(b.text, {tone: CHECK_TONE[b.level]}))));
       if (pl.stack) {
-        ch.append(el("h4", "Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : "")));
-        if (!pl.stack.ok) for (const m of pl.stack.problems) ch.append(el("p", m, "fps-error"));
-        else if (pl.stack.same) ch.append(el("p", "Unchanged.", "fps-note"));
-        else { const ul = el("ul", null, "fps-diff"); for (const c of pl.stack.changes) ul.append(el("li", (c.kind === "changed" && c.from ? c.from + " → " : "") + c.text, "fps-" + c.kind)); ch.append(ul); }
+        const name = c => c.text.split(" · ")[0], rest = t => t.split(" · ").slice(1).join(" · ");
+        const stack = !pl.stack.ok ? pl.stack.problems.map(m => K.statusLine(m, {tone: "danger"})) : pl.stack.same ? [K.statusLine("Unchanged.")]
+          : [table(["Layer", "Change"], pl.stack.changes.map(c => {
+            const same = c.from && name({text: c.from}) === name(c);
+            // A layer that is new or gone reads "—" on its missing side, as a rule field that was not set does.
+            return [name(c), c.kind === "changed" && c.from ? K.diff(same ? rest(c.from) : c.from, same ? rest(c.text) : c.text)
+              : c.kind === "removed" ? K.diff(rest(c.text) || c.text, "—") : K.diff("—", rest(c.text) || c.text)];
+          }))];
+        main.append(K.section("Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : ""), {}, ...stack));
       }
-      for (const b of pl.board) ch.append(el("p", b.text, b.level === "error" ? "fps-error" : "fps-note"));
-      main.append(ch);
-      // Limits with sources.
-      const lim = el("section", null, "fps-section"); lim.append(el("h4", "Limits"));
-      const lt = el("table", null, "ui-table fps-table"), lb = el("tbody");
-      for (const [k, label] of LIMIT_ROWS) {
-        const x = p.limits[k]; if (x == null) continue;
-        const s = sourceOf(p, x), v = val(x);
-        const tr = row([label, (k === "acidTrapAngle" ? v + "°" : fmtMM(v)) + (s?.unverified ? " ⚠" : ""), ""]);
-        const cell = tr.lastChild;
-        if (s?.unverified) cell.textContent = "Unverified: " + s.note;
-        else if (s) { cell.textContent = s.quote ? "“" + s.quote + "” " : ""; cell.append(el("span", s.title + ", " + s.retrieved, "fps-src", {title: s.url})); }
-        lb.append(tr);
-      }
-      lt.append(lb); lim.append(lt);
-      const outs = p.outputs || {}, ob = el("ul", null, "fps-diff");
-      if (outs.gerber) ob.append(el("li", "Gerber: " + val(outs.gerber.format) + (val(outs.gerber.x2) ? " with X2" : ", no X2 attributes") + ", " + val(outs.gerber.units) + ", Protel names (.GTL, .GBL, .GTS…), flat " + val(outs.gerber.zip)));
-      if (outs.drill) ob.append(el("li", "Drill: " + val(outs.drill.format) + ", " + val(outs.drill.units) + ", " + outs.drill.files));
-      if (outs.bom) ob.append(el("li", "BOM: " + outs.bom.name + " · " + val(outs.bom.columns).join(", ")));
-      if (outs.cpl) ob.append(el("li", "CPL: " + outs.cpl.name + " · " + val(outs.cpl.columns).join(", ") + " (" + val(outs.cpl.units) + ", " + val(outs.cpl.rotation) + ")"));
-      lim.append(el("h4", "Outputs (File › Release… vendor bundle)"), ob);
-      main.append(lim);
-      apply_.disabled = !!pl.noop;
-      apply_.textContent = pl.noop ? "Applied" : "Apply";
+      // Limits with their sources.
+      const limits = LIMIT_ROWS.filter(([k]) => p.limits[k] != null).map(([k, label]) => {
+        const x = p.limits[k], s = sourceOf(p, x), v = val(x), source = el("span");
+        if (s?.unverified) source.textContent = "Unverified: " + s.note;
+        else if (s) source.append(s.quote ? "“" + s.quote + "” " : "", el("span", s.title + ", " + s.retrieved, "fps-src", {title: s.url}));
+        return [label, (k === "acidTrapAngle" ? v + "°" : fmtMM(v)) + (s?.unverified ? " ⚠" : ""), source];
+      });
+      const outs = p.outputs || {}, files = [];
+      if (outs.gerber) files.push(["Gerber", val(outs.gerber.format) + (val(outs.gerber.x2) ? " with X2" : ", no X2 attributes") + ", " + val(outs.gerber.units) + ", Protel names (.GTL, .GBL, .GTS…), flat " + val(outs.gerber.zip)]);
+      if (outs.drill) files.push(["Drill", val(outs.drill.format) + ", " + val(outs.drill.units) + ", " + outs.drill.files]);
+      if (outs.bom) files.push(["BOM", outs.bom.name + " · " + val(outs.bom.columns).join(", ")]);
+      if (outs.cpl) files.push(["CPL", outs.cpl.name + " · " + val(outs.cpl.columns).join(", ") + " (" + val(outs.cpl.units) + ", " + val(outs.cpl.rotation) + ")"]);
+      main.append(K.section("Limits", {}, table(["Limit", "Value", "Source"], limits, [1])),
+        K.section("Outputs (File › Release… vendor bundle)", {}, ...files.map(([what, text]) => K.propRow(what, text))));
+      // The primary says why it is off: the board already uses this preset (the status).
+      applyAction.button.disabled = !!pl.noop;
+      applyAction.button.textContent = pl.noop ? "Applied" : "Apply profile";
+      d.update({status: summaryOf(pl.rules, pl.stack, pl.recordSame, "profile")});
     }
-    function row(cells, tag = "td") { const tr = el("tr"); for (const c of cells) tr.append(el(tag, c, null, tag === "th" ? {scope: "col"} : null)); return tr; }
-    const paint = () => { paintList(); paintMain(); };
-    const apply_ = button("Apply", () => {
-      if (!pl || pl.noop) return;
+    const pick = id => { current = id; view.paintList(rows(), current, pick); paintMain(); };
+    const applyAction = {label: "Apply profile", role: "primary", default: false, run() {
+      if (!pl || pl.noop) return false;
       try {
         let out;
         const touched = [];
         ctx.edit(() => { out = apply(ctx.project, doc, pl, {defs: ctx.defs, touched}); }, "Apply fab preset " + pl.preset.name, () => touched);
         ctx.info?.(pl.preset.name + ": " + out.summary + ".");
-        ctx.refresh?.(); d.close();
-      } catch (e) { status.textContent = e.message; }
-    }, "work-primary");
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    actions.append(status, button("DFM Check", () => { d.close(); ctx.act?.("dfm-check"); }, "", "Check the board against this preset's manufacturing limits"), button("Cancel", () => d.close()), apply_);
-    d.append(head, body, actions);
-    apply_.dataset.variant = "primary"; apply_.dataset.uiDefault = "false";
-    paint();
-    globalThis.WaffleShell.openDialog(d, {title, body, actions, initialFocus: () => side.querySelector("[aria-selected=true]")});
+        ctx.refresh?.();
+      } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
+    }};
+    view.paintList(rows(), current, pick);
+    const d = globalThis.WaffleShell.dialog({title: "Apply fab profile · " + (doc.name || "Board"), size: "large", height: 640, className: "fps-dialog",
+      body: [view.body], initialFocus: view.selected,
+      actions: [{label: "DFM check", role: "utility", title: "Check the board against this preset's manufacturing limits", run() { d.close(); ctx.act?.("dfm-check"); }},
+        {label: "Cancel", role: "dismiss"}, applyAction]});
+    paintMain();
     return d;
   }
   function attach(host) {
@@ -548,10 +560,10 @@ globalThis.WaffleFabPresets = (() => {
       const doc = host.doc?.();
       if (doc?.kind !== "pcb" || !doc.fabPreset || seen.has(doc.id)) return;
       seen.add(doc.id);
-      loadAll().then(() => { const u = update(host.project(), doc, {defs: host.defs()}); if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Fab Preset… shows the changes."); }, () => {});
+      loadAll().then(() => { const u = update(host.project(), doc, {defs: host.defs()}); if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Apply fab profile… shows the changes."); }, () => {});
     });
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({FORMAT, VERSION, VENDORS, define, readData, load, loadAll, vendors, get, list, unverified, sourceOf, limits, plan, apply, update, recordOf,
-    outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, headless, open, attach, val, hash});
+    outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, headless, open, manager, attach, val, hash});
 })();

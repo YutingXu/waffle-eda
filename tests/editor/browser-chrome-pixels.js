@@ -152,7 +152,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
 
     const grid = page.locator("#status-grid-menu");
     await grid.locator("summary").click();
-    await grid.getByRole("menuitemcheckbox",{name:"Show Grid"}).waitFor();
+    await grid.getByRole("menuitemcheckbox",{name:"Show grid"}).waitFor();
     await check("Status Grid menu",["#status-grid-menu > .menu-items,#status-grid-menu [role^=menuitem]"]);
     await page.keyboard.press("Escape");
 
@@ -184,14 +184,14 @@ async function testEditor(browser, {dpr, width, height, theme}) {
       const size = page.viewportSize();
       await page.setViewportSize({width:size.width,height:height(size.height)});
       await act("annotate");
-      const annotate = page.locator("dialog.annotate-dialog[open]");
+      const annotate = page.getByRole("dialog",{name:"Annotate schematics",exact:true});
       await annotate.waitFor();
-      await annotate.locator(".ann-start-cell input[type=checkbox]").first().click();
+      await annotate.locator(".ann-index-cell input[type=checkbox]").first().click();
       const footer = await annotate.evaluate(dialog => {
         const status = dialog.querySelector(".ui-dialog-status"), row = dialog.querySelector(".ui-dialog-actions");
         const range = document.createRange(); range.selectNodeContents(status);
         const [s,t,r,d] = [status.getBoundingClientRect(),range.getBoundingClientRect(),row.getBoundingClientRect(),dialog.getBoundingClientRect()];
-        return {text:status.textContent,inRow:status.parentElement === row,
+        return {text:status.textContent,inRow:row.contains(status),
           inside:[s,t].every(b => b.top >= r.top && b.bottom <= r.bottom && b.left >= r.left && b.right <= r.right),
           rowInDialog:r.bottom <= d.bottom + .01,whole:[r.top,r.height].every(Number.isInteger),
           centred:Math.abs((s.top + s.bottom) / 2 - (r.top + r.bottom) / 2) <= 1};
@@ -244,13 +244,11 @@ async function testEditor(browser, {dpr, width, height, theme}) {
       const close = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Close");
       const css = getComputedStyle(close);
       return {text:dialog.textContent,variant:close.dataset.variant,focused:document.activeElement?.localName,
-        outline:css.outlineStyle === "none" || parseFloat(css.outlineWidth) === 0,ring:css.boxShadow,
-        focusRing:getComputedStyle(document.activeElement).outlineStyle};
+        outline:css.outlineStyle === "none" || parseFloat(css.outlineWidth) === 0,ring:css.boxShadow};
     });
     assert.doesNotMatch(about.text,/native 2\.0 project folder|\.waffle manifest|re-import/,"About has no file-format paragraph");
-    assert.equal(about.variant,"secondary","About closes with the standard secondary button");
-    assert.ok(about.outline && !/rgb/.test(about.ring) && about.focused !== "button","the Close button shows no outline on open " + JSON.stringify(about));
-    assert.equal(about.focusRing,"none","the focused dialog title draws no ring");
+    assert.equal(about.variant,"primary","About closes with its lone primary Close");
+    assert.ok(about.outline && !/rgb/.test(about.ring) && about.focused === "button","Close takes the focus on open and shows no outline " + JSON.stringify(about));
     await page.keyboard.press("Escape");
     await page.locator("dialog.about-dialog[open]").waitFor({state:"hidden"});
     const file = page.locator("details[data-menu=file]");

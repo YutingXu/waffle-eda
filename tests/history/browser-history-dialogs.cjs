@@ -1,0 +1,161 @@
+"use strict";
+// The history dialogs do what their buttons say, through the real dialogs:
+//  - Board revisions: Release is refused in this version (tests/project/browser-release-refused.cjs drives every way
+//    in on a saved project): Release Rev A… is disabled with its reason, and Release revision… opens no release flow.
+//  - Create Git branch (History view and History panel): Enter with an empty name says so under the field, and the
+//    field keeps the focus and what is typed; a name Git refuses keeps them too.
+//  - Resolve merge conflicts: Take ours and Take theirs put that side's value in the editor.
+//  - Comparison: a routing delta row filters the change list to its net; the Export menu carries each report's
+//    explanation.
+// Run: node tests/history/browser-history-dialogs.cjs
+const assert = require("node:assert/strict");
+const native = require("../support/dialog-geometry-native.cjs");
+const {appServer} = require("./browser-project-history.js");
+
+// Served over http, as the app is, so the comparison worker can read a revision.
+async function page_(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1280, height: 860}, reducedMotion: "reduce"}), errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("dialog", d => d.accept());
+  page.setDefaultTimeout(15000);
+  await page.goto(url + "/app/index.html");
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
+  return {page, errors};
+}
+const act = (page, action) => page.evaluate(async action => {
+  const deps = WaffleLazy.forAction(action, WaffleNavHost.doc()?.kind);
+  if (deps) await WaffleLazy.need(deps);
+  WaffleNavHost.act(action);
+}, action);
+
+async function boardRevisions(page) {
+  await act(page, "revisions");
+  const dialog = page.getByRole("dialog", {name: "Board revisions", exact: true});
+  await dialog.getByRole("button", {name: "Start Rev A"}).click();
+  const release = dialog.getByRole("button", {name: "Release Rev A…"});
+  assert.ok(await release.isDisabled(), "Release Rev A… is disabled");
+  assert.equal(await release.getAttribute("aria-description"), "Revisions cannot be released in this version.", "with its reason");
+  await page.keyboard.press("Escape");
+  await act(page, "revision-release");
+  await dialog.locator(".ui-notice").getByText(/^Revisions cannot be released in this version\. /).waitFor();
+  assert.equal(await dialog.getByRole("button", {name: /^Run checks/}).count(), 0, "Release revision… opens no release flow");
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions?.length || 0), 0, "nothing is frozen");
+  await page.keyboard.press("Escape");
+}
+
+async function createBranch(page) {
+  const steps = native.cases(page);
+  const run = name => steps.find(step => step.name === name).open();
+  // An opened copy of the demo (the starter project keeps no history), then the Git fixture.
+  await page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(WaffleNavHost.project()), {force: true, dirty: false}));
+  await run("Git history branch comparison with refs");
+  await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
+  for (const entry of ["Create a branch from Git history", "Create a branch at a commit in the History view"]) {
+    await run(entry);
+    const dialog = page.getByRole("dialog", {name: "Create Git branch", exact: true});
+    const field = dialog.getByRole("textbox", {name: "Branch name", exact: true}), focused = () => field.evaluate(n => n === document.activeElement);
+    await field.press("Enter");
+    await dialog.getByText("Enter a branch name.", {exact: true}).waitFor();
+    assert.ok(await focused(), entry + ": the field keeps the focus after an empty name");
+    await page.keyboard.type("abc");
+    assert.equal(await field.inputValue(), "abc", entry + ": typing after the error goes into the field");
+    assert.equal(await dialog.getByText("Enter a branch name.").count(), 0, entry + ": typing clears the error");
+    // The fixture's Git refuses every branch: its message goes to the status and the field keeps what was typed.
+    await field.press("Enter");
+    await dialog.getByRole("status").getByText(/createBranch/).waitFor();
+    assert.ok(await focused(), entry + ": the field keeps the focus after a refused name");
+    await page.keyboard.type("d");
+    assert.equal(await field.inputValue(), "abcd", entry + ": typing after a refused name goes into the field");
+    await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+    await dialog.waitFor({state: "detached"});
+    await steps.find(step => step.name === entry).finish?.();
+  }
+  await page.evaluate(() => { delete window.WaffleHost; });
+}
+
+async function mergeSides(page) {
+  for (const [take, factor] of [["Take theirs", 3], ["Take ours", 2]]) {
+    const width = await page.evaluate(async () => {
+      const h = WaffleNavHost, base = window.mergeBase ??= structuredClone(h.project());
+      const sides = [2, 3].map(f => {
+        const p = structuredClone(base), t = p.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track");
+        t.width *= f;
+        return p;
+      });
+      const merge = await WaffleLazy.need("WaffleMergeUI");
+      await merge.open(h, {base, ours: sides[0], theirs: sides[1]});
+      return base.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track").width;
+    });
+    const dialog = page.getByRole("dialog", {name: /^Resolve merge conflicts · /});
+    await dialog.getByRole("radiogroup", {name: "Resolution"}).getByRole("radio", {name: take, exact: true}).click();
+    await dialog.getByRole("button", {name: "Apply to editor", exact: true}).click();
+    await dialog.waitFor({state: "detached"});
+    await page.waitForFunction(({width, factor}) => {
+      const t = WaffleNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track");
+      return Math.abs(t.width - width * factor) < 1e-9;
+    }, {width, factor});
+    // Back to the base design, saved, for the other side.
+    await page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(window.mergeBase), {force: true, dirty: false}));
+  }
+}
+
+async function comparison(page) {
+  await page.evaluate(async () => {
+    const view = await WaffleLazy.need("WaffleDiffView"), host = WaffleNavHost;
+    const before = structuredClone(host.project()), board = host.doc();
+    before.documents.find(doc => doc.id === board.id).items.find(item => item.kind === "track" && item.net).points.at(-1)[0] += 2;
+    await view.start({project: before, label: "Before routing"}, {project: host.project(), label: "Working design", working: true}, {doc: board.id});
+  });
+  await page.waitForFunction(() => WaffleDiffView.session()?.model?.done);
+  // The routing row filters the change list to its net.
+  await page.locator(".dv-routing").click();
+  const routing = page.getByRole("dialog", {name: "Routing delta per net", exact: true});
+  const row = routing.locator("tbody tr").first(), net = await row.locator("td").first().textContent();
+  await row.click();
+  await routing.waitFor({state: "hidden"});
+  assert.equal(await page.evaluate(() => WaffleDiffView.session().filter.net), net, "the row filters the change list to its net");
+  assert.ok(await page.evaluate(net => WaffleDiffView.session().list.length && WaffleDiffView.session().list.every(c => c.net === net || c.nets?.includes(net)), net),
+    "the change list shows only the net's changes");
+  // Each Export entry carries its report's explanation.
+  const entries = await page.evaluate(async () => {
+    const menu = await WaffleLazy.need("WaffleContextMenu");
+    let seen = null;
+    globalThis.WaffleContextMenu = {...menu, dropdown: (trigger, list, o) => { seen = list.map(e => [e.label, e.title]); return menu.dropdown(trigger, list, o); }};
+    document.querySelector(".dv-export").click();
+    await new Promise(r => setTimeout(r, 200));
+    globalThis.WaffleContextMenu = menu;
+    return seen;
+  });
+  assert.deepEqual(entries, [
+    ["Print…", "Print the PDF report: the system print panel picks the printer"],
+    ["Export PDF…", "A PDF with the summary, change list and before/after thumbnails"],
+    ["HTML report…", "A self-contained HTML page with the summary, change list and thumbnails"]]);
+  // The menu shows each explanation as its entry's tooltip.
+  const menu = page.getByRole("menu", {name: "Export"});
+  for (const [label, title] of entries)
+    assert.equal(await menu.getByRole("menuitem", {name: label}).evaluate(n => n.title || n.dataset.tooltip || n.getAttribute("aria-description")), title);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => WaffleDiffView.close());
+}
+
+async function run(browser) {
+  const server = appServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    for (const test of [boardRevisions, createBranch, mergeSides, comparison]) {
+      const {page, errors} = await page_(browser, "http://127.0.0.1:" + server.address().port);
+      try {
+        await test(page);
+        assert.deepEqual(errors, [], test.name + " raised page errors");
+      } finally { await page.close(); }
+    }
+  } finally { await new Promise(done => server.close(done)); }
+  console.log("PASS history dialogs: release refused, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
+}
+module.exports = run;
+if (require.main === module) (async () => {
+  const {chromium} = require("../support/playwright.cjs");
+  const browser = await chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})});
+  try { await run(browser); } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

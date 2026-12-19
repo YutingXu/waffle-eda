@@ -10,8 +10,8 @@
 //     Insights › Expand: On hover opens the card after a short delay instead; it closes when the
 //     pointer leaves both marker and card.
 //   - Tools › Next / Previous Insight (Alt+F8 / Shift+Alt+F8) fly to each insight and open its card
-//     with the keyboard focus on its first button. View › Design Insights shows or hides the markers.
-//   - Tools › List Design Insights lists them in the Messages panel, in their own group; choosing a row
+//     with the keyboard focus on its first button. View › Design insights shows or hides the markers.
+//   - Tools › List design insights lists them in the Messages panel, in their own group; choosing a row
 //     goes to it.
 //   - Dismissals are design edits (undo restores them) kept with the project (project.insights), so
 //     collaborators share them.
@@ -39,20 +39,20 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.ui.learn_less": "Less",
     "insights.ui.close": "Close",
     "insights.ui.dismissed": "Insight dismissed for this project. Undo brings it back.",
-    "insights.ui.muted": "“{title}” hidden for this project. Preferences › Design Insights shows them again.",
+    "insights.ui.muted": "“{title}” hidden for this project. Preferences › Design insights shows them again.",
     "insights.ui.none": "No design insights on this document.",
-    "insights.ui.off": "Design Insights are off (Preferences › Design Insights).",
+    "insights.ui.off": "Design insights are off (Preferences › Design insights).",
     "insights.ui.count": "Insight {index} of {count}: {message}",
     "insights.ui.messages_title": "Design Insights · {name}",
     "insights.ui.refresh": "Check again",
     "insights.ui.refresh_title": "Run every insight check on this document again",
     "insights.ui.prefs": "Preferences…",
-    "insights.ui.prefs_title": "Design Insights preferences",
+    "insights.ui.prefs_title": "Design insights preferences",
     "insights.ui.restored": "{count} dismissed insights shown again.",
-    "insights.ui.shown": "Design Insights markers shown.",
-    "insights.ui.hidden": "Design Insights markers hidden. Tools › List Design Insights still lists them.",
+    "insights.ui.shown": "Design insights markers shown.",
+    "insights.ui.hidden": "Design insights markers hidden. Tools › List design insights still lists them.",
     "insights.ui.not_advice": "Advice only: insights never fail DRC, ERC or Release.",
-    "insights.pref.title": "Design Insights",
+    "insights.pref.title": "Design insights",
     "insights.pref.general": "General",
     "insights.pref.enabled": "Show design insights (advice, never violations)",
     "insights.pref.expand": "Expand a marker",
@@ -68,6 +68,8 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.pref.schematic": "Schematic checks",
     "insights.pref.default": "default {value}",
     "insights.pref.restore": "Show dismissed insights again ({count})",
+    "insights.pref.dismissed": "Dismissed insights",
+    "insights.pref.show_again": "Show dismissed insights again",
     "insights.pref.restore_help": "Dismissals are saved with the open project, so collaborators share them. Undo reverts this."
   });
   // Board canvas palette (the board is dark in every theme); schematic markers read --insight.
@@ -689,30 +691,40 @@ globalThis.WaffleInsightsUI = (() => {
         for (const [kind, title] of [["pcb", t("insights.pref.pcb")], ["schematic", t("insights.pref.schematic")]]) {
           const f = api.group(c, title);
           for (const ck of E().checks(kind)) {
-            f.append(check("insights.check." + ck.id, ck.title, ck.on !== false, ck.prefHelp ? ck.prefHelp() : ck.why?.split(/(?<=\.)\s/)[0]));
+            const on = check("insights.check." + ck.id, ck.title, ck.on !== false, ck.prefHelp ? ck.prefHelp() : ck.why?.split(/(?<=\.)\s/)[0]), thresholds = [];
+            f.append(on);
+            // A check's thresholds depend on it: indented under it with no hairline between, off while it is off.
+            const follow = () => { for (const input of thresholds) input.disabled = !on.querySelector("input").checked; };
+            on.querySelector("input").addEventListener("change", follow);
             const base = E().settingsFor(ck, {prefs: false});
             for (const s of ck.settings || []) {
-              const key = "insights." + ck.id + "." + s.key, r = api.el("div", "prf-row prf-sub"); r.dataset.search = (ck.title + " " + s.label).toLowerCase();
+              const key = "insights." + ck.id + "." + s.key, r = api.el("div", "prf-row prf-sub ui-settings-row"); r.dataset.depends = ""; r.dataset.search = (ck.title + " " + s.label).toLowerCase();
               const l = api.el("label", "prf-label", s.label), input = api.el("input", "ui-field"); input.type = "number"; input.id = "prf-" + key.replace(/\W/g, "-"); l.htmlFor = input.id;
               input.step = String(s.step || "any"); if (s.min != null) input.min = String(s.min); if (s.max != null) input.max = String(s.max);
               const v = pref(key, null); input.value = v == null ? "" : String(v); input.placeholder = t("insights.pref.default", {value: base[s.key]});
               if (Number.isFinite(base[s.key])) input.dataset.defaultValue = String(base[s.key]);
               input.onchange = () => { const n = input.value === "" ? null : Math.min(s.max ?? Infinity, Math.max(s.min ?? -Infinity, +input.value)); if (n == null || !Number.isFinite(n)) P.reset?.([key]) ?? P.set(key, null); else { P.set(key, n); input.value = String(n); } };
               const ctl = api.el("span", "prf-control"); ctl.append(input); if (s.unit) ctl.append(api.el("span", "ui-field-unit prf-unit", s.unit));
-              r.append(l, ctl); f.append(r);
+              r.append(l, ctl); f.append(r); thresholds.push(input);
             }
+            follow();
           }
         }
-        const n = host ? E().dismissedCount(host.project()) : 0, b = api.el("div", "prf-row prf-link"); b.dataset.search = "dismissed restore show again insights";
-        const restore = api.button(t("insights.pref.restore", {count: n}), () => {
+        // Dismissed insights: an action row, its count beside the caption, the footnote as help, Show again (off at 0).
+        // The undo step keeps its name ("Show dismissed insights again (n)").
+        const n = host ? E().dismissedCount(host.project()) : 0, b = api.el("div", "prf-row ui-settings-row"); b.dataset.fit = ""; b.dataset.search = "dismissed restore show again insights";
+        const caption = api.el("span", "ui-settings-label", t("insights.pref.dismissed")), count = api.el("span", "ui-count", String(n)), control = api.el("div", "ui-settings-control");
+        caption.append(" ", count);
+        const restore = api.button(t("insights.pref.show_again"), () => {
           if (!host) return;
-          let count = 0;
-          try { host.edit(() => { count = E().restore(host.project()); }, t("insights.pref.restore", {count: n}), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
-          shown.clear(); host.invalidate?.(); restore.disabled = true; restore.textContent = t("insights.pref.restore", {count: 0});
-          host.info?.(t("insights.ui.restored", {count}));
+          let restored = 0;
+          try { host.edit(() => { restored = E().restore(host.project()); }, t("insights.pref.restore", {count: n}), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
+          shown.clear(); host.invalidate?.(); restore.disabled = true; count.textContent = "0";
+          host.info?.(t("insights.ui.restored", {count: restored}));
         }, "prf-button");
         restore.disabled = !n;
-        b.append(restore, api.el("small", "prf-help", t("insights.pref.restore_help"))); g.append(b);
+        control.append(restore);
+        b.append(caption, api.el("span", "ui-settings-help", t("insights.pref.restore_help")), control); g.append(b);
       }});
     P.on?.("insights.", ({key, value}) => {
       if (key === "insights.enabled") setEnabled(value !== false, {quiet: true});
@@ -762,10 +774,10 @@ globalThis.WaffleInsightsUI = (() => {
     h.on("folder-owner", () => {const d = h.doc(); if (workerSchematic(d) || workerCreepage(d)) schedule();});
     client(h);
     if (doc) {
-      C()?.menuItem?.("tools", "insights-panel", "List Design Insights", {after: "drc-prev"});
-      C()?.menuItem?.("tools", "insights-next", "Next Insight", {after: "insights-panel"});
-      C()?.menuItem?.("tools", "insights-prev", "Previous Insight", {after: "insights-next"});
-      C()?.menuItem?.("view", "insights-markers", "Design Insights", {after: "minimap", checkable: true});
+      C()?.menuItem?.("tools", "insights-panel", "List design insights", {after: "drc-prev"});
+      C()?.menuItem?.("tools", "insights-next", "Next insight", {after: "insights-panel"});
+      C()?.menuItem?.("tools", "insights-prev", "Previous insight", {after: "insights-next"});
+      C()?.menuItem?.("view", "insights-markers", "Design insights", {after: "minimap", checkable: true});
       C()?.setChecked?.("insights-markers", markers);
       doc.addEventListener("pointermove", onMove, {passive: true});
       doc.addEventListener("pointerdown", onDown, true);

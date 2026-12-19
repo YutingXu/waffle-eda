@@ -1,9 +1,9 @@
 "use strict";
 
-// Help → About Waffle / Licenses and notices. The texts are embedded so the dialog
+// Help → About Waffle / Licences and notices. The texts are embedded so the dialog
 // works from file:// pages and native webviews without reading files.
 globalThis.WaffleAbout = (() => {
-  const VERSION = "0.8.5";
+  const VERSION = "0.8.7";
   const CODENAME = "Butter";
   const MIT = `MIT License
 
@@ -40,47 +40,47 @@ SOFTWARE.`;
   const DISCLAIMER = [
     "Waffle is an independent project. It is not affiliated with, endorsed by, sponsored by or approved by Altium LLC or any of its affiliates.",
     "ALTIUM®, ALTIUM DESIGNER® and other Altium marks are trademarks or registered trademarks of Altium LLC and/or its affiliates in the United States and other countries. KiCad, Gerber, Excellon, IPC and all other names are the property of their respective owners. They are used only to describe file compatibility and familiar workflows.",
-    "Waffle contains no Altium software, documentation, component libraries or logos. Libraries you import from other tools remain subject to their own license terms.",
+    "Waffle contains no Altium software, documentation, component libraries or logos. Libraries you import from other tools remain subject to their own licence terms.",
     "Waffle is provided “as is”, without warranty of any kind. Verify every design and manufacturing output (Gerber, drill, BOM, pick-and-place, DRC) before production."
   ];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  // The informative dialogs focus their titles on open and use a secondary Close button.
-  function dialog(title, build) {
-    const d = el("dialog", null, "about-dialog"), close = el("button", "Close");
-    close.type = "button"; close.onclick = () => d.close(); close.dataset.variant = "secondary";
-    const heading = el("h2", title), body = el("div", null, "about-body"), actions = el("div", null, "ui-sticky-actions");
-    heading.tabIndex = -1;
-    build(body, heading, d, actions); actions.append(close); d.append(heading, body, actions);
-    WaffleShell.openDialog(d, {title: heading, body, actions, sheet:true, initialFocus: heading});
+  async function about() {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const body = [el("p", VERSION + " (“" + CODENAME + "”) · Offline schematic and PCB editor", "about-version"),
+      el("p", "Copyright © 2026 Yuting Xu. Released under the MIT License."),
+      el("p", DISCLAIMER[0], "about-notice")];
+    // Which renderer draws the board views, and why (canvas-gpu-pref.js), for bug reports.
+    const renderer = globalThis.WaffleCanvasGPUPref?.describe?.();
+    if (renderer) {
+      const row = K.propRow("Board renderer", renderer);
+      row.classList.add("about-renderer");
+      body.push(row);
+    }
+    const d = WaffleShell.dialog({title:"About Waffle EDA", body, labelWidth:120, className:"about-dialog", actions:[
+      {label:"Licences and notices", role:"utility", run:() => { d.close(); licenses(); }},
+      {label:"Close", role:"primary"}]});
+    // The title is the wordmark; its words stay for assistive technology.
+    const heading = d.querySelector("h2");
+    heading.classList.add("about-wordmark");
+    heading.replaceChildren(el("span", heading.textContent, "visually-hidden"));
     return d;
   }
-  function about() {
-    return dialog("About Waffle EDA", (body, heading, d, actions) => {
-      heading.classList.add("about-wordmark");
-      heading.replaceChildren(el("span", heading.textContent, "visually-hidden"));
-      body.classList.add("about-summary");
-      body.append(el("p", VERSION + " (“" + CODENAME + "”) · Offline schematic and PCB editor", "about-version"),
-        el("p", "Copyright © 2026 Yuting Xu. Released under the MIT License."),
-        el("p", DISCLAIMER[0], "about-notice"));
-      // Which renderer draws the board views, and why (canvas-gpu-pref.js), for bug reports.
-      const renderer = globalThis.WaffleCanvasGPUPref?.describe?.();
-      if (renderer) body.append(el("p", "Board renderer: " + renderer, "about-renderer"));
-      const more = el("button", "Licenses and notices…", "about-more"); more.type = "button"; more.dataset.variant = "secondary";
-      more.onclick = () => { d.close(); licenses(); };
-      actions.append(more);
-    });
-  }
-  function licenses() {
-    return dialog("Licenses and notices", d => {
-      d.append(el("h3", "Trademarks and disclaimer"));
-      for (const line of DISCLAIMER) d.append(el("p", line));
-      d.append(el("h3", "Third-party software"));
-      const list = el("ul");
-      for (const [name, version, license, file] of THIRD_PARTY) list.append(el("li", name + " " + version + " — " + license + " (full text: " + file + ")"));
-      d.append(list, el("h3", "Waffle license"));
-      const pre = el("textarea"); pre.readOnly = true; pre.value = MIT; pre.rows = 12; pre.setAttribute("aria-label", "Waffle MIT License");
-      d.append(pre);
-    });
+  async function licenses() {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    // The licence file's place in the source tree is the licence cell's tooltip.
+    const table = K.analysisTable(["Component", "Version", "Licence"], THIRD_PARTY, ([name, version, license, file]) => {
+      const row = el("tr"), cell = el("td", license);
+      cell.title = file;
+      row.append(el("td", name), el("td", version || "—"), cell);
+      return row;
+    }, {wrapClass:"about-third-party", tableClass:"ui-table"});
+    const text = K.codeBlock(MIT);
+    text.classList.add("about-licence-text");
+    text.setAttribute("aria-label", "Waffle MIT License");
+    text.tabIndex = 0;
+    return WaffleShell.dialog({title:"Licences and notices", frame:"banded", body:[
+      K.section("Trademarks and disclaimer", {}, ...DISCLAIMER.map(line => el("p", line))),
+      K.section("Third-party software", {}, table), K.section("Waffle licence", {}, text)]});
   }
   return { about, licenses, VERSION, CODENAME };
 })();

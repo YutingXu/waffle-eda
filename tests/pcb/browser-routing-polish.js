@@ -126,7 +126,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
     };
     async function findRoutingPreferences() {
       const centre = {press: async () => {await page.locator("#canvas").focus(); await page.keyboard.press("/");}}; // the palette with no filter
-      const palette = page.getByRole("dialog", {name:"Quick Search", exact:true})
+      const palette = page.getByRole("dialog", {name:"Quick search", exact:true})
         .getByRole("combobox");
       const dialog = page.getByRole("dialog", {name:"Preferences", exact:true});
       const labels = ["Starting corner style", "Neck down at pads", "Walkaround jitter tolerance", "Space cycles corner style",
@@ -198,7 +198,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       const routeMenu = page.locator('details[data-menu="route"]');
       await routeMenu.locator(":scope > summary").click();
       await routeMenu.locator("#sub-route-pairs > .submenu-trigger").click();
-      await routeMenu.getByRole("menuitem", {name: "Retrace Differential Pair…", exact: true}).click();
+      await routeMenu.getByRole("menuitem", {name: "Retrace differential pair…", exact: true}).click();
       await page.getByRole("dialog", {name: /^Retrace gap/}).getByRole("textbox").fill("invalid gap");
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Enter min"));
@@ -269,10 +269,10 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
         const p = page.getByRole("dialog", {name: "Length tuning properties"});
         await p.getByLabel("Pattern", {exact: true}).selectOption(pattern);
         if (audit && pattern === "accordion") await audit(page, theme + " live Length tuning properties");
-        await p.getByLabel("Target length (mm)").fill("36");
-        await p.getByLabel("Tolerance (mm)").fill("0.02");
-        await p.getByLabel("Amplitude (mm)").fill(amp); await p.getByLabel("Gap (mm)").fill("1.15");
-        await p.getByLabel("Miter (%)").fill(miter);
+        await p.getByLabel("Target length", {exact: true}).fill("36");
+        await p.getByLabel("Tolerance", {exact: true}).fill("0.02");
+        await p.getByLabel("Amplitude", {exact: true}).fill(amp); await p.getByLabel("Gap", {exact: true}).fill("1.15");
+        await p.getByLabel("Mitre", {exact: true}).fill(miter);
         if (pattern === "accordion") await p.getByLabel("Sides").selectOption("2");
         await p.getByRole("button", {name: "Apply"}).click(); await put([19, 4.8]); await settle();
         assert.ok(await canvas.evaluate(c => c === document.activeElement), "Tab properties return focus to the board");
@@ -292,14 +292,14 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await menu("route", "length");
       const manager = page.getByRole("dialog", {name: "Length tuning", exact: true});
       await manager.getByRole("searchbox").fill("Sampling clock");
-      let group = manager.locator(".length-group").filter({hasText: "Sampling clock"});
+      let group = manager.locator("section[data-group]").filter({hasText: "Sampling clock"});
       assert.ok(await group.locator('tr[data-status="short"]').count() >= 2);
-      await manager.getByLabel("Pattern style").selectOption("accordion");
-      await manager.getByLabel("Miter (%)").fill("65"); await group.getByRole("button", {name: "Tune group"}).click();
-      group = manager.locator(".length-group").filter({hasText: "Sampling clock"});
+      await manager.getByLabel("Pattern", {exact: true}).selectOption("accordion");
+      await manager.getByLabel("Mitre", {exact: true}).fill("65"); await group.getByRole("button", {name: "Tune group"}).click();
+      group = manager.locator("section[data-group]").filter({hasText: "Sampling clock"});
       assert.equal(await group.locator('tr[data-status="pass"]').count(), 3);
       assert.ok(await group.getByRole("button", {name: "Tune group"}).evaluate(b => b === document.activeElement));
-      assert.ok(await group.getByRole("columnheader", {name: "Δ target (ps)"}).isVisible());
+      assert.match(await group.locator("tbody td:nth-child(3)").first().textContent(), /\u00a0ps$/, "a delay group's difference is in picoseconds");
       if (audit) await audit(page, theme + " tuned Length Manager");
       assert.equal(await group.getByRole("columnheader", {name: "Locate", exact: true}).count(), 1);
       await shot("group"); await page.keyboard.press("Escape");
@@ -310,11 +310,11 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       const restored = await serialize();
       await menu("route", "length");
       await manager.getByRole("searchbox").fill("Constrained bus");
-      group = manager.locator(".length-group").filter({hasText: "Constrained bus"});
+      group = manager.locator("section[data-group]").filter({hasText: "Constrained bus"});
       assert.equal(await group.locator('tr[data-status="short"]').count(), 1);
       assert.equal(await group.locator('tr[data-status="long"]').count(), 1);
       await group.getByRole("button", {name: "Tune group"}).click();
-      assert.ok(await manager.locator(".length-report").getByText("Group unchanged.", {exact: false}).isVisible());
+      assert.ok(await manager.getByText("Group unchanged.", {exact: false}).isVisible());
       assert.equal(await serialize(), restored);
       await page.keyboard.press("Escape"); await menu("edit", "redo");
       assert.equal(await serialize(), applied);
@@ -379,12 +379,12 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
         await page.evaluate(() => WaffleI18n.setLocale("en-XA"));
         await menu("route", "length");
         await page.waitForFunction(() => {
-          const option = document.querySelector('.length-tools option[value="accordion"]');
+          const option = document.querySelector('.length-dialog option[value="accordion"]');
           return option && option.textContent !== "Accordion";
         });
-        const pattern = page.locator(".length-tools select").first();
+        const pattern = page.locator(".length-dialog select").first();
         assert.equal(await pattern.inputValue(), "accordion");
-        assert.notEqual(await pattern.getAttribute("aria-label"), "Pattern style");
+        assert.notEqual(await pattern.getAttribute("aria-label"), "Pattern");
       }
       assert.deepEqual(errors, []);
       console.log("PASS routing preferences, live trombone/accordion, one-click delay match, rejected group, Undo/Redo and live diagonal gloss (" + theme + ")");

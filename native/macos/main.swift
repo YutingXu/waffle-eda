@@ -804,6 +804,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var openingProject = false
     private var openingProjectPath: URL?
     private func clearOpening() { openingProject = false; openingProjectPath = nil }
+    /// A refused open. Its reason reaches the page first; then the opening state ends and a file queued behind it
+    /// opens, since the page sends no finishedOpening for files it was never handed.
+    private func refuseOpen(_ id: Int, _ message: String, opening: Bool = true) {
+        reply(id, error: message)
+        guard opening else { return }
+        let queued = openingProject && !incoming.isEmpty
+        clearOpening()
+        if queued { issue("open") }
+    }
     private var powerObservers: [NSObjectProtocol] = []
     private var initialPageReady = false
     private var bridgeSource = ""
@@ -1279,26 +1288,26 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return item
         }
         let file = section("File")
-        command(file, "New Project…", "n", "new")
+        command(file, "New project…", "n", "new")
         command(file, "Open…", "o", "open")
-        let recentItem = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
-        let recentMenu = NSMenu(title: "Open Recent")
+        let recentItem = file.addItem(withTitle: "Open recent", action: nil, keyEquivalent: "")
+        let recentMenu = NSMenu(title: "Open recent")
         recentMenu.delegate = self
         recentItem.submenu = recentMenu
         openRecentMenu = recentMenu
         menuNeedsUpdate(recentMenu)
-        command(file, "Save Project…", "s", "save")
-        command(file, "Save Project As…", "", "save-as")
+        command(file, "Save project", "s", "save")
+        command(file, "Save project as…", "", "save-as")
         command(file, "Recover…", "", "recover")
-        command(file, "Close Project", "", "close-project")
+        command(file, "Close project", "", "close-project")
         file.addItem(.separator())
-        let close = file.addItem(withTitle: "Close Window", action: #selector(closeWindow(_:)), keyEquivalent: "w")
+        let close = file.addItem(withTitle: "Close window", action: #selector(closeWindow(_:)), keyEquivalent: "w")
         close.target = self
         let edit = section("Edit")
         command(edit, "Undo", "z", "undo")
         command(edit, "Redo", "z", "redo", shift: true)
         edit.addItem(.separator())
-        for (title, action, key) in [("Cut","cut","x"), ("Copy","copy","c"), ("Paste","paste","v"), ("Select All","select-all","a")] {
+        for (title, action, key) in [("Cut","cut","x"), ("Copy","copy","c"), ("Paste","paste","v"), ("Select all","select-all","a")] {
             command(edit, title, key, action)
         }
         let view = section("View")
@@ -1307,22 +1316,22 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         Self.documentFitMenuItem = documentFit
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.control, .command]
         let extensions = section("Extensions")
-        let pause = extensions.addItem(withTitle: "Pause All Extensions", action: #selector(pauseExtensions(_:)), keyEquivalent: "\u{1b}")
+        let pause = extensions.addItem(withTitle: "Pause all extensions", action: #selector(pauseExtensions(_:)), keyEquivalent: "\u{1b}")
         pause.keyEquivalentModifierMask = [.command, .shift]
         pause.target = self
         NSApp.windowsMenu = section("Window")
         let help = section("Help")
         let troubleshooting = NSMenu(title: "Troubleshooting")
         help.addItem(withTitle: "Troubleshooting", action: nil, keyEquivalent: "").submenu = troubleshooting
-        command(troubleshooting, "Crash Diagnostics…", "", "crash-diagnostics")
-        command(troubleshooting, "Input Diagnostics…", "", "input-diagnostics")
-        command(troubleshooting, "Frame Monitor", "", "frame-monitor")
-        command(troubleshooting, "UI Gallery", "", "ui-gallery")
+        command(troubleshooting, "Crash diagnostics…", "", "crash-diagnostics")
+        command(troubleshooting, "Input diagnostics…", "", "input-diagnostics")
+        command(troubleshooting, "Frame monitor", "", "frame-monitor")
+        command(troubleshooting, "UI gallery", "", "ui-gallery")
         NSApp.helpMenu = help
         NSApp.mainMenu = bar
     }
 
-    // File › Open Recent lists the remembered projects each time it opens.
+    // File › Open recent lists the remembered projects each time it opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === openRecentMenu else { return }
         menu.removeAllItems()
@@ -1335,7 +1344,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             item.toolTip = path
         }
         if !entries.isEmpty { menu.addItem(.separator()) }
-        let clear = menu.addItem(withTitle: "Clear Menu", action: entries.isEmpty ? nil : #selector(clearRecentProjects(_:)), keyEquivalent: "")
+        let clear = menu.addItem(withTitle: "Clear menu", action: entries.isEmpty ? nil : #selector(clearRecentProjects(_:)), keyEquivalent: "")
         clear.target = self
     }
 
@@ -2168,31 +2177,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     /// Used by File > Open, Finder, archive extraction, and an explicitly selected new folder.
     /// The renderer adopts the grant only after it validates its requested visible document.
-    func offerFolder(_ url: URL, id: Int, asFile: Bool, newManifest: String? = nil, memberPath: String? = nil) {
+    func offerFolder(_ url: URL, id: Int, asFile: Bool, creating: Bool = false, memberPath: String? = nil) {
         folderQueue.async { [self] in
             do {
-                if newManifest == nil { try ProjectFileType.checkSelection(url) }
-                let isFolder = Self.isFolder(url)
-                let root = isFolder ? url : url.deletingLastPathComponent()
-                let name: String
-                if let new = newManifest { name = new }
-                else if isFolder { name = try FolderTransactions.selectedManifest(in:root) }
-                else { name = url.lastPathComponent }
-                let store = try FolderTransactions(root:root,manifest:name)
-                var pending: [String:Any]?
-                if newManifest == nil {
-                    guard try store.isSelectedManifest() else { throw FolderFailure("Choose a Waffle folder-format project manifest.") }
-                    do { try store.recover(); try store.confirmSelection() }
-                    catch {
-                        guard (try? store.hasActive()) == true else { throw error }
-                        pending = store.status()
-                    }
-                }
+                if !creating { try ProjectFileType.checkSelection(url) }
+                let (store, selected) = try FolderTransactions.chosen(url, creating:creating)
+                let name = store.manifest
                 guard self.folders.count < 8 else { throw FolderFailure("Close a project before choosing another folder.") }
                 let grant = store.grant
                 self.folders[grant] = store
-                var selected = store.selection
-                if let status = pending { selected["status"] = status }
                 self.folderWatches[grant] = FolderWatch(url:store.rootURL,queue:self.folderQueue) { [weak self] paths,overflow in
                     guard let self = self, let current = self.folders[grant] else { return }
                     let paths = current.externalChanges(paths)
@@ -2214,8 +2207,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    if asFile { self.clearOpening() }
-                    self.reply(id,error:error.localizedDescription)
+                    self.refuseOpen(id, error.localizedDescription, opening: asFile)
                 }
             }
         }
@@ -2498,10 +2490,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         panel.beginSheetModal(for:window) { response in
             guard self.currentRequest(id) else { return }
             guard response == .OK, let url = panel.url else { self.reply(id,false); return }
-            do {
-                let name = try FolderTransactions.createRoot(at:url)
-                self.offerFolder(url,id:id,asFile:false,newManifest:name)
-            } catch { self.reply(id,error:error.localizedDescription) }
+            self.offerFolder(url,id:id,asFile:false,creating:true)
         }
     }
 
@@ -2799,12 +2788,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             let owner = Result { try FolderTransactions.indexedDocument(url,kind:kind) }
             DispatchQueue.main.async {
                 guard self.currentRequest(id) else { return }
-                if ownOpening { self.clearOpening() }
                 switch owner {
                 case .failure(let error):
-                    self.reply(id,error:error.localizedDescription)
-                    if !self.incoming.isEmpty { self.issue("open") }
+                    self.refuseOpen(id, error.localizedDescription, opening: ownOpening)
                 case .success(let result):
+                    if ownOpening { self.clearOpening() }
                     if let editor = Self.editors.first(where: {
                         (result != nil && ($0.visibleFolder?.manifest == result!.manifest ||
                             $0.openingProjectPath == result!.manifest ||
@@ -2857,9 +2845,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    self.clearOpening()
-                    self.reply(id,error:error.localizedDescription)
-                    if !self.incoming.isEmpty { self.issue("open") }
+                    self.refuseOpen(id, error.localizedDescription)
                 }
             }
         }
@@ -2925,7 +2911,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     private func readFiles(_ urls: [URL], id: Int, opening: Bool = false, picking: Bool = false, library: Bool = false, detached: Bool = false, expectedKey: String? = nil, operation: String? = nil) {
-        do { try urls.forEach(ProjectFileType.checkSelection) } catch { if opening { clearOpening() }; reply(id,error:error.localizedDescription); return }
+        do { try urls.forEach(ProjectFileType.checkSelection) } catch { refuseOpen(id, error.localizedDescription, opening: opening); return }
         if !picking, !urls.isEmpty, urls.allSatisfy(ProjectFileType.documentName) {
             let grant = detached ? visibleFolder?.grant : nil
             DispatchQueue.global(qos:.userInitiated).async {
@@ -2934,17 +2920,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     guard self.currentRequest(id) else { return }
                     switch result {
                     case .success(let rows): self.reply(id,self.copyDocumentPackets(rows,grant:grant))
-                    case .failure(let error):
-                        if opening { self.clearOpening() }
-                        self.reply(id,error:error.localizedDescription)
+                    case .failure(let error): self.refuseOpen(id, error.localizedDescription, opening: opening)
                     }
                 }
             }
             return
         }
         if !picking, urls.contains(where:ProjectFileType.documentName) {
-            if opening { clearOpening() }
-            reply(id,error:"Open Waffle documents separately from other file formats.")
+            refuseOpen(id, "Open Waffle documents separately from other file formats.", opening: opening)
             return
         }
         if urls.count == 1, let url = urls.first, Self.isFolder(url) || (try? FolderTransactions.isManifest(url)) == true ||
@@ -2953,12 +2936,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return
         }
         if urls.contains(where:ProjectFileType.projectName) {
-            if opening { clearOpening() }
-            reply(id, error:"Open one Waffle project folder at a time."); return
+            refuseOpen(id, "Open one Waffle project folder at a time.", opening: opening); return
         }
         guard picking || urls.allSatisfy(translators.accepts) else {
-            if opening { clearOpening() }
-            reply(id, error: "Choose a file in a supported import format.")
+            refuseOpen(id, "Choose a file in a supported import format.", opening: opening)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -3046,11 +3027,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    if opening {
-                        self.clearOpening()
-                        if !self.incoming.isEmpty { self.issue("open") }
-                    }
-                    self.reply(id, error: error.localizedDescription)
+                    self.refuseOpen(id, error.localizedDescription, opening: opening)
                 }
             }
         }
@@ -3208,17 +3185,21 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let folder = visibleFolder?.grant == active.token ? active.token : nil
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let lease = try folder.flatMap { grant in
-                    try self.folderQueue.sync { () -> AnyObject? in
-                        let store = try self.folderService(grant:grant)
-                        // The passive Open notice is advisory. Explicit status, comparison,
-                        // conflict review and Commit still pin their working-folder snapshot.
-                        if advisoryStatus { try store.confirmSelection(); return nil }
-                        return try store.holdSnapshot()
+                // The snapshot is released before the reply: the page sends a waiting folder write on it.
+                let result: Any
+                do {
+                    let lease = try folder.flatMap { grant in
+                        try self.folderQueue.sync { () -> AnyObject? in
+                            let store = try self.folderService(grant:grant)
+                            // The passive Open notice is advisory. Explicit status, comparison,
+                            // conflict review and Commit still pin their working-folder snapshot.
+                            if advisoryStatus { try store.confirmSelection(); return nil }
+                            return try store.holdSnapshot()
+                        }
                     }
+                    defer { withExtendedLifetime(lease) {} }
+                    result = try Self.gitResult(command, listing: listing, query: query)
                 }
-                defer { withExtendedLifetime(lease) {} }
-                let result = try Self.gitResult(command, listing: listing, query: query)
                 DispatchQueue.main.async {
                     if self.historyProject?.token == active.token || self.gitSource?.token == active.token { self.reply(id, result) }
                     else { self.reply(id, error: "The active project changed. Open revision review again.") }

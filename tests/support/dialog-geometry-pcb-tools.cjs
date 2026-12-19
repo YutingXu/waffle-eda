@@ -12,6 +12,30 @@ function cases(page) {
     h.act("select");
     h.select([]);
   });
+  const open = async (action, name) => {
+    await onBoard();
+    await page.evaluate(async action => {
+      const scripts = WaffleLazy.forAction(action, "pcb");
+      if (scripts) await WaffleLazy.need(scripts);
+      WaffleNavHost.act(action);
+    }, action);
+    const target = dialog(name);
+    await target.waitFor();
+    return target;
+  };
+  // How far each label's text (its font's ascent to descent) reaches outside the box that clips it.
+  const clippedText = (target, selector) => target.locator(selector).evaluateAll(nodes => nodes.map(node => {
+    const box = node.getBoundingClientRect(), range = node.ownerDocument.createRange();
+    range.selectNodeContents(node);
+    const text = range.getBoundingClientRect();
+    return {label:node.textContent.trim(), cut:Math.max(0, text.bottom - box.bottom, box.top - text.top)};
+  }));
+  // How far a scroller's content runs past its inline end, and how far each node's end passes the scroller's.
+  const overrun = (target, scroller, selector) => target.locator(scroller).evaluate((box, selector) => {
+    const end = box.getBoundingClientRect().right;
+    return {scroll:box.scrollWidth - box.clientWidth,
+      nodes:[...box.querySelectorAll(selector)].map(node => Math.max(0, node.getBoundingClientRect().right - end))};
+  }, selector);
   return [
     {
       name:"Interactive Bus Routing picker with an authored net class",
@@ -37,7 +61,7 @@ function cases(page) {
         });
         const target = dialog("Interactive bus routing");
         await target.getByRole("combobox",{name:"Group",exact:true}).selectOption("class:Timing data");
-        assert.equal(await target.locator("ol > li").count(),2);
+        assert.equal(await target.getByRole("listbox",{name:"Member order",exact:true}).locator(".ui-row").count(),2);
         assert.ok(await target.getByRole("button",{name:"Start",exact:true}).isEnabled());
       },
     },
@@ -67,7 +91,7 @@ function cases(page) {
         await page.waitForFunction(() => WaffleNavHost.tool() === "pcb-draw");
         await canvas.focus();
         await page.keyboard.press("Tab");
-        await dialog("Place Pad properties").getByRole("combobox",{name:"Shape",exact:true}).waitFor();
+        await dialog("Place pad properties").getByRole("combobox",{name:"Shape",exact:true}).waitFor();
       },
     },
     {
@@ -76,8 +100,8 @@ function cases(page) {
         await onBoard();
         await act("pcb-polygon");
         await page.locator("#inspector").getByRole("button",{name:"Pour the board outline…",exact:true}).click();
-        await dialog("Polygon Pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
-        await dialog("Polygon Pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
+        await dialog("Polygon pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
+        await dialog("Polygon pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
       },
     },
     {
@@ -90,9 +114,130 @@ function cases(page) {
         });
         await canvas.focus();
         await page.keyboard.press("x");
-        const target = dialog("Coordinate entry");
+        const target = page.getByRole("region",{name:/^Coordinate entry/});
         await target.getByRole("textbox",{name:"Command",exact:true}).waitFor();
-        assert.equal(await target.evaluate(node => node.matches(":modal")),false);
+        assert.equal(await target.evaluate(node => !!node.closest("dialog:modal")),false);
+      },
+    },
+    {
+      // Each strategy row takes its description's height: an auto grid row under the list's max-height
+      // shared the height out, so a three-line description drew over the next row's title.
+      name:"Autorouter strategies and the Net scope",
+      async open() {
+        const target = await open("autoroute-all", "Autorouter · Sensor board");
+        const rows = await target.locator(".ar-strategy").evaluateAll(rows => rows.map(row => {
+          const box = row.getBoundingClientRect();
+          return {label:row.querySelector(".ui-row-title").textContent, top:box.top, bottom:box.bottom, overflow:row.scrollHeight - row.clientHeight};
+        }));
+        assert.ok(rows.length > 2);
+        for (const [index, row] of rows.entries()) {
+          assert.ok(row.overflow <= 0.5, `${row.label}: its text runs ${row.overflow} px past its row`);
+          if (index) assert.ok(row.top >= rows[index - 1].bottom - 0.5, `${row.label} overlaps the row above it`);
+        }
+        await target.getByRole("radio", {name:"Net", exact:true}).click();
+        // The rail scrolls above the footer: at the end of its scroll the scope's list clears the foot band.
+        const gap = await target.evaluate(dialog => {
+          const rail = dialog.querySelector(".ui-workspace-controls");
+          rail.scrollTop = rail.scrollHeight;
+          return dialog.querySelector(".ui-split-foot").getBoundingClientRect().top - rail.getBoundingClientRect().bottom;
+        });
+        assert.ok(gap >= -0.5, `The rail runs ${-gap} px under the foot band`);
+      },
+    },
+    {
+      // A single-ended profile's table shows every column (Z0 to Model) at the dialog's 880 px without a sideways scroll.
+      name:"Layer stack manager Impedance tab with a profile",
+      async open() {
+        const target = await open("stackup", "Layer stack manager · Sensor board");
+        await target.getByRole("tab", {name:"Impedance", exact:true}).click();
+        await target.getByRole("button", {name:"Add profile", exact:true}).click();
+        const table = target.getByRole("table", {name:"Profile values per layer", exact:true});
+        await table.getByText(/Ω$/).first().waitFor();
+        const {scroll, nodes} = await overrun(target, ".ui-dialog-body", "th, .stk-imp-values");
+        assert.ok(scroll <= 0.5, `The Impedance tab scrolls ${scroll} px sideways`);
+        assert.ok(nodes.length > 10 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
+        const own = await table.evaluate(node => node.scrollWidth - node.clientWidth);
+        assert.ok(own <= 0.5, `The profile table scrolls ${own} px sideways`);
+      },
+    },
+    {
+      // A library button trims its label to cap height; a label cut with an ellipsis keeps its descenders in its box.
+      name:"Layer sets names keep their descenders",
+      async open() {
+        const target = await open("layer-sets", "Layer sets");
+        const labels = await clippedText(target, ".ui-row-title");
+        assert.ok(labels.length);
+        for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
+      },
+    },
+    {
+      name:"Compare picker labels keep their descenders",
+      async open() {
+        const target = await open("diff-compare-with", "Compare Sensor board");
+        const labels = await clippedText(target, ".gp-slot,.gp-side .ui-row-title,.gp-side .ui-row-detail");
+        assert.ok(labels.some(item => item.label === "Working design"));
+        for (const {label, cut} of labels) assert.ok(cut <= 0.5, `${label} is cut by ${cut} px`);
+      },
+    },
+    {
+      // The summary follows the tab: a matrix tab has no rows to count, and kept the last row tab's count.
+      name:"Constraint manager summary on the DFA matrix",
+      async open() {
+        // A bottom-dock tool: its summary is the tool footer's first status line.
+        await open("constraints", null).catch(() => {});
+        const target = page.locator(".ui-tool-surface:has(.cm-tool)");
+        await target.waitFor();
+        const summary = target.locator(".ui-tool-foot .ui-status-line:not(.cm-status) .ui-status-text");
+        await target.getByRole("tab", {name:"Creepage", exact:true}).click();
+        await page.waitForFunction(node => /· Creepage: /.test(node.textContent), await summary.elementHandle());
+        for (const tab of ["DFA", "Spacing"]) {
+          await target.getByRole("tab", {name:tab, exact:true}).click();
+          assert.match(await summary.textContent(), new RegExp(`^Sensor board · ${tab} · (?:default|project) rules$`));
+        }
+      },
+    },
+    {
+      name:"Annotate's sheet table fits its column",
+      async open() {
+        const target = await open("annotate", "Annotate schematics");
+        const {scroll, nodes} = await overrun(target, ".ui-workspace-controls", ".ann-sheets th, .ann-suffix");
+        assert.ok(scroll <= 0.5, `The sheets table runs ${scroll} px past the rail`);
+        assert.ok(nodes.every(right => right <= 0.5), `A column runs past the table's edge: ${nodes}`);
+      },
+    },
+    {
+      name:"Apply fab profile change and limit tables fit the detail",
+      async open() {
+        const target = await open("fab-preset", /^Apply fab profile · /);
+        const {scroll, nodes} = await overrun(target, ".fps-detail", ".fps-table");
+        assert.ok(scroll <= 0.5, `The detail scrolls ${scroll} px sideways`);
+        assert.ok(nodes.length && nodes.every(right => right <= 0.5), `A table runs past the dialog's padding: ${nodes}`);
+      },
+    },
+    {
+      // The empty stage shows its field, not the board colour, behind the empty state's ink.
+      name:"Logo creator before an image is loaded",
+      async open() {
+        const target = await open("logo", "Logo creator");
+        // The stage paints on the frame after the dialog opens.
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const lines = await target.evaluate(dialog => {
+          // rgb() channels are 0–255; color(srgb …) channels (a colour-mixed ink) are 0–1.
+          const rgb = colour => colour.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => colour.startsWith("color(") ? v * 255 : v);
+          const luminance = colour => colour.map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+            .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+          const canvas = dialog.querySelector(".logo-preview"), stage = dialog.querySelector(".logo-stage");
+          const area = canvas.getBoundingClientRect(), scale = canvas.width / area.width;
+          return [...dialog.querySelectorAll(".logo-empty > *")].map(line => {
+            const box = line.getBoundingClientRect();
+            const pixel = canvas.getContext("2d").getImageData(Math.round((box.left - area.left) * scale), Math.round((box.top + box.height / 2 - area.top) * scale), 1, 1).data;
+            const behind = pixel[3] ? [...pixel.slice(0, 3)] : rgb(getComputedStyle(stage).backgroundColor);
+            const [a, b] = [luminance(rgb(getComputedStyle(line).color)), luminance(behind)].sort((x, y) => y - x);
+            return {label:line.textContent, ratio:(a + .05) / (b + .05)};
+          });
+        });
+        assert.equal(lines.length, 2);
+        for (const {label, ratio} of lines) assert.ok(ratio >= 4.5, `${label} reads at ${ratio.toFixed(2)}:1`);
       },
     },
   ];

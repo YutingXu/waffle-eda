@@ -763,7 +763,7 @@ async function viewerLifetime(){
     assert.equal(requests[0].name,"Waffle3D");
     requests[0].reject();
     assert.equal(opened,0,"a failed load never opens the scene");
-    assert.match(notes.at(-1),/STEP/,"failure offers STEP export");
+    assert.match(notes.at(-1),/Export → 3D model…/,"failure offers the 3D model export");
     load(()=>opened++);
     assert.equal(requests.length,2,"retry after a failure");
     ready=true;requests[1].resolve();
@@ -794,6 +794,7 @@ async function viewerLifetime(){
   assert.equal(hb.inst?.kind,"board","surface pick reaches the board");
   log("synthetic: model+mesh "+(t1-t0).toFixed(0)+" ms, scene "+(t2-t1).toFixed(1)+" ms, "+scene.triangles+" triangles (no copper/silk), "+(scene.cpuBytes/1048576).toFixed(1)+" MB; hover pick "+((t4-t3)/200).toFixed(3)+" ms ("+hits+"/200 hits); board surface pick "+(t6-t5).toFixed(1)+" ms");
 }
-viewerLifetime().then(()=>{
+require("../support/async-suite.cjs")(async()=>{
+  await viewerLifetime();
   log("PASS view3d: camera maths, instanced scene, picking, layer compaction, cache, GL and STEP lifetime, fallback and lazy loading.");
-}).catch(error=>{console.error(error);process.exitCode=1;});
+});

@@ -17,8 +17,11 @@ globalThis.WaffleTranslatorExports = (() => {
   function select(p, options) {
     const scope = options.scope || (options.documentId ? "document" : "project");
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown design export scope.");
-    const doc = options.documentId == null ? null : p.documents.find(d => d.id === options.documentId);
-    if ((options.documentId != null || scope === "document") && (!doc || !isDesign(doc))) throw Error("Choose an existing schematic or PCB document.");
+    // By ID or name (the rule of the MCP document resolver).
+    const id = options.documentId, low = String(id).toLowerCase();
+    const doc = id == null ? null : p.documents.find(d => d.id === id) || p.documents.find(d => d.name === id) || p.documents.find(d => String(d.name).toLowerCase() === low);
+    if ((id != null || scope === "document") && (!doc || !isDesign(doc))) throw Error(id == null ? "Choose an existing schematic or PCB document." :
+      "The project has no schematic sheet or PCB layout " + id + ". list_documents lists the documents with their IDs and kinds.");
     return {scope,doc};
   }
   function skipDocument(fidelity, doc, reason) {
@@ -104,7 +107,7 @@ globalThis.WaffleTranslatorExports = (() => {
   function boardBodies(doc, defs, visit) {
     for (const body of doc.bodies3d || []) visit(body,doc);
     for (const i of doc.items) if (i.kind === "part") {
-      const fp = defs.get(i.def)?.footprint;
+      const fp = Waffle.placedFootprint(defs, i, doc);
       for (const body of i.bodies3d || fp?.bodies3d || []) visit(body,i);
     }
   }
@@ -480,6 +483,13 @@ globalThis.WaffleTranslatorExports = (() => {
         const p = P().toLegacy(model,options.provenance);
         const d = options.documentId == null ? null : select(p,options).doc;
         const source = options.source || (d ? d.kind : "auto");
+        // A board with source schematic is the board's schematic netlist (scoped below). A sheet has no pads,
+        // so source pcb with a sheet would read the first board instead: refused, naming the boards there are.
+        if (d?.kind === "schematic" && source === "pcb") {
+          const boards = p.documents.filter(x => x.kind === "pcb").map(x => x.name);
+          throw Error("Document " + d.name + " is a schematic sheet, and source pcb reads a PCB layout's pad nets: " +
+            (boards.length ? "name a board (" + boards.join(", ") + ") for its pad nets" : "the project has no board layout") + ", or use source schematic for the schematic netlist.");
+        }
         if (!["auto","pcb","schematic"].includes(source)) throw Error("Choose schematic, PCB or automatic netlist extraction.");
         const refSources = new Map(), represented = new Set();
         const n = WaffleNetlist.extract(p,{source,board:d?.kind === "pcb" ? d.id : options.board,onPart(ref,doc,item) {
@@ -488,9 +498,13 @@ globalThis.WaffleTranslatorExports = (() => {
         const name = safe(p.name) + (format === "protel" ? "-protel.net" : format === "csv" ? (options.nameStyle === "command" ? "-netlist.csv" : ".csv") : ".net");
         const text = WaffleNetlist[format](n,{name:p.name,date:options.date});
         const sourceName = d?.sourceName || d?.name || p.name || "Waffle";
-        const subjects = p.documents.filter(doc => n.source === "schematic" ? doc.kind === "schematic" : doc.id === n.document);
-        for (const subject of subjects) for (const item of subject.items) if (item.kind === "part" && !represented.has(item)) {
-          fidelity.add("Component","dropped",sourceOf(subject,item),"The component was excluded by netlist extraction (missing geometry, unannotated or duplicate designator).");
+        // A board's schematic netlist leaves out the sheets the board does not implement.
+        const subjects = p.documents.filter(doc => n.source === "schematic" ? doc.kind === "schematic" && (!n.sheets || n.sheets.includes(doc.id)) : doc.id === n.document);
+        const defs = new Map(p.library.map(def => [def.id,def]));
+        for (const subject of subjects) {
+          const masked = subject.kind === "schematic" ? WaffleSchObjects.maskedIds(subject,defs) : null;
+          for (const item of subject.items) if (item.kind === "part" && !represented.has(item)) fidelity.add("Component","dropped",sourceOf(subject,item),masked?.has(item.id) ?
+            "The component is inside a compile mask, which leaves it out of the compiled design." : "The component was excluded by netlist extraction (missing geometry, unannotated or duplicate designator).");
         }
         for (const c of n.components) {
           const ref = refSources.get(c.ref) || {file:sourceName,object:c.ref}, connected = c.pins.some(pin => pin.net);
@@ -511,7 +525,7 @@ globalThis.WaffleTranslatorExports = (() => {
         }
         exportNotes(fidelity,n.issues);
         const counts = {components:n.components.length,nets:n.nets.length,connections:n.nets.reduce((s,x) => s + x.nodes.length,0)};
-        return {files:[{name,text}],details:{name,format,source:n.source,documentId:n.document,document_id:n.document,diagnostics:n.issues,
+        return {files:[{name,text}],details:{name,format,source:n.source,documentId:n.document,document_id:n.document,scope:n.scope,sheets:n.sheets ?? null,diagnostics:n.issues,
           counts,...counts,untrusted_design_text:{issues:n.issues.slice(0,50)}}};
       }
     };

@@ -302,6 +302,18 @@ async function functional(browser, server) {
     await details.locator(".hv-headline").waitFor({timeout: 30000});
     assert.match(await details.locator(".hv-headline").textContent(), /6 tracks rerouted/);
     assert.ok(await details.locator(".hv-group", {hasText: "Tracks"}).count() >= 1, "changed objects grouped by kind");
+    // A group's objects are one tab stop (the library's list keys); ArrowDown moves the focus one row and only
+    // there: the history list keeps its selection.
+    const objectRows = details.locator(".hv-group", {hasText: "Tracks"}).first().getByRole("listbox").getByRole("option");
+    assert.ok(await objectRows.count() > 2, "the Tracks group lists several objects");
+    assert.equal(await objectRows.evaluateAll(rows => rows.filter(r => r.tabIndex === 0).length), 1, "the object list is one tab stop");
+    const selectedCommit = await page.evaluate(() => WaffleHistoryView.state().sel);
+    await objectRows.first().focus();
+    await page.keyboard.press("ArrowDown");
+    assert.ok(await objectRows.nth(1).evaluate(r => r === document.activeElement), "ArrowDown moves one row");
+    await page.keyboard.press("ArrowDown");
+    assert.ok(await objectRows.nth(2).evaluate(r => r === document.activeElement), "a second ArrowDown moves one more row");
+    assert.equal(await page.evaluate(() => WaffleHistoryView.state().sel), selectedCommit, "the history list does not step with it");
     await details.locator(".hv-pair .hv-changed").first().waitFor();
     assert.equal(await details.getByRole("button", {name: "Compare", exact: true}).getAttribute("data-variant"), "primary");
     await shot(page, view, "light", "commit-details");
@@ -384,7 +396,7 @@ async function functional(browser, server) {
     await search.fill("object:R1");
     await page.waitForFunction(() => WaffleHistoryView.state().objectHits > 0 && !document.querySelector(".hv-foot .ui-spinner"), null, {timeout: 60000});
     assert.deepEqual((await view.locator(".hv-row .ui-row-title").allTextContents()).sort(), ["Add sensor interface", "Remove design", "Restore design"]);
-    // Show History of This Object (the old command) filters History to the selected sheet symbol.
+    // Show history of this object (the old command) filters History to the selected sheet symbol.
     await page.evaluate(() => {
       const doc = WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id;
       WaffleNavHost.selectDocument(doc); WaffleNavHost.select(["s-R1"], "s-R1");
@@ -405,7 +417,7 @@ async function functional(browser, server) {
     await (await reveal(page, view, "Update regulator")).click();
     await details.getByRole("button", {name: "Restore as copy"}).click();
     // The rotated R2 is unsaved: the usual Replace prompt asks first; the copy never touches the project file.
-    await page.getByRole("button", {name: "Don’t Save"}).click();
+    await page.getByRole("button", {name: "Don’t save"}).click();
     await page.waitForFunction(short => WaffleNavHost.project().name.endsWith("(" + short + ")") && WaffleNavHost.isDirty(), regulator.revision.slice(0, 7));
 
     // The shortcut and compatibility commands reopen History for a detached copy.
@@ -437,7 +449,7 @@ async function functional(browser, server) {
     await view.waitFor();
     await view.locator(".hv-detail-title",{hasText:"Working design"}).waitFor();
 
-    // File History filters to first-parent revisions that changed the tracked project file.
+    // File history filters to first-parent revisions that changed the tracked project file.
     await page.evaluate(() => WaffleNavHost.act("file-history"));
     try {
       await page.waitForFunction(() => document.querySelector(".hv-branches")?.value === "file");
@@ -447,7 +459,7 @@ async function functional(browser, server) {
       const info = await page.evaluate(() => ({mode:document.querySelector(".hv-branches")?.value,
         state:globalThis.WaffleHistoryView?.state(), footer:document.querySelector(".hv-foot")?.textContent,
         notice:document.querySelector(".hv-notice")?.textContent, status:document.getElementById("status")?.textContent}));
-      throw Error("File History route failed: " + JSON.stringify(info), {cause:error});
+      throw Error("File history route failed: " + JSON.stringify(info), {cause:error});
     }
     assert.ok(await view.locator('.hv-row[data-key="' + fx.head + '"]').count() === 0, "merge message with identical design is absent from file history");
     await view.locator(".hv-foot").getByText(/first-parent commits checked/).waitFor();
@@ -558,7 +570,7 @@ async function retry(browser, server) {
     const failed = page.waitForEvent("requestfailed", {predicate:request => request.url().endsWith("/packages/history-diff-merge/history-view.js")});
     await page.evaluate(() => WaffleNavHost.act("file-history"));
     await failed;
-    assert.equal(historyScript.failures(), coldHistory + 1, "File History demanded the blocked module");
+    assert.equal(historyScript.failures(), coldHistory + 1, "File history demanded the blocked module");
     const dialog = page.getByRole("dialog", {name:"History could not open"});
     await dialog.getByRole("alert").waitFor();
     historyScript.allow();

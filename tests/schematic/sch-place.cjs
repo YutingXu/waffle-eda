@@ -292,15 +292,16 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   assert.equal(part.mirror, true, "the placed part keeps the ghost's mirror");
 }
 
-// 8. KiCad export draws a mirrored symbol with its own embedded library entry.
+// 8. KiCad export mirrors a symbol with KiCad's (mirror y): plain and mirrored resistors share one embedded symbol.
 {
   const {p, sch} = blank();
   const a = A.instantiate(p, R, [0, 0]); sch.items.push(a);
   const b = A.instantiate(p, R, [20, 0]); sch.items.push(b);
   P.mirrorItems(sch, defsFor(p), [b.id], "x");
   const out = WaffleKiCadSchematic.exportSheet(p, sch.id).content;
-  const libs = new Set(out.match(/\(symbol "[^"\s]+_[0-9a-f]{8}"/g) || []);
-  assert.equal(libs.size, 2, "plain and mirrored resistors get their own embedded symbols");
+  const libs = new Set(out.match(/\(lib_id "[^"]+"/g) || []);
+  assert.equal(libs.size, 1, "plain and mirrored resistors share one embedded symbol");
+  assert.equal((out.match(/\(mirror y\)/g) || []).length, 1, "the mirrored one is mirrored by KiCad");
 }
 
 // 9. Multi-pin parts (4-pin and 6-pin) keep crossing wires separated without shorting on X/Y mirrors.
@@ -398,7 +399,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     mkPart(otherU, "U1", 0, 0, {link: "l-u1"}),
     mkPart(quad, "U2", 10, 0, {unit: 1, link: "l-u2"}),
     mkPart(quad, "U2", 20, 0, {unit: 1, link: "l-u2"}),
-    mkPart(quad, "U4", 30, 0, {unit: 1, value: "74HC00-custom", link: "l-u4"}),
+    mkPart(quad, "U4", 30, 0, {unit: 1, value: "74HC00-custom", link: "l-u4", parameters: {MPN: "SN74HC00D"}}),
     mkPart(quad, "U4", 40, 0, {unit: 3, value: "74HC00-custom", link: "l-u4"})
   );
   s3.items.push(mkPart(quad, "U5", 0, 0, {unit: 1, value: "74HC00-s2", link: "l-u5"}));
@@ -414,6 +415,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   P.beginPart(quad); P.setTemplate({ref: "U4B"});
   const q4b = putPart(p2, s2, quad, [70, 0]), q4d = putPart(p2, s2, quad, [80, 0]);
   assert.deepEqual([q4b.ref, q4b.unit, q4b.link, q4b.value], ["U4", 2, "l-u4", "74HC00-custom"]);
+  assert.deepEqual(q4b.parameters, {MPN: "SN74HC00D"}, "a later gate takes the package's parameters (Altium: they belong to the component)");
   assert.deepEqual([q4d.ref, q4d.unit, q4d.link], ["U4", 4, "l-u4"]);
   // Explicitly naming U5B joins U5 on Sheet2, then continues U5C -> U5D -> U7A (skipping U6).
   P.beginPart(quad); P.setTemplate({ref: "U5B"});

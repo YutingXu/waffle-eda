@@ -194,7 +194,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   assert.equal(g.resolveRef({family:"anchor",name:"U3",binding:{target:{itemId:right.id,docId:flat.id}}}).target.id,right.id);
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const definition = {id:"part", footprint:{pads:[basePad], courtyard:[1,-.5,2,.5]}};
   const anchor = part("anchor","U3",definition.id,0,0), firstPad = pad("first",1.5,0);
   const items = [anchor,firstPad,...Array.from({length:256},(_,i)=>pad("p"+i,i+10,0))];
@@ -233,18 +233,24 @@ globalThis.__testDone = (async () => {
   assert.deepEqual(borrowed.spatial(first.bounds),[firstPad.id]);
   assert.equal(borrowed.spatial(first.bounds),undefined);
 
+  // The macOS jsc helper's timers fire only after its script returns, so a build pauses through the caller's function.
   const controller = new AbortController(), performance = Object.getOwnPropertyDescriptor(globalThis,"performance");
-  let ticks = 0;
+  const timer = globalThis.setTimeout;
+  let ticks = 0, pauses = 0;
+  const yieldTask = () => { pauses++; return Promise.resolve(); };
   Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:() => (ticks += 5)}});
+  globalThis.setTimeout = () => 0;
   try {
-    const preparing = g.prepareSpatial({signal:controller.signal});
+    const preparing = g.prepareSpatial({signal:controller.signal,yieldTask});
     controller.abort();
     assert.equal(await preparing,false,"interrupted work cannot accept a partial spatial projection");
+    assert.equal(await g.prepareSpatial({yieldTask}),true);
+    assert.ok(pauses > 1,"the build paused through the injected function");
   } finally {
+    globalThis.setTimeout = timer;
     if (performance) Object.defineProperty(globalThis,"performance",performance);
     else delete globalThis.performance;
   }
-  assert.equal(await g.prepareSpatial(),true);
   assert.deepEqual(g.spatial(first.bounds),[anchor.id]);
 
   // P0-5 & P1-4: padStack extremes fallback, arc/fill/region/polygon/keepout physical geometry, non-Map geoCache.
@@ -295,4 +301,4 @@ globalThis.__testDone = (async () => {
   assert.ok(cg.spatial([59,-6,71,6]).includes("g-cut"));
 
   console.log("PASS design-query clearance, transformed courtyards and panel copies, copper lands and cuts, authority, cancellation and indexed Undo");
-})();
+});

@@ -145,7 +145,7 @@ async function testBoard(browser,id) {
       const fallback=page.locator(".v3d-fallback");
       await fallback.waitFor();
       assert.match(await fallback.getAttribute("role"),/^alert$/);
-      await fallback.getByRole("button",{name:"Export 3D STEP…"}).waitFor();
+      await fallback.getByRole("button",{name:"Export 3D model…"}).waitFor();
       await fallback.getByRole("button",{name:"Back to 2D"}).click();
       await page.locator(".v3d-canvas").waitFor({state:"detached"});
       assert.deepEqual(errors,[]);

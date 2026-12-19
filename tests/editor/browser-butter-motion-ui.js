@@ -11,13 +11,15 @@ run("motion", async ({browser, profile, shot}) => {
   const {page, errors} = await boot(browser, {...profile, viewport});
   const worker = () => page.evaluate(id=>WaffleExtensions.workers.some(w=>w.pool==="ext:"+id),id);
   const manager = page.getByRole("dialog",{name:"Extensions",exact:true});
-  const inspector = page.locator('dialog.ext-dialog[data-extension="' + id + '"]');
+  // The floating panel is a tool: its content is the panel's body, and its dock tab closes it.
+  const tool = "ext:" + id + ":" + manifest.contributes.panels[0].id;
+  const inspector = page.locator('[data-tool-surface="' + tool + '"]');
   const open = () => page.evaluate(()=>WaffleKeymap.command("motion-inspector.open").run());
   const manage = async (select = true) => {
     await page.evaluate(async()=>{(await WaffleLazy.need("WaffleExtensions")).openManager();});
-    if (select) await manager.locator(".ext-card").filter({hasText:"Motion Inspector"}).click();
+    if (select) await manager.locator(".ui-manager-side [data-extension]").filter({hasText:"Motion Inspector"}).click();
   };
-  const close = () => inspector.getByRole("button",{name:"Close Motion Inspector"}).click();
+  const close = () => page.evaluate(tool => WaffleToolSurface.get(tool).close(), tool);
   try {
     await page.clock.install();
     await page.evaluate(() => WafflePrefs.open("appearance"));
@@ -45,7 +47,7 @@ run("motion", async ({browser, profile, shot}) => {
     await inspector.getByText(/needs the read:motion permission/).waitFor();
     await close();
     await manage();
-    await manager.getByRole("checkbox",{name:"read:motion",exact:true}).check();
+    await manager.getByRole("checkbox",{name:/read:motion/}).check();
     await manager.getByRole("button",{name:"Close",exact:true}).click();
     await open();
     await inspector.getByText("Reduced · the system asks for less motion").waitFor();
@@ -96,7 +98,7 @@ run("motion", async ({browser, profile, shot}) => {
     await inspector.getByText("Always lands at once").waitFor();
     await close();
     await manage();
-    await manager.locator(".ext-detail").getByRole("heading",{name:"Motion Inspector",exact:true}).waitFor();
+    await manager.locator(".ui-manager-bar").getByRole("heading",{name:"Motion Inspector",exact:true}).waitFor();
     await manager.getByRole("button",{name:"Disable",exact:true}).click();
     await manager.getByRole("button",{name:"Enable",exact:true}).waitFor();
     await page.waitForFunction(id=>!WaffleExtensions.workers.some(w=>w.pool==="ext:"+id),id);

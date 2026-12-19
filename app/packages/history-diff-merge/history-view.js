@@ -721,19 +721,7 @@ globalThis.WaffleHistoryView = (() => {
     function copyHash(c) { copy(c.revision).then(ok => host.info?.(ok ? "Copied " + git.short(c.revision) + "." : "Copy is unavailable here.")); }
     function branchAt(c) {
       if (G.WaffleHost?.historyPath) { host.info?.("Imported source history is read-only."); return; }
-      const field = K.field({label: "Branch name", value: ""});
-      const status = el("p", "hv-dialog-status"); status.setAttribute("role", "status");
-      const d = G.WaffleShell.dialog({title: "Create Git branch", label: "Create Git branch",
-        body: [K.propRow("Name", field), K.propRow("At", git.short(c.revision) + " · " + (c.subject || "")), status],
-        actions: [{label: "Cancel"}, {label: "Create branch", primary: true, run: async () => {
-          const name = field.value.trim();
-          if (!name) { status.textContent = "Enter a branch name."; return false; }
-          try { await git.q("createBranch", {name, revision: c.revision, confirm: true}); }
-          catch (error) { status.textContent = error.message; return false; }
-          host.info?.("Created branch " + name + " at " + git.short(c.revision) + ".");
-          load(false); return true;
-        }}]});
-      return d;
+      return G.WaffleGitPicker.createBranch(c, {done: () => load(false)});
     }
     function pairOf() {
       if (!mark) return null;

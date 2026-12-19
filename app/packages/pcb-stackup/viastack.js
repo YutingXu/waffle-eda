@@ -735,7 +735,7 @@ globalThis.WaffleViaStack = (() => {
     };
     for (const it of doc?.items || []) {
       if (it.kind === "pad") push(it, null);
-      else if (it.kind === "part") for (const p of defs?.get?.(it.def)?.footprint?.pads || []) push(p, it);
+      else if (it.kind === "part") for (const p of Waffle.placedFootprint(defs, it, doc)?.pads || []) push(p, it);
     }
     return out;
   }
@@ -847,7 +847,7 @@ globalThis.WaffleViaStack = (() => {
       }
       staggerCheck(doc, keys, c, first, flag, target, L);
     }
-    if (hv && !c) notes.push("The board has no HDI build-up (Design › HDI Via Setup…): drill-pair lamination and controlled-depth checks were skipped.");
+    if (hv && !c) notes.push("The board has no HDI build-up (Design › HDI via setup…): drill-pair lamination and controlled-depth checks were skipped.");
   }
   // Staggered microvias of one net on adjacent pairs that share a layer must sit at least
   // minStagger apart (centre to centre) so neither lands on the other's dimple.
@@ -935,10 +935,10 @@ globalThis.WaffleViaStack = (() => {
   const copy = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   const newId = () => globalThis.Waffle.id();
   const BUILTIN = Object.freeze([
-    {id:"stock-030-015-tented", name:"0.3/0.15 Tented", diameter:.3, drill:.15, ipc4761:"I", ipcSides:"both", tent:{top:true, bottom:true}, comment:"Small signal via, mask over both sides."},
-    {id:"stock-045-020-through", name:"0.45/0.2 Through", diameter:.45, drill:.2, comment:"General through via; mask follows the output setting."},
+    {id:"stock-030-015-tented", name:"0.3/0.15 tented", diameter:.3, drill:.15, ipc4761:"I", ipcSides:"both", tent:{top:true, bottom:true}, comment:"Small signal via, mask over both sides."},
+    {id:"stock-045-020-through", name:"0.45/0.2 through", diameter:.45, drill:.2, comment:"General through via; mask follows the output setting."},
     {id:"stock-blind-12-uvia", name:"Blind 1-2 µvia 0.25/0.1", diameter:.25, drill:.1, fromLayer:"Top", toLayer:"Inner 1", microvia:true, ipc4761:"VII", comment:"Laser microvia, Top to the first inner layer, copper filled."},
-    {id:"stock-vip-035-020", name:"VIP 0.35/0.2 Filled+Capped", diameter:.35, drill:.2, ipc4761:"VII", viaInPad:true, comment:"Via-in-pad, IPC-4761 Type VII (filled and capped)."}
+    {id:"stock-vip-035-020", name:"VIP 0.35/0.2 filled+capped", diameter:.35, drill:.2, ipc4761:"VII", viaInPad:true, comment:"Via-in-pad, IPC-4761 Type VII (filled and capped)."}
   ].map(t => Object.freeze({...t, builtin:true})));
   function cleanTemplate(raw) {
     if (!plain(raw)) throw Error("A via template must be an object.");
@@ -1341,44 +1341,28 @@ globalThis.WaffleViaStack = (() => {
 
   // ---------------------------------------------------------------- dialogs
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function button(text, act, cls, title) {const b = el("button", text, cls); if (!b.classList.contains("ui-segment")) b.classList.add("ui-button"); b.type = "button"; b.onclick = act; if (title) b.title = title; return b;}
-  function selectOf(options, value, label) {
-    const s = el("select", null, "ui-field", {"aria-label":label});
-    for (const [v, t] of options) s.add(new Option(t, v));
-    s.value = value; return s;
-  }
   function unitsFor(ctx) {
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     return {unit, show:mm => U ? String(U.value(mm, unit)) : String(round(mm)), parse:t => U ? U.parse(t, unit) : Number(t),
       fmt:mm => U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : round(mm) + "mm"};
   }
-  // The editor panel shared by the Via Stack dialog and the template library.
-  // state: a via-like object edited in place. Returns {node, paint}.
+  // The stack editor shared by the Via stack dialog and the template library: the settings rail beside the
+  // cross-section stage (the library's rail and stage). state: a via-like object edited in place. A read-only editor
+  // draws its controls disabled. opt.header heads the rail; opt.kit is the UI kit its caller loaded. Returns {node, paint}.
   function stackEditor(state, ctx, onChange, opt = {}) {
-    const doc = ctx.doc, defs = ctx.defs, u = unitsFor(ctx), keys = keysOf(doc, state, defs), readOnly = !!opt.readOnly;
-    const root = el("div", null, "vs-editor"), form = el("div", null, "vs-form"), side = el("div", null, "vs-side");
-    const stageHead = el("div", null, "vs-stage-head"), stageChip = el("span", "", "ui-badge");
-    stageHead.append(el("h3", "Cross-Section"), stageChip);
-    const diagramWell = el("div", null, "vs-diagram-well");
-    const pic = el("div", null, "vs-section"), metrics = el("div", null, "vs-metrics");
-    diagramWell.append(pic, metrics);
-    const msgs = el("ul", null, "vs-msgs", {"aria-live":"polite"});
-    side.append(stageHead, diagramWell, msgs);
-    const formScroll = el("div", null, "vs-form-wrap");
-    if (opt.header) formScroll.append(opt.header);
-    formScroll.append(form);
-    root.append(formScroll, el("div", null, "vs-stage-sep"), side);
+    const K = opt.kit, doc = ctx.doc, defs = ctx.defs, u = unitsFor(ctx), keys = keysOf(doc, state, defs), readOnly = !!opt.readOnly;
+    const node = el("div", null, "ui-split-workspace vs-editor"), side = el("div", null, "ui-workspace-controls"), blocks = el("div");
+    const stage = el("div", null, "ui-workspace-stage");
+    const stageChip = K.badge("");
+    const well = el("div", null, "ui-cad-well vs-section", {"data-face":"paper"}), metrics = el("div", null, "ui-stat-grid vs-metrics"), msgs = el("div", null, "vs-msgs", {"aria-live":"polite"});
+    stage.append(K.section("Cross-section", {actions:[stageChip]}, well, metrics), msgs);
+    if (opt.header) blocks.append(opt.header);
+    side.append(blocks); node.append(side, stage);
     const changed = () => {if (readOnly) return; onChange?.(); paint();};
-    const propRow = (caption, control) => {
-      const r = el(control?.matches?.("input,select,textarea,.ui-field-measure") ? "label" : "div", null, "ui-prop-row vs-prop-row");
-      r.append(el("span", caption), control);
-      return r;
-    };
-    const numMeasure = (label, get, set, o = {}) => {
-      const i = el("input", null, "ui-field ui-field-number", {type:"text", inputmode:"decimal", "aria-label":label, ...(o.placeholder ? {placeholder:o.placeholder} : {})});
-      i.dataset.unit = u.unit;
-      i.readOnly = readOnly;
-      i.value = get() == null ? "" : u.show(get());
+    // A length in the board's unit, inside its field.
+    const length = (get, set, o = {}) => {
+      const box = K.field({value:get() == null ? "" : u.show(get()), unit:u.unit, placeholder:o.placeholder, disabled:readOnly, label:o.label}), i = box.querySelector("input");
+      i.classList.add("ui-field-number"); i.inputMode = "decimal"; i.dataset.unit = u.unit;
       i.onchange = () => {
         if (readOnly) return;
         const t = i.value.trim();
@@ -1387,42 +1371,37 @@ globalThis.WaffleViaStack = (() => {
         if (!Number.isFinite(v) || v < (o.min ?? 0)) {i.value = get() == null ? "" : u.show(get()); i.setCustomValidity?.("Enter a length"); return;}
         i.setCustomValidity?.(""); set(round(v)); changed(); i.value = u.show(get());
       };
-      const m = el("span", null, "ui-field-measure");
-      m.append(i, el("span", u.unit, "ui-field-unit"));
-      return m;
+      return box;
     };
-    const sec = (title, ...rows) => {
-      const s = el("section", null, "ui-section vs-sec"), h = el("div", null, "ui-section-head"), b = el("div", null, "vs-sec-rows");
-      h.append(el("h3", title, "ui-section-title"));
-      b.append(...rows); s.append(h, b); return s;
-    };
+    const select = (options, value, label) => K.select(options, {value, label, disabled:readOnly});
+    // A captioned on/off: the caption names it, the box stands alone (its qualifier is the row's help).
+    const box = (checked, onChange) => {const c = K.checkbox("", {checked, disabled:readOnly, onChange}).querySelector("input"); return c;};
     const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
     function paint() {
       const r = validate(state, doc, {defs, project:ctx.project, rules:opt.rules});
       const t = ipcOf(state);
       stageChip.textContent = t.id === "none" ? cap(r.microvia ? "Microvia" : r.kind) : "IPC-4761 " + ipcCode(state) + " · " + t.label.replace(/^Type \S+ · /, "");
-      pic.innerHTML = section(state, doc, defs, {format:u.fmt});
+      well.innerHTML = section(state, doc, defs, {format:u.fmt});
       const minRing = r.rings.filter(x => x.ring != null).reduce((m, x) => Math.min(m, x.ring), Infinity);
       const metric = (lbl, val, bad) => {
-        const box = el("div", null, "vs-metric");
-        box.append(el("span", lbl), el("strong", val, bad ? "vs-bad" : ""));
-        return box;
+        const cell = el("div", null, "ui-stat-cell"), value = el("span", val, "ui-stat-value");
+        if (bad) value.dataset.tone = "danger";
+        cell.append(el("span", lbl, "ui-stat-label"), value);
+        return cell;
       };
       metrics.replaceChildren(
-        metric("Aspect Ratio", Number.isFinite(r.aspect) ? r.aspect.toFixed(2) + ":1" : "—", r.aspect > r.maxAspect + EPS),
-        metric("Annular Ring", Number.isFinite(minRing) ? u.fmt(minRing) : "—", r.messages.some(m => m.code === "ring" || m.code === "land")),
+        metric("Aspect ratio", Number.isFinite(r.aspect) ? r.aspect.toFixed(2) + ":1" : "—", r.aspect > r.maxAspect + EPS),
+        metric("Annular ring", Number.isFinite(minRing) ? u.fmt(minRing) : "—", r.messages.some(m => m.code === "ring" || m.code === "land")),
         metric("Barrel", u.fmt(r.depth), false));
-      msgs.replaceChildren();
-      const vsTone = {error:"danger", warning:"warning", info:"info"};
-      const vsNotice = (text, level) => { const li = el("li", null, "ui-notice vs-msg", {"data-tone": vsTone[level] || level}); li.append(el("span", null, "ui-dot", {"aria-hidden":"true"}), el("span", text, "ui-notice-text")); return li; };
-      for (const m of r.messages) msgs.append(vsNotice(m.text, m.level));
-      if (!r.messages.some(m => m.level !== "info")) msgs.prepend(vsNotice("No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1).", "success"));
+      const tone = {error:"danger", warning:"warning", info:"info"};
+      const notes = r.messages.map(m => K.notice({tone:tone[m.level] || m.level, text:m.text}));
+      if (!r.messages.some(m => m.level !== "info")) notes.unshift(K.notice({tone:"success", text:"No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1)."}));
+      msgs.replaceChildren(...notes);
       table();
     }
-    // Dimensions & Span section.
+    // Dimensions and span.
     const spanOpts = [...keys.map(k => [k, k]), ...spanOf(state).filter(k => !keys.includes(k)).map(k => [k, k + " (not in stack)"])];
-    const from = selectOf(spanOpts, spanOf(state)[0], "Start layer"), to = selectOf(spanOpts, spanOf(state)[1], "End layer");
-    from.disabled = to.disabled = readOnly;
+    const from = select(spanOpts, spanOf(state)[0], "Start layer"), to = select(spanOpts, spanOf(state)[1], "End layer");
     const setSpan = () => {
       if (readOnly) return;
       const a = from.value, b = to.value;
@@ -1432,63 +1411,46 @@ globalThis.WaffleViaStack = (() => {
       changed();
     };
     from.onchange = to.onchange = setSpan;
-    const spanBox = el("div", null, "vs-inline");
+    const spanBox = el("div", null, "vs-span");
     spanBox.append(from, el("span", "→", "vs-arrow"), to);
-    const drillM = numMeasure("Drill", () => state.drill, v => {state.drill = v;}, {min:.01, placeholder:"Drill"});
-    const diaM = numMeasure("Pad diameter", () => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01, placeholder:"Pad"});
-    const drillRow = propRow("Drill", drillM);
-    const diaRow = propRow("Pad diameter", diaM);
-    const simpleShape = selectOf(SHAPES, state.shape || "round", "Pad shape");
-    simpleShape.disabled = readOnly;
+    const drillRow = K.propRow("Drill", length(() => state.drill, v => {state.drill = v;}, {min:.01, placeholder:"Drill", label:"Drill"}));
+    const diaRow = K.propRow("Pad diameter", length(() => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01, placeholder:"Pad", label:"Pad diameter"}));
+    const simpleShape = select(SHAPES, state.shape || "round");
     simpleShape.onchange = () => {if (readOnly) return; if (simpleShape.value === "round") delete state.shape; else state.shape = simpleShape.value; changed();};
-    const shapeRow = propRow("Pad shape", simpleShape);
-    const modeSeg = el("div", null, "ui-segmented vs-modes", {role:"radiogroup", "aria-label":"Pad stack mode"});
-    const modeBtns = MODES.map(([m, label]) => {
-      const b = button(m === "tmb" ? "Top-Mid-Bot" : m === "full" ? "Full Stack" : label, () => {if (readOnly) return; setMode(state, m, keys); changed(); syncModes();}, "vs-mode ui-segment", label);
-      b.setAttribute("role", "radio"); b.disabled = readOnly; return [m, b];
-    });
-    modeSeg.append(...modeBtns.map(x => x[1]));
-    const tableWrap = el("div", null, "vs-table-wrap"), tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer"});
-    tableWrap.append(tbl);
+    const shapeRow = K.propRow("Pad shape", simpleShape);
+    const MODE_WORDS = {simple:"Simple", tmb:"Top-Mid-Bot", full:"Full stack"};
+    const modeSeg = K.segmented(MODES.map(([m]) => [m, MODE_WORDS[m]]), {value:modeOf(state), label:"Pad stack mode", onChange:m => {setMode(state, m, keys); changed(); syncModes();}});
+    modeSeg.classList.add("vs-modes");
+    for (const b of modeSeg.children) {b.title = MODES.find(([m]) => m === b.value)[1]; b.disabled = readOnly;}
+    const tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer"});
     const syncModes = () => {
       const mode = modeOf(state);
-      for (const [m, b] of modeBtns) {
-        b.setAttribute("aria-checked", String(mode === m));
-        b.tabIndex = !readOnly && mode === m ? 0 : -1;
-      }
+      modeSeg.select(mode);
       diaRow.hidden = mode !== "simple";
       shapeRow.hidden = mode !== "simple";
-      tableWrap.hidden = mode === "simple";
+      tbl.hidden = mode === "simple";
     };
-    const micro = el("input", null, "ui-checkbox", {type:"checkbox", "aria-label":"Laser microvia"});
-    micro.checked = isMicrovia(state, keys); micro.disabled = readOnly;
-    micro.onchange = () => {if (readOnly) return; state.microvia = micro.checked; changed();};
-    const ml = el("label", null, "ui-checkbox-row vs-check"); ml.append(micro, el("span", "Laser microvia (single dielectric)"));
-    form.append(sec("Dimensions & Span", propRow("Layer span", spanBox), drillRow, diaRow, shapeRow, propRow("Pad stack", modeSeg), tableWrap, propRow("", ml)));
+    const micro = box(isMicrovia(state, keys), on => {if (readOnly) return; state.microvia = on; changed();});
+    blocks.append(K.section("Dimensions and span", {}, K.propRow("Layer span", spanBox), drillRow, diaRow, shapeRow, K.propRow("Pad stack", modeSeg), tbl,
+      K.propRow("Laser microvia", micro, {help:"Single dielectric."})));
     function table() {
       const mode = modeOf(state), span = layersIn(state, keys);
       if (mode === "simple") {tbl.replaceChildren(); return;}
       const rows = mode === "tmb" ? [["Top" + (span[0] !== "Top" ? " · " + span[0] : ""), "Top"], ["Middle", "Mid"], ["Bottom" + (span.at(-1) !== "Bottom" ? " · " + span.at(-1) : ""), "Bottom"]] : span.map(k => [k, k]);
       tbl.replaceChildren();
       const h = el("tr");
-      for (const t of ["Layer", "Diameter (" + u.unit + ")", "Shape", "Ring"]) h.append(el("th", t, null, {scope:"col"}));
+      for (const t of ["Layer", "Diameter", "Shape", "Ring"]) h.append(el("th", t, null, {scope:"col"}));
       const thead = el("thead"); thead.append(h); const body = el("tbody"); tbl.append(thead, body);
       for (const [label, key] of rows) {
         if (mode === "tmb" && key === "Mid" && span.length < 3) continue;
         const tr = el("tr"), row = key ? state.padStack?.[key] : null, d = row?.diameter ?? state.diameter;
         const layerFor = key === "Top" && mode === "tmb" ? span[0] : key === "Bottom" && mode === "tmb" ? span.at(-1) : key === "Mid" ? span[1] : key;
         const cut = layerFor && backdrilled(state, layerFor);
-        const inp = el("input", null, "vs-num ui-field ui-field-number", {type:"text", inputmode:"decimal", "aria-label":"Diameter on " + label});
-        inp.dataset.unit = u.unit; inp.value = u.show(d); inp.readOnly = readOnly;
-        inp.onchange = () => {
-          if (readOnly) return;
-          const v = u.parse(inp.value);
-          if (!(v > 0)) {inp.value = u.show(d); return;}
-          if (!key) state.diameter = round(v); else {state.padStack[key] = {...state.padStack[key], diameter:round(v)}; sync(state, keys);}
-          changed();
-        };
-        const shape = selectOf(SHAPES, (key ? row?.shape : state.shape) || "round", "Shape on " + label);
-        shape.disabled = readOnly;
+        const dia = length(() => d, v => {
+          if (!(v > 0)) return;
+          if (!key) state.diameter = v; else {state.padStack[key] = {...state.padStack[key], diameter:v}; sync(state, keys);}
+        }, {label:"Diameter on " + label, min:1e-9});
+        const shape = select(SHAPES, (key ? row?.shape : state.shape) || "round", "Shape on " + label);
         shape.onchange = () => {
           if (readOnly) return;
           if (!key) {if (shape.value === "round") delete state.shape; else state.shape = shape.value;}
@@ -1496,20 +1458,18 @@ globalThis.WaffleViaStack = (() => {
           changed();
         };
         const ring = round((d - (state.drill || 0)) / 2);
-        tr.append(el("td", label + (cut ? " · cut" : ""), cut ? "vs-cut" : ""), wrapTd(inp), wrapTd(shape), el("td", cut ? "—" : u.fmt(ring), ring <= 0 ? "vs-bad" : ""));
+        tr.append(el("td", label + (cut ? " · cut" : ""), cut ? "vs-bad" : ""), wrapTd(dia), wrapTd(shape), el("td", cut ? "—" : u.fmt(ring), ring <= 0 ? "vs-bad" : ""));
         body.append(tr);
       }
     }
     const wrapTd = n => {const td = el("td"); td.append(n); return td;};
     // Protection (IPC-4761), tenting and via-in-pad.
-    const ipc = selectOf(IPC_IDS.map(id => [id, IPC[id].label]), ipcOf(state).id, "IPC-4761 type");
-    ipc.disabled = readOnly;
-    const sidesSel = selectOf([["both", "Both sides (-b)"], ["top", "Top only (-a)"], ["bottom", "Bottom only (-a)"]], state.ipcSides || "both", "Sides the type applies to");
-    sidesSel.disabled = readOnly;
-    const sidesRow = propRow("Applied sides", sidesSel);
+    const ipc = select(IPC_IDS.map(id => [id, IPC[id].label]), ipcOf(state).id);
+    const sidesSel = select([["both", "Both sides (-b)"], ["top", "Top only (-a)"], ["bottom", "Bottom only (-a)"]], state.ipcSides || "both");
+    const sidesRow = K.propRow("Applied sides", sidesSel);
     const tents = {};
     const maskRow = s => {
-      const sel = selectOf([["", "Follow output"], ["tented", "Tented"], ["open", "Open"]], typeof state.tent?.[s] === "boolean" ? (state.tent[s] ? "tented" : "open") : "", (s === "top" ? "Top" : "Bottom") + " mask");
+      const sel = select([["", "Follow output"], ["tented", "Tented"], ["open", "Open"]], typeof state.tent?.[s] === "boolean" ? (state.tent[s] ? "tented" : "open") : "");
       sel.onchange = () => {
         if (readOnly) return;
         state.tent = {...(state.tent || {})};
@@ -1518,7 +1478,7 @@ globalThis.WaffleViaStack = (() => {
         changed();
       };
       tents[s] = sel;
-      return propRow(s === "top" ? "Top mask" : "Bottom mask", sel);
+      return K.propRow(s === "top" ? "Top mask" : "Bottom mask", sel);
     };
     const topMaskRow = maskRow("top"), botMaskRow = maskRow("bottom");
     const syncIpc = () => {
@@ -1528,82 +1488,72 @@ globalThis.WaffleViaStack = (() => {
     };
     ipc.onchange = () => {if (readOnly) return; if (ipc.value === "none") {delete state.ipc4761; delete state.ipcSides;} else state.ipc4761 = ipc.value; syncIpc(); changed();};
     sidesSel.onchange = () => {if (readOnly) return; state.ipcSides = sidesSel.value; syncIpc(); changed();};
-    const vip = el("input", null, "ui-checkbox", {type:"checkbox"}); vip.checked = !!state.viaInPad; vip.disabled = readOnly;
-    vip.onchange = () => {if (readOnly) return; if (vip.checked) state.viaInPad = true; else delete state.viaInPad; changed();};
-    const vipL = el("label", null, "ui-checkbox-row vs-check"); vipL.append(vip, el("span", "Via-in-pad (requires Type VII)"));
-    form.append(sec("Protection (IPC-4761)", propRow("IPC-4761 type", ipc), sidesRow, topMaskRow, botMaskRow, propRow("", vipL)));
-    // Back-drill (supports top, bottom, or both sides independently).
-    const bdSectionRows = [];
+    const vip = box(!!state.viaInPad, on => {if (readOnly) return; if (on) state.viaInPad = true; else delete state.viaInPad; changed();});
+    blocks.append(K.section("Protection (IPC-4761)", {}, K.propRow("IPC-4761 type", ipc), sidesRow, topMaskRow, botMaskRow, K.propRow("Via-in-pad", vip, {help:"Requires Type VII."})));
+    // Back-drill: one caption for the two sides, each with its stop layer, stub and tool when ticked.
+    const bdRows = [];
     for (const side of ["top", "bottom"]) {
       const curSide = () => backdrillsOf(state).find(b => b.side === side) || null;
-      const defaultStop = defaultBackdrillStop(keys, side);
-      const cur = curSide();
-      const onBox = el("input", null, "ui-checkbox", {type:"checkbox"}); onBox.checked = !!cur; onBox.disabled = readOnly;
+      const defaultStop = defaultBackdrillStop(keys, side), cur = curSide(), Side = side === "top" ? "Top" : "Bottom";
       const stopOpts = keys.map(k => [k, "Keep " + k]);
       if (cur?.toLayer && !keys.includes(cur.toLayer)) stopOpts.push([cur.toLayer, "Keep " + cur.toLayer + " (not in stack)"]);
-      const stopSel = selectOf(stopOpts, cur?.toLayer || defaultStop, (side === "top" ? "Top" : "Bottom") + " stop layer (stays connected)");
-      stopSel.disabled = readOnly;
-      const sideFields = el("div", null, "vs-sec-rows");
+      const stopSel = select(stopOpts, cur?.toLayer || defaultStop, Side + " stop layer (stays connected)");
+      const sideFields = el("div");
       const writeSide = patch => {
         if (readOnly) return;
         const c = curSide();
         patchBackdrillSide(state, side, patch, c?.toLayer || stopSel.value || defaultStop);
         changed();
       };
-      onBox.onchange = () => {
+      const on = K.checkbox(side === "top" ? "From top" : "From bottom", {checked:!!cur, disabled:readOnly, onChange:checked => {
         if (readOnly) return;
-        if (onBox.checked) writeSide({});
+        if (checked) writeSide({});
         else {setBackdrillSide(state, side, null); changed();}
-        sideFields.hidden = !onBox.checked;
-      };
+        sideFields.hidden = !checked;
+      }});
       stopSel.onchange = () => writeSide({toLayer:stopSel.value});
-      const stubM = numMeasure((side === "top" ? "Top" : "Bottom") + " max stub", () => curSide()?.stubMax ?? .2, v => writeSide({stubMax:v}), {placeholder:"Stub"});
-      const toolM = numMeasure((side === "top" ? "Top" : "Bottom") + " tool ⌀", () => curSide()?.diameter ?? null, v => writeSide({diameter:v}), {optional:true, placeholder:"Auto"});
-      sideFields.append(propRow("Stop layer", stopSel), propRow("Max stub", stubM), propRow("Tool ⌀", toolM));
-      sideFields.hidden = !curSide();
-      const lbl = el("label", null, "ui-checkbox-row vs-check");
-      lbl.append(onBox, el("span", side === "top" ? "Back-drill from top" : "Back-drill from bottom"));
-      bdSectionRows.push(propRow("", lbl), sideFields);
+      sideFields.append(K.propRow("Stop layer", stopSel), K.propRow("Max stub", length(() => curSide()?.stubMax ?? .2, v => writeSide({stubMax:v}), {placeholder:"Stub", label:Side + " max stub"})),
+        K.propRow("Tool ⌀", length(() => curSide()?.diameter ?? null, v => writeSide({diameter:v}), {optional:true, placeholder:"Auto", label:Side + " tool ⌀"})));
+      sideFields.hidden = !cur;
+      bdRows.push(K.propRow(side === "top" ? "Back-drill" : "", on), sideFields);
     }
-    form.append(sec("Back-Drill", ...bdSectionRows));
+    blocks.append(K.section("Back-drill", {}, ...bdRows));
     syncModes(); syncIpc(); paint();
-    return {node:root, paint};
+    return {node, paint};
   }
 
-  // Via Stack dialog for the selected vias (Altium's via Properties panel).
-  function open(ctx) {
+  // Via stack dialog for the selected vias (Altium's via Properties panel).
+  async function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to edit via stacks."); return null;}
     const ids = new Set(ctx.via ? [ctx.via.id] : ctx.selection?.() || []);
     const vias = doc.items.filter(i => i.kind === "via" && ids.has(i.id));
     if (!vias.length) return templatesDialog(ctx);
+    const K = await WaffleLazy.need("WaffleUIKit");
     const state = JSON.parse(JSON.stringify(vias[0]));
-    const d = el("dialog", null, "ui-dialog work-dialog vs-dialog", {"aria-label":"Via stack"});
-    const head = el("div", null, "vs-head");
-    head.append(el("h2", "Via Stack", "ui-dialog-title"), el("span", vias.length === 1 ? "Via " + (vias[0].net || "(no net)") : vias.length + " vias · edits apply to all", "vs-sub"));
-    const tplRow = el("div", null, "vs-row vs-tpl");
-    const list = templates(doc, ctx.project), tplSel = selectOf([["", "— No template —"], ...list.map(t => [t.id, t.name + (t.source === "builtin" ? " (stock)" : t.source === "project" ? " (project)" : "")])], state.template && find(doc, state.template, ctx.project) ? state.template : "", "Via template");
-    let editor;
-    const body = el("div", null, "vs-body");
+    const list = templates(doc, ctx.project);
+    const tplSel = K.select([["", "No template"], ...list.map(t => [t.id, t.name + (t.source === "builtin" ? " (stock)" : t.source === "project" ? " (project)" : "")])], {value:state.template && find(doc, state.template, ctx.project) ? state.template : ""});
+    let d = null;
     // Editing the construction detaches the via from its template.
-    const mount = () => {editor = stackEditor(state, ctx, () => {delete state.template; tplSel.value = "";}); body.replaceChildren(editor.node);};
+    const mount = () => {
+      const editor = stackEditor(state, ctx, () => {delete state.template; tplSel.value = "";}, {kit:K});
+      if (vias.length > 1) editor.node.querySelector(".ui-workspace-controls > div").prepend(el("p", "Edits apply to all."));
+      return editor.node;
+    };
     tplSel.onchange = () => {
       const t = find(doc, tplSel.value, ctx.project);
       if (t) applyTemplate(state, t); else delete state.template;
-      mount(); tplSel.value = t ? t.id : "";
+      d.update({body:[mount()]}); tplSel.value = t ? t.id : "";
     };
-    tplRow.append(el("span", "Template", "vs-k"), tplSel,
-      button("Save as template…", () => {
-        const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
-        if (!name) return;
-        try {let t; ctx.edit(() => {t = addTemplate(doc, fromVia(state, {name}));}, undefined, TEMPLATES(doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
-        catch (e) {ctx.info?.(e.message);}
-      }, "", "Store this construction as a board via template"),
-      button("Templates…", () => {d.close(); templatesDialog(ctx);}, "", "Open the via template library"));
-    mount();
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const save = button("Apply", () => {
-      if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return;}
+    const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:() => {
+      const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
+      if (!name) return;
+      try {let t; ctx.edit(() => {t = addTemplate(doc, fromVia(state, {name}));}, undefined, TEMPLATES(doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
+      catch (e) {ctx.info?.(e.message);}
+    }});
+    const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
+    const apply = () => {
+      if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return false;}
       try {
         ctx.edit(() => {
           for (const v of vias) {
@@ -1612,33 +1562,26 @@ globalThis.WaffleViaStack = (() => {
           }
         }, undefined, [{doc, items:vias}]);
         ctx.info?.("Via stack applied to " + vias.length + " via" + (vias.length === 1 ? "" : "s"));
-        d.close();
-      } catch (e) {ctx.info?.(e.message);}
-    });
-    save.dataset.variant = "primary";
-    actions.append(button("Cancel", () => d.close()), save);
-    body.classList.add("ui-dialog-body");
-    d.append(head, tplRow, body, actions);
-    d.addEventListener("close", () => d.remove(), {once:true});
-    document.body.append(d); globalThis.WaffleShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
+      } catch (e) {ctx.info?.(e.message); return false;}
+    };
+    d = WaffleShell.dialog({title:"Via stack · " + (vias.length === 1 ? vias[0].net || "(no net)" : vias.length + " vias"), size:"large", height:720, labelWidth:120, className:"vs-dialog",
+      toolbar:[K.toolbarField("Template", tplSel), saveAs, "->", library], body:[mount()], initialFocus:tplSel,
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", default:false, run:apply}]});
     return d;
   }
 
-  // Via template library (Design › Via Templates…).
-  function templatesDialog(ctx) {
+  // Via template library (Design › Via templates…): the template tree beside the shared stack editor.
+  async function templatesDialog(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to manage via templates."); return null;}
+    const K = await WaffleLazy.need("WaffleUIKit");
     const u = unitsFor(ctx), P = physical(doc, ctx.defs);
-    let lib = cleanLibrary(plain(doc.viaTemplates) ? doc.viaTemplates : null), dirty = false;
+    let lib = cleanLibrary(plain(doc.viaTemplates) ? doc.viaTemplates : null), dirty = false, d = null;
     const all = () => [...lib.list.map(t => Object.defineProperty({...t}, "source", {value:"board"})), ...templates(null, ctx.project).filter(t => !lib.list.some(x => x.id === t.id))];
     let current = lib.list[0]?.id || BUILTIN[0].id, query = "";
     const collapsed = new Set();
-    const d = el("dialog", null, "ui-dialog work-dialog vs-dialog vs-lib", {"aria-label":"Via templates"});
-    const head = el("div", null, "vs-head");
-    const headSpacer = el("span", null, "vs-spacer");
-    const newBtn = button("New template", () => {const t = cleanTemplate({name:uniqueName("New via"), diameter:.6, drill:.3}); lib.list.push(t); current = t.id; touch();}, "", "Create a new board via template");
-    newBtn.dataset.size = "sm";
-    const importBtn = button("Import…", async () => {
+    const newBtn = K.button("New template", {variant:"quiet", size:"sm", title:"Create a new board via template", run:() => {const t = cleanTemplate({name:uniqueName("New via"), diameter:.6, drill:.3}); lib.list.push(t); current = t.id; touch();}});
+    const importBtn = K.button("Import…", {variant:"quiet", size:"sm", run:async () => {
       try {
         const text = await loadText(ctx, [".waffle-vias", ".json"]); if (text == null) return;
         const raw = JSON.parse(text); if (raw?.format !== "atrium-via-templates") throw Error("Choose a Waffle via template file.");
@@ -1646,44 +1589,21 @@ globalThis.WaffleViaStack = (() => {
         for (const t of inc.list) {lib.list = lib.list.filter(x => x.id !== t.id); lib.list.push(t);}
         touch(); ctx.info?.(inc.list.length + " via templates imported");
       } catch (e) {ctx.info?.(e.message);}
-    }); importBtn.dataset.size = "sm";
-    const exportBtn = button("Export…", () => {
+    }});
+    const exportBtn = K.button("Export…", {variant:"quiet", size:"sm", run:() => {
       saveText(ctx, (doc.name || "board").replace(/[\\/:*?"<>|]/g, "-") + ".waffle-vias", JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(lib)}, null, 2)).catch(e => ctx.info?.(e.message));
-    }); exportBtn.dataset.size = "sm";
-    head.append(el("h2", "Via Templates", "ui-dialog-title"), el("span", doc.name || "Board", "vs-sub"), headSpacer, newBtn, importBtn, exportBtn, el("span", P.keys.length + "-layer · " + u.fmt(P.total), "ui-badge"));
-    // Rules-style left tree column (resizable with .ui-splitter, no dividers around defaults).
-    const left = el("div", null, "vs-nav"), findWrap = el("div", null, "vs-tree-find"), tree = el("div", null, "ui-list vs-tree", {role:"tree", "aria-label":"Via templates"});
-    const search = el("input", null, "ui-field", {type:"search", placeholder:"Filter templates…", "aria-label":"Filter via templates"});
-    const countNode = el("span", "", "ui-search-count");
-    const searchWrap = globalThis.WaffleUI?.searchField ? globalThis.WaffleUI.searchField(search, {cls:"vs-search", type:true, accessory:countNode}) : search;
-    const setSearchCount = text => {
-      if (searchWrap.setCount) searchWrap.setCount(text);
-      else {
-        countNode.textContent = text == null ? "" : String(text);
-        searchWrap.style?.setProperty?.("--ui-search-count-w", countNode.textContent.length + "ch");
-      }
-    };
-    search.oninput = () => {query = search.value.trim().toLowerCase(); paintList();};
-    findWrap.append(searchWrap);
-    left.append(findWrap, tree);
-    const splitter = el("div", null, "ui-splitter vs-splitter", {role:"separator", "aria-orientation":"vertical", "aria-label":"Resize templates list", tabindex:"0"});
-    const right = el("div", null, "vs-detail");
-    const body = el("div", null, "vs-lib-body ui-dialog-body"); body.append(left, splitter, right);
+    }});
+    // The template tree beside the editor; the splitter on the side list's edge resizes it.
+    const side = el("div", null, "ui-manager-side vs-nav"), tree = el("div", null, "ui-list ui-manager-side-list vs-tree", {role:"tree", "aria-label":"Via templates"});
+    const search = K.search({placeholder:"Filter templates", label:"Filter via templates", onInput:value => {query = value.trim().toLowerCase(); paintList();}});
+    const main = el("div", null, "ui-manager-main"), body = el("div", null, "ui-split-manager vs-lib-body");
     let navW = 244;
-    const clampW = w => Math.round(Math.max(180, Math.min(380, w)));
-    const applyW = w => {navW = clampW(w); body.style.setProperty("--vs-nav-w", navW + "px"); splitter.setAttribute("aria-valuenow", String(navW));};
+    const applyW = w => {navW = Math.round(Math.max(180, Math.min(380, w))); body.style.setProperty("--ui-manager-side", navW + "px"); splitter.setAttribute("aria-valuenow", String(navW));};
+    const splitter = K.splitter({label:"Resize templates list", onResize:dx => applyW(navW + dx)});
+    splitter.classList.add("vs-splitter");
     splitter.setAttribute("aria-valuemin", "180"); splitter.setAttribute("aria-valuemax", "380"); applyW(navW);
-    splitter.addEventListener("pointerdown", e => {
-      if (e.button !== 0) return;
-      e.preventDefault(); splitter.classList.add("is-dragging");
-      const startX = e.clientX, startW = left.getBoundingClientRect().width || navW;
-      globalThis.WafflePointerDrag?.follow(splitter, e, {move: ev => applyW(startW + (ev.clientX - startX)), end: () => splitter.classList.remove("is-dragging")});
-    });
     splitter.addEventListener("dblclick", () => applyW(244));
-    splitter.addEventListener("keydown", e => {
-      if (e.key === "ArrowLeft") {e.preventDefault(); applyW(navW - 16);}
-      else if (e.key === "ArrowRight") {e.preventDefault(); applyW(navW + 16);}
-    });
+    side.append(search, tree, splitter); body.append(side, main);
     function uniqueName(base) {const names = new Set(all().map(t => t.name.toLowerCase())); let n = base, i = 2; while (names.has(n.toLowerCase())) n = base + " " + i++; return n;}
     function touch() {dirty = true; paintList(); paintDetail();}
     function shortMeta(t) {
@@ -1691,9 +1611,13 @@ globalThis.WaffleViaStack = (() => {
       return round(t.diameter) + "/" + round(t.drill);
     }
     const sel = (ctx.selection?.() || []).map(id => doc.items.find(i => i.id === id)).filter(i => i?.kind === "via");
-    let applyBtn = null;
+    const applyAction = {label:"Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), role:"utility", run:() => {
+      try {const tt = all().find(x => x.id === current); if (!tt) return false; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
+      catch (e) {ctx.info?.(e.message);}
+      return false;
+    }};
     const syncApply = () => {
-      if (applyBtn) applyBtn.disabled = !sel.length || current === "__defaults__" || !all().some(x => x.id === current);
+      if (applyAction.button) applyAction.button.disabled = !sel.length || current === "__defaults__" || !all().some(x => x.id === current);
     };
     const treeRows = () => [...tree.querySelectorAll(".ui-tree-row")];
     const focusNode = id => {
@@ -1707,63 +1631,46 @@ globalThis.WaffleViaStack = (() => {
       tree.replaceChildren();
       const allItems = all();
       const items = allItems.filter(t => !query || t.name.toLowerCase().includes(query) || describe(t, u.fmt).toLowerCase().includes(query));
-      setSearchCount(query ? items.length + " of " + allItems.length : "");
+      search.setCount(query ? items.length + " of " + allItems.length : "");
       if (query && !items.length) {
-        const empty = el("div", null, "ui-empty", {"data-centred":""});
-        empty.append(el("p", "No matching templates", "ui-empty-title"), el("p", "Try a different name, drill size, or type."));
-        const acts = el("div", null, "ui-empty-actions");
-        const clr = button("Clear filter", () => {search.value = ""; query = ""; paintList(); search.focus();});
-        clr.dataset.size = "sm";
-        acts.append(clr); empty.append(acts);
-        tree.append(empty);
+        tree.append(K.empty({title:"No matching templates", text:"Try a different name, drill size, or type.", centred:true,
+          actions:[K.button("Clear filter", {size:"sm", run:() => {search.input.value = ""; query = ""; search.setCount(""); paintList(); search.input.focus();}})]}));
         return;
       }
-      const makeRow = ({nodeId, parentId, depth = 0, title, meta, count, expanded, selected, cls = "", onSelect}) => {
-        const r = el("div", null, "ui-row ui-tree-row" + (cls ? " " + cls : ""), {role:"treeitem", tabindex:"-1"});
+      const makeRow = ({nodeId, parentId, depth = 0, title, meta, count, expanded, selected, onSelect}) => {
+        const r = K.row({title, meta:count != null ? K.count(count) : meta, depth, expanded, selected});
+        r.tabIndex = -1;
         r.dataset.nodeId = nodeId;
         if (parentId) r.dataset.parent = parentId;
-        r.style.setProperty("--ui-depth", String(depth));
-        if (expanded != null) r.setAttribute("aria-expanded", String(!!expanded));
-        if (selected != null) r.setAttribute("aria-selected", String(!!selected));
-        r.append(el("span", null, "ui-disclosure", {"aria-hidden":"true"}));
-        const textWrap = el("span", null, "ui-row-text");
-        textWrap.append(el("span", title, "ui-row-title"));
-        r.append(textWrap);
-        if (count != null) {
-          const mw = el("span", null, "ui-row-meta");
-          mw.append(el("span", String(count), "ui-count"));
-          r.append(mw);
-        } else if (meta != null) r.append(el("span", meta, "ui-row-meta"));
         r.onclick = onSelect;
         return r;
       };
       const groups = [
-        ["board", "Board Templates", items.filter(t => t.source === "board")],
-        ["project", "Project Templates", items.filter(t => t.source === "project")],
-        ["builtin", "Standard Library", items.filter(t => t.source === "builtin")]
+        ["board", "Board templates", items.filter(t => t.source === "board")],
+        ["project", "Project templates", items.filter(t => t.source === "project")],
+        ["builtin", "Standard library", items.filter(t => t.source === "builtin")]
       ];
       for (const [gid, title, list] of groups) {
         if (!list.length && gid !== "board") continue;
         const isClosed = collapsed.has(gid) && !query;
-        const hdr = makeRow({nodeId:"cat:" + gid, depth:0, title, count:list.length, expanded:!isClosed, cls:"vs-tree-cat",
-          onSelect:() => {if (collapsed.has(gid)) collapsed.delete(gid); else collapsed.add(gid); paintList();}});
-        tree.append(hdr);
+        tree.append(makeRow({nodeId:"cat:" + gid, title, count:list.length, expanded:!isClosed,
+          onSelect:() => {if (collapsed.has(gid)) collapsed.delete(gid); else collapsed.add(gid); paintList();}}));
         if (isClosed) continue;
         for (const t of list) {
-          const row = makeRow({nodeId:"tpl:" + t.id, parentId:"cat:" + gid, depth:1, title:t.name, meta:shortMeta(t), selected:t.id === current, cls:"vs-template",
+          const row = makeRow({nodeId:"tpl:" + t.id, parentId:"cat:" + gid, depth:1, title:t.name, meta:shortMeta(t), selected:t.id === current,
             onSelect:() => {current = t.id; paintList(); paintDetail();}});
           row.dataset.pick = t.id;
           tree.append(row);
         }
       }
-      // Board Defaults group (clean tree node, no horizontal dividers).
-      const defHdr = makeRow({nodeId:"defaults", depth:0, title:"Board Defaults", selected:current === "__defaults__", cls:"vs-tree-cat vs-def-cat",
+      // Board defaults: the via tool's and the pairs' template.
+      const defHdr = makeRow({nodeId:"defaults", title:"Board defaults", expanded:true, selected:current === "__defaults__",
         onSelect:() => {current = "__defaults__"; paintList(); paintDetail();}});
       defHdr.dataset.pick = "__defaults__";
       tree.append(defHdr);
       const nameOf = id => allItems.find(t => t.id === id)?.name || "Rules";
       for (const [key, lbl, id] of [["via", "Via tool", lib.defaults.via], ["diffPair", "Diff pairs", lib.defaults.diffPair]]) {
-        const sub = makeRow({nodeId:"def:" + key, parentId:"defaults", depth:1, title:lbl, meta:nameOf(id), cls:"vs-def-sub",
+        const sub = makeRow({nodeId:"def:" + key, parentId:"defaults", depth:1, title:lbl, meta:nameOf(id),
           onSelect:() => {current = "__defaults__"; paintList(); paintDetail();}});
         sub.dataset.pick = "__defaults__";
         tree.append(sub);
@@ -1785,13 +1692,13 @@ globalThis.WaffleViaStack = (() => {
       else if (e.key === "ArrowUp") moveTo(rows[Math.max(0, i - 1)]);
       else if (e.key === "Home") moveTo(rows[0]);
       else if (e.key === "End") moveTo(rows.at(-1));
-      else if (e.key === "ArrowRight" && row.hasAttribute("aria-expanded")) {
+      else if (e.key === "ArrowRight" && row.hasAttribute("aria-expanded") && row.dataset.nodeId.startsWith("cat:")) {
         e.preventDefault();
         if (row.getAttribute("aria-expanded") === "false") {const gid = row.dataset.nodeId.slice(4); collapsed.delete(gid); paintList(); focusNode(row.dataset.nodeId);}
         else if (rows[i + 1]?.dataset.parent === row.dataset.nodeId) moveTo(rows[i + 1]);
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        if (row.getAttribute("aria-expanded") === "true") {const gid = row.dataset.nodeId.slice(4); collapsed.add(gid); paintList(); focusNode(row.dataset.nodeId);}
+        if (row.getAttribute("aria-expanded") === "true" && row.dataset.nodeId.startsWith("cat:")) {const gid = row.dataset.nodeId.slice(4); collapsed.add(gid); paintList(); focusNode(row.dataset.nodeId);}
         else if (row.dataset.parent) focusNode(row.dataset.parent);
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -1814,52 +1721,46 @@ globalThis.WaffleViaStack = (() => {
       for (const [c, id] of Object.entries(lib.defaults.netClasses)) if (id === current) delete lib.defaults.netClasses[c];
       current = lib.list[0]?.id || BUILTIN[0].id; touch();
     }
-    function paintDefaultsPane() {
-      const wrap = el("div", null, "vs-defaults-pane");
-      const sec = el("section", null, "ui-section vs-sec"), h = el("div", null, "ui-section-head"), rows = el("div", null, "vs-sec-rows");
-      h.append(el("h3", "Board Defaults", "ui-section-title"));
-      const opts = [["", "— None (rules / stock size) —"], ...all().map(t => [t.id, t.name])];
-      const addRow = (label, value, set) => {
-        const r = el("div", null, "ui-prop-row vs-prop-row"), s = selectOf(opts, value || "", label);
+    function defaultsPane() {
+      const opts = [["", "None (rules or stock size)"], ...all().map(t => [t.id, t.name])];
+      const row = (label, value, set) => {
+        const s = K.select(opts, {value:value || ""});
         s.onchange = () => {set(s.value || null); dirty = true; paintList();};
-        r.append(el("span", label), s); rows.append(r);
+        return K.propRow(label, s);
       };
-      addRow("Via tool", lib.defaults.via, v => {lib.defaults.via = v;});
-      addRow("Differential pairs", lib.defaults.diffPair, v => {lib.defaults.diffPair = v;});
       let classes = [];
       try {classes = Object.keys(globalThis.WaffleRules?.netClasses(doc, {project:ctx.project}) || {});} catch {classes = [];}
-      for (const c of classes) addRow("Net class " + c, lib.defaults.netClasses[c], v => {if (v) lib.defaults.netClasses[c] = v; else delete lib.defaults.netClasses[c];});
-      sec.append(h, rows);
-      wrap.append(sec);
-      if (!classes.length) wrap.append(el("p", "Net classes defined in Design › Rules get their own default here.", "vs-note"));
-      right.append(wrap);
+      const rail = el("div", null, "ui-workspace-controls"), blocks = el("div");
+      blocks.append(K.section("Board defaults", {},
+        row("Via tool", lib.defaults.via, v => {lib.defaults.via = v;}),
+        row("Differential pairs", lib.defaults.diffPair, v => {lib.defaults.diffPair = v;}),
+        ...classes.map(c => row("Net class " + c, lib.defaults.netClasses[c], v => {if (v) lib.defaults.netClasses[c] = v; else delete lib.defaults.netClasses[c];})),
+        ...(classes.length ? [] : [el("p", "Net classes defined in Design › Rules get their own default here.")])));
+      rail.append(blocks);
+      return rail;
     }
     function paintDetail() {
-      right.replaceChildren();
       syncApply();
-      if (current === "__defaults__") {paintDefaultsPane(); return;}
+      if (current === "__defaults__") {main.replaceChildren(defaultsPane()); return;}
       const t = all().find(x => x.id === current);
-      if (!t) return;
+      if (!t) {main.replaceChildren(); return;}
       const editable = t.source === "board";
       const header = el("div", null, "vs-title-row");
       if (editable) {
-        const name = el("input", null, "ui-field vs-name", {type:"text", "aria-label":"Template name"}); name.value = t.name;
+        const name = K.field({value:t.name, label:"Template name"});
         name.onchange = () => {const v = name.value.trim(); if (!v) {name.value = t.name; return;} const tt = lib.list.find(x => x.id === t.id); tt.name = v; dirty = true; paintList();};
-        const dup = button("Duplicate", duplicateCurrent); dup.dataset.size = "sm";
-        const del = button("Delete", deleteCurrent); del.dataset.size = "sm"; del.dataset.variant = "danger";
-        header.append(name, dup, del);
+        header.append(name, K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", variant:"danger", run:deleteCurrent}));
       } else {
-        const dup = button("Duplicate to edit", duplicateCurrent); dup.dataset.size = "sm";
-        header.append(el("h3", t.name), el("span", t.source === "builtin" ? "Standard · Read-only" : "Project · Read-only", "ui-badge"), el("span", null, "vs-spacer"), dup);
+        header.append(el("h3", t.name, "ui-section-title"), K.badge(t.source === "builtin" ? "Standard · Read-only" : "Project · Read-only"),
+          el("span", null, "ui-toolbar-spacer"), K.button("Duplicate to edit", {variant:"quiet", size:"sm", run:duplicateCurrent}));
       }
       const state = {kind:"via", x:0, y:0, layer:"Multi", ...JSON.parse(JSON.stringify(t))};
       const ed = stackEditor(state, ctx, () => {
         if (!editable) return;
         try {const i = lib.list.findIndex(x => x.id === t.id); const raw = {id:t.id, name:lib.list[i].name}; for (const k of FIELDS) if (state[k] !== undefined) raw[k] = copy(state[k]); lib.list[i] = cleanTemplate(raw); dirty = true; paintList();}
         catch (e) {ctx.info?.(e.message);}
-      }, {header, readOnly:!editable});
-      if (!editable) ed.node.classList.add("vs-readonly");
-      right.append(ed.node);
+      }, {header, readOnly:!editable, kit:K});
+      main.replaceChildren(ed.node);
     }
     function commit() {
       if (!dirty) return;
@@ -1867,19 +1768,19 @@ globalThis.WaffleViaStack = (() => {
       ctx.edit(() => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
       dirty = false;
     }
-    applyBtn = button("Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), () => {
-      try {const tt = all().find(x => x.id === current); if (!tt) return; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
-      catch (e) {ctx.info?.(e.message);}
-    });
+    // Cancel asks before it drops changes; Escape drops them without asking, as it always has.
+    let escaping = false;
+    const cancel = {label:"Cancel", role:"dismiss", run:async () => {
+      const ask = dirty && !escaping && globalThis.WaffleShell?.confirm;
+      escaping = false;
+      if (ask && !await globalThis.WaffleShell.confirm("Discard template changes?", {title:"Discard changes", confirmLabel:"Discard", danger:true})) return false;
+    }};
+    const save = {label:"Save", role:"primary", default:false, run:() => {try {commit(); ctx.info?.("Via templates saved");} catch (e) {ctx.info?.(e.message); return false;}}};
+    paintList(); paintDetail();
+    d = WaffleShell.dialog({title:"Via templates · " + (doc.name || "Board"), meta:P.keys.length + "-layer · " + u.fmt(P.total), size:"large", height:680, labelWidth:96,
+      className:"vs-dialog vs-lib", headActions:[newBtn, importBtn, exportBtn], body:[body], actions:[applyAction, cancel, save]});
+    d.addEventListener("keydown", e => {if (e.key === "Escape") {escaping = true; setTimeout(() => {escaping = false;});}}, true);
     syncApply();
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const save = button("Save", () => {try {commit(); ctx.info?.("Via templates saved"); d.close();} catch (e) {ctx.info?.(e.message);}});
-    save.dataset.variant = "primary";
-    actions.append(applyBtn, el("span", null, "vs-spacer"), button("Close", async () => {if (dirty && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Discard template changes?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) return; d.close();}), save);
-    d.append(head, body, actions);
-    d.addEventListener("close", () => d.remove(), {once:true});
-    document.body.append(d);
-    paintList(); paintDetail(); globalThis.WaffleShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
     return d;
   }
   // File helpers: the host's exportFile / pickFile when the editor passes them.
@@ -1903,5 +1804,5 @@ globalThis.WaffleViaStack = (() => {
     setDefault, defaultFor, place, exportLibrary, importLibrary, describe, hasMark, markGeometry, paintMarks, section, stackEditor, open, templatesDialog,
     hdi:Object.freeze({cleanConfig:cleanHdi, config:hdiConfig, set:setHdi, name:hdiName, stages, laminations, spanStatus, recommendedPairs, applyPairs,
       usableSpans, chain, routeSpan, smdPads, viasInPads, stacks:viaStacks, drc:hdiDrc, notes:hdiNotes, laserLike}),
-    ui:{el, button, selectOf, unitsFor, saveText, loadText}});
+    ui:{saveText, loadText}});
 })();

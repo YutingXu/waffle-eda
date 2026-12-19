@@ -1,6 +1,6 @@
 "use strict";
 // Navigator panel (Panels › Navigator): the compiled design as one tree, as in Altium's
-// Navigator. Groups: Sheets, Components, Nets / Buses (each net expands to its pins on every
+// Navigator. Groups: Sheets, Components, Nets / buses (each net expands to its pins on every
 // sheet) and Ports. Clicking a row probes it on its sheet or board with the chosen
 // interactive-navigation options (Zoom, Select, Mask) and, in a split view, shows the
 // counterpart in the other pane; nets are also highlighted.
@@ -35,7 +35,7 @@ globalThis.WaffleNavigatorPanel = (() => {
             pins = true;
           }
           if (!pins) {
-            const def = defs.get(i.def), fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
+            const def = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, doc);
             for (const p of fp?.pads || []) if (p.net) {
               if (!boardNets.has(p.net)) boardNets.set(p.net, []);
               boardNets.get(p.net).push({type:"pin", docId:doc.id, partId:i.id, pin:String(p.number), label:i.ref + "-" + p.number});
@@ -134,7 +134,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const frames = schematic.flatMap(d => per.get(d.id).frames).sort((a,b) => natural.compare(a.label,b.label));
     return {sheets, parts, nets, buses, ports, frames};
   }
-  const GROUPS = [["sheets", "Sheets"], ["parts", "Components"], ["nets", "Nets / Buses"], ["ports", "Ports"], ["frames", "Frames"]];
+  const GROUPS = [["sheets", "Sheets"], ["parts", "Components"], ["nets", "Nets / buses"], ["ports", "Ports"], ["frames", "Frames"]];
   const keyOf = r => r._k ??= lower(r.label + " " + (r.detail || ""));
   const memberRow = (net, id, p) => ({...p, depth:2, id:id + "/" + (p.instanceId || p.docId) + ":" + p.partId + "/" + p.pin, net, entry:p});
   // Visible rows: group headers, entries and (for expanded nets) their pins.
@@ -357,12 +357,15 @@ globalThis.WaffleNavigatorPanel = (() => {
         n.navigatorRow = r;
         n.style.top = idx * ROW + "px"; n.dataset.index = String(idx);
         n.dataset.type = r.type; n.dataset.depth = String(r.depth);
+        n.classList.toggle("ui-section-head", r.type === "group");
         n.setAttribute("aria-level", String(r.depth + 1));
         if (r.type === "group" || r.expandable) n.setAttribute("aria-expanded", String(!!r.open)); else n.removeAttribute("aria-expanded");
         const [tw, , lb, dt] = n.children;
+        lb.classList.toggle("ui-section-title", r.type === "group");
         tw.dataset.state = r.type === "group" || r.expandable ? (r.open ? "open" : "closed") : "";
         lb.textContent = r.label;
-        dt.textContent = r.type === "group" ? String(r.count) : r.detail || "";
+        dt.textContent = r.type === "group" ? "" : r.detail || "";
+        if (r.type === "group") dt.append(el("span", String(r.count), "ui-count"));
         n.style.paddingLeft = (4 + r.depth * 12 + (r.indent || 0) * 10) + "px";
       }
       const id = idx === active ? "navp-active" : "", selected = String(idx === active);
@@ -436,7 +439,8 @@ globalThis.WaffleNavigatorPanel = (() => {
     if (pending?.then) pending.then(() => {if (host.project() === project && host.doc() === doc) fn();});
     else fn();
   }
-  function counterpart(docId, target, members) {
+  // hierarchy: the compiled project the probe read (WaffleCrossProbe.resolve); a pin or net needs one not to compile here.
+  function counterpart(docId, target, members, hierarchy) {
     const CP = globalThis.WaffleCrossProbe, panes = host.panes?.() || [];
     if (!CP || panes.length < 2) return;
     let res = null;
@@ -447,7 +451,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         const shapes = globalThis.WaffleQuery.shapesOf(member.doc, host.defs(), [...member.ids], memberPins(member));
         res = {docId:member.doc.id, box:shapes.box};
       }
-    } else try {res = CP.resolve(host.project(), host.defs(), docId, target);} catch {res = null;}
+    } else try {res = CP.resolve(host.project(), host.defs(), docId, target, hierarchy);} catch {res = null;}
     if (!res || res.docId === docId) return;
     if (host.showInOther(res.docId)) {
       const other = host.panes().find(p => !p.active);
@@ -455,7 +459,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       host.invalidate();
     }
   }
-  function probeCompiledNet(row, modes) {
+  function probeCompiledNet(row, modes, hierarchy) {
     const CP = globalThis.WaffleCrossProbe, Q = globalThis.WaffleQuery, defs = host.defs();
     const members = CP.compiledNetMembers(row.compiled), active = host.doc();
     for (const doc of [active, ...host.project().documents.filter(d => d !== active)]) {
@@ -467,7 +471,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         Q?.applyIds(doc.id, ids, subs, {...modes, highlight:!modes.mask});
         host.setHighlight(row.name, members);
         activateInstance(doc, member?.instance, row.name);
-        counterpart(doc.id, {kind:"net", net:row.name, docId:doc.id}, members);
+        counterpart(doc.id, {kind:"net", net:row.name, docId:doc.id}, members, hierarchy);
         host.info("Navigator: net " + row.name + " · " + row.compiled.pins.length + " pins");
       });
       return;
@@ -546,14 +550,14 @@ globalThis.WaffleNavigatorPanel = (() => {
         if (r.net) host.setHighlight(r.net, compiled ? WaffleCrossProbe.compiledNetMembers(compiled) : null);
         activateInstance(doc, r.instanceId, r.net);
         if (b && m.zoom) host.zoomTo(b.box);
-        counterpart(r.docId, {kind:"pin", partId:part.id, ref:part.ref, link:part.link, pin:r.pin, docId:r.docId, instanceId:r.instanceId});
+        counterpart(r.docId, {kind:"pin", partId:part.id, ref:part.ref, link:part.link, pin:r.pin, docId:r.docId, instanceId:r.instanceId}, null, hierarchy);
         host.info("Navigator: pin " + r.label + (r.net ? " · net " + r.net : ""));
       });
       return;
     }
     if (r.type === "net") {
       const compiled = r.entry?.compiled || hierarchy?.nets.find(n => n.name === netName);
-      if (compiled) return probeCompiledNet({name:r.name, compiled}, m);
+      if (compiled) return probeCompiledNet({name:r.name, compiled}, m, hierarchy);
     }
     if (r.type === "net" || r.type === "bus") {
       const name = r.name, CP = globalThis.WaffleCrossProbe, defs = host.defs();
@@ -572,7 +576,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         }
         if (!ids.length && !subs.length) continue;
         Q?.applyIds(d.id, m.select ? ids : [], subs, {...m, highlight:!m.mask});
-        if (r.type === "net") counterpart(d.id, {kind:"net", net:name, docId:d.id});
+        if (r.type === "net") counterpart(d.id, {kind:"net", net:name, docId:d.id}, null, hierarchy);
         host.info("Navigator: " + (r.type === "bus" ? "bus " : "net ") + name + " · " + (r.pins?.length || 0) + " pins");
         return;
       }
@@ -580,8 +584,9 @@ globalThis.WaffleNavigatorPanel = (() => {
     }
   }
   // ------------------------------------------------------------------ build
+  // On click: a set of toggles, so chips (the library's static .ui-chip markup).
   function modeButton(k, label, tip) {
-    const b = el("button", label, "navp-mode ui-button"); b.type = "button"; b.dataset.size = "sm"; b.title = tip; b.setAttribute("aria-pressed", String(!!modes[k]));
+    const b = el("button", label, "ui-chip"); b.type = "button"; b.title = tip; b.setAttribute("aria-pressed", String(!!modes[k]));
     b.onclick = () => {modes[k] = !modes[k]; b.setAttribute("aria-pressed", String(modes[k])); try {globalThis.localStorage?.setItem(MODES_KEY, JSON.stringify(modes));} catch {} if (!modes.mask) globalThis.WaffleQuery?.clear(true);};
     return b;
   }
@@ -593,7 +598,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const close = el("button", "×", "ui-close navp-close"); close.type = "button"; close.title = "Close Navigator"; close.setAttribute("aria-label", "Close Navigator"); close.onclick = () => toggle(false);
     head.append(h2, close);
     const tools = el("div", null, "navp-tools");
-    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Search components, nets, pins, ports, frames"; search.setAttribute("aria-label", "Search the Navigator");
+    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter objects"; search.setAttribute("aria-label", "Filter objects");
     const filter = () => {pendingProbe = probeRequest = null; ui.scroller.scrollTop = 0; refresh(false);};
     const usesWorkerActive = () => usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "");
     const firstResult = () => {

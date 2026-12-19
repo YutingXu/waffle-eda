@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {closeTab} = require("../support/window-panels.cjs");
 
 module.exports = async function exchange(browser, {url = pathToFileURL(path.join(__dirname,"../../app/index.html")).href} = {}) {
   const context = await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});
@@ -25,12 +26,12 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     // loads its constructor once. The DXF adapter must load it independently in its worker.
     await page.evaluate(() => WaffleNavHost.act("board-dimensions"));
     const outlineDialog = page.locator('[data-tool-surface="board-shape"]');
-    await outlineDialog.getByRole("tab",{name:"Dimensions & Corners"}).waitFor();
+    await outlineDialog.getByRole("tab",{name:"Dimensions and corners"}).waitFor();
     assert.equal(await page.evaluate(()=>!!globalThis.WaffleBoardShapeSources),false);
-    await outlineDialog.getByRole("tab",{name:"Define from Selection"}).click();
-    await outlineDialog.getByRole("button",{name:"Define Board Shape"}).waitFor();
+    await outlineDialog.getByRole("tab",{name:"Define from selection"}).click();
+    await outlineDialog.getByRole("button",{name:"Define board shape"}).waitFor();
     assert.equal(await page.evaluate(()=>typeof WaffleBoardShapeSources.fromSegments),"function");
-    await page.locator('[data-dock-close="board-shape"]').click();
+    await closeTab(page,"board-shape");
     const area=await page.evaluate(async()=>{
       const pairs=[0,"SECTION",2,"ENTITIES"], points=[[0,0],[12,0],[12,6],[0,6]];
       points.forEach(([x,y],i)=>{const [a,b]=points[(i+1)%points.length];pairs.push(0,"LINE",8,"EDGE",10,x,20,y,11,a,21,b);});
@@ -64,10 +65,14 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     const picked = page.waitForEvent("filechooser");
     await dialog.getByRole("button",{name:"Open library file…",exact:true}).click();
     await (await picked).setFiles({name:"Portable.atrlib",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(raw))});
-    const row = dialog.getByRole("row").filter({hasText:raw.name});
+    const row = dialog.getByRole("option").filter({hasText:raw.name});
     await row.waitFor();
+    // A source's actions show on hover, focus and selection: the keyboard reaches Save… from the row with Tab.
+    await row.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Save…");
     const saved = page.waitForEvent("download");
-    await row.getByRole("button",{name:"Save…",exact:true}).click();
+    await page.keyboard.press("Enter");
     const library = await saved;
     assert.equal(library.suggestedFilename(),"Portable.atrlib");
     assert.deepEqual(JSON.parse(await fs.readFile(await library.path(),"utf8")),raw);
@@ -100,14 +105,14 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
       assert.ok(summary.requests.some(([type,translator]) => type === op && translator === id),op+" "+id);
     }
     assert.ok(summary.requests.filter(([type])=>type==="translate-import").length >= 2);
-    await page.locator('[data-dock-close="eco"]').click();
+    await closeTab(page,"eco");
     await page.locator('#document-tabs [data-tab="' + boardId + '"]').click();
 
     const layerGraphics = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "graphic" && i.layer === "Mechanical 7").length);
     const before = await layerGraphics();
     await action("file", "import", "import-dxf");
     const shape = page.locator('[data-tool-surface="board-shape"]');
-    const [drawing] = await Promise.all([page.waitForEvent("filechooser"), shape.getByRole("button", {name: "Choose DXF file…"}).click()]);
+    const [drawing] = await Promise.all([page.waitForEvent("filechooser"), shape.getByRole("button", {name: "Open file…"}).click()]);
     const line = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0\n20\n0\n11\n20\n21\n8\n0\nENDSEC\n0\nEOF\n";
     await drawing.setFiles({name: "Bracket.dxf", mimeType: "application/dxf", buffer: Buffer.from(line)});
     await shape.getByLabel("Import as", {exact: true}).selectOption("graphics");

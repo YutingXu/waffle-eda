@@ -1,5 +1,5 @@
 "use strict";
-// Autorouter engine v2 (Route › Auto Route with Engine: v2, MCP autoroute/fanout engine "v2").
+// Autorouter engine v2 (Route › Auto route with Engine: v2, MCP autoroute/fanout engine "v2").
 // Lazy: loads with WaffleAutorouter (app/lazy.js). Shares the routing core (WaffleRouteCore in
 // autorouter.js, which runs in a Worker) with engine v1 and adds, around it:
 //
@@ -67,7 +67,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     const F = globalThis.WaffleFanout;
     if (!F) return false;
     for (const i of doc.items) if (i.kind === "part") {
-      const def = defs.get(i.def);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i);
       if (!def?.footprint?.pads?.length || def.footprint.pads.length < 16) continue;
       try { if (F.classify(F.partPads(i, def)).kind === "bga") return true; } catch { /* skip */ }
     }
@@ -100,7 +100,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     const G = AR().core.geometry, job = prep.job;
     const b = job.bounds, idx = G.bucketIndex(b[0] - 5, b[1] - 5, b[2] + 5, b[3] + 5, 1);
     const netId = new Map(prep.netNames.map((n, i) => [n, i])), layerBit = new Map(prep.layers.map((l, i) => [l, 1 << i])), all = (1 << prep.layers.length) - 1;
-    for (const o of job.obstacles) idx.add({k: o.k, c: o.c, r: o.r, lm: o.lm, net: o.net, clr: o.clr, fixed: true});
+    for (const o of job.obstacles) idx.add({k: o.k, c: o.c, r: o.r, lm: o.lm, net: o.net, clr: o.clr, fixed: true, blockTrack: o.blockTrack, blockVia: o.blockVia});
     const edges = [];
     const ol = job.outline;
     if (ol) for (let i = 0, n = ol.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [ol[2 * i], ol[2 * i + 1], ol[2 * j], ol[2 * j + 1]], r: 0}); }
@@ -129,7 +129,8 @@ globalThis.WaffleAutorouterV2 = (() => {
         for (let i = 0; i < S.c.length; i += 2) if (!inside(S.c[i], S.c[i + 1])) return false;
         for (const e of edges) if (G.shapeDist(S, e) < job.edgeClearance - 1e-7) return false;
         const bad = idx.query(S.bb, reach, o => {
-          if (!(o.lm & S.lm) || o.id === it.id) return false;
+          // A restricted keep-out stops only the kinds it restricts (autorouter.js blockTrack/blockVia).
+          if (!(o.lm & S.lm) || o.id === it.id || (S.k === 0 ? o.blockVia === false : o.blockTrack === false)) return false;
           if (o.net > 0 && o.net === S.net) return false;
           const need = Math.max(clrOf(S.net), o.fixed ? (o.net > 0 ? clrOf(o.net) : Math.max(o.clr || 0, clrOf(S.net))) : clrOf(o.net));
           return G.shapeDist(S, o) < need - 1e-7;
@@ -203,7 +204,7 @@ globalThis.WaffleAutorouterV2 = (() => {
         if (bestCost <= lower + 1e-6 || !vias || count.walks >= 48) continue;
         const ctx = R.core.makeContext(scene(), rules, {layer, net: world.nid(name), netName: name, hw: width / 2, base: "45", dirs: 8});
         for (const bend of [false, true]) {
-          ctx.deadline = now() + 4;
+          ctx.until = R.core.clock() + 4;
           const walk = R.core.walkaround(ctx, a, b, bend, {iterations: 24, budget: 32});
           count.walks++;
           if (walk.ok) consider(walk.path);
@@ -562,8 +563,6 @@ globalThis.WaffleAutorouterV2 = (() => {
   // new routes easing in with the routing-feel motion tokens (--motion-settle, --motion-via).
   const preview = (() => {
     let off = null, docId = null, nets = new Map(), born = new Map(), layers = [], raf = 0;
-    const colour = l => { try { return globalThis.WafflePCBAppearance?.colour?.(l) || globalThis.WaffleCanvas?.layerColor?.(l); } catch { return null; } };
-    const FALLBACK = {Top: "#d33a2f", Bottom: "#3466c4"};
     const motionOK = () => { try { return globalThis.WaffleRouteFeel?.motionOK?.() ?? globalThis.WaffleMotion?.moves?.() ?? (document.documentElement.getAttribute("data-motion") || (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "reduce" : "full")) === "full"; } catch { return false; } };
     const tokens = () => { try { return globalThis.WaffleRouteFeel?.tokens?.() || {settle: 220, via: 260}; } catch { return {settle: 220, via: 260}; } };
     function draw(ctx, {scale}) {
@@ -576,8 +575,7 @@ globalThis.WaffleAutorouterV2 = (() => {
         if (k < 1) animating = true;
         ctx.globalAlpha = 0.35 + 0.5 * (1 - Math.pow(1 - k, 3));
         for (const s of g.segs) {
-          const name = layers[s[0]] ?? s[0];
-          ctx.strokeStyle = colour(name) || FALLBACK[name] || "#d9a33a";
+          ctx.strokeStyle = globalThis.WafflePCBAppearance.color(layers[s[0]] ?? s[0]);
           ctx.lineWidth = Math.max(g.w || 0.15, px);
           // Segments draw in from their start while the route settles.
           const x1 = s[1] + (s[3] - s[1]) * k, y1 = s[2] + (s[4] - s[2]) * k;

@@ -37,7 +37,7 @@ module.exports = async function datasheetsUI(browser) {
     await palette.locator(".nav-palette-label", {hasText: "Panels: Datasheet"}).waitFor();
     const paletteLabels = await palette.locator(".nav-palette-label").allTextContents();
     assert.ok(paletteLabels.includes("Panels: Datasheet"));
-    assert.ok(paletteLabels.includes("Open Datasheet PDF…"));
+    assert.ok(paletteLabels.includes("Open datasheet PDF…"));
     assert.ok(!paletteLabels.includes("Extract Datasheet Text"), "arg-only commands are suppressed from Quick Search");
     await page.keyboard.press("Escape");
 
@@ -287,12 +287,20 @@ module.exports = async function datasheetsUI(browser) {
     };
 
     await dragSnip();
-    const card = panel.locator(".docs-viewport > .docs-snip-card");
-    await card.locator("img").waitFor();
+    // The snip is a popover titled Snip with its × and no Cancel; Save PNG…, Copy text and Extract pins… are in its More menu.
+    const card = panel.locator(".docs-viewport > .ui-popover");
+    assert.equal(await card.getAttribute("role"), "dialog");
+    await card.getByRole("heading", {name:"Snip", exact:true}).waitFor();
+    await card.locator("canvas:not(.ui-skeleton)").waitFor();
     assert.match(await card.textContent(), /Page \d+ · \d+ × \d+ mm/);
     await card.getByRole("button", {name:"Place on sheet"}).waitFor();
-    await card.getByRole("button", {name:"Copy text"}).waitFor();
-    await card.getByRole("button", {name:"Extract pins…"}).waitFor();
+    assert.equal(await card.getByRole("button", {name:"Cancel"}).count(), 0, "a popover has no Cancel");
+    assert.deepEqual(await card.locator(".ui-split-foot-end > button").allTextContents(), ["Copy PNG", "Place on sheet"], "the primary ends the footer");
+    await card.getByRole("button", {name:"More snip actions"}).click();
+    for (const name of ["Save PNG…", "Copy text", "Extract pins…"]) assert.equal(await page.getByRole("menuitem", {name, exact:true}).isEnabled(), true, name + " is in the More menu");
+    await page.keyboard.press("Escape");
+    await page.getByRole("menuitem", {name:"Copy text", exact:true}).waitFor({state:"detached"});
+    assert.equal(await card.count(), 1, "Escape closes the More menu first and keeps the snip");
     await page.keyboard.press("Escape");
     await card.waitFor({state:"detached"});
     assert.equal(await snipBtn.getAttribute("aria-pressed"), "false", "Escape disarms snip");
@@ -339,7 +347,7 @@ module.exports = async function datasheetsUI(browser) {
     });
     await dragSnip();
     await card.getByRole("button", {name:"Place on sheet"}).waitFor();
-    await page.waitForFunction(() => !document.querySelector(".docs-snip-card button.is-primary, .docs-snip-card button[data-variant=primary]")?.disabled);
+    await page.waitForFunction(() => !document.querySelector(".docs-viewport > .ui-popover button[data-variant=primary]")?.disabled);
     await card.getByRole("button", {name:"Place on sheet"}).click();
     await card.waitFor({state:"detached"});
     await page.waitForFunction(() => WaffleNavHost.doc().items.some(i => i.kind === "image" && i.clip?.page === 1));

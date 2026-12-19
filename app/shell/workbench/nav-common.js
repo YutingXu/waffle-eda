@@ -23,9 +23,10 @@ globalThis.WaffleNavCommon = (() => {
     return node;
   }
   // Property rows (ui-library.md): read-only text, a switch, a unit inside a field.
-  function appendPropertyRow(parent, label, value, control = el("span", value, "ui-prop-value ui-selectable")) { const row = el("div", null, "ui-prop-row"); if (value != null) { row.title = value; row.dataset.clip = ""; } row.append(elWithAttributes("span", label, null, {title: label}), control); parent.append(row); return row; }
-  // A read-only row shows another value: its text, and the same as its tooltip.
-  function setPropertyRow(row, value) { const text = row.lastChild; if (text.textContent !== value) { text.textContent = value; row.title = value; } }
+  // A cut caption or value shows its full text as the tooltip (tooltip.js).
+  function appendPropertyRow(parent, label, value, control = el("span", value, "ui-prop-value ui-selectable")) { const row = el("div", null, "ui-prop-row"); if (value != null) row.dataset.clip = ""; row.append(el("span", label), control); parent.append(row); return row; }
+  // A read-only row shows another value.
+  function setPropertyRow(row, value) { const text = row.lastChild; if (text.textContent !== value) text.textContent = value; }
   function appendSwitchRow(parent, label, checked, update, name = label) {
     const l = el("label", null, "ui-switch-row"), box = elWithAttributes("input", null, "ui-switch", {type: "checkbox", role: "switch", "aria-label": name});
     box.checked = checked; box.onchange = () => update(box.checked, box); l.append(box); appendPropertyRow(parent, label, null, l); return box;
@@ -134,11 +135,11 @@ globalThis.WaffleNavCommon = (() => {
     if (!current) container.append(badge);
   }
   // Translate the sentence with named placeholders before inserting rendered keys.
-  function shortcutParts(sentence, bindings) {
+  function shortcutParts(sentence, bindings, {variant = "inline"} = {}) {
     return sentence.split(/(\{\w+\})/).flatMap(part => {
       if (!part.startsWith("{") || !Object.hasOwn(bindings, part.slice(1, -1))) return part;
       const keys = [].concat(bindings[part.slice(1, -1)]);
-      return keys.flatMap((key, i) => [...(i ? [" / "] : []), WaffleShortcut.render(key, {variant:"inline"})]);
+      return keys.flatMap((key, i) => [...(i ? [" / "] : []), WaffleShortcut.render(key, {variant})]);
     });
   }
   function paletteInstance(host,docId) {
@@ -335,6 +336,20 @@ globalThis.WaffleNavCommon = (() => {
     return (button.dataset.label || [...button.childNodes]
       .filter(node => !/** @type {Element} */ (node).classList?.contains("ui-shortcut")).map(node => node.textContent).join("")).trim();
   }
+  // Change an installed menu item's label, keeping its shortcut hint. Quick Search reads the menu text, so
+  // a label it rewrote rebuilds the palette's command list.
+  function setMenuLabel(action, text) {
+    if (!hasDOM()) return;
+    const label = globalThis.WaffleI18n?.text?.(text, "menu") ?? text; // i18n: menu label
+    let changed = false;
+    for (const b of document.querySelectorAll('.work-menu [data-action="' + action + '"]')) {
+      if (menuLabel(b) === label) continue;
+      const node = [...b.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+      if (node) node.nodeValue = label; else b.prepend(label);
+      changed = true;
+    }
+    if (changed) globalThis.WafflePalette?.invalidateCommands?.();
+  }
   function setChecked(action, on) {
     if (!hasDOM()) return;
     const checked = String(!!on);
@@ -402,7 +417,7 @@ globalThis.WaffleNavCommon = (() => {
     catch { return false; }
   }
   return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
-    toast, ready, hostReady, menuItem, menuLabel, setChecked};
+    toast, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};
 // The PCB List loads from its menu or rail button on first use.

@@ -100,6 +100,80 @@ const defs = new Map();
   assert.equal(report.items.find(row => row.net === "CTRL").length_unmodeled, undefined);
 }
 
+// A track between a ground pour and a routing layer returns in the pour: the routing layer is no
+// reference (Altium's Return Path rule reads return copper, not adjacency), a hole in the pour is.
+const onStack = layers => (items, options = {}, rules = null) => {
+  const doc = {...board(items), stackup: {version: 1, layers: JSON.parse(JSON.stringify(layers))}};
+  if (rules) doc.stackup.impedanceProfiles = rules.profiles;
+  const ctx = SI.context(doc, defs, {...options, ...(rules ? {project: projectOf(doc, rules.book)} : null)});
+  return {doc, n: SI.analyzeNet(ctx, "SIG")};
+};
+const findings = n => n.events.map(e => [e.kind, e.ref, e.length]);
+for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal", "Signal", "Signal", "Signal"]).layers]) {
+  const at = onStack(layers);
+  const pours = [poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g4", "GND", "Inner 4", 0, 0, 60, 40)], sig = track("t1", "SIG", "Inner 2", .15, [[5, 5], [35, 5]]);
+  const z = I.solve({...I.geometry(layers, "Inner 2", ["Inner 1", "Inner 4"]), w: .15}).z;
+  const {doc, n} = at([...pours, sig], {target: z});
+  assert.deepEqual(n.events, [], "no void on the routing layer Inner 3");
+  assert.deepEqual([...n.results.values()].flat().map(p => p.refs), [["Inner 1", "Inner 4"]]);
+  close(n.zMin, z, .01, "stripline between Inner 1 and Inner 4");
+  assert.equal(n.status, "ok");
+  const report = SI.headless({nets: ["SIG"], target: z}, {project: () => projectOf(doc), board: () => doc, defsOf: () => defs});
+  assert.deepEqual(report.items[0].pieces.map(p => [p.refs, p.controlling]), [[["Inner 1", "Inner 4"], ["Inner 1", "Inner 4"]]], "the headless pieces name their references");
+  // A signal net's polygon on Inner 3 is no return copper, nor is a small supply island there.
+  assert.deepEqual(at([...pours, poly("s3", "OTHER", "Inner 3", 0, 0, 60, 40), sig], {target: z}).n.events, []);
+  assert.deepEqual(at([...pours, poly("i3", "VCC", "Inner 3", 40, 20, 50, 30), sig], {target: z}).n.events, [], "no void outside the island");
+  // A ground pour over half the board makes Inner 3 a reference, and the nearer one (0.12 mm against 0.52 mm).
+  const half = at([...pours, poly("h3", "GND", "Inner 3", 0, 0, 36, 40), sig]).n, piece = [...half.results.values()].flat()[0];
+  assert.deepEqual([piece.refs, piece.checks, half.events], [["Inner 1", "Inner 3"], [false, true], []]);
+  // A gap in the Inner 1 pour under the track is a void there.
+  const split = at([poly("a", "GND", "Inner 1", 0, 0, 20, 40), poly("b", "GND", "Inner 1", 20.5, 0, 60, 40), pours[1], sig], {target: z}).n;
+  assert.deepEqual(findings(split), [["void", "Inner 1", .5]]);
+  // A profile that names Inner 3 is checked on Inner 3.
+  const book = R.create();
+  book.list = book.list.filter(r => r.type !== "width");
+  book.list.push({id: "w1", type: "width", name: "W", comment: "", enabled: true, priority: 1, scope: {kind: "net", value: "SIG"}, min: .1, preferred: .15, max: 1, impedanceProfile: "Z"});
+  const profiles = [{id: "z", name: "Z", type: "single", target: 50, tolerance: 10, layers: {"Inner 2": {width: .15, reference: ["Inner 1", "Inner 3"], etch: 0, enabled: true}}}];
+  const named = at([...pours, sig], {}, {profiles, book}).n;
+  assert.deepEqual(findings(named), [["void", "Inner 3", 30]]);
+}
+// A lopsided stripline (Inner 1: 0.2 mm to Top, 1.04 mm to Inner 2) returns in the nearer plane: a
+// hole in the farther makes no finding, one in the nearer does, and a via to Bottom (over Inner 2)
+// moves the return between the planes. A symmetric one (0.2 mm both ways) reads both planes.
+{
+  const lopsided = S.build(["Signal", "Signal", "Signal", "Signal"]).layers, symmetric = JSON.parse(JSON.stringify(lopsided));
+  symmetric.find(l => l.name === "Dielectric 2").thickness = .2;
+  const sig = track("t1", "SIG", "Inner 1", .15, [[5, 5], [35, 5]]), holed = layer => [poly("a", "GND", layer, 0, 0, 20, 40), poly("b", "GND", layer, 20.5, 0, 60, 40)];
+  const top = poly("gt", "GND", "Top", 0, 0, 60, 40), inner = poly("g2", "GND", "Inner 2", 0, 0, 60, 40);
+  for (const [layers, far] of [[lopsided, []], [symmetric, [["void", "Inner 2", .5]]]]) {
+    const at = onStack(layers);
+    assert.deepEqual(findings(at([top, ...holed("Inner 2"), sig]).n), far);
+    assert.deepEqual(findings(at([...holed("Top"), inner, sig]).n), [["void", "Top", .5]]);
+  }
+  const hop = onStack(lopsided)([top, inner, track("t1", "SIG", "Inner 1", .15, [[5, 5], [20, 5]]), via("v1", "SIG", 20, 5), track("t2", "SIG", "Bottom", .15, [[20, 5], [35, 5]])]).n;
+  assert.deepEqual(hop.returns.map(r => [r.from, r.to, r.kind]), [["Inner 1", "Bottom", "missing-via"]]);
+}
+
+// Ground or supply copper under at least half of a track's length is its reference, however little of
+// the board it covers: a gap in it under the track is a void, and the impedance is solved over it. An
+// island the track only passes over is not.
+{
+  const local = onStack(S.build(["Signal", "Signal"]).layers)([poly("a", "GND", "Bottom", 0, 0, 15, 20), poly("b", "GND", "Bottom", 15.5, 0, 30, 20),
+    track("t1", "SIG", "Top", .3, [[2, 5], [28, 5]])]).n;
+  assert.deepEqual(findings(local), [["void", "Bottom", .5]], "a gap in a local pour under the track");
+  assert.ok(local.zMin > 0, "the impedance is solved over the local pour");
+  const six = onStack(S.build(Array(6).fill("Signal")).layers), sig = track("t1", "SIG", "Inner 2", .15, [[5, 5], [35, 5]]);
+  const planes = [poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g4", "GND", "Inner 4", 0, 0, 60, 40)];
+  assert.deepEqual(findings(six([...planes, poly("i3", "VCC", "Inner 3", 10, 0, 16, 10), sig]).n), [], "an island under a fifth of the track");
+  const under = six([...planes, poly("i3", "VCC", "Inner 3", 0, 0, 25, 10), sig]).n;
+  assert.deepEqual([findings(under), [...under.results.values()].flat()[0].refs], [[["void", "Inner 3", 10]], ["Inner 1", "Inner 3"]], "an island under two thirds of it");
+  // The share is the net's whole run on the layer: however the track is cut into segments or tracks.
+  const two = onStack(S.build(["Signal", "Signal"]).layers), pour = poly("a", "GND", "Bottom", 0, 0, 14, 20);
+  for (const run of [[track("t", "SIG", "Top", .3, [[2, 5], [22, 5]])], [track("t", "SIG", "Top", .3, [[2, 5], [12, 5], [22, 5]])],
+    [track("t", "SIG", "Top", .3, [[2, 5], [12, 5]]), track("u", "SIG", "Top", .3, [[12, 5], [22, 5]])]])
+    assert.deepEqual(findings(two([pour, ...run]).n), [["void", "Bottom", 8]], run.length + " tracks, " + run[0].points.length + " points");
+}
+
 // ---- 3. return-path vias ------------------------------------------------------------------
 {
   const base = [poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g2", "GND", "Inner 2", 0, 0, 60, 40),
@@ -145,6 +219,22 @@ const defs = new Map();
   close(n.returns[0].distance, .8, 1e-6);
   n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, [...sig, via("gv", "GND", 22, 5)]), defs, {returnRadius: 1}), "SIG");
   assert.equal(n.returns[0].kind, "missing-via", "via outside returnRadius is not accepted");
+
+  // A short escape stub that ends inside the antipad hands over to the track that carries on from its end,
+  // whether that is the next segment of the same track or a separate track, straight on or round a corner.
+  const clear = layer => ({...poly("cut" + layer, "", layer, 19.3, 4.3, 20.7, 5.7), cutout: true});
+  const escape = bottom => [sig[0], sig[1], ...bottom, farPad("gp", "GND"), clear("Inner 1"), clear("Inner 2")];
+  for (const [name, bottom] of [
+    ["one long segment", [track("t2", "SIG", "Bottom", .2, [[20, 5], [35, 5]])]],
+    ["a stub and a separate track", [track("t2", "SIG", "Bottom", .2, [[20, 5], [20.4, 5]]), track("t3", "SIG", "Bottom", .2, [[20.4, 5], [35, 5]])]],
+    ["a stub as the track's first segment", [track("t2", "SIG", "Bottom", .2, [[20, 5], [20.4, 5], [35, 5]])]],
+    ["a stub and a corner", [track("t2", "SIG", "Bottom", .2, [[20, 5], [20.3, 5], [20.3, 12]])]]]) {
+    n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, escape(bottom)), defs, {}), "SIG");
+    assert.deepEqual(n.returns.map(r => [r.kind, r.refsTo]), [["missing-via", [{layer: "Inner 2", net: "GND"}]]], name);
+  }
+  // A stub that leads nowhere still has no reference to read.
+  n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, escape([track("t2", "SIG", "Bottom", .2, [[20, 5], [20.4, 5]])])), defs, {}), "SIG");
+  assert.deepEqual(n.returns.map(r => [r.kind, r.refsTo]), [["no-reference", []]]);
 
   // Plane labels only resolve to nets that actually exist on the board (never invent floating nets).
   {

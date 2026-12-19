@@ -88,6 +88,94 @@ p.library.push(real);
   console.log("PASS mapping by function: units in order, inferred tags, coverage of connected pins, candidates ranked");
 }
 {
+  // A library of 600 op-amps ahead of the placeholder: each call mapped every one after finding the placeholder
+  // in the library again (361,802 visits here), and inferred every pin's function again on every call.
+  const many = [];
+  for (let k = 0; k < 600; k++) { const d = clone(real); d.id = "amp" + k; d.name = "AMP" + k; if (k % 3) d.symbol.pins[k % 8].name = "NC"; many.push(d); }
+  const big = {...p, library: [...many, ...p.library]}, find = big.library.find;
+  let visits = 0, inferred = 0;
+  big.library.find = function (fn, self) { return find.call(this, (d, i, a) => (visits++, fn.call(self, d, i, a))); };
+  const normalize = String.prototype.normalize;
+  String.prototype.normalize = function (...a) { inferred++; return normalize.apply(this, a); };
+  const names = list => list.map(c => c.def_id + ":" + c.score);
+  let version = 1, unrecorded = false, held = big;
+  try {
+    const plain = names(PH.candidates(big, ua, {sources: false, complete: false})), bare = inferred;
+    inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.ok(bare > 0 && inferred === bare, "without a change journal nothing is kept");
+    globalThis.WaffleUndoStore = {libraryVersion: () => version, unrecorded: () => unrecorded, root: () => held};
+    visits = 0; inferred = 0;
+    assert.deepEqual(names(PH.candidates(big, ua, {sources: false, complete: false})), plain, "the same ranking");
+    assert.ok(visits <= big.library.length, visits + " library visits for " + big.library.length + " definitions");
+    inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.equal(inferred, 0, "the pins' functions are kept while the library is unchanged");
+    held = p; inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.ok(inferred > 0, "nothing is kept for a project the journal does not hold"); held = big;
+    // A library edit: the next call reads the pins again.
+    many[0].symbol.pins[0].name = "NC"; version++;
+    const edited = names(PH.candidates(big, ua, {sources: false, complete: false}));
+    assert.ok(inferred > 0 && !edited.includes(plain.find(x => x.startsWith("amp0:"))), "an edited definition is mapped again");
+    unrecorded = true; inferred = 0; PH.candidates(big, ua, {sources: false, complete: false}); const live = inferred;
+    inferred = 0; PH.candidates(big, ua, {sources: false, complete: false});
+    assert.ok(live > 0 && inferred === live, "nothing is kept while an edit is unrecorded");
+  } finally { delete globalThis.WaffleUndoStore; String.prototype.normalize = normalize; }
+}
+{
+  // MCP's persistent worker loads the change journal but records nothing in it, so its library version stays
+  // put while a command edits a definition in place: the next ranking reads the edited pins.
+  const had = globalThis.WaffleUndoStore;
+  require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
+  try {
+    const amp = {...clone(real), id: "amp-live", name: "AMP-LIVE"}, q = {...p, library: [amp, ...p.library]};
+    const rank = () => PH.candidates(q, ua, {sources: false, complete: false}).map(c => c.def_id + ":" + c.score).join();
+    const before = rank();
+    assert.ok(before.includes("amp-live:"));
+    for (const pin of amp.symbol.pins) if (/IN/.test(pin.name)) pin.name = "NC";
+    const fresh = PH.candidates(clone(q), ua, {sources: false, complete: false}).map(c => c.def_id + ":" + c.score).join();
+    assert.notEqual(fresh, before);
+    assert.equal(rank(), fresh, "the in-place edit is seen");
+  } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
+}
+{
+  // Library sources: their definitions are read through the store's cached parse, so the pins' functions are
+  // kept for them too; Resolve adds the one asked for, not the first candidate.
+  const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)};
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {value: storage, configurable: true, writable: true});
+  const q = clone(p), part = q.documents.flatMap(d => d.items).find(i => i.id === ua.id);
+  q.library = q.library.filter(d => d.id !== real.id);
+  storage.setItem("atrium.libraries.v1", JSON.stringify([{id: "src", name: "Shelf", defs: [{...clone(real), id: "src-a", name: "SRC-A"}, {...clone(real), id: "src-b", name: "SRC-B"}]}]));
+  const normalize = String.prototype.normalize;
+  let inferred = 0;
+  String.prototype.normalize = function (...a) { inferred++; return normalize.apply(this, a); };
+  globalThis.WaffleUndoStore = {libraryVersion: () => 1, unrecorded: () => false, root: () => q};
+  try {
+    const first = PH.candidates(q, part).map(c => c.def_id);
+    assert.deepEqual(first.filter(id => id.startsWith("src-")), ["src-a", "src-b"]);
+    inferred = 0; PH.candidates(q, part);
+    assert.equal(inferred, 0, "a library source's pins are kept while its stored text is unchanged");
+    const r = PH.headless("resolve", {part_id: part.id, resolve_def_id: "src-b"}, {project: () => q, mutable: () => q, touched() {}});
+    assert.ok(!r.refused);
+    assert.equal(q.library.find(d => d.id === part.def)?.name, "SRC-B", "the source definition asked for");
+  } finally {
+    String.prototype.normalize = normalize; delete globalThis.WaffleUndoStore;
+    if (had) Object.defineProperty(globalThis, "localStorage", had); else delete globalThis.localStorage;
+  }
+  console.log("PASS candidate pins kept only for a project the change journal holds; library sources kept and resolved by id");
+}
+{
+  // The kept pins are per family: one regulator's pins read as an LDO's (VIN, VOUT) and as an op-amp's (OUT, V-).
+  const q = clone(p), s = q.documents.find(d => d.kind === "schematic"), amp = s.items.find(i => i.id === ua.id);
+  const reg = GP.place(q, s, [150, 50], {family: "ldo", params: {}, package: null}).part;
+  q.library.push({id: "reg", name: "REG", prefix: "U", symbol: {pins: ["VIN", "VOUT", "GND", "EN"].map((name, k) => ({number: String(k + 1), name, x: 0, y: k * 2.54, len: 2.54, dir: "left"})), shapes: []}});
+  const maps = () => [reg, amp, reg].map(part => JSON.stringify(PH.candidates(q, part, {sources: false, complete: false}).find(c => c.def_id === "reg")?.map));
+  const fresh = maps();
+  assert.notEqual(fresh[0], fresh[1], "the two families map the regulator differently");
+  globalThis.WaffleUndoStore = {libraryVersion: () => 1, unrecorded: () => false, root: () => q};
+  try { assert.deepEqual(maps(), fresh, "each family reads its own kept pins"); } finally { delete globalThis.WaffleUndoStore; }
+  console.log("PASS kept candidate pins are per family");
+}
+{
   const nets = () => { const c = A.connectivity(sch, new Map(p.library.map(d => [d.id, d]))).byPin; return [ua, ub].map(i => [...c].filter(([k]) => k.startsWith(i.id + "/")).map(([k, v]) => k.slice(i.id.length + 1) + "=" + v).sort()); };
   const before = nets(), snapshot = clone(p);
   const r = PH.resolve(p, ua, "opa2333");
@@ -162,6 +250,9 @@ p.library.push(real);
   for (const m of ["nav-common", "generic-parts-ui", "placeholder-ui"]) require(require("../support/app-source-paths.cjs").appFile(m));
   const {withMiniDOM} = require("./support/mini-dom.cjs");
   withMiniDOM(({doc}) => {
+    // The dialog builder and the kit it composes, loaded against this document.
+    for (const m of ["dialog", "kit"]) require(require("../support/app-source-paths.cjs").appFile(m));
+    globalThis.WaffleShell = {dialog: WaffleUI.dialog};
     const dlg = WafflePlaceholderUI.placeDialog({project: () => p});
     const first = dlg.querySelector('[role="radio"][aria-checked="true"]');
     assert.equal(first.textContent, PH.FAMILIES[PH.ORDER[0]].title);
@@ -173,4 +264,37 @@ p.library.push(real);
     dlg.close();
   }, {stubCanvas: true});
   console.log("PASS Place Placeholder radio-group keyboard navigation");
+}
+{
+  // MCP's headless.js installs a change journal whose library version is the session's, moved by every edit
+  // (touched()). Gate views are kept across read-only commands; a command that regates a symbol and
+  // recompiles in one call, and the commands after it, read the new gates.
+  const had = globalThis.WaffleUndoStore;
+  delete globalThis.WaffleUndoStore;
+  require("../../mcp/headless.js");
+  const H = (op, args = {}, body) => { const r = WaffleHeadless(JSON.stringify({op, args}), body), head = JSON.parse(r.split("\n")[0]); if (head.error) throw Error(op + ": " + head.error); return [head, r.slice(r.indexOf("\n") + 1)]; };
+  try {
+    const q = A.project("Gates", []), s = q.documents.find(d => d.kind === "schematic");
+    const quad = {id: "quad", name: "QUAD", prefix: "U", symbol: {parts: 4, pins: [], shapes: []}};
+    for (let u = 1; u <= 4; u++) for (let k = 0; k < 3; k++) quad.symbol.pins.push({number: String(u * 3 + k), name: "P" + k, part: u, x: 0, y: k * 2.54, len: 2.54, dir: "left", electrical: 1});
+    q.library.push(quad);
+    for (let i = 0; i < 50; i++) for (let u = 1; u <= 4; u++) s.items.push({...A.instantiate(q, quad, [u * 20, i * 20]), unit: u, ref: "U" + i});
+    H("load", {digest: "gates"}, JSON.stringify(q));
+    const live = () => WaffleUndoStore.root().library.find(d => d.id === "quad").symbol;
+    let built = 0;
+    const filter = Array.prototype.filter, count = pins => { pins.filter = function (...a) { built++; return filter.apply(this, a); }; };
+    count(live().pins);
+    const first = H("erc")[0];
+    assert.equal(built, 4, "one command builds each of the four gate views once for 200 parts");
+    built = 0; assert.deepEqual(H("erc")[0], first);
+    assert.equal(built, 0, "a read-only command reuses them");
+    // Regate: every unit-1 pin moves to unit 2, in one command that also updates the placed parts.
+    const pins = quad.symbol.pins.map(p => ({number: p.number, name: p.name, part: p.part === 1 ? 2 : p.part, x: p.x, y: p.y, orientation: "left"}));
+    H("library_create_symbol", {def_id: "quad", pins, gates: 4});
+    assert.deepEqual(A.gate(live(), {unit: 1}).pins.length, 0, "gate 1 is empty after the regate");
+    const after = H("erc")[0], saved = H("export")[1];
+    H("load", {digest: "fresh"}, saved);
+    assert.deepEqual(H("erc")[0], after, "the session's checks match a fresh load of the regated project");
+  } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
+  console.log("PASS headless change journal: gate views kept across read-only commands, a regate is seen");
 }

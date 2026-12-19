@@ -39,14 +39,9 @@ globalThis.WaffleRecover = (() => {
     d.addEventListener("close", () => d.remove(), {once: true});
     return d;
   }
-  // Run a restore; close the dialog unless it was declined (the replace prompt said no).
-  const act = (host, fn, d) => () => Promise.resolve().then(fn).then(ok => { if (ok !== false) d.close(); }, e => {
-    let error = d.querySelector(".recover-error");
-    if (!error) {
-      error = el("p", "", "recover-error"); error.setAttribute("role", "alert");
-      d.querySelector(".work-actions").before(error);
-    }
-    error.textContent = e.message;
+  // Run a restore; close the dialog unless it was declined (the replace prompt said no). fail shows a failure.
+  const act = (host, fn, d, fail) => () => Promise.resolve().then(fn).then(ok => { if (ok !== false) d.close(); }, e => {
+    fail(e.message);
     host?.info?.(e.message);
   });
 
@@ -82,8 +77,13 @@ globalThis.WaffleRecover = (() => {
     }
     if (first) {
       d.append(list);
-      foot.append(button("Open as copy", act(host, () => A.restore(chosen, {copy: true}), d)),
-        button("Restore", act(host, () => A.restore(chosen), d), "is-primary"));
+      const fail = text => {
+        let error = d.querySelector(".recover-error");
+        if (!error) { error = el("p", "", "recover-error"); error.setAttribute("role", "alert"); foot.before(error); }
+        error.textContent = text;
+      };
+      foot.append(button("Open as copy", act(host, () => A.restore(chosen, {copy: true}), d, fail)),
+        button("Restore", act(host, () => A.restore(chosen), d, fail), "is-primary"));
     }
     const body = Array.from(d.children).slice(1);
     d.append(foot);
@@ -92,47 +92,57 @@ globalThis.WaffleRecover = (() => {
     return d;
   }
 
+  // File › Recover…: every snapshot, by project, newest first, with the imported drafts (foreign-draft-ui.js) above
+  // them; storage use in the footer status.
   async function browser(A, host) {
-    const d = dialog("Recover", "recover-browser");
-    const title = el("h2", "Recover"), detail = el("p", "Autosaved snapshots kept in this " + (globalThis.WaffleHost ? "app" : "browser") +
+    const K = globalThis.WaffleUIKit;
+    const intro = el("p", "Autosaved snapshots kept in this " + (globalThis.WaffleHost ? "app" : "browser") +
       ": the newest five of each project, then one per 10 minutes for 2 hours, one per 2 hours for 2 days and one per day for 2 weeks.");
-    d.append(title, detail);
-    const body = el("div", null, "recover-groups"), usage = el("small", "", "recover-usage"), foot = el("div", null, "work-actions");
-    const clear = button("Delete all snapshots", async () => {
-      if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", confirmLabel: "Delete all", danger: true})) return;
-      await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); render();
-    }), close = button("Close", () => d.close());
-    clear.dataset.variant = "danger"; close.dataset.variant = "primary";
-    foot.append(clear, close);
-    d.append(body, usage, foot);
-    WaffleShell.adoptDialog(d, {title, body:[detail, body, usage], actions:foot, initialFocus:close});
+    const d = WaffleShell.dialog({title: "Recover", frame: "banded", className: "recover-browser", body: [intro], actions: [
+      {label: "Delete all snapshots…", role: "utility", run: async () => {
+        if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", confirmLabel: "Delete all", danger: true})) return false;
+        await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); await render();
+        return false;
+      }},
+      {label: "Close", role: "dismiss"}]});
+    const fail = text => d.update({status: K.statusLine(text, {tone: "danger"})});
+    // The selected row shows its actions (hover and focus do too): the row the user moves to becomes the selected one.
+    // To remove when the library's list keyboard navigation lands (it selects the row in focus; rows then need no tabindex).
+    d.addEventListener("focusin", e => {
+      const row = e.target.closest?.(".ui-row");
+      if (row) for (const r of d.querySelectorAll(".ui-row")) r.setAttribute("aria-selected", String(r === row));
+    });
     async function render() {
-      body.replaceChildren();
-      const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map();
+      const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map(), nodes = [intro];
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
-      const foreign=await A.foreignHeads?.() || [];
-      if (foreign.length) globalThis.WaffleForeignDraftUI.append(foreign,body,d,host,render);
-      if (!groups.size && !foreign.length) body.append(el("p", "No snapshots yet. Waffle autosaves a moment after each change.", "ui-empty recover-empty"));
+      const foreign = await A.foreignHeads?.() || [];
+      if (foreign.length) nodes.push(K.list(globalThis.WaffleForeignDraftUI.rows(foreign, host, {restored: () => d.close(), discarded: render})));
+      if (!groups.size && !foreign.length) nodes.push(K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
       for (const [s, list] of groups) {
-        const g = el("section", null, "recover-group");
-        g.append(el("h3", list[0].name + (s === A.slot() ? " (open)" : "") + (list[0].path ? " — " + list[0].path : "")));
-        for (const m of list) {
-          const row = el("div", null, "recover-row");
-          row.append(el("span", A.describe(m), "recover-meta"), button("Restore", act(host, () => A.restore(m.id), d)),
-            button("Open as copy", act(host, () => A.restore(m.id, {copy: true}), d)),
-            button("Delete", async () => { await A.remove([m.id]); await A.refreshRecent(); render(); }));
-          g.append(row);
-        }
-        body.append(g);
+        const rows = list.map(m => {
+          const {time, meta, detail} = A.parts(m), size = {size: "sm"};
+          const row = K.row({title: time, detail, meta, actions: [
+            K.button("Restore", {...size, run: act(host, () => A.restore(m.id), d, fail)}),
+            K.button("Open as copy", {...size, run: act(host, () => A.restore(m.id, {copy: true}), d, fail)}),
+            K.button("Delete", {...size, run: async () => { await A.remove([m.id]); await A.refreshRecent(); render(); }})]});
+          row.tabIndex = 0;
+          return row;
+        });
+        const title = list[0].name + (s === A.slot() ? " (open)" : "") + (list[0].path ? " — " + list[0].path : "");
+        nodes.push(K.section(title, {quiet: true}, K.list(rows, {label: title})));
       }
       let est = null;
       try { est = await navigator.storage?.estimate?.(); } catch { /* unsupported */ }
       const st = A.stats(), gb = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : A.fmtSize(n);
-      usage.textContent = all.length + " snapshot" + (all.length === 1 ? "" : "s") + " · " + A.fmtSize(all.reduce((n, m) => n + m.size, 0)) + " of project data" +
-        (est?.quota ? " · storage " + gb(est.usage || 0) + " used of " + gb(est.quota) : "") + " · " + A.backend() +
-        (st.saves ? " · last autosave " + st.mainThreadMs.toFixed(1) + " ms" : "") + (st.error ? " · " + st.error : "");
+      const usage = all.length + " snapshot" + (all.length === 1 ? "" : "s") + " · " + A.fmtSize(all.reduce((n, m) => n + m.size, 0)) +
+        (est?.quota ? " · storage " + gb(est.usage || 0) + " of " + gb(est.quota) + " used" : "") + (st.error ? " · " + st.error : "");
+      // The storage backend is a developer's detail: it stays in the status line's tooltip.
+      const line = K.statusLine(usage);
+      line.title = usage + " · " + A.backend();
+      if (!d.open) return;
+      d.update({body: nodes, status: line});
+      d.querySelector(".ui-row")?.setAttribute("aria-selected", "true");
     }
-    document.body.append(d); d.showModal();
     await render();
     return d;
   }
@@ -242,53 +252,75 @@ globalThis.WaffleRecover = (() => {
       rendererTerminations: counts(field(native, "rendererTerminations"), TERMINATION_FIELDS)
     });
   }
+  // The report's summary, in words; the report itself stays as written.
+  const WORDS = {browser: "Browser", desktop: "Desktop", macos: "macOS", windows: "Windows", linux: "Linux", one: "One", two: "Two",
+    "three-or-more": "Three or more", home: "Home", pcb: "PCB", schematic: "Schematic", drawing: "Drawing", panel: "Panel", "3d": "3D"};
+  const FAILURES = {javascriptErrors: "JavaScript errors", unhandledRejections: "Unhandled rejections", scriptLoadFailures: "Script load failures",
+    autosaveFailures: "Autosave failures", workerFailures: "Worker failures", workerTimeouts: "Worker timeouts"};
+  const BANDS = {one: "1", "two-to-four": "2–4", "five-or-more": "5 or more", unknown: "unknown"};
+  const word = value => WORDS[value] || (value == null || value === "unknown" ? "Unknown" : String(value));
+  function summary(report) {
+    const failures = Object.entries(report.recordedEditorFailures).filter(([, band]) => band !== "none");
+    return [["Version", report.applicationVersion?.join(".") ?? "Unknown"], ["Host", word(report.host.kind)], ["Platform", word(report.host.platform)],
+      ["Architecture", word(report.host.architecture)], ["Displays", word(report.host.availableDisplays)], ["Viewport", word(report.viewport.kind)],
+      ["Editor errors", failures.length ? failures.map(([key, band]) => FAILURES[key] + ": " + BANDS[band]).join(" · ") : "None"]];
+  }
+  // Help › Troubleshooting › Crash diagnostics: the report's summary and the report, to copy (the primary) or save.
   async function diagnostics(A, host) {
-    const d = dialog("Crash Diagnostics", "diagnostics-dialog");
-    const log = el("textarea", null, "diagnostics-log ui-field"), foot = el("div", null, "work-actions");
-    log.readOnly = true;
-    log.setAttribute("aria-label", "Diagnostics report");
+    const K = globalThis.WaffleUIKit;
     let preview;
-    const copy = button("Copy report", async () => {
-      if (!preview) return;
-      try { await navigator.clipboard.writeText(preview); }
-      catch {
-        log.value = preview;
-        log.focus();
-        log.select();
-        if (!read(() => document.execCommand?.("copy"))) {
-          host?.info?.("Could not copy the diagnostics report");
-          return;
-        }
-      }
-      host?.info?.("Diagnostics report copied");
-    });
-    const save = button("Save report…", async () => {
-      if (!preview) return;
-      try { await globalThis.WaffleIO.exportFile("waffle-diagnostics.json", preview, {diagnostics: true}); }
-      catch { host?.info?.("Could not save the diagnostics report"); }
-    });
-    const clear = button("Clear error counts", () => {
-      if (!preview) return;
+    const rows = K.el("div"), log = K.codeBlock("");
+    log.setAttribute("aria-label", "Diagnostics report");
+    const show = text => {
+      preview = log.textContent = text;
+      rows.replaceChildren(...summary(JSON.parse(text)).map(([caption, value]) => K.propRow(caption, value, {clip: true})));
+    };
+    const clear = K.button("Clear error counts", {variant: "quiet", size: "sm", disabled: true, run: () => {
       globalThis.WaffleDiagnostics?.clearFailures?.();
       const report = JSON.parse(preview);
       report.recordedEditorFailures = editorFailures();
-      preview = log.value = reportText(report);
-    });
-    clear.dataset.variant = "quiet";
-    copy.disabled = save.disabled = clear.disabled = true;
-    const close = button("Close", () => d.close());
-    close.dataset.variant = "primary";
-    foot.append(button("Recover unsaved work…", () => { d.close(); A.openBrowser(); }, "recover-link"), clear, copy, save, close);
-    const title = el("h2", "Crash Diagnostics"), detail = el("p",
-      "Preview the report you can copy or save for a bug report. Editor error counts cover today and the previous six UTC days. Frame Monitor samples animation callbacks and elapsed operation times. System CPU utilization is not measured.");
-    d.append(title, detail, log, foot);
-    WaffleShell.adoptDialog(d, {title, body:[detail, log], actions:foot, initialFocus:close});
-    document.body.append(d); d.showModal();
+      show(reportText(report));
+    }});
+    const json = K.section("Report (JSON)", {collapsible: true, open: false}, log);
+    const actions = [
+      {label: "Recover unsaved work…", role: "utility", run: () => { A.openBrowser(); }},
+      {label: "Save report…", disabled: true, run: async () => {
+        try { await globalThis.WaffleIO.exportFile("waffle-diagnostics.json", preview, {diagnostics: true}); }
+        catch { host?.info?.("Could not save the diagnostics report"); }
+        return false;
+      }},
+      {label: "Close", role: "dismiss"},
+      {label: "Copy report", role: "primary", disabled: true, run: async () => {
+        try { await navigator.clipboard.writeText(preview); }
+        catch {
+          // Without the clipboard API: the copy command, handed the report itself. The report is opened and selected,
+          // so it can still be copied by hand.
+          json.open = true;
+          log.textContent = preview;
+          getSelection().selectAllChildren(log);
+          const put = event => { event.clipboardData.setData("text/plain", preview); event.preventDefault(); };
+          document.addEventListener("copy", put);
+          try {
+            if (!read(() => document.execCommand?.("copy"))) {
+              host?.info?.("Could not copy the diagnostics report");
+              return false;
+            }
+          } finally { document.removeEventListener("copy", put); }
+        }
+        host?.info?.("Diagnostics report copied");
+        return false;
+      }}];
+    const d = WaffleShell.dialog({title: "Crash diagnostics", frame: "banded", className: "diagnostics-dialog", labelWidth: 120, actions, body: [
+      el("p", "Preview the report you can copy or save for a bug report. Editor error counts cover today and the previous six UTC days. Frame monitor samples animation callbacks and elapsed operation times. System CPU utilisation is not measured."),
+      K.section("Summary", {actions: [clear]}, rows), json], initialFocus: () => actions[2].button});
     const text = await report();
     if (!d.open) return d;
-    preview = log.value = text;
+    show(text);
+    const [, save, close, copy] = actions.map(action => action.button);
     copy.disabled = save.disabled = false;
     clear.disabled = !globalThis.WaffleDiagnostics?.clearFailures;
+    // Focus moves from Close to the primary once there is a report to copy, unless the user moved it.
+    if (document.activeElement === close) copy.focus({preventScroll: true});
     return d;
   }
 

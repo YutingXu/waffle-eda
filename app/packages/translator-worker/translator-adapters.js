@@ -9,6 +9,20 @@ globalThis.WaffleTranslatorAdapters = (() => {
     const bytes = new Uint8Array(f.bytes);
     return {name:f.name, ...(f.path ? {path:f.path} : {}), sha256:WaffleSourceFile.sha256(bytes), bytes, documents:[], library:[]};
   }
+  // The import holds what its native file will hold (format-2-model.js quantize). The exact values the
+  // rounding drops are its precision (translator-precision.js), as a saved import's binding gives them,
+  // until its first save binds them (format-2-model.js fromEditor).
+  // Text the native file cannot hold is repaired here, so the import reports it as a save would.
+  function settle(p, provenance, fidelity) {
+    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), rows = globalThis.WaffleFormat2Model.quantize(p);
+    const repaired = F.textRepairs() - repairedBefore;
+    if (rows.length) provenance.precision = {version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows};
+    if (repaired) {
+      const note = F.textRepairNote(repaired);
+      p.importNotes = provenance.notes = [...(provenance.notes || []), note];
+      fidelity.note(note);
+    }
+  }
   function validate(p) {
     // Library-only reads deliberately contain zero documents. Validate their definitions using
     // the same project validator as a placed design without fabricating an imported sheet.
@@ -59,14 +73,15 @@ globalThis.WaffleTranslatorAdapters = (() => {
     let bytes = 0;
     for (const {f,asset,parsed} of WaffleIO.modelLinks(results, designs, assets, fileName)) {
       if (!loaded.has(f)) {
-        let text = null;
+        let payload = null;
         if (f.bytes.length <= Math.min(32 * 1048576, 64 * 1048576 - bytes)) {
-          try { text = WaffleIO.read(f.name, f.bytes).modelFile.stepText; bytes += f.bytes.length; }
+          try { const {file, ...model} = WaffleIO.read(f.name, f.bytes).modelFile; payload = model; bytes += f.bytes.length; }
           catch { /* Preserve an unreadable candidate in the provenance with its own reference. */ }
         }
-        loaded.set(f, text);
+        loaded.set(f, payload);
       }
-      if (loaded.get(f)) { asset.stepText = loaded.get(f); used.add(f); changed.set(parsed,(changed.get(parsed)||0)+1); }
+      // The file's exact bytes: its text, or its bytes when they are not UTF-8 (io.js read).
+      if (loaded.get(f)) { delete asset.stepText; delete asset.zlib; Object.assign(asset, loaded.get(f)); used.add(f); changed.set(parsed,(changed.get(parsed)||0)+1); }
     }
     for (const [parsed,n] of changed) WaffleIO.modelNotes(parsed,n);
     for (const f of assets) fidelity.add("STEP model",used.has(f)?"kept":"dropped",{file:fileName(f)},
@@ -253,6 +268,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     // still be compared with the importer’s original whole-board signature.
     globalThis.WafflePolygonPour?.adoptSourceCopper(p);
     P().separate(p,provenance);
+    settle(p,provenance,fidelity);
     return {model:p,provenance};
   }
   function dbLibImport(files, options, fidelity) {
@@ -276,6 +292,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
     validate(p);
     P().adoptIdentities(p, provenance, options.identityBindings);
     P().separate(p, provenance);
+    settle(p, provenance, fidelity);
     return {model: p, provenance};
   }
   const design = {import:designImport};

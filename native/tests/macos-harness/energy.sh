@@ -8,6 +8,8 @@
 #      target/<name> is a safe in-repo choice, deleted afterwards), ENERGY_ONLY=name,name (scenario
 #      names as printed), ENERGY_SCALE (multiplies the idle windows; 0.25 for a quick run).
 # Keep the machine otherwise quiet: other apps' load shows up in the GPU and window server numbers.
+# Runs in the background like run.sh: the focused scenarios measure an inactive app, "occluded" covers the
+# window with one directly above it, and "minimised" is skipped. HARNESS_FOREGROUND=1 runs them in front.
 H=${0:A:h}; ROOT=${H:h:h:h}; W=${1:-${TMPDIR:-/tmp}/atrium-energy}; W=${W:A}
 I=${HARNESS_INSTALL:-$HOME/Library/Caches/atrium-harness-energy}
 mkdir -p $W

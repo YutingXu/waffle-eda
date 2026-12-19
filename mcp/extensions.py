@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 
-from board_runner import HERE, _node_major, _node_sandbox_flags, _run_child, resolve, safe_which
+from board_runner import HERE, _node_major, _node_sandbox_flags, _run_child, resolve, safe_which, sandbox_env
 
 MAX_EXTENSION_BYTES = 32 * 1024 * 1024
 ALLOWED_TEXT_SUFFIXES = frozenset({".js", ".json", ".jsonc", ".md", ".txt"})
@@ -156,7 +156,7 @@ def run_host(automation, op, payload, project_bytes, *, document_id=None, mode=N
     }
     head_bytes = json.dumps(req, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     command = [node, *_node_sandbox_flags(node, memory, allow_child_process=True), str(HERE / "extension-host.cjs")]
-    text = _run_child(command, (head_bytes, project_bytes), timeout, task="extension", memory=memory, env={})
+    text = _run_child(command, (head_bytes, project_bytes), timeout, task="extension", memory=memory, env=sandbox_env())
     head_line, _, body = text.partition("\n")
     try:
         reply = json.loads(head_line)

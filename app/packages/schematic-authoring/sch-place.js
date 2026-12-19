@@ -142,11 +142,12 @@ globalThis.WaffleSchPlace = (() => {
     else delete item.unit;
     if (part.displayMode > 0) { item.displayMode = part.displayMode; if (part.displayMode === 1) item.alt = true; else delete item.alt; }
     else { delete item.displayMode; delete item.alt; }
-    if (part.value != null) item.value = part.value;
-    else if (plan.packagePart?.value != null) item.value = plan.packagePart.value;
-    if (plan.packagePart?.link) item.link = plan.packagePart.link;
     // Generic parts (generic-parts-ui.js): the per-part ratings and description go with the value.
-    if (part.parameters) item.parameters = JSON.parse(JSON.stringify(part.parameters));
+    if (plan.packagePart) Waffle.joinGate(item, plan.packagePart, {value: part.value ?? undefined, parameters: part.parameters});
+    else {
+      if (part.value != null) item.value = part.value;
+      if (part.parameters) item.parameters = JSON.parse(JSON.stringify(part.parameters));
+    }
     if (part.mirror) item.mirror = true;
     // The next copy continues from this one (R10 -> R11) once a designator was typed,
     // or completes remaining gates of the current placement run's multi-part package.
@@ -174,20 +175,6 @@ globalThis.WaffleSchPlace = (() => {
 
   // ------------------------------------------------------------------ power, ports, labels
   const POWER_PRESETS = [["GND", "gnd"], ["VCC", "bar"], ["+3V3", "bar"], ["+5V", "bar"], ["+12V", "bar"], ["AGND", "signal"], ["EARTH", "earth"]];
-  // The power-port glyph a net name implies (Altium's convention, and the MCP add_power_port
-  // default): returns -> ground styles, negative rails -> arrow, other supplies -> bar.
-  // null when the name says nothing, so the current style stays.
-  function powerStyleFor(name) {
-    const n = String(name ?? "").trim().toUpperCase().replace(/\u2212/g, "-").replace(/[\s_]+/g, "");
-    if (!n) return null;
-    if (/^(EARTH|PE|FG|PROTECTIVEEARTH)$|^(CHASSIS|CHGND|SHIELD|FRAME)/.test(n)) return "earth";
-    if (/^(AGND|GNDA|SGND|GNDS|ANALOGGROUND|SIGNALGROUND)$/.test(n)) return "signal";
-    if (/^(GND|VSS|0V$|COM$|GROUND|DGND|PGND)/.test(n)) return "gnd";
-    if (/^-|^VEE|^VNEG|^VBB/.test(n)) return "arrow";
-    if (/^\+|^\d+(\.\d+)?V|^\d+V\d|^V(CC|DD|BAT|BUS|IN|OUT|REF|SYS|IO|PP|CORE|MOT|AUX|\d)/.test(n)) return "bar";
-    return null;
-  }
-
   let lastPower = {text:"GND", style:"gnd"}, names = {port:"PORT1", offsheet:"NET1"}, label = "NetLabel1";
   const power = () => ({...lastPower});
   const lastName = kind => names[kind] || "NET1";
@@ -508,7 +495,7 @@ globalThis.WaffleSchPlace = (() => {
     doc.items.push(...items);
     return items;
   }
-  // Place › Directives › No ERC on Unused Pins: the selected parts, or the whole sheet.
+  // Place › Directives › No ERC on unused pins: the selected parts, or the whole sheet.
   function noErcCommand(h) {
     const doc = h.doc();
     if (doc?.kind !== "schematic") {h.info("Open a schematic sheet first."); return 0;}
@@ -534,24 +521,27 @@ globalThis.WaffleSchPlace = (() => {
     if (focus) ctx?.canvas?.focus?.();
   }
   // ctx: {tool(), pending(), project(), doc(), draw(), info(), canvas}
+  let K = null;
   function popover(ctx) {
     const switching = !!pop;
     closePopover(ctx, false, true);
     const tool = ctx.tool(), floating = globalThis.WaffleSchObjects?.floating?.();
     const kind = tool === "place" ? "part" : tool === "label" ? "label" : tool === "sch-place" ? floating?.mode : null;
     if (!kind) return false;
+    // The first one of a session waits for the kit (prefetched at idle, so rarely), then opens.
+    if (!K) { WaffleLazy.need("WaffleUIKit").then(kit => { K = kit; popover(ctx); }, error => ctx.info?.(error.message)); return true; }
+    // Library prop rows in a section: fields and selects fill the value column, the options that apply at once are
+    // switches at its start, and Resume is the section's one small primary.
     const box = el("div", null, "sp-pop"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Placement properties");
-    const form = el("form", null, "ui-dialog-body"); box.append(form);
+    const form = el("form", null, "ui-dialog-body"), section = K.section("Placement", {}); form.append(section); box.append(form);
     const redraw = () => ctx.draw();
-    const row = (labelText, input) => {const l = el("label", null, "sp-row ui-field-row"); l.append(el("span", labelText), input); input.setAttribute("aria-label", labelText); form.append(l); return input;};
+    const row = (labelText, control) => {section.append(K.propRow(labelText, control)); return control;};
     const text = (labelText, value, set, placeholder) => {
-      const i = el("input", null, "ui-field"); i.type = "text"; i.value = value ?? ""; i.autocomplete = "off"; i.spellcheck = false; if (placeholder) i.placeholder = placeholder;
+      const i = K.field({value: value ?? "", placeholder, label: labelText}); i.autocomplete = "off"; i.spellcheck = false;
       i.oninput = () => {set(i.value); redraw();}; return row(labelText, i);
     };
-    const select = (labelText, value, options, set) => {
-      const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; s.onchange = () => {set(s.value); redraw();}; return row(labelText, s);
-    };
-    const check = (labelText, value, set) => {const i = el("input", null, "ui-checkbox"); i.type = "checkbox"; i.checked = !!value; i.onchange = () => {set(i.checked); redraw();}; return row(labelText, i);};
+    const select = (labelText, value, options, set) => row(labelText, K.select(options, {value, label: labelText, onChange: v => {set(v); redraw();}}));
+    const check = (labelText, value, set) => row(labelText, K.switchRow(labelText, {checked: !!value, hideLabel: true, onChange: on => {set(on); redraw();}}));
     const S = globalThis.WaffleSchObjects;
     let title = "Placement";
     switch (kind) {
@@ -577,21 +567,22 @@ globalThis.WaffleSchPlace = (() => {
       case "label": title = "Net label"; text("Net name", label, v => {if (v.trim()) label = v.trim();}); break;
       case "power": {
         title = "Power port";
-        const quick = el("div", null, "sp-quick");
         let net;
-        for (const [t, style] of POWER_PRESETS) {
-          const b = el("button", t, "ui-button sp-quick-button"); b.type = "button"; b.dataset.size = "sm";
-          b.onclick = () => {floating.opts.text = t; floating.opts.style = style; floating.direction = undefined; lastPower = {text:t, style}; chosen = false; delete floating.opts.styleChosen; net.value = t; styleSel.value = style; ctx.info("Click to place " + t + ". Enter continues."); redraw();};
-          quick.append(b);
-        }
-        form.append(quick);
+        const presets = POWER_PRESETS.map(([t, style]) => K.chip(t, {pressed: floating.opts.text === t, onToggle: () => {
+          floating.opts.text = t; floating.opts.style = style; floating.direction = undefined; lastPower = {text:t, style}; chosen = false; delete floating.opts.styleChosen;
+          net.value = t; styleSel.value = style;
+          for (const c of quick.children) c.setAttribute("aria-pressed", String(c.textContent === t));
+          ctx.info("Click to place " + t + ". Enter resumes."); redraw();
+        }}));
+        const quick = K.chips(presets, "Power net presets"); quick.classList.add("sp-presets");
+        section.append(quick);
         // Typing a net name picks the matching glyph (GND -> ground, +3V3 -> bar) until the
         // user chooses a style here; a preset button sets both and re-arms following.
         let chosen = !!floating.opts.styleChosen;
         net = text("Net", floating.opts.text, v => {
           if (!v.trim()) return;
           floating.opts.text = v.trim(); lastPower.text = v.trim();
-          const auto = chosen ? null : powerStyleFor(v);
+          const auto = chosen ? null : WaffleSchObjects.powerStyleFor(v);
           if (auto && auto !== floating.opts.style) {floating.opts.style = auto; floating.direction = undefined; lastPower.style = auto; styleSel.value = auto;}
         });
         const styleSel = select("Style", floating.opts.style || "gnd", Object.entries(S?.POWER_TITLES || {gnd:"Power ground"}), v => {floating.opts.style = v; floating.direction = undefined; lastPower.style = v; chosen = floating.opts.styleChosen = lastPower.styleChosen = true;});
@@ -639,11 +630,14 @@ globalThis.WaffleSchPlace = (() => {
     // Net names complete as they are typed, in the project's style: Tab takes the faint suggestion (naming.js).
     const named = {label:"netlabel", power:"power", port:"port", offsheet:"offsheet"}[kind], nameField = named && form.querySelector("input[type=text]");
     if (nameField) globalThis.WaffleLazy?.need?.("WaffleNaming").then(N => N.attach(nameField, {kind:named, project:ctx.project}), () => {});
-    form.prepend(el("h3", title, "ui-dialog-title"));
+    section.querySelector(".ui-section-title").textContent = title;
     check("Auto-increment", prefs().autoIncrement, v => {setPrefs({autoIncrement:v});});
-    const go = el("button", "Continue placing", "ui-button"); go.type = "submit"; go.dataset.variant = "primary";
-    const actions = el("div", null, "ui-dialog-actions sp-actions"); actions.append(go); form.append(actions);
-    form.append(el("p", "Enter continues · Space rotates · X/Y mirror", "sp-note"));
+    const go = K.button("Resume", {variant: "primary", size: "sm"}); go.type = "submit";
+    row("", go);
+    // The keys while placing, in inline keycaps: Enter resumes as the button does.
+    const hint = el("p", null, "ui-section-note"), key = k => WaffleShortcut.render(k, {variant: "inline-keycap", node: el("span")});
+    hint.append(key("Enter"), " resumes · ", key("Space"), " rotates · ", key("X"), " / ", key("Y"), " mirror");
+    section.append(hint);
     form.onsubmit = e => {e.preventDefault(); closePopover(ctx); ctx.info("Click to place. Escape or right-click ends.");};
     box.addEventListener("keydown", e => {if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); closePopover(ctx);}});
     // Tab while placing shows the floating object's properties in the Properties pane, as Tab while
@@ -708,7 +702,7 @@ globalThis.WaffleSchPlace = (() => {
   }
 
   return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate, mirrorGhost,
-    power, powerStyleFor, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
+    power, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
     mirrorItems, mirrorFloating, mirrorCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
 // Edit › Auto-increment toggle, registered once the navigation host exists.

@@ -416,5 +416,28 @@ async function coreSecurityAndFieldsRegressions() {
   assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,"IsNetLabel").ids,["nl"]);
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsText").ids,["plbl"]);
   assert.deepEqual(WaffleQuery.run(labelProj,labelBoard,"IsNetLabel").ids,[]);
+  // text is the stored label (Altium's IsText), textframe parses, and a note frame (Waffle.isNoteTextFrame) is also a note.
+  labelSheet.items.push({id:"tf",kind:"textframe",x:0,y:0,w:20,h:10,text:"Frame"},{id:"nt",kind:"textframe",x:0,y:20,w:20,h:10,text:"Check",note:true});
+  for (const [source,expected] of [["text",["txt"]],["textframe",["tf","nt"]],["note",["nt"]],["text where x > 5 mm",["txt"]]]) {
+    const compiled=Q.compile(source,Q.context(labelProj,labelSheet));
+    assert.ok(compiled.ok,source+" "+JSON.stringify(compiled.diagnostics));
+    assert.deepEqual(labelSheet.items.filter(compiled.plan.matches).map(i=>i.id),expected,source);
+    assert.equal((await Q.count(source,{project:labelProj,documentId:"ls",revision:2})).count,expected.length,source+" (indexed)");
+  }
+  // WaffleQuery.run (List, Filter panel) finds the same notes.
+  for (const source of ["note","note where y > 1 mm"]) assert.deepEqual(WaffleQuery.run(labelProj,labelSheet,source).ids,["nt"],source+" (run)");
 }
-read().catch(e=>{ console.error(e);process.exitCode=1;});
+// A pad row on a turned part: rotation is the pad's world angle as the board draws it (WaffleResolvedLand.place),
+// width and height its own size (Altium's pad rotation and X/Y size); a mirrored part turns its pads the other way.
+{
+  for (const n of ["model","pcb-appearance"]) require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+  const def={id:"d2",footprint:{pads:[{number:"1",x:-1,y:0,w:.9,h:.95,shape:"rect"},{number:"2",x:1,y:0,w:.9,h:.95,angle:30,shape:"rect"}]}};
+  const doc={id:"pb",kind:"pcb",name:"Turned",items:[{id:"u",kind:"part",def:"d2",ref:"U1",x:10,y:10,angle:90,pinNets:{}},
+    {id:"m",kind:"part",def:"d2",ref:"U2",x:20,y:10,angle:90,mirror:true,pinNets:{}}]};
+  const ctx=Q.context({id:"pp",documents:[doc],library:[def]},doc), D=WaffleDesignQueryContext;
+  const read=(item,key)=>[...D.projectOwner(doc,item,ctx,{terminals:true})].map(row=>D.raw(row,key,doc,ctx.defs));
+  assert.deepEqual(read(doc.items[0],"rotation"),[90,120]);
+  assert.deepEqual(read(doc.items[1],"rotation"),[90,60]);
+  assert.deepEqual([read(doc.items[0],"width"),read(doc.items[0],"height")],[[.9,.9],[.95,.95]]);
+}
+require("../support/async-suite.cjs")(read);

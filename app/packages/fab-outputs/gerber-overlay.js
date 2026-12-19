@@ -119,7 +119,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const mc = ensureModelCache(state.blend === "mismatch", doc);
     const model = mc?.model;
     const [ox, oy] = datumFor(model);
-    const visible = state.layers.filter(l => l.visible && l.entry?.shapes?.length);
+    const visible = state.layers.filter(l => l.visible && l.entry?.shapes?.length), flat = P().flatShapes;
     if (state.blend === "mismatch" && mc?.refByLayer) {
       const [refOx, refOy] = FAB()?.originFor ? FAB().originFor(model, { origin: "auto" }) : [ox, oy];
       return {
@@ -133,8 +133,8 @@ globalThis.WaffleGerberOverlay = (() => {
             || (l.entry.layer && mc.byLayer?.get(l.entry.layer))
             || null;
           return {
-            shapes: l.entry.shapes,
-            refShapes: refEntry?.shapes?.length ? refEntry.shapes : null,
+            shapes: flat(l.entry.shapes),
+            refShapes: refEntry?.shapes?.length ? flat(refEntry.shapes) : null,
             color: l.color,
             opacity: l.opacity
           };
@@ -146,7 +146,7 @@ globalThis.WaffleGerberOverlay = (() => {
       opacity: state.opacity,
       offset: [ox + state.dx, oy + state.dy],
       layers: visible.map(l => ({
-        shapes: l.entry.shapes,
+        shapes: flat(l.entry.shapes),
         color: l.color,
         opacity: l.opacity
       }))
@@ -356,10 +356,13 @@ globalThis.WaffleGerberOverlay = (() => {
     return entries;
   }
 
+  // The panel is a card in the active canvas stage, placed clear of the canvas controls by the pane host
+  // (WafflePaneHost.placeCard); it follows the active pane.
+  const activeStage = () => G.WaffleNavHost.canvas().parentElement;
+
   function ensurePanel() {
     if (panelUi) return panelUi;
-    const doc = G.document;
-    const stage = doc?.getElementById("canvas-stage");
+    const stage = activeStage();
     const kit = K();
     if (!stage || !kit) return null;
 
@@ -471,6 +474,7 @@ globalThis.WaffleGerberOverlay = (() => {
     );
     panel.hidden = true;
     stage.append(panel);
+    G.WafflePaneHost.watchCard(panel, panel.body, { follow: true });
 
     panelUi = { panel, activeInput, modeSeg, originSel, opacitySlider, dxStepper, dyStepper, layerList, footViewerBtn, footDiffBtn };
     return panelUi;
@@ -481,9 +485,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const kit = K();
     panelUi.activeInput.checked = state.active;
     const blendModes = ["tint", "mismatch"];
-    [...panelUi.modeSeg.children].forEach((b, i) => {
-      b.setAttribute("aria-pressed", String(blendModes[i] === state.blend));
-    });
+    panelUi.modeSeg.select(blendModes.includes(state.blend) ? state.blend : null);
     panelUi.opacitySlider.value = String(Math.round(state.opacity * 100));
     panelUi.originSel.value = state.originMode;
     const dxInp = panelUi.dxStepper.querySelector("input");
@@ -530,8 +532,11 @@ globalThis.WaffleGerberOverlay = (() => {
     const ui = ensurePanel();
     if (!ui) return;
     state.panelOpen = true;
+    const stage = activeStage();
+    if (ui.panel.parentElement !== stage) stage.append(ui.panel);
     ui.panel.hidden = false;
     refreshPanel();
+    G.WafflePaneHost.placeCard(ui.panel);
   }
 
   function closePanel() {
@@ -592,6 +597,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const host = hostRef || G.WaffleNavHost;
     const onPcb = !host?.doc?.() || host.doc().kind === "pcb";
     panelUi.panel.hidden = !(state.panelOpen && onPcb);
+    if (!panelUi.panel.hidden) G.WafflePaneHost.placeCard(panelUi.panel);
   }
 
   function resetForProjectSwitch() {

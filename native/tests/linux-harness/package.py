@@ -334,27 +334,27 @@ class Probe:
         else:
             # The usual window command permits live sessions even before the editor saves a copy.
             self.js(window, "return window.dispatchEvent(new CustomEvent('atrium-command',{detail:'collab-live'}));")
-        state = wait_for("Live Session dialog", lambda: self.js(window, """
+        state = wait_for("Live session dialog", lambda: self.js(window, """
             const d = document.querySelector('dialog[open].collab-dialog');
             if (!d) return null;
             return d.querySelector('#collab-visible') ? 'ready' : 'enable';
         """))
         if state == "enable":
-            self.page_button(window, "Turn On Live Sessions")
+            self.page_button(window, "Turn on live sessions")
 
     def start_lan(self, window):
         self.share_dialog(window)
         self.click_page(window, "document.querySelector('dialog[open] #collab-visible')")
         wait_for("local-network checkbox selected", lambda: self.js(window,
             "return !!document.querySelector('dialog[open] #collab-visible')?.checked;"))
-        self.page_button(window, "Start Session")
+        self.page_button(window, "Start session")
 
     def relay(self, owner, guest, name):
         self.start_lan(owner)
         code = wait_for("host session code", lambda: self.js(
             owner, "return document.querySelector('dialog[open] .collab-code')?.textContent ?? null;"))
         port = int(self.js(owner, """
-            const link = document.querySelector('dialog[open] .collab-invite input');
+            const link = document.querySelector('dialog[open] input[readonly]');
             return new URL(link.value).port;
         """))
         self.share_dialog(guest)
@@ -369,12 +369,12 @@ class Probe:
             code.value = {json.dumps(code)};
             return true;
         """)
-        self.page_button(guest, "Join Session")
+        self.page_button(guest, "Join session")
         wait_for("guest project snapshot over the relay", lambda: self.js(
             guest, "return WaffleNavHost.project().name === " + json.dumps(name) +
             " && WaffleNavHost.doc().items.map(i => i.id).join(',') === 'wire-b';"))
         assert listening(port)
-        self.page_button(owner, "Leave Session")
+        self.page_button(owner, "Leave session")
         wait_for("relay to stop listening", lambda: not listening(port))
         print("PASS Share starts a native loopback session, a second WebKitGTK window joins and receives the project, and Leave stops listening", flush=True)
 

@@ -6,7 +6,7 @@
 //   E D                   Delete objects by clicking them, until Escape or right-click.
 //   S I / S O             Select the objects inside / outside a two-click area.
 //   Shift+W / Shift+V     While routing: choose a track width / via size preset near the cursor.
-//   Route › Un-Route      All, Net (delete-net-copper), Connection, Component, Room: one undo step each.
+//   Route › Un-route      All, Net (delete-net-copper), Connection, Component, Room: one undo step each.
 //
 // Headless API (pure): WaffleAltiumKeys.unroute(doc, defs, scope, {ids, point}) -> {ids, locked, message}
 //                      WaffleAltiumKeys.maskShapes(doc, defs, net) -> {fills, strokes} in world coordinates.
@@ -37,7 +37,7 @@ globalThis.WaffleAltiumKeys = (() => {
     }
     return out;
   }
-  const inPad = (q, pads) => pads.some(p => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= p.r + EPS);
+  const inPad = (q, pads) => pads.query([q[0], q[1], q[0], q[1]]).some(p => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= p.r + EPS);
   // Two pieces of copper touch when an end of one lies on the other (same layer for tracks).
   // With `stops`, a touch inside a pad does not join them: a connection runs pad to pad.
   function touch(a, b, stops) {
@@ -49,16 +49,27 @@ globalThis.WaffleAltiumKeys = (() => {
     };
     return test(a, b) || test(b, a);
   }
+  // Null for copper with no finite coordinates: the spatial grid leaves it out, and it touches nothing.
+  const boxOf = i => A().bounds(shape(i));
+  // A net's routed copper and pads in the spatial grid. Copper is stored by its centreline box: a piece
+  // can only touch one whose box lies within the net's widest reach (plus EPS) of its own.
+  function netGrid(doc, defs, net) {
+    const copper = doc.items.filter(i => routed(i) && i.net === net), pads = padsOf(doc, defs, net);
+    let widest = 0;
+    for (const c of copper) widest = Math.max(widest, reach(c));
+    return {copper: WaffleSpatial.create(copper, boxOf), reach: widest,
+      pads: WaffleSpatial.create(pads, p => [p.at[0] - p.r - EPS, p.at[1] - p.r - EPS, p.at[0] + p.r + EPS, p.at[1] + p.r + EPS])};
+  }
+  const around = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
   // Copper connected to the seeds through tracks and vias of the same net, stopping at pads.
-  function flood(doc, defs, seeds) {
+  function flood(doc, defs, seeds, grids = new Map()) {
     const out = new Set(), byNet = new Map();
     for (const s of seeds) {if (!byNet.has(s.net)) byNet.set(s.net, []); byNet.get(s.net).push(s);}
     for (const [net, list] of byNet) {
-      const copper = doc.items.filter(i => routed(i) && i.net === net), pads = padsOf(doc, defs, net);
-      const todo = list.slice(), seen = new Set(list.map(i => i.id));
+      const g = grids.get(net) || netGrid(doc, defs, net), todo = list.slice(), seen = new Set(list.map(i => i.id));
       while (todo.length) {
-        const a = todo.pop(); out.add(a.id);
-        for (const b of copper) if (!seen.has(b.id) && touch(a, b, pads)) {seen.add(b.id); todo.push(b);}
+        const a = todo.pop(), box = boxOf(a); out.add(a.id);
+        if (box) for (const b of g.copper.query(around(box, g.reach + 2 * EPS))) if (!seen.has(b.id) && touch(a, b, g.pads)) {seen.add(b.id); todo.push(b);}
       }
     }
     return out;
@@ -79,13 +90,15 @@ globalThis.WaffleAltiumKeys = (() => {
     } else if (scope === "component") {
       const parts = chosen.filter(i => i.kind === "part");
       if (!parts.length) return {ids:[], locked:0, message:"Click or select a component."};
-      const seeds = [];
+      const seeds = [], grids = new Map();
       for (const part of parts) for (const p of A().pins(part, defs.get(part.def), "pcb")) {
         const net = part.pinNets?.[p.number] ?? p.net; if (!net) continue;
         const r = Math.max(p.w || p.diameter || .5, p.h || p.diameter || .5) / 2;
-        for (const c of doc.items) if (routed(c) && c.net === net && ends(c).some(q => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= r + reach(c) + EPS)) seeds.push(c);
+        if (!grids.has(net)) grids.set(net, netGrid(doc, defs, net));
+        const g = grids.get(net);
+        for (const c of g.copper.query(around([p.at[0], p.at[1], p.at[0], p.at[1]], r + g.reach + 2 * EPS))) if (ends(c).some(q => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= r + reach(c) + EPS)) seeds.push(c);
       }
-      const set = flood(doc, defs, seeds); found = doc.items.filter(i => set.has(i.id));
+      const set = flood(doc, defs, seeds, grids); found = doc.items.filter(i => set.has(i.id));
       what = "on " + parts.map(p => p.ref || "the component").join(", ");
     } else if (scope === "room") {
       // The room is WaffleRooms.roomFor's (rooms.js): the selection's room, else the room clicked.

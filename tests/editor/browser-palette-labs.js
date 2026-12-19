@@ -65,7 +65,7 @@ module.exports=async function paletteLabs(browser) {
     const place=page.locator('.work-menu[data-menu="place"]'), insert=place.locator('[data-action="insert-palette"]');
     const placeSummary=place.locator(":scope > summary");
     await placeSummary.click();
-    assert.equal(await insert.isVisible(),true,"Place shows Insert or Search…");
+    assert.equal(await insert.isVisible(),true,"Place shows Insert or search…");
     await placeSummary.click();
     const scope=dialog.locator('.nav-palette-scopes [data-palette-filter="commands"][aria-pressed="true"]');
     const selected=dialog.locator('[role=option][aria-selected=true]'), labels=dialog.locator(".nav-palette-label");
@@ -101,7 +101,7 @@ module.exports=async function paletteLabs(browser) {
     await box.pressSequentially("pref"); await labels.filter({hasText:/preferences/i}).first().waitFor();
     await box.fill(">save");
     const fileGroup=dialog.getByRole("group",{name:"File",exact:true});
-    await fileGroup.getByRole("option",{name:/^Save Project/}).waitFor();
+    await fileGroup.getByRole("option",{name:/^Save project/}).waitFor();
     assert.equal(await fileGroup.count(),1);
     assert.ok(await fileGroup.getByRole("option").count()>1);
     await box.press("Escape");
@@ -131,7 +131,7 @@ module.exports=async function paletteLabs(browser) {
           emit([{id:"late",label:"Stale notebook worker row"}]);
         };`}).then(e=>e.id);
     });
-    await page.locator("dialog.ext-prompt[open]").getByRole("button",{name:"Install",exact:true}).click();
+    await page.locator("dialog.ext-consent[open]").getByRole("button",{name:"Install",exact:true}).click();
     assert.equal(await installing,"test.labs-stream");
     scripts.clear(); await page.reload();
     await page.waitForFunction(()=>globalThis.WaffleExtensions?.attached && WaffleExtensions.list().some(e=>e.id==="test.labs-stream"));
@@ -144,7 +144,7 @@ module.exports=async function paletteLabs(browser) {
     });
     await placeSummary.click();
     await insert.waitFor();
-    assert.equal(await insert.evaluate(node=>WaffleNavCommon.menuLabel(node)),"Insert or Search…");
+    assert.equal(await insert.evaluate(node=>WaffleNavCommon.menuLabel(node)),"Insert or search…");
     assert.equal(await insert.locator(".ui-shortcut").getAttribute("data-binding"),"Alt+F8");
     const localized=await page.evaluate(async()=>{
       await WaffleI18n.setLocale("en-XA");
@@ -162,7 +162,7 @@ module.exports=async function paletteLabs(browser) {
       const h=WaffleNavHost, before=JSON.stringify(h.project());
       const row=WafflePalette.entries(">").find(e=>e.key==="cmd:insert-palette");
       return [row.action,row.label,row.hint,JSON.stringify(h.project())===before,!document.getElementById("palette").open];
-    }),["insert-palette","Insert or Search…","Alt+F8",true,true]);
+    }),["insert-palette","Insert or search…","Alt+F8",true,true]);
     await canvas.focus();
     await page.keyboard.press("Alt+F8");
     await selected.waitFor();

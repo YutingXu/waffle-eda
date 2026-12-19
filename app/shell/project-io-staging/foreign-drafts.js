@@ -49,7 +49,9 @@ globalThis.WaffleForeignDrafts = (() => {
       signal?.throwIfAborted();
       requireValue(entries?.some(e => e.adopted !== false && e.provenance?.files?.length),
         "The original files are missing from this import.");
-      const origin=entries[0].provenance;
+      // An import's precision rows stay here: the worker converts the quantised model, and the rows join its residuals below.
+      const origin={...entries[0].provenance};
+      delete origin.precision;
       const converted = await job.run("convert",{project:model,manifest,entryDocument:model.documents[0]?.id,
         deferModelEncoding:true,provenance:{...origin,files:origin.files.map(withoutBytes)}});
       const imports = entries.map(e => {
@@ -59,7 +61,7 @@ globalThis.WaffleForeignDrafts = (() => {
           return pinned && pinned.sha256===file.sha256 && pinned.byteLength===(file.byteLength ?? file.bytes?.byteLength)
             ? withoutBytes(file) : file;
         });
-        return {...e,index:existing,provenance:{...e.provenance,files},...(e.scopeId === originalScope ? {residuals:converted.residuals} : {})};
+        return {...e,index:existing,provenance:{...e.provenance,files},...(e.scopeId === originalScope ? {residuals:G.WaffleFormat2Model.withPrecision(converted.residuals,e.provenance.precision)} : {})};
       });
       // Compress and serialize the native members on the worker while the editor prepares
       // the binding. Source buffers stay on the editor side; native buffers transfer back.
@@ -116,6 +118,8 @@ globalThis.WaffleForeignDrafts = (() => {
       // Capture the original projection before installing the editable project. Later
       // captures and first Save retain this proof even if a track or its copper changes.
       source.residuals = record.bindings.get(id).metadata.residuals || [];
+      // The binding now holds the import's precision rows (import-sidecars.js exportProvenance reads them there).
+      delete source.provenance.precision;
       return record.head.stamp;
     } catch (e) { records.delete(id); if (!record.head) discover(id,false); throw e; }
   }
@@ -374,12 +378,17 @@ globalThis.WaffleForeignDrafts = (() => {
   // the recovery copy for later; Discard deletes the copy at the commit, so a later Cancel (or an open that fails)
   // keeps it. An answer holds for the authored revision it was given about: an edit made since asks again (a repour does not).
   const LP=G.WaffleLeaveProject, ANSWER="foreign-drafts";
+  // The import a switch would ask to review: null when there is none or the switch asks nobody about it.
+  const due=t=>{
+    const pending=t.inactive ? t.session?.imported : pendingOf(t.host);
+    const needs=t.inactive ? !!t.session?.needsForeignReview?.() : needsReview(t.host);
+    return t.sameProject || t.settled || !pending || !needs ? null : pending;
+  };
   LP?.register(ANSWER,{order:LP.order.foreign,
+    unsaved:t=>!!due(t),
     ask(t) {
-      const host=t.host, inactive=t.inactive;
-      const pending=inactive ? t.session?.imported : pendingOf(host);
-      const needs=inactive ? !!t.session?.needsForeignReview?.() : needsReview(host);
-      if (t.sameProject || t.settled || !pending || !needs) return true;
+      const host=t.host, pending=due(t);
+      if (!pending) return true;
       const held=t.answers.get(ANSWER);
       if (held?.id===pending.id && held.revision===t.revision) return true;
       if (held?.discard) delete held.record.discardRevision;

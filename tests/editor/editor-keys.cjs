@@ -66,7 +66,7 @@ assert.equal(key("e",{...mod,shiftKey:true},docView).defaultPrevented,true,"Mod+
 assert.equal(last(),"focus-projects");
 assert.equal(key("x",{...mod,shiftKey:true},docView).defaultPrevented,true,"Mod+Shift+X shows Extensions in docView");
 assert.equal(last(),"extensions");
-assert.equal(key("`",{ctrlKey:true},docView).defaultPrevented,true,"Ctrl+` toggles Scripting Console in docView");
+assert.equal(key("`",{ctrlKey:true},docView).defaultPrevented,true,"Ctrl+` toggles the Scripting console in docView");
 assert.equal(last(),"scripting-console");
 assert.equal(key("F1",{shiftKey:true},docView).defaultPrevented,true,"Shift+F1 opens shortcuts in docView");
 assert.equal(last(),"shortcuts");
@@ -109,16 +109,18 @@ async function editor(){
   // P P brings the Library panel forward with its search focused (as Altium's Components panel); the catalogue stays one command away.
   let focused=null;const realFocus=window.HTMLElement.prototype.focus;window.HTMLElement.prototype.focus=function(...a){focused=this;return realFocus?.apply(this,a);};
   send("p");send("p");await until(()=>focused&&focused===document.querySelector(".panel-library:not([hidden]) input[type=search]"));window.HTMLElement.prototype.focus=realFocus;
-  assert.equal(document.querySelector("#library-dialog").open,false,"P P opens the Library panel, not the catalogue dialog");
-  command("library-catalogue");assert.equal(document.querySelector("#library-dialog").open,true);
-  const buttons=[...document.querySelectorAll("#library-list button")];
-  (buttons.find(b=>b.textContent.includes("Resistor"))||buttons[0]).click();
+  const catalogue=()=>[...document.querySelectorAll("dialog[open]")].find(d=>d.querySelector(".ui-dialog-title")?.textContent==="Component library");
+  assert.equal(catalogue(),undefined,"P P opens the Library panel, not the catalogue dialog");
+  command("library-catalogue");await until(()=>catalogue()?.querySelector(".library-row"));
+  // Enter on a row places it (a press only selects).
+  const buttons=[...catalogue().querySelectorAll(".library-row")],row=buttons.find(b=>b.textContent.includes("Resistor"))||buttons[0];
+  {const e=new window.Event("keydown",{bubbles:true,cancelable:true});e.key="Enter";row.dispatchEvent(e);}
   point("pointermove",470,390);send(" ");send("Enter");
   const part=doc(await save()).items.find(i=>i.kind==="part");assert.ok(part);assert.equal(part.angle,270);
   send("ArrowRight");assert.deepEqual(doc(await save()).items.find(i=>i.id===part.id),part,"bare arrows move the editor cursor");
   send("ArrowRight",{ctrlKey:true});assert.ok(doc(await save()).items.find(i=>i.id===part.id).x>part.x);
   send("z",{ctrlKey:true});assert.deepEqual(doc(await save()).items.find(i=>i.id===part.id),part);
-  const value=document.querySelector('#inspector [aria-label="Comment"]');send("p",{},value);send("p",{},value);assert.equal(document.querySelector("#library-dialog").open,false);
+  const value=document.querySelector('#inspector [aria-label="Comment"]');send("p",{},value);send("p",{},value);assert.equal(catalogue(),undefined);
   function coordinates(x,y){point("pointermove",x,y);return document.getElementById("coords").textContent.match(/-?\d+(?:\.\d+)?/g).map(Number);}
   const zero=coordinates(0,0),scale=(coordinates(100,0)[0]-zero[0])/100;
   const hit=[(part.x-zero[0])/scale,(part.y-zero[1])/scale];
@@ -161,4 +163,4 @@ async function editor(){
   assert.match(document.querySelector("dialog[open]").textContent,/Route track/);document.querySelector("dialog[open]").close();
   console.log("PASS workbench shortcuts: wire bend, anchor unwind, placement rotation, keyboard move/cancel/undo, PCB routing, board rules and contextual help.");
 }
-globalThis.__testDone=editor().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(editor);

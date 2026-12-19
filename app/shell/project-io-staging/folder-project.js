@@ -5,11 +5,26 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 globalThis.WaffleFolderProject = (() => {
   const docs = new Set(["schematic", "pcb", "drawing", "panel"]);
   const sheetPurposes = new Set(["compile", "erc", "bom", "annotate-reset", "schematic-connections", "schematic-export", "sch-convert-frame"]);
+  // Reads that still show a member when one of its definitions cannot be read (with a diagnostic).
+  const tolerant = new Set(["visible", "navigation", "idle", "view", "disk"]);
   const stopped = () => Object.assign(Error("The folder operation was cancelled."), {name: "AbortError"});
   const check = signal => { if (signal?.aborted) throw stopped(); };
   const unexpectedModelProof = "A saved body read returned an unexpected model proof.";
   const sha = /^[0-9a-f]{64}$/;
   const stamp = () => globalThis.performance?.now?.() ?? Date.now();
+  // A cell edit made against a table that is no longer the saved one (the format-2 model's code).
+  const staleTableEdit = error => error?.code === "table-edit-stale";
+  // A read failure as the user sees it: the member file it is about first. The error carries that file's path
+  // from where it was thrown (a parse, a read); path is the member being read when it does not.
+  const located = (error, path) => {
+    const file = error?.path || path, message = error?.message || String(error);
+    return file && !message.startsWith(file) ? file + ": " + message : message;
+  };
+  // A project's own settings, the manifest's share of it: everything but its documents, library and blobs.
+  function projectSettings(project) {
+    const {documents, library, blobs, ...settings} = project; void documents; void library; void blobs;
+    return JSON.parse(JSON.stringify(settings));
+  }
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
     !!globalThis.WafflePower?.efficient?.();
   function workerIO(copperSource = "") {
@@ -40,7 +55,7 @@ globalThis.WaffleFolderProject = (() => {
       if (m.ok) {
         if (job.items.length) m.result.owner.items = job.items;
         job.resolve(m.result);
-      } else job.reject(Error(m.error));
+      } else job.reject(Object.assign(Error(m.error),m.code && {code:m.code},m.path && {path:m.path}));
     };
     return {
       run(op, value = {}, read, readBatch) {
@@ -159,7 +174,7 @@ globalThis.WaffleFolderProject = (() => {
           if (found.has(manifestPath)) manifestPinned = true;
           for (const path of requested) {
             if (!found.has(path)) {
-              if (!options.optional) throw Error(path + " is missing from the project folder.");
+              if (!options.optional) throw Object.assign(Error(path + " is missing from the project folder."), {path});
               continue;
             }
             const f = found.get(path);
@@ -282,14 +297,20 @@ globalThis.WaffleFolderProject = (() => {
       assetLoads.set(key, job);
       try { return await job; } finally { if (assetLoads.get(key) === job) assetLoads.delete(key); }
     }
+    // Installs the definitions that exist, then refuses with the ones that do not (not listed, or listed with
+    // no file): {code:"missing-definition", ids}.
     async function loadDefinitions(reader, ids, purpose, signal) {
-      const refs = [...new Set(ids)].filter(id => !owners.has(id)).map(id => {
+      const refs = [], missing = [];
+      for (const id of new Set(ids)) {
+        if (owners.has(id)) continue;
         const ref = member(id);
-        if (ref?.kind !== "library") throw Error("The project has no library member with ID " + id + ".");
-        return ref;
-      });
+        if (ref?.kind === "library") refs.push(ref); else missing.push(id);
+      }
       for (let offset = 0; offset < refs.length; offset += 16) {
-        const group = refs.slice(offset,offset+16), records = await reader.read(group.map(r => r.path),{purpose,signal});
+        const listed = refs.slice(offset,offset+16), files = await reader.read(listed.map(r => r.path),{purpose,signal,optional:true});
+        const group = [], records = [];
+        listed.forEach((ref,i) => { if (files[i]) { group.push(ref); records.push(files[i]); } else missing.push(ref.id); });
+        if (!group.length) continue;
         const results = await worker.run("owners",{records,refs:group});
         check(signal); check(readAbort.signal);
         const apply = () => {for (const result of results) if (!owners.has(result.id)) install(result,false,true);};
@@ -299,21 +320,60 @@ globalThis.WaffleFolderProject = (() => {
       // An old derived footprint can have an unplaced original. Open only
       // that saved dependency, before first paint, so the reader can verify
       // the derivation. The saved mirror remains usable without its source.
-      const sourceId=globalThis.WafflePCBAppearance?.retainedMirrorSource;
-      if(purpose==="mirror-source" || !sourceId)return;
-      const needed=new Set(ids.map(id=>sourceId(owners.get(id))).filter(id=>id && !owners.has(id) && member(id)?.kind==="library"));
-      for(const id of needed){
-        try { await loadDefinitions(reader,[id],"mirror-source",signal); }
-        catch { check(signal); check(readAbort.signal); }
+      const sourceId=globalThis.Waffle?.retainedMirrorSource;
+      if(purpose!=="mirror-source" && sourceId){
+        const needed=new Set(ids.map(id=>sourceId(owners.get(id))).filter(id=>id && !owners.has(id) && member(id)?.kind==="library"));
+        for(const id of needed){
+          try { await loadDefinitions(reader,[id],"mirror-source",signal); }
+          catch { check(signal); check(readAbort.signal); }
+        }
       }
+      if (missing.length) throw Object.assign(Error(missing.map(id => member(id)?.kind === "library" ?
+        member(id).path + " is missing from the project folder" : "No library definition " + id + " is listed in the project").join("; ") + "."),
+        {code:"missing-definition", ids:missing});
+    }
+    // A member's definitions: those that exist are installed; a missing one is refused by the parts that use it.
+    async function loadMemberDefinitions(reader, value, signal) {
+      try { await loadDefinitions(reader, value.deps.definitions, "definition", signal); }
+      catch (error) {
+        if (error.code !== "missing-definition") throw error;
+        throw Object.assign(Error(missingParts(value, error.ids)), {code:error.code, path:value.path});
+      }
+    }
+    // A member's parts whose definitions are missing, by part: "R1, R2 use std-r".
+    function missingParts(value, ids) {
+      const users = new Map(ids.map(id => [id, []]));
+      for (const item of value.owner?.items || []) users.get(item.def)?.push(item.ref || item.id);
+      return [...users].map(([id, refs]) => (refs.length ? refs.join(", ") + (refs.length > 1 ? " use " : " uses ") : "") +
+        "library definition " + id + ", which is missing from the project folder").join("; ") + ".";
+    }
+    // Everything a member read from disk needs before it is installed: its library definitions, a
+    // drawing's or panel's documents, its fonts and the host's preparation. The first open, a change
+    // made outside Waffle and a conflict choice all go through here, so a placed part never paints,
+    // checks or prints without its definition.
+    async function prepareRead(reader, value, purpose, signal, seen) {
+      try { await loadMemberDefinitions(reader, value, signal); }
+      catch (error) {
+        check(signal);
+        if (!tolerant.has(purpose)) throw error;
+        notify("diagnostic",{id:value.id,path:error.path || value.path,message:located(error,value.path)});
+      }
+      if (value.kind === "drawing" || value.kind === "panel")
+        for (const dependency of value.deps.documents) await hydrateWithin(reader, dependency, "view", signal, seen);
+      for (const asset of value.deps.assets) if (/^font\//.test(asset.mediaType)) {
+        try { await readAssetWith(reader,value.id,asset,signal,"font"); }
+        catch (e) { check(signal); notify("diagnostic", {id:value.id, path: "assets/" + asset.sha256, message: located(e, "assets/" + asset.sha256)}); }
+      }
+      await o.prepareOwner?.(value.owner);
+      check(signal); check(readAbort.signal);
     }
     async function hydrateWithin(reader, id, purpose, signal, seen = new Set()) {
       check(signal); check(readAbort.signal);
       if (owners.has(id)) {
-        if (!["visible","navigation","idle","view"].includes(purpose)) {
+        if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
-          if (member(id)?.missing) throw Error(member(id).path + " is missing from the project folder.");
-          await loadDefinitions(reader,loaded?.deps.definitions || [],"definition",signal);
+          if (member(id)?.missing) throw Object.assign(Error(member(id).path + " is missing from the project folder."), {path:member(id).path});
+          if (loaded) await loadMemberDefinitions(reader,loaded,signal);
         }
         return owners.get(id);
       }
@@ -324,20 +384,11 @@ globalThis.WaffleFolderProject = (() => {
       const [record] = await reader.read([ref.path], {signal, purpose});
       const value = await worker.run("owner", {record, ref});
       check(signal); check(readAbort.signal);
-      try { await loadDefinitions(reader, value.deps.definitions, "definition", signal); }
-      catch (error) {
-        check(signal);
-        if (!["visible","navigation","idle","view"].includes(purpose)) throw error;
-        notify("diagnostic",{id,path:ref.path,message:error.message});
-      }
-      if (ref.kind === "drawing" || ref.kind === "panel")
-        for (const dependency of value.deps.documents) await hydrateWithin(reader, dependency, "view", signal, seen);
-      for (const asset of value.deps.assets) if (/^font\//.test(asset.mediaType)) {
-        try { await readAssetWith(reader,id,asset,signal,"font"); }
-        catch (e) { check(signal); notify("diagnostic", {id, path: "assets/" + asset.sha256, message: e.message}); }
-      }
-      await o.prepareOwner?.(value.owner);
-      check(signal); check(readAbort.signal);
+      await prepareRead(reader, value, purpose, signal, seen);
+      // Another read (a closure, a navigation) installed it meanwhile: that owner, perhaps already edited, stays.
+      if (owners.has(id)) return owners.get(id);
+      // The manifest stopped listing it meanwhile (removed outside Waffle): it is not installed.
+      if (!member(id)) throw stopped();
       const owner = install(value);
       delete ref.missing;
       const at = stamp();
@@ -389,10 +440,10 @@ globalThis.WaffleFolderProject = (() => {
             if (ref.kind === "library") {libraries.push(ref.id);continue;}
             check(signal);
             try {await hydrateWithin(reader,ref.id,purpose,signal);}
-            catch (error) {check(signal);failures.push(ref.path + ": " + error.message);}
+            catch (error) {check(signal);failures.push(located(error,ref.path));}
           }
           try {await loadDefinitions(reader,libraries,"definition",signal);}
-          catch (error) {check(signal);failures.push(error.message);}
+          catch (error) {check(signal);failures.push(located(error));}
         });
         if (failures.length) throw Error("The project is incomplete. " + failures.join("; "));
         notify("loaded",{kind:"project",purpose:"closure"});
@@ -493,7 +544,9 @@ globalThis.WaffleFolderProject = (() => {
         changedPaths.clear(); overflow = false;
         synchronize(paths,all).catch(() => {});
       }
-      if (conflicts.size) for (const [id, c] of conflicts) notify("conflict",{...c, path:member(id)?.path ?? c.path});
+      // The window shows this project again: its conflicts are told again, as the same details, so the prompt
+      // owner (folder-project-ui.js) asks only about those it has no prompt open for.
+      notify("outside",{notice:"",edited:[],conflicts:[...conflicts.values()]});
       schedule();
     }
     function schedule() {
@@ -506,7 +559,7 @@ globalThis.WaffleFolderProject = (() => {
         if (closed || paused()) return;
         const op = background = new AbortController();
         ensureDocument(next.id, {purpose: "idle", signal: op.signal}).catch(e => {
-          if (e.name !== "AbortError") { next.missing = true; notify("diagnostic", {id: next.id, path: next.path, message: e.message}); }
+          if (e.name !== "AbortError") { next.missing = true; notify("diagnostic", {id: next.id, path: e.path || next.path, message: located(e, next.path)}); }
         }).finally(() => { if (background === op) background = null; schedule(); });
       };
       idle = globalThis.WaffleIdle?.idle ? WaffleIdle.idle(run) : setTimeout(run, 32);
@@ -577,7 +630,10 @@ globalThis.WaffleFolderProject = (() => {
           sharedEdit = {value:change.settings,seq:++editSeq,group:group ?? sharedEdit?.group};
           continue;
         }
-        const prior = dirty.get(change.id), put = new Map(prior?.put), remove = new Set(prior?.remove);
+        const prior = dirty.get(change.id);
+        // An edit Undo replays on a document removed outside Waffle: it is in no folder file and no added document.
+        if (docs.has(change.kind) && !member(change.id) && !prior?.owner && !change.owner && !change.deleted) continue;
+        const put = new Map(prior?.put), remove = new Set(prior?.remove);
         const tableCells=new Map(prior?.tableCells), proofs=new Map(change.tableCells?.map(edit=>[edit.index,edit]));
         const baseline=saved.get(change.id), sha256=baseline?.sha256;
         if(change.owner || change.deleted)tableCells.clear();
@@ -603,7 +659,7 @@ globalThis.WaffleFolderProject = (() => {
         else dirty.set(change.id, next);
         if (restored && !pendingSave && baseline && docs.has(change.kind) && dirty.get(change.id)===next) {
           worker.run("matchesSaved",{change:captureChange(next,true)}).catch(error=>{
-            if(error.message!==globalThis.WaffleFormat2Model?.tableEditStale)throw error;
+            if(!staleTableEdit(error))throw error;
             return worker.run("matchesSaved",{change:captureChange(next)});
           }).then(equal => {
             if (!equal || closed || pendingSave || dirty.get(change.id) !== next || saved.get(change.id) !== baseline) return;
@@ -637,7 +693,7 @@ globalThis.WaffleFolderProject = (() => {
       const key = ownerId + "/" + assetRef.sha256;
       const prior = staged.get(key);
       if (prior && sameAsset(prior.assetRef,assetRef)) {
-        if (prior.assetToken !== assetToken) host.folderDropAsset?.({grant,assetToken})?.catch?.(() => {});
+        if (prior.assetToken !== assetToken) host.folderDropAsset?.({grant,assetToken})?.catch?.(() => {}); // silent: best-effort-cleanup
       } else staged.set(key, {ownerId, assetRef, assetToken});
       if (dirty.has(ownerId) || ownerId === project.id && sharedEdit) drafts?.changed();
       return {...assetRef};
@@ -758,9 +814,10 @@ globalThis.WaffleFolderProject = (() => {
       }
       return captured;
     }
-    async function copyTo(manifest,signal) {
+    // name: the copy's project name when it differs from this project's (an untitled project saved to a named folder).
+    async function copyTo(manifest,signal,name) {
       const changes = [...dirty.values()].map(row=>captureChange(row)), attachments = [...staged.values()];
-      const settings = sharedEdit?.value, copySidecars = !!sidecarsDirty;
+      const settings = name ? {...(sharedEdit?.value ?? projectSettings(project)),name} : sharedEdit?.value, copySidecars = !!sidecarsDirty;
       return withLease({signal,purpose:"save as"},async reader => {
         const original = await savedClosure({signal,purpose:"save as",lease:reader,localSources:true});
         const read = async path => (await reader.read([path],{signal,optional:true}))[0];
@@ -1053,7 +1110,7 @@ globalThis.WaffleFolderProject = (() => {
         let pending;
         try { pending=await preparing; }
         catch(error){
-          if(error.message!==globalThis.WaffleFormat2Model?.tableEditStale || !changes.some(change=>change.tableCells?.length))throw error;
+          if(!changes.some(change=>change.tableCells?.length) || !staleTableEdit(error))throw error;
           slice=stamp();
           const fallback=worker.run("plan",{...message,changes:capture(false)});
           editorMs+=stamp()-slice;
@@ -1169,68 +1226,139 @@ globalThis.WaffleFolderProject = (() => {
       if (globalThis.document?.visibilityState === "hidden") drafts?.flush().catch(() => {});
       if (paused()) cancelBackground(); else schedule();
     }
-    function conflictAt(ref, note, disk, record) {
-      const detail = {id:ref.id, path:ref.path, message:note, disk, record, base:saved.get(ref.id)};
+    // A conflict joins the reload's outcome when it is new or changed. One already told (asked about, or kept
+    // by Cancel) stays the same detail, so a repeated watcher event asks nothing again.
+    function conflictAt(outcome, ref, note, disk, record) {
+      const prior = conflicts.get(ref.id);
+      if (prior?.path === ref.path && prior.message === note && prior.record?.sha256 === record?.sha256) return;
+      const detail = {id:ref.id, name:ref.name, path:ref.path, message:note, disk, record, base:saved.get(ref.id)};
       conflicts.set(ref.id, detail);
-      notify("conflict", detail);
+      outcome.conflicts.push(detail);
     }
+    // Design documents leave the open project: their owners, edits, conflicts, tabs and saved cursors. The editor
+    // takes them out of its project through o.uninstall, as o.install puts an outside change in.
+    async function drop(ids) {
+      const leaving = new Set(ids);
+      for (const id of ids) {
+        owners.delete(id); saved.delete(id); dirty.delete(id); conflicts.delete(id);
+        acknowledgedHashes.delete(id); nativeCopies.delete(id);
+      }
+      if (local.openTabs?.some(id => leaving.has(id))) setView({openTabs:local.openTabs.filter(id => !leaving.has(id))});
+      const apply = () => {
+        for (let i = project.documents.length - 1; i >= 0; i--) if (leaving.has(project.documents[i].id)) project.documents.splice(i,1);
+      };
+      if (o.uninstall) o.uninstall(project,apply,ids); else apply();
+      await worker.run("forget",{ids});
+    }
+    // Members an outside manifest change no longer lists. A design document without unsaved edits leaves the
+    // project. One with unsaved edits stays as a document added here, written back on the next save, and the
+    // user may discard it (discardRemoved). A library member in use stays live, marked missing, as its parts
+    // still draw (decision 103); edits to it are written back on the next save unless discarded. Either way the
+    // saved cursor forgets the member, so a save writes it as new and a manifest that lists it again reads it.
+    async function unlist(leaving, refs, outcome) {
+      const gone = [], forget = [];
+      for (const prior of leaving) {
+        const {id} = prior, row = dirty.get(id), design = docs.has(prior.kind);
+        if (row?.deleted) { gone.push(id); continue; }
+        if (design && !row) { gone.push(id); outcome.removed.push(prior.name); continue; }
+        if (!design) {
+          if (prior.kind !== "library" || !owners.has(id) && !row) continue;
+          refs.set(id,{...prior, missing:true, unlisted:true});
+          if (prior.unlisted) continue;
+        }
+        conflicts.delete(id); saved.delete(id); acknowledgedHashes.delete(id); forget.push(id);
+        if (!row) { outcome.removed.push(prior.name); continue; }
+        if (design) dirty.set(id,{...row, owner:JSON.parse(JSON.stringify(owners.get(id))), name:owners.get(id).name, tableCells:new Map()});
+        outcome.edited.push({id, name:prior.name});
+      }
+      if (forget.length) await worker.run("forget",{ids:forget});
+      if (gone.length) await drop(gone);
+    }
+    // Removed outside with unsaved edits and not yet saved back: a design document leaves the project, a
+    // library member's edits are dropped and it stays live, marked missing.
+    async function discardRemoved(ids) {
+      await writeQueue;
+      const removed = ids.filter(id => dirty.get(id)?.owner && (!member(id) || member(id).unlisted));
+      const design = removed.filter(id => !member(id));
+      for (const id of removed) dirty.delete(id);
+      if (design.length) {
+        await drop(design);
+        notify("loaded",{kind:"project",purpose:"disk"});
+      }
+      notify("dirty");
+      return removed.length;
+    }
+    function tell({removed, edited, conflicts: raised}) {
+      if (!removed.length && !edited.length && !raised.length) return;
+      const notice = !removed.length ? "" : removed.length === 1 ? removed[0] + " was removed from the project outside Waffle." :
+        removed.length + " documents were removed from the project outside Waffle: " + removed.join(", ") + ".";
+      notify("outside",{notice, edited, conflicts:raised});
+    }
+    // One reload's outcome is told once (tell): the documents it removed, those removed with unsaved edits and
+    // the conflicts that are new or changed.
     async function reload(paths, uncertain) {
       if (closed) return;
+      const outcome = {removed:[], edited:[], conflicts:[]};
+      try { await reloadInto(outcome, paths, uncertain); } finally { tell(outcome); }
+    }
+    async function reloadInto(outcome, paths, uncertain) {
       const wanted = new Set(paths), manifestChanged = uncertain || wanted.has(manifestPath);
       await withLease({purpose:"disk"}, async reader => {
         if (manifestChanged) {
           const [record] = await reader.read([manifestPath]);
           if (record.sha256 !== manifestHash) {
-            if (sharedEdit) {
-              notify("diagnostic",{path:manifestPath,message:"Project settings changed on disk while you have unsaved settings. Review or save a copy."});
-              return;
-            }
-            const next = await worker.run("manifest",{record});
-            const refs = indexMembership(next.members);
+            // Settings edited here, before or while the manifest is read, are kept: the disk's wait for a review.
+            const settingsEdited = () => {
+              if (sharedEdit) notify("diagnostic",{path:manifestPath,message:"Project settings changed on disk while you have unsaved settings. Review or save a copy."});
+              return !!sharedEdit;
+            };
+            if (settingsEdited()) return;
+            const next = await worker.run("manifest",{record,held:Object.keys(project)});
+            if (settingsEdited()) return;
+            const refs = indexMembership(next.members), leaving = [];
             for (const prior of membership.values()) {
               const ref = refs.get(prior.id);
-              if (!ref) {
-                if (owners.has(prior.id) || dirty.has(prior.id)) {
-                  refs.set(prior.id,{...prior, missing:true});
-                  notify("diagnostic",{id:prior.id,path:prior.path,message:prior.name+" is no longer listed in the manifest."});
-                }
-              } else if (ref.path !== prior.path || ref.name !== prior.name) wanted.add(ref.path);
+              if (!ref) leaving.push(prior);
+              // A member listed again after it was unlisted is read again: its saved cursor was forgotten.
+              else if (ref.path !== prior.path || ref.name !== prior.name || prior.unlisted) wanted.add(ref.path);
             }
             membership = refs; manifestHash = record.sha256; newer = next.newer; readOnly ||= next.readOnly;
+            await unlist(leaving, refs, outcome);
             formatDiagnostic = next.formatDiagnostic;
             if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});
             const {documents,library,...settings} = next.project; void documents; void library;
-            if (o.installManifest) o.installManifest({project,settings});
-            else {
-              // Empty optional native collections have no manifest rows.
-              for (const key of Object.keys(project)) {
-                if (!Object.hasOwn(settings, key) && (key === "releaseDescriptors" || globalThis.WaffleFormat2Model.optionalProjectField(key)))
-                  delete project[key];
-              }
-              Object.assign(project,settings);
-            }
+            // The project's manifest fields become the manifest's: one it no longer carries is gone here too.
+            for (const key of next.removed) delete project[key];
+            Object.assign(project,settings);
             notify("loaded",{kind:"project",purpose:"disk"});
           }
         }
         for (const ref of membership.values()) {
-          if ((!uncertain && !wanted.has(ref.path)) || (!docs.has(ref.kind) && ref.kind !== "library")) continue;
+          if ((!uncertain && !wanted.has(ref.path)) || (!docs.has(ref.kind) && ref.kind !== "library") || ref.unlisted) continue;
           if (!owners.has(ref.id)) { delete ref.missing; continue; }
-          const base = saved.get(ref.id);
+          const base = saved.get(ref.id), prior = conflicts.get(ref.id);
           let record;
           try { [record] = await reader.read([ref.path]); }
           catch (error) {
             ref.missing = true;
-            conflictAt(ref, ref.name + " is missing on disk. Keep this copy open or save it to a new folder.");
+            // The prompt's words (folder-project-ui.js askMissing): Restore with a saved copy, Locate, and Cancel.
+            conflictAt(outcome, ref, ref.name + " is missing on disk. " + (base ? "Restore the saved copy, or locate the document if it moved." :
+              "Locate the document if it moved.") + " Cancel keeps this copy open; you can save it to a new folder.");
             continue;
           }
+          // The file is back (a Git checkout, a copy put back): its missing conflict is over.
+          if (prior && !prior.disk) { conflicts.delete(ref.id); delete ref.missing; }
           if (!record || record.sha256 === base?.sha256 && ref.path === base.path) continue;
+          // The disk version already waiting for review: a repeated event reads it again for nothing.
+          if (prior?.disk && prior.record?.sha256 === record.sha256 && prior.path === ref.path) continue;
           if (parked) { changedPaths.add(ref.path); continue; }
           const disk = await worker.run("owner", {record, ref, install:false});
           if (parked) { changedPaths.add(ref.path); continue; }
-          if (dirty.has(ref.id)) conflictAt(ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
+          if (!dirty.has(ref.id)) await prepareRead(reader, disk, "disk");
+          if (parked) { changedPaths.add(ref.path); continue; }
+          // Decided after the last read: an edit made while the disk version's definitions loaded is a conflict.
+          if (dirty.has(ref.id)) conflictAt(outcome, ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
           else {
-            await o.prepareOwner?.(disk.owner);
-            if (parked) { changedPaths.add(ref.path); continue; }
             install(disk, true);
             await worker.run("acceptExternal",{id:ref.id});
             delete ref.missing;
@@ -1256,7 +1384,7 @@ globalThis.WaffleFolderProject = (() => {
         timing?.end(error?.name === "AbortError" ? "cancelled" : "failed");
         throw error;
       });
-      latestRead = work.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{message:e.message}); });
+      latestRead = work.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); });
       return work;
     }
     function watched(event) {
@@ -1294,7 +1422,7 @@ globalThis.WaffleFolderProject = (() => {
       const row = dirty.get(id), change = row ? captureChange(row) : null;
       const result = await worker.run("resolveExternal",{id,choice,change});
       if (result.conflicts) throw Error("Both versions changed the same records. Choose which version to keep after reviewing "+result.conflicts.join(", ")+".");
-      await o.prepareOwner?.(result.owner);
+      await withLease({purpose:"disk"}, reader => prepareRead(reader, result, "disk"));
       if (dirty.get(id) !== row || conflicts.get(id) !== conflict) throw Error("This document changed during review. Open the comparison again.");
       if (choice === "disk") dirty.delete(id);
       install(result,true); conflicts.delete(id); delete member(id)?.missing;
@@ -1358,7 +1486,7 @@ globalThis.WaffleFolderProject = (() => {
       await host.folderClose?.({grant});
     }
     const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,
-      importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,restoreMissing,resolveGitOwner,prepareNativeCopy,
+      importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,
       flushDrafts:({required = false} = {}) => required ? drafts?.checkpoint() ??
@@ -1422,5 +1550,5 @@ globalThis.WaffleFolderProject = (() => {
       return api;
     } catch (e) { await close(); throw e; }
   }
-  return Object.freeze({open, workerIO, conversionWorker});
+  return Object.freeze({open, workerIO, conversionWorker, projectSettings});
 })();

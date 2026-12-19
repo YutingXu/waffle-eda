@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const efficiencyOff = require("../support/efficiency-off.cjs");
+const {textReaderSource} = require("../support/field-text-alignment.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const argv = process.argv.slice(2);
@@ -218,7 +219,7 @@ async function checkToggleMotion(browser, failures) {
     });
 
     const group = page.locator("#ui-segmented .ui-segmented").first();
-    await group.getByRole("button", {name:"Split", exact:true}).click();
+    await group.getByRole("radio", {name:"Split", exact:true}).click();
     const [slide] = await page.evaluate(() => window.probed.splice(0));
     const near = (a, b) => Math.abs(a - b) < 0.05;
     const between = (v, a, b) => v > Math.min(a, b) + 0.1 && v < Math.max(a, b) - 0.1;
@@ -236,7 +237,7 @@ async function checkToggleMotion(browser, failures) {
     }
     await page.waitForFunction(() => !document.querySelector("#ui-segmented .ui-segmented[data-sliding]"));
     await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
-    await group.getByRole("button", {name:"3D", exact:true}).click();
+    await group.getByRole("radio", {name:"3D", exact:true}).click();
     const [reduced] = await page.evaluate(() => { delete document.documentElement.dataset.motion; return window.probed.splice(0); });
     if (reduced && (reduced.animated || reduced.sliding !== null)) failures.push("segmented: Reduced motion changes at once " + JSON.stringify(reduced));
 
@@ -362,6 +363,52 @@ async function checkTintedContrast(page, label, failures) {
   failures.push(...problems.map(m => label + ": " + m));
 }
 
+// A severity cell's letter sits on the cell's centre by its cap height (#528), within 0.25 CSS px: centring its
+// line box instead leaves the letter about 0.65 px high.
+async function checkSeverityCells(page) {
+  return page.evaluate(({reader, measure}) => {
+    const texts = new Function("return " + reader)()(document, measure);
+    try {
+      const cells = [...document.querySelectorAll(".ui-gallery .ui-severity-cell")].filter(cell => cell.textContent.trim());
+      if (!cells.length) return ["no lettered severity cell in the gallery"];
+      return cells.flatMap(cell => {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() && !walker.currentNode.data.trim());
+        const letter = texts.read(walker.currentNode), box = cell.getBoundingClientRect();
+        const offset = letter ? texts.capCentre(letter) - (box.top + box.bottom) / 2 : NaN;
+        return Math.abs(offset) <= .25 ? [] : [`severity letter ${cell.textContent.trim()} is ${offset.toFixed(2)} px off its cell's centre`];
+      });
+    } finally { texts.done(); }
+  }, textReaderSource());
+}
+
+// The Dialog family shows the shared dialog's states: the busy specimen holds Rename (dimmed like a disabled button)
+// and keeps Cancel live, its status line is announced, and "Open one" opens the shared dialog itself, whose run is
+// held the same way and whose Escape closes it while the run is pending.
+async function checkDialogStates(page) {
+  const out = [];
+  const specimen = await page.evaluate(() => {
+    const [, busy] = document.querySelectorAll("#ui-dialog .ui-gallery-dialog");
+    const row = busy.querySelector(".ui-dialog-actions"), [cancel, rename] = row.querySelectorAll("button");
+    return {busy:row.getAttribute("aria-busy"), status:row.querySelector(".ui-dialog-status")?.getAttribute("role"),
+      cancel:[cancel.inert, getComputedStyle(cancel).opacity], rename:[rename.inert, getComputedStyle(rename).opacity]};
+  });
+  const want = {busy:"true", status:"status", cancel:[false, "1"], rename:[true, "0.45"]};
+  if (JSON.stringify(specimen) !== JSON.stringify(want)) out.push("busy dialog specimen " + JSON.stringify(specimen) + ", expected " + JSON.stringify(want));
+  await page.locator("#ui-dialog button", {hasText:"Open Dialog…"}).click();
+  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename Net"})});
+  await dlg.waitFor();
+  const opened = await dlg.evaluate(d => [document.activeElement === d.querySelector("input"), d.querySelector(".ui-dialog-status")?.getAttribute("role")]);
+  if (opened.join() !== "true,status") out.push("live dialog opened with " + JSON.stringify(opened) + ", expected focus on Name and an announced status");
+  await dlg.locator("button", {hasText:"Rename"}).click();
+  const held = await dlg.evaluate(d => [d.querySelector(".ui-dialog-actions").getAttribute("aria-busy"),
+    ...[...d.querySelectorAll("button")].map(b => b.textContent + ":" + b.inert)]);
+  if (!held.includes("true") || !held.includes("Rename:true") || !held.includes("Cancel:false")) out.push("live dialog run held " + JSON.stringify(held));
+  await page.keyboard.press("Escape");
+  await dlg.waitFor({state:"detached", timeout:500}).catch(() => out.push("Escape did not close the live dialog during its run"));
+  return out;
+}
+
 module.exports = async function gallery(browser) {
   const failures = [], styles = {}, out = opt("--out"), docs = opt("--docs");
   const families = documented();
@@ -381,6 +428,7 @@ module.exports = async function gallery(browser) {
         if (missing.length || extra.length) failures.push("gallery and docs/ui-library.md disagree: missing " + missing.join(",") + "; undocumented " + extra.join(","));
       }
       await checkTintedContrast(page, profile.name, failures);
+      if (profile.name === "light") failures.push(...await checkDialogStates(page));
       // Native-behaviour policies on every specimen.
       const quirks = await page.evaluate(() => {
         const out = [];
@@ -437,6 +485,7 @@ module.exports = async function gallery(browser) {
         return out;
       });
       failures.push(...stepperOff.map(m => profile.name + ": " + m));
+      failures.push(...(await checkSeverityCells(page)).map(m => profile.name + ": " + m));
       // The computed face of every specimen root.
       styles[profile.name] = await page.evaluate(FACE => {
         const out = {};

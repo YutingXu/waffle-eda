@@ -205,7 +205,7 @@ async function reopenedSourceCopy(browser,page,source){
       h.edit(()=>{polygon.points[0][0]+=.2;},"Change the original copper contour");
     });
     // A changed contour is refused by name; only a polygon's lock is written back (#147).
-    await assert.rejects(reopened.evaluate(()=>globalThis.exactSourceCopy()),/Copper polygon on Bottom \(GND\) — Only the lock of a source polygon can be written to this Altium source format\. Undo this edit, or export as KiCad \/ Save as Waffle Project\./);
+    await assert.rejects(reopened.evaluate(()=>globalThis.exactSourceCopy()),/Copper polygon on Bottom \(GND\) — Only the lock of a source polygon can be written to this Altium source format\. Undo this edit, or export as KiCad \/ Save as Waffle project\./);
   }finally{await reopened.close();}
 }
 
@@ -237,7 +237,7 @@ async function firstPlacement(browser){
     await holdPCBText(page);
     await page.getByRole("button", {name:"Continue to editor", exact:true}).click();
     await page.locator('details[data-menu="file"] summary').click();
-    await page.getByRole("menuitem", {name:"New Project…", exact:true}).click();
+    await page.getByRole("menuitem", {name:"New project…", exact:true}).click();
     const name = page.getByRole("dialog", {name:"New project", exact:true}).getByRole("textbox", {name:"New project", exact:true});
     await name.fill("Cold board");
     await name.press("Enter");

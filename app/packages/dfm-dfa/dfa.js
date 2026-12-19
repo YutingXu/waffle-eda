@@ -214,12 +214,10 @@ globalThis.WaffleDFA = (() => {
     return (o1 > 0 && o2 < 0 || o1 < 0 && o2 > 0) && (o3 > 0 && o4 < 0 || o3 < 0 && o4 > 0);
   }
   const centre = P => [P.reduce((s, p) => s + p[0], 0) / P.length, P.reduce((s, p) => s + p[1], 0) / P.length];
-  const defOf = (defs, id) => defs?.get ? defs.get(id) : defs?.[id];
 
   // Part records for a rule: {id, ref, type, side, tht, poly, box}.
   function record(item, defs, rule, geoCache) {
-    const def = defOf(defs, item.def);
-    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
+    const def = Waffle.placedDefinition(defs, item), fp = def?.footprint;
     if (!fp) return null;
     const o = outlines(def,geoCache,item), poly = polyOf(item, rule?.measure === "courtyard" ? o.courtyard : o.body), type = packageType(item, def);
     return {id: item.id, ref: item.ref || item.id, type, side: sideOf(item), tht: type === "tht" || (fp.pads || []).some(p => p.drill > 0), poly, box: aabb(poly), item};
@@ -290,7 +288,7 @@ globalThis.WaffleDFA = (() => {
   // Every package type on a board, with counts (for the matrix editor).
   function boardTypes(doc, defs) {
     const counts = new Map();
-    for (const i of doc?.items || []) if (i.kind === "part") { const t = packageType(i, defOf(defs, i.def)); counts.set(t, (counts.get(t) || 0) + 1); }
+    for (const i of doc?.items || []) if (i.kind === "part") { const t = packageType(i, Waffle.placedDefinition(defs, i, doc)); counts.set(t, (counts.get(t) || 0) + 1); }
     return counts;
   }
   function validateMatrix(m) {
@@ -394,7 +392,7 @@ globalThis.WaffleDFA = (() => {
     H = host;
     host.addRenderer(render);
     host.registerAction?.("dfa-live", () => { live = !live; globalThis.WaffleNavCommon?.setChecked?.("dfa-live", live); host.info?.(live ? "Live DFA spacing check on." : "Live DFA spacing check off."); host.redraw?.(); });
-    globalThis.WaffleNavCommon?.menuItem?.("tools", "dfa-live", "Live DFA Spacing Check", {after: "drc", scope: "pcb", checkable: true});
+    globalThis.WaffleNavCommon?.menuItem?.("tools", "dfa-live", "Live DFA spacing check", {after: "drc", scope: "pcb", checkable: true});
     globalThis.WaffleNavCommon?.setChecked?.("dfa-live", live);
   }
   if (globalThis.WaffleNavCommon?.ready && typeof document !== "undefined") WaffleNavCommon.ready(install);

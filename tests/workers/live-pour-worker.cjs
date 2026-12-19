@@ -108,7 +108,7 @@ const emit = source => {revision++;for (const fn of listeners) fn({source});};
 const listeners = new Set();
 const host = {
   project:() => project, doc:() => activeDoc, defs:() => defs, revision:() => revision,
-  on(name, fn) {if (name === "change") listeners.add(fn);},
+  on(name, fn) {if (name === "change") listeners.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
   info(message) {messages.push(message);},
   edit(fn) {
     U.checkpoint(previous,future,U.mark(project));fn();U.record(project);emit();
@@ -585,7 +585,7 @@ async function dormantScope() {
     const liveProject=session.project,d=session.loadedDocument(pcb.id), map=new Map(liveProject.library.map(row=>[row.id,row]));
     const fns=new Map();let rev=0, derived=0;
     const H={project:()=>liveProject,doc:()=>d,defs:()=>map,revision:()=>rev,folderProject:()=>session,
-      on:(name,fn)=>fns.set(name,fn),derive(fn){fn();U.record(liveProject);rev++;derived++;}};
+      on:(name,fn)=>fns.set(name,fn),onEdit(f, o) { return this.on("change", f, o); },derive(fn){fn();U.record(liveProject);rev++;derived++;}};
     P.live.setMode("live");P.live.attach(H);
     U.mark(liveProject);
     d.items[0].points[0][1]+=1;d.items[0].points[1][1]+=1;U.record(liveProject);rev++;fns.get("change")({});
@@ -644,6 +644,7 @@ async function interruptedRefill(mode) {
   const H = {
     project:() => project, doc:() => doc, defs:() => defs, revision:() => rev,
     on:(event,fn) => listeners.set(event,fn),
+    onEdit(f, o) { return this.on("change", f, o); },
     derive(fn, options) {
       fn();
       seen.push(globalThis.WafflePourMarker.read(doc.pcbDrawing));
@@ -799,11 +800,10 @@ const cases = [
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   [rejectedResult], [drcCopperDelta]
 ];
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);
   if (withSolvers) {
     assert.ok(solversStarted >= 2, "the refill worker started its solve workers: " + solversStarted);
     console.log("solve workers: " + solversStarted + " started");
   }
-})().finally(() => P.live.reset());
-if (require.main === module) globalThis.__testDone.catch(e => {console.error(e);process.exitCode=1;});
+})().finally(() => P.live.reset()));

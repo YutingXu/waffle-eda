@@ -67,7 +67,7 @@ async function dockBeta(browser) {
         headOverflow: head.scrollWidth - head.clientWidth, gridOverflow: panel.querySelector(".msg-grid").scrollWidth - panel.querySelector(".msg-grid").clientWidth,
         outside: [], clipped: [], narrowText: [], actionsShown: [], more: visible(panel.querySelector(".msg-more"))};
       // Every visible control and cell sits inside the panel.
-      for (const n of panel.querySelectorAll(".msg-head > *, .msg-head .msg-filter, tbody tr[data-no] td > *, tbody tr[data-no] td, .msg-foot > *")) {
+      for (const n of panel.querySelectorAll(".msg-head > *, .msg-head :is(.msg-filter,.msg-counter), tbody tr[data-no] td > *, tbody tr[data-no] td, .msg-foot > *")) {
         if (!visible(n)) continue;
         const r = n.getBoundingClientRect(); if (!r.width) continue;
         if (r.left < box.left - .5 || r.right > box.right + .5) out.outside.push((n.className.baseVal ?? n.className) + " " + Math.round(r.left) + "–" + Math.round(r.right));
@@ -81,7 +81,7 @@ async function dockBeta(browser) {
       for (const b of panel.querySelectorAll(".msg-head > button:not(.msg-more,.msg-close,.msg-filter), .msg-extra > button, .msg-export")) if (visible(b)) out.actionsShown.push(b.textContent);
       const row = panel.querySelector("tbody tr[data-no]"), meta = row && [...row.querySelectorAll(".msg-col-class > span, .msg-col-document, .msg-col-source")].map(n => n.getBoundingClientRect().top);
       out.twoLines = !!meta && meta.every(t => t > row.querySelector(".msg-col-text").getBoundingClientRect().bottom - 1);
-      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-filter")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
+      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-counter")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
       return out;
     });
     assert.ok(narrow.width < 400, "Messages sits in the right side dock: " + narrow.width);
@@ -98,7 +98,7 @@ async function dockBeta(browser) {
     const menu = page.locator(".nav-menu.action-menu[role=menu]:not([inert])");
     await menu.waitFor();
     const labels = await menu.locator(":scope > [role^=menuitem], :scope > .nav-sub > [role^=menuitem]").allTextContents();
-    for (const want of ["Locate", "Recheck", "Use the board's rules", "Keep Waffle defaults", "Review…", "Export Report (.html)…", "Export Spreadsheet (.csv)…", "Clear", "Sort By"])
+    for (const want of ["Locate", "Recheck", "Use the board's rules", "Keep Waffle defaults", "Review…", "Export report (.html)…", "Export spreadsheet (.csv)…", "Clear", "Sort by"])
       assert.ok(labels.some(l => l.startsWith(want)), "⋯ lists " + want + ": " + JSON.stringify(labels));
     await menu.locator("[role=menuitem]", {hasText: "Use the board's rules"}).click();
     assert.equal(await page.evaluate(() => window.usedBoardRules), true, "a ⋯ entry runs its action");
@@ -142,8 +142,8 @@ async function dockBeta(browser) {
     assert.deepEqual(hiddenTime.pref.hidden, ["time"], "column visibility is a user preference");
     assert.equal(hiddenTime.pref.widths.document, Math.round(fitted.width), "column widths are a user preference");
     await page.locator(".msg-grid th.msg-col-text").click({button: "right"}); await columnMenu.waitFor();
-    await columnMenu.locator("[role=menuitem]", {hasText: "Reset Columns"}).click(); await frames(2);
-    assert.deepEqual(await widths(), before, "Reset Columns restores the defaults");
+    await columnMenu.locator("[role=menuitem]", {hasText: "Reset columns"}).click(); await frames(2);
+    assert.deepEqual(await widths(), before, "Reset columns restores the defaults");
     await page.evaluate(() => WaffleDock.moveTo("messages", {area: "right", mode: "tab", group: 0}));
     await frames(2);
 
@@ -483,13 +483,13 @@ async function dockBeta(browser) {
     await page.evaluate(() => WaffleLazy.need("WaffleBoardShape"));
     await select("Analog front end");
     await select("Sensor board");
-    await page.locator('#inspector details[data-disclosure-key$="/Board Shape"]').evaluate(shape => {shape.open = true;});
+    await page.locator('#inspector details[data-disclosure-key$="/Board shape"]').evaluate(shape => {shape.open = true;});
     await select("Analog front end");
     assert.deepEqual(await previousActions(),beforeSwitch,"switching tabs keeps the current project's report actions");
     await select("Sensor board");
     const retired = await page.evaluate(async () => {
       const host = WaffleNavHost, id = host.doc().id;
-      const shape = document.querySelector('#inspector details[data-disclosure-key$="/Board Shape"]');
+      const shape = document.querySelector('#inspector details[data-disclosure-key$="/Board shape"]');
       const row = document.querySelector(`#documents [data-doc="${CSS.escape(id)}"]`);
       const handlers = typeof shape?.ontoggle === "function" && typeof row?.onclick === "function";
       const expanded = shape?.open === true;

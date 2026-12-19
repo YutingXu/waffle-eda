@@ -251,7 +251,7 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
   rotated.documents.find(d=>d.id===panel.id).panel.cells["0,1"] = {rotation:0};
   assert.notDeepEqual(check("fabrication",rows[1][1],rotated).files,pnp.files);
   assert.notDeepEqual(check("odb",rows[4][1],rotated).files,expected[4].files);
-  assert.throws(()=>run(send,["gerber",{documentId:"invalid"}]),/Choose a PCB layout/);
+  assert.throws(()=>run(send,["gerber",{documentId:"invalid"}]),/The project has no PCB layout invalid\./);
   assert.equal(JSON.stringify(project), before);
 }
 
@@ -442,4 +442,4 @@ async function workerBindings() {
     }
   }
 }
-if (process.argv.includes("--workers")) workerBindings().catch(error => { console.error(error); process.exitCode = 1; });
+if (process.argv.includes("--workers")) require("../support/async-suite.cjs")(workerBindings);

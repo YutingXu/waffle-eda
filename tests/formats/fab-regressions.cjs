@@ -478,6 +478,15 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
     const pieces = F.fracture([[0, 0], [10, 0], [10, 10], [6, 10], [5, 5], [4, 10], [0, 10]], [[[5, 5], [7, 2], [3, 2]]]);
     assert.ok(pieces.length >= 2 && pieces.every(r => F.simpleLoops(r) === null), "fracture gives simple pieces");
   }
+  // A stroke that plots to one point is written as a flash, and the stats count what the film holds.
+  {
+    const {p, pcb} = board("Dot"), model = F.analyse(p, pcb), silk = model.layers.get("Silk");
+    silk.push({t: "stroke", points: [[21, 22], [21, 22.0000001]], width: .2}, {t: "stroke", points: [[21, 23], [25, 23]], width: .2});
+    const layer = F.gerberLayers(model).find(row => row.key === "Silk"), out = F.gerber(model, layer, F.settle({date, origin: "absolute"}));
+    const read = parseGerber(out.content);
+    assert.match(out.content, /^X21000000Y-22000000D03\*$/m, "the one-point stroke is a flash");
+    assert.equal(out.stats.flashes, read.flashCount, "stats count the one-point stroke as the flash the reader sees");
+  }
   // Simple contours are untouched, and cut-ins are not split.
   assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 10], [0, 10]]), null);
   assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 5], [7, 5], [7, 3], [3, 3], [3, 7], [7, 7], [7, 5], [10, 5], [10, 10], [0, 10]]), null);
@@ -488,6 +497,58 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   const notch = [[0, 0], [10, 0], [10, 10], [6, 10], [5, 5], [4, 10], [0, 10]], touching = [[5, 5], [7, 2], [3, 2]], apart = [[1, 6], [2, 6], [2, 7]];
   const c = F.cutIns(notch, [touching, apart]);
   assert.deepEqual([c.failed, c.contained.length], [[touching], 1]);
+}
+
+// ---- Flash holes and macro exposure off are transparent ----------------------
+// Ucamco Gerber Layer Format Specification 2024.05, 4.4.6 (Transparency of Holes) and 4.5.1
+// (Exposure Parameter): they shape only the flashed aperture; copper under them stays.
+{
+  const head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10R,2X2*%\n";
+  const at = (shapes, x, y) => rasterize(shapes, {x0: x - .005, y0: y - .005, w: 1, h: 1, s: .01})[0];
+  const film = (apertures, flash = "D11*\nX0Y0D03*\n") => parseGerber(head + apertures + "D10*\nX0Y0D03*\n" + flash + "M02*").shapes;
+  const round = film("%ADD11C,1X0.5*%\n"), square = film("%ADD11R,1X1X0.5*%\n"), oval = film("%ADD11O,1.5X1X0.5*%\n"), hex = film("%ADD11P,1.2X6X0X0.5*%\n");
+  for (const [name, shapes] of [["circle", round], ["rectangle", square], ["obround", oval], ["polygon", hex]]) {
+    assert.equal(at(shapes, 0, 0), 1, name + " hole: the rectangle beneath shows through");
+    assert.equal(at(shapes, .9, .9), 1, name + ": the rectangle outside the flash");
+  }
+  const lone = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ADD11C,1X0.5*%\nD11*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(lone, 0, 0), at(lone, .4, 0), at(lone, .6, 0)], [0, 1, 0], "a lone holed flash is a ring");
+  // A hole that does not fit strictly inside its aperture is invalid (4.4.6): warn, draw nothing.
+  for (const ad of ["C,0.5X1.0", "C,0.5X0.5", "R,1X0.6X0.6", "O,1.5X0.6X0.6", "P,1.2X6X0X1.1"]) {
+    const bad = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ADD11" + ad + "*%\nD11*\nX0Y0D03*\nX3000000Y0D03*\nM02*");
+    assert.deepEqual([bad.shapes.length, bad.warnings.length], [0, 1], ad + ": nothing drawn, one warning for the aperture");
+    assert.match(bad.warnings[0], /D11/);
+  }
+  const mirrored = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%ADD11R,1X1X0.5*%\n%LMX*%\nD11*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(mirrored, 0, 0), at(mirrored, .4, .4)], [0, 1], "a mirrored holed flash keeps its hole");
+  const donut = film("%AMDONUT*1,1,1,0,0*1,0,0.5,0,0*%\n%ADD11DONUT*%\n");
+  assert.equal(at(donut, 0, 0), 1, "macro exposure off: the rectangle beneath shows through");
+  const ring = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%AMDONUT*1,1,1,0,0*1,0,0.5,0,0*%\n%ADD11DONUT*%\nD11*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(ring, 0, 0), at(ring, .4, 0), at(ring, .6, 0)], [0, 1, 0], "the macro's own image has the hole");
+  // Exposure off clears only earlier primitives of the same macro: a later dark one fills again,
+  // a clear line overshooting the disc adds nothing outside it.
+  const target = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n%AMT*1,1,2,0,0*1,0,1,0,0*1,1,0.4,0,0*21,0,3,0.2,0,0,0*%\n%ADD11T*%\nD11*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(target, 0, .15), at(target, .35, .15), at(target, .75, .15), at(target, .75, 0), at(target, 1.3, 0)], [1, 0, 1, 0, 0]);
+  // A clear flash with a hole clears the aperture's ring only.
+  const clear = parseGerber(head + "%ADD11C,1X0.5*%\nD10*\nX0Y0D03*\n%LPC*%\nD11*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(clear, 0, 0), at(clear, .4, 0), at(clear, .8, 0)], [1, 0, 1], "a clear holed flash leaves the hole dark");
+  const macro = "%AMDONUT*1,1,1,0,0*1,0,0.5,0,0*%\n%ADD11DONUT*%\n";
+  const clearMacro = parseGerber(head + macro + "D10*\nX0Y0D03*\n%LPC*%\nD11*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(clearMacro, 0, 0), at(clearMacro, .4, 0), at(clearMacro, .8, 0)], [1, 0, 1], "a clear macro flash leaves its hole dark");
+  // The macro's primitives follow the object transformation and step and repeat.
+  const notched = "%AMN*1,1,1,0,0*21,0,0.2,0.2,0.25,0,0*%\n%ADD11N*%\n";
+  const turned = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n" + notched + "%LR90*%\nD11*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(turned, 0, .25), at(turned, .25, 0)], [0, 1], "a rotated macro turns its exposure-off notch");
+  const blocked = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n" + notched + "%ABD12*%\nD11*\nX0Y0D03*\n%AB*%\n%LMX*%\nD12*\nX0Y0D03*\nM02*").shapes;
+  assert.deepEqual([at(blocked, -.25, 0), at(blocked, .25, 0)], [0, 1], "a mirrored block mirrors its macro's notch");
+  const stepped = parseGerber("%FSLAX46Y46*%\n%MOMM*%\n" + macro + "%SRX2Y1I3J0*%\nD11*\nX0Y0D03*\n%SR*%\nM02*").shapes;
+  assert.deepEqual([at(stepped, 3, 0), at(stepped, 3.4, 0), at(stepped, 3.8, 0)], [0, 1, 0], "a stepped macro flash moves with its hole");
+  // Hover reports what shows: the flash on its ring, the rectangle through its hole.
+  const g = parseGerber(head + macro + "D10*\nX0Y0D03*\nD11*\nX5000000Y0D03*\nM02*");
+  const P = WaffleGerberParser, hover = pt => P.hitInspect({name: "t.gbr", kind: "gerber", parsed: g, shapes: g.shapes}, pt, .01);
+  assert.deepEqual([hover([5.4, 0])?.kind, hover([5, 0]), hover([.4, 0])?.aperture], ["Flash", null, "D10 Rect 2×2"]);
+  // The GPU canvas draws a flash group as its primitives, the hole clearing beneath as on main.
+  assert.deepEqual(P.flatShapes(donut).map(sh => sh.k + (sh.dark ? "+" : "-")), ["poly+", "circle+", "circle-"]);
 }
 
 console.log("fab-regressions: ok");

@@ -1,7 +1,9 @@
 "use strict";
-// Help › Your First Board: an interactive tutorial that teaches by doing (about 10 minutes).
+// Help › Your first board: an interactive tutorial that teaches by doing (about 10 minutes).
 // Lazy (lazy.js registers it for the "tutorial" action); the start page and the palette run the
-// same action. It works in a practice project built for it, never in the user's own project.
+// same action. It works in a practice project built for it, never in the user's own project: the practice
+// project opens beside it in the workspace, which parks the user's project as it is (its folder, unsaved
+// changes and history), and Back to <project> brings that one to the front again.
 //
 // Each step names the action with its menu path (read from the live menus) and its keys (from
 // the live key map, so it follows rebinding and presets), highlights the control, and completes
@@ -26,7 +28,7 @@ globalThis.WaffleTutorial = (() => {
     "title": "Your First Board",
     "sandbox.name": "My First Board (tutorial)",
     "intro.lead": "Build a small LED board from an empty schematic to fabrication files, in about 10 minutes. Each step names the command and its keys, and moves on by itself when you have done it.",
-    "intro.sandbox": "It works in a practice project, so your own project is not changed. If your project has unsaved edits, Waffle asks before switching; at the end you can go back to it.",
+    "intro.sandbox": "It works in a practice project, so your own project is not changed. Your project stays open beside it; at the end you can go back to it.",
     "intro.track": "Show the differences for",
     "intro.start": "Start",
     "intro.resume": "Resume at step {n}",
@@ -38,7 +40,7 @@ globalThis.WaffleTutorial = (() => {
     "track.altium.lead": "Waffle's default keys follow Altium, and most commands keep their Altium names. The notes point out where Waffle differs.",
     "track.kicad.lead": "The notes give the KiCad name for each step. You can switch to the KiCad-like key map now; the keys in each step follow it.",
     "track.kicad.keys": "Use KiCad-like keys",
-    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Customize Keyboard Shortcuts… switches back.",
+    "track.kicad.keysOn": "KiCad-like keys are on. Tools › Customise keyboard shortcuts… switches back.",
     "track.altium.keys": "Use Altium keys",
     "card.step": "Step {n} of {total}",
     "card.progress": "Tutorial progress",
@@ -65,7 +67,7 @@ globalThis.WaffleTutorial = (() => {
     "finish.next": "Next: open the Getting Started guide, or start your own board from the start page.",
     "finish.back": "Back to {name}",
     "finish.close": "Close",
-    "exit.confirm": "Tutorial closed. Help › Your First Board Tutorial picks up where you left off.",
+    "exit.confirm": "Tutorial closed. Help › Your first board tutorial picks up where you left off.",
     "status.started": "Tutorial started in a practice project",
     "status.kept": "Kept the current project; the tutorial didn't start.",
     "status.returned": "Back to {name}",
@@ -96,64 +98,64 @@ globalThis.WaffleTutorial = (() => {
     "step.power.altium": "Power ports work as in Altium; Tab names any other net while one floats.",
     "step.power.kicad": "KiCad's power symbols (P). A power port is a global net name, like a KiCad power symbol.",
     "step.annotate.title": "Annotate",
-    "step.annotate.body": "Annotate numbers the designators in order. Open it, look at the proposed order and choose Update Changes List, then Accept Changes (Create ECO).",
+    "step.annotate.body": "Annotate numbers the designators in order. Open it, look at the proposed order and choose Update change list, then Annotate.",
     "step.annotate.wait": "Waiting for Annotate (every designator numbered, none repeated).",
     "step.annotate.altium": "Waffle numbers parts as you place them; Annotate re-orders them by position, like Altium's.",
     "step.annotate.kicad": "KiCad's Annotate Schematic.",
     "step.erc.title": "Run the electrical rules check",
-    "step.erc.body": "Validate Project runs the ERC. The results go to the Messages panel; click a row to find the object.",
+    "step.erc.body": "Validate project runs the ERC. The results go to the Messages panel; click a row to find the object.",
     "step.erc.wait": "Waiting for an ERC run with no errors.",
     "step.erc.errors": "The last ERC run found {count} error(s). Click each in Messages to find it, fix it, and run the check again.",
-    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project Options – Error Reporting sets the severities.",
+    "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options – Error reporting sets the severities.",
     "step.erc.kicad": "KiCad's Electrical Rules Checker. Results appear in the docked Messages panel instead of a dialog.",
     "step.eco.title": "Update the PCB",
-    "step.eco.body": "Update PCB Document sends the parts and nets to the board. Review the list of changes and choose Execute Changes; Waffle then shows the board.",
+    "step.eco.body": "Update PCB document sends the parts and nets to the board. Review the list of changes and choose Execute changes; Waffle then shows the board.",
     "step.eco.wait": "Waiting for every schematic part to be on the board.",
     "step.eco.altium": "The same Engineering Change Order (ECO) dialog as Altium's Design › Update PCB Document.",
     "step.eco.kicad": "KiCad's Update PCB from Schematic (F8). The list of changes is called an Engineering Change Order (ECO).",
     "step.shape.title": "Give the board a shape",
-    "step.shape.body": "The Board Wizard draws an outline. A rectangle about 30 × 20 mm is plenty for three parts.",
+    "step.shape.body": "The Board wizard draws an outline. A rectangle about 30 × 20 mm is plenty for three parts.",
     "step.shape.wait": "Waiting for a board outline.",
     "step.shape.altium": "Board Shape works as in Altium: draw lines and use Define from Selected Objects, or let the wizard draw it.",
     "step.shape.kicad": "KiCad draws the outline on Edge.Cuts. Here the board shape is its own object, and the wizard draws it for you.",
     "step.place.title": "Place the parts on the board",
-    "step.place.body": "Drag each part inside the outline ({rotate} rotates). Arrange Within Board puts them all inside in one go.",
+    "step.place.body": "Drag each part inside the outline ({rotate} rotates). Arrange within board puts them all inside in one go.",
     "step.place.wait": "Waiting for every part to be inside the board outline.",
     "step.place.altium": "Smart guides snap to neighbours' edges and pad rows; L flips a part to the bottom while you move it.",
     "step.place.kicad": "Like KiCad's Move (M); thin lines (airwires) show the connections still to route.",
     "step.route.title": "Route one net",
-    "step.route.body": "Start Interactive Routing, click a pad, then click the pad its airwire leads to. {escape} ends the track.",
+    "step.route.body": "Start interactive routing, click a pad, then click the pad its airwire leads to. {escape} ends the track.",
     "step.route.wait": "Waiting for a routed track.",
     "step.route.altium": "{routingMode} cycles walkaround, push and hug. {layer} changes layer. Ctrl+click completes the connection.",
     "step.route.kicad": "KiCad's Route Single Track ({kicadRoute}). {routingMode} cycles the router modes, like KiCad's walkaround and shove.",
     "step.autoroute.title": "Auto-route the rest",
-    "step.autoroute.body": "Auto Route › All routes the remaining connections. Choose Route in the dialog.",
+    "step.autoroute.body": "Auto route › All routes the remaining connections. Choose Route all in the dialog.",
     "step.autoroute.wait": "Waiting for every connection to be routed ({count} left).",
-    "step.autoroute.altium": "Like Altium's Situs: Route › Auto Route › All, with strategies in the dialog.",
+    "step.autoroute.altium": "Like Altium's Situs: Route › Auto route › All, with strategies in the dialog.",
     "step.autoroute.kicad": "KiCad has no built-in autorouter; here it is one menu item and leaves your manual tracks alone.",
     "step.pour.title": "Add a GND pour",
-    "step.pour.body": "For Polygon Pour, click the corners of the board, press {enter}, check that the net is GND and choose OK.",
+    "step.pour.body": "For a polygon pour, click the corners of the board, press {enter}, check that the net is GND and choose Pour.",
     "step.pour.wait": "Waiting for a polygon pour on the GND net.",
-    "step.pour.altium": "Same as Altium's Polygon Pour; Tools › Polygon Pours › Repour All refills it.",
+    "step.pour.altium": "Same as Altium's Polygon Pour; Tools › Polygon pours › Repour all refills it.",
     "step.pour.kicad": "A polygon pour is KiCad's filled zone (Add Filled Zone). A new pour connects to GND.",
     "step.drc.title": "Check the board",
-    "step.drc.body": "Run Design Rule Check and aim for zero errors. Click a row in Messages to see a violation on the board.",
+    "step.drc.body": "Run design rule check and aim for zero errors. Click a row in Messages to see a violation on the board.",
     "step.drc.wait": "Waiting for a design rule check with no violations.",
     "step.drc.errors": "The last check found {count} violation(s). Click each in Messages, fix it, and run the check again.",
     "step.drc.altium": "Online DRC also marks violations while you edit; passed rules collapse into one row.",
     "step.drc.kicad": "KiCad's Design Rules Checker (DRC).",
     "step.fab.title": "Generate fabrication files",
-    "step.fab.body": "Fabrication Outputs writes Gerber, drill, pick-and-place and a readme. Choose Download all (.zip).",
+    "step.fab.body": "Fabrication outputs writes Gerber, drill, pick-and-place and a readme. Choose Export fab ZIP.",
     "step.fab.wait": "Waiting for the fabrication ZIP.",
     "step.fab.altium": "Like an Altium Output Job; File › Release… saves repeatable sets and checks the board before release.",
     "step.fab.kicad": "KiCad's Plot and Generate Drill Files in one step: Gerber X2, Excellon and pick-and-place in one ZIP.",
 
     // Menu paths used when there are no menus (headless) or a menu item is hidden.
-    "menu.library": "Place › Component", "menu.route.schematic": "Place › Wire", "menu.sch-power": "Place › Power Port › GND / VCC",
-    "menu.annotate": "Tools › Annotation › Annotate Schematics…", "menu.compile": "Project › Validate Project (ERC)", "menu.eco": "Design › Update PCB Document…",
-    "menu.board-wizard": "Design › Board Shape › Board Wizard…", "menu.arrange-board": "Tools › Component Placement › Arrange Within Board",
-    "menu.route.pcb": "Route › Interactive Routing", "menu.autoroute-all": "Route › Auto Route › All…", "menu.polygon-pour": "Place › Polygon Pour",
-    "menu.drc": "Tools › Run Design Rule Check", "menu.fab": "File › Fabrication Outputs…"
+    "menu.library": "Place › Component", "menu.route.schematic": "Place › Wire", "menu.sch-power": "Place › Power port › GND / VCC",
+    "menu.annotate": "Tools › Annotation › Annotate schematics…", "menu.compile": "Project › Validate project (ERC)", "menu.eco": "Design › Update PCB document…",
+    "menu.board-wizard": "Design › Board shape › Board wizard…", "menu.arrange-board": "Tools › Component placement › Arrange within board",
+    "menu.route.pcb": "Route › Interactive routing", "menu.autoroute-all": "Route › Auto route › All…", "menu.polygon-pour": "Place › Polygon pour",
+    "menu.drc": "Tools › Run design rule check", "menu.fab": "File › Fabrication outputs…"
   };
   function t(key, vars) {
     const I = globalThis.WaffleI18n;
@@ -200,7 +202,7 @@ globalThis.WaffleTutorial = (() => {
       }); },
       get annotated() { return once("annotated", () => { const refs = f.parts.map(i => up(i.ref)); return refs.length > 0 && refs.every(r => /^[A-Z_]+\d+$/.test(r)) && new Set(refs).size === refs.length; }); },
       get boardParts() { return once("bparts", () => (f.pcb?.items || []).filter(i => i.kind === "part")); },
-      get synced() { return once("synced", () => { const links = new Set(f.boardParts.map(i => i.link)); const want = f.parts.filter(i => f.defs.get(i.def)?.footprint); return want.length > 0 && want.every(i => links.has(i.link)); }); },
+      get synced() { return once("synced", () => { const links = new Set(f.boardParts.map(i => i.link)); const want = f.parts.filter(i => Waffle.placedFootprint(f.defs, i)); return want.length > 0 && want.every(i => links.has(i.link)); }); },
       get outline() { return once("outline", () => Array.isArray(f.pcb?.outline) && f.pcb.outline.length >= 3 ? f.pcb.outline : null); },
       get placed() { return once("placed", () => !!f.outline && f.boardParts.length > 0 && f.boardParts.every(i => {
         const pads = A().pins(i, f.defs.get(i.def), "pcb");
@@ -327,7 +329,7 @@ globalThis.WaffleTutorial = (() => {
   function create(host, o = {}) {
     const storage = o.storage, listeners = new Set();
     const c = {host, ran: {}, seen: {}, entry: {}, ids: null, index: 0, track: "standard", status: "intro", error: "", busy: false,
-      done: new Set(), skipped: new Set(), last: null, returnTo: null};
+      done: new Set(), skipped: new Set(), last: null, returnTo: null, slot: null};
     const emit = ev => { for (const fn of listeners) try { fn(ev, c); } catch (e) { globalThis.console?.error?.(e); } };
     c.on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
     c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring (sch-author.js) is not loaded.");
@@ -347,7 +349,16 @@ globalThis.WaffleTutorial = (() => {
     c.step = () => STEPS[c.index] || null;
     c.state = () => ({status: c.status, index: c.index, total: STEPS.length, step: c.step()?.id || null, track: c.track, done: [...c.done], skipped: [...c.skipped], error: c.error});
     const persist = () => save(storage, {v: 1, index: c.index, track: c.track, done: [...c.done], skipped: [...c.skipped], finished: c.status === "finished", at: Date.now()});
-    const inSandbox = () => { const p = host.project(); return !!c.ids && !!p?.documents?.some(d => d.id === c.ids.sch) && !!p.documents.some(d => d.id === c.ids.pcb); };
+    const isSandbox = p => !!c.ids && !!p?.documents?.some(d => d.id === c.ids.sch) && !!p.documents.some(d => d.id === c.ids.pcb);
+    const inSandbox = () => isSandbox(host.project());
+    // The practice project's own workspace slot (c.slot), while it still shows the practice project.
+    const slot = () => host.projects().find(e => e.id === c.slot && isSandbox(e.project)) || null;
+    // The practice project replaces only the Starter or itself (Restart); any other project stays open in its slot.
+    async function practice(p) {
+      const ok = host.isStarter?.() || inSandbox() ? await host.replaceProject(p, {copy: true}) : await host.openProject(p, {copy: true, forceNewSlot: true});
+      if (ok !== false) c.slot = host.activeProjectId();
+      return ok;
+    }
     function enter(i) {
       c.index = i; c.error = ""; c.seen = {}; c.stepStart = Date.now();
       const f = c.facts(); c.entry = {annotated: STEPS[i]?.id === "annotate" ? f.annotated : undefined};
@@ -386,9 +397,10 @@ globalThis.WaffleTutorial = (() => {
       c.track = TRACKS.includes(opts.track) ? opts.track : saved?.track || c.track;
       const project = await build();
       const sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
-      if (!host.isStarter?.() && host.project?.() && !inSandbox()) c.returnTo = {project: JSON.parse(JSON.stringify(host.project())), dirty: !!host.isDirty?.(), path: globalThis.WaffleHost?.projectPath || null};
-      const ok = await host.replaceProject(project, {copy: true});
-      if (ok === false) { c.returnTo = null; host.info?.(t("status.kept")); emit("kept"); return false; }
+      const own = !host.isStarter?.() && host.project?.() && !inSandbox() ? {id: host.activeProjectId(), name: host.project().name} : null;
+      const ok = await practice(project);
+      if (ok === false) { host.info?.(t("status.kept")); emit("kept"); return false; }
+      if (own) c.returnTo = own;
       c.ids = {sch: sch.id, pcb: pcb.id};
       c.done = new Set(); c.skipped = new Set(); c.ran = {}; c.status = "running";
       host.selectDocument?.(sch.id);
@@ -422,16 +434,18 @@ globalThis.WaffleTutorial = (() => {
       return c.index !== was;
     };
     c.restart = () => { save(storage, null); try { store(storage)?.removeItem(KEY); } catch {} return c.begin({track: c.track}); };
-    // Back to the practice project after another one was opened (asks if that one has edits).
-    c.returnToSandbox = async () => { if (!c.last) return false; const ok = await host.replaceProject(JSON.parse(JSON.stringify(c.last)), {copy: true}); if (ok !== false) evaluate(); return ok !== false; };
-    // Leave the practice project: reopen the user's project (its file when it was saved and clean).
+    // Back to the practice project after another one came to the front: its slot, or a copy in a slot of its own once that has gone.
+    c.returnToSandbox = async () => {
+      if (!c.last) return false;
+      const open = slot(), ok = open ? await host.activateProject(open.id) : await practice(JSON.parse(JSON.stringify(c.last)));
+      if (ok !== false) evaluate(); return ok !== false;
+    };
+    // Leave the practice project: the user's project, parked as it was, comes to the front and the practice project closes.
     c.goBack = async () => {
-      const r = c.returnTo; if (!r) return false;
-      let ok = false;
-      if (r.path && !r.dirty && globalThis.WaffleHost?.openRecent) { try { await WaffleHost.openRecent(r.path); ok = true; } catch {} }
-      if (!ok) ok = await host.replaceProject(r.project, {force: true, ...(r.dirty ? {} : {dirty: false})}) !== false;
-      if (ok) { c.returnTo = null; host.info?.(t("status.returned", {name: r.project.name})); }
-      return ok;
+      const r = c.returnTo; if (!r || !await host.activateProject(r.id)) return false;
+      const open = slot(); if (open) host.closeProjectEntry(open.id);
+      c.returnTo = null; host.info?.(t("status.returned", {name: r.name}));
+      return true;
     };
     c.close = () => { if (c.status === "running" || c.status === "paused") persist(); c.status = "closed"; emit("closed"); };
     c.reopen = () => {
@@ -478,7 +492,7 @@ globalThis.WaffleTutorial = (() => {
     const all = [...(d?.querySelectorAll?.(".menubar .menu-items " + sel.split(",").join(", .menubar .menu-items ")) || [])];
     return all.find(n => !n.dataset.scope || n.dataset.scope === kind) || all[0] || null;
   }
-  // "Place › Power Port › GND", from the live menus.
+  // "Place › Power port › GND", from the live menus.
   function menuPath(step, kind) {
     const n = menuItem(step, kind);
     if (!n) return t(STRINGS["menu." + step.action + "." + step.kind] ? "menu." + step.action + "." + step.kind : "menu." + step.action);
@@ -689,7 +703,7 @@ globalThis.WaffleTutorial = (() => {
     body.append(meter, el("h3", "tut-title", t("finish.title")), el("p", "tut-text", t("finish.body")), fn);
     const row = el("div", "tut-actions");
     const r = btn(t("card.restart"), () => c.restart().then(() => render(true)), "tut-quiet"); r.dataset.tut = "restart"; row.append(r);
-    if (c.returnTo) { const b = btn(t("finish.back", {name: c.returnTo.project.name}), async () => { if (await c.goBack()) { c.close(); } }, "tut-primary"); b.dataset.tut = "back"; row.append(b); }
+    if (c.returnTo) { const b = btn(t("finish.back", {name: c.returnTo.name}), async () => { if (await c.goBack()) { c.close(); } }, "tut-primary"); b.dataset.tut = "back"; row.append(b); }
     else { const b = btn(t("finish.close"), () => c.close(), "tut-primary"); b.dataset.tut = "close-done"; row.append(b); }
     body.append(row);
   }

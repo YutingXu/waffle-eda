@@ -2,7 +2,7 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleDrawingFab && typeof require === "function") require("./drawing-fab.js");
 if (!globalThis.WaffleDrawingTemplates && typeof require === "function") require("./drawing-templates.js");
-// Drawings (Project › Add New Drawing…): fabrication and assembly drawings kept live against
+// Drawings (Project › Add drawing…): fabrication and assembly drawings kept live against
 // the board, in the manner of a draftsman document. A drawing is a project document of kind
 // "drawing" that holds sheets with placed views. Views store only references and placement;
 // every view, table and dimension reads the board as it is now (drawing-views.js), so board
@@ -42,6 +42,13 @@ globalThis.WaffleDrawing = (() => {
   const fin = v => typeof v === "number" && Number.isFinite(v);
   const str = v => typeof v === "string";
   const fail = m => { throw Error(m); };
+  // The object an edit operation names in op[key]. A missing key is named: set_* operations take id, the rest take
+  // the kind (view, note). A note also answers to its number.
+  const named = (list, op, key, what) => {
+    const v = op[key];
+    if (v == null) fail(op.op + " needs " + key + ": the " + what + "'s ID" + (what === "note" ? " or number" : "") + ".");
+    return list.find(x => x.id === v) || what === "note" && fin(v) && list[v - 1] || fail("The drawing has no " + what + " " + v + ".");
+  };
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const clamp = (v, lo, hi, d) => fin(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : d;
   const newId = () => globalThis.Waffle?.id?.() || "d" + Math.random().toString(36).slice(2, 11);
@@ -428,7 +435,7 @@ globalThis.WaffleDrawing = (() => {
   function applyTemplateToDrawing(project, doc, tplRaw, o = {}) {
     const DT = globalThis.WaffleDrawingTemplates;
     if (!DT) fail("Drawing templates module is not loaded.");
-    const tpl = DT.getTemplate(project, tplRaw) || fail("Unknown drawing template " + tplRaw + ".");
+    const tpl = DT.getTemplate(project, tplRaw ?? fail("A template needs its name or definition.")) || fail("Unknown drawing template " + tplRaw + ".");
     const D = doc.drawing;
     const sheet = o.sheet != null ? sheetRef(D, o.sheet) : D.sheets[0];
     const targetSize = (o.size && V()?.SIZES?.[o.size]) ? o.size : (V()?.SIZES?.[tpl.size] ? tpl.size : (sheet?.size || "A3"));
@@ -576,7 +583,7 @@ globalThis.WaffleDrawing = (() => {
       const done = (o = {}) => results.push({op: op.op, ...o});
       switch (op.op) {
         case "rename": doc.name = text(op.name, 120).trim() || doc.name; done({name: doc.name}); break;
-        case "set_board": { const b = boardsOf(project).find(d => d.id === op.board || d.name === op.board) || fail("The project has no PCB layout " + op.board + "."); D.board = b.id; done({board: b.id}); break; }
+        case "set_board": { const want = op.board ?? fail("set_board needs board: a PCB layout's ID or name."), b = boardsOf(project).find(d => d.id === want || d.name === want) || fail("The project has no PCB layout " + want + "."); D.board = b.id; done({board: b.id}); break; }
         case "set_parameters": {
           if (!plain(op.parameters)) fail("parameters must be an object of strings.");
           for (const [k, v] of Object.entries(op.parameters)) { if (!str(v) || !v.trim()) delete D.parameters[k]; else D.parameters[k] = v; }
@@ -640,7 +647,7 @@ globalThis.WaffleDrawing = (() => {
           D.views.push(v); done({id: v.id, scale: v.scale}); break;
         }
         case "set_view": {
-          const v = D.views.find(x => x.id === op.id) || fail("The drawing has no view " + op.id + ".");
+          const v = named(D.views, op, "id", "view");
           if (!VIEW_TYPES.includes(v.type) && [op.scale, op.side, op.title, op.options, op.label, op.a, op.b, op.center, op.radius].some(x => x != null)) fail("View " + op.id + " is from a newer version of Waffle: only its position and sheet can change here.");
           if (fin(op.x)) v.x = op.x; if (fin(op.y)) v.y = op.y;
           if (op.scale != null) v.scale = fin(op.scale) && op.scale > 0 ? op.scale : fail("scale must be a positive number.");
@@ -657,7 +664,7 @@ globalThis.WaffleDrawing = (() => {
           done({id: v.id}); break;
         }
         case "add_break": {
-          const v = D.views.find(x => x.id === op.view) || fail("The drawing has no view " + op.view + ".");
+          const v = named(D.views, op, "view", "view");
           if (!V().BOARD_TYPES.has(v.type)) fail("Break lines go on a board or assembly view.");
           if (op.axis !== "x" && op.axis !== "y") fail("A break needs axis x (a vertical break across a wide board) or y.");
           if (!fin(op.from) || !fin(op.to) || Math.abs(op.to - op.from) < .01) fail("A break needs from and to: the board range (mm) it removes.");
@@ -675,7 +682,7 @@ globalThis.WaffleDrawing = (() => {
           D.texts.push(x); done({id: x.id}); break;
         }
         case "set_text": {
-          const x = D.texts.find(q => q.id === op.id) || fail("The drawing has no text " + op.id + ".");
+          const x = named(D.texts, op, "id", "text");
           if (op.text != null) { const v = text(op.text, 2000); if (!v.trim()) fail("Text needs text."); x.text = v; }
           for (const k of ["x", "y", "height", "angle"]) if (fin(op[k])) x[k] = op[k];
           if (typeof op.bold === "boolean") { if (op.bold) x.bold = true; else delete x.bold; }
@@ -688,14 +695,14 @@ globalThis.WaffleDrawing = (() => {
           D.lines.push(l); done({id: l.id}); break;
         }
         case "set_line": {
-          const l = D.lines.find(q => q.id === op.id) || fail("The drawing has no line " + op.id + ".");
+          const l = named(D.lines, op, "id", "line");
           if (op.points != null) { const pts = (Array.isArray(op.points) ? op.points : []).map(q => point(q, 5000)); if (pts.length < 2 || pts.some(q => !q)) fail("A line needs at least two points."); l.points = pts; }
           if (op.weight != null) l.weight = WEIGHTS.includes(op.weight) ? op.weight : fail("weight is one of " + WEIGHTS.join(", ") + ".");
           if (op.style != null) l.style = STYLES.includes(op.style) ? op.style : fail("style is one of " + STYLES.join(", ") + ".");
           done({id: l.id}); break;
         }
         case "add_dimension": {
-          const v = D.views.find(x => x.id === op.view) || fail("The drawing has no view " + op.view + ".");
+          const v = named(D.views, op, "view", "view");
           if (!V().FRAMED.has(v.type)) fail("Dimensions go on a board, assembly or detail view.");
           if (!["linear", "radial", "ordinate"].includes(op.type)) fail("A dimension is linear, radial or ordinate.");
           const G = ctx().geometry(v), m = {id: newId(), sheet: v.sheet, view: v.id, type: op.type, a: parseAnchor(op.a, G, op.type === "radial")};
@@ -710,7 +717,7 @@ globalThis.WaffleDrawing = (() => {
           done({id: m.id, value: value.value, resolved: value.ok}); break;
         }
         case "set_dimension": {
-          const m = D.dimensions.find(x => x.id === op.id) || fail("The drawing has no dimension " + op.id + ".");
+          const m = named(D.dimensions, op, "id", "dimension");
           if (newerDimension(m)) fail("Dimension " + op.id + " is from a newer version of Waffle and can't be edited here.");
           for (const k of ["offset", "angle", "precision"]) if (fin(op[k])) m[k] = op[k];
           if (op.text != null) { if (str(op.text) && op.text) m.text = op.text; else delete m.text; }
@@ -719,13 +726,13 @@ globalThis.WaffleDrawing = (() => {
           done({id: m.id}); break;
         }
         case "add_note": { const n = {id: newId(), text: text(op.text, 2000)}; if (!n.text.trim()) fail("A note needs text."); D.notes.push(n); done({id: n.id, number: D.notes.length}); break; }
-        case "set_note": { const n = D.notes.find(x => x.id === op.id || fin(op.id) && D.notes.indexOf(x) === op.id - 1) || fail("The drawing has no note " + op.id + "."); n.text = text(op.text, 2000); done({id: n.id}); break; }
+        case "set_note": { const n = named(D.notes, op, "id", "note"); n.text = text(op.text, 2000); done({id: n.id}); break; }
         case "add_callout": {
-          const n = (fin(op.note) ? D.notes[op.note - 1] : D.notes.find(x => x.id === op.note)) || fail("The drawing has no note " + op.note + ".");
+          const n = named(D.notes, op, "note", "note");
           const c = {id: newId(), note: n.id, x: +op.x, y: +op.y, sheet: sheetRef(D, op.sheet).id};
           if (!fin(c.x) || !fin(c.y)) fail("A callout needs its balloon position x, y on the sheet.");
           if (op.view != null) {
-            const v = D.views.find(x => x.id === op.view) || fail("The drawing has no view " + op.view + ".");
+            const v = named(D.views, op, "view", "view");
             c.view = v.id; c.sheet = v.sheet;
             if (op.at != null) c.at = parseAnchor(op.at, ctx().geometry(v), false);
           } else if (Array.isArray(op.point)) c.point = op.point;
@@ -733,7 +740,7 @@ globalThis.WaffleDrawing = (() => {
         }
         case "add_revision": { const r = {id: newId(), rev: text(op.rev, 16), date: text(op.date, 32), description: text(op.description, 300), by: text(op.by, 64)}; if (!r.rev) fail("A revision needs rev."); D.revisions.push(r); done({id: r.id}); break; }
         case "remove": {
-          const k = kindOf(D, op.id) || fail("The drawing has nothing with ID " + op.id + ".");
+          const k = kindOf(D, op.id ?? fail("remove needs id: the ID of a sheet, view, dimension, callout, note, revision, text or line.")) || fail("The drawing has nothing with ID " + op.id + ".");
           if (k === "sheet") { if (D.sheets.length < 2) fail("A drawing keeps at least one sheet."); const gone = new Set(D.views.filter(v => v.sheet === op.id).map(v => v.id)); D.sheets = D.sheets.filter(s => s.id !== op.id); D.views = D.views.filter(v => !gone.has(v.id)); D.callouts = D.callouts.filter(c => c.sheet !== op.id); D.texts = D.texts.filter(x => x.sheet !== op.id); D.lines = D.lines.filter(x => x.sheet !== op.id); }
           if (k === "view") D.views = D.views.filter(v => v.id !== op.id);
           if (k === "dimension") D.dimensions = D.dimensions.filter(v => v.id !== op.id);
@@ -850,7 +857,7 @@ globalThis.WaffleDrawing = (() => {
   function build(project, o = {}) {
     const all = drawingsOf(project), want = Array.isArray(o.documents) && o.documents.length ? o.documents : null;
     const docs = want ? want.map(r => all.find(d => d.id === r || d.name === r) || fail("The project has no drawing " + r + ".")) : all;
-    if (!docs.length) fail("The project has no drawings. Add one with Project › Add New Drawing….");
+    if (!docs.length) fail("The project has no drawings. Add one with Project › Add drawing….");
     const out = [], notes = [], started = Date.now();
     for (const d of docs) {
       const r = pages(project, d, o);
@@ -918,7 +925,7 @@ globalThis.WaffleDrawing = (() => {
   }
   async function downloadSVG(host) {
     const d = liveDoc();
-    if (!d) { host?.info?.("Open a drawing first: Project › Add New Drawing…"); return; }
+    if (!d) { host?.info?.("Open a drawing first: Project › Add drawing…"); return; }
     const exporter = host?.exportFile || globalThis.WaffleIO?.exportFile;
     if (!exporter) { host?.info?.("File export is unavailable."); return; }
     const date = new Date();
@@ -1211,10 +1218,10 @@ globalThis.WaffleDrawing = (() => {
   }
   function startTool(action) {
     const d = liveDoc();
-    if (!d) { H.info("Open a drawing first: Project › Add New Drawing…"); return; }
+    if (!d) { H.info("Open a drawing first: Project › Add drawing…"); return; }
     const t = TOOLS[action];
     if (t[0] === "callout" && !d.drawing.notes.length) { H.info("Add a note first (Properties › Notes)."); return; }
-    if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing View…)."); return; }
+    if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing view…)."); return; }
     setTool(t[0], t[1]);
   }
   function pointerSheet(e, d) {
@@ -1453,7 +1460,6 @@ globalThis.WaffleDrawing = (() => {
   // A library warning notice (.ui-notice): a status dot and the message, on the warning tint.
   function notice(text) { const n = el("div", null, "ui-notice drawing-warning"), body = el("div", text, "ui-notice-text"), dot = el("span", null, "ui-dot"); n.dataset.tone = dot.dataset.tone = "warning"; n.append(dot, body); return n; }
   function selectOf(values, value, label) { const s = el("select", null, "ui-field"); for (const [v, t] of values) s.add(new Option(t, v)); s.value = value; if (label) s.setAttribute("aria-label", label); return s; }
-  function labelled(label, control, cls = "drawing-row") { const l = el("label", null, cls); l.append(el("span", label), control); return l; }
   // A Properties row (docs/ui-library.md › Property rows): a unit suffix such as "(mm)" moves from the caption
   // into the field, and a check is a switch. The label stays the control's name.
   function prop(label, control) {
@@ -1465,28 +1471,27 @@ globalThis.WaffleDrawing = (() => {
     control.classList.add("ui-field");
     l.append(el("span", m ? label.slice(0, m.index) : label), m ? WaffleNavCommon.measure(control, m[1]) : control); return l;
   }
-  function modal(title, build, onOk, okText = "Add") {
-    const d = el("dialog", null, "work-dialog drawing-dialog"); d.setAttribute("aria-label", title);
-    const form = el("form", null, "work-form drawing-form"); form.method = "dialog";
-    const status = el("p", null, "drawing-status"); status.setAttribute("role", "status");
-    const ok = el("button", okText, "is-primary"); ok.type = "submit";
-    const cancel = button("Cancel", () => d.close(), "");
-    const actions = el("div", null, "work-actions"); actions.append(cancel, ok);
-    const get = build(form);
-    form.append(status, actions);
-    d.append(el("h2", title), form);
-    form.onsubmit = ev => { ev.preventDefault(); try { onOk(get()); d.close(); } catch (e) { status.textContent = e.message || String(e); } };
-    d.addEventListener("close", () => d.remove());
-    const initialFocus = form.querySelector("textarea, input, select");
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:form, actions, initialFocus});
-    document.body.append(d); d.showModal(); initialFocus?.focus();
-    return d;
+  // Add drawing, Add drawing view, Add table, Place text and Edit text: one small form on the builder. build(K) returns
+  // the rows (caption and control), the hint and a reader of the values; onOk(values) throws to refuse them, and its
+  // message takes the footer status.
+  async function modal(title, build, onOk, okText = "Add") {
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    const {rows, hint, get} = build(K), fields = K.el("div");
+    fields.append(...rows.map(([caption, control]) => caption ? K.propRow(caption, control) : control));
+    // A <form> on main: Enter in any field runs Add (form:true).
+    return globalThis.WaffleShell.dialog({title, size: "small", labelWidth: 120, form: true, body: [fields, K.el("p", null, hint)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: okText, role: "primary", run: d => {
+        // A required field left empty shows the browser's own prompt on it, as the form did.
+        const empty = fields.querySelector(":invalid");
+        if (empty) { empty.reportValidity(); return false; }
+        try { onOk(get()); } catch (e) { d.update({status: K.statusLine(e.message || String(e), {tone: "danger"})}); return false; }
+      }}]});
   }
   function addDrawing(host) {
     const p = host.project(), boards = boardsOf(p), DT = globalThis.WaffleDrawingTemplates;
     const tpls = DT?.listTemplates ? DT.listTemplates(p) : [];
-    modal("Add New Drawing", form => {
-      const name = el("input"); name.value = uniqueName(p, "Drawing"); name.required = true;
+    void modal("Add drawing", K => {
+      const name = K.field({value: uniqueName(p, "Drawing")}); name.required = true;
       const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], boards[0]?.id || "", "Board");
       const presetOpts = [
         ["full", "Fabrication and assembly sheets"],
@@ -1494,13 +1499,13 @@ globalThis.WaffleDrawing = (() => {
         ["fabrication", "Fabrication sheet (compact)"],
         ["assembly", "Assembly sheet"],
         ["empty", "Empty sheet"],
-        ...tpls.map(t => ["tpl:" + t.id, "Template: " + t.name])
+        ...tpls.map(t => ["tpl:" + t.id, "Template: " + DT.labelOf(t).name])
       ];
       const preset = selectOf(presetOpts, boards.length ? "full" : "empty", "Contents");
       const size = selectOf(Object.keys(V().SIZES).map(k => [k, k]), "A3", "Sheet size");
-      form.append(labelled("Name", name), labelled("Board", board), labelled("Contents", preset), labelled("Sheet size", size),
-        el("p", "Views, tables and dimensions read the board live: board edits flow into the drawing.", "drawing-hint"));
-      return () => ({name: name.value, board: board.value || undefined, preset: preset.value, size: size.value});
+      return {rows: [["Name", name], ["Board", board], ["Contents", preset], ["Sheet size", size]],
+        hint: "Views, tables and dimensions read the board live: board edits flow into the drawing.",
+        get: () => ({name: name.value, board: board.value || undefined, preset: preset.value, size: size.value})};
     }, o => {
       if (host.project() !== p) return;
       const createOpts = o.preset?.startsWith("tpl:")
@@ -1519,22 +1524,23 @@ globalThis.WaffleDrawing = (() => {
     v.restoreCamera(N.cameraFor(b, c.clientWidth || 800, c.clientHeight || 600, v.camera(), {margin: .06}));
     H.redraw();
   }
-  // Place › Drawing View… (every placed view type) and Place › Table… (tables only). Section and
+  // Place › Drawing view… (every placed view type) and Place › Table… (tables only). Section and
   // detail views are drawn with their own tools: the dialog starts those.
   function addView(host, preset, tables) {
     const d = liveDoc();
-    if (!d) { host.info("Open a drawing first: Project › Add New Drawing…"); return; }
+    if (!d) { host.info("Open a drawing first: Project › Add drawing…"); return; }
     const types = tables ? TABLE_TYPES : VIEW_TYPES;
-    modal(tables ? "Add Table" : "Add Drawing View", form => {
+    void modal(tables ? "Add table" : "Add drawing view", K => {
       const type = selectOf(types.map(t => [t, VIEW_LABELS[t] + (t === "section" || t === "detail" ? " (draw it on a board view)" : "")]), preset || types[0], tables ? "Table" : "View");
       const side = selectOf([["Top", "Top"], ["Bottom", "Bottom (mirrored)"]], "Top", "Side");
       const sheet = selectOf(d.drawing.sheets.map((s, i) => [s.id, (i + 1) + ". " + s.name]), currentSheetId(d), "Sheet");
-      const sideRow = labelled("Side", side), sheetRow = labelled("Sheet", sheet);
+      const sideRow = K.propRow("Side", side), sheetRow = K.propRow("Sheet", sheet);
       const sync = () => { sideRow.hidden = type.value !== "assembly"; sheetRow.hidden = type.value === "section" || type.value === "detail"; };
       type.onchange = sync; sync();
-      form.append(labelled(tables ? "Table" : "View", type), sideRow, sheetRow, el("p", tables ? "The table is placed in a free spot and reads the board and the drawing live; drag it into place." :
-        "The view is placed in a free spot; drag it into place and drag its corner handle to scale it.", "drawing-hint"));
-      return () => ({type: type.value, side: side.value, sheet: sheet.value});
+      return {rows: [[tables ? "Table" : "View", type], [null, sideRow], [null, sheetRow]],
+        hint: tables ? "The table is placed in a free spot and reads the board and the drawing live; drag it into place." :
+          "The view is placed in a free spot; drag it into place and drag its corner handle to scale it.",
+        get: () => ({type: type.value, side: side.value, sheet: sheet.value})};
     }, o => {
       if (o.type === "section") { startTool("drawing-section"); return; }
       if (o.type === "detail") { startTool("drawing-detail"); return; }
@@ -1543,14 +1549,13 @@ globalThis.WaffleDrawing = (() => {
   }
   // Text: the dialog after the click (or to edit a selected text).
   function textDialog(host, at, existing) {
-    modal(existing ? "Edit Text" : "Place Text", form => {
-      const t = el("textarea"); t.rows = 3; t.value = existing?.text || ""; t.required = true; t.setAttribute("aria-label", "Text");
+    void modal(existing ? "Edit text" : "Place text", K => {
+      const t = el("textarea", null, "ui-field"); t.rows = 3; t.value = existing?.text || ""; t.required = true; t.setAttribute("aria-label", "Text");
       const size = selectOf([[1.8, "1.8 mm"], [2.5, "2.5 mm"], [3.5, "3.5 mm"], [5, "5 mm"], [7, "7 mm"], [10, "10 mm"]].map(([v, l]) => [String(v), l]), String(existing?.height || 2.5), "Height");
       const ang = selectOf([0, 90, 180, 270].map(v => [String(v), v + "°"]), String(existing?.angle || 0), "Angle");
-      const bold = el("input"); bold.type = "checkbox"; bold.checked = !!existing?.bold; bold.setAttribute("aria-label", "Bold");
-      const bl = el("label", null, "drawing-check"); bl.append(bold, el("span", "Bold"));
-      form.append(labelled("Text", t), labelled("Height", size), labelled("Angle", ang), bl, el("p", "ISO 3098 lettering heights; Enter starts a new line.", "drawing-hint"));
-      return () => ({text: t.value, height: +size.value, angle: +ang.value, bold: bold.checked});
+      const bold = K.checkbox("Bold", {checked: !!existing?.bold});
+      return {rows: [["Text", t], ["Height", size], ["Angle", ang], [null, bold]], hint: "ISO 3098 lettering heights; Enter starts a new line.",
+        get: () => ({text: t.value, height: +size.value, angle: +ang.value, bold: bold.querySelector("input").checked})};
     }, o => {
       if (!o.text.trim()) throw Error("Type the text first.");
       if (existing) run([{op: "set_text", id: existing.id, ...o}], "Text changed.");
@@ -1570,8 +1575,8 @@ globalThis.WaffleDrawing = (() => {
   // schematic and board ones), flyout groups, the drawing tab icon and the status-bar kind. All of
   // it is set here, from this lazy module, so nothing eager grows.
   const GROUPS = {
-    "drawing-view": [["drawing-view", "Drawing View…"], ["drawing-section", "Section View"], ["drawing-detail", "Detail View"], ["drawing-break", "Break Lines"]],
-    "drawing-dim-linear": [["drawing-dim-linear", "Linear Dimension"], ["drawing-dim-radial", "Radial Dimension"], ["drawing-dim-ordinate", "Ordinate Dimension"]],
+    "drawing-view": [["drawing-view", "Drawing view…"], ["drawing-section", "Section view"], ["drawing-detail", "Detail view"], ["drawing-break", "Break lines"]],
+    "drawing-dim-linear": [["drawing-dim-linear", "Linear dimension"], ["drawing-dim-radial", "Radial dimension"], ["drawing-dim-ordinate", "Ordinate dimension"]],
     "drawing-text": [["drawing-text", "Text"], ["drawing-line", "Line"]]
   };
   const tr = globalThis.WaffleI18n?.define?.({"drawing.kind": "Drawing"});
@@ -1801,20 +1806,20 @@ globalThis.WaffleDrawing = (() => {
   // ---------------------------------------------------------------- install
   function install() {
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("place", "drawing-view", "Drawing View…", {scope: "drawing"});
-    N?.menuItem?.("place", "drawing-section", "Section View", {scope: "drawing", after: "drawing-view"});
-    N?.menuItem?.("place", "drawing-detail", "Detail View", {scope: "drawing", after: "drawing-section"});
-    N?.menuItem?.("place", "drawing-break", "Break Lines", {scope: "drawing", after: "drawing-detail"});
-    N?.menuItem?.("place", "drawing-dim-linear", "Linear Dimension", {scope: "drawing", after: "drawing-break"});
-    N?.menuItem?.("place", "drawing-dim-radial", "Radial Dimension", {scope: "drawing", after: "drawing-dim-linear"});
-    N?.menuItem?.("place", "drawing-dim-ordinate", "Ordinate Dimension", {scope: "drawing", after: "drawing-dim-radial"});
-    N?.menuItem?.("place", "drawing-callout", "Note Callout", {scope: "drawing", after: "drawing-dim-ordinate"});
+    N?.menuItem?.("place", "drawing-view", "Drawing view…", {scope: "drawing"});
+    N?.menuItem?.("place", "drawing-section", "Section view", {scope: "drawing", after: "drawing-view"});
+    N?.menuItem?.("place", "drawing-detail", "Detail view", {scope: "drawing", after: "drawing-section"});
+    N?.menuItem?.("place", "drawing-break", "Break lines", {scope: "drawing", after: "drawing-detail"});
+    N?.menuItem?.("place", "drawing-dim-linear", "Linear dimension", {scope: "drawing", after: "drawing-break"});
+    N?.menuItem?.("place", "drawing-dim-radial", "Radial dimension", {scope: "drawing", after: "drawing-dim-linear"});
+    N?.menuItem?.("place", "drawing-dim-ordinate", "Ordinate dimension", {scope: "drawing", after: "drawing-dim-radial"});
+    N?.menuItem?.("place", "drawing-callout", "Note callout", {scope: "drawing", after: "drawing-dim-ordinate"});
     N?.menuItem?.("place", "drawing-table", "Table…", {scope: "drawing", after: "drawing-callout"});
     N?.menuItem?.("place", "drawing-text", "Text", {scope: "drawing", after: "drawing-table"});
     N?.menuItem?.("place", "drawing-line", "Line", {scope: "drawing", after: "drawing-text"});
-    N?.menuItem?.("place", "drawing-sheet", "Drawing Sheet", {scope: "drawing", after: "drawing-line"});
-    N?.menuItem?.("place", "drawing-title-block", "Edit Title Block…", {scope: "drawing", after: "drawing-sheet"});
-    N?.menuItem?.("place", "drawing-templates", "Sheet Templates…", {scope: "drawing", after: "drawing-title-block"});
+    N?.menuItem?.("place", "drawing-sheet", "Drawing sheet", {scope: "drawing", after: "drawing-line"});
+    N?.menuItem?.("place", "drawing-title-block", "Edit title block…", {scope: "drawing", after: "drawing-sheet"});
+    N?.menuItem?.("place", "drawing-templates", "Sheet templates…", {scope: "drawing", after: "drawing-title-block"});
     N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
@@ -1825,7 +1830,7 @@ globalThis.WaffleDrawing = (() => {
       host.registerAction("drawing-templates", () => globalThis.WaffleDrawingTitleBlockUI?.openTemplatesDialog?.(host));
       host.registerAction("drawing-export-svg", () => downloadSVG(host));
       for (const a of Object.keys(TOOLS)) host.registerAction(a, () => startTool(a));
-      host.registerAction("drawing-sheet", () => { if (!liveDoc()) { host.info("Open a drawing first: Project › Add New Drawing…"); return; } run([{op: "add_sheet"}], "Sheet added."); });
+      host.registerAction("drawing-sheet", () => { if (!liveDoc()) { host.info("Open a drawing first: Project › Add drawing…"); return; } run([{op: "add_sheet"}], "Sheet added."); });
       host.addRenderer?.((d, info) => d?.kind === "drawing" && info?.active ? {overlay: (c, env) => paintScreen(c, d, env)} : null);
       host.on?.("document", () => { endDrag(true);state.sel = null; state.tool = null; state.pending = null; state.flash = null; shell(); });
       host.on?.("change", shell);

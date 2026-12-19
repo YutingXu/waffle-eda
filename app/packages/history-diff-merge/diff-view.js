@@ -42,7 +42,7 @@ globalThis.WaffleDiffView = (() => {
   const raf = f => (G.requestAnimationFrame || (g => setTimeout(() => g(now()), 16)))(f);
   const store = {get(k, d) { try { const v = JSON.parse(G.localStorage?.getItem(k) || "null"); return v ?? d; } catch { return d; } },
     set(k, v) { try { G.localStorage?.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } }};
-  let host = null, S = null, outdated = null;
+  let host = null, S = null, outdated = null, kit = null; // kit: WaffleUIKit, loaded by start()
   // i18n (docs/translating.md): plain text is extracted into "diff" and translated where it is
   // rendered (the scope below); text with values goes through T(), model labels through tx().
   // Headless tests run without i18n.js: the stand-in formats the English table itself.
@@ -54,8 +54,8 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.branch_current": "Branch {name} (current)",
     "diff.view.choose_before": "Choose the before project ZIP…",
     "diff.view.choose_after": "Choose the after project ZIP…",
-    "diff.view.compare_doc": "Compare {name} with…",
-    "diff.view.choose_revisions": "Compare: choose revisions",
+    "diff.view.compare_doc": "Compare {name}",
+    "diff.view.choose_revisions": "Compare revisions",
     "diff.view.recent": "{before}  →  {after}",
     "diff.view.recent_file": "{before}  →  {after} (choose the file again)",
     "diff.view.compare_text": "Compare {text}",
@@ -120,7 +120,6 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.rename": "Net rename: {before} → {after}",
     "diff.view.netlist_source": "Netlist source: before {before}, after {after}.",
     "diff.view.show_net": "Show the changes on {net}",
-    "diff.view.after_lc": "after",
     "diff.view.drc_skipped": "Skipped on large boards ({boards}\u0029: the check runs on request.",
     "diff.view.swapped": "Sides swapped: {from} → {to}",
     "diff.view.copied": "Link copied: {link}",
@@ -250,21 +249,17 @@ globalThis.WaffleDiffView = (() => {
     if (hasGit && !o.fallback) {
       pendingDoc = o.doc || null;
       (G.WaffleGitPicker ? Promise.resolve(G.WaffleGitPicker) : L.need("WaffleGitPicker"))
-        .then(P => P.comparePick({before: o.before, after: o.after, title: o.doc ? T("diff.view.compare_doc", {name: host.docById?.(o.doc)?.name || "document"}) : T("diff.view.choose_revisions")}))
+        .then(P => P.comparePick({before: o.before, after: o.after, title: o.doc ? compareTitle(o.doc) : T("diff.view.choose_revisions")}))
         .catch(e => { pendingDoc = null; say(e.message); });
       return null;
     }
     return picker(o);
   }
-  function picker(o) {
-    const d = el("dialog", null, "work-dialog ui-dialog dv-picker"); d.setAttribute("aria-label", "Compare");
-    const title = el("h2", o.doc ? T("diff.view.compare_doc", {name: host.docById?.(o.doc)?.name || "document"}) : "Compare: choose revisions");
-    const body = el("div");
-    body.append(el("p", "Show what changed between two versions of the design: side by side, overlaid, swiped or blinked, with every change listed and explained.", "dv-intro"));
-    const grid = el("div", null, "dv-pick-grid");
-    const sides = {b: el("select", null, "ui-field"), a: el("select", null, "ui-field")};
-    sides.b.setAttribute("aria-label", "Before"); sides.a.setAttribute("aria-label", "After");
-    const status = el("p", null, "dv-pick-status"); status.setAttribute("role", "status");
+  // The project's own name titles Compare when no document is given; a document titles it by its name.
+  const compareTitle = doc => doc ? T("diff.view.compare_doc", {name: host.docById?.(doc)?.name || "document"}) : T("diff.view.compare_doc", {name: host.project()?.name || "project"});
+  async function picker(o) {
+    const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
+    const sides = {b: K.select([], {label: "Before"}), a: K.select([], {label: "After"})};
     const specs = new Map();
     let n = 0;
     const opt = (sel, group, s, text) => { const v = "s" + (++n); specs.set(v, s); const op = new Option(text || specLabel(s), v); (group || sel).append(op); return v; };
@@ -294,55 +289,50 @@ globalThis.WaffleDiffView = (() => {
       if (a) pickBy(sides.a, s => s.type === a.type && (!a.rev || s.rev === a.rev)); else pickBy(sides.a, s => s.type === "working");
     };
     fill(sides.b); fill(sides.a); preset();
-    const swap = btn("⇄", () => { const v = sides.b.value, w = sides.a.value; const sb = specs.get(v), sa = specs.get(w);
-      pickBy(sides.b, s => s === sa || JSON.stringify(s) === JSON.stringify(sa)); pickBy(sides.a, s => s === sb || JSON.stringify(s) === JSON.stringify(sb)); }, "dv-swap ui-button", "Swap sides");
-    const col = (t, s) => { const l = el("label", null, "dv-pick-side"); l.append(el("span", t), s); return l; };
-    grid.append(col("Before", sides.b), swap, col("After", sides.a));
-    const docRow = el("label", null, "work-row dv-pick-doc"), docSel = el("select", null, "ui-field");
-    docSel.setAttribute("aria-label", "Open on");
-    docSel.add(new Option("First document with changes", ""));
-    for (const x of host.project().documents) docSel.add(new Option(x.name, x.id));
-    if (o.doc) docSel.value = o.doc;
-    docRow.append(el("span", "Open on"), docSel);
-    const recents = el("div", null, "dv-recents");
-    const list = store.get(RECENT_KEY, []);
-    if (list.length) {
-      recents.append(el("h3", "Recent"));
-      for (const r of list.slice(0, 6)) {
-        const text = T(r.b.type === "file" || r.a.type === "file" ? "diff.view.recent_file" : "diff.view.recent", {before: specLabel(r.b), after: specLabel(r.a)});
-        recents.append(btn(text, () => go(r.b, r.a), "dv-recent", T("diff.view.compare_text", {text})));
-      }
-    }
+    const swap = K.iconButton("swap", "Swap sides", {run: () => { const sb = specs.get(sides.b.value), sa = specs.get(sides.a.value);
+      pickBy(sides.b, s => s === sa || JSON.stringify(s) === JSON.stringify(sa)); pickBy(sides.a, s => s === sb || JSON.stringify(s) === JSON.stringify(sb)); }});
+    const docSel = K.select([["", "First document with changes"], ...host.project().documents.map(x => [x.id, x.name])], {value: o.doc || "", label: "Open on"});
+    const rows = [K.propRow("Before", sides.b),
+      K.propRow("After", K.fieldWith(sides.a, swap), {help: git() ? null : "Compare the working design with a saved project ZIP, or compare two ZIPs. Git history, branches and tags are available in the desktop app for a saved project."}),
+      K.propRow("Open on", docSel)];
+    const list = store.get(RECENT_KEY, []).slice(0, 6);
+    const recents = list.length ? K.section("Recent", {quiet: true}, K.list(list.map(r => {
+      const text = T(r.b.type === "file" || r.a.type === "file" ? "diff.view.recent_file" : "diff.view.recent", {before: specLabel(r.b), after: specLabel(r.a)});
+      const row = K.row({title: text, press: true, run: () => go(r.b, r.a)});
+      row.title = T("diff.view.compare_text", {text});
+      return row;
+    }), {label: "Recent"})) : null;
     let alive = true, busy = false;
     const opened = host.project(), file = host.fileSession?.();
     const active = () => alive && host.project() === opened && host.fileSession?.() === file;
+    const setStatus = (text, options) => { if (alive) d.update({status: text ? K.statusLine(text, options) : null}); };
+    async function go(b, a) {
+      if (busy) return;
+      if (JSON.stringify(b) === JSON.stringify(a) && b.type !== "file") { setStatus("Choose two different revisions."); return; }
+      busy = true; run.button.disabled = true;
+      try {
+        const B = await readSpec(b, "before", t => setStatus(t, {busy: true}), active); if (!B || !active()) return;
+        const Aa = await readSpec(a, "after", t => setStatus(t, {busy: true}), active); if (!Aa || !active()) return;
+        remember(B.spec, Aa.spec);
+        d.close();
+        await start(B, Aa, {doc: docSel.value || o.doc || null});
+      } catch (e) { setStatus(e.message, {tone: "danger"}); }
+      finally { busy = false; run.button.disabled = false; }
+    }
+    // Compare closes the picker itself once both sides are read; until then it stays open with the status.
+    const run = {label: "Compare", role: "primary", run: () => go(specs.get(sides.b.value), specs.get(sides.a.value)).then(() => false)};
+    const d = G.WaffleShell.dialog({title: compareTitle(o.doc), labelWidth: 120, className: "dv-picker",
+      body: [el("p", "Show what changed between two versions of the design: side by side, overlaid, swiped or blinked, with every change listed and explained."), ...rows, recents],
+      initialFocus: sides.b, actions: [{label: "Cancel", role: "dismiss"}, run], onClose() { alive = false; }});
     if (git()) {
-      status.textContent = "Reading the Git history…";
+      setStatus("Reading the Git history…", {busy: true});
       Promise.all([G.WaffleHost.gitRefs ? G.WaffleHost.gitRefs().catch(() => null) : null, G.WaffleHost.gitHistory ? G.WaffleHost.gitHistory().catch(e => ({error: e})) : null]).then(([refs, hist]) => {
         if (!alive) return;
         const commits = Array.isArray(hist?.commits) ? hist.commits.slice(0, 200) : [];
         fill(sides.b, refs, commits); fill(sides.a, refs, commits); preset();
-        status.textContent = hist?.error ? hist.error.message : commits.length ? "" : "This file has no commit history yet.";
+        setStatus(hist?.error ? hist.error.message : commits.length ? "" : "This file has no commit history yet.", hist?.error ? {tone: "danger"} : undefined);
       });
-    } else status.textContent = "Compare the working design with a saved project ZIP, or compare two ZIPs. Git history, branches and tags are available in the desktop app for a saved project.";
-    async function go(b, a) {
-      if (busy) return;
-      if (JSON.stringify(b) === JSON.stringify(a) && b.type !== "file") { status.textContent = "Choose two different revisions."; return; }
-      busy = true; run.disabled = true;
-      try {
-        const B = await readSpec(b, "before", t => { status.textContent = t; }, active); if (!B || !active()) return;
-        const Aa = await readSpec(a, "after", t => { status.textContent = t; }, active); if (!Aa || !active()) return;
-        remember(B.spec, Aa.spec);
-        d.close();
-        await start(B, Aa, {doc: docSel.value || o.doc || null});
-      } catch (e) { if (alive) status.textContent = e.message; }
-      finally { busy = false; run.disabled = false; }
     }
-    const run = btn("Compare", () => go(specs.get(sides.b.value), specs.get(sides.a.value)), "is-primary");
-    const foot = el("div", null, "work-actions ui-dialog-actions"); foot.append(status, btn("Cancel", () => d.close()), run);
-    body.append(grid, docRow, recents);
-    d.append(title, body, foot);
-    G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: sides.b, beforeRemove() { alive = false; }});
     return d;
   }
 
@@ -353,6 +343,7 @@ globalThis.WaffleDiffView = (() => {
     if (!b?.project || !a?.project) throw Error("Both revisions are needed.");
     if (o.active?.() === false) return null;
     if (a.working && G.WaffleImportReports) b = {...b, project:await G.WaffleImportReports.comparison(b.project)};
+    kit = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     if (o.active?.() === false) return null;
     if (!o.doc && pendingDoc) o = {...o, doc: pendingDoc};
     pendingDoc = null;
@@ -452,20 +443,19 @@ globalThis.WaffleDiffView = (() => {
     if (!S || !(S.a.working || S.b.working)) return;
     const {a, b, doc} = S;
     close(true);
-    const d = el("dialog", null, "work-dialog ui-dialog dv-outdated");
-    const title = el("h2", "The working design changed");
-    d.setAttribute("aria-label", title.textContent);
-    const refresh = btn("Refresh comparison", async () => {
-      refresh.disabled = true;
+    // Refresh stays open: the new comparison's start() closes this dialog through close().
+    const refresh = async d => {
       try {
         const side = s => s.working ? {...s, project: host.project()} : s;
         if (outdated === d) await start(side(b), side(a), {doc});
       } catch (e) { say(e.message); }
-    }, "is-primary");
-    const foot = el("div", null, "work-actions ui-dialog-actions");
-    foot.append(btn("Close", () => d.close()), refresh); d.append(title, foot);
+      return false;
+    };
+    const d = G.WaffleShell.dialog({title: "The working design changed", className: "dv-outdated",
+      body: [el("p", "You edited the design, so the comparison closed. Refresh to compare again with your latest edits.")],
+      actions: [{label: "Close", role: "dismiss"}, {label: "Refresh comparison", role: "primary", focus: true, run: refresh}],
+      onClose() { if (outdated === d) outdated = null; }});
     outdated = d;
-    G.WaffleShell.openDialog(d, {title, actions: foot, initialFocus: refresh, beforeRemove() { if (outdated === d) outdated = null; }});
   }
   function say(t) { if (S?.live) S.live.textContent = t; host?.info?.(t); }
   function announce(t) { if (S?.live) { S.live.textContent = ""; setTimeout(() => { if (S?.live) S.live.textContent = t; }, 30); } }
@@ -544,7 +534,9 @@ globalThis.WaffleDiffView = (() => {
       S.reviewButton.disabled = true;
       acts.append(S.reviewButton);
     }
-    acts.append(btn("Export…", e => exportMenu(e.currentTarget), "dv-export ui-button", "Export the comparison as a PDF or HTML review report"), btn("Close", () => close(), "dv-close ui-button", "Close the comparison (Esc)"));
+    const exporter = kit.menuButton("Export", exportItems, {title: "Export the comparison as a PDF or HTML review report"});
+    exporter.classList.add("dv-export");
+    acts.append(exporter, btn("Close", () => close(), "dv-close ui-button", "Close the comparison (Esc)"));
     const viewbar = el("div", null, "dv-viewbar");
     const keys = el("span", null, "dv-keys");
     keys.append(...WaffleNavCommon.shortcutParts(T("diff.view.keys"), {
@@ -626,7 +618,8 @@ globalThis.WaffleDiffView = (() => {
     side.prepend(sash);
     body.append(nav, stage, side);
     const live = el("div", null, "visually-hidden"); live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite"); S.live = live;
-    const pop = el("div", null, "dv-pop ui-popover"); pop.hidden = true; pop.setAttribute("role", "dialog"); S.pop = pop;
+    // Where a chip's popover (K.popover) goes; togglePop puts each one in its place.
+    const pop = el("div", null, "dv-pop"); pop.hidden = true; S.pop = pop;
     root.append(head, body, live, pop);
     area.append(root);
     bindStage(); bindKeys(); bindList();
@@ -1500,32 +1493,39 @@ globalThis.WaffleDiffView = (() => {
     for (const [, [a, b]] of pos) if (a && b) svg.prepend(mk("path", {d: "M" + a[0] + " " + a[1] + " C" + (a[0] + 50) + " " + a[1] + " " + (b[0] - 50) + " " + b[1] + " " + b[0] + " " + b[1], class: "dv-topo-wire"}));
     const wrap = el("figure", null, "dv-topo-wrap"); wrap.append(svg); return wrap;
   }
+  // Each chip opens its popover (K.popover: the title and ×, no footer), placed under the chip, one at a time.
   function togglePop(kind) {
-    const pop = S.pop;
-    if (!pop.hidden && pop.dataset.kind === kind) { hidePop(); return; }
-    const switching = !pop.hidden;
-    pop.replaceChildren(); pop.dataset.kind = kind; pop.hidden = false;
-    const anchor = kind === "matches" ? S.matchBtn : kind === "drc" ? S.drcBtn : kind === "warnings" ? S.warnBtn : S.routeBtn, r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();
-    pop.style.left = Math.max(8, r.left - rr.left) + "px"; pop.style.top = (r.bottom - rr.top + 4) + "px";
-    pop.setAttribute("aria-label", kind === "matches" ? "Component matches" : kind === "drc" ? "DRC delta" : kind === "warnings" ? "Comparison warnings" : "Routing delta");
-    S.popAnchor = anchor;
-    const closeBtn = btn("Close", hidePop, "dv-pop-close ui-button");
+    if (!S.pop.hidden && S.pop.dataset.kind === kind) { hidePop(); return; }
+    const K = kit;
+    const anchor = kind === "matches" ? S.matchBtn : kind === "drc" ? S.drcBtn : kind === "warnings" ? S.warnBtn : S.routeBtn;
+    const show = (title, body, table) => {
+      const switching = !S.pop.hidden, r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();
+      const pop = K.popover({title, body, table, onClose: hidePop});
+      pop.classList.add("dv-pop"); pop.dataset.kind = kind; pop.hidden = true;
+      pop.style.left = Math.round(Math.max(8, r.left - rr.left)) + "px"; pop.style.top = Math.round(r.bottom - rr.top + 4) + "px";
+      S.pop.replaceWith(pop); S.pop = pop; S.popAnchor = anchor;
+      setPop(true, switching);
+      (pop.querySelector(":scope > :not(.ui-popover-head) button") || pop.querySelector("button")).focus();
+    };
+    const cell = (text, cls) => el("td", text, cls);
+    const tableOf = (heads, numbers) => {
+      const t = el("table", null, "ui-table"), hr = el("tr"), thead = el("thead"), tb = el("tbody");
+      heads.forEach((h, i) => hr.append(el("th", h, numbers.includes(i) ? "is-number" : null)));
+      thead.append(hr); t.append(thead, tb);
+      return [t, tb];
+    };
     if (kind === "matches") {
       const rows = [...S.model.components].sort((a,b) => Number(b.review)-Number(a.review) || (a.confidence??0)-(b.confidence??0));
-      const list = el("div"), prev = btn("Previous", () => show(page-1), "dv-chip"), next = btn("Next", () => show(page+1), "dv-chip");
-      let page = 0;
-      function show(index) {
-        page=index; list.replaceChildren();
-        const table = el("table", null, "ui-table dv-props dv-matches"), head = el("tr");
-        for (const label of ["Component", "Document", "Confidence", "Evidence"]) head.append(el("th", label));
-        const thead=el("thead"), body=el("tbody"); thead.append(head);table.append(thead,body);
-        for (const m of rows.slice(page*50,(page+1)*50)) {
+      const [table, body] = tableOf(["Component", "Document", "Confidence", "Evidence"], []);
+      table.classList.add("dv-matches");
+      const page = index => {
+        body.replaceChildren();
+        for (const m of rows.slice(index*50,(index+1)*50)) {
           const tr=el("tr"), doc=S.model.docs.find(d=>d.id===m.doc);
           // One designator when it did not change, "R22 → R1" when it did; an unpaired part says so.
           const ref = !m.afterRef ? m.beforeRef + " · unpaired" : m.beforeRef === m.afterRef ? m.afterRef : m.beforeRef + " → " + m.afterRef;
-          const conf = el("td", m.review ? "Needs review" : m.confidence === 1 ? "Exact" : "Inferred");
-          if (m.review) conf.classList.add("is-review");
-          const evidence = el("td",m.reasons.map(tx).join(" · "));
+          const conf = cell(m.review ? "Needs review" : m.confidence === 1 ? "Exact" : "Inferred", m.review ? "is-review" : null);
+          const evidence = cell(m.reasons.map(tx).join(" · "));
           if (m.alternatives?.length) {
             const details = el("details"), summary = el("summary","Candidate evidence");
             details.append(summary);
@@ -1540,62 +1540,62 @@ globalThis.WaffleDiffView = (() => {
             });
             evidence.append(details);
           }
-          tr.append(el("td",ref),el("td",doc?.name||""),conf,evidence);body.append(tr);
+          tr.append(cell(ref),cell(doc?.name||""),conf,evidence);body.append(tr);
         }
-        list.append(table);prev.disabled=page===0;next.disabled=(page+1)*50>=rows.length;fitPop();
-      }
-      pop.append(el("h3", "Component matches", "ui-dialog-title"),list);
-      if(rows.length>50)pop.append(prev,next);
-      pop.append(closeBtn);show(0);closeBtn.focus();return;
+        fitPop();
+      };
+      const pages = Math.ceil(rows.length / 50), pager = pages > 1 && K.pager({count: pages, unit: "page", label: "Component match pages",
+        onStep: step => { const at = Math.max(0, Math.min(pages - 1, current + step)); if (at !== current) { current = at; pager.set(at, pages); page(at); } }});
+      let current = 0;
+      page(0);
+      show("Component matches", pager ? [table, pager] : [table], true);
+      return;
     }
     if (kind === "warnings") {
-      pop.append(el("h3", "Comparison warnings", "ui-dialog-title"));
-      const ul = el("ul", null, "dv-drc-list");
-      for (const w of S.model.warnings || []) ul.append(el("li", w));
-      const src = S.model.stats?.netlistSource;
-      if (src) ul.append(el("li", T("diff.view.netlist_source", {before: src.before, after: src.after})));
-      pop.append(ul, closeBtn);
-      fitPop(); pop.querySelector("button")?.focus(); return;
+      const warnings = S.model.warnings || [], src = S.model.stats?.netlistSource;
+      const notes = warnings.map(text => K.notice({tone: "warning", text}));
+      // The sources line, unless the sources differ: then a warning names them.
+      if (src && src.before === src.after) notes.push(el("p", T("diff.view.netlist_source", {before: G.WaffleDiff.sourceLabel(src.before), after: G.WaffleDiff.sourceLabel(src.after)})));
+      show("Comparison warnings", notes);
+      return;
     }
     if (kind === "routing") {
-      const t = el("table", null, "ui-table dv-props dv-route"), hd = el("tr");
-      for (const x of ["Net", "Board", "Length before", T("diff.view.after_lc"), "Δ", "Vias", "Δ"]) hd.append(el("th", x));
-      const thead = el("thead"); thead.append(hd); t.append(thead);
-      const tb = el("tbody"), f = v => (Math.round(v * 100) / 100).toFixed(2);
+      const [t, tb] = tableOf(["Net", "Board", "Before", "After", "Δ length", "Vias", "Δ vias"], [2, 3, 4, 5, 6]);
+      t.classList.add("dv-route");
+      const f = v => (Math.round(v * 100) / 100).toFixed(2), signed = (v, text) => v > 0 ? "+" + text : v < 0 ? "−" + text.replace("-", "") : text;
       for (const x of S.model.routing.slice(0, 200)) {
-        const tr = el("tr"), dl = x.lengthAfter - x.lengthBefore, dv = x.viasAfter - x.viasBefore;
-        const nb = btn(x.net, () => { S.filter.net = x.net; setPop(false, true); refresh(); }, "dv-link-btn", T("diff.view.show_net", {net: x.net}));
-        const td = el("td"); td.append(nb);
-        tr.append(td, el("td", x.docName), el("td", f(x.lengthBefore) + " mm"), el("td", f(x.lengthAfter) + " mm"), el("td", (dl > 0 ? "+" : "") + f(dl), dl > 0 ? "is-up" : dl < 0 ? "is-down" : ""),
-          el("td", x.viasBefore + " → " + x.viasAfter), el("td", (dv > 0 ? "+" : "") + dv, dv > 0 ? "is-up" : dv < 0 ? "is-down" : ""));
+        const tr = el("tr"), dl = x.lengthAfter - x.lengthBefore, dv = x.viasAfter - x.viasBefore, tone = v => v > 0 ? "is-number is-up" : v < 0 ? "is-number is-down" : "is-number";
+        // The row filters the change list to its net.
+        tr.title = T("diff.view.show_net", {net: x.net});
+        tr.tabIndex = 0;
+        tr.onclick = () => { S.filter.net = x.net; setPop(false, true); refresh(); };
+        tr.onkeydown = e => { if (e.key === "Enter") tr.click(); };
+        tr.append(cell(x.net), cell(x.docName), cell(f(x.lengthBefore) + " mm", "is-number"), cell(f(x.lengthAfter) + " mm", "is-number"),
+          cell(signed(dl, f(dl)) + " mm", tone(dl)), cell(x.viasBefore + " → " + x.viasAfter, "is-number"), cell(signed(dv, String(dv)), tone(dv)));
         tb.append(tr);
       }
-      t.append(tb); pop.append(el("h3", "Routing delta per net", "ui-dialog-title"), t, closeBtn);
-    } else {
-      if (!S.model.drc) drcRun(S.token);
-      const d = S.model.drc;
-      pop.append(el("h3", "DRC delta", "ui-dialog-title"));
-      if (!d || d === "busy") pop.append(el("p", "Running the design rule check on both revisions…", "ui-empty dv-empty"));
-      else {
-        if (d.skipped.length) {
-          pop.append(el("p", T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), "ui-empty dv-empty"));
-          pop.append(btn("Run DRC on both revisions", async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }));
-        }
-        const sect = (title, list, cls) => {
-          pop.append(el("h4", T("diff.view.group", {label: tx(title), count: list.length}), cls));
-          const ul = el("ul", null, "dv-drc-list");
-          for (const v of list.slice(0, 100)) {
-            const li = el("li"), b = btn(v.title, () => { if (v.doc !== S.doc) switchDoc(v.doc, false); if (Array.isArray(v.at)) flyTo([v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]); }, "dv-link-btn");
-            li.append(b); ul.append(li);
-          }
-          pop.append(ul);
-        };
-        sect("New violations", d.added, "dv-new"); sect("Fixed violations", d.fixed, "dv-fixed");
-      }
-      pop.append(closeBtn);
+      show("Routing delta per net", [t], true);
+      return;
     }
-    setPop(true, switching);
-    pop.querySelector("button")?.focus();
+    if (!S.model.drc) drcRun(S.token);
+    const d = S.model.drc, body = [];
+    if (!d || d === "busy") body.push(K.empty({text: "Running the design rule check on both revisions…"}));
+    else {
+      if (d.skipped.length) body.push(K.empty({text: T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), actions: [K.button("Run DRC on both revisions", {size: "sm",
+        run: async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }})]}));
+      // Each group: its count (neutral at 0) and the violations as rows that show the spot.
+      const sect = (title, list, toneName) => {
+        const s = K.section(tx(title), {}, K.list(list.slice(0, 100).map(v => {
+          const row = K.row({title: v.title, press: true, run: () => { if (v.doc !== S.doc) switchDoc(v.doc, false); if (Array.isArray(v.at)) flyTo([v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]); }});
+          row.title = v.title;
+          return row;
+        }), {label: tx(title)}));
+        s.querySelector(".ui-section-title").append(" ", K.count(list.length, {tone: list.length ? toneName : null}));
+        return s;
+      };
+      body.push(sect("New violations", d.added, "danger"), sect("Fixed violations", d.fixed, "success"));
+    }
+    show("DRC delta", body);
   }
   // The DRC delta runs on request (opening its chip), not with every compare: a full check of both revisions.
   function drcLater(token) {
@@ -1655,28 +1655,20 @@ globalThis.WaffleDiffView = (() => {
     say(ok ? T("diff.view.copied", {link: text}) : T("diff.view.copy_failed", {link: text}));
   }
   function openLink(text) { if (!S) return false; const c = S.model.find(text); if (c) select(c, {fly: true}); return !!c; }
-  function exportMenu(anchor) {
-    const pop = S.pop;
-    if (!pop.hidden && pop.dataset.kind === "export") { hidePop(); return; }
-    const switching = !pop.hidden;
-    S.popAnchor = anchor;
-    pop.replaceChildren(); pop.dataset.kind = "export"; pop.hidden = false; pop.setAttribute("aria-label", "Export review report");
-    const r = anchor.getBoundingClientRect(), rr = S.root.getBoundingClientRect();
-    pop.style.left = Math.max(8, Math.min(rr.width - 280, r.left - rr.left - 180)) + "px"; pop.style.top = (r.bottom - rr.top + 4) + "px";
+  // The review report's formats, for the Export menu button.
+  function exportItems() {
     const run = kind => async () => {
       const printing = kind === "print";
-      hidePop(); say(printing ? T("diff.view.printing") : T("diff.view.writing", {kind: kind.toUpperCase()}));
+      say(printing ? T("diff.view.printing") : T("diff.view.writing", {kind: kind.toUpperCase()}));
       try {
         if (!G.WaffleDiffExport) await G.WaffleLazy.need("WaffleDiffExport");
         const name = await G.WaffleDiffExport[kind](S, host);
         if (name) say(T(printing ? "diff.view.printed" : "diff.view.exported", {file: name}));
       } catch (e) { say(T(printing ? "diff.view.print_failed" : "diff.view.export_failed", {error: e.message})); }
     };
-    pop.append(el("h3", "Export review report", "ui-dialog-title"), btn("Print…", run("print"), "dv-pop-item ui-button", "Print the PDF report: the system print panel picks the printer"),
-      btn("Export PDF…", run("pdf"), "dv-pop-item ui-button", "A PDF with the summary, change list and before/after thumbnails"),
-      btn("HTML report…", run("html"), "dv-pop-item ui-button", "A self-contained HTML page with the summary, change list and thumbnails"), btn("Cancel", hidePop, "dv-pop-close ui-button"));
-    setPop(true, switching);
-    pop.querySelector("button").focus();
+    return [{label: "Print…", title: "Print the PDF report: the system print panel picks the printer", run: run("print")},
+      {label: "Export PDF…", title: "A PDF with the summary, change list and before/after thumbnails", run: run("pdf")},
+      {label: "HTML report…", title: "A self-contained HTML page with the summary, change list and thumbnails", run: run("html")}];
   }
   function setPop(open, instant = false) {
     const surface = G.WaffleSurfaceMotion;
@@ -1770,7 +1762,7 @@ globalThis.WaffleDiffView = (() => {
       return await start(B, Aa, {doc});
     } catch (e) { say(e.message); return null; }
   }
-  // Project › Changes Since Last Save: the working design against its baseline, without a picker. The
+  // Project › Changes since last save: the working design against its baseline, without a picker. The
   // baseline is Git HEAD in the desktop app for a project in a repository, else the last explicit save
   // in the local history (autosave.js), else the copy as it was opened. With none, say why.
   async function sinceSave(current = () => true) {
@@ -1791,7 +1783,7 @@ globalThis.WaffleDiffView = (() => {
     }
     const working = {project: host.project(), label: "Working design", working: true, spec: {type: "working"}};
     const A = G.WaffleAutosave;
-    host.info?.("Changes Since Last Save: looking for the last saved copy…");
+    host.info?.("Changes since last save: looking for the last saved copy…");
     let metas = [];
     // The local history lives in IndexedDB; never wait on it for more than 2 s.
     const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
@@ -1800,7 +1792,7 @@ globalThis.WaffleDiffView = (() => {
     const pick = reason => metas.filter(m => m.reason === reason).sort((x, y) => (y.ts || 0) - (x.ts || 0))[0];
     const base = pick("saved") || pick("open");
     if (!base || typeof A?.read !== "function") {
-      say("Save the project or open a saved file, then use Changes Since Last Save. Compare… compares any two files.");
+      say("Save the project or open a saved file, then use Changes since last save. Compare… compares any two files.");
       return null;
     }
     try {

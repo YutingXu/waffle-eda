@@ -112,7 +112,7 @@ globalThis.WaffleRouteHabits = (() => {
     const A = globalThis.Waffle;
     for (const it of board.items) {
       if (it.kind !== "part") continue;
-      const fp = defs?.get?.(it.def)?.footprint; if (!fp) continue;
+      const fp = Waffle.placedFootprint(defs, it, board); if (!fp) continue;
       if (Math.hypot(it.x - p[0], it.y - p[1]) > 30) continue;
       for (const pad of fp.pads || []) {
         const c = A.world([pad.x, pad.y], it), w = pad.w || pad.diameter || 0, h = pad.h || pad.diameter || 0;
@@ -291,7 +291,7 @@ globalThis.WaffleRouteHabits = (() => {
   ];
   function renderPage(c, P, {el, group}) {
     const status = (msg, bad) => { const s = c.closest?.("dialog")?.querySelector?.(".prf-status"); if (s) { s.textContent = msg || ""; if (bad) s.dataset.tone = "danger"; else delete s.dataset.tone; } };
-    const g = group(c, "Route Suggestions");
+    const g = group(c, "Route suggestions");
     for (const [key, label, help, options] of ROWS) {
       const id = "prf-" + key.replace(/\W/g, "-"), wrap = el("div", "prf-row"), cur = pref(key, PREF_DEFAULTS[key]);
       wrap.dataset.search = (label + " " + (help || "") + " " + key + " suggest suggestion ghost tab habits").toLowerCase();

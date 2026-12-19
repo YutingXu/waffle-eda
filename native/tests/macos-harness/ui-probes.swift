@@ -54,13 +54,7 @@ private final class ProbeTouchEvent: NSEvent {
     lazy var energy = EnergyProbes(h)
     lazy var feel = NativeFeel(self)
     private lazy var gpuProcessRestart = GPUProcessRestart(self)
-    func setOcclusionDetection(_ on: Bool) {
-        let occlusion = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-        if web.responds(to: occlusion) {
-            typealias SetBool = @convention(c) (AnyObject, Selector, Bool) -> Void
-            unsafeBitCast(web.method(for: occlusion), to: SetBool.self)(web, occlusion, on)
-        }
-    }
+    func setOcclusionDetection(_ on: Bool) { HarnessScreen.setOcclusionDetection(web, on) }
     var web: WKWebView { h.d.web }
     var window: NSWindow { h.d.window }
     var shots: URL { work.appendingPathComponent("shots") }
@@ -78,25 +72,16 @@ private final class ProbeTouchEvent: NSEvent {
         }
         web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "harness")
         window.setContentSize(NSSize(width: 1380, height: 860))
-        // The terminal that runs the harness stays the active app, so this window may sit behind
-        // it. WebKit throttles painting and animation frames in an occluded window; its testing
-        // switch keeps the page rendering (canvas, snapshots) as in a visible window.
-        setOcclusionDetection(false)
-        if ProcessInfo.processInfo.environment["HARNESS_BACKGROUND"] == "1" {
-            window.orderFrontRegardless()
-        } else {
-            window.orderOut(nil)
-            window.orderFrontRegardless()
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        window.makeFirstResponder(web)
+        // In the background (the default) this window sits behind the user's windows. WebKit
+        // throttles painting and animation frames in an occluded window; its testing switch
+        // keeps the page rendering (canvas, snapshots) as in a visible window.
+        HarnessScreen.present(window, web: web)
         // Match the page's editor gate to the test window's WebKit occlusion override.
         _ = await h.js("globalThis.WafflePower?.host({occluded: false}); return true")
         if let path = ProcessInfo.processInfo.environment["HARNESS_OPEN_PROJECT"] {
             let project = URL(fileURLWithPath: path)
             h.d.application(NSApp, openFiles: [project.path])
-            guard await h.until(25, { await self.h.truthy("return WaffleHost.projectPath === path || WaffleHost.historyPath === name || WaffleNavHost.folderProject?.()?.manifestPath === name", ["path": canon(project), "name": project.lastPathComponent]) }) else {
+            guard await h.until(25, { await self.h.truthy("return WaffleHost.historyPath === name || WaffleNavHost.folderProject?.()?.manifestPath === name", ["name": project.lastPathComponent]) }) else {
                 h.log(false, "the scratch project opened through the desktop host"); return
             }
         }
@@ -430,7 +415,7 @@ private final class ProbeTouchEvent: NSEvent {
             h.d.application(NSApp,openFiles:[path])
             return true
         case "focusWindow":
-            window.orderFrontRegardless(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); window.makeFirstResponder(web)
+            HarnessScreen.present(window, web: web)
             return ["key": window.isKeyWindow, "active": NSApp.isActive, "visible": window.occlusionState.contains(.visible)]
         // Energy probes (energy.sh): CPU, wakeups and energy of the app and its WebKit processes over a window.
         case "measure":
@@ -461,9 +446,8 @@ private final class ProbeTouchEvent: NSEvent {
         }
         return f
     }
-    func send(_ e: NSEvent?) { if let e = e { NSApp.sendEvent(e) } }
     // Mouse events go to the web view itself: through the window, a left click on a window that is
-    // not key only activates it (the terminal that runs the harness usually stays frontmost).
+    // not key only activates it (the harness runs in the background, so its window is not key).
     func deliver(_ e: NSEvent?) {
         guard let e = e else { return }
         switch e.type {
@@ -569,9 +553,7 @@ private final class ProbeTouchEvent: NSEvent {
         for t in [NSEvent.EventType.keyDown, .keyUp] {
             let event = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                          context: nil, characters: shown, charactersIgnoringModifiers: f.contains(.shift) ? chars.uppercased() : chars, isARepeat: false, keyCode: code)
-            if ProcessInfo.processInfo.environment["HARNESS_BACKGROUND"] == "1", t == .keyDown, f.contains(.command),
-               let event, NSApp.mainMenu?.performKeyEquivalent(with: event) == true { continue }
-            send(event)
+            if let event { HarnessScreen.send(key: event, to: window) }
             await h.pause(0.03)
         }
         await h.pause(0.1)

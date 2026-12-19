@@ -59,7 +59,9 @@ globalThis.WaffleSyncStatus = (() => {
     if (version) keptBoards.set(board, c);
     return c;
   }
-  const syncPrint = board => hash(JSON.stringify(board.sync?.ignore || null) + JSON.stringify(board.sync?.base || null));
+  const syncPrint = board => hash(JSON.stringify(board.sync?.ignore || null) + JSON.stringify(board.sync?.base || null) + JSON.stringify(board.sync?.scope || null));
+  // What the board expects from the rest of the project: its sheets and the parts other boards share (Waffle.boardExpects).
+  const expectPrint = (project, board) => globalThis.Waffle.boardExpects(project, board).print;
   // The public diagnostic prints the component projection and its reconciliation settings.
   function boardPrint(board) { return partsPrint(board, null).print + ":" + syncPrint(board); }
   // A sheet's print is what the comparison reads from it: every item without its position (x, y,
@@ -152,7 +154,7 @@ globalThis.WaffleSyncStatus = (() => {
   }
   const itemState = (doc, version) => ({doc, version, items: doc.items, length: doc.items.length});
   function rememberInputs(project, board, version, sheets) {
-    checked = version ? {project, board: itemState(board, version), sheets: sheets.map(d => itemState(d, versions(d, project)))} : null;
+    checked = version ? {project, board: itemState(board, version), sheets: sheets.map(d => itemState(d, versions(d, project))), expect: expectPrint(project, board)} : null;
   }
   function stillChecked() {
     if (!checked || !state.checked || checked.project !== H.project()) return false;
@@ -165,7 +167,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (checked.sheets.length !== sheets.length || !sheets.every((d, index) => {
       const saved = checked.sheets[index], current = versions(d, project);
       return saved.doc === d && unchanged(d, saved, current) && saved.version.outer === current.outer;
-    }) || !sameBoardItems(board, prior, v)) return false;
+    }) || !sameBoardItems(board, prior, v) || checked.expect !== expectPrint(project, board)) return false;
     prior.version = v;
     return true;
   }
@@ -229,7 +231,7 @@ globalThis.WaffleSyncStatus = (() => {
         }
         positions = r.value.positions;
         // Footprint-only edits still affect the comparison even when the sheet graphs stay the same.
-        print = JSON.stringify([board.id, parts.print, parts.copper, syncPrint(board), r.value.print,
+        print = JSON.stringify([board.id, parts.print, parts.copper, syncPrint(board), expectPrint(project, board), r.value.print,
           version.floor, version.library, version.project, version.parameters, version.outer]);
       } else if (!board.items.some(i => i.kind === "part") && !sheets.some(s => s.items.some(i => i.kind === "part"))) return clear(board);
       if (!force && print !== null && last?.project === project && print === last.print && (!last.usesPositions || positions === last.positions)) {
@@ -257,7 +259,8 @@ globalThis.WaffleSyncStatus = (() => {
         if (!current()) { pending = true; return state; }
         // Fresh definitions are needed if the journal has not yet recorded the edit.
         const source = version ? project : {...project, library: project.library.map(freshSymbol)};
-        const opts = {board:board.id, scope:"*", direction:"pcb", layout:false};
+        // No scope: what the board expects (Waffle.boardExpects).
+        const opts = {board:board.id, direction:"pcb", layout:false};
         const plan = E.planAsync ? await E.planAsync(source, opts, current) : E.plan(source, opts);
         if (!plan || !current()) { pending = true; return state; }
         summary = E.comparisonSummary(plan);
@@ -289,7 +292,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (s.conflicts) parts.push(s.conflicts + " changed on both sides");
     if (s.reviews) parts.push(s.reviews + " component matches to review");
     if (s.ignored) parts.push(s.ignored + " set to never sync");
-    btn.title = (s.boardName || "The board") + " and the schematic differ: " + parts.join(", ") + ". Click to review (" + (only ? "Update Schematics from PCB" : "Update PCB from Schematics") + ").";
+    btn.title = (s.boardName || "The board") + " and the schematic differ: " + parts.join(", ") + ". Click to review (" + (only ? "Update schematics from PCB" : "Update PCB from schematics") + ").";
     btn.setAttribute("aria-label", btn.querySelector(".sync-text").textContent + ". Review changes");
   }
   function install(host) {
@@ -304,7 +307,7 @@ globalThis.WaffleSyncStatus = (() => {
       bar.insertBefore(btn, bar.querySelector(".status-right"));
     }
     const changed = delay => { if (!visible() || pending || busy || !stillChecked()) schedule(delay); };
-    host.on("change", () => changed(900), {frame: true});
+    host.onEdit(() => changed(900), {frame: true}); // (a project shown is checked after its "replace")
     host.on("document", () => changed(300));
     host.on("folder-owner", () => { last = checked = null; schedule(300); });
     host.on("replace", () => { last = checked = groupCache = labelDoc = drag = null; labels = []; schedule(300); });
@@ -338,8 +341,8 @@ globalThis.WaffleSyncStatus = (() => {
   }
 
   // ------------------------------------------------------------------ part groups on the board
-  function partBox(item, def) {
-    const g = A().resolveFootprint(def, item); if (!g) return null;
+  function partBox(item, defs, doc) {
+    const g = A().placedFootprint(defs, item, doc); if (!g) return null;
     const pts = A().symbolPoints(g).map(p => A().world(p, item));
     return A().bounds(pts.length ? pts : [[item.x, item.y]]);
   }
@@ -351,7 +354,7 @@ globalThis.WaffleSyncStatus = (() => {
       const items = (c.ids || []).map(id => byId.get(id)).filter(i => i?.kind === "part");
       const waiting = items.filter(i => !outline || !inside(outline, [i.x, i.y]));
       if (!waiting.length || outline && waiting.length < items.length / 2) continue;
-      const boxes = waiting.map(i => partBox(i, defs.get(i.def))).filter(Boolean);
+      const boxes = waiting.map(i => partBox(i, defs, doc)).filter(Boolean);
       if (!boxes.length) continue;
       const box = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
       out.push({name: c.name || "Sheet", ids: waiting.map(i => i.id), box, boxes});
@@ -486,9 +489,9 @@ globalThis.WaffleSyncStatus = (() => {
     head.append(x);
     const text = el("p", null, "sync-hint-text");
     text.append("Parts are grouped by their schematic sheet, beside the board. Drag a group by its label to place it, or use ");
-    const link = el("button", "Tools › Component Placement › Arrange Within Board", "sync-hint-link"); link.type = "button";
+    const link = el("button", "Tools › Component placement › Arrange within board", "sync-hint-link"); link.type = "button";
     link.onclick = () => { closeHint(); H.act("arrange-board"); };
-    text.append(link, ". Then Place Support Components puts decoupling capacitors, crystals and terminations next to their pins.");
+    text.append(link, ". Then Place support components puts decoupling capacitors, crystals and terminations next to their pins.");
     const foot = el("div", null, "sync-hint-actions"), never = el("label", null, "sync-hint-never"), box = el("input", null, "ui-checkbox");
     box.type = "checkbox"; never.append(box, el("span", "Don't show again"));
     const ok = el("button", "Got It", "sync-hint-ok ui-button"); ok.type = "button"; ok.dataset.variant = "primary";

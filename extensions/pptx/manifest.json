@@ -16,7 +16,7 @@
     "commands": [
       {
         "command": "pptx.exportSlides",
-        "title": "Export Slides as PowerPoint (.pptx)…"
+        "title": "Export slides as PowerPoint (.pptx)…"
       }
     ],
     "menus": {

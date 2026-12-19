@@ -25,7 +25,7 @@ async function netProject({page,workload}) {
     h.act("navigator-panel");
     h.on("frame",()=>{window.wafflePinFrame={doc:h.currentId(),net:h.highlight(),selection:h.selection()};});
   });
-  const filter=page.getByRole("searchbox",{name:"Search the Navigator"});
+  const filter=page.getByRole("searchbox",{name:"Filter objects"});
   await filter.fill("FANOUT");
   await page.locator('.navp-row[data-type=net]').filter({hasText:"256 pins"}).waitFor();
 }
@@ -58,12 +58,12 @@ async function rename(env) {
   await page.evaluate(async()=>{await WaffleLazy.need("WaffleChecks");await WaffleLazy.need("WaffleERC");WaffleChecks.scheduler.plan("erc",{now:true});});
   await page.waitForFunction(()=>WaffleChecks.live().result?.hierarchy.nets.some(n=>n.name==="FANOUT_A" && n.pins.length===256));
   await page.evaluate(()=>WaffleNavHost.act("find-replace"));
-  const dialog=page.locator(".fr-dialog"),find=dialog.locator(".fr-find"),replace=dialog.locator(".fr-replace");
+  const dialog=page.locator('[data-tool-surface="find-replace"]'),find=dialog.locator(".fr-find"),replace=dialog.locator(".fr-replace");
   await dialog.getByLabel("Scope",{exact:true}).selectOption("project");
   for(let i=0;i<repeat;i++) {
     const before=i%2?"FANOUT_B":"FANOUT_A",after=i%2?"FANOUT_A":"FANOUT_B";
     await find.fill(before);await replace.fill(after);
-    await dialog.locator(".fr-hit").nth(1).waitFor();
+    await dialog.locator(".ui-list .ui-row").nth(1).waitFor();
     await measure("net-rename-navigator-and-live-erc",{type:"click",resultRoot:".navp-scroll",checks:true},({before,after})=>{
       let navMs,ercMs;
       return (visible=true)=>{
@@ -75,7 +75,7 @@ async function rename(env) {
         if(ercMs===undefined && nets.some(n=>n.name===after && n.pins.length===256) && !nets.some(n=>n.name===before)) ercMs=performance.now()-start;
         return renamed && ercMs!==undefined && (!visible || row.getClientRects().length) && {net:after,navMs,ercMs,pins:256};
       };
-    },{before,after},()=>dialog.getByRole("button",{name:"Replace All",exact:true}).click());
+    },{before,after},()=>dialog.getByRole("button",{name:"Replace all",exact:true}).click());
   }
 }
 

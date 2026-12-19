@@ -6,7 +6,7 @@
   --sp-thumb:color-mix(in srgb,var(--app) 90%,var(--canvas-bg));
   --sp-rule:color-mix(in srgb,var(--ink) 9%,transparent);
   --sp-tile:color-mix(in srgb,var(--ink) 6%,transparent);
-  --sp-inset:calc(var(--s-24) + var(--s-4));
+  --sp-inset:var(--s-24);
   --sp-side-width:280px;--sp-ctl-height:36px;--sp-thumb-height:64px;
   position:fixed;display:none;width:min(1048px,calc(100vw - var(--s-24)));height:min(680px,calc(100dvh - var(--s-24)),var(--dialog-avail-h));
   max-height:min(calc(100dvh - var(--s-24)),var(--dialog-avail-h));padding:0;overflow:hidden;border-radius:var(--s-12);background:var(--sp-main);color:var(--ink)
@@ -38,15 +38,9 @@
 .sp-action-label {min-inline-size:0;overflow-wrap:anywhere}
 .sp-dialog .sp-customise {margin-block-start:auto;min-height:48px}
 .sp-customise-detail {display:block;color:var(--muted);font-size:var(--fs-11);line-height:15px;text-align:start}
-.sp-dialog .sp-skip {
-  display:grid;place-items:center;flex:none;width:var(--chrome-icon-width);height:var(--chrome-icon-height);
-  min-height:0;padding:0;border-radius:var(--chrome-control-radius);color:var(--muted)
-}
-.sp-skip .icon {width:14px;height:14px}
 .sp-right {padding:var(--sp-inset) calc(2 * var(--s-16)) var(--s-24);font-size:var(--fs-13);line-height:18px}
 .sp-right-head {display:flex;align-items:center;gap:var(--s-12);min-height:28px}
 .sp-page-title {margin:0;margin-inline-end:auto;font-size:calc(var(--fs-20) * 1.1);line-height:28px;letter-spacing:-.01em;font-weight:var(--fw-semibold);color:var(--ink)}
-.sp-right :is(.sp-coming,.sp-template-head) h2 {margin:0;font-size:var(--fs-13);line-height:18px;font-weight:var(--fw-semibold)}
 .sp-coming {margin-block-start:var(--s-24)}
 .sp-origins {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--s-8);margin-block-start:var(--s-8)}
 .sp-origin {
@@ -79,15 +73,8 @@
 .sp-recent-path,.sp-recent-time {color:var(--muted);font-size:var(--fs-11);line-height:15px}
 .sp-recent-meta {min-inline-size:0}
 .sp-recent-time {text-align:end;font-variant-numeric:tabular-nums}
-.sp-empty {padding:var(--s-16);color:var(--muted);font-size:var(--fs-13)}
 .sp-template-section {margin-block-start:var(--s-24)}
-.sp-template-head {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8);margin-block-end:var(--s-8)}
-.sp-dialog .sp-link {--ui-button-hover:transparent;min-height:0;padding:0;border:0;border-radius:var(--r-md);background:transparent;color:var(--ink);font-size:var(--fs-12);text-align:start;text-underline-offset:2px}
-.sp-dialog .sp-link:focus-visible {text-decoration:underline}
-@media (hover:hover) and (pointer:fine) {
-  .sp-dialog .sp-link:hover {text-decoration:underline}
-}
-.sp-templates {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-12)}
+.sp-templates {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-8)}
 .sp-first-run .sp-templates {grid-template-columns:repeat(3,minmax(0,1fr));--sp-thumb-height:84px}
 .sp-all-templates .sp-templates {grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
 .sp-name {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--s-8);margin-block:var(--s-8) var(--s-12);font-size:var(--fs-12);color:var(--muted)}
@@ -109,11 +96,18 @@
 .sp-flex {fill:color-mix(in srgb,var(--warning) 55%,var(--panel))}
 .sp-card-text {display:flex;flex-direction:column;padding-inline:var(--s-4);white-space:normal}
 .sp-card-text strong {font-weight:var(--fw-medium);line-height:18px}
-.sp-docs {display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-8) var(--s-16);margin-block-start:var(--s-24);font-size:var(--fs-12)}
+.sp-docs {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-8);margin-block-start:var(--s-24);font-size:var(--fs-12)}
 .sp-learn-label {color:var(--muted)}
 .sp-dialog .sp-status {margin:var(--s-12) 0 0;color:var(--muted);font-size:var(--fs-12)}
 .sp-status:empty {display:none}
 .sp-dialog .sp-status.sp-error {color:var(--error-ink)}
+/* Getting started: the guide reads as a document, in ink, its parts 24 px apart and list markers in a 16 px gutter. */
+.sp-guide-text {color:var(--ink);line-height:var(--lh-loose)}
+.sp-guide-text p {margin:0 0 var(--s-8);color:inherit}
+.sp-guide-text :is(ul,ol) {margin:0 0 var(--s-8);padding-inline-start:var(--s-16)}
+.sp-guide-text li + li,.sp-guide-text li > :is(p,ul) {margin-block-start:var(--s-6)}
+.sp-guide-text li > ul {margin-block-end:0}
+.sp-guide-text > .ui-section {margin-block-start:var(--s-24)}
 /* The advanced walkthrough is still available from Customise Waffle. */
 .sp-welcome {display:none}
 .sp-welcome-on .sp-welcome {display:block}
@@ -138,7 +132,7 @@
   .sp-right {padding:var(--s-16)}
   .sp-right-head {display:grid;grid-template-columns:minmax(0,1fr) auto}
   .sp-filter {grid-column:1 / -1;grid-row:2}
-  .sp-skip {grid-column:2;grid-row:1}
+  .sp-right-head > .ui-close {grid-column:2;grid-row:1}
   .sp-recent {max-block-size:none}
   .sp-dialog .sp-recent-item {grid-template-columns:44px minmax(0,1fr) auto;gap:var(--s-6);padding-inline:var(--s-8)}
   .sp-recent-thumb {width:44px;height:32px}
@@ -152,11 +146,10 @@
 }
 @media(any-pointer:coarse) {
   .sp-dialog {--sp-ctl-height:var(--ctl-h-touch)}
-  /* Keep the title-row icon aligned while extending its touch target. */
-  .sp-dialog .sp-skip {position:relative}
-  .sp-dialog .sp-skip::before {
+  /* Keep the title-row close aligned while extending its touch target (its glyph is its ::before). */
+  .sp-right-head > .ui-close {position:relative}
+  .sp-right-head > .ui-close::after {
     content:"";position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
     width:var(--ctl-h-touch);height:var(--ctl-h-touch)
   }
-  .sp-dialog .sp-link {min-height:var(--ctl-h-touch)}
 }

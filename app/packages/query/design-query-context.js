@@ -264,7 +264,8 @@ globalThis.WaffleDesignQueryContext = (() => {
       case "footprint": return row.footprint ?? def?.footprint?.name;
       case "x": return row.at?.[0] ?? row.x ?? item.x;
       case "y": return row.at?.[1] ?? row.y ?? item.y;
-      case "rotation": return row.rotation ?? row.angle ?? item.angle;
+      // A part's pad: its world angle as the board draws it (WaffleResolvedLand), with width and height its own size, as Altium reports a pad.
+      case "rotation": return row.sub && row.docKind === "pcb" ? (G.WaffleResolvedLand.place(item, row.part).angle % 360 + 360) % 360 : row.rotation ?? row.angle ?? item.angle;
       case "comment": return row.comment ?? item.comment ?? item.value;
       case "name": return row.name ?? item.name ?? item.text ?? row.pin;
       case "pincount": return kind(row) === "part" ?
@@ -291,13 +292,10 @@ globalThis.WaffleDesignQueryContext = (() => {
       const fallback = raw(row,"net.name",doc,defs);
       if (!derivedNets || row.kind === "net") return fallback;
       const item = row.item || row;
-      if (["netlabel","power","port","offsheet"].includes(item.kind)) return item.text ?? item.name ?? fallback;
-      if (row.kind !== "pin" && item.kind !== "wire") return fallback;
-      if (schematicNets === undefined) {
-        schematicNets = occurrence ? G.WaffleHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(occurrence.id) : null;
-        schematicNets ??= G.Waffle?.sheetNets?.(project,doc,defs) ?? null;
-      }
-      return (row.kind === "pin" ? schematicNets?.byPin.get(row.ownerId+"/"+row.pin) : schematicNets?.byWire.get(item.id)) ?? fallback;
+      if (row.kind !== "pin" && item.kind !== "wire" && item.kind !== "junction" && !G.Waffle.isNetTag(item)) return fallback;
+      // The compiled names (WaffleHierarchy.sheetNets), as the List, the tooltip and the board read them: the occurrence's.
+      if (schematicNets === undefined) schematicNets = (G.WaffleHierarchy ? G.WaffleHierarchy.sheetNets(project,doc,defs,undefined,occurrence?.id) : G.Waffle?.sheetNets?.(project,doc,defs)) ?? null;
+      return (row.kind === "pin" ? schematicNets?.byPin.get(row.ownerId+"/"+row.pin) : G.Waffle.itemNet(doc,item,() => schematicNets)) || fallback;
     }
     function classMembers(name) {
       const members = signalEnv()?.classes?.get(name);

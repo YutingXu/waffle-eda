@@ -76,7 +76,7 @@ globalThis.WaffleCanvas = (() => {
     for(const key of globalThis.WaffleStackup?.stored(doc)?.layers.map(l=>l.key).filter(Boolean)||[])names.add(key);
     if(state)for(const name of state.counts.keys())names.add(name);
     else{
-      if(env&&!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{});}
+      if(env&&!summaryAsked){summaryAsked=true;globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(()=>{/* silent: optional-cache */});}
       const memo=new Map();
       for(const item of doc.items)copperNames(item,doc,defs,add,memo);
     }
@@ -593,7 +593,7 @@ globalThis.WaffleCanvas = (() => {
       for(const [name,paint] of Object.entries(i.schPaint?.parameters||{})){
         if(i.paramShow?.[name])b=union(b,expand(paintedTextBox((paint.caption?paint.caption+": ":"")+(i.parameters?.[name]??paint.text),paint.size,paint.align,A.world(paint.at,i),(paint.angle||0)+(i.angle||0)),paint.size));
       }
-      if(!pcb&&SCH&&!def?.sourceSymbolShapes)for(const pin of def?.schDrawing?.pins||[]){
+      if(!pcb&&SCH)for(const pin of A.shownPinText(def)){
         if(pin.part>0&&pin.part!==(i.unit||i.part||1))continue;
         const pm=A.itemDisplayMode?A.itemDisplayMode(pin):(Number.isInteger(pin.displayMode)&&pin.displayMode>=0?pin.displayMode:(pin.alt==null?null:pin.alt?1:0));
         const im=A.partDisplayMode?A.partDisplayMode(i):(Number.isInteger(i.displayMode)&&i.displayMode>=0?i.displayMode:(i.alt?1:0));
@@ -1269,7 +1269,7 @@ globalThis.WaffleCanvas = (() => {
     }
     const openedBoards=new WeakSet();
     let writePending=false, waitForSave=false, heldPourDoc=null;
-    // View → Flip Board: the camera mirrors X (viewed from the bottom); the model is untouched.
+    // View → Flip board: the camera mirrors X (viewed from the bottom); the model is untouched.
     let flipped=false,rotation=null;
     // The spatial index and every content cache are keyed on the document, its item array and the
     // library revision. An edit that keeps those (a fresh defs map from the same library) is found
@@ -1903,6 +1903,7 @@ globalThis.WaffleCanvas = (() => {
       if(matches(connectivity?.doc))connectivity=null;
       if(matches(pourCache?.doc))pourCache=null;
       if(!changed && matches(last?.[0]))last=null;
+      if(matches(firstMet?.doc))firstMet=null;
       if(!cache || !matches(cache.doc))return;
       if(!changed){cancelPreparation();setCache();return;}
       // The editor names every item it changed in place (a live drag); the GPU scene updates exactly those.
@@ -2421,12 +2422,12 @@ globalThis.WaffleCanvas = (() => {
       return {candidates,lod,options:flipped?{...opts,flipped:true}:opts};
     }
     // The layers met in view, by rank. firstMet() then says where each was first met: {met, candidates}, met
-    // indexing candidates (the objects read).
+    // indexing candidates (the objects read). invalidate() forgets it with its board.
     let firstMet=null;
     function paintOrder(doc,defs,opts,candidates,viewport=artworkViewport(null),pours){
       const plan=boardArtwork(doc,defs,opts,viewport,candidates||query(doc,defs,viewport));
       const names=collectBoardLayers(plan.candidates,doc,defs,scale,plan.options,pours===undefined?pourFrame(doc,defs,opts).pours:pours,viewport,plan.lod,true);
-      firstMet={met:orderMet,candidates:plan.candidates};orderMet=null;
+      firstMet={doc,met:orderMet,candidates:plan.candidates};orderMet=null;
       return names;
     }
     function paintArtwork(doc,defs,opts,area,pcb,substrate,F,artwork,frame){

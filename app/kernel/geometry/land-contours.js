@@ -239,7 +239,7 @@ globalThis.WaffleLandContours=(()=>{
     }
 
     let nextIdx = 0, nextStamp = 0;
-    const out = [], eps = 1e-3, eps2 = eps * eps, segDist2 = G.pointSegmentDistanceSquared;
+    const out = [], eps = G.tolerance.chord, eps2 = eps * eps, segDist2 = G.pointSegmentDistanceSquared;
     const juncCand = [], crossCand = [], touching = [], arms = [], qBox = [0, 0, 0, 0];
     const buildMeta = (tr, inList, allSegs) => {
       const item = tr.item || tr;

@@ -29,9 +29,10 @@ globalThis.WaffleDesignators = (() => {
 
   // ------------------------------------------------------------ text metrics (Gerber stroke font)
   // fab-outputs.js strokeText: cap height = size, advance = size, glyph 4/6 of the advance,
-  // stroke width max(0.1, size/6), descenders reach size/3.
+  // stroke width max(MIN_STROKE, size/STROKE_RATIO), descenders reach size/3.
+  const STROKE_RATIO = 6, MIN_STROKE = .1;
   function metrics(text, height) {
-    const n = Array.from(String(text || "")).length, stroke = Math.max(.1, height / 6);
+    const n = Array.from(String(text || "")).length, stroke = Math.max(MIN_STROKE, height / STROKE_RATIO);
     const desc = /[gjpqy_,;()[\]{}|]/.test(text) ? height / 3 : 0;
     return {w: (n ? (6 * n - 2) / 6 * height : 0) + stroke, h: height + stroke + desc, height, stroke, desc};
   }
@@ -41,6 +42,12 @@ globalThis.WaffleDesignators = (() => {
     return q % 2 === 0 ? 0 : bottom ? 90 : 270;
   }
   const isBottom = part => part.layer === "Bottom" || part.side === "Bottom" || part.side === "bottom";
+  // The smallest designator the board's fab preset takes, read as the DFM text check reads it
+  // (WaffleFabPresets): its minimum text height, and the height whose stroke (metrics) meets its minimum line.
+  function textFloor(doc) {
+    const FP = globalThis.WaffleFabPresets, id = doc?.fabPreset?.id, L = id && FP?.get(id) ? FP.limits(id) : null;
+    return L ? Math.max(L.silkHeight || 0, L.silkWidth > MIN_STROKE ? STROKE_RATIO * L.silkWidth : 0) : 0;
+  }
   // AABB of the text box with centre (cx, cy) at a multiple-of-90 board angle.
   function textBox(cx, cy, m, boardAngle) {
     const vertical = (Math.round(boardAngle / 90) & 1) === 1;
@@ -102,7 +109,8 @@ globalThis.WaffleDesignators = (() => {
   /**
    * plan(doc, defs, opts) -> {moves:[{id, ref, designator:{x,y,angle,height}}], unplaced:[ref], shrunk:[ref], issues, stats}
    *  opts.ids            parts to place (default: every part with a visible designator)
-   *  opts.height         cap height, mm (0.8)          opts.minHeight  retry height for leftovers (0.6; 0 disables)
+   *  opts.height         cap height, mm (a part's own height, else 0.8)   opts.minHeight  retry height for leftovers (0.6; 0 disables)
+   *                      Neither goes below the fab preset's textFloor(); a part's own height is never shrunk.
    *  opts.clearance      silk to solder-mask opening (rules silkToMask, else 0.1)
    *  opts.maskExpansion  override the rules' solder-mask expansion (else rules, 0.1016)
    *  opts.silkGap        designator to designator (rules silkToSilk, else 0.1)
@@ -139,5 +147,5 @@ globalThis.WaffleDesignators = (() => {
       (result.shrunk.length ? " (" + result.shrunk.length + " at reduced height)" : "") + " in " + result.stats.ms + " ms." + missing);
   }
 
-  return {plan, relayout, apply, placeSelection, label, labelLayer, textShape, paint, readable, metrics, isBottom, defaults: DEFAULTS};
+  return {plan, relayout, apply, placeSelection, label, labelLayer, textShape, paint, readable, metrics, isBottom, textFloor, defaults: DEFAULTS};
 })();

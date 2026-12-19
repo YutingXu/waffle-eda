@@ -89,11 +89,10 @@ globalThis.WaffleEditorFiles = (() => {
     b.type = "button"; b.className = "ui-button"; b.onclick = run;
     return b;
   }
-  function dialog({title, body, actions, form, initialFocus}) {
+  function dialog({title, body, actions, initialFocus}) {
     const d = element("dialog");
-    if (!form) actions.classList.add("ui-sticky-actions");
-    (form || d).append(title, ...body, actions);
-    if (form) d.append(form);
+    actions.classList.add("ui-sticky-actions");
+    d.append(title, ...body, actions);
     WaffleShell.adoptDialog(d, {title, body, actions, sheet:true, initialFocus});
     document.body.append(d);
     return d;
@@ -107,44 +106,36 @@ globalThis.WaffleEditorFiles = (() => {
     const d = dialog({title, body:[list,...sections], actions, initialFocus:done});
     d.addEventListener("close",() => d.remove(),{once:true}); d.showModal();
   }
+  // One name or value: the title names the field, its text selected; confirm is the verb that takes it. An empty
+  // value keeps the dialog open. The dialog closes before submit runs. The field sits in a form: a numeric field
+  // commits its expression on Enter and then submits its form, which presses the verb.
   function promptValue(label, initial, submit, confirm = "Apply", numeric) {
-    const title = element("h2",label), form = element("form"), input = element("input"), actions = element("div"), apply = button(confirm);
-    form.method = "dialog"; input.className = "ui-field"; input.value = initial; input.setAttribute("aria-label",label); apply.type = "submit"; apply.dataset.variant = "primary";
+    const input = element("input"), value = element("form"), take = {label:confirm, role:"primary", run() {
+      const text = input.value.trim();
+      if (!text) return false;
+      d.close(); submit(text);
+    }};
+    input.className = "ui-field"; input.value = initial; input.setAttribute("aria-label",label);
     if(numeric){input.inputMode="decimal";globalThis.WaffleLazy?.numericField?.(input,numeric);}
-    const value = element("div"); value.className = "ui-field-row"; value.append(input);
-    actions.append(button("Cancel",() => d.close()),apply);
-    const d = dialog({title, body:[value], actions, form, initialFocus:input});
-    d.onclose = () => d.remove();
-    form.onsubmit = event => {
-      event.preventDefault();
-      if (input.value.trim()) {d.close();submit(input.value.trim());}
-    };
-    d.showModal(); input.focus(); input.select();
+    value.className = "ui-field-row"; value.append(input);
+    value.onsubmit = event => { event.preventDefault(); take.button.click(); };
+    const d = WaffleShell.dialog({title:label, size:"small", body:[value], initialFocus:input, actions:[{label:"Cancel", role:"dismiss"}, take]});
+    input.select();
   }
-  function confirmReplace({name, dirty, save, isDirty}) {
-    return new Promise(resolve => {
-      let choice;
-      const pick = value => () => {choice = value; d.close();};
-      const title = element("h2", dirty ? "Save changes to “" + name + "” before closing?" : "Replace current project?");
-      const detail = element("p", dirty ? "Your changes to “" + name + "” are lost if you close it without saving."
-        : "Opening this file here will close " + name + ". Use File › Open to keep both projects open.");
-      const actions = element("div"), cancel = button("Cancel",pick(null));
-      const accept = button(dirty ? "Save" : "Replace project",pick(dirty ? "save" : "replace"));
-      accept.dataset.variant = "primary";
-      actions.append(cancel);
-      if (dirty) {
-        const discard = button("Don’t Save",pick("discard"));
-        discard.dataset.variant = "danger";
-        actions.append(discard);
-      }
-      actions.append(accept);
-      const d = dialog({title, body:[detail], actions, initialFocus:cancel});
-      d.onclose = async () => {d.remove(); resolve(choice === "save" ? await save() !== false && !isDirty() : !!choice);};
-      d.showModal();
-    });
+  // Leaving the project for another (Open here, import, restore). A changed project asks the one save-changes question
+  // (WaffleLeaveProject.confirmSave, as Close project does); a clean one, when the caller asks, whether to replace it.
+  // Resolves true when the project may go, after saving it when the answer was Save.
+  async function confirmReplace({name, dirty, save, isDirty}) {
+    if (dirty) {
+      const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
+      return choice === "Save" ? await save() !== false && !isDirty() : choice === "Don’t Save";
+    }
+    const detail = element("p", "Opening this file here will close " + name + ". Use File › Open to keep both projects open.");
+    return WaffleShell.dialog({title:"Replace current project?", body:[detail], actions:[
+      {label:"Cancel", role:"dismiss", focus:true}, {label:"Replace project", role:"primary", value:"replace"}]}).done.then(choice => choice === "replace");
   }
   async function newProject({before,units,fab,show,info}) {
-    promptValue("New project","Untitled",async name => {
+    promptValue("New project",globalThis.WaffleProjectSession.untitledName(),async name => {
       const project = globalThis.Waffle.project(name,globalThis.WaffleParts.catalogue);
       if (units() === "mil") project.units = "mil";
       for (const doc of project.documents) globalThis.WafflePrefs?.sheetDefaults?.(doc);
@@ -154,7 +145,7 @@ globalThis.WaffleEditorFiles = (() => {
       if (!done) return;
       if (done !== "shown") show(project,project.documents[0].id);
       info(rules ? "Project created with " + rules + " rules" : "Project created");
-    });
+    },"Create");
   }
   function validName(host,name,kind,id) {
     const folder = host.folderProject();
@@ -172,18 +163,22 @@ globalThis.WaffleEditorFiles = (() => {
     }
     return true;
   }
+  // The name dialog waits on the person. An undo, redo or mirror refresh meanwhile keeps the project (the document
+  // joins it as it is now); another project in its place, or the project closed, gets nothing, and the status line
+  // says so.
   function addDocument(kind,host,accept) {
-    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", owner = host.project();
+    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", held = WaffleProjectSession.hold(host);
+    const here = () => { if (held() === host.session()) return true; host.info(t("import_save.editor.changed_session")); return false; };
     const names = new Set(host.documentRefs().map(d => d.name.trim().toLowerCase()));
     let next = 1;
     while (names.has((base + " " + next).toLowerCase())) next++;
     promptValue(board ? "Add PCB layout" : "Add schematic sheet",base + " " + next,async name => {
-      if (host.project() !== owner) return;
+      if (!here()) return;
       if (board && !globalThis.WaffleConnectivity) {
         try { await globalThis.WaffleLazy.need("WaffleConnectivity"); }
-        catch (error) { if (host.project() === owner) host.info(error.message); return; }
+        catch (error) { if (here()) host.info(error.message); return; }
       }
-      if (host.project() !== owner || !validName(host,name,kind)) return;
+      if (!here() || !validName(host,name,kind)) return;
       const offered = globalThis.Waffle.sheet(kind,name);
       globalThis.WafflePrefs?.sheetDefaults?.(offered);
       accept(offered);
@@ -437,7 +432,7 @@ globalThis.WaffleEditorFiles = (() => {
       return ui.open(folder,folderContext(),{expectedProjectId:options.expectedProjectId,signal:options.signal,
         current:options.current && (()=>{options.current();return true;})});
     };
-    const first = selection[0], native = globalThis.WaffleHost;
+    const first = selection[0];
     let progress;
     try {
       options.current?.();
@@ -454,9 +449,7 @@ globalThis.WaffleEditorFiles = (() => {
         options.current?.();
         const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";
         const source = selection.map(f => f.name).join(", ");
-        const opened = await openInGerberViewer(items, {host, info, title, source});
-        native?.finishedOpening?.(opened);
-        return opened;
+        return await openInGerberViewer(items, {host, info, title, source});
       }
       if (first.folderProject || selection.length === 1 && /\.zip$/i.test(first.name) && !options.into) {
         if (options.into || selection.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
@@ -484,23 +477,18 @@ globalThis.WaffleEditorFiles = (() => {
           const component = await session.ensureDocument(session.openedMember.id);
           if (host.folderProject?.() === session) await UI.showLibrary(component,host);
         }
-        native?.finishedOpening?.(opened);
         return opened;
       }
       const manifests = selection.filter(file => /\.waffle$/i.test(file.name));
       if (manifests.length) {
         if (options.into || manifests.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
-        const opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).openManifest(manifests[0],selection,{openFolder,signal:options.signal});
-        native?.finishedOpening?.(opened);
-        return opened;
+        return await (await WaffleLazy.need("WaffleProjectArchiveUI")).openManifest(manifests[0],selection,{openFolder,signal:options.signal});
       }
       if (selection.some(file => nativeMemberName(file.name))) {
         if (selection.length !== 1) throw Error("Open or add one Waffle document or component file at a time.");
         const into = options.into || options.drop && !host.isStarter();
         const UI = await WaffleLazy.need("WaffleNativeMemberUI");
-        const opened = await UI.open(first,{host,openFolder,into,current:options.current,beforeCommit:options.beforeCommit});
-        native?.finishedOpening?.(opened);
-        return opened;
+        return await UI.open(first,{host,openFolder,into,current:options.current,beforeCommit:options.beforeCommit});
       }
       const reader = await WaffleLazy.need("WaffleDesignReader");
       return await reader.open(selection,options,host,{
@@ -508,7 +496,6 @@ globalThis.WaffleEditorFiles = (() => {
         prepareImported:input => prepareImported(input,host),activateImported
       });
     } catch (error) {
-      native?.finishedOpening?.(false);
       if (error.name==="AbortError" || ["cancelled","stale_target"].includes(error.code)) return false;
       info(error.message); report([error.message],"Couldn’t open this file");
       return false;

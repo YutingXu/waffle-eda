@@ -4,6 +4,5 @@
 .rel-inspector .odb-lines:empty {display:none}
 .rel-inspector .odb-lines .ui-status-line {flex-wrap:wrap;column-gap:var(--s-6)}
 .rel-inspector .odb-lines .ui-status-line .ui-button {margin-inline-start:auto}
-.work-dialog.odb-report {inline-size:min(560px,var(--dialog-avail-w))}
 .rel-inspector .odb-lines .ui-status-text {white-space:normal;overflow-wrap:anywhere}
 .rel-inspector .rel-thumb .ui-empty {padding:var(--s-8)}

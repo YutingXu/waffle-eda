@@ -88,11 +88,11 @@ async function shellInputs(page, measure) {
   assert.equal(await parts(), before + 1);
   await menu("place").locator(":scope > summary").click();
   await measure("catalogue-open", () => menu("place").locator('[data-action="library-catalogue"]').click());
-  const catalogue = page.locator("#library-dialog[open]");
+  const catalogue = page.getByRole("dialog", {name:"Component library", exact:true});
   await catalogue.getByRole("searchbox").focus();
   await measure("catalogue-search", () => page.keyboard.type("resistor", {delay:24}));
   assert.equal(await catalogue.getByRole("searchbox").inputValue(), "resistor");
-  await catalogue.getByRole("button", {name:"Close library"}).click();
+  await catalogue.getByRole("button", {name:"Cancel", exact:true}).click();
   const sash = page.locator(".dock-sash-left:visible"), rect = await sash.boundingBox();
   assert.ok(rect, "visible dock sash");
   const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
@@ -110,14 +110,14 @@ async function bomInputs(page, measure) {
   const reports = page.locator('.menubar [data-menu="reports"]');
   await reports.locator(":scope > summary").click();
   await measure("bom-open", () => reports.locator('[data-action="bom"]').click());
-  const dialog = page.locator(".bom-dialog[open]"), status = dialog.locator(".bom-summary");
+  const dialog = page.locator(".bom-dialog[open]"), status = dialog.locator(".ui-dialog-status");
   const baseline = await status.textContent(), lines = Number(/([\d,]+) lines/.exec(baseline)?.[1].replaceAll(",", ""));
   assert.ok(lines > 1000 && baseline.includes("All schematic sheets"), baseline);
   for (const [name, query, selector] of [["bom-search", "10k", '.bom-dialog input[aria-label="Search BOM lines"]'],
     ["bom-column-filter", "R", '.bom-dialog input[aria-label="Filter Designator"]']]) {
     const field = page.locator(selector);
     await field.click();
-    const stop = await watchResult(page, {input:selector, output:".bom-summary", name:"line-count", requireChange:true});
+    const stop = await watchResult(page, {input:selector, output:".bom-dialog .ui-dialog-status", name:"line-count", requireChange:true});
     for (let i = 0; i < 5; i++) {
       const text = i % 2 ? "~" : query;
       await measure(name, () => page.keyboard.type(text, {delay:20}), () => status.filter({hasText:/\([\d,]+ shown\)/}).waitFor());
@@ -204,7 +204,7 @@ async function notebookInputs(page, cdp, measure) {
   assert.ok(await grid.evaluate(e => e.scrollTop > 400 && e.scrollLeft > 0));
   const rendered = await grid.getByRole("gridcell").count();
   assert.ok(rendered > 0 && rendered < 1000, "a window of table cells is mounted");
-  await measure("notebook-table-close", () => dialog.getByRole("button", {name:"Done", exact:true}).click());
+  await measure("notebook-table-close", () => dialog.getByRole("button", {name:"Close", exact:true}).click());
 
   const noteId = await page.evaluate(async () => {
     const h = WaffleNavHost, rich = await WaffleLazy.need("WaffleRichText");

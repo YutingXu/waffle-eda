@@ -272,7 +272,8 @@ interface NetLabelItem extends ItemCommon {
   /** Generated label retaining the pin-based automatic net name in each repeated channel. */
   autoName?: {part: string; pin: string; style: AutoNetNameStyle};
 }
-interface JunctionItem extends ItemCommon { kind: "junction"; x: number; y: number; }
+/** auto: placed by automatic junctioning (WaffleWireEdit.autoJunctions), so pruning may remove it; absent is manual. */
+interface JunctionItem extends ItemCommon { kind: "junction"; x: number; y: number; auto?: boolean; }
 interface ViaItem extends ItemCommon {
   kind: "via";
   x: number; y: number;
@@ -611,6 +612,10 @@ interface SheetConnectivity {
   byPin: Map<string, string>;
   /** wire id -> net name. */
   byWire: Map<string, string>;
+  /** net tag (Waffle.isNetTag) or junction id -> the net it is on. */
+  byTag: Map<string, string>;
+  /** wire id -> its connected group, one key per group: two nets may share a (generated) name. */
+  wireGroup: Map<string, string>;
   nets: SheetNet[];
   /** Generated names recognised from this sheet's pin connectivity. */
   autoNames: Set<string>;

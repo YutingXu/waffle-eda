@@ -31,7 +31,7 @@ globalThis.WaffleSchAuthor = (() => {
     const key = up(ref);
     let d = p.library.find(x => x.id === ref) || p.library.find(x => up(x.name) === key);
     if (d) return d;
-    const found = (globalThis.WaffleParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key) || globalThis.WaffleLibrary?.findDef?.(p, ref) || null;
+    const found = (globalThis.WaffleParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key);
     if (!found) fail("The library has no component " + ref + ". Library: " + p.library.map(x => x.name).slice(0, 40).join(", ") + (globalThis.WaffleParts ? "; built-in: " + WaffleParts.catalogue.map(x => x.id).join(", ") : "") + ".");
     d = p.library.find(x => x.id === found.id);
     if (!d) { d = A.clone(found); p.library.push(d); }
@@ -80,14 +80,17 @@ globalThis.WaffleSchAuthor = (() => {
     const item = A.instantiate(p, def, snapPt(doc, a.x, a.y, a.snap), angleOf(a.rotation));
     item.ref = ref;
     if (a.mirror) item.mirror = true;
-    if (a.value != null) item.value = String(a.value);
-    if (package_) { item.link = package_.link || item.link; item.value = a.value != null ? String(a.value) : package_.value; }
+    const value = a.value != null ? String(a.value) : undefined;
+    const parameters = a.parameters && typeof a.parameters === "object" ? Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)])) : undefined;
+    if (package_) A.joinGate(item, package_, {value, parameters});
+    else {
+      if (value != null) item.value = value;
+      if (parameters) item.parameters = parameters;
+    }
     if (typeof a.link === "string" && a.link.trim()) item.link = a.link.trim();
     if (a.refAt != null) item.refAt = pt2(a.refAt, "ref_at must be [dx, dy] in mm.");
     if (a.valueAt != null) item.valueAt = pt2(a.valueAt, "value_at must be [dx, dy] in mm.");
     if (unit != null && gates > 1) item.unit = unit;
-    if (a.parameters && typeof a.parameters === "object") item.parameters = Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)]));
-    delete item.pinNets;
     doc.items.push(item);
     const split = a.splitWire ? wireEdit()?.finish?.(doc, defsOf(p), [item], {allowSplit: true, forceSplit: true}) : null;
     return {id: item.id, document_id: doc.id, ref: item.ref, unit: item.unit || null, label: A.gateLabel ? A.gateLabel(item, def).ref : item.ref,
@@ -100,7 +103,7 @@ globalThis.WaffleSchAuthor = (() => {
     if (!parts.length) fail("No part " + designator + " is on " + doc.name + ".");
     for (const part of parts) {
       const hit = A.pins(part, defs.get(part.def), "schematic").find(x => String(x.number) === String(pin) || x.name && up(x.name) === up(pin) && String(pin) !== "");
-      if (hit) return {at: hit.at.map(round), part};
+      if (hit) return {at: hit.at.map(round), part, pin: hit};
     }
     fail(designator + " has no pin " + pin + ".");
   }
@@ -111,15 +114,15 @@ globalThis.WaffleSchAuthor = (() => {
     return num(e.x) && num(e.y) ? snapPt(doc, e.x, e.y, e.snap) : fail(msg);
   }
   const wireEdit = () => globalThis.WaffleWireEdit;
-  function junctions(doc, wire) {
-    return wireEdit()?.autoJunctions?.(doc, wire, {force: true}).map(j => j.id) || [];
+  function junctions(p, doc, wire) {
+    return wireEdit()?.autoJunctions?.(doc, wire, {force: true, defs: defsOf(p)}).map(j => j.id) || [];
   }
   function connectionPoints(p, doc) {
     const defs = defsOf(p), out = [];
     for (const i of doc.items) {
       if (i.kind === "part") {
         const def = defs.get(i.def), name = A.gateLabel ? A.gateLabel(i, def).ref : i.ref;
-        for (const pin of A.pins(i, def, "schematic")) out.push({at: pin.at, what: name + " pin " + pin.number});
+        for (const pin of A.pins(i, def, "schematic")) out.push({at: pin.at, what: name + " pin " + pin.number, part: i});
       } else if (i.kind === "wire") A.wireVertices(i.points).forEach((q, n, v) => out.push({at: q, what: "a wire " + (n === 0 || n === v.length - 1 ? "end" : "corner"), wire: i}));
       else if (i.kind === "junction") out.push({at: [i.x, i.y], what: "a junction"});
       else if (i.kind === "netlabel") out.push({at: [i.x, i.y], what: "net label " + i.text});
@@ -129,15 +132,22 @@ globalThis.WaffleSchAuthor = (() => {
   }
   function collisions(p, doc, pts, points = connectionPoints(p, doc)) {
     const ends = new Set([A.pointKey(pts[0]), A.pointKey(pts.at(-1))]), hits = new Map();
+    // The parts with a pin at a wire end: another of their pins on the wire would short the part.
+    const own = new Set(points.filter(c => c.part && ends.has(A.pointKey(c.at))).map(c => c.part));
     for (let k = 1; k < pts.length; k++) for (const c of points) {
       const key = A.pointKey(c.at);
-      if (!ends.has(key) && A.nearSegment(c.at, pts[k - 1], pts[k]) < 1e-4) hits.set(key + c.what, c.what + " at " + c.at.map(round).join(", "));
+      if (!ends.has(key) && A.nearSegment(c.at, pts[k - 1], pts[k]) < 1e-4) hits.set(key + c.what, {text: c.what + " at " + c.at.map(round).join(", "), what: c.what, own: own.has(c.part)});
     }
     for (const q of A.wireVertices(pts).slice(1, -1)) for (const w of doc.items) if (w.kind === "wire")
-      for (let k = 1; k < w.points.length; k++) if (A.nearSegment(q, w.points[k - 1], w.points[k]) < 1e-4) hits.set("w" + w.id, "a wire through " + q.map(round).join(", "));
+      for (let k = 1; k < w.points.length; k++) if (A.nearSegment(q, w.points[k - 1], w.points[k]) < 1e-4) hits.set("w" + w.id, {text: "a wire through " + q.map(round).join(", ")});
     return [...hits.values()];
   }
-  const failCollisions = (hit, tail) => fail("The wire would connect to " + hit.slice(0, 12).join("; ") + (hit.length > 12 ? " and " + (hit.length - 12) + " more" : "") + tail);
+  // Joining another pin of the part at a wire end would short it: then only rerouting helps, and allow_join is not offered.
+  function failCollisions(hit, tail, ownTail) {
+    const own = hit.find(h => h.own)?.what;
+    fail("The wire would connect to " + hit.slice(0, 12).map(h => h.text).join("; ") + (hit.length > 12 ? " and " + (hit.length - 12) + " more" : "") +
+      (own ? ". " + own + " belongs to the part at the wire's end, so joining it would short that part: " + ownTail : tail));
+  }
   function addWire(p, a) {
     const doc = documentOf(p, a.sheet, "schematic");
     let pts;
@@ -164,23 +174,23 @@ globalThis.WaffleSchAuthor = (() => {
           if (first.length) {
             const other = route(true);
             if (!via.length && !collisions(p, doc, dedupe(other), points).length) pts = other;
-            else failCollisions(first, ". Add via points to route around them, or pass allow_join to connect them.");
+            else failCollisions(first, ". Add via points to route around them, or pass allow_join to connect them.", "add via points to route around it.");
           }
         }
       }
     }
     pts = dedupe(pts);
-    if (pts.length < 2) fail("The wire's start and end are the same point.");
+    if (pts.length < 2) fail((Array.isArray(a.points) ? "points" : "from and to") + ": the wire's start and end are the same point.");
     if (Array.isArray(a.points) && !a.allowJoin) {
       const hit = collisions(p, doc, pts);
-      if (hit.length) failCollisions(hit, ". Pass allow_join to connect them.");
+      if (hit.length) failCollisions(hit, ". Pass allow_join to connect them.", "change the wire's points (a stub's direction or length) so it does not reach that pin.");
     }
     const wire = {id: A.id(), kind: "wire", points: pts};
     if (a.width != null) { if (!num(a.width) || a.width <= 0 || a.width > 100) fail("Wire width must be a positive number in mm."); wire.width = Number(a.width); }
     const net = typeof a.net === "string" ? a.net.trim() : "";
     if (net) wire.net = net;
     doc.items.push(wire);
-    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
+    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(p, doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
   }
   const placeAt = (p, doc, a) => a.at ? pinAt(p, doc, a.at.designator, a.at.pin).at : num(a.x) && num(a.y) ? snapPt(doc, a.x, a.y, a.snap) : fail("Give the position as x and y in mm, or at: {designator, pin}.");
   function addNetLabel(p, a) {
@@ -200,13 +210,10 @@ globalThis.WaffleSchAuthor = (() => {
   function addPowerPort(p, a) {
     const doc = documentOf(p, a.sheet, "schematic"), net = String(a.net ?? "").trim();
     if (!net) fail("Name the power net, e.g. GND or +3V3.");
-    const style = a.style || (/^(0V|GND|VSS|AGND|DGND|PGND)/i.test(net) ? "gnd" : "bar");
-    if (!POWER_STYLES.includes(style)) fail("Power port style is one of " + POWER_STYLES.join(", ") + ".");
-    const at = placeAt(p, doc, a), opts = {text: net, style, ...(a.direction != null ? {direction: a.direction} : {})};
-    const item = globalThis.WaffleSchObjects ? WaffleSchObjects.make("power", at, opts) :
-      {id: A.id(), kind: "power", x: at[0], y: at[1], text: net, style, direction: a.direction ?? (["gnd", "signal", "earth"].includes(style) ? 3 : 1), showName: true};
+    if (a.style != null && !POWER_STYLES.includes(a.style)) fail("Power port style is one of " + POWER_STYLES.join(", ") + ".");
+    const at = placeAt(p, doc, a), item = WaffleSchObjects.make("power", at, {text: net, style: a.style, direction: a.direction});
     doc.items.push(item);
-    return {id: item.id, document_id: doc.id, net, style, at: at.map(round)};
+    return {id: item.id, document_id: doc.id, net, style: item.style, at: at.map(round)};
   }
 
   // ------------------------------------------------------------------ board
@@ -317,14 +324,8 @@ globalThis.WaffleSchAuthor = (() => {
     if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped.find(x => !/sharp/i.test(x.reason)).reason);
     return {shape: r.shape, corners: out};
   }
-  function findPart(doc, ref) {
-    const list = doc.items.filter(i => i.kind === "part" && (i.id === ref || up(i.ref) === up(ref)));
-    if (!list.length) fail("No component " + ref + " is on " + doc.name + ".");
-    if (list.length > 1) fail("Several components on " + doc.name + " are called " + ref + ". Use the ID.");
-    return list[0];
-  }
   function moveComponent(p, a) {
-    const doc = documentOf(p, a.board, "pcb"), part = findPart(doc, a.component ?? fail("Name the component (designator or ID)."));
+    const doc = documentOf(p, a.board, "pcb"), part = A.findPart(doc, a.component ?? fail("Name the component (designator or ID)."));
     if (part.locked) fail(part.ref + " is locked.");
     const x = num(a.x) ? a.x : part.x + (num(a.dx) ? a.dx : 0), y = num(a.y) ? a.y : part.y + (num(a.dy) ? a.dy : 0);
     if (!num(x) || !num(y)) fail("Give x and y (or dx and dy) in mm.");
@@ -372,5 +373,5 @@ globalThis.WaffleSchAuthor = (() => {
     return {removed, ...(hit ? Q.resolved([hit]) : {})};
   }
 
-  return {resolveDef, documentOf, pinAt, placePart, addWire, addNetLabel, addPowerPort, setBoardOutline, moveComponent, deleteItems, POWER_STYLES};
+  return {resolveDef, documentOf, pinAt, connectionPoints, placePart, addWire, addNetLabel, addPowerPort, setBoardOutline, moveComponent, deleteItems, POWER_STYLES};
 })();

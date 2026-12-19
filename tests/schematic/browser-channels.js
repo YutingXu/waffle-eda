@@ -1,6 +1,6 @@
 "use strict";
 // End-to-end Chromium browser test for Channeled Schematics (app/packages/schematic-authoring/channels.js):
-// 1. Triggering Repeat as Channels with no selection enters Region Picker mode; dragging
+// 1. Triggering Repeat as channels with no selection enters Region Picker mode; dragging
 //    over the circuit selects it and opens the floating .ui-popover card.
 // 2. Controls (Count stepper, Layout segmented Row/Col/Grid, net chips, option lists) update the live
 //    preview; property rows do not overlap; an option chosen with the mouse keeps the card open.
@@ -79,9 +79,9 @@ async function browserChannels(browser) {
     await card.waitFor({state: "visible"});
     assert.equal(await card.locator(".ui-section-title").first().textContent(), "Repeat as channels");
 
-    // The card's property rows, switches included, stack without overlapping.
+    // The card's property rows stack without overlapping.
     const rows = await card.locator(".ui-prop-row").evaluateAll(list => list.filter(r => r.offsetParent).map(r => r.getBoundingClientRect()).map(r => [r.top, r.bottom]));
-    assert.ok(rows.length >= 7, "card is built from property rows");
+    assert.ok(rows.length >= 6, "card is built from property rows");
     for (let i = 1; i < rows.length; i++) assert.ok(rows[i][0] >= rows[i - 1][1] - 0.5, "property row " + i + " does not overlap the row above it");
 
     // Choosing an option with the mouse keeps the card open; Escape with the list open closes only the list.
@@ -98,12 +98,12 @@ async function browserChannels(browser) {
     await optionList.waitFor({state: "hidden"});
     assert.ok(await card.isVisible(), "Escape closes the option list, not the card");
     await naming.click();
-    await optionList.locator(".ui-select-option", {hasText: "Channel suffix"}).click();
+    await optionList.locator(".ui-select-option", {hasText: "Suffix"}).click();
     assert.equal(await naming.inputValue(), "suffix");
 
     // 2. Test interactive controls: switch to Grid layout, toggle a net chip, switch back to 4 channels
     await card.locator('.ui-segment:has-text("Grid")').click();
-    assert.equal(await card.locator('.ui-segment:has-text("Grid")').getAttribute("aria-pressed"), "true");
+    assert.equal(await card.locator('.ui-segment:has-text("Grid")').getAttribute("aria-checked"), "true");
 
     const vinChip = card.locator('.ui-chips .ui-chip').first();
     if (await vinChip.count()) {
@@ -305,7 +305,7 @@ async function browserChannels(browser) {
       await touch.close();
     }
     await settleUndo(browser);
-    // A small window: the repeater fits the stage with Cancel and Repeat in view, puts each warning on a
+    // A small window: the repeater fits the stage with Repeat in view, puts each warning on a
     // line of its own (nets the channels would join first), leaves its modal state when Tab leaves it, and
     // repeats a typed count with one Enter.
     const small = await browser.newContext({viewport: {width: 1024, height: 600}});
@@ -345,7 +345,7 @@ async function browserChannels(browser) {
         return {inside: r.top >= st.top && r.bottom <= st.bottom + 0.5, buttons, submitButtons: card.querySelectorAll("button:not([type=button])").length};
       });
       assert.ok(fit.inside, "the repeater stays inside a short stage");
-      assert.equal(fit.buttons.length, 2);
+      assert.equal(fit.buttons.length, 1, "a popover that commits has its primary and no Cancel");
       for (const b of fit.buttons) assert.ok(b.inStage && b.hit, b.text + " is in view and clickable at 1024×600");
       assert.equal(fit.submitButtons, 0, "no button in the repeater form submits it");
       const warnings = await scard.locator('.ui-status-line[data-tone="warning"]').allTextContents();
@@ -379,6 +379,63 @@ async function browserChannels(browser) {
         WaffleNavHost.select(list, list[0]);
       });
       await spage.locator("#inspector button", {hasText: "Manage channel group…"}).waitFor();
+      // The Edit menu says the same (#387), and goes back to Repeat for objects of no group. Its text
+      // follows the selection before the menu opens, as Quick Search reads it from there.
+      const editLabel = async () => {
+        const read = () => spage.evaluate(() => WaffleNavCommon.menuLabel(document.querySelector('.work-menu[data-menu="edit"] [data-action="sch-repeat-channels"]')));
+        await spage.evaluate(() => new Promise(requestAnimationFrame));
+        const closed = await read();
+        await spage.locator('.work-menu[data-menu="edit"] > summary').click();
+        assert.equal(await read(), closed, "opening the menu does not change its text");
+        await spage.keyboard.press("Escape");
+        return closed;
+      };
+      // Quick Search reads the menu's wording for its command.
+      const searchLabel = async () => {
+        await spage.evaluate(() => WaffleNavCommon.openPalette("search"));
+        const palette = spage.locator("dialog#palette");
+        await palette.getByRole("combobox").fill(">channel");
+        const hit = palette.getByRole("listbox").getByText(/^(Manage channel group|Repeat as channels)…$/).first();
+        const label = await hit.textContent();
+        await spage.keyboard.press("Escape");
+        await palette.waitFor({state: "hidden"});
+        return label;
+      };
+      assert.equal(await editLabel(), "Manage channel group…", "the Edit menu manages the selection's group");
+      assert.equal(await searchLabel(), "Manage channel group…", "Quick Search manages the selection's group");
+      // A channel's frame shows Manage channel group… once, in its Channel section.
+      await spage.evaluate(() => { const id = WaffleNavHost.doc().channelGroups[0].channels[1].frameId; WaffleNavHost.select([id], id); });
+      await spage.locator("#inspector button", {hasText: "Unlink "}).waitFor();
+      assert.equal(await spage.locator("#inspector button", {hasText: "Manage channel group…"}).count(), 1, "a channel frame shows Manage channel group… once");
+      assert.equal(await spage.locator("#inspector button", {hasText: "Repeat frame as channels…"}).count(), 0);
+      // The canvas menu of that frame takes its label from the same owner as the Edit menu.
+      await spage.evaluate(() => WaffleNavHost.canvas().focus());
+      await spage.keyboard.press("Shift+F10");
+      const frameMenu = spage.getByRole("menu").first();
+      await frameMenu.getByRole("menuitem", {name: "Manage channel group…"}).waitFor({timeout: 5000});
+      assert.equal(await frameMenu.getByRole("menuitem", {name: /Repeat .*as Channels/}).count(), 0, "the frame's canvas menu manages its group");
+      await spage.keyboard.press("Escape");
+      await spage.evaluate(() => {
+        const d = WaffleNavHost.doc(), owned = new Set(d.channelGroups.flatMap(g => g.channels.flatMap(c => [c.frameId, ...Object.values(c.members || {})])));
+        const free = d.items.find(i => i.kind === "part" && !owned.has(i.id));
+        WaffleNavHost.select([free.id], free.id);
+      });
+      assert.equal(await editLabel(), "Repeat as channels…", "the Edit menu repeats objects of no group");
+      assert.equal(await searchLabel(), "Repeat as channels…", "Quick Search repeats objects of no group");
+      // Members of two groups: Repeat opens no card (it says the selection overlaps a group), so no entry offers to manage one.
+      const two = await spage.evaluate(() => {
+        const H = WaffleNavHost, C = WaffleSchChannels, p = H.project(), d = H.doc(), defs = H.defs();
+        const owned = new Set(d.channelGroups.flatMap(g => g.channels.flatMap(c => [c.frameId, ...Object.values(c.members || {})])));
+        const free = d.items.find(i => i.kind === "part" && !owned.has(i.id));
+        H.edit(() => { C.applyPlan(p, d, C.buildPlan(p, d, defs, [free.id], {count: 2, wrapFrames: true})); }, "Second group");
+        const [g1, g2] = d.channelGroups, list = [Object.values(g1.channels[0].members)[0], Object.values(g2.channels[0].members)[0]];
+        H.select(list, list[0]);
+        return d.channelGroups.length;
+      });
+      assert.equal(two, 2);
+      assert.equal(await editLabel(), "Repeat as channels…", "members of two groups: the Edit menu does not offer to manage one");
+      await spage.locator("#inspector button", {hasText: "Repeat as channels…"}).waitFor();
+      assert.equal(await spage.locator("#inspector button", {hasText: "Manage channel group…"}).count(), 0, "nor does Properties");
       assert.deepEqual(serrors, [], "no page errors: " + serrors.join("; "));
     } finally {
       await small.close();
@@ -481,6 +538,8 @@ async function settleUndo(browser) {
 
     // Pasting into a linked channel unlinks it, and the message stays after the paste's own.
     await page.evaluate(() => { const H = WaffleNavHost; H.select([H.doc().items.find(i => i.ref === "J1_CH1").id]); H.act("copy"); H.act("paste"); });
+    // Paste reads the clipboard before it arms the tool: a click sent before that is not a paste click and is lost.
+    await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
     const at = await page.evaluate(() => {
       const H = WaffleNavHost, d = H.doc(), f = d.items.find(i => i.id === d.channelGroups[0].channels[1].frameId), r = H.canvas().getBoundingClientRect(), q = H.view().worldToScreen([f.x + f.w - 12, f.y + 6]);
       return [r.left + q[0], r.top + q[1]];

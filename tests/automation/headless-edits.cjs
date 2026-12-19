@@ -3,7 +3,8 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour"])
+  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
+  "wire-edit", "eco", "pcb-edit", "query-fields", "sch-author", "sch-appearance", "erc"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -23,6 +24,31 @@ const A = Waffle, H = WaffleCommandsHeadless;
   }
   assert.deepEqual(H.run(project, "add_items", {document_id: pcb.id, items: [first]}).added, ["added"]);
   assert.deepEqual(pcb.items.map(item => item.id), ["existing", "added"]);
+}
+
+// add_items builds schematic objects through WaffleSchObjects.make: the smallest item of every
+// schematic kind is accepted, a power port is the one add_power_port places, and a refused batch
+// names the item, its kind and the field, and adds nothing.
+{
+  const project = A.project("Schematic items"), sch = project.documents.find(doc => doc.kind === "schematic");
+  const smallest = [{kind: "power", x: 10, y: 10, text: "+3V3"}, {kind: "port", x: 0, y: 0, text: "SDA"}, {kind: "offsheet", x: 0, y: 5, text: "N"},
+    {kind: "sheetsymbol", x: 40, y: 40}, {kind: "bus", points: [[0, 0], [10, 0]]}, {kind: "busentry", x: 5, y: 0}, {kind: "noerc", x: 1, y: 1},
+    {kind: "directive", x: 3, y: 3, directiveKind: "netClass", netClass: "PWR"}, {kind: "compilemask", x: 0, y: 0, w: 10, h: 10},
+    {kind: "blanket", x: 0, y: 0, w: 10, h: 10}, {kind: "textframe", x: 0, y: 0, w: 10, h: 10, text: "Note"},
+    {kind: "signalharness", points: [[0, 0], [10, 0]]}, {kind: "harnessconnector", x: 0, y: 0, w: 10, h: 10}];
+  for (const item of smallest) assert.doesNotThrow(() => H.run(project, "add_items", {document_id: sch.id, items: [item]}), item.kind);
+  const fields = ({id, ...rest}) => rest, byId = id => sch.items.find(item => item.id === id);
+  for (const net of ["GND", "AGND", "EARTH", "+3V3", "-12V", "USB_DP"]) {
+    const placed = WaffleSchAuthor.addPowerPort(project, {sheet: sch.id, net, x: 25.4, y: 25.4});
+    const added = H.run(project, "add_items", {document_id: sch.id, items: [{kind: "power", x: 25.4, y: 25.4, text: net}]}).added[0];
+    assert.deepEqual(fields(byId(added)), fields(byId(placed.id)), net + ": add_items and add_power_port place the same port");
+  }
+  const before = sch.items.slice();
+  assert.throws(() => H.run(project, "add_items", {document_id: sch.id, items: [{kind: "noerc", x: 0, y: 0}, {kind: "port", x: 0, y: 0, text: "A", io: "in"}]}),
+    {message: "item[1] (port): io \"in\" is not valid; it is one of unspecified, input, output, bidirectional. Nothing was added."});
+  assert.throws(() => H.run(project, "add_items", {document_id: sch.id, items: [{kind: "power", x: 0, y: 0, text: "GND", style: "triangle"}]}),
+    {message: "item[0] (power): style \"triangle\" is not valid; it is one of circle, arrow, bar, wave, gnd, signal, earth. Nothing was added."});
+  assert.deepEqual(sch.items, before, "a refused batch adds nothing");
 }
 
 // add_items makes an internal plane pour with its pullback on a Plane-type inner layer, numbered for
@@ -54,6 +80,54 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(pcb.grid, .5);
 }
 
+// sheet_setup sets a sheet's size and orientation through the Properties inspector's writer
+// (WaffleSchAppearance.setSheetSetup) and reads them without either; add_document takes the same setup
+// for a schematic. Every refusal names the argument and the choices, and changes nothing.
+{
+  const project = A.project("Sheet setup"), [sch, pcb] = project.documents, run = args => H.run(project, "sheet_setup", args);
+  assert.equal(H.kind("sheet_setup", {}), "read");
+  assert.equal(H.kind("sheet_setup", {orientation: "portrait"}), "edit");
+  const altiumA4 = {size: "Altium A4", orientation: "landscape", width: 292.1, height: 193.04};
+  assert.deepEqual(run({}), {document_id: sch.id, ...altiumA4}, "a sheet saved without a setup is Altium A4");
+  sch.sheet = {titleBlock: "iso", zones: {x: 3}};
+  assert.deepEqual(run({document_id: sch.name, size: "A3", orientation: "portrait"}),
+    {document_id: sch.id, before: altiumA4, size: "A3", orientation: "portrait", width: 297, height: 420});
+  assert.deepEqual(sch.sheet, {titleBlock: "iso", size: "A3", orientation: "portrait"}, "the zones of the old paper go; the title block stays");
+  const kept = sch.sheet;
+  assert.deepEqual(run({size: "A3"}).size, "A3");
+  assert.equal(sch.sheet, kept, "the same size again changes nothing");
+  const refused = [
+    [{document_id: pcb.id, size: "A3"}, "document_id " + JSON.stringify(pcb.id) + " (Board layout) is a PCB layout; this command takes a schematic sheet. list_documents lists the documents with their IDs."],
+    [{size: "B5"}, "size \"B5\" is not a size this sheet offers; it is one of " + WaffleSchAppearance.sheetSizes.map(s => s.name).join(", ") + ", none (none: an infinite sheet)."],
+    [{size: "source"}, /^size "source" is not a size this sheet offers; it is one of A4, A3, /],
+    [{orientation: "upright"}, "orientation \"upright\" is not an orientation; it is one of landscape, portrait."],
+  ];
+  for (const [args, message] of refused) assert.throws(() => run(args), {message}, JSON.stringify(args));
+  assert.equal(sch.sheet, kept, "a refusal changes nothing");
+  // An infinite sheet has no orientation until it gets a paper size again.
+  assert.deepEqual(run({size: "none"}), {document_id: sch.id, before: {size: "A3", orientation: "portrait", width: 297, height: 420}, size: "none"});
+  assert.throws(() => run({orientation: "landscape"}), /^Error: orientation "landscape" needs a paper size, and this sheet is infinite; give size too, one of A4, /);
+  assert.deepEqual(run({size: "ANSI B", orientation: "landscape"}).width, 431.8);
+  assert.equal(sch.sheet.infinite, undefined);
+  // A sheet that keeps its source document's frame offers only that frame and an infinite sheet.
+  sch.schDrawing = {width: 250, height: 180};
+  assert.deepEqual(run({}), {document_id: sch.id, size: "source", width: 250, height: 180});
+  assert.throws(() => run({size: "A3"}), {message: "size \"A3\" is not a size this sheet offers (it keeps the frame of its source document); it is one of source, none (none: an infinite sheet)."});
+  assert.throws(() => run({orientation: "portrait"}), /orientation "portrait" does not apply: this sheet keeps the frame of its source document/);
+  assert.equal(run({size: "none"}).size, "none");
+  assert.deepEqual(run({size: "source"}), {document_id: sch.id, before: {size: "none"}, size: "source", width: 250, height: 180});
+  delete sch.schDrawing;
+  // add_document: a schematic with its setup; a board refuses one and is not added.
+  const added = H.run(project, "add_document", {kind: "schematic", name: "Power", size: "A3"});
+  assert.deepEqual(added.sheet, {size: "A3", orientation: "landscape", width: 420, height: 297});
+  assert.deepEqual(project.documents.find(d => d.id === added.document_id).sheet, {size: "A3"});
+  assert.throws(() => H.run(project, "add_document", {kind: "pcb", name: "Board 2", orientation: "portrait"}),
+    {message: "orientation sets up a schematic sheet; kind is \"pcb\", so leave it out or use kind \"schematic\"."});
+  assert.throws(() => H.run(project, "add_document", {kind: "schematic", name: "Bad", size: "A5"}), /^Error: size "A5" is not a size this sheet offers/);
+  assert.deepEqual(project.documents.map(d => d.name), ["Schematic", "Board layout", "Power"]);
+  A.validate(project);
+}
+
 // Without document_id, a command acts on the document that holds the given ids.
 {
   const project = WaffleParts.example(), pcb = project.documents.find(d => d.kind === "pcb"), sch = project.documents.find(d => d.kind === "schematic");
@@ -65,6 +139,52 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(H.run(project, "rotate", {ids: [j1.id]}).document_id, pcb.id);
   // An id that is not on the searched document is an error, not zero matches.
   assert.throws(() => H.run(project, "find_replace", {query: "J1", scope: "selection", ids: [j1.id], document_id: sch.id}), /has no object/);
+}
+
+// On a project whose first document is a sheet of notes, a command goes where its objects belong: board-only
+// item kinds to the first PCB layout, a designator to the one document that holds it. A document of the wrong
+// kind, a batch mixing board-only and schematic-only kinds, and a designator on several documents or none are refused.
+{
+  const project = WaffleParts.example(), [sch, pcb] = project.documents, notes = A.sheet("schematic", "00 Notebook");
+  project.documents.unshift(notes);
+  pcb.items.find(i => i.ref === "C2").ref = "C505";
+  const track = {kind: "track", layer: "Top", width: .2, points: [[1, 1], [2, 1]], net: "GND"}, wire = {kind: "wire", points: [[0, 0], [10.16, 0]]};
+  const via = {kind: "via", x: 3, y: 3, diameter: .6, drill: .3};
+  const added = H.run(project, "add_items", {items: [track, via]});
+  assert.equal(added.document_id, pcb.id, "a track and a via go to the board");
+  assert.deepEqual(notes.items, []);
+  const before = JSON.stringify(project);
+  assert.throws(() => H.run(project, "add_items", {document_id: notes.id, items: [track]}),
+    {message: "document_id " + JSON.stringify(notes.id) + " (00 Notebook) is a schematic sheet; items[0].kind \"track\" goes on a PCB layout. list_documents lists the documents with their IDs."});
+  assert.throws(() => H.run(project, "add_items", {document_id: pcb.name, items: [wire]}), /^Error: document_id "Sensor board" is a PCB layout; items\[0\]\.kind "wire" goes on a schematic sheet/);
+  assert.throws(() => H.run(project, "add_items", {items: [track, wire]}), {message: "items[0].kind \"track\" goes on a PCB layout and items[1].kind \"wire\" on a schematic sheet: send them in separate calls."});
+  assert.equal(JSON.stringify(project), before, "a refusal adds nothing");
+  assert.equal(H.run(project, "add_items", {document_id: notes.id, items: [{kind: "label", x: 0, y: 0, text: "Notes"}]}).document_id, notes.id, "text goes on either");
+  for (const item of [{kind: "textframe", x: 0, y: 0, w: 10, h: 5, text: "Board note"}, {kind: "image", x: 0, y: 0, w: 5, h: 5, src: "data:image/png;base64,iVBORw0KGgo="}])
+    assert.equal(H.run(project, "add_items", {items: [item]}).document_id, pcb.id, item.kind + " is not forced to a sheet");
+  const selected = H.run(project, "select", {kinds: ["track", "via"]});
+  assert.ok(selected.document_id === pcb.id && added.added.every(id => selected.ids.includes(id)), "select with board-only kinds: the board");
+  assert.equal(H.run(project, "select", {kinds: ["part"]}).document_id, pcb.id, "without a target or a board-only kind, the board (as list_items)");
+  // Selection-filter groups (WafflePCBEdit KINDS, SCH_KINDS): a sheet-only group implies a sheet, a board-only one the board, a shared one nothing.
+  for (const [kinds, doc] of [[["wires"], notes], [["labels", "power"], notes], [["tracks", "pads"], pcb], [["parts", "text"], pcb]])
+    assert.equal(H.run(project, "select", {kinds}).document_id, doc.id, kinds.join(", "));
+  assert.throws(() => H.run(project, "select", {kinds: ["vias", "wires"]}), {message: "kinds[0] \"vias\" goes on a PCB layout and kinds[1] \"wires\" on a schematic sheet: send them in separate calls."});
+  const example = WaffleParts.example();
+  for (const [group, kind, n] of [["wires", "wire", 7], ["labels", "netlabel", 11]]) {
+    const hit = H.run(example, "select", {kinds: [group]});
+    assert.deepEqual([hit.document_id, hit.ids.length], [example.documents[0].id, n], group);
+    assert.deepEqual(hit.ids, H.run(example, "select", {kinds: [kind]}).ids, group + " selects what " + kind + " does");
+  }
+  assert.deepEqual(H.run(project, "rotate", {designators: ["C505"]}).rotated, [pcb.items.find(i => i.ref === "C505").id]);
+  for (const command of ["rotate", "set_locked"])
+    assert.throws(() => H.run(project, command, {designators: ["R1"], locked: true}),
+      {message: "More than one document holds designators R1 (Analog front end, Sensor board). Give document_id; list_documents lists the documents."}, command);
+  assert.throws(() => H.run(project, "rotate", {designators: ["Q9"]}), {message: "No one document holds designators Q9. Give document_id; list_documents lists the documents."});
+  assert.throws(() => H.run(project, "edit_components", {changes: [{designator: "R1", value: "1k"}]}), /More than one document holds designators R1 /);
+  assert.equal(H.run(project, "edit_components", {changes: [{designator: "C505", value: "1u"}]}).document_id, pcb.id);
+  const grid = notes.grid;
+  assert.equal(H.run(project, "set_grid", {grid: .5}).document_id, pcb.id, "set_grid without document_id: the board");
+  assert.equal(notes.grid, grid);
 }
 
 // An HDI preset must fit before the command changes the board or its rules.
@@ -82,6 +202,30 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.equal(H.run(project, "hdi_setup", {...args, rules: false}).build_up, "2+2+2");
   assert.equal(H.run(project, "hdi_setup", {...args, build_up: "none"}).build_up, null);
   assert.equal(pcb.hdi, undefined);
+}
+
+// A junction read back from a sheet carries its automatic mark, and add_items takes it as read. An added
+// junction then follows the rule for a moved or pasted one: on a bare crossing it joins, as a manual junction
+// that later edits keep; where it joins nothing new it is removed. Any mark but true is refused, by name.
+{
+  const project = A.project("Junction round trip"), sch = project.documents.find(doc => doc.kind === "schematic");
+  const H1 = {id: "H", kind: "wire", points: [[20.32, 0], [30.48, 0]]}, V = {id: "V", kind: "wire", points: [[25.4, -5.08], [25.4, 5.08]]};
+  sch.items.push({id: "bar", kind: "wire", points: [[0, 0], [10.16, 0]]}, {id: "stem", kind: "wire", points: [[5.08, 0], [5.08, 5.08]]}, H1, V);
+  WaffleWireEdit.finish(sch, new Map(), sch.items.slice(0, 2), {});
+  const read = JSON.parse(JSON.stringify(sch.items.find(i => i.kind === "junction")));
+  assert.equal(read.auto, true);
+  const add = item => H.run(project, "add_items", {document_id: sch.id, items: [{...read, id: undefined, ...item}]}).added;
+  const joined = () => { const n = A.connectivity(sch, new Map()).wireGroup; return n.get("H") === n.get("V"); };
+  assert.deepEqual([add({x: 2.54}), sch.items.filter(i => i.kind === "junction").length], [[], 1], "on a wire's interior it joins nothing and goes");
+  assert.equal(joined(), false);
+  const [id] = add({x: 25.4}), dot = sch.items.find(i => i.id === id);
+  assert.deepEqual([dot.x, dot.y, dot.auto, joined()], [25.4, 0, undefined, true], "on a bare crossing it joins, as a manual junction");
+  const before = WaffleWireEdit.wireSnapshot(sch, new Map(), [V]);
+  V.points = [[25.4, -5.08], [25.4, 7.62]];
+  WaffleWireEdit.finish(sch, new Map(), [V], {beforePolys: before});
+  assert.ok(sch.items.includes(dot) && joined(), "and a later edit of a crossing wire keeps it");
+  for (const auto of [false, "true", 1, null, "yes"])
+    assert.throws(() => add({auto}), /junction item\[0\]: auto is true .* or absent/, JSON.stringify(auto));
 }
 
 async function sheetSyncRegression() {
@@ -157,7 +301,60 @@ async function sheetSyncRegression() {
   assert.throws(() => run({action: "arrange", room_id: "Room_2"}), /no components/);
 }
 
-sheetSyncRegression().then(() => console.log("headless edits: ok")).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
+// add_items stores a layer as the board keeps it. A display or Altium name maps to its key (Top Overlay is Silk); an Altium
+// mechanical layer above 16 that the import keeps under its source name (MECHANICAL17) and a layer an item of the board
+// already carries stay as given, so an item read back adds on the layer it came from.
+{
+  const project = WaffleParts.example(), board = () => project.documents[1];
+  board().items.push({id: "m17", kind: "graphic", layer: "MECHANICAL17", points: [[0, 0], [5, 0]], width: .2});
+  const {id, ...read} = JSON.parse(JSON.stringify(board().items.at(-1)));
+  const add = layer => H.run(project, "add_items", {document_id: board().id, items: [{...read, layer}]}), stored = done => board().items.find(i => i.id === done.added[0]).layer;
+  const back = add("MECHANICAL17");
+  assert.deepEqual([stored(back), back.layers], ["MECHANICAL17", undefined], "MECHANICAL17 round trip");
+  for (const [given, layer] of [["MECHANICAL26", "MECHANICAL26"], ["Top Overlay", "Silk"], ["Mechanical 17", "Mechanical 17"], ["mechanical17", "Mechanical 17"]])
+    assert.equal(stored(add(given)), layer, given);
+  assert.throws(() => add("MECHANICAL33"), /items\[0\]\.layer "MECHANICAL33" is no layer of /);
+  // A display name already stored on the board by an older build still maps to its key for a new item.
+  board().items.push({id: "old-paste", kind: "graphic", layer: "Top Paste", points: [[0, 0], [5, 0]], width: .2});
+  assert.equal(stored(add("Top Paste")), "Top paste", "a carried display name maps to its key");
+}
+
+// designator_height on a part with no placed designator places one where the board draws its reference now (the default
+// anchor, refAt, an imported label), so it stays drawn at the new height; a placed one keeps its position and angle. A part
+// whose board draws no reference is refused.
+{
+  for (const name of ["stroke-font", "pcb-text-rich", "pcb-text", "designator-place"]) require(appFile(name + ".js"));
+  const project = WaffleParts.example(), pcb = project.documents[1], defs = new Map(project.library.map(d => [d.id, d]));
+  const part = ref => pcb.items.find(i => i.ref === ref), shown = ref => {
+    const t = [...WafflePCBAppearance.partText(pcb, part(ref), defs.get(part(ref).def))].find(x => x.field === "ref").text, b = WafflePCBText.hitBox(t, {layer: t.layer});
+    return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  };
+  part("C1").refAt = [1, -2];
+  part("U1").boardLabels = [{field: "ref", at: [-2, -3], angle: 90, size: 1, layer: "Silk", mirrored: false, justify: "bottom-left"}];
+  part("J1").boardLabels = [{field: "value", at: [0, 3], angle: 0, size: 1, layer: "Silk", mirrored: false}];
+  part("R2").designator = {x: .5, y: -2, angle: 90, height: .8};
+  const before = Object.fromEntries(["R1", "C1", "U1"].map(ref => [ref, shown(ref)]));
+  const height = ref => H.run(project, "edit_components", {document_id: pcb.id, changes: [{designator: ref, designator_height: 1.2}]});
+  for (const ref of ["R1", "C1", "U1"]) {
+    height(ref);
+    const label = WaffleDesignators.label(part(ref), defs.get(part(ref).def));
+    assert.ok(label && label.height === 1.2, ref + " is drawn at the new height");
+    assert.ok(Math.hypot(label.center[0] - before[ref][0], label.center[1] - before[ref][1]) < 1e-3, ref + " stays where it was drawn");
+  }
+  height("R2");
+  assert.deepEqual(part("R2").designator, {x: .5, y: -2, angle: 90, height: 1.2});
+  const untouched = JSON.stringify(project);
+  assert.throws(() => height("J1"), {message: "changes[0].designator_height: the board draws no designator for J1 to resize. Run place_designators first."});
+  assert.equal(JSON.stringify(project), untouched);
+  // A reference the import keeps hidden is resized where it sits and stays hidden.
+  part("J1").hiddenBoardLabels = [{field: "ref", at: [-2, -3], angle: 0, size: 1, layer: "Silk", mirrored: false}];
+  const drawn = () => [...WafflePCBAppearance.partText(pcb, part("J1"), defs.get(part("J1").def))].filter(t => t.field === "ref").length;
+  assert.equal(drawn(), 0);
+  height("J1");
+  assert.deepEqual([part("J1").designator.height, part("J1").showRef, drawn()], [1.2, false, 0], "a hidden designator stays hidden at its new height");
+}
+
+require("../support/async-suite.cjs")(async () => {
+  await sheetSyncRegression();
+  console.log("headless edits: ok");
 });

@@ -23,15 +23,14 @@ import re
 
 from board_runner import MODULES, APP, HERE
 
-for _name, _spec in {
+MODULES.update({
     "starter-library": (APP / "packages/library/starter-library.js", ("headless", "library", "footprint-wizard"), True),
     "netlist-text": (APP / "packages/eco-netlist/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
     "multi-route": (APP / "packages/pcb-routing/multi-route.js", ("headless", "router"), True),
     "bus-route": (APP / "packages/pcb-routing/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
-    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity"), True),
-    "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco"), False),
-}.items():
-    MODULES.setdefault(_name, _spec)
+    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity", "component-match"), True),
+    "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco", "erc"), False),
+})
 
 NEW_TOOLS = ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")
 NETLIST_FILE = re.compile(r"\.(net|csv|txt|frp)$", re.I)
@@ -64,31 +63,34 @@ def tools(T, edit, author, page):
                 dict(query=query, match=match, sources=sources, placeable_only={"type": "boolean", "description": "Only parts with a schematic symbol (default true)."}, **page),
                 [], "read"))
     out.append(("add_library_part", "Copy a part from the starter library or built-in parts into the project library by def (ID or name), query, or match, without placing it on a schematic sheet. "
-                "Idempotent when the definition is already in the project library." + note,
+                "Idempotent when the definition is already in the project library. Returns the definition ID as def_id." + note,
                 dict(**{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, query=query, match=match, **author),
-                [], "edit"))
+                [AU.needs("def", "query", "match")], "edit"))
     old = next(t for t in T if t[0] == "place_part")
     props = dict(old[2], query=query, match=match)
     out.append(("place_part", "Place a component on a schematic sheet. Name it with def (a library ID or name, a starter part such as starter-led-0603, "
                 "or a built-in part std-r, std-c, std-opamp, std-j2, std-j3, std-tp), or find it with query and/or match (value, footprint, part number): "
                 "the best match from the project library, then the starter library, then the built-in parts is copied into the project library and placed. "
                 "Use an exact definition ID to choose between matching family packages. matched lists the chosen definition and the runners-up. Positions in mm snap to the sheet grid unless the sheet's snap is off (see snap). Reusing a multi-gate part's designator "
-                "places its next gate. Returns the designator and every pin's position. Writes a reviewable proposal unless mode is write; chain steps with "
-                "pipeline and pass IDs on with $ref." + note, props, ["x", "y"], "edit"))
+                "places its next gate. Returns the new part's id, def (the definition ID), the designator as untrusted_design_text.ref and every pin's position. Writes a reviewable proposal unless mode is write; chain steps with "
+                "pipeline and pass IDs on with $ref." + note, props, ["x", "y", AU.needs("def", "query", "match")], "edit"))
     pin_ref = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
         "designator": {"type": "string", "maxLength": 64}, "pin": {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number or name."}}}
     out.append(("connect", "Put schematic pins on a net by name. style label (net labels), power (power ports), wire (wires pin to pin, plus one label or "
                 "power port naming the net) or auto (default: power ports for names such as GND, VCC, +3V3, VBUS; labels otherwise). stub draws a short "
-                "wire outward from each pin and puts the label at its end. Returns the new objects and any pin that ended on another name (a conflict)." + note,
+                "wire outward from each pin, along the pin's own direction, and puts the label at its end. Returns the new objects (objects[].id, and wire_id for a stub) "
+                "and any pin that ended on another name (a conflict). Labels and stubs keep the pins' exact mm, with a warning naming any off the sheet grid." + note,
                 dict(sheet=AU.SHEET, net={"type": "string", "minLength": 1, "maxLength": 256},
                      pins={"type": "array", "items": pin_ref, "minItems": 1, "maxItems": 500},
                      style={"enum": ["auto", "label", "power", "wire"]}, stub={"type": "number", "minimum": 0, "maximum": 50, "description": "Stub length in mm (default 0: on the pin)."},
                      power_style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]},
                      allow_join={"type": "boolean", "description": "Let wires connect objects they pass over (refused by default)."}, **author),
                 ["net", "pins"], "edit"))
-    out.append(("read_netlist", "Read the exact text shown in Design > Netlist: sorted parts and pins, nets, signals and tags. "
-                "The default is the entire document. Optional zero-based line_offset and line_limit return a slice retaining its line endings. "
-                "Compiled schematic pins take precedence; board-only projects use pad nets. With several boards, choose document_id for board-scoped signals and tags." + note,
+    out.append(("read_netlist", "Read the exact text shown in Design > Netlist for one board: sorted parts and pins, nets, signals and tags. "
+                "Optional zero-based line_offset and line_limit return a slice retaining its line endings. Compiled schematic pins take precedence; "
+                "board-only projects use pad nets. Parts, pins and nets come from the sheets the board implements: the sheets its last scoped "
+                "update_pcb write stored (each with the sheets below it), else every sheet no other board's stored scope claims. The result's "
+                "scope is the stored sheet IDs or * for none, sheets the IDs of the sheets read; both null for pad nets." + note,
                 dict(document_id={"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first board by name, then ID."},
                      line_offset={"type": "integer", "minimum": 0}, line_limit={"type": "integer", "minimum": 1, "maximum": 100000}), [], "read"))
     out.append(("validate_netlist", "Check netlist v1 text for syntax, unknown names and pins, duplicate bindings, signal legs, bus cycles and electrical "
@@ -99,8 +101,10 @@ def tools(T, edit, author, page):
                 "( ) net blocks) or csv (Net, Designator, Pin, Pin Name). source schematic (compiled sheets), pcb (board pad nets) or auto. Returns the file's "
                 "path, size and SHA-256 with component, net and connection counts.",
                 dict(format={"enum": ["kicad", "protel", "csv"]}, source={"enum": ["auto", "schematic", "pcb"]},
-                     document_id={"type": "string", "maxLength": 256, "description": "Board for source pcb (default the first)."},
-                     output_dir=AU.OUTPUT, date=AU.DATE), [], "output"))
+                     document_id={"type": "string", "maxLength": 256, "description": "Schematic sheet or PCB layout, by ID or name; omitted source then follows its kind (as File › Export Netlist does). Default: the first board for source pcb. "
+                                  "A board's schematic netlist lists the sheets it implements (its stored scope, else every sheet no other board's stored scope "
+                                  "claims); the result's scope is the stored sheet IDs or * for none, sheets the sheets listed, both null for pad nets."},
+                     output_dir=AU.OUTPUT, date=AU.DATE, report_page=AU.REPORT_PAGE), [], "output"))
     out.append(("import_netlist", "Import a KiCad (.net), Protel or CSV netlist: its components are drawn on a new placeholder schematic sheet with a net "
                 "label on every connected pin (library parts whose footprint and pins match, else starter parts by package, else a generic box symbol that "
                 "names the footprint), then Update PCB creates the footprints and pad nets on the board (a board is added if there is none). Give the "
@@ -112,7 +116,7 @@ def tools(T, edit, author, page):
                      document_id={"type": "string", "maxLength": 256, "description": "Board to update (default the first; one is added if there is none)."},
                      update_pcb={"type": "boolean", "description": "Run Update PCB after drawing the sheet (default true)."},
                      starter_parts={"type": "boolean", "description": "Match starter-library parts by package (default true)."}, **author),
-                [], "edit"))
+                [AU.needs("path", "text", only=True)], "edit"))
     point = AU.POINT
     xy = AU.XY
     out.append(("multi_route", "Interactive Multi-Routing, headless: route a bus of two to 32 nets together on one layer. The bus is walked round obstacles as "
@@ -124,7 +128,8 @@ def tools(T, edit, author, page):
                      to=xy, ends={"type": "array", "items": {"oneOf": [xy, point], "description": "Destination [x, y] in mm, {x, y}, or {component, pad}."}, "minItems": 2, "maxItems": 32}, layer={"type": "string", "maxLength": 64},
                      width={"type": "number", "exclusiveMinimum": 0, "maximum": 10}, gap={"type": "number", "minimum": 0, "maximum": 10},
                      require_all={"type": "boolean", "description": "Refuse unless every member routes (default false: keep the routed ones)."},
-                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000}, **author), ["starts"], "edit"))
+                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for each member's walk (default 400); the real-time stop counts it once for each member."}, **author),
+                ["starts", AU.needs("to", "ends", only=True)], "edit"))
     out.append(("route_bus", "Interactive Bus Routing, headless: route a whole bus (a DDR byte lane, an address/command group) as one ribbon with the "
                 "editor's engine. Members run parallel at the rule pitch (width + clearance; diff pairs at their pair gap), are walked round obstacles "
                 "(or push other nets, conflict push) as a group, change layer through a via array (staggered or inline) after the waypoint index given "
@@ -150,7 +155,8 @@ def tools(T, edit, author, page):
                      hop_targets={"type": "array", "maxItems": 16, "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000},
                                   "description": "Per-hop target lengths (mm) for fly-by tuning."},
                      require_finish={"type": "boolean", "description": "Refuse unless the bus reaches its destination pads."},
-                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000}, **author), ["waypoints"], "edit"))
+                     time_limit_ms={"type": "integer", "minimum": 50, "maximum": 30000, "description": AU.EFFORT_MS + ", for length tuning (default 4000)."}, **author),
+                ["waypoints", AU.needs("nets", "net_class", "query")], "edit"))
     T[:] = out
 
 
@@ -167,14 +173,10 @@ def find_parts(au, a):
 
 
 def add_library_part(au, a):
-    if "def" not in a and "query" not in a and "match" not in a:
-        raise ValueError("Name the part with def, or find it with query or match.")
     return _edit(au, "add_library_part", "add_library_part", a)
 
 
 def place_part(au, a):
-    if "def" not in a and "query" not in a and "match" not in a:
-        raise ValueError("Name the part with def, or find it with query or match.")
     return _edit(au, "place_part", "place_part_v2", a)
 
 
@@ -183,8 +185,6 @@ def connect(au, a):
 
 
 def multi_route(au, a):
-    if ("to" in a) == ("ends" in a):
-        raise ValueError("Give either to (the bus end point) or ends (one per start).")
     if "ends" in a and len(a["ends"]) != len(a["starts"]):
         raise ValueError("Give one end per start.")
     return _edit(au, "multi_route", "multi_route", a, modules=("authoring", "multi-route"))
@@ -207,18 +207,16 @@ def validate_netlist(au, a):
 def export_netlist(au, a):
     options = {k: a[k] for k in ("source", "date") if k in a}
     options.update(documentId=a.get("document_id"), nameStyle="command")
-    with au.translated_output("netlist-" + a.get("format", "kicad"), options) as (head, payload):
+    with au.translated_output("netlist-" + a.get("format", "kicad"), options, report_page=a.get("report_page")) as (head, payload):
         folder = au.output_dir(a, "netlist")
         f, = head["files"]
         saved = au.save_file(folder, f["name"], payload(f))
-        fields = ("format", "source", "document_id", "components", "nets", "connections", "untrusted_design_text")
+        fields = ("format", "source", "document_id", "scope", "sheets", "components", "nets", "connections", "untrusted_design_text")
         details = {key: head["details"][key] for key in fields}
         return dict(saved, **details, output_dir=str(folder), file_revision=au.server.digest, report=head["report"])
 
 
 def import_netlist(au, a):
-    if ("path" in a) == ("text" in a):
-        raise ValueError("Give the netlist as path (a file inside the project folder) or as text.")
     if "path" in a:
         root, rel = au.server.path.parent.resolve(), a["path"]
         if Path(rel).is_absolute() or any(p == ".." for p in re.split(r"[\\/]+", rel)):
@@ -227,7 +225,7 @@ def import_netlist(au, a):
         if root not in source.parents:
             raise ValueError("Choose a netlist file inside " + str(root) + ".")
         if not NETLIST_FILE.search(source.name):
-            raise ValueError("Unsupported netlist file " + rel + ". Choose a .net, .csv or .txt file.")
+            raise ValueError("path " + rel + " is not a netlist file. Choose a .net, .csv or .txt file.")
         if not source.is_file():
             raise ValueError("Netlist file not found: " + rel + ".")
         if source.stat().st_size > MAX_NETLIST:
@@ -310,16 +308,30 @@ def _q(text):
     return '"' + str(text)[:120].replace('"', "'") + '"'
 
 
+def _shape(value, path, untrusted):
+    """What a reference can name at path: its fields (never design-text keys), or what it is instead.
+    untrusted: the whole result is design text (untrusted_design_text: True), so only its own top-level fields are named."""
+    if isinstance(value, list):
+        return " It is a list of %d; index it with [n]." % len(value)
+    if not isinstance(value, dict):
+        return " It is a %s, not an object." % ("string" if isinstance(value, str) else type(value).__name__)
+    if "untrusted_design_text" in path or untrusted and path != "result":
+        return ""
+    names = [k for k in value if re.fullmatch(r"[A-Za-z_]\w{0,63}", k)]
+    return " Fields: %s%s." % (", ".join(names[:30]), " and %d more" % (len(names) - 30) if len(names) > 30 else "") if names else ""
+
+
 def resolve_refs(args, i, results, ids):
     """A copy of step i's args with every reference replaced by the value it names."""
     def lookup(ref):
         m = REF.match(ref)
         target = int(m.group(1)) - 1 if m.group(1) else ids[m.group(2)]
         value, path = results[target]["result"], "result"
+        untrusted = isinstance(value, dict) and value.get("untrusted_design_text") is True
         for name, index in PART.findall(m.group(3)):
             if name:
                 if not isinstance(value, dict) or name not in value:
-                    raise ValueError("Step %d: $ref %s: %s has no field %s." % (i + 1, _q(ref), path, name))
+                    raise ValueError("Step %d: $ref %s: %s has no field %s.%s" % (i + 1, _q(ref), path, name, _shape(value, path, untrusted)))
                 value, path = value[name], path + "." + name
             else:
                 k = int(index)

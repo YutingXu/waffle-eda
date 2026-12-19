@@ -1,0 +1,2 @@
+/* Symbol styles (symbols.js): a default drawing's preview keeps its drawing's size under its select. */
+.symbol-style-preview {justify-self:start;inline-size:100px}

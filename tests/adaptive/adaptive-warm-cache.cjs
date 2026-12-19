@@ -156,7 +156,8 @@ function createPaletteHarness(projects, sessionIds = null) {
     on(event, fn) {
       if (!listeners.has(event)) listeners.set(event, new Set());
       listeners.get(event).add(fn);
-    }
+    },
+    onEdit(f, o) { return this.on("change", f, o); }
   };
   const emit = (event, detail) => {
     for (const fn of listeners.get(event) || []) fn(detail);
@@ -819,4 +820,3 @@ Adaptive.setTestEnabled(null);
 Adaptive.setClock(null);
 
 console.log("PASS adaptive warm-cache retention weights (palette, canvas-gpu, canvas-fast, LRU fallback, zero timers/storage)");
-globalThis.__testDone = Promise.resolve();

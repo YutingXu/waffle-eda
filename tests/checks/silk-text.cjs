@@ -2,7 +2,8 @@
 
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "query-exchange", "nav-common", "drc-view"])
+for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "query-exchange", "nav-common", "drc-view",
+  "undo-store", "kernel/records/note-fields"])
   require(appFile(module + ".js"));
 
 require("../support/drc-geometry.cjs");
@@ -267,5 +268,112 @@ try {
 } finally {
   globalThis.WaffleGeometryReceipts = receipts;
 }
+
+// A text that shows another part's field (U1.Value) prints that part's value. Online DRC checks it
+// again when the part changes, as a full check does, and clears the finding when the value is put
+// back: with the engine's own journal, and with the editor's (the undo store and the resolved board
+// geometry, whose view of the text must be a fresh snapshot's). The text is a board label, or a
+// footprint's text; the part shown is on the board, or (the board label) the schematic's U1; the
+// field is its value, or its library part's parameter (MPN) when that part is used on the board or
+// only on the schematic.
+{
+  const lib = new Map([["pkg", {id: "pkg", parameters: {MPN: "1"}, footprint: {pads: [{number: "1", x: 0, y: 0, w: .5, h: 1, shape: "rect", layer: "Top"}], shapes: []}}],
+    ["sch-only", {id: "sch-only", parameters: {MPN: "1"}, footprint: {pads: [], shapes: []}}],
+    ["host", {id: "host", footprint: {pads: [], shapes: [{kind: "text", text: "U1.Value", x: 0, y: 0, size: 1, width: .2, layer: "Silk", justify: "bottom-left"}]}}]]);
+  const make = where => {
+    const owner = {kind: "part", id: "u1", ref: "U1", value: "1", def: "pkg", x: 0, y: 0, layer: "Top", pinNets: {"1": "A"}};
+    const field = where === "library" || where === "schematic library" ? "U1.MPN" : "U1.Value";
+    const shows = where === "footprint" ? {kind: "part", id: "shows", ref: "H1", def: "host", x: 10, y: 0, layer: "Top", showRef: false} : ink("shows", field, {x: 10, size: 1, justify: "bottom-left"});
+    const doc = {kind: "pcb", id: "shown", name: "Shown", items: [owner, {kind: "part", id: "u2", ref: "U2", value: "2", def: "pkg", x: 17, y: .5, layer: "Top", pinNets: {"1": "B"}}, shows]};
+    const sheet = {kind: "schematic", id: "sheet", name: "Sheet", items: [{kind: "part", id: "s1", ref: "U1", value: "1", def: where === "schematic library" ? "sch-only" : "pkg", x: 0, y: 0}]};
+    const library = JSON.parse(JSON.stringify([...lib.values()])), defs = new Map(library.map(def => [def.id, def]));
+    const project = {id: "shown", documents: where === "schematic" || where === "schematic library" ? [sheet, doc] : [doc], library};
+    const edits = {schematic: {doc: sheet, item: sheet.items[0]}, library: {def: defs.get("pkg")}, "schematic library": {def: defs.get("sch-only")}}[where] ?? {doc, item: owner};
+    return {doc, defs, project, edits, set: value => { if (edits.def) edits.def.parameters.MPN = value; else edits.item.value = value; }};
+  };
+  const shown = result => hits({violations: result.violations.filter(v => v.type === "silkToMask")});
+  const steps = (what, {doc, defs, project, set}, update, incremental) => {
+    assert.deepEqual(shown(update(false)), [], what);
+    for (const [value, want] of [["1000000000000", [["shows", "u2"]]], ["1", []]]) {
+      set(value);
+      const result = update(true), at = what + " = " + value;
+      if (incremental) assert.equal(result.mode, "incremental", at + ": no full check (" + result.why + ")");
+      assert.deepEqual(shown(result), want, at);
+      assert.deepEqual(shown(result), hits(findings(doc, defs, project)), at + ": as a full check");
+    }
+  };
+  for (const where of ["board", "footprint"]) {
+    const example = make(where), {doc, defs, project, edits} = example, engine = WaffleDRCView.online();
+    let at = 0;
+    steps(where + " (engine's journal)", example, edited => engine.update(doc, defs, rules, edited ? {from: at, to: ++at, project, ids: new Set([edits.item.id]), items: new Map([[edits.item.id, edits.item]])} : {to: ++at, project}), true);
+  }
+  // A library edit checks the board again whole; so does a schematic edit, without the board geometry.
+  for (const where of ["board", "footprint", "schematic", "library", "schematic library"]) for (const editor of [false, true]) {
+    const U = WaffleUndoStore, G = WaffleResolvedGeometry, example = make(where), {doc, defs, project, edits} = example, engine = WaffleDRCView.online();
+    U.reset(); U.touch(project); U.sync(project);
+    const text = {documentId: doc.id, instancePath: [], kind: "item", id: "shows"};
+    steps(where + (editor ? " (editor)" : " (undo journal)"), example, edited => {
+      if (edited) U.record(project, edits.def ? {library: [edits.def]} : {doc: edits.doc, items: [edits.item]});
+      const from = engine.at(), changes = U.recordedChanges(doc, from, 8192), v = U.documentVersions(doc, project, true);
+      const geometry = editor ? G.read({kind: "editor", project, root: doc}) : undefined;
+      if (geometry) assert.deepEqual(receipts.ownerBounds(geometry, text), receipts.ownerBounds(G.read({kind: "snapshot", project, root: doc, revision: geometry.revision}), text), where + ": the text as resolved now");
+      return engine.update(doc, defs, rules, {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library, v.others].join("/"),
+        library: v.library, pours: v.pours, floor: v.floor, project, journal: U, geometry});
+    }, where === "board" || where === "footprint" || where === "schematic" && editor);
+  }
+}
+
+// Text on a copper layer is copper of no net, measured as plotted (Altium's Clearance applies to text on
+// a signal layer). A board label over pads of two nets is reported against each; a pad near its ink is
+// reported at the ink's distance; a footprint text and a designator placed on copper are their part's.
+// Text against other text, against copper of no net, or on another layer is not measured; copper of no
+// net (the loose pad) is measured against the nets' copper.
+{
+  require(appFile("drc-certs.js"));
+  const clear = R.create(), CR = clear.list.find(rule => rule.type === "clearance");
+  CR.gap = .2;
+  // "I" (stroke font, 1 mm, .2 mm pen): bars at y 0 and y -1 from x 1/6 to 1/2, a stem at x 1/3.
+  const text = (id, fields = {}) => ({kind: "label", id, text: "I", x: 0, y: 0, size: 1, width: .2, layer: "Top", justify: "bottom-left", ...fields});
+  const land = (id, net, x, y, fields = {}) => ({kind: "pad", id, net, number: "1", x, y, w: .4, h: .4, shape: "rect", layer: "Top", drill: 0, ...fields});
+  const clearance = (doc, defs = new Map(), set = clear) => R.drc(doc, defs, set, {types: ["clearance"]});
+  const pairsOf = result => result.violations.map(v => [v.id, v.otherId, Math.round(v.actual * 1e6) / 1e6]).sort();
+  const items = [text("bridge"), land("a", "A", .33, 0), land("b", "B", .33, -1), land("near", "E", .95, -1), land("far", "C", 3, 0),
+    land("under", "D", .33, -.5, {layer: "Bottom"}), land("loose", "", .33, -.5), text("over", {x: .1})];
+  const doc = board(items, {id: "copper-text"});
+  let result = clearance(doc);
+  assert.deepEqual(pairsOf(result), [["a", "loose", .1], ["a", "over", 0], ["b", "loose", .1], ["b", "over", 0], ["bridge", "a", 0], ["bridge", "b", 0], ["bridge", "near", .15], ["near", "over", .05]]);
+  assert.equal(result.violations.find(v => v.otherId === "near" && v.id === "bridge").title, 'Text "I" (Top Layer) ↔ Pad 1 (Top Layer) E');
+  // The rule a text answers to is the one an object of no net meets: here the matrix's Text to SMD Pad cell.
+  const matrix = JSON.parse(JSON.stringify(clear));
+  matrix.list.find(rule => rule.type === "clearance").objects = {"smd-text": .3};
+  assert.deepEqual(pairsOf(clearance(board([text("cell"), land("pad", "A", 1.05, 0)]), new Map(), matrix)), [["cell", "pad", .25]]);
+  assert.deepEqual(pairsOf(clearance(board([text("cell"), land("pad", "A", 1.05, 0)]))), []);
+  // Footprint text and an annotation (the designator "I") on a copper layer belong to their part.
+  const defs = new Map([["mark", {id: "mark", footprint: {pads: [], shapes: [{kind: "text", text: "I", x: 0, y: 0, size: 1, width: .2, layer: "Top", justify: "bottom-left"}]}}],
+    ["plain", {id: "plain", footprint: {pads: [], shapes: []}}]]);
+  const parts = board([{kind: "part", id: "marked", def: "mark", ref: "M1", x: 10, y: 0, layer: "Top", showRef: false}, land("by-mark", "A", 10.33, 0),
+    {kind: "part", id: "named", def: "plain", ref: "I", x: 20, y: 0, layer: "Top", boardLabels: [{field: "ref", at: [0, 0], angle: 0, size: 1, width: .2, layer: "Top"}]},
+    land("by-name", "A", 20.33, 0)]);
+  assert.deepEqual(pairsOf(clearance(parts, defs)), [["marked", "by-mark", 0], ["named", "by-name", 0]]);
+  // Online DRC finds them through the same extraction: a pad moved under the text, and back.
+  const live = WaffleDRCView.online(), copper = result => hits({violations: result.violations.filter(v => v.type === "clearance")});
+  assert.deepEqual(copper(live.update(doc, defs, clear)), hits(result));
+  const far = items.find(item => item.id === "far");
+  for (const [x, want] of [[.5, [["bridge", "far"], ["far", "loose"], ["far", "over"]]], [3, []]]) {
+    far.x = x;
+    const next = live.update(doc, defs, clear);
+    assert.equal(next.mode, "incremental", next.why);
+    assert.deepEqual(copper(next), hits(clearance(doc)));
+    assert.deepEqual(copper(next).filter(pair => pair.includes("far") && !pair.includes("a")), want);
+  }
+  // The margin certificates for Clearance give the batch check's results.
+  const store = WaffleDRCCerts.create(doc, defs, clear);
+  assert.deepEqual(store.violations().map(v => [v.id, v.otherId]).sort(), hits(result));
+}
+
+// The legend pass pairs ink with openings only (its split): two texts over each other and two
+// pads side by side are never measured against each other.
+assert.deepEqual(hits(findings(board([ink("one", "O H"), ink("two", "O H"), pad("near", -.33, -3), pad("beside", -.33, -3.25)]))),
+  [["one", "beside"], ["one", "near"], ["two", "beside"], ["two", "near"]]);
 
 console.log("PASS silk-to-mask uses plotted legend ink and authored per-face apertures");

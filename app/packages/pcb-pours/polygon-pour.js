@@ -25,7 +25,8 @@ globalThis.WafflePolygonPour=(()=>{
   const now=()=>globalThis.performance?.now?.()??Date.now();
   const own=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k);
   const finite=Number.isFinite;
-  const partFp=(def,item)=>globalThis.Waffle?.resolveFootprint?Waffle.resolveFootprint(def,item):def?.footprint;
+  // The footprint a placed part pours around: Waffle.placedFootprint, the one owner (alternate and legacy-mirror correction).
+  const partFp=(defs,item,doc)=>Waffle.placedFootprint(defs,item,doc);
 
   // ---------------------------------------------------------------- layers
   const appearance=()=>globalThis.WafflePCBAppearance;
@@ -3114,10 +3115,15 @@ globalThis.WafflePolygonPour=(()=>{
   const {area2,boxOf,pointInRing,overlayInt}=CORE;
 
   // ------------------------------------------------------ shape builders
-  // Minkowski sum of a convex core (point, segment or CCW polygon, model mm)
-  // with a disk. "outer" arcs are tangent polygons that contain the true
-  // disk; "inner" arcs are inscribed. Clearance cuts use outer arcs so the
-  // approximation never violates the clearance.
+  // Minkowski sum of a core (point, segment or polygon, model mm) with a
+  // disk. "outer" arcs are tangent polygons that contain the true disk;
+  // "inner" arcs are inscribed. Clearance cuts use outer arcs so the
+  // approximation never violates the clearance. A polygon is traced counter-
+  // clockwise whichever way it winds (a custom land's outline may run either
+  // way, and a mirrored part turns every land): traced clockwise, its corners
+  // become loops round an uncut middle. A concave polygon's reflex corner
+  // gives a loop inside the sum, so under the positive-winding rule the ring
+  // is still the sum.
   // With `sink` (a flat [cx,cy,R,...] list) the outer arc vertices are
   // registered: out.av[i] is the arc id of vertex i (or -1), so edges between
   // two vertices of one arc can be carried through the overlay as true arcs.
@@ -3125,6 +3131,7 @@ globalThis.WafflePolygonPour=(()=>{
   /** @typedef {number[] & {av?: number[]}} TaggedRing */
   function rounded(core,r,tol,mode,sink){
     const n=core.length;
+    if(n>=3&&signedArea(core.flat())<0)core=core.slice().reverse();
     /** @type {TaggedRing} */
     const out=[];
     if(!(r>1e-9)){if(n<3)return null;for(const p of core)out.push(p[0],p[1]);return out;}
@@ -3578,7 +3585,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     for(const i of doc.items||[]){
       if(i.kind!=="part")continue;
-      const def=defs?.get?.(i.def),fp=partFp(def,i);if(!fp)continue;
+      const def=defs?.get?.(i.def),fp=partFp(defs,i,doc);if(!fp)continue;
       const counts=new Map();
       for(const p of fp.pads||[]){const n=own(i.pinNets,p.number)?i.pinNets[p.number]:p.net||"";if(n)counts.set(n,(counts.get(n)||0)+1);}
       for(const [n,c] of counts){let l=onNet.get(n);if(!l)onNet.set(n,l=[]);l.push({part:i,def,fp,count:c,net:n});}
@@ -3689,7 +3696,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(i.kind==="via")take(i,null,i.id,0);
       else if(i.kind==="pad")take(i,null,i.id,0);
       else if(i.kind==="part"){
-        const def=defs?.get?.(i.def),fp=partFp(def,i);if(!fp)continue;
+        const def=defs?.get?.(i.def),fp=partFp(defs,i,doc);if(!fp)continue;
         runPads(memo,i,fp).forEach((p,j)=>take(p,i,i.id,"pad"+j,j,fp,def));
       }
     }
@@ -3922,7 +3929,7 @@ globalThis.WafflePolygonPour=(()=>{
         case "via":case "pad":{const l=padLayer(null,i);for(let k=0;k<n;k++)if(onLayer(l,layers[k],i))lists[k].push(i);continue;}
         case "polygon":if(i.cutout){if(i.layer==="Multi")all=true;else by.get(i.layer)?.push(i);}break;
         case "part":{
-          const fp=partFp(defs?.get?.(i.def),i);if(!fp)continue;
+          const fp=partFp(defs,i,doc);if(!fp)continue;
           for(const p of fp.pads||[]){
             const q={...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},l=padLayer(i,q);
             for(let k=0;k<n;k++)if(!on[k]&&onLayer(l,layers[k],q))on[k]=1;
@@ -4233,7 +4240,7 @@ globalThis.WafflePolygonPour=(()=>{
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);
         if(!d&&connect){
-          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(def,parent):null,o=connectTarget(P,p,parent,link[0],link[1],index,fp,def,null);
+          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(P,p,parent,link[0],link[1],index,fp,def,null);
           if(o){d=connect.decide(o);decided.set(key,d);}
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
@@ -4279,7 +4286,7 @@ globalThis.WafflePolygonPour=(()=>{
           break;
         }
         case "part":{
-          const fp=partFp(defs?.get?.(i.def),i);if(!fp)break;
+          const fp=partFp(defs,i,doc);if(!fp)break;
           runPads(options.byLayer?.memo,i,fp).forEach((p,j)=>pad(p,i,[id,"pad"+j],j));
           (fp.shapes||[]).forEach((s,j)=>{
             const l=s.layer||(s.style==="package"?"Mechanical":s.style==="silk"?"Silk":i.layer||"Top");
@@ -4332,7 +4339,7 @@ globalThis.WafflePolygonPour=(()=>{
         const id=i.id,old=previous.sources.get(id),had=!!old&&old.shapes!==AREA_NONE;
         const s0=shapes.length,a0=anchors.length,k0=spokes.length;
         here.add(id);cur=id;gather(i);
-        const def=i.kind==="part"?defs?.get?.(i.def):null,footprint=partFp(def,i),decision=sourceDecisions.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
+        const def=i.kind==="part"?defs?.get?.(i.def):null,footprint=def?partFp(defs,i,doc):null,decision=sourceDecisions.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
         const ns=shapes.length-s0,na=anchors.length-a0,nk=spokes.length-k0;
         if(decision===null&&!ns&&!na&&!nk&&!had){if(old)edits.push({id,record:nothingRecord(i,def,footprint)});continue;}
         if(!had||old.shapes.length!==ns||old.anchors.length!==na||old.spokes.length!==nk||(old.decision===null)!==(decision===null)){ok=false;whyFull=!had?"new-giver":"count";break;}
@@ -4439,7 +4446,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(trace)options.traceItem?.(i);
       const id=i.id;cur=id;
       const old=previous?.sources.get(id),def=sourceRecords&&i.kind==="part"?defs?.get?.(i.def):null;
-      const footprint=partFp(def,i),decision=sourceDecisions?.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
+      const footprint=def?partFp(defs,i,doc):null,decision=sourceDecisions?.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
       if(reuseOk&&old&&!sourceRecords.has(id)&&old.item===i&&old.def===def&&old.footprint===footprint&&old.decision===decision&&!reuseChanged.has(id)){
         const base=anchors.length;
         if(old.shapes!==AREA_NONE){old.inputAt=input.length;old.anchorAt=base;old.spokeAt=spokes.length;}
@@ -7010,7 +7017,7 @@ globalThis.WafflePolygonPour=(()=>{
     const points=i.kind==="polygon"?outlineOf(i):i.points;
     if(Array.isArray(points)&&points.length)return pathBox(i,points,(+i.width||0)/2)||[Infinity,Infinity,-Infinity,-Infinity];
     if(i.kind==="part"){
-      const fp=partFp(defs?.get?.(i.def),i),pts=[];
+      const fp=partFp(defs,i),pts=[];
       for(const p of fp?.pads||[]){const s=landExtent(p)*.75;const c=world(+p.x||0,+p.y||0,i);pts.push(c[0]-s,c[1]-s,c[0]+s,c[1]+s);}
       for(const s of fp?.shapes||[]){
         const q=s.points||(finite(s.x)?[[s.x,s.y]]:[]),m=(+s.r||0)+(+s.width||0)+(s.kind==="text"?(String(s.text||"").length+1)*(+s.size||1):0);
@@ -7045,7 +7052,7 @@ globalThis.WafflePolygonPour=(()=>{
     return true;
   }
   function fpWords(fps,defs,i,projectPrecision){
-    const g=partFp(defs?.get?.(i.def),i);
+    const g=partFp(defs,i);
     if (!fps.has(g)) {
       const q = fastHasher(projectPrecision);
       // Native row identities are for record links and do not change copper geometry.
@@ -7650,7 +7657,7 @@ globalThis.WafflePolygonPour=(()=>{
   function reuseInput(rc,p,P,key){
     const e=reuseEntry(rc.doc,p.id);
     if(!e||e.key!==key||rc.seq==null||e.seq==null||e.outer!==rc.outer)return null;
-    for(let k=0;k<e.lib.length;k+=4){const def=rc.defs?.get?.(e.lib[k]);if(def!==e.lib[k+1]||partFp(def,{footprintName:e.lib[k+3]})!==e.lib[k+2])return null;}
+    for(let k=0;k<e.lib.length;k+=4){const def=rc.defs?.get?.(e.lib[k]);if(def!==e.lib[k+1]||partFp(rc.defs,{def:e.lib[k],footprintName:e.lib[k+3]},rc.doc)!==e.lib[k+2])return null;}
     const ch=changesSince(rc,e.seq);if(!ch.ids)return null;
     const probe=[];
     for(const id of ch.ids){
@@ -7675,7 +7682,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(old?.spec&&old.regions!==x.regions)specWaste(old);
     // The library entries of contributing parts, by reference (a library swapped outside the undo store).
     if(!rc.byId||rc.byId.n!==rc.doc.items.length){rc.byId=new Map();rc.byId.n=rc.doc.items.length;for(const i of rc.doc.items)rc.byId.set(i.id,i);}
-    const lib=[];for(const cid of x.contrib){const i=rc.byId.get(cid);if(i?.kind==="part"){const def=rc.defs?.get?.(i.def);lib.push(i.def,def,partFp(def,i),i.footprintName||"");}}
+    const lib=[];for(const cid of x.contrib){const i=rc.byId.get(cid);if(i?.kind==="part"){const def=rc.defs?.get?.(i.def);lib.push(i.def,def,partFp(rc.defs,i,rc.doc),i.footprintName||"");}}
     const e={id:p.id,doc:rc.doc,key:x.key,seq:x.seq,outer:rc.outer,contrib:x.contrib,hash1:x.hash1,job:x.job,solved1:x.solved1,earlier:x.earlier,
       regions:x.regions,stats:x.stats,lib,saved:x.regions.map(r=>[dataKey(r),r.links,r.arcs,r.bounds]),
       spec:spec&&x.solved?true:old?.spec&&old.regions===x.regions?old.spec:false};
@@ -8210,9 +8217,9 @@ globalThis.WafflePolygonPour=(()=>{
     }});
   }
   // The pool module is small and lazy: fetched once this module loads, so Repour All finds it.
-  try{if(!globalThis.WaffleWorkerPool&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(()=>{});}catch{/* serial repour */}
+  try{if(!globalThis.WaffleWorkerPool&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}catch{/* serial repour */}
   // The Repour All progress display and its display-only preview (worker source reads the preview: fetched before the first worker starts).
-  try{if(typeof Worker==="function"){if(!globalThis.WafflePourAnim)globalThis.WaffleLazy?.need?.("WafflePourAnim")?.catch?.(()=>{});if(!globalThis.WafflePourPreview)globalThis.WaffleLazy?.need?.("WafflePourPreview")?.catch?.(()=>{});}}catch{/* no animation */}
+  try{if(typeof Worker==="function"){if(!globalThis.WafflePourAnim)globalThis.WaffleLazy?.need?.("WafflePourAnim")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));if(!globalThis.WafflePourPreview)globalThis.WaffleLazy?.need?.("WafflePourPreview")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}}catch{/* no animation */}
   // One forward pass over pourDependencies' ordered list. A pour closes when any earlier prerequisite is already closed.
   function forwardMarkPrerequisites(list,deps,accept,prerequisiteMarked,mark){
     list.forEach((p,j)=>{if(accept(p,j)&&deps[j].some(prerequisiteMarked))mark(p,j);});
@@ -8955,7 +8962,7 @@ globalThis.WafflePolygonPour=(()=>{
     return !!d&&!report.source&&(report.state==="none"||report.state==="current")&&
       !report.stale.length&&!report.imported;
   }
-  // The editor's Repour All (Tools › Polygon Pours): one undo step, none when nothing would change.
+  // The editor's Repour All (Tools › Polygon pours): one undo step, none when nothing would change.
   // What a repour writes, for the edit that commits it (the undo journal's hint): the copper basis of the
   // pours it fills (those named, else every pour) and the board's poured copper with its signatures.
   const repourHint=(doc,only)=>[{doc,items:only||polygons(doc).map(p=>p.id),fields:["pcbDrawing","sourcePourSignature"]}];
@@ -9408,7 +9415,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(i.kind==="via")pad(i,null,[i.id,0]);
       else if(i.kind==="pad")pad(i,null,[i.id,0]);
       else if(i.kind==="part"){
-        const fp=partFp(defs?.get?.(i.def),i);if(!fp)continue;
+        const fp=partFp(defs,i,doc);if(!fp)continue;
         (fp.pads||[]).forEach((p,j)=>pad({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,[i.id,"pad"+j]));
         (fp.shapes||[]).forEach((s,j)=>{if(s.kind==="path"&&!s.cutout&&!s.keepout)path(s,s.net,[i.id,"shape"+j],i);});
       }
@@ -10090,7 +10097,7 @@ globalThis.WafflePolygonPour=(()=>{
     handle.promise?.then?.(val=>{
       if(val==null&&specState===entry)specState=emptySpecState();
     },()=>{
-      if(specState===entry)specState=emptySpecState();
+      if(specState===entry)specState=emptySpecState(); // silent: optional-cache
     });
   }
   function matchSpecState(doc,defs,project,journal){
@@ -10264,7 +10271,7 @@ globalThis.WafflePolygonPour=(()=>{
     }catch(e){
       if(!still()||e?.cancelled)return;
       if(e?.hung){
-        if(await interruptedRefill(H,doc,defs,project,still,e.message))H.info?.(e.message+" Repour All to retry.");
+        if(await interruptedRefill(H,doc,defs,project,still,e.message))H.info?.(e.message+" Repour all to retry.");
       }else{
         live.client?.close();live.remoteDisabled=true;
         fallback=true;
@@ -10368,7 +10375,7 @@ globalThis.WafflePolygonPour=(()=>{
         outcome="failed";
         const error=e?.message||String(e);
         if(await interruptedRefill(H,doc,defs,project,()=>!moved(),error))
-          H.info?.("Live repour failed ("+error+"); the pours are marked stale. Repour All to retry.");
+          H.info?.("Live repour failed ("+error+"); the pours are marked stale. Repour all to retry.");
       }else live.again=true;
     }finally{
       span?.end(outcome);
@@ -10376,12 +10383,12 @@ globalThis.WafflePolygonPour=(()=>{
       if(live.again){live.again=false;schedule();}
     }
   }
-  // Repour Selected (pour context menu, Tools › Polygon Pours): the selected pours only.
+  // Repour Selected (pour context menu, Tools › Polygon pours): the selected pours only.
   async function repourSelected(host){
     const d=host.doc?.();
     if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
     const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
-    if(!picked.length){host.info?.("Select a polygon pour to repour. Repour All repours every pour.");return;}
+    if(!picked.length){host.info?.("Select a polygon pour to repour. Repour all repours every pour.");return;}
     const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
     let r;
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
@@ -10432,7 +10439,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       wasVisible=state.visible;
     });
-    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon Pours or the Pour Manager.");});
+    host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
     noteKnown();
     specListen();
     bindDragPause();
@@ -10443,7 +10450,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
     });
     live.offMoveEnd=typeof offMoveEnd==="function"?offMoveEnd:null;
-    host.on?.("change",detail=>{
+    // After an edit (a project shown has its "replace", and keeps its pours and their tiles as it left them).
+    host.onEdit?.(detail=>{
       if(detail?.source==="pours")return;
       bindProject();
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
@@ -10471,8 +10479,8 @@ globalThis.WafflePolygonPour=(()=>{
       globalThis.WafflePrefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";host.redraw?.();});
     }catch{/* no preferences */}
     try{
-      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon Pours → Repour Selected",{after:"repour",scope:"pcb"});
-      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon Pours → Live Pours",{after:"repour-selected",scope:"pcb",checkable:true});
+      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
+      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon pours → Live pours",{after:"repour-selected",scope:"pcb",checkable:true});
       globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}
   }
@@ -10594,7 +10602,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(report.source==="fill")delete drawing.sourceFill;
     const filled=new Set();
     for(let guard=active.length+1;ids.length;guard--){
-      if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour All and check the pours.");
+      if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
       const {signatures}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false});
       for(const id of ids)filled.add(id);
       ids=requested(staleFromSignatures(view,signatures));
@@ -10842,7 +10850,7 @@ globalThis.WafflePolygonPour=(()=>{
   const fpPrints=new WeakMap();
   function fpPrint(defs,i){
     if(i.kind!=="part")return null;
-    const def=defs?.get?.(i.def),fp=partFp(def,i);if(!fp)return null;
+    const def=defs?.get?.(i.def),fp=partFp(defs,i);if(!fp)return null;
     const old=fpPrints.get(fp);
     if(old&&old.pads===fp.pads&&old.shapes===fp.shapes&&old.name===fp.name&&old.defName===def.name&&old.value===def.value&&old.footprintName===def.footprintName)return old.hash;
     const h=fastHasher();h.value(fp.pads||[]);h.value(fp.shapes||[]);h.value([fp.name,def.name,def.value,def.footprintName]);
@@ -11604,7 +11612,7 @@ globalThis.WafflePolygonPour=(()=>{
   function copperLayers(doc,defs){
     const names=new Set(["Top","Bottom"]);
     const take=i=>{for(const l of [i?.layer,i?.fromLayer,i?.toLayer])if(COPPER.test(l||""))names.add(l);};
-    for(const i of doc.items||[]){take(i);if(i.kind==="part"){const fp=partFp(defs?.get?.(i.def),i);fp?.pads?.forEach(take);fp?.shapes?.forEach(take);}}
+    for(const i of doc.items||[]){take(i);if(i.kind==="part"){const fp=partFp(defs,i,doc);fp?.pads?.forEach(take);fp?.shapes?.forEach(take);}}
     const {index}=appearance();
     return [...names].sort((a,b)=>index(a)-index(b));
   }
@@ -11622,7 +11630,7 @@ globalThis.WafflePolygonPour=(()=>{
     const pads=new Map();
     for(const i of doc.items||[]){
       if(i.kind!=="part")continue;
-      const fp=partFp(defs?.get?.(i.def),i);
+      const fp=partFp(defs,i,doc);
       for(const p of fp?.pads||[]){const n=own(i.pinNets||{},p.number)?i.pinNets[p.number]:p.net||"";if(n)pads.set(n,(pads.get(n)||0)+1);}
     }
     for(const i of doc.items||[])if(i.net&&!pads.has(i.net))pads.set(i.net,0);
@@ -11634,7 +11642,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // open(ctx): ctx = {doc, defs, polygon?|outline?, edit(fn), info?(text),
   //   unit?:"mm"|"mil", select?(id)}. With `polygon` it edits that item;
-  // with `outline` (from a Place » Polygon Pour tool) it creates one.
+  // with `outline` (from a Place » Polygon pour tool) it creates one.
   function open(ctx){
     const {doc,defs}=ctx,A=globalThis.Waffle,unit=ctx.unit==="mil"?"mil":"mm";
     const existing=ctx.polygon||null;
@@ -11719,9 +11727,10 @@ globalThis.WafflePolygonPour=(()=>{
           for(const [v,t] of [["","Default"],["relief","Relief"],["direct","Direct"],["none","No connect"]])sel.add(new Option(t,v));
           sel.value=overrides[d.key]||"";
           sel.onchange=safe(()=>{if(sel.value)overrides[d.key]=sel.value;else delete overrides[d.key];run(read());});
-          const why=el("td",{class:"pp-why"},el("span",{text:d.reason}));
-          if(d.hint)why.append(el("small",{text:d.hint}));
-          why.append(el("small",{class:"pp-source",text:{auto:"Auto",rule:"Rule",polygon:"Polygon",override:"Override"}[d.source]}));
+          // The reason over its detail line: the hint, if any, and where the style comes from.
+          const detail=el("span",{class:"ui-row-detail"},el("span",{class:"pp-source",text:{auto:"Auto",rule:"Rule",polygon:"Polygon",override:"Override"}[d.source]}));
+          if(d.hint)detail.prepend(d.hint+" · ");
+          const why=el("td",{class:"pp-why"},el("span",{class:"ui-row-text"},el("span",{class:"ui-row-title",text:d.reason}),detail));
           const tr=el("tr",{},el("td",{class:"pp-pad",text:d.label}),el("td",{text:{th:"TH pad",smd:"SMD pad",via:"Via"}[d.kind]}),why,
             el("td",{class:"pp-num",text:d.style==="relief"?d.entries+" × "+fmt(d.spokeWidth)+" "+unit:"—"}),el("td",{},el("label",{class:"ui-field-row"},sel)));
           if(d.source==="override")tr.dataset.override="";
@@ -11756,7 +11765,7 @@ globalThis.WafflePolygonPour=(()=>{
       b.onclick=()=>{fillMode=m;syncFillMode();refresh();};fillSeg.append(b);return [m,b];
     });
     const head=el("header",{class:"pp-head"},
-      el("h2",{class:"ui-dialog-title",text:"Polygon Pour"}),layerBadge,netBadge,el("span",{class:"pp-spacer"}),orderSub);
+      el("h2",{class:"ui-dialog-title",text:"Polygon pour"}),layerBadge,netBadge,el("span",{class:"pp-spacer"}),orderSub);
     const layerRow=choice("layer","Layer",copperLayers(doc,defs).map(l=>[l,appearance()?.name?.(l)||l]));
     const netRow=choice("net","Connect to net",[["","No Net"],...nets.map(n=>[n,n])]);
     const orderRow=number("pourIndex","Pour order","");
@@ -11784,7 +11793,7 @@ globalThis.WafflePolygonPour=(()=>{
     fields.get("net").input.addEventListener("change",()=>{const v=fields.get("net").input.value;netBadge.textContent=v||"No Net";if(v)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;refresh();});
     fields.get("pourIndex").input.addEventListener("input",()=>{orderSub.textContent="Order #"+(fields.get("pourIndex").input.value.trim()||"0");});
     for(const k of ["pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle"])fields.get(k).input.addEventListener("change",refresh);
-    const dlg=el("dialog",{class:"ui-dialog work-dialog polygon-pour-dialog","aria-label":"Polygon Pour"},
+    const dlg=el("dialog",{class:"ui-dialog work-dialog polygon-pour-dialog","aria-label":"Polygon pour"},
       head,
       el("div",{class:"pp-body ui-dialog-body"},
         el("div",{class:"pp-left"},
@@ -11891,7 +11900,7 @@ globalThis.WafflePolygonPour=(()=>{
       button("Preview",()=>run(read())),
       el("div",{class:"ui-dialog-actions pp-foot-actions"},
         button("Cancel",()=>dlg.close()),
-        button("OK",()=>{
+        button("Pour",()=>{
           const values=read();
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
           let result,item,only;
@@ -11900,7 +11909,7 @@ globalThis.WafflePolygonPour=(()=>{
             if(!item){item=base;doc.items.push(item);}
             for(const [k,v] of Object.entries(values)){if(v===undefined||(k==="name"&&!v))delete item[k];else item[k]=v;}
             validate(item);
-            // Pour on OK in the same undo step: this polygon and every pour it
+            // Pour on commit in the same undo step: this polygon and every pour it
             // affects (a new pour fills at once; Altium pours on OK).
             only=affected(doc,[item.id],defs);
             result=apply(doc,defs,{...(ctx.options||{}),only});

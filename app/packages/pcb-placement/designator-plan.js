@@ -127,7 +127,7 @@ globalThis.WaffleDesignatorPlan = (() => {
     const parts = [], byId = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
-      const def = defs.get(item.def), fp = def?.footprint;
+      const def = defs.get(item.def), fp = Waffle.placedFootprint(defs, item, doc);
       if (!fp) continue;
       const rec = {item, def, fp, index: parts.length, side: isBottom(item) ? 2 : 1, body: worldBox(item, bodyLocal(fp)), target: false, fixed: null};
       parts.push(rec); byId.set(item.id, rec);
@@ -398,8 +398,17 @@ globalThis.WaffleDesignatorPlan = (() => {
   }
 
   function run(doc, defs, options, relayoutIds) {
-    const t0 = now();
-    const o = {...DEFAULTS, ...options};
+    const t0 = now(), floor = D.textFloor(doc);
+    const o = {...DEFAULTS, ...options, height: Math.max(options.height ?? DEFAULTS.height, floor)};
+    if (o.minHeight > 0) o.minHeight = Math.max(o.minHeight, floor);
+    // A part keeps a height set on it (by hand or a command) unless the call sets one. A height the planner
+    // writes itself (its default or its shrink step, with or without the floor) is not kept: shrunk text
+    // grows back once there is room.
+    const planned = new Set([DEFAULTS.height, DEFAULTS.minHeight, o.height, o.minHeight]);
+    const heightOf = r => {
+      const h = r.item.designator?.height;
+      return options.height == null && h > 0 && !planned.has(h) ? Math.max(h, floor) : o.height;
+    };
     if (doc.kind !== "pcb") return {moves: [], unplaced: [], issues: [], stats: {parts: 0, ms: 0, note: "Designator placement works on board layouts."}};
     const E = engine(doc, defs, o);
     const wanted = relayoutIds ? new Set(relayoutIds) : options.ids ? new Set(options.ids) : null;
@@ -436,14 +445,14 @@ globalThis.WaffleDesignatorPlan = (() => {
     if (relayoutIds && o.keep !== false) {
       for (const r of targets) {
         const l = label(r.item, r.def);
-        if (!l) continue;
+        if (!l || l.height !== heightOf(r)) continue;
         const b = l.box, s = staticCost(E, r, b[0], b[1], b[2], b[3], false);
         r.cands = new Float64Array([l.center[0], l.center[1], l.angle, b[0], b[1], b[2], b[3], s, 0, -1]); r.count = 1;
         if (s <= (o.keepCost ?? 1.2) && dynamicCost(E, r, 0) !== HARD) { placeCand(E, r, 0); r.kept = true; kept++; }
       }
     }
     const todo = targets.filter(r => !r.kept);
-    for (const r of todo) buildCandidates(E, r, o.height);
+    for (const r of todo) buildCandidates(E, r, heightOf(r));
     // Greedy, hardest first: fewest feasible candidates, then the most expensive best.
     todo.sort((a, b) => a.count - b.count || (b.count ? b.cands[7] : 0) - (a.count ? a.cands[7] : 0));
     const unplaced = [];
@@ -486,17 +495,18 @@ globalThis.WaffleDesignatorPlan = (() => {
       return still;
     }
     let left = eject(unplaced);
-    // Smaller text for what is left.
-    const shrunk = [];
-    if (left.length && o.minHeight > 0 && o.minHeight < o.height) {
+    // Smaller text, down to the fab's floor, for what is left at the default height.
+    const shrunk = [], shrinking = left.filter(u => u.height === o.height && o.minHeight > 0 && o.minHeight < o.height);
+    if (shrinking.length) {
       const again = [];
-      for (const u of left) {
+      for (const u of shrinking) {
         buildCandidates(E, u, o.minHeight);
         const {best} = bestFor(E, u);
         if (best >= 0) { placeCand(E, u, best); shrunk.push(u.item.ref); } else again.push(u);
       }
-      left = eject(again);
-      for (const u of again) if (!left.includes(u)) shrunk.push(u.item.ref);
+      const still = eject(again);
+      left = [...left.filter(u => !shrinking.includes(u)), ...still];
+      for (const u of again) if (!still.includes(u)) shrunk.push(u.item.ref);
     }
     // Plan.
     const moves = [], round = v => Math.round(v * 1e4) / 1e4 + 0;

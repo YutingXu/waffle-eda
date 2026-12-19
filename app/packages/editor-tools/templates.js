@@ -3,8 +3,10 @@
 //
 //   WaffleTemplates.list()                 -> [{id, title, summary, detail, outline, thumbnail, needs}]
 //   WaffleTemplates.build(id, {name, prefs, starter}) -> Promise<project>
+//   WaffleTemplates.make(id, {name, prefs, starter})  -> unvalidated project, synchronously (needs already loaded)
 //   WaffleTemplates.register(spec)          -> adds a template (extensions and contributions)
 //   WaffleTemplates.preview(id)             -> Promise<declared thumbnail geometry, or null>
+//   WaffleTemplates.base(ctx)               -> {project, sch, pcb}: the starting project a build() extends
 //
 // A template is plain data plus a build(ctx) function that returns an ordinary Waffle project,
 // so a contribution is one register() call. build() runs after the modules it lists in `needs`
@@ -42,20 +44,8 @@ globalThis.WaffleTemplates = (() => {
     const pref = k => ctx.prefs?.[k];
     if (pref("general.units") === "mil") p.units = "mil";
     const [sch, pcb] = p.documents;
-    if (pref("schematic.grid") > 0) sch.grid = pref("schematic.grid");
-    if (pref("schematic.visibleGrid") > 0) sch.visibleGrid = pref("schematic.visibleGrid");
-    if (pref("schematic.visibleGridStyle") === "dots") sch.visibleGridStyle = "dots";
-    if (pref("schematic.electricalGrid") > 0) sch.electricalGrid = pref("schematic.electricalGrid");
-    if (pref("schematic.electricalGridOn") === false) sch.electricalGridOn = false;
-    if (pref("schematic.hopOvers")) sch.hopOvers = true;
-    if (pref("pcb.grid") > 0) pcb.grid = pref("pcb.grid");
-    const size = pref("schematic.sheetSize"), block = pref("schematic.titleBlock"), orient = pref("schematic.orientation");
-    if (size || block || orient) {
-      sch.sheet = {};
-      if (size) sch.sheet.size = size;
-      if (orient === "portrait") sch.sheet.orientation = "portrait";
-      if (block) sch.sheet.titleBlock = block;
-    }
+    // The new-sheet preferences, mapped by their owner, as for a sheet added to a project.
+    if (ctx.prefs && Object.keys(ctx.prefs).length) for (const d of [sch, pcb]) WafflePrefs.sheetDefaults(d, ctx.prefs);
     if (ctx.starter) for (const d of ctx.starter) if (!p.library.some(x => x.id === d.id)) p.library.push(d);
     return {project: p, sch, pcb};
   }
@@ -126,7 +116,7 @@ globalThis.WaffleTemplates = (() => {
       const rows = [["J1", "starter-hdr-1x8", [27.94, 2.54]], ["J2", "starter-hdr-1x8", [50.8, 2.54]], ["J3", "starter-hdr-1x8", [30.48, 50.8]], ["J4", "starter-hdr-1x6", [53.34, 50.8]]];
       rows.forEach(([ref, id, at], i) => pair(project, sch, pcb, id, ref, [50.8 + i * 25.4, 76.2, 0], [at[0], at[1], 90]));
       // The headers are deliberately unwired, so a fresh shield compiles clean (Place › Directives
-      // › No ERC on Unused Pins does the same for any part).
+      // › No ERC on unused pins does the same for any part).
       globalThis.WaffleSchPlace?.noErcUnused(sch, new Map(project.library.map(d => [d.id, d])));
       return project;
     }});
@@ -164,21 +154,23 @@ globalThis.WaffleTemplates = (() => {
       return project;
     }});
 
-  async function build(id, ctx = {}) {
+  function find(id) {
     const t = TEMPLATES.find(x => x.id === id);
-    if (!t) throw Error("Unknown template " + id + ".");
-    const L = globalThis.WaffleLazy;
+    if (!t) throw Error("Unknown template " + id + ". Choose one of: " + TEMPLATES.map(x => x.id).join(", ") + ".");
+    return t;
+  }
+  // The unvalidated project, built synchronously from the modules already loaded: build() loads a template's
+  // needs and the starter library first, and the headless server (open_project create) loads them up front.
+  const make = (id, ctx = {}) => find(id).build({...ctx, starter: ctx.starter === true ? globalThis.WaffleStarterLibrary?.defs() || null : ctx.starter});
+  async function build(id, ctx = {}) {
+    const t = find(id), L = globalThis.WaffleLazy;
     if (L && t.needs.length) await L.need(t.needs.filter(n => globalThis[n] == null));
-    let starter = ctx.starter;
-    if (starter === true) {
-      if (L && !globalThis.WaffleStarterLibrary) await L.need("WaffleStarterLibrary");
-      starter = globalThis.WaffleStarterLibrary?.defs() || null;
-    }
-    const project = t.build({...ctx, starter});
+    if (L && ctx.starter === true && !globalThis.WaffleStarterLibrary) await L.need("WaffleStarterLibrary");
+    const project = make(id, ctx);
     if (L?.validatorsFor) await L.need(L.validatorsFor(project));
     A().validate(project);
     return project;
   }
   async function preview(id) { return TEMPLATES.find(t => t.id === id)?.thumbnail ?? null; }
-  return Object.freeze({list, build, register, preview});
+  return Object.freeze({list, build, make, register, preview, base});
 })();

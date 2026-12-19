@@ -33,7 +33,7 @@ const need = (page, names) => page.evaluate(names => WaffleLazy.need(names), nam
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
 const sections = {
-  // Board Planning: a split line makes two board regions, a bend line a bend. Both live in the layer stack.
+  // Board planning: a split line makes two board regions, a bend line a bend. Both live in the layer stack.
   async rigidFlex(page) {
     await need(page, ["WaffleRigidFlex"]);
     await step(page, "split a board region", async () => { await act(page, "split-region"); await click(page, [20, -2]); await click(page, [20, 32]); await page.waitForFunction(() => WaffleNavHost.doc().stackup?.regions?.length === 2); });
@@ -47,14 +47,14 @@ const sections = {
     await act(page, "stackup");
     await dialog.getByLabel("Selected thickness in mm").fill("0.07");
     await dialog.getByLabel("Selected thickness in mm").press("Tab");
-    await step(page, "change a layer thickness", () => dialog.getByRole("button", {name: "OK"}).click());
+    await step(page, "change a layer thickness", () => dialog.getByRole("button", {name: "Save stackup"}).click());
     await pours(page, [["On top", rect(1, 1, 18, 14)]]);
     await act(page, "stackup");
     const down = dialog.getByRole("button", {name: "Move the selected layer down"});
     await down.click(); await down.click();
     await dialog.locator("tbody tr", {hasText: "Dielectric 1"}).click();
     await down.click();
-    const moved = await step(page, "swap the copper layers", () => dialog.getByRole("button", {name: "OK"}).click());
+    const moved = await step(page, "swap the copper layers", () => dialog.getByRole("button", {name: "Save stackup"}).click());
     const layers = j => JSON.parse(j).documents[1].items.filter(i => i.kind === "track").map(i => i.layer).join();
     assert.notEqual(layers(moved.after.json), layers(moved.before.json), "the tracks changed layer");
   },
@@ -63,8 +63,9 @@ const sections = {
   async viaStacks(page) {
     const stack = page.locator("dialog.stk-dialog[open]");
     await act(page, "stackup");
-    await stack.getByLabel("Apply a preset stack").selectOption("4");
-    await stack.getByRole("button", {name: "OK"}).click();
+    await stack.getByRole("button", {name: "Presets"}).click();
+    await page.getByRole("menuitem", {name: /^4 layers/}).click();
+    await stack.getByRole("button", {name: "Save stackup"}).click();
     await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), v = d.items.find(i => i.id === "viaA1"); h.edit(() => { d.items.push({id: "inner", kind: "track", net: "A1", layer: "Inner 1", width: .25, points: [[v.x, v.y], [v.x, v.y + 5]]}); }, "Set up"); });
 
     const stubs = page.locator("dialog.vstub-dialog[open]");
@@ -94,12 +95,12 @@ const sections = {
 
     const hdi = page.locator("dialog.hdi-dialog[open]");
     await act(page, "hdi-setup");
-    await hdi.getByLabel("Build-up", {exact: true}).selectOption({index: 1});
-    await hdi.getByLabel("Add the Layer Pairs and HDI Vias rules").uncheck();
+    await hdi.getByLabel("Construction", {exact: true}).selectOption({index: 1});
+    await hdi.getByLabel("Add layer pairs and HDI vias rules if missing").uncheck();
     await step(page, "set an HDI build-up", () => hdi.getByRole("button", {name: "Apply"}).click());
     await act(page, "hdi-setup");
-    await hdi.getByLabel("Build-up", {exact: true}).selectOption({index: 2});
-    await hdi.getByLabel("Add the Layer Pairs and HDI Vias rules").check();
+    await hdi.getByLabel("Construction", {exact: true}).selectOption({index: 2});
+    await hdi.getByLabel("Add layer pairs and HDI vias rules if missing").check();
     await step(page, "set an HDI build-up with its rules", () => hdi.getByRole("button", {name: "Apply"}).click());
   },
 
@@ -134,7 +135,7 @@ const sections = {
     await select(page, ["c1"]);
     await act(page, "place-decoupling");
     await card.getByLabel("Add ground vias").check();
-    const placed = await step(page, "place a decoupling capacitor", () => card.getByRole("button", {name: /^Apply/}).click());
+    const placed = await step(page, "place a decoupling capacitor", () => card.getByRole("button", {name: /^Place \d/}).click());
     const after = JSON.parse(placed.after.json).documents[1].items, before = JSON.parse(placed.before.json).documents[1].items;
     assert.equal(after.find(i => i.id === "c1").layer, "Bottom", "the capacitor went behind its pin");
     assert.equal(after.length, before.length + 1, "a ground via was added");
@@ -157,11 +158,13 @@ const sections = {
     const hole = {system: "CAD", number: "H1"}, rib = {system: "CAD", number: "K1"};
     const receive = design => step(page, "receive MCAD changes", () => page.evaluate(d => { WaffleMCADPanel.receive(d, "from-mcad.idx", "idx"); }, design));
     const panel = page.locator(".panel-mcad"), row = text => panel.locator(".mcad-row", {hasText: text});
+    // A row's Accept and Reject show on hover (mcad.css) and take no pointer while hidden: hover the row, then press.
+    const decide = async (text, name) => { await row(text).hover(); await row(text).getByRole("button", {name}).click(); };
     await receive({kind: "baseline", source: "idx", parts: [{ref: "R1", x: 12, y: 11, angle: 90, side: "Bottom"}, {ref: "R2", x: 28, y: 21, angle: 0, side: "Top"}],
       board: {outline: [[0, 0], [42, 0], [42, 30], [0, 30]]}, holes: [{ident: hole, x: 5, y: 5, d: 3, plated: false}],
       keepouts: [{ident: rib, points: [[30, 2], [35, 2], [35, 6]], kind: "component", z1: 3}]});
-    await step(page, "reject an MCAD change", () => recorded(page, () => row("R2 moved").getByRole("button", {name: "Reject"}).click()));
-    const flipped = await step(page, "accept an MCAD change", () => recorded(page, () => row("R1 moved").getByRole("button", {name: "Accept"}).click()));
+    await step(page, "reject an MCAD change", () => recorded(page, () => decide("R2 moved", "Reject")));
+    const flipped = await step(page, "accept an MCAD change", () => recorded(page, () => decide("R1 moved", "Accept")));
     assert.equal(JSON.parse(flipped.after.json).documents[1].items.find(i => i.id === "br").layer, "Bottom", "the part changed side");
     await step(page, "accept every MCAD change", () => panel.getByRole("button", {name: "Accept All"}).click());
     await receive({kind: "changes", source: "idx", holes: [{ident: hole, x: 6, y: 5, d: 3.2, plated: false}], keepouts: [{ident: rib, points: [[30, 2], [36, 2], [36, 7]], kind: "component", z1: 4}]});
@@ -198,8 +201,8 @@ const sections = {
     await step(page, "create a panel", () => recorded(page, () => act(page, "panelize")));
     await act(page, "panelize");
     const tool = page.locator(".panel-dialog");
-    await step(page, "rename a panel", async () => { const name = tool.getByLabel("Panel name"); if (!await name.isVisible()) await tool.getByText("Panel Name", {exact: true}).click(); await name.fill("Six up"); await name.press("Tab"); });
-    await step(page, "set the panel rows", async () => { const rows = tool.getByLabel("Rows"); await rows.fill("3"); await rows.press("Tab"); });
+    await step(page, "rename a panel", async () => { const name = tool.getByLabel("Panel name"); if (!await name.isVisible()) await tool.getByText("Panel name", {exact: true}).click(); await name.fill("Six up"); await name.press("Tab"); });
+    await step(page, "set the panel rows", async () => { const rows = tool.getByLabel("Rows", {exact: true}); await rows.fill("3"); await rows.press("Tab"); });
   },
 };
 

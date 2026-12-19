@@ -1,0 +1,264 @@
+"use strict";
+// A folder project changed outside Waffle (an MCP write, a git pull): the open editor installs the
+// new part with its definition and the new project name, in a session that never needed the
+// format-2 model. The window title follows the rename. A sheet changed on disk while the user edits it
+// during the read of its new definition is a conflict, not an overwrite. A one-sheet PDF reads what it draws
+// (the schematic sheets and their definitions), so a broken board cannot fail it, and it equals the PDF made
+// with everything loaded; a whole-project PDF refuses, naming the broken file. Open sheets deleted outside
+// (file and manifest row) leave the project with one notice and no prompt; open sheets whose files alone went
+// missing get one prompt between them, whose Restore saved copies writes each back. The conflict's Keep my changes keeps the
+// edit made here (tests/project/browser-project-prompts.cjs presses Use disk version).
+// Real app controls and workers, with native folder grants backed by an in-memory fixture.
+// Run with installed Chrome and Playwright Core.
+const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
+const {chromium}=require("../support/playwright.cjs"), app=path.resolve(__dirname,"../../app");
+for(const name of ["model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","parts"])
+  require(require("../support/app-source-paths.cjs").appFileFrom(app, name+".js"));
+const defs=new Map(WaffleParts.catalogue.map(def=>[def.id,def]));
+// The project before and after the outside changes. Stage 1: one more part (TP1, with its new definition) and a
+// new name. Stage 2: one more part again (C1, with its new definition).
+function files(stage) {
+  const after=stage>0, p=Waffle.project(after?"Bench supply rev B":"Bench supply",[]), [root,board]=p.documents, load=Waffle.sheet("schematic","Load");
+  p.id="bench";root.id="root";root.name="Supply";board.id="board";load.id="load";p.documents.push(load);
+  p.library.push(structuredClone(defs.get("std-r")));
+  root.items.push({kind:"part",id:"r1",def:"std-r",ref:"R1",value:"10k",x:20,y:20,angle:0});
+  if(after) {
+    p.library.push(structuredClone(defs.get("std-tp")));
+    root.items.push({kind:"part",id:"tp1",def:"std-tp",ref:"TP1",value:"TP",x:40,y:20,angle:0});
+  }
+  if(stage>1) {
+    p.library.push(structuredClone(defs.get("std-c")));
+    root.items.push({kind:"part",id:"c1",def:"std-c",ref:"C1",value:"100n",x:60,y:20,angle:0});
+  }
+  const {files}=WaffleFormat2Model.fromEditor(p,{entryDocument:root.id});
+  return new Map(files.map(({path,file})=>{
+    const bytes=WaffleFormat2.serialize(file);
+    return [path.endsWith(".waffle") ? "Bench supply.waffle" : path,{path,base64:Buffer.from(bytes).toString("base64"),sha256:WaffleFormat2.sha256(bytes)}];
+  }));
+}
+const before=files(0), after=files(1), later=files(2);
+// Six open sheets, deleted outside Waffle as MCP delete_document deletes them (file and manifest row, one
+// transaction) or with their rows kept and only the files gone (a git checkout, an Explorer delete). Each case
+// asks at most once, however many watcher events repeat it: no notice per sheet, no stack of modal dialogs.
+const sheets=["S1 Power","S2 MCU","S3 Headers","S4 ADC","S5 Sensors","S6 Display"];
+function benchFiles(listed) {
+  const p=Waffle.project("Bench supply",[]), [root,board]=p.documents;
+  p.id="bench";root.id="root";root.name="Supply";board.id="board";
+  sheets.forEach((name,i)=>{const s=Waffle.sheet("schematic",name);s.id="s"+(i+1);if(listed(s.id))p.documents.push(s);});
+  const {files}=WaffleFormat2Model.fromEditor(p,{entryDocument:root.id});
+  return files.map(({path,file})=>{
+    const bytes=WaffleFormat2.serialize(file), key=path.endsWith(".waffle") ? "Bench supply.waffle" : path;
+    return {path:key,base64:Buffer.from(bytes).toString("base64"),sha256:WaffleFormat2.sha256(bytes)};
+  });
+}
+async function removedOutside(browser) {
+  const all=benchFiles(()=>true), fewer=benchFiles(id=>!["s1","s2","s3"].includes(id)).find(f=>f.path==="Bench supply.waffle");
+  const context=await browser.newContext({viewport:{width:1400,height:900}}), page=await context.newPage(), errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.setDefaultTimeout(10000);
+  try {
+    await context.addInitScript(all=>{
+      const files=new Map(all.map(f=>[f.path,f]));
+      let seq=0;
+      globalThis.outside=(paths,manifest)=>{
+        if(manifest) files.set(manifest.path,manifest);
+        for(const path of paths) if(path!==manifest?.path) files.delete(path);
+        dispatchEvent(new CustomEvent("folderChanged",{detail:{grant:"root-grant",seq:++seq,paths}}));
+      };
+      globalThis.again=(paths,overflow=false)=>dispatchEvent(new CustomEvent("folderChanged",{detail:{grant:"root-grant",seq:++seq,paths,overflow}}));
+      globalThis.onDisk=path=>files.has(path);
+      const hex=buffer=>[...new Uint8Array(buffer)].map(b=>b.toString(16).padStart(2,"0")).join("");
+      globalThis.WaffleHost={
+        platform:"mac",async open(){return [{name:"Bench supply.waffle",folderProject:{grant:"root-grant",manifest:"Bench supply.waffle",name:"Bench supply"}}];},
+        async folderReadLease(){return {lease:"read-lease"};}, async folderRelease(){}, async folderAdopt(){return true;},
+        async folderClose(){}, async folderLocalState(){return {};}, finishedOpening(){}, markOpened(){}, clearProjectPath(){}, setDirty(){},
+        async folderCommit({plan}){
+          const hashes={};
+          for(const row of plan){
+            const sha256=hex(await crypto.subtle.digest("SHA-256",Uint8Array.from(atob(row.data),x=>x.charCodeAt(0))));
+            files.set(row.path,{path:row.path,base64:row.data,sha256});hashes[row.path]=sha256;
+          }
+          return {saved:true,hashes};
+        },
+        async folderRead({paths}){
+          return {files:paths.map(path=>{const f=files.get(path);if(!f)throw Error("Missing "+path);
+            const bytes=Uint8Array.from(atob(f.base64),x=>x.charCodeAt(0));return {path,bytes,length:bytes.length,sha256:f.sha256};})};
+        }
+      };
+    },all);
+    await page.goto(pathToFileURL(path.join(app,"index.html")).href);
+    await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
+    await page.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
+    await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
+    // Every sheet open in a tab, S3 shown.
+    for(const id of ["s1","s2","s3","s4","s5","s6","s3"]) {
+      await page.evaluate(id=>WaffleNavHost.selectDocument(id),id);
+      await page.waitForFunction(id=>WaffleNavHost.doc().id===id,id);
+    }
+    // Waits for every reload the watcher events started; returns what the window shows.
+    const settled=()=>page.evaluate(async()=>{
+      const f=WaffleNavHost.folderProject();
+      await f.synchronize([]);
+      const modals=[...document.querySelectorAll("dialog")].filter(d=>d.matches(":modal"));
+      return {modals:modals.map(d=>({title:d.querySelector("h2")?.textContent,text:d.textContent,
+          backdrop:getComputedStyle(d,"::backdrop").backgroundColor})),
+        documents:WaffleNavHost.project().documents.map(d=>d.id),shown:WaffleNavHost.doc().id,
+        tabs:[...document.querySelectorAll("#document-tabs [data-tab]")].map(t=>t.dataset.tab),
+        openTabs:f.localState.openTabs,status:document.getElementById("status")?.textContent,conflicts:[...f.conflicts.keys()]};
+    });
+    const removed=["S1 Power.wsch","S2 MCU.wsch","S3 Headers.wsch"];
+    await page.evaluate(([paths,manifest])=>outside(paths,manifest),[[fewer.path,...removed],fewer]);
+    const gone=await settled();
+    assert.deepEqual(gone.modals,[],"no prompt for documents deliberately removed from the project");
+    assert.equal(gone.status,"3 documents were removed from the project outside Waffle: S1 Power, S2 MCU, S3 Headers.");
+    for(const id of ["s1","s2","s3"]) {
+      assert.ok(!gone.documents.includes(id) && !gone.tabs.includes(id) && !gone.openTabs.includes(id),id+" left the project and its tab closed: "+JSON.stringify(gone));
+    }
+    assert.notEqual(gone.shown,"s3","the shown sheet left; another document shows");
+    assert.ok(gone.tabs.includes(gone.shown));
+    await page.evaluate(paths=>again(paths),removed);
+    assert.deepEqual((await settled()).modals,[],"a repeated event asks nothing");
+    await page.evaluate(()=>again([],true));
+    const overflow=await settled();
+    assert.deepEqual(overflow.modals,[],"an overflow event asks nothing");
+    assert.deepEqual(overflow.documents,gone.documents);
+    console.log("PASS three open sheets removed from the project outside Waffle leave it with one notice and no prompt, however often the watcher repeats");
+    const missing=["S4 ADC.wsch","S5 Sensors.wsch","S6 Display.wsch"];
+    await page.evaluate(paths=>outside(paths),missing);
+    const asked=await settled();
+    assert.equal(asked.modals.length,1,"one prompt for three missing files: "+JSON.stringify(asked.modals));
+    assert.equal(asked.modals[0].title,"Documents missing");
+    assert.match(asked.modals[0].text,/S4 ADC, S5 Sensors and S6 Display are missing on disk/);
+    assert.deepEqual(asked.conflicts.sort(),["s4","s5","s6"]);
+    await page.evaluate(paths=>again(paths),missing);
+    assert.equal((await settled()).modals.length,1,"a repeated event opens no second prompt");
+    await page.evaluate(()=>again([],true));
+    assert.equal((await settled()).modals.length,1,"an overflow event opens no second prompt");
+    const prompt=page.locator("dialog[open]").filter({hasText:"are missing on disk"});
+    assert.deepEqual(await prompt.locator(".ui-dialog-actions button").allTextContents(),["Cancel","Restore saved copies"]);
+    await prompt.getByRole("button",{name:"Restore saved copies",exact:true}).click();
+    await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size,null,{timeout:10000})
+      .catch(()=>assert.fail("Restore saved copies restores every listed document"));
+    const restored=await settled();
+    assert.deepEqual(restored.modals,[]);
+    assert.equal(restored.status,"3 documents restored.");
+    assert.deepEqual(await page.evaluate(paths=>paths.map(onDisk),missing),[true,true,true]);
+    assert.deepEqual(await page.evaluate(()=>["s4","s5","s6"].map(id=>WaffleNavHost.folderProject().getDocumentRef(id).missing)),[undefined,undefined,undefined]);
+    console.log("PASS three open sheets whose files went missing are asked about once, and Restore saved copies writes each back");
+    assert.deepEqual(errors,[]);
+  } finally { await context.close(); }
+}
+const pick=(stage,keys)=>keys.map(key=>({...stage.get(key),path:key}));
+const changed=pick(after,["Bench supply.waffle","Supply.wsch","libraries/Test point.wlib"]);
+const changedLater=pick(later,["Bench supply.waffle","Supply.wsch","libraries/Capacitor.wlib"]);
+for(const [key,file] of before) file.path=key;
+(async()=>{
+ const browser=await chromium.launch({headless:true,args:["--allow-file-access-from-files"],
+   ...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"})});
+ const context=await browser.newContext({viewport:{width:1400,height:900}});
+ const page=await context.newPage(), errors=[];
+ page.on("pageerror",e=>errors.push(e.message));
+ page.setDefaultTimeout(10000);
+ try{
+  await context.addInitScript(payload=>{
+    const files=new Map(payload.before.map(f=>[f.path,f]));
+    let seq=0, held=null;
+    globalThis.outsideChange=list=>{
+      for(const f of list) files.set(f.path,f);
+      dispatchEvent(new CustomEvent("folderChanged",{detail:{grant:"root-grant",seq:++seq,paths:list.map(f=>f.path)}}));
+    };
+    // holdRead(path): the next read of path waits until release(); held() says whether it is waiting.
+    globalThis.holdRead=path=>{held={path,waiting:false};held.done=new Promise(resolve=>held.release=resolve);};
+    globalThis.readHeld=()=>!!held?.waiting;
+    globalThis.releaseRead=()=>{const h=held;held=null;h.release();};
+    // breakFile(path): the file loses its final byte (a truncated write); restoreFile(path) puts it back.
+    const intact=new Map();
+    globalThis.breakFile=path=>{const f=files.get(path);intact.set(path,f);files.set(path,{...f,base64:btoa(atob(f.base64).slice(0,-1))});};
+    globalThis.restoreFile=path=>files.set(path,intact.get(path));
+    globalThis.WaffleHost={
+      platform:"mac",async open(){return [{name:"Bench supply.waffle",folderProject:{grant:"root-grant",manifest:"Bench supply.waffle",name:"Bench supply"}}];},
+      async folderReadLease(){return {lease:"read-lease"};}, async folderRelease(){}, async folderAdopt(){return true;},
+      async folderClose(){}, async folderLocalState(){return {};}, finishedOpening(){}, markOpened(){}, clearProjectPath(){}, setDirty(){},
+      async folderRead({paths}){
+        if(held && paths.includes(held.path)){held.waiting=true;await held.done;}
+        return {files:paths.map(path=>{const f=files.get(path);if(!f)throw Error("Missing "+path);
+          const bytes=Uint8Array.from(atob(f.base64),x=>x.charCodeAt(0));return {path,bytes,length:bytes.length,sha256:f.sha256};})};
+      }
+    };
+  },{before:[...before.values()]});
+  await page.goto(pathToFileURL(path.join(app,"index.html")).href);
+  await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
+  await page.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
+  await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
+  assert.equal(await page.evaluate(()=>typeof globalThis.WaffleFormat2Model),"undefined",
+    "a folder open does not load the format-2 model, so the outside change below meets a session without it");
+  await page.evaluate(changed=>outsideChange(changed),changed);
+  await page.waitForFunction(()=>WaffleNavHost.project().library.some(def=>def.id==="std-tp"),null,{timeout:10000})
+    .catch(()=>assert.fail("the new part's definition is installed with the sheet that places it"));
+  const state=await page.evaluate(()=>({parts:WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref),
+    ready:WaffleNavHost.folderProject().ownerReady("root"),name:WaffleNavHost.project().name,
+    header:document.getElementById("project-name")?.textContent,title:document.title}));
+  assert.deepEqual(state,{parts:["R1","TP1"],ready:true,name:"Bench supply rev B",header:"Bench supply rev B",title:"Bench supply rev B — Waffle"});
+  // TP1 is not on the board, so live checks report that; they never report its footprint as missing.
+  const findings=()=>page.evaluate(()=>[...(WaffleChecks.violations()||[])].filter(v=>v.objects?.some(o=>o.id==="tp1")).map(v=>v.check));
+  await page.waitForFunction(()=>[...(WaffleChecks.violations()||[])].some(v=>v.objects?.some(o=>o.id==="tp1")),null,{timeout:15000});
+  assert.ok(!(await findings()).includes("schematic.missingFootprint"),"TP1 has a footprint: "+(await findings()).join(", "));
+  console.log("PASS an outside change installs the new part with its definition and the new project name, without the format-2 model");
+  const boardPath=await page.evaluate(()=>{const f=WaffleNavHost.folderProject();return f.getDocumentRef(f.documents().find(d=>d.kind==="pcb").id).path;});
+  assert.deepEqual(await page.evaluate(()=>({load:WaffleNavHost.folderProject().ownerReady("load"),board:WaffleNavHost.folderProject().ownerReady("board")})),
+    {load:false,board:false},"neither the Load sheet nor the board is read yet");
+  await page.evaluate(path=>breakFile(path),boardPath);
+  // Export PDF opens at once with the current sheet chosen and lists every document of the manifest.
+  await page.evaluate(()=>WaffleNavHost.act("export-pdf"));
+  const dialog=page.locator("dialog.print-dialog[open]");
+  await dialog.waitFor();
+  assert.deepEqual(await dialog.locator("input.ui-checkbox").evaluateAll(boxes=>boxes.slice(0,3).map(b=>b.checked)),[true,false,false]);
+  await page.waitForFunction(()=>/page/.test(document.querySelector("dialog.print-dialog .ui-dialog-status")?.textContent));
+  await page.keyboard.press("Escape");
+  const previewReads=await page.evaluate(()=>WaffleNavHost.folderProject().metrics().reads.map(r=>r.path));
+  assert.ok(previewReads.includes("Load.wsch") && !previewReads.includes(boardPath),"the preview reads the Load sheet, not the board: "+previewReads.join(", "));
+  // The one-sheet PDF reads the schematic sheets it links to (Load) and nothing else: not the broken board.
+  const vectors=o=>page.evaluate(async o=>{
+    const reads=WaffleNavHost.folderProject().metrics().reads.length;
+    const pages=await WafflePrint.prepareDocument(WaffleNavHost.project(),{...o,date:new Date(0)},{},r=>r.pages.map(p=>JSON.stringify(p.list)));
+    return {pages,read:WaffleNavHost.folderProject().metrics().reads.slice(reads).map(r=>r.path)};
+  },o);
+  const one=await vectors({documents:["root"],attachments:false});
+  assert.equal(await page.evaluate(()=>WaffleNavHost.folderProject().ownerReady("board")),false,"the board is not read");
+  await assert.rejects(page.evaluate(()=>WafflePrint.prepareDocument(WaffleNavHost.project(),{attachments:false},{},r=>r)),
+    error=>error.message.includes(boardPath+": A native file needs"),"a whole-project PDF refuses, naming the broken board");
+  await page.evaluate(path=>restoreFile(path),boardPath);
+  await page.evaluate(()=>WaffleNavHost.folderProject().requireClosure({purpose:"print"}));
+  const full=await vectors({documents:["root"],attachments:false});
+  assert.deepEqual(full.read,[],"with everything loaded, nothing more is read");
+  assert.deepEqual(one.pages,full.pages,"the one-sheet PDF equals the one made with everything loaded");
+  console.log("PASS a one-sheet PDF reads only what it draws, is unaffected by a broken board, and equals the fully loaded one");
+  await page.keyboard.press("Escape");
+  // The next outside change places C1; while its new definition is read, the user edits R1 on the same sheet.
+  await page.evaluate(()=>holdRead("libraries/Capacitor.wlib"));
+  await page.evaluate(changed=>outsideChange(changed),changedLater);
+  await page.waitForFunction(()=>readHeld());
+  await page.evaluate(()=>{const r1=WaffleNavHost.doc().items.find(i=>i.id==="r1");WaffleNavHost.edit(()=>{r1.value="22k";},"Edit value",[r1.id]);});
+  await page.evaluate(()=>releaseRead());
+  await page.waitForFunction(()=>WaffleNavHost.folderProject().conflicts.has("root"),null,{timeout:10000})
+    .catch(()=>assert.fail("a sheet edited while its outside change was read is a conflict"));
+  assert.deepEqual(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref+"="+i.value)),["R1=22k","TP1=TP"],
+    "the edit made during the read stays; the disk version waits for review");
+  console.log("PASS an edit made while an outside change's definition is read is kept, and the change becomes a conflict");
+  // Its prompt, by the label a person reads: Keep my changes keeps the edit made here (R1 stays 22k; the disk version would
+  // put back 10k). The part the outside change added comes with it.
+  await page.getByRole("dialog",{name:"Document changed on disk"}).getByRole("button",{name:"Keep my changes",exact:true}).click();
+  await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size,null,{timeout:10000})
+    .catch(()=>assert.fail("Keep my changes resolves the conflict"));
+  assert.deepEqual(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref+"="+i.value)),["R1=22k","TP1=TP","C1=100n"],
+    "Keep my changes keeps the edit made here");
+  console.log("PASS Keep my changes keeps the edit made here");
+  assert.deepEqual(errors,[]);
+  await removedOutside(browser);
+ } catch(error) {
+  const state=await page.evaluate(()=>({status:document.querySelector("#status")?.textContent,
+    library:globalThis.WaffleNavHost?.project().library.map(d=>d.id)})).catch(()=>null);
+  console.error(state);
+  throw error;
+ } finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

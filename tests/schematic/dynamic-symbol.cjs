@@ -4,14 +4,15 @@
 // follows the pin count, and freeze() turns it into a normal library symbol.
 // Fixture: synthetic, built in the test.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "library-panel", "footprint-wizard", "dynamic-symbol"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "library-panel", "footprint-wizard", "dynamic-symbol"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, DS = WaffleDynamicSymbol;
+const defsOf = q => new Map(q.library.map(d => [d.id, d]));
 const near = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
 
 const p = A.project("Dynamic", []), sch = p.documents[0];
 const {def, part} = DS.place(p, sch, [20.3, 20.4]);
 assert.ok(DS.isDynamic(def) && def.dynamic.pins.length === 0);
-assert.deepEqual([part.x, part.y], [20.32, 20.32], "placed on the 2.54 mm grid");
+assert.deepEqual([part.x, part.y], [20.32, 20.32], "placed on the sheet's 1.27 mm snap grid");
 assert.equal(part.ref, "J1");
 assert.equal(def.footprint.pads.length, 1, "a one-pin header until pins exist");
 A.validate(p);
@@ -115,7 +116,70 @@ A.validate(p);
   r = DS.headless(q, {op: "freeze", designator: "J1"});
   assert.equal(r.dynamic, false);
   assert.deepEqual(DS.headless(q, {op: "list"}).connectors, []);
-  assert.throws(() => DS.headless(q, {op: "freeze", def_id: "nope"}), /not a dynamic connector/);
+  assert.throws(() => DS.headless(q, {op: "freeze", def_id: "nope"}), /def_id nope is no library definition/);
+}
+
+// 8. The sheet's snap grid places the connector and its parts (issue 379); the body keeps its 2.54 mm
+// sizes and growth, so pins stay where their wires are. Editor (place) and MCP (headless) share the rule.
+{
+  const sheet = o => { const q = A.project("Grid", []); Object.assign(q.documents[0], o); q.documents.splice(1, 0, Object.assign(A.sheet("schematic", "Sheet 2"), o)); return q; };
+  const pinsAt = (q, part) => A.pins(part, q.library.find(d => d.id === part.def), "schematic").map(x => [x.number, x.at]);
+  // A 1.27 mm sheet: the pointer's grid point, not the nearest 2.54 mm one; the edges stay on the sheet grid.
+  {
+    const q = sheet({grid: 1.27}), s = q.documents[0], {def, part} = DS.place(q, s, [29.3, 31.7]);
+    assert.deepEqual([part.x, part.y], [29.21, 31.75], "on the 1.27 mm grid at the pointer");
+    // The edges, as the wire tool reaches them: on the sheet grid.
+    const left = 24.13, top = 24.13;
+    assert.ok(near([part.x + def.dynamic.body[0], part.y + def.dynamic.body[1]], [left, top]));
+    // Wires ending on the sheet grid at the left edge, 2.54 mm apart, until the body has grown twice.
+    const h0 = def.dynamic.body[3], wires = [];
+    for (let k = 1; k <= 7; k++) {
+      const w = {id: A.id(), kind: "wire", points: [[left - 7.62, top + 2.54 * k], [left, top + 2.54 * k]]};
+      s.items.push(w); wires.push(w);
+      const before = pinsAt(q, part);
+      DS.settle(q, s);
+      assert.equal(def.dynamic.pins.length, k, "wire " + k + " adds a pin");
+      assert.deepEqual(pinsAt(q, part).slice(0, before.length), before, "growing moves no pin");
+    }
+    assert.ok(def.dynamic.body[3] >= h0 + 2 * 2.54 - 1e-9, "the body grew in 2.54 mm steps");
+    const net = A.connectivity(s, defsOf(q));
+    for (const [i, w] of wires.entries()) assert.equal(net.byPin.get(part.id + "/" + (i + 1)), net.byWire.get(w.id), "wire " + (i + 1) + " stays on its pin");
+    assert.deepEqual(WaffleERC.offGrid(s, s.items, defsOf(q)), [], "no off-grid pin or wire");
+    const gate = DS.addPart(q, def.id, q.documents[1], [70.0, 31.8]);
+    assert.deepEqual([gate.x, gate.y], [69.85, 31.75], "a new part follows the sheet grid too");
+  }
+  // A 1 mm sheet, and the MCP operations.
+  {
+    const q = sheet({grid: 1});
+    let r = DS.headless(q, {op: "place", x: 33.4, y: 36.8});
+    const part = q.documents[0].items.find(i => i.id === r.part_id);
+    assert.deepEqual([part.x, part.y], [33, 37], "on the 1 mm grid");
+    r = DS.headless(q, {op: "add_part", designator: r.designator, document_id: q.documents[1].id, x: 43.2, y: 37.1});
+    const gate = q.documents[1].items.find(i => i.id === r.part_id);
+    assert.deepEqual([gate.x, gate.y], [43, 37]);
+  }
+  // Snap off: the connector goes where the pointer is, as other parts do.
+  {
+    const q = sheet({grid: 1.27, snapGridOn: false}), {part} = DS.place(q, q.documents[0], [33.37, 37.91]);
+    assert.deepEqual([part.x, part.y], [33.37, 37.91]);
+  }
+  // A connector placed under the old rule (2.54 mm grid) on a 1.27 mm sheet: nothing moves when the sheet is
+  // settled again, its next part follows the sheet grid, and a new wire on its edge still adds a pin.
+  {
+    const q = sheet({grid: 1.27}), s = q.documents[0], {def, part} = DS.place(q, s, [0, 0]);
+    Object.assign(part, {x: 30.48, y: 33.02});
+    const left = part.x + def.dynamic.body[0], top = part.y + def.dynamic.body[1];
+    for (const k of [1, 2]) s.items.push({id: A.id(), kind: "wire", points: [[left - 5.08, top + 2.54 * k], [left, top + 2.54 * k]]});
+    DS.settle(q, s);
+    const saved = JSON.stringify(q), pins = pinsAt(q, part);
+    assert.equal(DS.settle(q, s), 0); assert.equal(JSON.stringify(q), saved, "settling again changes nothing");
+    const gate = DS.addPart(q, def.id, q.documents[1], [39.4, 31.7]);
+    assert.deepEqual([gate.x, gate.y], [39.37, 31.75]);
+    s.items.push({id: A.id(), kind: "wire", points: [[left - 5.08, top + 2.54 * 3 + 1.27], [left, top + 2.54 * 3 + 1.27]]});
+    DS.settle(q, s);
+    assert.equal(def.dynamic.pins.length, 3, "a wire on the 1.27 mm grid adds a pin");
+    assert.deepEqual(pinsAt(q, part).slice(0, 2), pins, "the old pins stay");
+  }
 }
 
 // The real editor's active- and background-sheet settle paths run in scripts/test-undo-editor.cjs.

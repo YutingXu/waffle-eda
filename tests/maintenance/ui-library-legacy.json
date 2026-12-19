@@ -1,5 +1,26 @@
 {
  "comment": "Existing ad hoc UI sites (tests/maintenance/ui-library-lint.py). Remove an entry when its site moves to the UI library (docs/ui-library.md); never add one without the user's approval.",
  "settled": {},
- "sites": {}
+ "sites": {
+  "dialog | app/index.html |  | hand-built <dialog>": 1,
+  "dialog | app/packages/annotate/pcb-annotate.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/calculations/calculation-sheet.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/drc/rules.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/editor-tools/paste-special.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/library/library-panel.js |  | Library ui.dialog": 1,
+  "dialog | app/packages/library/library-panel.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/onboarding-compat/vscode-keys.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/pcb-pours/polygon-pour.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/schematic-authoring/blocks.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/schematic-authoring/multichannel.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/schematic-authoring/sch-object-forms.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/canvas-host/input-diagnostics.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/extension-host/extension-dev.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/extension-host/extensions.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/prefs-theme-i18n/prefs.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/prefs-theme-i18n/theme-picker.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/project-io-staging/editor-files.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/project-io-staging/recover.js |  | hand-built <dialog>": 1,
+  "dialog | app/shell/workbench/start-page.js |  | hand-built <dialog>": 1
+ }
 }

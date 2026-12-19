@@ -91,13 +91,16 @@ globalThis.WaffleDynamicSymbol = (() => {
       dynamic: {body: [r6(-w / 2), r6(-h / 2), r6(w / 2), r6(h / 2)], rows, pitch: G, pins: []}};
     return rebuild(def);
   }
+  // Where a connector or one of its parts lands: on the sheet's snap grid, or at p with snap off. As in
+  // Altium Designer, the snap grid places the part and the symbol keeps its own (2.54 mm) sizes, so a
+  // 1.27 mm grid keeps the body edges, and so the pins wired to them, on the grid.
+  const sheetPoint = (doc, p) => { const g = A().snapStep(doc); return [A().snap(p?.[0] ?? 0, g), A().snap(p?.[1] ?? 0, g)]; };
   // Place a new dynamic connector (its own definition) at p on a schematic. Returns {def, part}.
   function place(project, doc, p, o = {}) {
     if (doc?.kind !== "schematic") fail("Dynamic connectors go on a schematic sheet.");
     const def = make(o);
     project.library.push(def);
-    const at = [A().snap(p?.[0] ?? 0, G), A().snap(p?.[1] ?? 0, G)];
-    const part = A().instantiate(project, def, at, o.angle || 0);
+    const part = A().instantiate(project, def, sheetPoint(doc, p), o.angle || 0);
     doc.items.push(part);
     return {def, part};
   }
@@ -200,7 +203,7 @@ globalThis.WaffleDynamicSymbol = (() => {
       if (ungated.length) touched?.push({doc: d, items: ungated});
     }
     rebuild(def);
-    const part = A().instantiate(project, def, [A().snap(p?.[0] ?? 0, G), A().snap(p?.[1] ?? 0, G)], 0, first);
+    const part = A().instantiate(project, def, sheetPoint(doc, p), 0, first);
     part.unit = dyn.parts;
     doc.items.push(part);
     touched?.push({doc, items: [part]}, {library: [def]});
@@ -235,13 +238,18 @@ globalThis.WaffleDynamicSymbol = (() => {
     const row = d => ({def_id: d.id, name: d.name, rows: d.dynamic?.rows, pins: (d.dynamic?.pins || d.symbol?.pins || []).map(p => ({number: p.number, name: p.name, x: p.x, y: p.y, side: p.orientation})),
       footprint_pads: d.footprint?.pads?.length || 0, dynamic: isDynamic(d)});
     const target = () => {
-      if (a.def_id) return defOf(project, a.def_id).id;
+      if (a.def_id) {
+        const d = project.library.find(x => x.id === a.def_id);
+        if (!isDynamic(d)) fail("def_id " + a.def_id + " is " + (d ? "not a dynamic connector" : "no library definition") + ". Op list lists the dynamic connector definitions.");
+        return d.id;
+      }
       if (a.designator) {
         for (const d of project.documents) for (const i of d.items) if (i.kind === "part" && i.ref === a.designator && isDynamic(project.library.find(x => x.id === i.def))) return i.def;
-        fail("No dynamic connector " + a.designator + ".");
+        fail("designator " + a.designator + " names no dynamic connector. Op list lists the dynamic connectors.");
       }
       fail("Give def_id or designator.");
     };
+    if (a.def_id != null || a.designator != null) target(); // refused when it names no dynamic connector, whatever the operation
     if (op === "list") return {connectors: project.library.filter(isDynamic).map(row)};
     if (op === "place") { const doc = sheet(); const r = place(project, doc, [a.x ?? 0, a.y ?? 0], {rows: a.rows, height: a.height, width: a.width, name: a.name}); return {document_id: doc.id, part_id: r.part.id, designator: r.part.ref, ...row(r.def)}; }
     if (op === "settle") { const doc = sheet(); return {document_id: doc.id, changes: settle(project, doc), connectors: project.library.filter(isDynamic).map(row)}; }
@@ -256,16 +264,10 @@ globalThis.WaffleDynamicSymbol = (() => {
   }
 
   // ------------------------------------------------------------------ editor UI
-  // The stylesheet loads with the first dialog (lazy.js loads scripts only for this module).
-  function ensureCss() {
-    if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/pcb-editing/component-classes.css"]')) return;
-    const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/pcb-editing/component-classes.css"; document.head.append(l);
-  }
   let H = null;
   // What a pin rename, renumbering or row change writes, for the undo journal: the connector's definition.
   const LIBRARY = def => [{library: [def]}];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, click, cls) { const b = el("button", text, cls); b.type = "button"; b.onclick = click; return b; }
   function selectedDynamic(host) {
     const p = host.project(), doc = host.doc(), sel = new Set(host.selection());
     const part = doc.items.find(i => sel.has(i.id) && i.kind === "part" && isDynamic(p.library.find(d => d.id === i.def)));
@@ -278,59 +280,69 @@ globalThis.WaffleDynamicSymbol = (() => {
     let made = null;
     host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]);
     host.select([made.part.id], made.part.id);
-    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic Connector Pins… renames, reorders and freezes them.");
+    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic connector pins… renames, reorders and freezes them.");
   }
-  function pinsDialog(host) {
+  // A banded dialog: the pins as a flush table (Pin, Name, Side, and the moves as row actions), the footprint and the
+  // header rows under it, the part's commands as footer utilities and a lone Close.
+  async function pinsDialog(host) {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
-    ensureCss();
-    const d = el("dialog", null, "work-dialog ds-dialog"); d.setAttribute("aria-label", "Dynamic Connector Pins");
-    const status = el("p", null, "ds-status"); status.setAttribute("role", "status");
-    const table = el("div", null, "ds-pins");
-    const say = t => { status.textContent = t || ""; };
-    const safe = fn => (...a) => { try { say(""); fn(...a); } catch (e) { say(e.message); } };
+    const K = await WaffleLazy.need("WaffleUIKit");
     const def = () => host.project().library.find(x => x.id === part.def);
+    let d = null, message = "";
+    // An error takes the footer status until the next edit.
+    const report = text => { message = text; paint(); };
+    const safe = fn => (...a) => { try { message = ""; fn(...a); } catch (e) { report(e.message); } };
+    const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr"), body = el("tbody"), thead = el("thead");
+    for (const [t, cls] of [["Pin", "is-number"], ["Name"], ["Side"], [""]]) head.append(el("th", t, cls));
+    head.children[1].style.inlineSize = "100%"; // the Name column takes the room the others leave
+    thead.append(head); table.append(thead, body);
+    const footprint = K.propRow("Footprint", "", {clip: true}), footprintName = footprint.querySelector(".ui-prop-value");
+    const rows = K.checkbox("Two-row header footprint", {onChange: safe(on => { host.edit(() => setRows(host.project(), part.def, on ? 2 : 1), undefined, LIBRARY(part.def)); paint(); })});
+    const edit = (cur, fn) => safe(() => { host.edit(() => fn(host.project(), cur.id), undefined, LIBRARY(cur)); paint(); });
     function paint() {
       const cur = def();
-      table.replaceChildren();
-      if (!isDynamic(cur)) { d.close(); return; }
+      if (!isDynamic(cur)) { d?.close(); return; }
       const pins = [...cur.dynamic.pins].sort((a, b) => natural(a.number, b.number));
-      if (!pins.length) table.append(el("p", "No pins yet. Draw a wire to the connector's edge to add one.", "ui-empty ds-empty"));
-      for (const p of pins) {
-        const row = el("div", null, "ds-row"), name = el("input");
-        name.value = p.auto ? "" : p.name; name.placeholder = p.name; name.setAttribute("aria-label", "Name of pin " + p.number);
-        name.onchange = safe(() => { host.edit(() => rename(host.project(), cur.id, p.number, name.value), undefined, LIBRARY(cur)); paint(); });
-        row.append(el("span", p.number, "ds-number"), name, el("small", p.orientation, "ds-side"),
-          button("↑", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, -1), undefined, LIBRARY(cur)); paint(); }), "ds-move"),
-          button("↓", safe(() => { host.edit(() => move(host.project(), cur.id, p.number, 1), undefined, LIBRARY(cur)); paint(); }), "ds-move"));
-        row.querySelectorAll(".ds-move").forEach((b, i) => b.setAttribute("aria-label", (i ? "Move down " : "Move up ") + "pin " + p.number));
-        table.append(row);
+      body.replaceChildren(...pins.map(p => {
+        const tr = el("tr"), name = K.field({value: p.auto ? "" : p.name, label: "Name of pin " + p.number}), moves = el("span", null, "ui-row-actions");
+        name.placeholder = p.name;
+        name.onchange = edit(cur, (project, id) => rename(project, id, p.number, name.value));
+        moves.dataset.reveal = "";
+        moves.append(K.iconButton("chevron-up", "Move up pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, -1))}),
+          K.iconButton("chevron-down", "Move down pin " + p.number, {size: "sm", run: edit(cur, (project, id) => move(project, id, p.number, 1))}));
+        const cells = [el("td", p.number, "is-number"), el("td"), el("td", p.orientation[0].toUpperCase() + p.orientation.slice(1)), el("td")];
+        cells[1].append(name); cells[3].append(moves); tr.append(...cells);
+        return tr;
+      }));
+      if (!pins.length) {
+        const tr = el("tr"), td = el("td"); td.colSpan = 4;
+        td.append(K.empty({text: "No pins yet. Draw a wire to the connector's edge to add one."})); tr.append(td); body.append(tr);
       }
-      rows.checked = cur.dynamic.rows === 2;
-      head.textContent = part.ref + " · " + pins.length + " pin" + (pins.length === 1 ? "" : "s") + " · footprint " + (cur.footprint?.name || "");
+      rows.querySelector("input").checked = cur.dynamic.rows === 2;
+      footprintName.textContent = cur.footprint?.name || "";
+      footprint.title = footprintName.textContent;
+      const status = message ? K.statusLine(message, {tone: "danger"}) : pins.length + " pin" + (pins.length === 1 ? "" : "s");
+      d?.update({status});
     }
-    const head = el("p", null, "ds-head");
-    const rowsLabel = el("label", null, "ds-rows"), rows = el("input"); rows.type = "checkbox";
-    rows.onchange = safe(() => { host.edit(() => setRows(host.project(), part.def, rows.checked ? 2 : 1), undefined, LIBRARY(part.def)); paint(); });
-    rowsLabel.append(rows, document.createTextNode(" Two-row header footprint"));
-    const foot = el("div", null, "work-actions");
-    const freezeBtn = button("Freeze as library symbol", safe(() => {
+    const close = (then) => () => { queueMicrotask(then); };
+    const actions = [];
+    if (host.act) actions.push({label: "Add part on another sheet…", role: "utility", run: close(() => host.act("dynamic-connector-add-part"))},
+      {label: "Finalise…", role: "utility", run: close(() => host.act("dynamic-connector-finalise"))});
+    else actions.push({label: "Freeze as library symbol", role: "utility", run: () => {
       let frozen = null;
       const touched = [];
-      host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched);
-      d.close();
+      try { host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched); }
+      catch (e) { report(e.message); return false; }
       host.info(frozen.name + " is now a normal library symbol.");
       const L = globalThis.WaffleLibrary;
-      if (L?.openSymbolEditor) L.openSymbolEditor({info: host.info, currentProject: host.project, edit: host.edit, placeDef: null}, host.project().library.find(x => x.id === frozen.id));
-    }));
-    // Finalise… and Add Part… (generic-parts-ui.js, loaded on first use through the editor's action gate).
-    if (host.act) { freezeBtn.textContent = "Finalise…"; freezeBtn.onclick = () => { d.close(); host.act("dynamic-connector-finalise"); };
-      foot.append(button("Add Part on Another Sheet…", () => { d.close(); host.act("dynamic-connector-add-part"); })); }
-    foot.append(freezeBtn, button("Done", () => d.close(), "is-primary"));
-    d.append(el("h2", "Dynamic Connector Pins"), head, el("p", "Pins are added where wires meet the body edge. Rename them here; ↑ ↓ renumber them (wires stay put).", "ds-help"), table, rowsLabel, status, foot);
-    document.body.append(d); d.addEventListener("close", () => { d.remove(); host.redraw?.(); }, {once: true});
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[head,table,rowsLabel,status], actions:foot});
-    paint(); d.showModal();
+      if (L?.openSymbolEditor) queueMicrotask(() => L.openSymbolEditor({info: host.info, currentProject: host.project, edit: host.edit, placeDef: null}, host.project().library.find(x => x.id === frozen.id)));
+    }});
+    actions.push({label: "Close", role: "primary"});
+    d = WaffleShell.dialog({title: "Dynamic connector pins · " + part.ref, frame: "banded", labelWidth: 120, actions, status: " ",
+      body: [el("p", "Pins are added where wires meet the body edge. Rename them here; the arrows renumber them (wires stay put)."), table, footprint, rows],
+      onClose: () => host.redraw?.()});
+    paint();
     return d;
   }
   let installed = false;
@@ -341,8 +353,8 @@ globalThis.WaffleDynamicSymbol = (() => {
     if (installed) return;
     installed = true;
     const NC = globalThis.WaffleNavCommon;
-    NC?.menuItem?.("place", "dynamic-connector", "Dynamic Connector", {after: "sch-power", scope: "schematic"});
-    NC?.menuItem?.("design", "dynamic-connector-pins", "Dynamic Connector Pins…", {after: "symbol-editor", scope: "schematic"});
+    NC?.menuItem?.("place", "dynamic-connector", "Dynamic connector", {after: "sch-power", scope: "schematic"});
+    NC?.menuItem?.("design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"});
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});

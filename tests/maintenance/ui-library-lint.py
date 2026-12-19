@@ -18,7 +18,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
   menu      a script or index.html marks a button as opening a menu (aria-haspopup "menu" or "true") but does not
             open it through the shared menu helpers, WaffleContextMenu.dropdown or WaffleNavCommon.actionMenu
             (or, in index.html, a menu bar summary, a submenu trigger, the Projects menu buttons or an
-            Active Bar tool group). The helpers make every menu button toggle: a second press closes the menu
+            Active Bar tool group, and a script line that gives an Active Bar tool group, .has-flyout, its
+            flyout state back). The helpers make every menu button toggle: a second press closes the menu
             and it stays closed, in WebKit too (tests/editor/browser-menu-toggle.js). MENU_OK lists the few
             surfaces with their own reviewed menu, with the reason;
   titlebar  a stylesheet pins a fixed surface to the top of the window (top, inset, inset-block or
@@ -30,6 +31,9 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             tests/editor/browser-titlebar-safe-area.cjs checks the same at runtime.
   hover     an app stylesheet changes a border on hover or gives hover feedback a duration other
             than --motion-instant, including transitions on the corresponding resting rule.
+  dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")), index.html declares one,
+            or the Library package opens one with its own ui.dialog, instead of opening it through
+            WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -113,7 +117,7 @@ def menu_findings(rel, text, html=False):
     helper = re.search(r"\.dropdown\(|\bactionMenu\(", text)
     for m in MENU_ATTR.finditer(text):
         line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.end())]
-        if helper or re.search(r"""["']menuitem["']|submenu-trigger""", line):
+        if helper or re.search(r"""["']menuitem["']|submenu-trigger|has-flyout""", line):
             continue
         yield "line " + str(text.count("\n", 0, m.start()) + 1)
 
@@ -282,7 +286,21 @@ def findings():
             found.append(("raw-css", rel, "", what))
         for what in menu_findings(rel, text, html=path.suffix == ".html"):
             found.append(("menu", rel, "", what))
+        for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
+            found.append(("dialog", rel, "", "hand-built <dialog>"))
+        for _ in LIBRARY_DIALOG.findall(text):
+            found.append(("dialog", rel, "", "Library ui.dialog"))
     return found
+
+
+# One definition of a dialog constructor and of a static <dialog>, shared with the dialog inventory.
+_INVENTORY = runpy.run_path(str(ROOT / "tests/editor/dialog-inventory.py"))
+HAND_BUILT_DIALOG, STATIC_DIALOG, LIBRARY_DIALOG = _INVENTORY["CONSTRUCTOR"], _INVENTORY["STATIC"], _INVENTORY["LIBRARY"]
+
+
+def hand_built_dialogs(text, *, html=False):
+    """Hand-built <dialog> elements (see the dialog rule above): one per construction call, or per tag in HTML."""
+    return (STATIC_DIALOG if html else HAND_BUILT_DIALOG).findall(text)
 
 
 def script_faces(text):
@@ -339,6 +357,16 @@ def self_test():
         ('const l = el("div", null, "ui-list");\n\n\n\n\nl.setAttribute("role", "listbox");\nrow.className = "ui-row";', 1),
         ('const l = el("div", null, "ui-list"); l.setAttribute("role", "listbox");\nrow.className = "my-item";', 1),
     ]
+    dialog_cases = [('const d = el("dialog", null, "x");', 1), ("d = K.el('dialog');", 1), ('document.createElement("dialog")', 1),
+                    ('elWithAttributes("dialog", null, "x", {})', 1), ('d.closest("dialog")', 0), ('WaffleShell.dialog({title})', 0),
+                    ('// The tab holds a non-modal <dialog open>.', 0), ('const dlg=mk("dialog",null,"x")', 1), ('node("dialog")', 1),
+                    ('element("dialog",null,"x")', 1), ('el(`dialog`)', 1), ('mynode("dialog")', 0), ('$el("dialog")', 0)]
+    for text, want in dialog_cases:
+        got = len(hand_built_dialogs(text))
+        assert got == want, f"ui-library-lint self-test: {got} hand-built dialog(s), expected {want}, in: {text!r}"
+    assert len(hand_built_dialogs('<dialog id="a"></dialog><dialogue>', html=True)) == 1
+    for text, want in [("ui.dialog({title})", 1), ("U.dialog(spec)", 1), ("WaffleShell.dialog({title})", 0), ("menu.dialog(x)", 0)]:
+        assert len(LIBRARY_DIALOG.findall(text)) == want, f"ui-library-lint self-test: Library ui.dialog count in {text!r}"
     for text, want in cases:
         got = len(list(home_made_listboxes(text)))
         assert got == want, f"ui-library-lint self-test: {got} home-made listbox(es), expected {want}, in: {text!r}"
@@ -419,7 +447,8 @@ def main():
     for k, n in sorted(counts.items()):
         if n > legacy.get(k, 0):
             kind, rel, sel, what = k.split(" | ", 3)
-            problems.append(f"FAIL {rel}: {kind}: {sel} {what} — use the UI library (docs/ui-library.md)")
+            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "use the UI library (docs/ui-library.md)"
+            problems.append(f"FAIL {rel}: {kind}: {sel} {what} — {fix}")
     for k, n in sorted(legacy.items()):
         if counts.get(k, 0) < n:
             problems.append(f"FAIL stale allow-list entry (site moved or changed; lower or delete it in tests/maintenance/ui-library-legacy.json): {k}")

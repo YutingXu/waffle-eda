@@ -264,6 +264,31 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   // T junctions.
   d.items.push({id: "t3", kind: "track", points: [[8, 5], [8, 9]], width: .15, layer: "Top", net: "A"});
   assert.ok(T.plan(d, defs, {tjunctions: true}).add.some(i => i.teardropTrack === "t3"));
+  // Where two same-net tracks run under the end, the first in board order is the anchor (a narrower
+  // one does not count); a selection that names only the later one picks it.
+  {
+    const j = {...d, items: [...d.items, {id: "u0", kind: "track", points: [[22, 30], [38, 30]], width: .1, layer: "Top", net: "A"}, {id: "u1", kind: "track", points: [[20, 30], [40, 30]], width: .3, layer: "Top", net: "A"},
+      {id: "u2", kind: "track", points: [[25, 30], [35, 30]], width: .3, layer: "Top", net: "A"}, {id: "u3", kind: "track", points: [[30, 34], [30, 30]], width: .15, layer: "Top", net: "A"}]};
+    const at = o => T.plan(j, defs, {tjunctions: true, ...o}).add.find(i => i.teardropTrack === "u3")?.teardropAnchor;
+    assert.equal(at({}), "u1@30,30");
+    assert.equal(at({scope: "selection", selection: ["u2"]}), "u2@30,30");
+  }
+  // T-junction search on the dense board: each free track end reads only the segments in its grid cells
+  // (every same-net segment of the board before: 33,003,785 nearSegment calls at 4,883 tracks).
+  {
+    const {d: big, defs: bigDefs} = makeWaffleBenchmarkBoard(40), tracks = big.items.filter(i => i.kind === "track");
+    for (const t of tracks) t.net = "N" + (t.id.length % 3);
+    for (let k = 0; k < tracks.length; k += 7) {
+      const t = tracks[k], m = [(t.points[0][0] + t.points[1][0]) / 2, (t.points[0][1] + t.points[1][1]) / 2];
+      big.items.push({id: "stub" + k, kind: "track", layer: t.layer, net: t.net, width: Math.min(t.width, .15), points: [[m[0] + 1.5, m[1] + 1.5], m]});
+    }
+    let calls = 0; const near = A.nearSegment;
+    A.nearSegment = (...a) => (calls++, near(...a));
+    let p; try { p = T.plan(big, bigDefs, {tjunctions: true, clearance: false}); } finally { A.nearSegment = near; }
+    const junctions = p.add.filter(i => String(i.teardropAnchor).includes("@")).length;
+    assert.equal(junctions, Math.ceil(tracks.length / 7), "a teardrop at every stub");
+    assert.ok(calls <= 2 * junctions, calls + " nearSegment calls for " + junctions + " junctions");
+  }
   // Gerber: teardrops plot as conductor regions on the track's layer.
   const proj = A.project("td", []); proj.documents = [d]; T.apply(d, T.plan(d, defs, {}));
   const model = WaffleFabOutputs.analyse(proj, d.id);
@@ -272,6 +297,30 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   // DRC raises no false violations for them (same net).
   const r = WaffleRules.drc(d, defs, WaffleRules.defaults());
   assert.ok(!r.violations.some(v => /teardrop/i.test(v.title || "")));
+}
+// Teardrops are copper (Waffle.keepoutBlocks kind "copper"): a track-only keep-out lets one through, a
+// copper keep-out stops it, across its outline (big), touching it (small) or lying wholly inside it
+// clear of the outline (inside: only the interior check sees it). The DRC
+// (WafflePCBDraw.keepoutViolations) finds no teardrop in a keep-out.
+{
+  require(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"));
+  const run = (points, restrictions, diameter = 1, width = .2) => {
+    const d = A.sheet("pcb", "TD"); d.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+    d.items.push({id: "v1", kind: "via", x: 5, y: 5, diameter, drill: .4, net: "A", layer: "Multi"},
+      {id: "t1", kind: "track", points: [[5, 5], [12, 5]], width, layer: "Top", net: "A"},
+      {id: "ko", kind: "graphic", layer: "Top", keepout: true, width: 0, closed: true, fill: true, points, keepoutRestrictions: restrictions});
+    const p = T.plan(d, defs0, {style: "straight"}); T.apply(d, p);
+    assert.deepEqual(WafflePCBDraw.keepoutViolations(d, defs0, {limit: Infinity}).filter(v => p.add.some(a => a.id === v.id)), [], "no teardrop in a keep-out");
+    return p.add.length;
+  };
+  const defs0 = new Map(), bits = A.keepoutBits;
+  for (const [name, pts] of [["big", [[5.3, 4], [7, 4], [7, 6], [5.3, 6]]], ["small", [[5.9, 4.8], [6.1, 4.8], [6.1, 4.88], [5.9, 4.88]]]]) {
+    assert.equal(run(pts, bits.track), 1, name + ": a track-only keep-out lets the teardrop through");
+    assert.equal(run(pts, bits.copper), 0, name + ": a copper keep-out stops the teardrop");
+  }
+  const inside = [[6.5, 5.5], [7, 5.5], [7, 5.8], [6.5, 5.8]];
+  assert.equal(run(inside, bits.via, 3, .5), 1, "inside: a via-only keep-out lets the teardrop through");
+  assert.equal(run(inside, bits.copper, 3, .5), 0, "inside: a copper keep-out stops the teardrop");
 }
 
 // ---------------------------------------------------------------- flipped board camera (canvas.js after integration)
@@ -1149,5 +1198,26 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     for (const k of ["document", "Option", "WaffleNavHost"]) if (savedDom[k] === undefined) delete globalThis[k]; else globalThis[k] = savedDom[k];
   }
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+}
+// The flip ghost of a part on an alternate footprint previews that footprint mirrored, the same pads the flip
+// then stores; flipping back previews the original alternate.
+{
+  const pad = (number, x, y) => ({number, x, y, w: .8, h: .5, shape: "rect", layer: "Top"});
+  const base = {name: "BASE", pads: [pad("1", -1, 0), pad("2", 1, 0)], shapes: []};
+  const alt = {name: "ALT", pads: [pad("1", -2.5, .4), pad("2", 2.5, .4)], shapes: []};
+  const proj = A.project("ghost");
+  proj.library = [{id: "two", name: "Two", prefix: "U", footprint: base, footprints: [base, alt]}];
+  const doc = {id: "b", kind: "pcb", name: "Board", items: [{id: "u1", kind: "part", def: "two", ref: "U1", x: 10, y: 5, angle: 0, layer: "Top", footprintName: "ALT"}]};
+  proj.documents = [doc];
+  const defs = () => new Map(proj.library.map(d => [d.id, d]));
+  const pads = (fp, part) => fp.pads.map(q => [q.number, ...A.world([q.x, q.y], part).map(n => +n.toFixed(6)), q.layer]);
+  const preview = E.previewDef(defs().get("two")), ghost = {...doc.items[0], def: preview.id, layer: "Bottom"};
+  const previewed = pads(A.placedFootprint(new Map([[preview.id, preview]]), ghost), ghost);
+  assert.deepEqual(previewed.map(r => r[1]), [12.5, 7.5], "the ghost shows the alternate's pads, mirrored");
+  E.flip(doc, proj, ["u1"]);
+  const part = doc.items[0], flipped = pads(A.placedFootprint(defs(), part, doc), part);
+  assert.deepEqual(flipped, previewed, "the flip stores the footprint its ghost previewed");
+  const back = {...part, def: defs().get(part.def).mirrorOf, layer: "Top"};
+  assert.deepEqual(A.placedFootprint(defs(), back, doc).name, "ALT", "flipping back previews the original alternate");
 }
 console.log("PASS pcb-edit");

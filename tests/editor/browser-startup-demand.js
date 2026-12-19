@@ -207,7 +207,7 @@ async function physicalConnectivityDemand(browser) {
       const title = action === "add-pcb" ? "Add PCB layout" : "New project";
       await page.locator("dialog[open]").getByRole("textbox",{name:title,exact:true}).waitFor();
       assert.equal(requests.length,0,"the dialog opens while physical connectivity is cold");
-      await page.locator("dialog[open]").getByRole("button",{name:action === "add-pcb" ? "Add" : "Apply",exact:true}).click();
+      await page.locator("dialog[open]").getByRole("button",{name:action === "add-pcb" ? "Add" : "Create",exact:true}).click();
       await page.waitForFunction(action => {
         const h = WaffleNavHost;
         return action === "add-pcb" ? h.doc().kind === "pcb" : h.project().name === "Untitled";
@@ -357,7 +357,7 @@ module.exports = async browser => {
   await fresh(browser, async page => {
     await demo(page);
     const position = await page.evaluate(() => {
-      if (globalThis.WaffleCrossProbe) throw Error("Cross Probe is already loaded");
+      if (globalThis.WaffleCrossProbe) throw Error("Cross probe is already loaded");
       const h = WaffleNavHost;
       const board = h.doc(), sheet = h.project().documents.find(d => d.kind === "schematic");
       const rect = h.canvas().getBoundingClientRect();
@@ -463,7 +463,7 @@ module.exports = async browser => {
   }
   console.log("PASS cold Welcome in both power modes, Escape to editor, F5 net colours, and Nets through Window");
   console.log("PASS default Preferences caret and opted-in numeric entry on the first click");
-  console.log("PASS cold Cross Probe gesture, Cross Select menu, Nets table, and Altium file open");
+  console.log("PASS cold Cross probe gesture, Cross Select menu, Nets table, and Altium file open");
 };
 
 module.exports.historyDemand = historyDemand;

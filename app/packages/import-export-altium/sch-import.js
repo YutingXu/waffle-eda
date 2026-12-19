@@ -12,6 +12,7 @@ globalThis.WaffleSCH = (() => {
   const delta = (a,b) => [a[0]-b[0],a[1]-b[1]];
   const path = (points,closed=false,fill=false) => ({kind:"path",style:"body",points,closed,fill});
   const KINDS = R.COMPONENT_KIND_FROM_CODE;
+  const NOERC_SYMBOLS={"thick cross":"cross","thin cross":"thinCross","small cross":"thinCross",checkbox:"checkbox",triangle:"triangle"};
   const KIND_NAMES={mechanical:"mechanical",graphical:"graphical",netTie:"net tie",netTieNoBom:"net tie (no BOM)",standardNoBom:"standard (no BOM)",jumper:"jumper"};
   const recordNames={3:"IEEE symbols",5:"Bézier curves",7:"polygons",9:"pie charts",10:"rounded rectangles",11:"elliptical arcs",15:"hierarchical sheet symbols",16:"sheet entries",18:"ports",22:"No ERC markers",26:"buses",28:"text frames",30:"embedded images",32:"sheet names",33:"sheet filenames",37:"bus entries",39:"sheet templates",43:"parameter sets",45:"models",209:"notes",211:"compile masks",215:"harness connectors",216:"harness entries",217:"harness types",218:"signal harnesses",225:"blankets"};
   function properties(text) { return WaffleAltiumRecords.properties(text, true, false); }
@@ -102,6 +103,8 @@ globalThis.WaffleSCH = (() => {
   function stroke(r,fallback="#800000"){
     return {ink:ink(r.COLOR,fallback),width:pens[numeric(r.LINEWIDTH)]||smallPen,fill:ink(r.AREACOLOR,"#ffffb0")};
   }
+  // Altium leaves a false flag out of the sheet record. Without a sheet record the defaults (on) hold.
+  const sheetFlag=(r,key)=>r.RECORD===undefined||isTrue(r[key]);
   function sheetSettings(r) {
     const standard=sheetSizes[numeric(r.SHEETSTYLE)]||sheetSizes[0];
     let [w,h]=standard.map(v=>v*.254);
@@ -112,8 +115,11 @@ globalThis.WaffleSCH = (() => {
       family:(r["FONTNAME"+i]||"Arial").slice(0,100),size:Math.max(.4,Math.min(50,numeric(r["SIZE"+i],10)*.2032)),
       bold:isTrue(r["BOLD"+i]),italic:isTrue(r["ITALIC"+i]),underline:isTrue(r["UNDERLINE"+i])
     };
+    // Altium writes BORDERON like the grid flags, only when on, so absent means the border is off. It is
+    // read as on here only because Waffle draws zones inside the border (zoneLayout): the three Mosaic
+    // template sheets leave BORDERON out, and Altium still draws their zones, which are not tied to the border.
     return {width:w,height:h,paper:ink(r.AREACOLOR,"#fffff8"),border:r.BORDERON===undefined||isTrue(r.BORDERON),
-      grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:r.VISIBLEGRIDON===undefined||isTrue(r.VISIBLEGRIDON),
+      grid:mm(r,"VISIBLEGRIDSIZE")||2.54,showGrid:sheetFlag(r,"VISIBLEGRIDON"),
       zonesX:Math.max(1,Math.min(32,numeric(r.CUSTOMXZONES,6))),zonesY:Math.max(1,Math.min(26,numeric(r.CUSTOMYZONES,4))),
       zones:r.SHEETNUMBERSPACESIZE!==undefined?numeric(r.SHEETNUMBERSPACESIZE)>0:!isTrue(r.HIDEZONES),
       font:fonts,frame:[]};
@@ -180,7 +186,14 @@ globalThis.WaffleSCH = (() => {
       const sheet=records.find(r=>Number(r.RECORD)===31)||{};
       const settings=appearance?sheetSettings(sheet):null;
       if(settings && textPlacement && streams && doc)settings.textPlacement=textPlacement;
-      if(doc&&settings){doc.schDrawing=settings;if(mm(sheet,"SNAPGRIDSIZE")>0)doc.grid=mm(sheet,"SNAPGRIDSIZE");}
+      if(doc&&settings){
+        // The snap grid and the electrical (hotspot) grid, whose size is the capture range.
+        doc.schDrawing=settings;
+        if(mm(sheet,"SNAPGRIDSIZE")>0)doc.grid=mm(sheet,"SNAPGRIDSIZE");
+        if(!sheetFlag(sheet,"SNAPGRIDON"))doc.snapGridOn=false;
+        if(mm(sheet,"HOTSPOTGRIDSIZE")>0)doc.electricalGrid=mm(sheet,"HOTSPOTGRIDSIZE");
+        if(!sheetFlag(sheet,"HOTSPOTGRIDON"))doc.electricalGridOn=false;
+      }
       const fonts=settings?.font||[], sheetParams=new Map();
       const pinFont=textPlacement===2 && doc && fonts[numeric(sheet.SYSTEMFONT,1)-1];
       let activeLibraryRoot=-1,recognized=0;
@@ -558,10 +571,15 @@ globalThis.WaffleSCH = (() => {
           recognized++;continue;
         }
         if(t===22 && doc && !c){
-          const symMap=["cross","thinCross","triangle","circle","checkbox"];
-          const sym=r.SYMBOL!=null?symMap[numeric(r.SYMBOL)]:undefined;
+          // Altium names the symbol (Thin Cross, Thick Cross, Small Cross, Checkbox, Triangle).
+          const symbol=String(r.SYMBOL??"").trim().toLowerCase();
+          const sym=NOERC_SYMBOLS[symbol]??(/^\d+$/.test(symbol)?["cross","thinCross","triangle","circle","checkbox"][+symbol]:undefined);
           const color=r.COLOR!=null?ink(r.COLOR,"#ff0000"):undefined;
           const checks=r.SUPPRESSALL==="F"&&typeof r.SPECIFICVIOLATION==="string"&&r.SPECIFICVIOLATION.trim()?r.SPECIFICVIOLATION.split(/[,;]+/).map(s=>s.trim()).filter(Boolean):undefined;
+          // A No ERC limited to some violation kinds or connection pairs names Altium's ERC checks,
+          // which Waffle's checks do not match; it suppresses every check here.
+          const only=r.SUPPRESSALL==="F"&&[r.ERRORKINDSETTOSUPPRESS,r.CONNECTIONPAIRSTOSUPPRESS].map(v=>String(v??"").replace(/^"|"$/g,"").trim()).filter(Boolean).join("; ");
+          if(only&&!checks?.length)approximated("No ERC limited to "+only+" suppresses every check.");
           addItem({id:A.id(),kind:"noerc",...xy(position),...(checks?.length?{checks}:{}),...(sym&&sym!=="cross"?{symbol:sym}:{}),...(color&&color!=="#ff0000"?{color}:{})},idx);
           recognized++;continue;
         }
@@ -665,10 +683,9 @@ globalThis.WaffleSCH = (() => {
         const params=c.params,param=name=>params[c.paramNames[name.toUpperCase()]];
         // Gates of a multi-part library symbol: Altium counts part 0 (shared) in PARTCOUNT.
         if(libraryStream && c.partCount>2){const top=Math.max(c.partCount-1,...c.symbol.pins.map(p=>p.part||0),...c.symbol.shapes.map(s=>s.part||0));if(top>1)c.symbol.parts=top;}
-        let value=param("Value")||param("Comment")||param("Part Number")||c.name;
+        const value=R.componentValue(param,c.name);
         // "=Name" and "=\"Two words\"" name another parameter (A.fieldReference).
         const named=text=>text.startsWith("=")?A.fieldReference?.(text)?.name??text.slice(1):null;
-        if(value.startsWith("="))value=param(named(value))||param("Part Number")||c.name;
         // Undo the placed instance rotation, and its mirror, before sharing its library geometry:
         // a SchDoc stores a component's records where they are drawn on the sheet. Waffle places a
         // part by reflecting its local X and then turning it (part.mirror, part.angle; see

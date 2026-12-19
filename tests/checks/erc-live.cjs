@@ -118,8 +118,15 @@ async function workerTopology() {
     const net = graph.nets.find(n => n.pins.some(p => p.doc === child));
     const pin = net.pins.find(p => p.doc === child);
     assert.ok(child.items.includes(pin.part), "the hydrated pin references its live part");
+    // Cross-probe reads parts, pins, wires and net tags from this hierarchy (WaffleCrossProbe): the compiler's lookups.
+    const lookups = h => [...h.byInstance].map(([id, g]) => [id, g.instance.id, ...[g.byPin, g.byWire, g.byTag].map(m => [...m].sort())]);
+    const locals = h => h.nets.map(n => [...n.local].map(({inst, net}) => [inst.id, net.names, [...net.pins].map(p => p.i.id + "/" + p.pin.number)]));
+    assert.deepEqual(lookups(graph), lookups(fresh.hierarchy));
+    assert.ok(lookups(graph).some(([, , pins, wires, tags]) => pins.length && wires.length && tags.length));
+    assert.deepEqual([...graph.byDoc].map(([id, g]) => [id, g.instance.id]), [...fresh.hierarchy.byDoc].map(([id, g]) => [id, g.instance.id]));
+    assert.deepEqual(locals(graph), locals(fresh.hierarchy));
     assert.deepEqual(reply.result.messages.map(key), fresh.messages.map(key));
     console.log("ok - shared worker topology and ERC parity through repeated sheet instances");
   } finally {H.compileCached = compile; N.summary = summary; U.reset();}
 }
-globalThis.__testDone = workerTopology().catch(error => {console.error(error); process.exitCode = 1;});
+require("../support/async-suite.cjs")(workerTopology);

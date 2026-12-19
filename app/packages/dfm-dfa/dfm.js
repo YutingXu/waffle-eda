@@ -5,7 +5,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
-// DFM Check (Tools › DFM Check, and the DFM gate of File › Release…), driven by a fab preset's limits
+// DFM Check (Tools › DFM check, and the DFM gate of File › Release…), driven by a fab preset's limits
 // (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix.
 //
 //   WaffleDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
@@ -254,10 +254,32 @@ globalThis.WaffleDFM = (() => {
       if (policy.faces?.[mask.face] === false) continue;
       const geom = M.aperture(mask, land, policy, ruleDefault);
       if (!geom || !(geom.w > 0 && geom.h > 0)) continue;
-      const {core, r} = M.openingShape(geom, base.at);
-      openings.push(feat({...base, side: mask.face.toLowerCase(), via: mask.via, nonConvex: geom.shape === "custom"}, core, r));
+      const {core, r} = M.openingShape(geom, base.at), {by, rule} = M.decide(mask, policy);
+      const decided = by === "rule" ? "rule “" + rule + "”" : by === "own" ? (mask.via ? "the via's own tenting" : "the pad's own mask settings") :
+        "the Gerber output settings" + (mask.via ? " (vias not tented)" : "");
+      openings.push(feat({...base, side: mask.face.toLowerCase(), via: mask.via, nonConvex: geom.shape === "custom", decided: base.label + " by " + decided}, core, r));
     }
     return openings;
+  }
+  const openedBy = (...openings) => " Opened: " + [...new Set(openings.map(o => o.decided))].join("; ") + ".";
+  // A stand-alone check reads the openings as the board's first own output job set with a Gerber
+  // output plots them, as the release gate reads its set; with none, as the export's defaults. A set
+  // for another board is not read; one that cannot be resolved (a missing panel) is passed over, and report(text)
+  // says so in the check's notes.
+  function maskPolicies(project, doc, report) {
+    const J = globalThis.WaffleOutputJobs;
+    if (!J || !globalThis.WaffleFabOutputs) {
+      if (project?.outputJobs?.length) report("Mask openings follow the Gerber export defaults: the output job sets were not loaded.");
+      return [M.DEFAULTS];
+    }
+    for (const set of J.list(project)) {
+      if (set.board && set.board !== doc.id || !Array.isArray(set.outputs)) continue;
+      try {
+        const artwork = J.gerberMaskContext(project, set);
+        if (artwork?.board === doc) return artwork.settle();
+      } catch (e) { report("Mask openings pass over the output job set “" + set.name + "”: " + (e?.message || e)); }
+    }
+    return [M.DEFAULTS];
   }
 
   function createCache() { return {items: new Map(), hits: 0, misses: 0}; }
@@ -325,11 +347,11 @@ globalThis.WaffleDFM = (() => {
     if (want.has("ring")) ringChecks(F, L, add);
     const copperGrid = grid(F.copper, 2);
     if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, edges, want);
-    if (o.maskPolicies?.length !== 0 && MASK_CHECKS.some(c => want.has(c)) && F.openings.length) {
+    const policies = MASK_CHECKS.some(c => want.has(c)) && F.openings.length ? o.maskPolicies || maskPolicies(o.project, doc, text => notes.push(text)) : [];
+    if (policies.length) {
       const {candidates, rules} = maskCandidates(doc, F.openings, o.project);
-      const boardPolicy = {maskExpansion: L.maskExpansion || 0, tentVias: false};
-      for (const policy of o.maskPolicies || [boardPolicy]) {
-        const openings = maskFeatures(candidates, policy, policy.outputs ? rules?.defaultExpansion : undefined);
+      for (const policy of policies) {
+        const openings = maskFeatures(candidates, policy, rules?.defaultExpansion);
         const openGrid = grid(openings, 2);
         const report = policy.outputs ? (check, level, text, id, at, extra) => add(check, level, text, id, at, {...extra, outputs: policy.outputs}) : add;
         if (want.has("maskWeb") || want.has("maskSliver") || want.has("maskTrace")) mask(openings, L, report, openGrid, copperGrid, edges, want);
@@ -504,14 +526,14 @@ globalThis.WaffleDFM = (() => {
           if (done.has(k)) continue;
           done.add(k);
           const d = gap(o, q);
-          if (d > EPS && d + EPS < L.maskWeb) add("maskWeb", "warning", "Mask web " + mm(d) + " between " + o.label + " and " + q.label + " on the " + o.side + " (minimum " + mm(L.maskWeb) + ").", o.id, o.at, {otherId: q.id, maskSide: o.side, actual: d, required: L.maskWeb});
+          if (d > EPS && d + EPS < L.maskWeb) add("maskWeb", "warning", "Mask web " + mm(d) + " between " + o.label + " and " + q.label + " on the " + o.side + " (minimum " + mm(L.maskWeb) + ")." + openedBy(o, q), o.id, o.at, {otherId: q.id, maskSide: o.side, actual: d, required: L.maskWeb});
         }
       }
     }
     if (want.has("maskSliver") && L.maskWeb > 0 && edges.length) for (const o of openings) {
       let d = Infinity;
       for (const e of edges) if (boxGap(o.box, e.box) < L.maskWeb) d = Math.min(d, gap(o, e));
-      if (d > EPS && d + EPS < L.maskWeb) add("maskSliver", "warning", "Mask sliver " + mm(d) + " between " + o.label + " and the board edge on the " + o.side + " (minimum " + mm(L.maskWeb) + ").", o.id, o.at, {maskSide: o.side, actual: d, required: L.maskWeb});
+      if (d > EPS && d + EPS < L.maskWeb) add("maskSliver", "warning", "Mask sliver " + mm(d) + " between " + o.label + " and the board edge on the " + o.side + " (minimum " + mm(L.maskWeb) + ")." + openedBy(o), o.id, o.at, {maskSide: o.side, actual: d, required: L.maskWeb});
     }
     if (want.has("maskTrace") && L.maskToTrace > 0) for (const o of openings) {
       if (o.via) continue;
@@ -519,7 +541,7 @@ globalThis.WaffleDFM = (() => {
       for (const c of copperGrid.near(o.box, L.maskToTrace)) {
         if (c.kind !== "track" || c.span[0] !== k || c.net && c.net === o.net) continue;
         const d = gap(o, c);
-        if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(d) + " from the " + o.side + " mask opening of " + o.label + " (minimum " + mm(L.maskToTrace) + ").", c.id, o.at, {otherId: o.id, maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
+        if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(d) + " from the " + o.side + " mask opening of " + o.label + " (minimum " + mm(L.maskToTrace) + ")." + openedBy(o), c.id, o.at, {otherId: o.id, maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
       }
     }
   }
@@ -534,7 +556,7 @@ globalThis.WaffleDFM = (() => {
         const d = gap(s, o);
         if (d + EPS >= need) continue;
         done.add(k);
-        add("silkPad", "warning", s.label + (d <= EPS ? " overlaps the mask opening of " + o.label + ": it will be clipped." : " is " + mm(d) + " from the mask opening of " + o.label + " (minimum " + mm(need) + ")."), s.id, s.core[0], {otherId: o.id, actual: d, required: need, maskSide: o.side});
+        add("silkPad", "warning", s.label + (d <= EPS ? " overlaps the mask opening of " + o.label + ": it will be clipped." : " is " + mm(d) + " from the mask opening of " + o.label + " (minimum " + mm(need) + ").") + openedBy(o), s.id, s.core[0], {otherId: o.id, actual: d, required: need, maskSide: o.side});
       }
     }
   }
@@ -650,7 +672,7 @@ globalThis.WaffleDFM = (() => {
       let L = limitsFor(project, doc, null);
       if (!L && FP) {
         const p = FP.list().filter(x => !x.variant).sort((a, b) => Math.abs(a.layers - (host.copperLayers?.()?.length || 2)) - Math.abs(b.layers - (host.copperLayers?.()?.length || 2)))[0];
-        if (p) { L = FP.limits(p.id); host.info("No fab preset on this board: checking against " + p.name + " (Design › Fab Preset… sets one)."); }
+        if (p) { L = FP.limits(p.id); host.info("No fab preset on this board: checking against " + p.name + " (Design › Apply fab profile… sets one)."); }
       }
       if (!L) { host.info("No fab preset is available to check against."); return; }
       const result = run(doc, host.defs(), L, {project, cache: cacheFor(doc)});
@@ -669,9 +691,13 @@ globalThis.WaffleDFM = (() => {
     const FP = globalThis.WaffleFabPresets;
     const L = a.preset ? FP?.limits(a.preset) : limitsFor(p, doc, null) || (FP && FP.limits(FP.list().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id));
     if (!L) throw Error(a.preset ? "Unknown fab preset " + a.preset + "." : "No fab preset is loaded.");
+    // An empty or unknown selection would check nothing and read as a pass; the DFM dialog always checks all.
+    const names = CHECKS.map(c => c.id), bad = (a.checks || []).filter(c => !names.includes(c));
+    if (a.checks && (!a.checks.length || bad.length)) throw Error("checks " + (bad.length ? "has no DFM check " + bad.join(", ") : "is empty") +
+      ". Leave it out to run every check, or choose from " + names.join(", ") + ".");
     const r = run(doc, null, L, {project: p, checks: a.checks});
     const limit = Math.max(1, Math.min(a.limit || 200, 5000));
-    return {document_id: doc.id, preset: L.preset, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, notes: r.notes, ms: r.ms,
+    return {document_id: doc.id, preset: L.preset, passed: !r.counts.error && !r.skippedTraces.length, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
       issues: r.issues.slice(0, limit).map(i => ({check: i.check, level: i.level, text: i.text, fix: i.fix, id: i.id, at: i.at})), truncated: r.issues.length > limit};
   }
   return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, createCache, headless, attach, geometry: Object.freeze({gap, feat, segSeg})});

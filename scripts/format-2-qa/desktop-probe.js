@@ -197,7 +197,7 @@ if (trial.mode === "draft-create" || trial.mode === "draft-reopen") {
   const offers=await session.listDrafts();
   check(offers.length===1 && !h.isDirty(),"The committed state was not separate from the draft");
   const offered=offers[0], decision=trial.decision;
-  const label={keep:"Keep for Later",separate:"Open as Separate Copy",restore:"Restore Draft",discard:"Discard Draft"}[decision];
+  const label={keep:"Keep for later",separate:"Open as separate copy",restore:"Restore draft",discard:"Discard draft"}[decision];
   const button=[...recovery().querySelectorAll("button")].find(b=>b.textContent===label);
   check(button,"The actual recovery UI did not offer "+label);
   button.click();

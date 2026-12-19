@@ -3,22 +3,23 @@
 // compatibility notes for this release and for an available one.
 //
 // - Off by default. No network request is made until the user turns on "Check for updates"
-//   (Help › Check for Updates…, preference general.updateCheck), and then at most once a day.
+//   (Help › Check for updates…, preference general.updateCheck), and then at most once a day.
 // - The check reads waffle-release.json and its detached Ed25519 signature (.sig) from the latest
 //   GitHub Release and verifies the signature with PUBLIC_KEY, embedded below. With no key (the
 //   placeholder until the maintainer sets one) nothing is fetched and nothing is trusted; a
 //   manifest whose signature is missing or wrong is ignored.
 // - A download starts only on click; its size and SHA-256 must match the signed manifest. Then
 //   the file is handed to the user (a save panel) to run the platform's installer, or, where the
-//   host can install it (WaffleHost.capabilities.installUpdate: the Windows portable zip and the
-//   Linux .deb), Install Update hands the signed manifest and the bytes to the host, which checks
-//   them again itself before it asks to restart (native/windows/src/Core/SelfUpdate.cs,
-//   native/linux/self_update.py). Rolling back is documented in docs/upgrading.md.
+//   host can install it (WaffleHost.capabilities.installUpdate: the macOS app's ZIP, the Windows
+//   portable zip and the Linux .deb), Install update hands the signed manifest and the bytes to the
+//   host, which checks them again itself before it asks to restart (native/macos/Updater.swift,
+//   native/windows/src/Core/SelfUpdate.cs, native/linux/self_update.py). Rolling back is
+//   documented in docs/upgrading.md.
 //
 // The loader requests startup() on a version change or when an opted-in daily check is due.
 globalThis.WaffleUpdate = (() => {
   const G = globalThis;
-  const APP_VERSION = "0.8.5";             // app/about.js VERSION (tests/update-check.cjs keeps them equal)
+  const APP_VERSION = "0.8.7";             // app/about.js VERSION (tests/update-check.cjs keeps them equal)
   // Ed25519 public key that signs release manifests: 64 hex digits from
   // `scripts/release-manifest.py keygen`. Empty: update checks are not available in this build.
   const PUBLIC_KEY = "";
@@ -39,19 +40,19 @@ globalThis.WaffleUpdate = (() => {
     "update.other_format": "Waffle {app} saves projects in format {format}. This build uses format {installed}.",
     "update.api_ok": "Extensions using apiVersion {api} still work.",
     "update.api_update": "Extensions using apiVersion {api} need an update for Waffle {app} (it provides apiVersion {apis}\u0029.",
-    "update.available_status": "Waffle {version} is available. Help › Check for Updates…",
+    "update.available_status": "Waffle {version} is available. Help › Check for updates…",
     "update.updated": "Updated from Waffle {from} to {to}.",
     "update.version_notes": "Waffle {version}. {notes}",
-    "update.here": "Waffle {version} · project format {format} · extension API {api}",
+    "update.version": "Waffle {version}",
     "update.up_to_date": "Waffle {version} is up to date.",
     "update.available": "Waffle {version} is available.",
     "update.available_on": "Waffle {version} is available ({date}\u0029.",
     "update.download": "Download {file} ({size} MB)",
-    "update.install": "Install Update ({size} MB)",
+    "update.install": "Install update ({size} MB)",
     "update.downloading": "Downloading {file}…",
     "update.saved": "Checked and saved. {how}",
     "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}.",
-    "update.installs_on_click": "Waffle installs an update only when you click Install Update. To go back to this version later, see {where}."
+    "update.installs_on_click": "Waffle installs an update only when you click Install update. To go back to this version later, see {where}."
   });
 
   // ---- versions --------------------------------------------------------------------------------------
@@ -342,7 +343,7 @@ globalThis.WaffleUpdate = (() => {
       do { if (!await waitForNotes(doc, pending)) return; }
       while (!visible(doc) || doc.querySelector("dialog[open]"));
       if (!pending()) return;
-      const d = W.open(G.WaffleNavHost);
+      const d = await W.open(G.WaffleNavHost);
       const list = d?.querySelector?.(".whats-new-list");
       if (!d?.open || !list) return;
       const box = el("div", null, "update-notes");
@@ -354,65 +355,75 @@ globalThis.WaffleUpdate = (() => {
     } catch {}
   }
   // o: as check() (tests); the app passes nothing.
-  function open(host, o = {}) {
+  async function open(host, o = {}) {
     const S = G.WaffleShell;
     if (!S?.dialog) { host?.info?.(t("update.version_notes", {version: APP_VERSION, notes: notes().join(" ")})); return null; }
-    const toggle = el("input", null, "ui-checkbox"); toggle.type = "checkbox"; toggle.checked = enabled(); toggle.id = "update-check-auto";
-    const label = el("label", "Check for updates once a day (contacts github.com)", "ui-checkbox-row"); label.prepend(toggle);
-    const status = el("div", null, "update-status"); status.setAttribute("role", "status");
-    const result = el("div", null, "update-result");
-    const now = el("button", "Check Now"); now.type = "button"; now.disabled = !toggle.checked;
-    now.title = "Turn on update checks first. Nothing is sent until you do.";
-    toggle.onchange = () => { G.WafflePrefs?.set?.(PREF, toggle.checked); now.disabled = !toggle.checked; };
-    const here = el("div", null, "update-here");
-    here.append(el("p", t("update.here", {version: APP_VERSION, format: format(), api: api()})));
-    for (const n of notes()) here.append(el("p", n, "side-note"));
+    const K = await G.WaffleLazy.need("WaffleUIKit");
+    const [opens, extensions] = notes();
+    // Once the host answers "restarting", Waffle is quitting: nothing may start a second check or install.
+    let restarting = false;
+    const now = K.button("Check now", {variant: "quiet", size: "sm", disabled: !enabled(), title: "Turn on update checks first. Nothing is sent until you do."});
+    const toggle = K.switchRow("Check daily", {checked: enabled(), hideLabel: true, onChange: on => { G.WafflePrefs?.set?.(PREF, on); now.disabled = !on || restarting; }});
+    toggle.querySelector("input").id = "update-check-auto";
+    // Checking…, the answer or an error; a check that cannot run is a warning notice.
+    const status = el("div", null, "update-status"), result = el("div", null, "update-result");
+    status.setAttribute("role", "status");
+    const say = (text, warning) => status.replaceChildren(...(!text ? [] : warning ? [K.notice({tone: "warning", text})] : [el("p", text)]));
+    const mb = a => Math.max(1, Math.round(a.size / 1048576));
     now.onclick = async () => {
-      now.disabled = true; status.textContent = "Checking…"; result.replaceChildren();
+      now.disabled = true; say("Checking…"); result.replaceChildren();
       try {
         const r = await check(o);
         writeState({...readState(), lastCheck: Date.now(), latest: r.manifest?.app});
-        if (r.status === "unavailable") { status.textContent = r.reason; return; }
-        if (r.status === "up-to-date") { status.textContent = t("update.up_to_date", {version: APP_VERSION}); return; }
+        if (r.status === "unavailable") { say(r.reason, true); return; }
+        if (r.status === "up-to-date") { say(t("update.up_to_date", {version: APP_VERSION})); return; }
         const m = r.manifest;
-        status.textContent = t(m.published ? "update.available_on" : "update.available", {version: m.app, date: m.published});
+        say(t(m.published ? "update.available_on" : "update.available", {version: m.app, date: m.published}));
         const list = el("ul", null, "update-notes"); for (const n of [...(m.notes || []), ...r.notes]) list.append(el("li", n));
         result.append(list);
         const mine = m.assets.filter(a => a.platform === platform()), shown = mine.length ? mine : m.assets;
+        // Install only for the one download the host names for this version; otherwise its reason, and Download.
         const can = await installer(m.app, o), named = can?.canInstall ? m.assets.filter(a => a.name === can.asset) : [];
         if (named.length === 1) {
-          const a = named[0], b = el("button", t("update.install", {size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
+          const a = named[0], b = K.button(t("update.install", {size: mb(a)}));
           b.onclick = async () => {
-            b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
-            let restarting = false;
+            b.disabled = true; say(t("update.downloading", {file: a.name}));
             try {
               const done = await install(a, r.signed, o);
               restarting = done?.outcome === "restarting";
-              status.textContent = restarting ? "Restarting Waffle…" : done?.outcome === "download" ? done.reason : "Install cancelled.";
-            } catch (e) { status.textContent = e.message; }
-            // Once Waffle is quitting, a second click must not start a second install.
+              if (restarting) say("Restarting Waffle…");
+              else if (done?.outcome === "download") say(done.reason, true);
+              else say("Install cancelled.");
+            } catch (e) { say(e.message, true); }
             finally { b.disabled = restarting; if (restarting) now.disabled = true; }
           };
           result.append(b);
-        } else if (can?.reason) result.append(el("p", can.reason, "side-note"));
+        } else if (can?.reason) result.append(el("p", can.reason));
         for (const a of shown) {
-          const b = el("button", t("update.download", {file: a.name, size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
+          const b = K.button(t("update.download", {file: a.name, size: mb(a)}));
           b.onclick = async () => {
-            b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
-            try { const d = await download(a, o); status.textContent = d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."; }
-            catch (e) { status.textContent = e.message; }
+            b.disabled = true; say(t("update.downloading", {file: a.name}));
+            try { const d = await download(a, o); say(d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."); }
+            catch (e) { say(e.message, true); }
             finally { b.disabled = false; }
           };
           result.append(b);
         }
-        result.append(el("p", t(named.length === 1 ? "update.installs_on_click" : "update.never_installs", {where: ROLLBACK}), "side-note"));
-      } catch (e) { status.textContent = e.message; }
-      finally { now.disabled = !toggle.checked; }
+        result.append(el("p", t(named.length === 1 ? "update.installs_on_click" : "update.never_installs", {where: ROLLBACK})));
+      } catch (e) { say(e.message, true); }
+      finally { now.disabled = !enabled() || restarting; }
     };
-    if (!(o.publicKey ?? PUBLIC_KEY)) status.textContent = "This build has no release signing key, so it can\u2019t check for updates. Your version and its compatibility are shown above.";
-    return S.dialog({title: "Check for Updates", className: "update-dialog", body: [here, label, now, status, result], actions: [
-      {label: "What’s New", run: () => { G.WaffleLazy?.need?.("WaffleWhatsNew").then(W => W.open(host)).catch(() => {}); }},
-      {label: "Close", primary: true}]}); // i18n-ignore: common button
+    if (!(o.publicKey ?? PUBLIC_KEY)) say("This build has no release signing key, so it can\u2019t check for updates.", true);
+    return S.dialog({title: "Check for updates", className: "update-dialog", labelWidth: 120, body: [
+      K.section("This version", {},
+        K.propRow("Version", t("update.version", {version: APP_VERSION})),
+        K.propRow("Project format", format(), {help: opens}),
+        K.propRow("Extension API", String(api()), {help: extensions})),
+      K.section("Updates", {actions: [now]},
+        K.propRow("Check daily", toggle, {help: "Contacts github.com once a day. Nothing is sent until you turn this on."}), status, result)],
+    actions: [
+      {label: "What’s new", role: "utility", run: () => { G.WaffleLazy?.need?.("WaffleWhatsNew").then(W => W.open(host)).catch(() => {}); }},
+      {label: "Close", role: "primary"}]}); // i18n-ignore: common button
   }
   G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
   return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, readManifest, signatureText, check, notes, download,

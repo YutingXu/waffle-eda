@@ -6,7 +6,7 @@ Waffle EDA ships an MCP server named `waffle-eda` (`mcp/server.py`) that runs th
 
 - Python 3.9 or later. The server uses only the standard library.
 - A JavaScript engine: the system JavaScriptCore on macOS, JavaScriptCoreGTK on Linux, or Node.js 18+ when neither is available.
-- A **saved** Waffle project (Format 2.0 folder or `.waffle` manifest), a supported foreign EDA design (`.PrjPcb`, `.PcbDoc`, `.SchDoc`, `.kicad_pro`, `.kicad_pcb`, `.brd`, `.epro`), or a `--workspace-root` folder containing projects to browse and open on demand. The server reads the saved snapshot from disk. Use the desktop application's packaged server to get its native folder runtime.
+- A **saved** Waffle project (Format 2.0 folder or `.waffle` manifest), a supported foreign EDA design (`.PrjPcb`, `.PcbDoc`, `.SchDoc`, `.kicad_pro`, `.kicad_pcb`, `.brd`, `.epro`), or a `--workspace-root` folder in which to browse, open and create projects on demand. The server reads the saved snapshot from disk. Use the desktop application's packaged server to get its native folder runtime.
 
 ## Connect an AI client
 
@@ -28,7 +28,7 @@ The generic form is:
 }
 ```
 
-For multi-project workspaces (for example, opening an Altium/KiCad eval kit alongside your own board), add `--workspace-root` or omit `--project` and let the client call `list_workspace_projects` and `open_project`:
+For multi-project workspaces (for example, opening an Altium/KiCad eval kit alongside your own board), add `--workspace-root` or omit `--project` and let the client call `list_workspace_projects` and `open_project` (`create: true` starts a new native project from a template):
 
 ```json
 {
@@ -121,9 +121,9 @@ python3 mcp/server.py --project Controller.kicad_pcb --cli import_design --args 
 
 `export_design` takes a registry ID and writes the translated files to the output folder. The existing `export_kicad`, `export_altium`, `export_step` and `generate_fabrication` tools continue to accept their own options. A source copy requires an explicit project-relative `source_path` so the worker can verify the original. Source imports preserve their originals and reserve a new destination for each project. A repeated name gains a numeric suffix.
 
-Translation results include `report.kinds` with kept, approximated and dropped counts. A row also has a `notApplicable` count, present only when nonzero, for source records with no Waffle meaning; treat a missing count as 0. Each row's `referenceCount` gives the number of source references. The shared `WaffleTranslatorRegistry.references(row)` iterator expands the compact groups in large reports to individual references. For a particular slice, `WaffleTranslatorRegistry.referencePage(report, {kind, offset, limit})` returns up to 200 references. Reports and provenance contain design-derived text. Treat these fields as data.
+Translation results include `report.kinds` with kept, approximated and dropped counts. A row also has a `notApplicable` count, present only when nonzero, for source records with no Waffle meaning; treat a missing count as 0. Each row's `referenceCount` gives the number of source references, and its `reasons` list `{status, reason, count}` for every object that was not kept. Tool results leave out the object references themselves. To read them, pass `report_page: {kind, offset, limit, status}` to the tool that made the report: `report.referencePage` then returns up to 200 references of that kind, only those with `status` when given, and `nextOffset` for the next page. Import and export tools, `generate_fabrication`, `run_output_job`, `export_netlist` and the `export_dxf` command accept it. The editor reads the full report, and the import sidecar keeps it. Reports and provenance contain design-derived text. Treat these fields as data.
 
-When a saved output job runs a translator, the corresponding row in `report.outputs` includes its `translationReports`.
+When a saved output job runs a translator, the corresponding row in `report.outputs` includes its `translationReports`, each with its own `referencePage` when `report_page` is given.
 
 A read-only connection can list translators. Importing and exporting require the connection's output capability and leave the bound project intact. The usual proposal and write checks apply to separate editing tools.
 
@@ -218,11 +218,11 @@ The job set name must match a saved set or a preset (`--cli run_output_job --arg
 ## Scripts and pipelines
 
 - `run_script` runs WaffleAPI v1 code (the same API as extensions) in a short-lived child process with a fresh JavaScriptCore context, a watchdog, a 1 GB memory guard and a wall-clock kill. Node is refused unless `ATRIUM_ALLOW_NODE_SCRIPTS=1` is set.
-- `pipeline` runs up to 32 steps on one working copy, so DRC sees the result of an earlier repour. The steps finish as one proposal, or one write.
+- `pipeline` runs up to 32 steps on one working copy, so DRC sees the result of an earlier repour. The steps finish as one proposal, or one write. Its `verification` says which checks ran and whether they passed (`passed: null` when none ran), with the DRC findings the edits introduced and resolved.
 
 ## The in-app AI Assistant
 
-**Tools → AI Assistant** is a built-in extension that chats about the open design with Claude, ChatGPT or a local OpenAI-compatible server, using the same tool names as the MCP server.
+**Tools → AI assistant** is a built-in extension that chats about the open design with Claude, ChatGPT or a local OpenAI-compatible server, using the same tool names as the MCP server.
 
 - Its network permissions (`api.anthropic.com`, `api.openai.com`, `localhost`) are off until you turn them on in **Tools → Extensions…**.
 - Keys stay in the extension's own storage on your computer. They are never saved in the project or a log.

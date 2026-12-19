@@ -22,7 +22,6 @@ type WaffleGen<K extends string> = K extends keyof WaffleGenerated ? WaffleGener
 
 /** A File the host picked; library files picked for reloading carry their canonical path. */
 type HostFile = File & {path?: string};
-interface HostSaveResult { saved?: boolean; path?: string; base?: string; token?: string; gitToken?: string; [k: string]: unknown; }
 /**
  * window.WaffleHost exists only inside the native apps (WKWebView, WebKitGTK, WebView2), and is
  * frozen. In a browser it is undefined: always test `globalThis.WaffleHost` (or `?.`) first.
@@ -40,7 +39,6 @@ interface WaffleHostAPI {
   macShortcutBadge?(node: HTMLElement, visual: HTMLElement, spoken: string): void;
   open(extensions?: string[], options?: {into?: boolean}): Promise<HostFile[]>;
   finishedOpening(success: boolean): void;
-  acceptProject(file: File): void;
   acceptHistorySource(files: File[]): void;
   importSaveKey?(file: File): string | null;
   bindImportSave?(selection: {file: File; files?: File[]}): string | null;
@@ -53,7 +51,6 @@ interface WaffleHostAPI {
   rememberImportExport?(selection: {file: File; destination: string}): Promise<boolean>;
   recalledImportExport?(selection: {file: File}): Promise<{destination: string; name: string} | null>;
   forgetImportExport?(selection: {file: File}): Promise<boolean>;
-  readonly projectPath: string | null;
   readonly folderGitGrant?: string | null;
   readonly historyPath: string | null;
   readonly projectGeneration: number;
@@ -72,13 +69,6 @@ interface WaffleHostAPI {
   exportFile(name: string, data: string | Uint8Array, options?: {diagnostics?: boolean}): Promise<unknown>;
   printPDF(name: string, bytes: Uint8Array): Promise<unknown>;
   exportBinaryCopy(name: string, bytes: Uint8Array, file: File): Promise<unknown>;
-  /** True when the project was saved. */
-  save(name: string, text: string): Promise<boolean>;
-  readonly baseToken: string | null;
-  readonly savedToken: string | null;
-  saveInPlace(payload: {text: string} | {patch: unknown; compact?: boolean}): Promise<HostSaveResult>;
-  compactProject(): Promise<{compacted: boolean; [k: string]: unknown}>;
-  openedProjectText(): Promise<string | null>;
   /** Lock and presence sidecars beside the adopted native project. */
   collabLocks?(grant?: string): Promise<{session: string; machine: string; now: number; project?: {size: number; modified: number; inode?: number}; locks: {key: string; text: string; modified: number}[]}>;
   collabLockWrite?(grant: string, key: string, data: Record<string, unknown>, mode: "create" | "replace" | "takeover"): Promise<{written: boolean; exists?: boolean; missing?: boolean; owner?: boolean}>;
@@ -98,14 +88,9 @@ interface WaffleHostAPI {
     rendererTerminations?: Partial<Record<"exited" | "unresponsive" | "browserExited" | "memoryLimit" | "terminated", number>>;
   } | null>;
   startRecoverySession(session: string): void;
-  pendingCrashRecovery(): Promise<unknown> | null;
-  restoreCrashProject(path: string): Promise<boolean>;
   recentFiles(): unknown[];
   refreshRecentFiles(): Promise<unknown[]>;
   openRecent(entry: {path: string} | string, options?: {activate?: boolean}): Promise<HostFile[]>;
-  writeRecovery(text: string | {hunks: unknown[]; size: number; length: number}): Promise<unknown>;
-  pendingRecovery(): Promise<unknown>;
-  discardRecovery(): Promise<unknown>;
   readFile(path: string): Promise<HostFile>;
   /** run:external (app/external-tools.js): programs the user chose; the host keeps the paths. */
   externalToolList(): Promise<{platform: string; tools: Record<string, {path: string; name: string}>}>;
@@ -209,8 +194,12 @@ interface WaffleModelAPI {
   };
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
+  /** A pin orientation's body-to-tip direction in the symbol's own axes. */
+  readonly PIN_DIR: Readonly<Record<string, readonly number[]>>;
   /** A symbol pin's line, inversion bubble and clock wedge, each marked pinArt. */
   pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
+  /** The pin names and numbers a definition shows on the sheet (its stored pin text), or none. */
+  shownPinText(def: any): any[];
   padNumericSpec(field: string): {unit: string; storageUnit?: string; min?: number; max?: number; period?: number; nanometres?: boolean; positiveWrap?: boolean; omitZero?: boolean} | undefined;
   padDimensions<T extends {w: number; h: number; drill?: number; layer?: string}>(pad: T, field: "w" | "h" | "drill", value: number): T;
   /** Point identity at 0.1 µm. */
@@ -255,6 +244,8 @@ interface WaffleModelAPI {
   arcPoint(arc: {c:readonly number[]; r:number}, angle: number): Point;
   arcSweep(arc: {start:number; end:number; ccw:boolean}): number;
   arcProjection(arc: Omit<CircularArc, "kind"|"c"> & {c:readonly number[]}, step?: number): Point[];
+  /** The arc as a native project file holds it: centre and radius to 1 nm, start and sweep to the nanodegree. */
+  fileArc<T extends CircularArc>(arc: T): T;
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
   /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
   boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
@@ -276,6 +267,8 @@ interface WaffleModelAPI {
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
+  /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */
+  findPart(doc: {name: string; items: Item[]}, key: string, arg?: string): PartItem;
   childSheet<D extends DocumentBase>(project: {documents?: D[]} | null | undefined, doc: {id?: string} | null | undefined, symbol: {sheet?: string} | null | undefined): D | null;
   pristineImportPlaceholder(doc: DocumentBase): boolean;
   isOffsheet(item: {kind: string; schPaint?: any}): boolean;
@@ -285,6 +278,12 @@ interface WaffleModelAPI {
   footprintsOf(def: Definition | undefined | null): FootprintDef[];
   /** The footprint a part uses: its `footprintName` (or the name given) among the definition's footprints, else the active one. */
   resolveFootprint(def: Definition | undefined | null, item?: string | {footprintName?: unknown} | null): FootprintDef | null;
+  /** The footprint a placed part uses (resolveFootprint), a legacy-saved mirror definition's pads read corrected. */
+  placedFootprint(defs: Map<string, Definition> | Record<string, Definition> | undefined | null, part: {def?: string; footprintName?: unknown} | undefined | null, doc?: WaffleDocument | DocumentBase | null): FootprintDef | null;
+  /** The definition with the placed footprint (placedFootprint) in it, for helpers that take a whole definition. */
+  placedDefinition(defs: Map<string, Definition> | Record<string, Definition> | undefined | null, part: {def?: string; footprintName?: unknown} | undefined | null, doc?: WaffleDocument | DocumentBase | null): Definition | undefined;
+  /** The definition a mirror definition was derived from, when its stored geometry is still that derivation. */
+  retainedMirrorSource(def: Definition | undefined | null): string | null;
   /** The symbol, or on a board the footprint `item` resolves to (resolveFootprint). */
   geometries(def: Definition | undefined | null, kind: DocumentKind, item?: string | {footprintName?: unknown} | null): Geometry | undefined;
   /** A symbol's display mode names ("Normal", "De Morgan", ...). */
@@ -326,8 +325,35 @@ interface WaffleModelAPI {
   nextRef(proj: Project, prefix: string): string;
   /** A new part for `def` at p, with the next free designator (or other's ref, value and link). */
   instantiate(proj: Project, def: Definition, p: Point, angle?: number, other?: {ref?: string; value?: string; link?: string} | null): Built<PartItem, "kind">;
+  /** A later gate takes its package's link, value and parameters; the given value and parameters win. */
+  joinGate<T extends object>(item: T, pkg: any, own?: {value?: string; parameters?: Record<string, any>}): T;
+  /** Designates pasted parts: the gates of one copied package keep one new designator (allocate gives it) and join its first gate. */
+  packageRefs(defs: Map<string, Definition>): (item: PartItem, sourceRef: string | undefined, allocate: () => string) => void;
   /** A wire's connecting vertices: its ends and bends, without collinear pass-through points (app/model.js). */
   wireVertices<T extends readonly number[]>(points: readonly T[]): T[];
+  /** The kinds isNetTag accepts. */
+  readonly NET_TAG_KINDS: readonly string[];
+  /** Net label, power port, port or off-sheet connector: an object whose text names the net at its point. */
+  isNetTag(item: unknown): boolean;
+  /** The net name a net tag gives its point; "" for a bus name, a harness port or any other object. */
+  netTagName(item: unknown): string;
+  /** The net one object is on; on a sheet nets() gives the connectivity a wire, net tag or junction is read from. */
+  itemNet(doc: {kind?: string; items?: Item[]} | null | undefined, item: Item | null | undefined, nets?: () => Partial<SheetConnectivity> | null | undefined): string;
+  /** A board's stored scope: the IDs of the sheets Update PCB was run for, or "*" when none is stored. */
+  boardScope(project: Project, board: WaffleDocument | DocumentBase | null | undefined): "*" | string[];
+  /** The IDs of the schematic sheets a board implements (its stored scope, or every sheet no other board's scope claims). */
+  boardSheets(project: Project, board: WaffleDocument | DocumentBase | null | undefined): Set<string>;
+  /** The same for a scope the board would have: "*" or sheet IDs. */
+  scopeSheets(project: Project, scope: "*" | readonly string[], board?: WaffleDocument | DocumentBase | null): Set<string>;
+  /** The keys placed parts are matched by: their links, and their designators upper-cased. */
+  partKeys(items: readonly {link?: string; ref?: string}[]): {links: Set<string>; refs: Set<string>};
+  /** Whether keys from partKeys hold a part, by one of its links or else its designator. */
+  holdsPart(keys: {links: Set<string>; refs: Set<string>}, part: {link?: string; links?: readonly string[]; ref?: string}): boolean;
+  /** The populated boards with no stored scope: they share the sheets no stored scope claims. */
+  sharedBoards(project: Project): (WaffleDocument | DocumentBase)[];
+  /** What a board expects: its sheets, the keys other shared boards hold, and whether it expects a part of its sheets. */
+  boardExpects(project: Project, board: WaffleDocument | DocumentBase, scope?: "*" | string[]): {sheets: Set<string>; away: {links: Set<string>; refs: Set<string>} | null; print: string;
+    expects(part: {link?: string; links?: readonly string[]; ref?: string}): boolean};
   connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
@@ -350,6 +376,11 @@ interface WaffleModelAPI {
   sameGroups(a: Map<string, string>, b: Map<string, string>): boolean;
   /** Number of non-zero wire arms meeting at `p` along `points`. */
   wireArms(p: Point, points: Point[]): number;
+  /** Where a schematic object touches a wire electrically: pins, junction, non-bus net label, net sources. */
+  terminalContacts(item: Item, defs: Map<string, Definition>): Point[];
+  /** What a check examined, the same on every check result: documents (count and IDs), checks or rules (count and names), objects read. */
+  examined(documents: Array<string | {id: string; items?: unknown[]}>, checks: Iterable<string>, objects?: number):
+    {documents: number; checks: number; objects: number; document_ids: string[]; check_names: string[]};
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
   /** True for a zero-length wire carrying an implicit power join (implicitNet: true). */
@@ -421,7 +452,7 @@ interface WaffleIOAPI {
   /** The streams of an OLE compound file (Altium binary documents), by lower-case path. */
   streams(bytes: Uint8Array, lazyModels?: boolean): AltiumStreams;
   modelLinks<F extends {name: string}>(all: ImportResult[], designs: F[], files: F[], pathOf?: (file: F) => string):
-    IterableIterator<{asset: {id: string; file: string; stepText?: string}, f: F, parsed: ImportResult}>;
+    IterableIterator<{asset: {id: string; file: string; stepText?: string; zlib?: string}, f: F, parsed: ImportResult}>;
   modelNotes(parsed: ImportResult, count: number): void;
   serializer(): Promise<any>;
   pickFile(exts: string[], options?: {doc?: Document}): Promise<File | null>;
@@ -450,6 +481,8 @@ interface WaffleConnectivityAPI {
   inspect(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, journal?: WaffleGen<"WaffleUndoStore">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The whole pass without the per-document cache (the reference for inspect; tests). */
   inspectFull(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
+  /** The copper islands as the full pass joins them (pads, contacts, the stored pours' links unless pours is false; net ties not resolved). */
+  islands(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {project?: Project; rules?: unknown; pours?: boolean}): {id: string; net: string; kind: string; anchors: {at: Point}[]}[][];
   /** A fill outline split into convex pieces, or null when it is degenerate. */
   fillPieces(points: Point[]): Point[][] | null;
   /** Inclusive copper layer indices for a track, via or pad, or null when it has no copper span. */
@@ -473,6 +506,7 @@ declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
 declare var WaffleAutoWire: WaffleGen<"WaffleAutoWire">; // app/packages/schematic-authoring/auto-wire.js
 declare var WaffleBars: WaffleGen<"WaffleBars">; // app/shell/workbench/bars.js
+declare var WaffleBoardMarks: WaffleGen<"WaffleBoardMarks">; // app/packages/editor-tools/board-marks.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
 declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/schematic-authoring/channel-tabs.js
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
@@ -527,6 +561,7 @@ declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
 declare var WaffleODBCard: WaffleGen<"WaffleODBCard">; // app/packages/fab-outputs/release-odb.js
 declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
 declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
+declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js
 declare var WafflePaneHost: WaffleGen<"WafflePaneHost">; // app/shell/workbench/pane-host.js
 declare var WaffleParameterManager: WaffleGen<"WaffleParameterManager">; // app/packages/schematic-authoring/parameter-manager.js
 declare var WafflePartChoices: WaffleGen<"WafflePartChoices">; // app/packages/bom/part-choices.js
@@ -865,6 +900,10 @@ declare var WaffleGeometryReceipts: {
     {features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[]; ambiguous: boolean};
   boardItemBounds(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
     ((item: Item) => import("../app/kernel/geometry/resolved-geometry").Bounds | null) | null;
+  boardItemGeometry(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
+    ((item: Item) => {bounds: import("../app/kernel/geometry/resolved-geometry").Bounds | null;
+      features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[];
+      bores: readonly {bore: import("../app/kernel/geometry/resolved-geometry").Bore; bounds: import("../app/kernel/geometry/resolved-geometry").Bounds}[]}) | null;
   ownerBounds(view: import("../app/kernel/geometry/resolved-geometry").GeometryView,
     owner: import("../app/kernel/geometry/resolved-geometry").Owner): import("../app/kernel/geometry/resolved-geometry").Bounds | null;
 } | undefined;

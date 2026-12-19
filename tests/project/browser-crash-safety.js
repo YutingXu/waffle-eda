@@ -2,7 +2,7 @@
 
 // Crash safety in a real browser: a command that throws halfway leaves no half-applied change and no
 // undo step; an uncaught error in Waffle's own code is logged without project data and told once in
-// the status bar (no dialog); Help › Crash Diagnostics shows a report that can be copied or saved;
+// the status bar (no dialog); Help › Crash diagnostics shows a report that can be copied or saved;
 // a hung pool worker is stopped and the editor stays responsive.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -66,7 +66,7 @@ module.exports = async function crashSafety(browser) {
     await reported;
     const told = await page.evaluate(() => ({infos: window.__infos.filter(m => /Internal error/.test(m)), counts: WaffleDiagnostics.failures()}));
     assert.equal(told.infos.length, 1, "repeated failures are told once: " + JSON.stringify(told.infos));
-    assert.match(told.infos[0], /Internal error\. See Help › Troubleshooting › Crash Diagnostics/);
+    assert.match(told.infos[0], /Internal error\. See Help › Troubleshooting › Crash diagnostics/);
     assert.equal(told.counts.javascriptErrors, 4, "two handled and two uncaught failures count once each");
     assert.ok(!JSON.stringify(told).includes("Secret"), "notice and counters contain no message");
     errors.length = 0; // the two deliberate uncaught errors
@@ -112,12 +112,12 @@ module.exports = async function crashSafety(browser) {
       });
       assert.deepEqual(traffic, {marks: 0, commands: 0}, action + " leaves Undo bookkeeping untouched");
     };
-    // 3. Help › Troubleshooting › Crash Diagnostics: one exact preview, then explicit Copy and Save.
+    // 3. Help › Troubleshooting › Crash diagnostics: one exact preview, then explicit Copy and Save.
     await openHelp("crash-diagnostics");
     const dialog = page.locator("dialog.diagnostics-dialog[open]");
     await dialog.waitFor();
-    await page.waitForFunction(() => /waffle-diagnostics/.test(document.querySelector("dialog.diagnostics-dialog[open] textarea")?.value || ""));
-    const text = await dialog.locator("textarea").inputValue();
+    await page.waitForFunction(() => /waffle-diagnostics/.test(document.querySelector("dialog.diagnostics-dialog[open] .ui-code-block")?.textContent || ""));
+    const text = await dialog.locator(".ui-code-block").textContent();
     const report = JSON.parse(text);
     const version = await fs.readFile(path.join(__dirname, "../../app/VERSION"), "utf8");
     assert.deepEqual(report.applicationVersion, version.trim().split(".").map(Number));
@@ -145,11 +145,12 @@ module.exports = async function crashSafety(browser) {
       navigator.clipboard.writeText = async () => { throw new Error(secret); };
       document.execCommand = command => {
         if (command !== "copy") return false;
-        const preview = document.activeElement;
-        window.__diagnosticProbe.copies.push(preview.value.slice(preview.selectionStart, preview.selectionEnd));
+        const data = new DataTransfer();
+        document.dispatchEvent(new ClipboardEvent("copy", {clipboardData: data}));
+        window.__diagnosticProbe.copies.push(data.getData("text/plain"));
         return true;
       };
-      document.querySelector("dialog.diagnostics-dialog[open] textarea").value = secret;
+      document.querySelector("dialog.diagnostics-dialog[open] .ui-code-block").textContent = secret;
     }, marker);
     await dialog.getByRole("button", {name: "Copy report"}).click();
     await page.waitForFunction(() => window.__diagnosticProbe.copies.length === 2);
@@ -160,7 +161,7 @@ module.exports = async function crashSafety(browser) {
     assert.deepEqual(await page.evaluate(() => window.__diagnosticProbe.exports),
       [{name: "waffle-diagnostics.json", text, diagnostics: true}]);
     await dialog.getByRole("button", {name: "Clear error counts"}).click();
-    const clearedText = await dialog.locator("textarea").inputValue();
+    const clearedText = await dialog.locator(".ui-code-block").textContent();
     const cleared = Object.fromEntries(Object.keys(report.recordedEditorFailures).map(key => [key, "none"]));
     assert.deepEqual(JSON.parse(clearedText), {...report, recordedEditorFailures: cleared});
     assert.equal(await page.evaluate(() => window.__diagnosticProbe.native), 1, "clearing reuses the existing host snapshot");
@@ -176,7 +177,14 @@ module.exports = async function crashSafety(browser) {
     const input = page.locator("dialog.input-diagnostics-dialog[open]");
     await input.waitFor();
     await page.waitForFunction(() => window.__diagnosticProbe.input.includes("read"));
-    const localText = await input.getByRole("textbox", {name: "Input events"}).inputValue();
+    // F6 cycles the editor's parts (dock.js parts()); the input panel is not one of them, as before it moved to the
+    // library frame. Including it is an option for the owner.
+    await page.evaluate(() => WaffleNavHost.canvas().focus());
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("F6");
+      assert.equal(await input.evaluate(d => d.contains(document.activeElement)), false, "F6 never moves into Input diagnostics");
+    }
+    const localText = await input.getByRole("log", {name: "Input events"}).textContent();
     assert.match(localText, /NSTouch began.*touch scheme/);
     assert.ok(!localText.includes(marker));
     assert.equal(await input.getByRole("button", {name: "Copy", exact: true}).count(), 0);
@@ -188,7 +196,7 @@ module.exports = async function crashSafety(browser) {
     await input.waitFor({state: "detached"});
     await dialog.waitFor();
     await page.waitForFunction(() => window.__diagnosticProbe.native === 2);
-    const coveredText = await dialog.locator("textarea").inputValue(), covered = JSON.parse(coveredText);
+    const coveredText = await dialog.locator(".ui-code-block").textContent(), covered = JSON.parse(coveredText);
     assert.equal(covered.viewport.windowVisible, true);
     assert.equal(covered.viewport.presentation, "covered");
     assert.equal(covered.boardRenderer.renderState, "covered");
@@ -221,3 +229,10 @@ module.exports = async function crashSafety(browser) {
     console.log("PASS crash safety: failing commands roll back, errors are logged privately and told once, diagnostics report, worker watchdog");
   } finally { await page.close(); }
 };
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"},
+    browser => module.exports(browser),
+    error => {console.error(error); process.exitCode = 1;});
+}

@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
-  "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators","parts","import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","parts","import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const T = WaffleTranslators, R = WaffleTranslatorRegistry, CC = WaffleComponentClasses;
 const encoded = (name, text) => ({name, bytes: new TextEncoder().encode(text)});
 const rule = (kind, name, scope, more) => "|RECORD=Rule|RULEKIND=" + kind + "|NAME=" + name + "|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=" + scope + "|SCOPE2EXPRESSION=All|" + more;

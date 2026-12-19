@@ -3,6 +3,11 @@
 // Compare painted glyphs in live WebKit controls. A zero-size inline marker
 // can supply the caption's baseline when the label and value have different
 // characters. The reference ink sits outside layout and never styles the field.
+// Each field type (text, number with its unit inside, stepper, select, search)
+// is read against its caption in a dialog's property row, a Preferences row, a
+// toolbar band, a tool, a table cell and the Inspector, and an input against a
+// select side by side, at 1× and 2× in light and dark (controls.css,
+// --field-text-lift: one baseline for every field type).
 globalThis.__uiProbes = (() => {
   const post = (op, data = {}) => webkit.messageHandlers.harness.postMessage({op, ...data});
   const log = (ok, name, detail) => post("log", {ok, name, detail});
@@ -98,11 +103,18 @@ globalThis.__uiProbes = (() => {
     try {
       let baseline = box(marker).top;
       if (help) {
-        // Preferences centers the value beside the caption and its help as a group.
-        // Get its intended baseline from the text column, independently of the field.
-        const label = box(caption), detail = box(help);
-        const groupTop = Math.min(label.top, detail.top), groupBottom = Math.max(label.bottom, detail.bottom);
-        baseline += (groupTop + groupBottom - label.top - label.bottom) / 2;
+        // Preferences centres the value on the caption and its help as a group. A caption alone beside the value would
+        // be centred on its capitals (the library's rule), so the intended baseline is the group's centre plus half
+        // the caption's cap height, read from the engine's own trimmed text box.
+        const label = box(caption), detail = box(help), cap = document.createElement("span");
+        cap.style.cssText = "all:initial;position:fixed;top:0;left:0;display:block;text-box:trim-both cap alphabetic;line-height:normal";
+        const face = getComputedStyle(caption);
+        for (const name of ["fontFamily", "fontSize", "fontWeight", "fontStyle"]) cap.style[name] = face[name];
+        cap.textContent = "H";
+        document.body.append(cap);
+        const capHeight = box(cap).height;
+        cap.remove();
+        baseline = (Math.min(label.top, detail.top) + Math.max(label.bottom, detail.bottom) + capHeight) / 2;
       }
       copy.style.top = (r.top + baseline - box(end).top + offset) + "px";
       if (bounds(field) !== fieldBefore || JSON.stringify(range(caption).toJSON()) !== captionBefore)
@@ -151,23 +163,132 @@ globalThis.__uiProbes = (() => {
     }
   }
   async function shifted(field, measure, offset) {
-    const saved = field.style.cssText, original = bounds(field);
+    const saved = field.style.cssText, original = bounds(field), css = getComputedStyle(field);
+    const top = parseFloat(css.paddingTop), bottom = parseFloat(css.paddingBottom);
     try {
-      // With an explicit border-box height, asymmetric padding moves only the
-      // native text. Two pixels of extra padding shift the center by one.
-      field.style.paddingBlockStart = offset > 0 ? "2px" : "0";
-      field.style.paddingBlockEnd = offset < 0 ? "2px" : "0";
+      // With an explicit border-box height, moving a pixel of padding from one side of the text's line to the other
+      // moves only the native text, by that pixel, whether the field centres its line (an input) or tops it (a select).
+      if (Math.min(top, bottom) < 1) throw Error("Regression control needs a pixel of padding on both sides: " + top + " " + bottom);
+      field.style.paddingTop = top + offset + "px";
+      field.style.paddingBottom = bottom - offset + "px";
       if (bounds(field) !== original) throw Error("Regression control displaced the field box: " + original + " → " + bounds(field));
       return await measure();
     } finally { field.style.cssText = saved; }
   }
 
+  // One of each field type, made by the library, with a caption of flat-bottomed letters: a text field, a number with
+  // its unit inside the box, a stepper, a select and a search field. Returns [kind, caption, node, field].
+  const kinds = K => [
+    ["text field", "Limit", () => { const f = K.field({value:"Hint", label:"Limit"}); return [f, f]; }],
+    ["number with unit", "Lift", () => { const n = K.field({type:"number", value:"14", unit:"mm", label:"Lift"}); return [n, n.querySelector("input")]; }],
+    ["stepper", "Unit", () => { const s = K.stepper({value:"14", unit:"min", label:"Unit"}); return [s, s.input]; }],
+    ["select", "Kind", () => { const s = K.select(["Hint", "Mint"], {value:"Hint", label:"Kind"}); return [s, s]; }],
+    ["search", "Find", () => { const s = K.search({value:"Hint", label:"Find"}); return [s, s.input]; }],
+  ].map(([kind, caption, make]) => [kind, caption, ...make()]);
+  const propRows = (K, pairs) => kinds(K).map(([kind, caption, node, field]) => {
+    const row = K.propRow(caption, node);
+    pairs.push({kind, caption:row.firstElementChild, field});
+    return row;
+  });
+  // The six places a field sits beside its caption: each builds its fields in the real frame and returns the pairs.
+  const contexts = {
+    async "Dialog row"(K) {
+      const pairs = [], d = WaffleShell.dialog({title:"Field text", body:propRows(K, pairs), actions:[]});
+      return {pairs, done:() => d.close()};
+    },
+    async "Preferences row"(K) {
+      const pairs = [], prefs = WafflePrefs.open("general");
+      await wait(120);
+      // Rows as Preferences builds them (shell/prefs-theme-i18n/prefs.js, setting()).
+      const rows = kinds(K).map(([kind, caption, node, field], i) => {
+        field.id = "field-text-probe-" + i;
+        const row = K.settingRow(caption, node, {id:field.id});
+        row.classList.add("prf-row");
+        for (const part of ["label", "control"]) row.querySelector(".ui-settings-" + part).classList.add("prf-" + part);
+        pairs.push({kind, caption:row.querySelector(".ui-settings-label"), field});
+        return row;
+      });
+      const group = K.settingGroup("Field text", {}, ...rows);
+      (await live(".ui-settings-group", prefs)).before(group);
+      group.scrollIntoView({block:"start"});
+      return {pairs, done:() => { group.remove(); WafflePrefs.close(); }};
+    },
+    async "Toolbar band"(K) {
+      const pairs = [], items = kinds(K).map(([kind, caption, node, field]) => {
+        const item = K.toolbarField(caption, node);
+        if (!node.matches(".ui-stepper,.ui-field-measure")) node.style.inlineSize = "92px";
+        pairs.push({kind, caption:item.firstElementChild, field});
+        return item;
+      });
+      const d = WaffleShell.dialog({title:"Field text", size:"large", toolbar:items, body:[K.el("p", null, "Band")], actions:[]});
+      return {pairs, done:() => d.close()};
+    },
+    async "Tool"(K) {
+      const T = await WaffleLazy.need("WaffleToolSurface"), pairs = [], body = K.el("div");
+      body.append(...propRows(K, pairs));
+      const handle = T.open({id:"field-text-probe", title:"Field text", defaultSize:{w:560, h:420}, rememberPosition:false, build:() => ({content:body})});
+      await wait(300);
+      return {pairs, done:() => handle.close()};
+    },
+    async "Table cell"(K) {
+      const pairs = [], table = K.el("table", "ui-table"), rows = K.el("tbody");
+      table.innerHTML = "<thead><tr><th>Name</th><th>Value</th></tr></thead>";
+      for (const [kind, caption, node, field] of kinds(K)) {
+        const tr = K.el("tr"), name = K.el("td", null, caption), cell = K.el("td");
+        cell.append(node); tr.append(name, cell); rows.append(tr);
+        pairs.push({kind, caption:name, field});
+      }
+      table.append(rows);
+      const d = WaffleShell.dialog({title:"Field text", body:[table], actions:[]});
+      return {pairs, done:() => d.close()};
+    },
+    async "Inspector"(K) {
+      // The part's own rows, then one of each type beside them.
+      const pairs = [], inspector = await live("#inspector");
+      // A round-bottomed glyph (the 3 of "3.8") reads its overshoot row in one theme and not the other: the two
+      // inputs show flat-bottomed text of the same kind while they are measured, with no edit applied.
+      const saved = [];
+      for (const [label, kind, text] of [["Designator", "Designator field", "H1"], ["X (mm)", "X number", "14"], ["Lifecycle state", "Lifecycle select"]]) {
+        const field = await live(`[aria-label="${label}"]`, inspector);
+        if (text) { saved.push([field, field.value]); field.value = text; }
+        pairs.push({kind, caption:field.closest(".ui-prop-row").firstElementChild, field});
+      }
+      const rows = propRows(K, pairs);
+      pairs[0].field.closest(".ui-prop-row").before(...rows);
+      return {pairs, done:() => { for (const row of rows) row.remove(); for (const [field, text] of saved) field.value = text; }};
+    },
+  };
+
   async function exercise(scene) {
-    const select = await live('#inspector select[aria-label="Component class filter"]');
-    const caption = select.closest("label").querySelector("span");
-    const read = () => compare(select, caption, {suffix:"ass"});
-    await check(scene, "Inspector Class select", read);
-    for (const offset of [-1, 1]) await check(scene, "Inspector text-only " + offset, () => shifted(select, read, offset), offset);
+    const K = await WaffleLazy.need("WaffleUIKit"), part = host().doc().items.find(item => item.kind === "part");
+    host().select([part.id]);
+    // Properties rebuilds for the selection: measure the settled rows.
+    await wait(1200);
+    const lifecycle = await live('#inspector select[aria-label="Lifecycle state"]');
+    const read = () => compare(lifecycle, lifecycle.closest(".ui-prop-row").firstElementChild);
+    await check(scene, "Inspector Lifecycle select", read);
+    for (const offset of [-1, 1]) await check(scene, "Inspector text-only " + offset, () => shifted(lifecycle, read, offset), offset);
+
+    for (const [context, build] of Object.entries(contexts)) {
+      let built;
+      try {
+        built = await build(K);
+        await wait(80);
+        if (built.pairs.some(pair => !pair.field.isConnected)) throw Error(context + " was rebuilt under the probe");
+        for (const {kind, caption, field} of built.pairs) {
+          field.blur();
+          field.scrollIntoView({block:"nearest"});
+          await check(scene, context + " " + kind, () => compare(field, caption));
+        }
+        if (context === "Toolbar band") await check(scene, "Toolbar band input and select side by side", async () => {
+          const [input, select] = ["text field", "select"].map(kind => built.pairs.find(pair => pair.kind === kind).field);
+          return readMasks([fieldMask(select, value(select)), fieldMask(input, value(input))], value(input));
+        });
+      } catch (error) {
+        await log(false, scene + " " + context, {error:String(error)});
+      } finally { built?.done(); await wait(120); }
+    }
+    host().select([]);
 
     const preferences = WafflePrefs.open("general");
     try {
@@ -192,7 +313,7 @@ globalThis.__uiProbes = (() => {
     } finally { WafflePrefs.close(); }
 
     host().act("find-replace");
-    const find = await live(".fr-dialog[open]");
+    const find = await live('[data-tool-surface="find-replace"]');
     try {
       await check(scene, "Find and Replace text field", async () => {
         const field = await live(".fr-find", find);
@@ -201,28 +322,26 @@ globalThis.__uiProbes = (() => {
         return compare(field, field.closest("label").querySelector("span"));
       });
       await check(scene, "Find and Replace Scope select", async () => {
-        const field = await live('select[aria-label="Scope"]', find);
+        const field = await live("select", find);
         return compare(field, field.closest("label").querySelector("span"));
       });
-    } finally {
-      const close = find.querySelector(".fr-close");
-      if (close && box(close).height > 0) await click(close);
-      else { find.close(); find.remove(); }
-    }
+    } finally { WaffleToolSurface.get("find-replace")?.close(); }
 
     host().act("footprint-wizard");
     const wizard = await live(".fw-dialog[open]");
     try {
-      await check(scene, "Footprint Wizard combobox and preset", async () => {
+      await check(scene, "Footprint wizard combobox and preset", async () => {
         const combo = await live('[role="combobox"]', wizard);
         const preset = await live('select[aria-label="Preset"]', wizard);
         combo.blur();
-        // These are vertically paired, with separate captions above. Match the
-        // displayed text in both real controls without applying any form edit.
+        // The family field sits on its own row above Preset. Match the displayed
+        // text in both real controls without applying any form edit, and compare
+        // each one's ink with its own box (the rows' offset taken out).
         combo.value = value(preset);
-        const text = value(preset);
-        if (!text || box(combo).top !== box(preset).top) throw Error("Fixture control row is not aligned");
-        return readMasks([fieldMask(preset, text), fieldMask(combo, text)], text);
+        const text = value(preset), shift = box(combo).top - box(preset).top;
+        if (!text || box(combo).height !== box(preset).height) throw Error("Fixture controls differ in height");
+        const read = await readMasks([fieldMask(preset, text), fieldMask(combo, text)], text);
+        return {...read, baseline:read.baseline - shift, top:read.top - shift};
       });
     } finally { wizard.close(); }
   }
@@ -233,7 +352,7 @@ globalThis.__uiProbes = (() => {
     try {
       await WaffleI18n.setLocale("en");
       await click(await live("dialog.sp-dialog[open] [data-start-action=demo]"));
-      await until(() => host().project().name === "Sensor interface" && !document.querySelector("dialog.sp-dialog[open]"), "Try the Demo did not open");
+      await until(() => host().project().name === "Sensor interface" && !document.querySelector("dialog.sp-dialog[open]"), "Try the demo did not open");
       if (host().doc().kind !== "pcb") await click(await live('#document-tabs [data-kind="pcb"]'));
       await until(() => host().doc().kind === "pcb", "Sensor board did not open");
       for (const theme of ["light", "dark"]) {

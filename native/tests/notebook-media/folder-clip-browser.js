@@ -13,13 +13,15 @@ globalThis.__uiProbes={run:async(_,input)=>{
     }else{
       if(!await harness({op:"notebook-fixture-clipboard",pdf:input.pdf}))throw Error("Private pasteboard unavailable.");
       const placement=I.insert({source:"clipboard",point:[14,12]});
-      await until(()=>document.querySelector(".notebook-image-dialog button[type=submit]:not(:disabled)"));
-      const panel=document.querySelector(".notebook-image-dialog"), labels=[...panel.querySelectorAll("label")];
-      function inputNumber(name,n,type){const e=labels.find(l=>l.querySelector("span").textContent===name).querySelector("input");e.value=String(n);e.dispatchEvent(new Event(type));}
-      inputNumber("Page",2,"change");
-      await until(()=>!panel.querySelector("button[type=submit]").disabled);
-      for(const [name,n] of [["Left %",10],["Top %",10],["Right %",40],["Bottom %",40]])inputNumber(name,n,"input");
-      panel.querySelector("button[type=submit]").click();
+      const primary=()=>document.querySelector(".notebook-image-dialog[open] button.is-primary");
+      await until(()=>primary()&&!primary().disabled);
+      const panel=document.querySelector(".notebook-image-dialog[open]");
+      // Fields by their accessible names: the pager's page number jumps on Enter; the region fields are Left, Top, Right and Bottom (%).
+      const field=name=>panel.querySelector(`input[aria-label="${name}"]`);
+      const page=field("Page number");page.value="2";page.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
+      await until(()=>!primary().disabled);
+      for(const [name,n] of [["Left",10],["Top",10],["Right",40],["Bottom",40]]){const e=field(name);e.value=String(n);e.dispatchEvent(new Event("input"));}
+      primary().click();
       row=await placement;
       if(!row?.clip||doc.items.length!==before+1)throw Error("Clipped placement missing.");
       await harness({op:"key",key:"s",mods:["meta"]});

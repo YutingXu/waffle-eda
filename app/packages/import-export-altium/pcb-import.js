@@ -15,6 +15,8 @@ globalThis.WafflePCB = (() => {
   const primitiveLocked=(bytes,base=0)=>(bytes[base+1]&4)===0;
   const layer = R.pcbLayerFromAltium;
   function copper(l) {return l==="Top" || l==="Bottom" || l==="Multi" || /^Inner \d+$/.test(l);}
+  // Non-copper layers whose solid polygons import as artwork from their stored fill.
+  const ARTWORK_FILMS=["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"];
   function mm(s) {
     if(s===undefined || s==="")return 0;
     const m=/^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mil|mm|in|inch|um|µm)?\s*$/i.exec(String(s));
@@ -223,7 +225,7 @@ globalThis.WafflePCB = (() => {
     if(!S || !globalThis.WaffleBoardShapeSources || !(doc.outline?.length>=3)) return null;
     for(const item of doc.items){
       if(item.kind!=="part") continue;
-      const fp=defs.get(item.def)?.footprint;
+      const fp=Waffle.placedFootprint(defs, item, doc);
       if(fp?.shapes?.some(s=>s.layer===layer) || fp?.pads?.some(p=>p.layer===layer)) return null;
     }
     const artwork=doc.items.filter(i=>i.layer===layer),width=artwork[0]?.width;
@@ -304,29 +306,36 @@ globalThis.WafflePCB = (() => {
     const raw=to-from,angle=(raw%360+360)%360;
     return angle || 360;
   }
-  // Board6 perimeter: VX/VY vertices; KIND1 makes the edge to the next vertex
-  // an arc about CX/CY, counter-clockwise from SA to EA. Returns the polygon,
-  // flattened to 0.005 mm chord error, and the exact shape when arcs are
-  // present (doc.boardShape, read by WaffleBoardShape; this module cannot
-  // load it in the import worker, so the shape carries no signature).
-  function outline(p,legacy=false,explicitClose=false) {
-    if(!p)return {points:[],shape:null};
-    const vertices=[];
-    for(let i=0;p["VX"+i]!=null && p["VY"+i]!=null;i++)vertices.push([mm(p["VX"+i]),-mm(p["VY"+i])]);
+  // Board6 perimeters, polygon pours and 3D body outlines: VX/VY vertices; KIND1 makes the edge to the next
+  // vertex an arc about CX/CY, counter-clockwise from SA to EA. Returns the polygon, flattened to 0.005 mm
+  // chord error, and the exact shape when arcs are present (doc.boardShape or a pour's regionShape; a caller
+  // that has WaffleBoardShape signs it). With `read`, an unreadable vertex (NaN) is left out and an unreadable
+  // arc centre leaves a straight edge, both counted in `unreadable`; without it, they throw.
+  function outline(p,legacy=false,explicitClose=false,read=mm) {
+    if(!p)return {points:[],shape:null,unreadable:0};
+    const vertices=[],from=[];
+    let unreadable=0;
+    for(let i=0;p["VX"+i]!=null && p["VY"+i]!=null;i++){
+      const v=[read(p["VX"+i]),-read(p["VY"+i])];
+      if(read!==mm&&!v.every(Number.isFinite)){unreadable++;continue;}
+      vertices.push(v);
+      from.push(i);
+    }
     // A native ASCII board ends with a copy of the first vertex. Early Waffle
     // ASCII files omitted it and already use implicit closure.
     if(explicitClose && vertices.length>1 && vertices[0][0]===vertices.at(-1)[0] && vertices[0][1]===vertices.at(-1)[1])vertices.pop();
     const result=[],segs=[],distance=(u,v)=>Math.hypot(u[0]-v[0],u[1]-v[1]);
     let arcs=0;
     for(let i=0;i<vertices.length;i++){
-      const a=vertices[i],b=vertices[(i+1)%vertices.length];result.push(a);
+      const a=vertices[i],b=vertices[(i+1)%vertices.length],k=from[i];result.push(a);
       let arc=null;
-      if(Number(p["KIND"+i])===1&&p["CX"+i]!=null&&p["CY"+i]!=null){
-        const c=[mm(p["CX"+i]),-mm(p["CY"+i])],start=Number(p["SA"+i]),end=Number(p["EA"+i]);
+      if(Number(p["KIND"+k])===1&&p["CX"+k]!=null&&p["CY"+k]!=null){
+        const c=[read(p["CX"+k]),-read(p["CY"+k])],start=Number(p["SA"+k]),end=Number(p["EA"+k]);
+        if(!c.every(Number.isFinite))unreadable++;
         const fromVertex=distance(a,c);
         let r=fromVertex;
-        if(!legacy&&p["R"+i]!=null){
-          try{const declared=mm(p["R"+i]);if(declared>0&&Math.abs(declared-fromVertex)<.02)r=declared;}catch{ /* Recover the radius from the stored vertex. */ }
+        if(!legacy&&p["R"+k]!=null){
+          try{const declared=mm(p["R"+k]);if(declared>0&&Math.abs(declared-fromVertex)<.02)r=declared;}catch{ /* Recover the radius from the stored vertex. */ }
         }
         if(Number.isFinite(start+end)&&r>0){
           const circle={c,r},s=A.arcPoint(circle,start),e=A.arcPoint(circle,end);
@@ -341,7 +350,7 @@ globalThis.WafflePCB = (() => {
         {minSegments:2,maxSegments:3600,maxStep:arc.r>.005?360:90});
       result.push(...points.slice(1,-1));
     }
-    return {points:result,shape:arcs&&result.length>=3?{version:1,contour:segs,cutouts:[],source:"altium"}:null};
+    return {points:result,shape:arcs&&result.length>=3?{version:1,contour:segs,cutouts:[],source:"altium"}:null,unreadable};
   }
   const linesOf=ring=>ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]}));
   const truth=s=>/^(true|1|t)$/i.test(s||"");
@@ -615,7 +624,9 @@ globalThis.WafflePCB = (() => {
       if(native)raw.push(ring(+p[prefix+"VERTEXCOUNT"],"H"+h+"VX","H"+h+"VY",true));
       else rings.push(ring(+p[prefix+"COUNT"],prefix+"VX",prefix+"VY",false));
     }
-    for(const loop of raw)rings.push(loop.map(([x,y])=>[x*unit,-y*unit]));
+    // A whole tick converts as a mil length does (mm), so a hole vertex meets the contour vertex it shares exactly.
+    const at=t=>Number.isSafeInteger(t)?tickMM(t):t*unit;
+    for(const loop of raw)rings.push(loop.map(([x,y])=>[at(x),-at(y)]));
     if(rings[0].length<3||rings.some(r=>r.some(([x,y])=>!Number.isFinite(x+y)||Math.max(Math.abs(x),Math.abs(y))>1e6)))throw Error("Invalid ASCII region contour.");
     return {rings,contour:o?.shape?.contour||null,nativeRings:flat?raw:null};
   }
@@ -624,34 +635,17 @@ globalThis.WafflePCB = (() => {
   // copper pour Waffle models (keep-outs become cutouts). Altium writes NAME
   // as comma-separated character codes. Clearance and connect style come from
   // the rules (Clearance, Polygon Connect Style), so they are left unset.
-  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean}} [options] */
-  function polygon(p,{toLayer,netName,planes,binary=false}={}){
-    const length=s=>{
-      if(s===undefined||s==="")return NaN;
-      const m=/^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mil|mm|in|inch|um)?\s*$/i.exec(String(s));
-      return m?+m[1]*({mm:1,um:.001,in:25.4,inch:25.4,mil:.0254})[(m[2]||"mil").toLowerCase()]:NaN;
-    };
-    const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase(),pts=[];
-    let curved=false;
+  /** @param {Record<string,string>} p @param {{toLayer?:(layer:string)=>string, netName?:(id:number)=>string, planes?:Record<string,string>, binary?:boolean, unreadable?:(count:number)=>void}} [options] */
+  function polygon(p,{toLayer,netName,planes,binary=false,unreadable}={}){
+    // An optional length: NaN when absent or unreadable.
+    const length=s=>{try{return s===undefined||s===""?NaN:mm(s);}catch{return NaN;}};
+    const ok=Number.isFinite,type=String(p.POLYGONTYPE||"Polygon").toLowerCase();
     const plane=type==="split plane"?planes?.[String(p.LAYER).toUpperCase()]:null;
     if(type!=="polygon"&&!plane)return null;
-    for(let i=0;p["VX"+i]!=null&&p["VY"+i]!=null;i++){
-      const a=[length(p["VX"+i]),-length(p["VY"+i])];pts.push(a);
-      // Arc segment, as pcb-import reads the board outline: Altium sweeps
-      // counter-clockwise (y up) from SA to EA; orient it from a to the next vertex.
-      if(Number(p["KIND"+i])===1&&p["CX"+i]!=null){
-        curved=true;
-        const cx=length(p["CX"+i]),cy=-length(p["CY"+i]),r=Math.hypot(a[0]-cx,a[1]-cy),sa=+p["SA"+i],ea=+p["EA"+i];
-        if(!ok(sa+ea+r)||!r)continue;
-        const edge={kind:"arc",center:[cx,cy],radius:r,start:sa,sweep:sweep(sa,ea)};
-        const arc=WaffleGeometryCurves.project([edge],.005,{minSegments:2,maxSegments:360,maxStep:5});
-        const u=arc[0],v=arc.at(-1);
-        if(Math.hypot(u[0]-a[0],u[1]-a[1])>Math.hypot(v[0]-a[0],v[1]-a[1]))arc.reverse();
-        pts.push(...arc.slice(1,-1));
-      }
-    }
-    const points=pts.filter(q=>q.every(ok));
-    if(points.length>2&&Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<1e-9)points.pop();
+    // The vertices and arcs as the board outline reads them (one parse, one flattening, one arc rule);
+    // an unreadable vertex or arc centre is left out of the pour and passed to `unreadable`.
+    const o=outline(p,false,true,length),points=o.points;
+    if(o.unreadable)unreadable?.(o.unreadable);
     const layer=plane||(toLayer?toLayer(p.LAYER):p.LAYER);
     if(points.length<3||!/^(?:Top|Bottom|Inner [1-9]\d?)$/.test(layer||""))return null;
     const raw=String(p.NAME||""),coded=/^\d{1,5}(?:,\d{1,5})*$/.test(raw)&&(raw.includes(",")||p.INDEXFORSAVE!=null);
@@ -663,14 +657,9 @@ globalThis.WafflePCB = (() => {
     // the precise choice while the corresponding editable setting is intact.
     if(p.POUROVER!=null&&/^[012]$/.test(p.POUROVERSTYLE||""))
       fields.sourcePourOver={style:Number(p.POUROVERSTYLE),sameNet:fields.pourOverSameNet};
-    if(curved){
-      const shape=outline(p).shape;
-      if(shape){
-        const last=shape.contour.at(-1);
-        if(last.kind==="line"&&last.a[0]===last.b[0]&&last.a[1]===last.b[1])shape.contour.pop();
-        if(globalThis.WaffleBoardShape)shape.sig=WaffleBoardShape.signature(points);
-        fields.regionShape=shape;
-      }
+    if(o.shape){
+      if(globalThis.WaffleBoardShape)o.shape.sig=WaffleBoardShape.signature(points);
+      fields.regionShape=o.shape;
     }
     if(plane){
       if(!fields.net||yes(p.KEEPOUT))return null;
@@ -685,7 +674,7 @@ globalThis.WafflePCB = (() => {
     if(arc>0)fields.arcApproximation=Math.max(.0005,arc);
     // Island threshold: internal units squared (1e-4 mil) in binary records, mil² in old ASCII ones.
     const area=+(p.AREATHRESHOLD??p.ISLANDAREATHRESHOLD);
-    if(yes(p.REMOVEISLANDSBYAREA)&&area>0)fields.islandAreaThreshold=binary||p.INDEXFORSAVE!=null||area>1e6?area*unit*unit:area*.0254*.0254;
+    if(yes(p.REMOVEISLANDSBYAREA)&&area>0)fields.islandAreaThreshold=binary||p.INDEXFORSAVE!=null||area>1e6?area*R.TICK_SQ:area*.0254*.0254;
     // Hatched: Altium draws tracks of TRACKWIDTH on a GRIDSIZE pitch.
     const hatch=String(p.HATCHSTYLE||"Solid").toLowerCase(),w=length(p.TRACKWIDTH),g=length(p.GRIDSIZE);
     if(w>0&&w<=100)fields.hatchWidth=w;
@@ -1628,8 +1617,9 @@ globalThis.WafflePCB = (() => {
     }
     const [x,y]=local([obj.x,obj.y],item);
     if(obj.kind==="label"){fp.shapes.push({kind:"text",x,y,text:obj.text,size:obj.size,angle:(obj.angle||0)-item.angle,layer:obj.layer,style:"silk",...styleOf(obj)});return fp.shapes.at(-1);}
+    // A via has no rotation of its own, so it takes none from its component.
     const p=obj.kind==="via"?{...obj,number:"",w:obj.diameter,h:obj.diameter,shape:obj.shape||"round"}:obj;
-    fp.pads.push({...p,x,y,angle:(p.angle||0)-item.angle});
+    fp.pads.push({...p,x,y,angle:obj.kind==="via"?0:(p.angle||0)-item.angle});
     if(p.number && p.net)item.pinNets[p.number]=p.net;
     return fp.pads.at(-1);
   }
@@ -1803,7 +1793,7 @@ globalThis.WafflePCB = (() => {
     const preserveText=appearance && nativeText && textPlacement===2;
     const drawing=appearance && !isLib && streams ? {annotations:{}} : null;
     if(drawing){if(textPlacement)drawing.textPlacement=textPlacement;if(preserveText)drawing.nativeText=true;doc.pcbDrawing=drawing;}
-    const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),zoneIds=[];
+    const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),pours=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
     // One unionId per source union index, the same on every read of the file (the Altium copy re-reads it).
@@ -1813,6 +1803,11 @@ globalThis.WafflePCB = (() => {
       if(target)fidelity.track(kind,status,src,target,reason);
       else fidelity.add(kind,status,src,reason);
     });
+    // A pour kept without its unreadable vertices or arc centres is approximated, and the report counts them.
+    const pourEvidence=(ref,item,lost)=>{
+      if(lost)report("Unreadable polygon vertices or arc centres left out of their pour",lost);
+      evidence?.("Polygon pour",ref,lost?"approximated":"kept",item,lost?lost+" unreadable vertex or arc centre value(s) left out; an arc without its centre is a straight edge.":undefined);
+    };
     // A status that depends on the other selected files (translator-adapters.js decide), else settled now.
     const decided=(kind,ref)=>resolve=>{
       if(!fidelity)return;
@@ -1868,7 +1863,7 @@ globalThis.WafflePCB = (() => {
         part.item.id=p.UNIQUEID?ids.durable("component",p.UNIQUEID):g?ids.durable("primitive",g):ids.content("part",{...part.item,def:part.def.name});
         part.item.def=part.def.id=ids.def("footprint\u0000"+part.def.name+"\u0000"+part.item.id);
         const sourceId=globalThis.WaffleAltiumIds.sourceLink(p.SOURCEUNIQUEID);
-        if(sourceId)part.item.link=part.item.altiumSourceId=sourceId;
+        if(sourceId){part.item.link=part.item.altiumSourceId=sourceId;part.item.altiumSourcePath=String(p.SOURCEUNIQUEID).trim();}
         else part.item.link=ids.link("part:"+(p.UNIQUEID||part.item.id));
       }
       if(sourceRecord)part.item.sourceRecord=sourceRecord;
@@ -1910,11 +1905,13 @@ globalThis.WafflePCB = (() => {
           }
         }
       }
-      if(net!==noOwner && net>=0)obj.net=nets.get(net)||("Net "+net);
-      else obj.net=row.pourNet||"";
       // Tracks and arcs of a converted pour (hatched pours, and solid pours of
       // old Altium versions, are drawn with them): a repour replaces them.
-      const sourcePour=row.pourId??(row.polygon!=null&&row.polygon!==noOwner?zoneIds[row.polygon]:null);
+      // Altium leaves their own net empty; they carry their pour's, in both encodings.
+      const pour=row.polygon!=null&&row.polygon!==noOwner?pours[row.polygon]:null;
+      const sourcePour=row.pourId??pour?.id;
+      if(net!==noOwner && net>=0)obj.net=nets.get(net)||("Net "+net);
+      else obj.net=row.pourNet??pour?.net??"";
       if(sourcePour&&obj.kind==="track")obj.sourcePour=sourcePour;
       const part=partOverride||parts.get(owner);
       if(part){
@@ -1944,6 +1941,8 @@ globalThis.WafflePCB = (() => {
       const indices=fidelity?new Map(data.map((p,i)=>[p,i])):null;
       const at=p=>indices?"ASCII record#"+indices.get(p):null;
       if(!data.some(p=>/^(board|component|library)$/i.test(p.RECORD)))throw Error("Unrecognised ASCII PCB file.");
+      // Altium ends every record with a line break; a file cut short ends inside its last one.
+      if(!/[\r\n][\s\0]*$/.test(ascii))notes.push("The file does not end with a line break, as a file cut short does. Its last record may be incomplete, and records after it are missing.");
       if(fidelity)ruleRefs=[];
       const ruleLines=asciiRuleRecords(ascii,fidelity && ((line,status)=>{
         const ref="line "+line;
@@ -1978,10 +1977,11 @@ globalThis.WafflePCB = (() => {
       const asciiZones=new Map(),stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
       for(const p of data.filter(p=>p.RECORD?.toLowerCase()==="polygon"&&!isLib)){
-        const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes});
+        let lost=0;
+        const q=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,unreadable:n=>{lost=n;}});
         const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
-        const zone=q?{id,...q}:null;
-        if(zone){doc.items.push(zone);produced(zone,at(p));evidence?.("Polygon pour",at(p),"kept",zone);}
+        const zone=q?{id,...q,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})}:null;
+        if(zone){doc.items.push(zone);produced(zone,at(p));pourEvidence(at(p),zone,lost);}
         else{report("Omitted polygon");evidence?.("Polygon pour",at(p),"dropped",null,"Non-copper or invalid polygon.");}
         const key=p.ID!=null?Number(p.ID):ordinal;
         if(Number.isSafeInteger(key)&&key>=0&&key<noOwner){
@@ -2057,7 +2057,7 @@ globalThis.WafflePCB = (() => {
             }else{
               let target;
               if(kind==="board cutout")addBoardCutout(doc,g);
-              else target=put({obj:regionItem(kind,l,g,p),owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,uid:p.UNIQUEID,locked:yes(p.LOCKED)},null,null,at(p));
+              else target=put({obj:regionItem(kind,l,g,p),owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,uid:p.UNIQUEID,locked:yes(p.LOCKED),union:unionIndex(p)},null,null,at(p));
               evidence?.("Region",at(p),"kept",target);
             }
           }catch(error){
@@ -2160,18 +2160,19 @@ globalThis.WafflePCB = (() => {
       let converted=0,hatched=0,necks=0;
       if(!isLib)zones.forEach((p,i)=>{
         const src=dataPath("polygons")+"#"+i, film=layer(p.LAYER);
-        // Altium also stores solid silkscreen polygons as generated regions.
-        // Their faces are editable artwork rather than electrical pours.
-        if(drawing&&["Silk","Bottom silk"].includes(film)&&/^polygon$/i.test(p.POLYGONTYPE||"Polygon")&&
+        // Altium also stores solid polygons on silkscreen, solder mask and paste layers as generated
+        // regions (a mask polygon is an opening, such as an exposed-copper logo). Their faces are
+        // editable artwork rather than electrical pours.
+        if(drawing&&ARTWORK_FILMS.includes(film)&&/^polygon$/i.test(p.POLYGONTYPE||"Polygon")&&
             /^solid$/i.test(p.HATCHSTYLE||"")&&!truth(p.SHELVED)&&!truth(p.KEEPOUT)){
           artworkZones.set(i,{src,film,regions:0});
           return;
         }
-        let item=null;
-        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true});}catch{item=null;}
+        let item=null,lost=0;
+        try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true,unreadable:n=>{lost=n;}});}catch{item=null;}
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
-        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};zoneIds[i]=item.id;doc.items.push(item);converted++;
-        produced(item,src);evidence?.("Polygon pour",src,"kept",item);
+        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};pours[i]=item;doc.items.push(item);converted++;
+        produced(item,src);pourEvidence(src,item,lost);
         // Altium's pour-over styles: 0 none, 1 all same-net objects (pourOverSameNet), 2 same-net polygons only, which
         // pourOverSameNet cannot say; the style is kept only with the import provenance (sourcePourOver).
         if(/^\s*2\s*$/.test(p.POUROVERSTYLE||""))report("Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep");
@@ -2266,7 +2267,7 @@ globalThis.WafflePCB = (() => {
           if(poly!==noOwner&&!overlay){
             if(kind==="region"&&drawing&&zones.length&&globalThis.WafflePCBPours){
               try{
-                const {regions}=WafflePCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,zoneIds,r.extended);
+                const {regions}=WafflePCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,pours,r.extended);
                 if(regions.length){fillSources.push(ref);for(const island of regions){island.source="altium";stored.push(island);}continue;}
               }catch(error){complete=false;report("Unreadable stored polygon fill: "+error.message);evidence?.("Stored fill region",ref,"dropped",null,error.message);continue;}
             }
@@ -2308,7 +2309,7 @@ globalThis.WafflePCB = (() => {
               }
             }
             const obj=regionItem(kind,r.layer,g,p);
-            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
+            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Artwork polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
             if(kind==="polygon cutout")cutouts++;
             else if(kind==="keepout")keepouts++;
             else if(overlay)artwork.regions++;
@@ -2330,13 +2331,14 @@ globalThis.WafflePCB = (() => {
         if(raw?.length)mapped.add("regions");
         if(authored?.length)mapped.add("shapebasedregions");
       }
-      let retainedArtwork=0;
-      for(const {src,regions} of artworkZones.values()){
-        retainedArtwork+=regions;
-        evidence?.("Silkscreen polygon",src,regions?"approximated":"dropped",null,
+      const artworkByFilm=new Map();
+      for(const {src,film,regions} of artworkZones.values()){
+        if(regions)artworkByFilm.set(film,(artworkByFilm.get(film)||0)+regions);
+        evidence?.("Artwork polygon",src,regions?"approximated":"dropped",null,
           regions?"Stored fill imported as editable artwork.":"No compatible stored fill was present.");
       }
-      if(retainedArtwork)notes.push(retainedArtwork+" stored silkscreen polygon region(s) imported as artwork.");
+      const retainedArtwork=[...artworkByFilm.values()].reduce((a,b)=>a+b,0);
+      if(retainedArtwork)notes.push(retainedArtwork+" stored polygon region(s) on non-copper layers imported as artwork ("+[...artworkByFilm].map(([l,n])=>l+" "+n).join(", ")+").");
       const ruleData=streams.get("rules6/data");
       if(ruleData?.length && globalThis.WaffleAltiumRules){
         try{

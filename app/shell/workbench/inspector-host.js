@@ -64,7 +64,7 @@ globalThis.WaffleInspectorHost = (() => {
       const m = / \(([^()]{1,4})\)$/.exec(label), u = opt.values ? "" : opt.length ? unit() : m?.[1];
       const l = el("label", null, "ui-prop-row"), inp = el(opt.values ? "select" : "input", null, "ui-field");
       const c = el("span", m ? label.slice(0, m.index) : label);
-      c.title = c.textContent; l.append(c);
+      l.append(c);
       if (opt.values) {
         inp.append(optionsOf(opt.values));
       } else if (opt.length) {
@@ -174,7 +174,14 @@ globalThis.WaffleInspectorHost = (() => {
       else if (whole && form.mark?.parentNode === panel) form.nodes = nodes;
       else forget(form);
     }
-    function dropForms() { forms.clear(); formShown = null; overviewAside = null; stamp = null; selectionBuilt = null; }
+    // The project changed: nothing built for the last one is reused. A hidden Properties panel is emptied
+    // as well, as it is not rebuilt until it shows, and its forms hold the last project's objects (a closed
+    // project would stay alive until then). A shown panel is rebuilt by the next inspect().
+    function dropForms() {
+      forms.clear(); formShown = null; overviewAside = null; stamp = null; selectionBuilt = null;
+      const panel = $("inspector");
+      if (panel?.firstChild && !panel.getClientRects().length) retire(panel);
+    }
 
     const SELECTION_OWN = 2;
     function changedKeys(a, b) {
@@ -361,7 +368,7 @@ globalThis.WaffleInspectorHost = (() => {
       if (restriction && document.activeElement === document.body) panel.querySelector(`[data-keepout-restriction="${restriction}"]`)?.focus({preventScroll: true});
     }
 
-    function inspectBody(panel) {
+    function retire(panel) {
       // A disclosure set aside with the overview or a built form (setAside) keeps its toggle handler, so it
       // opens and fills again when it returns; every other one is retired and releases its handler.
       const held = overviewAside ? [...overviewAside.nodes] : [];
@@ -372,6 +379,9 @@ globalThis.WaffleInspectorHost = (() => {
         if (!held.some(node => node.contains(details))) details.ontoggle = null;
       }
       panel.replaceChildren();
+    }
+    function inspectBody(panel) {
+      retire(panel);
       const A = G.Waffle, U = h.unitsUtil, navHost = h.navHost();
       let item = h.active(), last = null;
       const d = h.doc(), defs = h.defs(), project = h.project();
@@ -434,7 +444,7 @@ globalThis.WaffleInspectorHost = (() => {
         let linkedParts = null;
         if (item.kind === "part") {
           if (pcb && !G.WaffleSupportPlace) G.WaffleLazy?.need?.("WaffleSupportPlace").catch(() => {});
-          const activeFp = board ? A.resolveFootprint(def, item) : null;
+          const activeFp = board ? A.placedFootprint(defs, item, d) : null;
           const lib = board ? ["Footprint", activeFp?.name || def.name] : ["Symbol", def.name];
           if (!board) row(s, ...lib);
           field(s, "Designator", item.ref, v => {
@@ -551,7 +561,7 @@ globalThis.WaffleInspectorHost = (() => {
         row(s, pcb ? "Tracks" : "Wires", String(lines));
         {
           const sch = pcb && !parts && project.documents.some(x => x.kind === "schematic" && x.items.some(i => i.kind === "part"));
-          const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB Document (Design › Update PCB Document…)", "eco"]
+          const next = pcb ? (!parts && sch ? ["This board has no components yet. Pull them in from the schematic.", "Update PCB Document (Design › Update PCB document…)", "eco"]
             : !parts ? ["Empty board. Place a component, or draw on a schematic first.", "Place Component (P, C)", "library"]
             : !d.outline.length ? ["Set the board shape before routing.", "Define Board Shape…", "board-wizard"] : null)
             : !d.items.length ? ["Empty sheet. Place a component to start, then wire it up.", "Place Component (P, P)", "library"] : null;
@@ -565,7 +575,7 @@ globalThis.WaffleInspectorHost = (() => {
         if (parentSheet) s.append(inspectorButton("Up to " + parentSheet.doc.name + " · " + parentSheet.symbol.name, "sch-hierarchy-up"));
       }
       if (!item && pcb && G.WaffleBoardShape && d.outline.length) {
-        disclosure(panel, "Board Shape", s => { s.classList.add("bsh-section"); G.WaffleBoardShape.properties(s, {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, pickPoint: h.pickPoint}, {compact: true}); });
+        disclosure(panel, "Board shape", s => { s.classList.add("bsh-section"); G.WaffleBoardShape.properties(s, {doc: d, project, edit: (fn, label, touched) => h.edit(fn, undefined, touched), info: h.info, pickPoint: h.pickPoint}, {compact: true}); });
       }
       if (pcb) {
         documentControls(panel, "Layers", (ui, s) => ui.layers(s, {d, defs, view: h.view(), hidden: h.hidden(), availableCopper, btn, el, toggle(k, prune) {

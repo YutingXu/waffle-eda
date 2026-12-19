@@ -2,12 +2,12 @@
 
 const assert = require("node:assert/strict");
 const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
-  FIELD_TEXT_CONTROL} = require("./field-text-alignment.cjs");
+  FIELD_TEXT_CONTROL, textReaderSource} = require("./field-text-alignment.cjs");
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
-function near(actual, expected) {
-  return Number.isFinite(actual) && Math.abs(actual - expected) <= TOLERANCE;
+function near(actual, expected, tolerance = TOLERANCE) {
+  return Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance;
 }
 
 function closestText(node, matches) {
@@ -69,6 +69,15 @@ async function fields(page, session, scope) {
       if (node.closest(".prf-control")) return "preference controls";
       const named = node.closest("[data-ui-field-column]");
       if (named) return `declared ${named.dataset.uiFieldColumn}`;
+      // A section's heading-row control (K.section actions) and a stacked property row's value (its caption above it,
+      // the value on the content edge) are not on the section's value column.
+      const heading = node.closest(".ui-section-head");
+      if (heading) return `section heading ${group(heading)}`;
+      const stacked = node.closest(".ui-prop-row[data-stacked]");
+      if (stacked) return `stacked row ${group(stacked)}`;
+      // A field's one trailing control (.ui-field-with) keeps its width at the row's end: those ends line up.
+      const withField = node.closest(".ui-field-with");
+      if (withField && !withField.firstElementChild.contains(node)) return "trailing controls of fields";
       if (node.matches("input[type=search]") && !node.closest("label") &&
           node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
       const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
@@ -107,9 +116,12 @@ async function fields(page, session, scope) {
         node.closest("dialog,[role=dialog]").contains(root))).map((node, index) => {
       node.dataset.geometryField = index;
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
-      const stepper = node.closest(".ui-stepper,.prf-stepper");
-      // In a property row the unit sits inside the field, so the measure draws the box and the input has none.
-      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
+      const stepper = node.closest(".ui-stepper,.prf-stepper"), pager = node.matches(".ui-pager > .ui-pager-input");
+      // Where the unit sits inside the field (a property row, a toolbar field, a table cell, a settings or option row:
+      // components.css, R15), the measure draws the field's box and the input has none. Read that from the rendered
+      // face rather than a copy of the library's selector, so the probe measures the box wherever the library draws it.
+      const measure = node.closest(".ui-field-measure"), drawn = n => parseFloat(getComputedStyle(n).borderLeftWidth) > 0;
+      const boxed = stepper || (measure && drawn(measure) && !drawn(node) ? measure : null);
       const visualField = boxed ? boxed.getBoundingClientRect() : box;
       const visualBorder = boxed ? parseFloat(getComputedStyle(boxed).borderLeftWidth) : parseFloat(style.borderLeftWidth);
       const valueEnd = stepper ? (style.direction === "rtl" ? box.left : box.right) : null;
@@ -129,10 +141,11 @@ async function fields(page, session, scope) {
           rightBorder:parseFloat(style.borderRightWidth)};
       }
       let palette = null;
-      if (node.matches("#palette > .nav-palette-query > input[role=combobox][aria-controls=nav-palette-list]")) {
+      // Quick search's query, and any palette frame's (the colour theme picker takes Quick search's markup).
+      if (node.matches(".nav-palette > .nav-palette-query > input[role=combobox][aria-controls]")) {
         const header = node.parentElement, icon = header.querySelector(":scope > .nav-palette-search-icon");
         const previous = [...header.children].slice(0, [...header.children].indexOf(node)).filter(visible).at(-1);
-        const touch = matchMedia("(any-pointer:coarse)").matches || node.closest("#palette").dataset.palettePointer === "touch";
+        const touch = matchMedia("(any-pointer:coarse)").matches || node.closest(".nav-palette").dataset.palettePointer === "touch";
         const x = box.left + Math.min(32,box.width / 2);
         const edges = [box.top + 1, box.bottom - 1].map(y => Number(document.elementFromPoint(x, y) === node));
         palette = {fontSize:parseFloat(style.fontSize), systemFont:Number(/(?:system-ui|-apple-system|BlinkMacSystemFont|Segoe UI)/i.test(style.fontFamily)),
@@ -146,8 +159,9 @@ async function fields(page, session, scope) {
       return {index, name:node.getAttribute("aria-label") || node.labels?.[0]?.textContent?.trim() || node.name || node.id || node.tagName,
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
-        stepper:Boolean(stepper), touch:matchMedia("(any-pointer:coarse)").matches,
-        search, palette};
+        stepper:Boolean(stepper), pager, touch:matchMedia("(any-pointer:coarse)").matches,
+        search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
+          sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
   }, FIELD);
   try {
@@ -168,7 +182,7 @@ async function fields(page, session, scope) {
 
 function fieldResults(items) {
   const metrics = [], columns = new Map();
-  for (const item of items.filter(item => !item.palette && item.valueEnd === null)) {
+  for (const item of items.filter(item => !item.palette && !item.pager && item.valueEnd === null)) {
     const column = columns.get(item.column) || [];
     column.push(item);
     columns.set(item.column, column);
@@ -193,6 +207,14 @@ function fieldResults(items) {
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));
       continue;
     }
+    // The page field of the library's pager (K.pager({editable}), components.css .ui-pager-input) is the pager's own
+    // part, not a form field: the compact 20 px control (--ctl-h-sm) in every profile, its number centred between the
+    // pager's arrows. A wrong size or an off-centre number still fails; it takes no field inset and is no column member.
+    if (item.pager) {
+      metrics.push({kind:"pager field height", label:item.name, actual:item.height, expected:20});
+      metrics.push({kind:"pager number centred", label:item.name, actual:item.text ? item.text.x + item.text.width / 2 : null, expected:item.x + item.width / 2});
+      continue;
+    }
     // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.
     metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 44 : 28});
     if (item.search) {
@@ -215,7 +237,8 @@ function fieldResults(items) {
       const end = item.direction === "rtl" ? item.text?.x : item.text?.x + item.text?.width;
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
-    const column = columns.get(item.column);
+    // A stepper's value is end-aligned by design (its number sits before its − / +), so it is no text column member.
+    const column = item.valueEnd === null ? columns.get(item.column)?.filter(entry => entry.valueEnd === null) : null;
     const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
       ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
       : entry.text.x - (entry.search ? 20 : 0);
@@ -223,7 +246,42 @@ function fieldResults(items) {
       column:item.column});
     if (item.unitNumber) metrics.push({kind:"number with external unit", label:item.name, actual:item.width, expected:80});
   }
-  return metrics;
+  return [...metrics, ...fieldClipResults(items)];
+}
+
+// Field value clipped (#528): a native field's rendered value or placeholder fits inside its box's content (the box
+// less its borders and padding; a select's end padding is its chevron's room). A field squeezed below its text
+// shows part of it, and a select shows only its chevron. The probe text of an empty field is not measured: a long
+// value typed into a text field scrolls inside it. A cell select sets its column's minimum (shell/ui/spreadsheet.css).
+function fieldClipResults(items) {
+  return items.filter(item => item.native && !item.date && !item.probe && item.text && Number.isFinite(item.valueWidth)).map(item => ({
+    kind:"field value clipped", label:item.name, actual:Math.max(0, item.text.width - item.valueWidth), expected:0,
+    value:item.value, text:item.text.width, room:item.valueWidth}));
+}
+
+// Fields still clipped for other causes (issue 528: long option labels and placeholders, hand-set column widths),
+// as [surface, field]. The list can only shrink: an exhaustive run fails on an entry it no longer sees clipped.
+const CLIPPED_FIELDS = [
+  ["Bill of materials · Reference", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Filter Line #"],
+  ["Bill of materials · Sensor interface", "Manufacturer part number"],
+  ["Bill of materials · Sensor interface", "Supplier part number"],
+  ["Constraint manager", "Filter Status"],
+  ["Panelize", "Check against"],
+  ["To-do list", "Linked object"],
+];
+const clipKey = (surface, label) => JSON.stringify([surface, label]);
+const clippedAllowed = new Set(CLIPPED_FIELDS.map(([surface, label]) => clipKey(surface, label)));
+
+function allowedClip(surface, metric) {
+  return metric.kind === "field value clipped" && clippedAllowed.has(clipKey(surface, metric.label));
+}
+
+// The allow-list entries that no surface in these rows measured as clipped.
+function staleClippedFields(rows) {
+  const seen = new Set(rows.flatMap(row => (row.measurements || []).filter(metric => metric.kind === "field value clipped" &&
+    metric.actual > TOLERANCE).map(metric => clipKey(row.name, metric.label))));
+  return CLIPPED_FIELDS.filter(([surface, label]) => !seen.has(clipKey(surface, label)));
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {
@@ -235,7 +293,8 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       const rectangles = [], walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const text = walker.currentNode;
-        if (!text.data.trim() || !visible(text.parentElement)) continue;
+        // Text for assistive technology only (a shortcut's spoken words) is not drawn.
+        if (!text.data.trim() || !visible(text.parentElement) || text.parentElement.closest(".visually-hidden")) continue;
         const start = text.data.search(/\S/), end = text.data.trimEnd().length;
         const range = document.createRange(); range.setStart(text, start); range.setEnd(text, end);
         rectangles.push(...[...range.getClientRects()].filter(rect => rect.width && rect.height));
@@ -259,7 +318,8 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       const labelBoxes = visible(label) ? textRects(label) : [];
       const helpBoxes = visible(help) ? textRects(help) : [];
       if (controlBox) {
-        if (!narrow && control.matches(".prf-control")) result.push(metric("preference control column width", caption, controlBox.width, 240));
+        // A lone switch, button or badge fits its column (data-fit); every other control fills the 240 px column.
+        if (!narrow && control.matches(".prf-control") && !row.matches("[data-fit]")) result.push(metric("preference control column width", caption, controlBox.width, 240));
         result.push(metric("preference control trailing edge", caption, controlBox.right, right));
         if (labelBoxes.length && !narrow) result.push(metric("preference label left of control", caption,
           Number(labelBoxes.every(rect => rect.right <= controlBox.left - .5)), 1));
@@ -311,19 +371,20 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       }
     }
     if (page.dataset.shown === "keyboard") {
-      const actions = [...page.querySelectorAll(".prf-link > .prf-button:only-of-type")].filter(visible);
+      const actions = [...page.querySelectorAll(".prf-row[data-fit] > .prf-control > .ui-button:only-child")].filter(visible);
       result.push(metric("preference keyboard actions", name, Number(actions.length >= 3), 1));
       for (const action of actions) {
-        const caption = action.textContent.trim(), help = action.parentElement.querySelector(".prf-help");
+        const caption = action.textContent.trim(), help = action.closest(".prf-row").querySelector(".prf-help");
         result.push(metric("preference keyboard action trailing edge", caption, box(action).right, right));
         if (visible(help)) result.push(metric("preference keyboard help left of action", caption,
           Number(box(help).right <= box(action).left - .5), 1));
       }
     }
-    const groups = [...page.querySelectorAll(".prf-group,.thp-group")].filter(visible);
+    const groups = [...page.querySelectorAll(".ui-settings-group,.thp-group")].filter(visible);
     for (const group of groups) {
-      const heading = group.querySelector(":scope > .prf-heading,:scope > .thp-heading,:scope > legend");
-      const bodyRows = rows.filter(row => row.closest(".prf-group") === group);
+      // A heading with actions sits in its head row, which stands for it.
+      const heading = group.querySelector(":scope > .ui-settings-group-head,:scope > .ui-settings-group-title,:scope > .thp-heading,:scope > legend");
+      const bodyRows = rows.filter(row => row.closest(".ui-settings-group,.thp-group") === group);
       const title = heading?.textContent.trim() || name;
       // No cards or rules between sections: the space above a heading separates it from the previous list.
       let previous = group.previousElementSibling;
@@ -331,7 +392,7 @@ async function preferenceGeometry(page, {narrow = false} = {}) {
       if (visible(heading) && previous && !previous.matches(".prf-content-head")) {
         result.push(metric("preference section gap", title, box(heading).top - box(previous).bottom, 32));
       }
-      // The first list under the heading; a toolbar on the heading's own line (Color theme) sits beside it, not below.
+      // The first list under the heading; a toolbar on the heading's own line (Colour theme) sits beside it, not below.
       const beside = node => visible(heading) && box(node).left >= box(heading).right - .5;
       const content = [...group.children].find(node => node !== heading && visible(node) && !node.matches("hr,.prf-divider") && !beside(node));
       if (visible(heading) && content) result.push(metric("preference heading to list", title, box(content).top - box(heading).bottom, 8));
@@ -409,6 +470,186 @@ async function dialogSections(scope) {
   });
 }
 
+// Section heads (docs/ui-library.md#section, #528). A section title keeps the library's face in any host, so a
+// host rule such as `.work-dialog h3` cannot restyle it: the same font size and no margins as a title outside any
+// dialog. The title's optical centre, halfway between its cap line and its baseline, lies on the centre line of
+// every action on its head: the action's box, its icon and its own text. 0.25 CSS px, because a title centred
+// by its line box instead of its cap height is about 0.3 px off. A head that adds a top inset (a rule line and
+// padding) keeps the library head's full height below it, so its title still clears the hairline.
+const SECTION_HEAD_TOLERANCE = 0.25;
+
+function measureSectionHeads(root, {reader, measure, tolerance}) {
+  const doc = root.ownerDocument, texts = new Function("return " + reader)()(doc, measure);
+  const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === "visible";
+  const centre = box => (box.top + box.bottom) / 2;
+  const library = doc.createElement("div");
+  library.className = "ui-section-head"; library.style.cssText = "position:fixed;inset:0 auto auto -100000px;visibility:hidden";
+  library.append(doc.createElement("h3"));
+  library.firstChild.className = "ui-section-title"; library.firstChild.textContent = "Section";
+  doc.body.append(library);
+  // The part of a head below its top border and padding.
+  const body = node => {
+    const style = getComputedStyle(node);
+    return node.getBoundingClientRect().height - parseFloat(style.borderTopWidth) - parseFloat(style.paddingTop);
+  };
+  const face = node => {
+    const style = getComputedStyle(node);
+    return {fontSize:parseFloat(style.fontSize), marginTop:parseFloat(style.marginTop), marginBottom:parseFloat(style.marginBottom)};
+  };
+  // The first painted text run inside a node, or null; option labels and hidden text paint nothing here.
+  const text = node => {
+    const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const run = walker.currentNode, parent = run.parentElement;
+      if (!visible(parent) || parent.closest("svg,option,optgroup,[hidden],.sr-only,.visually-hidden")) continue;
+      const result = texts.read(run);
+      if (result) return result;
+    }
+    return null;
+  };
+  try {
+    const expected = face(library.firstChild), height = body(library), result = [];
+    for (const head of root.querySelectorAll(".ui-section-head")) {
+      const title = head.querySelector(":scope > .ui-section-title");
+      if (!visible(head) || !visible(title)) continue;
+      const label = title.textContent.trim(), actual = face(title), titleText = text(title);
+      const metric = (kind, value, target, extra = {}) => ({kind:`section ${kind}`, label, actual:value, expected:target, ...extra});
+      result.push(metric("title font size", actual.fontSize, expected.fontSize),
+        metric("title margin top", actual.marginTop, expected.marginTop),
+        metric("title margin bottom", actual.marginBottom, expected.marginBottom),
+        metric("head height lost under its top inset", Math.max(0, height - body(head)), 0));
+      if (!titleText) continue;
+      const titleCentre = texts.capCentre(titleText);
+      const wrapper = head.querySelector(":scope > .ui-section-actions");
+      const actions = [...(wrapper ? wrapper.children : [...head.children].filter(node => node !== title))].filter(visible);
+      for (const action of actions) {
+        const name = action.getAttribute("aria-label") || action.title || action.textContent.trim() || action.className;
+        const icon = [...action.querySelectorAll("svg")].find(visible), own = text(action);
+        const centres = [["box", centre(action.getBoundingClientRect())],
+          ...icon ? [["icon", centre(icon.getBoundingClientRect())]] : [], ...own ? [["text", texts.capCentre(own)]] : []];
+        for (const [part, value] of centres) result.push(metric(`title centred on action ${part}`, titleCentre - value, 0,
+          {action:name, tolerance}));
+      }
+    }
+    return result;
+  } finally {
+    texts.done(); library.remove();
+  }
+}
+
+async function sectionHeads(scope) {
+  return scope.evaluate(measureSectionHeads, {...textReaderSource(), tolerance:SECTION_HEAD_TOLERANCE});
+}
+
+// Tables (docs/ui-library.md#table, 2026-12-19). The header and a text row are 28 px, a row that holds a field 36 px,
+// a table of title-over-detail rows 36 px, each a whole pixel; a row that holds something taller than a field (an empty
+// state, stacked fields) is only a whole pixel. No cell wraps. Each text cell's capitals are centred on its row, within
+// the engine's 1/64 px layout unit; a control's box (a checkbox, badge, field) within 0.5 px, as an odd-sized box cannot
+// be centred on whole pixels. The first column's text (the header's and the first row's) starts on the text edge of the
+// heading above the table, within 0.5 px (text runs lie on sub-pixel positions). No box in a cell, the cell included,
+// clips the ink of its own text at the top or the bottom (a descender, an accent over a capital): each text run's font
+// box lies inside every box between it and the cell that clips, exactly. The first row starts on a whole pixel, so no
+// hairline is smeared over two pixel rows (exact, at device scale 1).
+const TABLE_CENTRE_TOLERANCE = 1 / 64;
+
+function measureTables(root, {reader, measure, tolerance}) {
+  const doc = root.ownerDocument, texts = new Function("return " + reader)()(doc, measure);
+  const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === "visible";
+  const FIELDS = "input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search";
+  const CONTROL = "input,select,textarea,button,.ui-badge,.ui-dot,.ui-count,.ui-chip,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-shortcut";
+  const HEADING = "h1,h2,h3,h4,h5,.ui-dialog-title,.ui-section-title,.ui-manager-bar,.ui-workspace-stage-hd,.ui-workspace-sec-hd";
+  const runs = node => {
+    const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT, {acceptNode:text => text.nodeValue.trim() ? 1 : 2}), found = [];
+    while (walker.nextNode()) if (visible(walker.currentNode.parentElement) && !walker.currentNode.parentElement.closest(`${CONTROL},.visually-hidden,.sr-only`)) found.push(walker.currentNode);
+    return found;
+  };
+  const coarse = doc.defaultView.matchMedia("(any-pointer:coarse)").matches;
+  const contentStart = cell => cell.getBoundingClientRect().left + parseFloat(getComputedStyle(cell).borderLeftWidth) + parseFloat(getComputedStyle(cell).paddingLeft);
+  const result = [];
+  try {
+    for (const table of root.querySelectorAll("table.ui-table")) {
+      if (!visible(table)) continue;
+      const box = table.getBoundingClientRect(), label = [...table.classList].filter(name => name !== "ui-table").join(".") || "ui-table";
+      const twoLine = !!table.querySelector(":scope > tbody > tr > td > .ui-row-text");
+      const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr")].filter(visible);
+      for (const row of rows) {
+        const rowBox = row.getBoundingClientRect(), centre = rowBox.top + rowBox.height / 2, head = row.parentElement.localName === "thead";
+        const name = `${label} / ${head ? "header" : row.cells[0]?.textContent.trim().slice(0, 40)}`;
+        // Taller than a field's 28 px: anything in a cell but a title over its detail (a 44 px touch target, shown or
+        // not, an empty state, a drawing; wrapped text, which the wrap check reports), or controls stacked in one cell
+        // from the first one's top to the last one's bottom.
+        const tall = [...row.querySelectorAll(":scope > :is(td,th) *")].some(node => !node.closest(".ui-row-text") &&
+            node.getClientRects().length && node.getBoundingClientRect().height > 28.5) ||
+          [...row.cells].some(cell => {
+            const boxes = [...cell.children].filter(visible).map(node => node.getBoundingClientRect());
+            return boxes.length > 1 && Math.max(...boxes.map(b => b.bottom)) - Math.min(...boxes.map(b => b.top)) > 28.5;
+          });
+        // Under a coarse pointer a row of fields keeps the 44 px touch row its feature gives it today (touch sizing
+        // lands separately).
+        const expected = coarse && rowBox.height === 44 ? 44 : row.querySelector(`:scope > :is(td,th) > :is(${FIELDS})`) || !head && twoLine ? 36 : 28;
+        result.push(tall
+          ? {kind:"table row whole pixel", label:name, actual:rowBox.height - Math.round(rowBox.height), expected:0, tolerance:0}
+          : {kind:head ? "table header height" : "table row height", label:name, actual:rowBox.height, expected, tolerance:0});
+        for (const cell of row.cells) {
+          if (!visible(cell)) continue;
+          for (const control of tall ? [] : cell.querySelectorAll(`:scope > :is(${CONTROL})`)) if (visible(control)) {
+            const own = control.getBoundingClientRect();
+            result.push({kind:"table control off its row's centre", label:name, control:control.getAttribute("aria-label") || control.className || control.localName,
+              actual:(own.top + own.bottom) / 2 - centre, expected:0, tolerance:.5});
+          }
+          if (cell.querySelector(":scope > .ui-row-text")) continue;
+          const [run] = runs(cell), text = run && texts.read(run);
+          if (!text) continue;
+          // Lines by their tops: text cut by an ellipsis reports a second box on the same line.
+          const range = doc.createRange(); range.selectNodeContents(run);
+          const lines = new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size;
+          result.push({kind:"table cell wrapped", label:name, actual:lines, expected:1, tolerance:0});
+          if (!tall) result.push({kind:"table cell text off its row's centre", label:name, cell:text.text.slice(0, 30), actual:texts.capCentre(text) - centre, expected:0, tolerance});
+        }
+      }
+      const firstRow = rows[0]?.getBoundingClientRect().top;
+      if (firstRow != null) result.push({kind:"table starts between pixels", label, actual:firstRow - Math.round(firstRow), expected:0, tolerance:0});
+      for (const cell of table.querySelectorAll(":scope > * > tr > :is(td,th)")) {
+        if (!visible(cell)) continue;
+        const walker = doc.createTreeWalker(cell, NodeFilter.SHOW_TEXT, {acceptNode:text => text.nodeValue.trim() ? 1 : 2});
+        while (walker.nextNode()) {
+          const run = walker.currentNode;
+          if (!visible(run.parentElement) || run.parentElement.closest(".visually-hidden,.sr-only")) continue;
+          const range = doc.createRange(); range.selectNodeContents(run);
+          const ink = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+          if (!ink.length) continue;
+          const top = Math.min(...ink.map(rect => rect.top)), bottom = Math.max(...ink.map(rect => rect.bottom));
+          for (let box = run.parentElement; box; box = box === cell ? null : box.parentElement) {
+            const style = getComputedStyle(box);
+            if (style.display === "inline" || style.overflowY === "visible") continue;
+            const clip = box.getBoundingClientRect(), inner = clip.top + box.clientTop, under = inner + box.clientHeight;
+            const cut = Math.max(0, inner - top, bottom - under);
+            result.push({kind:"table cell clips its text's ink", label:`${label} / ${run.data.trim().slice(0, 30)}`, box:box.localName + "." + box.className,
+              actual:cut, expected:0, tolerance:0});
+          }
+        }
+      }
+      // The heading above: the nearest heading before the table whose text edge lies at its start (a manager bar's edge
+      // is its own inset, which its first control or its title starts on); one in another column does not count.
+      const first = rows.map(row => row.cells[0]).filter(cell => cell && visible(cell) && cell.colSpan === 1);
+      const heading = [...root.querySelectorAll(HEADING)].filter(node => visible(node) && node.getBoundingClientRect().bottom <= box.top + 1 &&
+        node.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).map(node => {
+        const run = runs(node)[0], x = node.matches(".ui-manager-bar") ? contentStart(node) : run && texts.read(run)?.x;
+        return x >= box.left - .5 && x <= box.left + 24 ? {node, x} : null;
+      }).filter(Boolean).at(-1);
+      if (heading) for (const cell of first.slice(0, 2)) result.push({kind:"table first column off the heading's text edge", label:`${label} / ${cell.textContent.trim().slice(0, 40)}`,
+        heading:heading.node.textContent.trim().slice(0, 40), actual:contentStart(cell) - heading.x, expected:0, tolerance:.5});
+    }
+    return result;
+  } finally {
+    texts.done();
+  }
+}
+
+async function tableGeometry(scope) {
+  return scope.evaluate(measureTables, {...textReaderSource(), tolerance:TABLE_CENTRE_TOLERANCE});
+}
+
 // The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key
 // lists still fails when it opens partly or wholly off screen.
 async function viewportGeometry(scope) {
@@ -421,8 +662,27 @@ async function viewportGeometry(scope) {
   });
 }
 
+// A library editor's Insert at pointer launcher (touch only, library-panel.js) sits on its canvas's bottom-end
+// corner, 12 px in, and covers none of the editor's controls: it once covered the footer's last button.
+async function assertLauncher(target) {
+  const placed = await target.evaluate(surface => {
+    const launcher = surface.querySelector(".palette-insert-launch");
+    if (!launcher?.getClientRects().length) return null;
+    const box = launcher.getBoundingClientRect(), canvas = surface.paletteSurface.canvas.getBoundingClientRect();
+    const covered = [...surface.querySelectorAll("button,input,select,textarea,[role=tab]")]
+      .filter(node => node !== launcher && node.getClientRects().length).filter(node => {
+        const other = node.getBoundingClientRect();
+        return other.right > box.left && other.left < box.right && other.bottom > box.top && other.top < box.bottom;
+      }).map(node => node.textContent.trim() || node.getAttribute("aria-label"));
+    return {end:canvas.right - box.right, bottom:canvas.bottom - box.bottom, covered};
+  });
+  if (!placed) return;
+  assert.deepEqual(placed.covered, [], "The Insert at pointer launcher covers none of the editor's controls.");
+  assert.deepEqual([placed.end, placed.bottom], [12, 12], "The launcher sits 12 px inside its canvas's bottom-end corner.");
+}
+
 function failures(metrics) {
-  return metrics.filter(({actual, expected, relation}) => relation === "greater" ? !(actual > expected + TOLERANCE) : !near(actual, expected));
+  return metrics.filter(({actual, expected, relation, tolerance}) => relation === "greater" ? !(actual > expected + TOLERANCE) : !near(actual, expected, tolerance));
 }
 
 async function assertPerturbation(locator, label, mutate, measure) {
@@ -456,4 +716,5 @@ async function shiftsByPixel(locator, axis, measure, label) {
 
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
-  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, failures, changesByPixel, shiftsByPixel};
+  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
+  sectionHeads, tableGeometry, allowedClip, staleClippedFields};

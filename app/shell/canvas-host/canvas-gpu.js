@@ -1713,6 +1713,9 @@ void main(){
     if (!st) return;
     cancelSettle(st); cancelDriverMemoryProbe(st); cancelWide(st);
   }
+  // The exact frame and its overlay (overlayV holds the overlay's paint closures, which hold the board;
+  // ovAt is where it was last scrolled) go together.
+  function dropExact(st) { st.exact = st.overlayV = st.ovAt = null; }
   function hide(I, st = views.get(I)) {
     if (!st) return;
     cancelSettle(st); cancelDriverMemoryProbe(st);
@@ -1720,7 +1723,7 @@ void main(){
     st.canvas.style.display = "none";
     I.canvas.style.position = st.position;
     releaseOverlayCopy(st); releaseCanvas(st, "overlayWorld"); releaseRevealCopy(st); freeWide(st); releaseCanvas(st, "wideCanvas");
-    st.exact = null;
+    dropExact(st);
     st.shown = false;
   }
   function destroy(I) {
@@ -1914,7 +1917,7 @@ void main(){
     freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
     for (const key of ["overlayCopy", "overlayWorld", "wideCanvas"]) releaseCanvas(st,key);
     releaseRevealCopy(st);
-    st.exact = st.overlayV = st.ovAt = null; st.wideNowOff = false;
+    dropExact(st); st.wideNowOff = false;
   }
   function freeBoard(st) {
     const gl = st.gl;
@@ -3234,7 +3237,8 @@ void main(){
         const active = () => {
           if (!visible() || !I.canvas?.isConnected || I.cache?.doc !== doc || !wanted()) return false;
           const panes = host?.panes?.();
-          return !panes || panes.some(p => p.canvas === I.canvas && p.docId === (I.cache?.panel?.root.id ?? doc.id));
+          // A covered pane (the 3D view over it) does not prepare: the next 2D frame, once it shows again, queues it anew.
+          return !panes || panes.some(p => p.canvas === I.canvas && !p.covered && p.docId === (I.cache?.panel?.root.id ?? doc.id));
         };
         // since: when this preparation was first asked for. moved: the last camera gesture frame since.
         const wait = {since: now(), moved: -Infinity};
@@ -4334,7 +4338,7 @@ void main(){
       freeScene(st, st.scene); st.scene = null; hide(I, st);
     }
     const exactMatched = !!(st.exact && matches(st.exact.doc));
-    if (exactMatched) { cancelSettle(st); st.exact = null; }
+    if (exactMatched) { cancelSettle(st); dropExact(st); }
     if (activeMatched || exactMatched || (st.wide && matches(st.wide.doc))) freeWide(st);
     if (st.revealCopy && matches(st.revealCopy.doc)) releaseRevealCopy(st);
     if (st.over && matches(st.over.doc)) st.over = null;

@@ -1813,7 +1813,7 @@ globalThis.WaffleView3DEdit = (() => {
         {label: "Rotate 90° CCW", action: "rotate-ccw", enabled: editable && hasSel, run: () => doRotate(-90)},
         {label: "Rotate 90° CW", action: "rotate-cw", enabled: editable && hasSel, run: () => doRotate(90)},
         {label: "Rotate " + customAngle + "°", enabled: editable && hasSel, run: () => doRotate(customAngle)},
-        {label: "Flip to Other Side", action: "flip-side", enabled: editable && hasSel, run: () => doFlip()}
+        {label: "Flip to other side", action: "flip-side", enabled: editable && hasSel, run: () => doFlip()}
       ];
       if (standoff != null && Math.abs(standoff) > 1e-6) {
         entries.push("-", {
@@ -1933,112 +1933,56 @@ globalThis.WaffleView3DEdit = (() => {
       if (kids.length) svg.append(...kids);
     }
 
-    // ---- View options popover section (strictly UI library components)
-    function renderPop(pop) {
+    // ---- The view options popover's sections: Part edit while a part is selected, then STEP face snap.
+    function renderPop(K) {
       const ids = selectedIds();
       const hasSel = ids.length > 0;
-      const editable = isEditable();
-      const canAct = hasSel && editable;
+      const canAct = hasSel && isEditable();
       const u = displayUnit();
       const unitWords = u === "mil" ? "mils" : "millimetres";
       const doc = docOf(ctx), defs = defsOf(ctx);
       const firstPart = hasSel ? doc?.items?.find(i => i.id === ids[0]) : null;
       const standoff = firstPart ? readPartStandoff(firstPart, defs.get(firstPart.def)) : null;
-
-      const sec = el("div", "v3d-sec", "Part edit");
-      const actRow = el("div", "v3d-pop-actions");
-      const mkBtn = (label, title, run, opts = {}) => {
-        const b = el("button", "ui-button", label);
-        b.type = "button";
-        b.dataset.size = "sm";
-        if (title) { b.title = title; b.setAttribute("aria-label", title); }
-        if (opts.pressed != null) b.setAttribute("aria-pressed", String(!!opts.pressed));
-        if (opts.disabled) b.disabled = true;
-        b.addEventListener("click", e => { e.stopPropagation(); run(); });
+      const mkBtn = (label, title, run) => {
+        const b = K.button(label, {size: "sm", title, disabled: !canAct, run: e => { e.stopPropagation(); run(); }});
+        if (title) b.setAttribute("aria-label", title);
         return b;
       };
-
-      actRow.append(
-        mkBtn("CCW 90°", "Rotate selected components 90° counterclockwise", () => doRotate(-90), {disabled: !canAct}),
-        mkBtn("CW 90°", "Rotate selected components 90° clockwise", () => doRotate(90), {disabled: !canAct}),
-        mkBtn("Flip side", "Flip selected components between Top and Bottom", () => doFlip(), {disabled: !canAct})
-      );
-
-      // Custom rotation angle row
-      const rotRow = el("div", "ui-prop-row"), rotValue = el("span", "v3d-value");
-      const rotMeasure = el("span", "ui-field-measure");
-      const rotInput = el("input", "ui-field");
-      rotInput.type = "number"; rotInput.step = "15"; rotInput.value = String(customAngle);
-      rotInput.setAttribute("aria-label", "Custom rotation angle in degrees");
-      rotInput.addEventListener("change", () => { const v = +rotInput.value; if (Number.isFinite(v)) customAngle = v; });
-      const applyCustomRotate = () => {
-        const v = +rotInput.value;
-        if (Number.isFinite(v) && v !== 0) { customAngle = v; doRotate(v); }
+      // A number with its unit inside and a trailing button; Enter in it runs the button.
+      const fieldWith = (value, step, unitText, label, run, title, button) => {
+        const box = K.field({type: "number", value, unit: unitText, label}), input = box.querySelector("input");
+        input.step = step;
+        input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); run(input); } });
+        return [K.fieldWith(box, mkBtn(button, title, () => run(input))), input];
       };
-      rotInput.addEventListener("keydown", e => {
-        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyCustomRotate(); }
-      });
-      rotMeasure.append(rotInput, el("span", "ui-field-unit", "°"));
-      const rotGo = mkBtn("Rotate", "Rotate selected components by custom angle", applyCustomRotate, {disabled: !canAct});
-      rotValue.append(rotMeasure, rotGo);
-      rotRow.append(el("span", null, "Angle"), rotValue);
-
-      pop.append(sec, actRow, rotRow);
-
-      // Z standoff row when selected part has a 3D model / STEP body
-      if (standoff != null) {
-        const zRow = el("div", "ui-prop-row"), zValue = el("span", "v3d-value");
-        const zMeasure = el("span", "ui-field-measure");
-        const zInput = el("input", "ui-field");
-        zInput.type = "number"; zInput.step = u === "mil" ? "5" : "0.1"; zInput.value = fmtInputVal(standoff);
-        zInput.setAttribute("aria-label", "3D model Z standoff in " + unitWords);
-        const applyStandoff = () => {
-          const mm = parseInputMm(zInput.value);
-          if (!Number.isFinite(mm)) return;
-          doSetStandoff(selectedIds(), mm, {absolute: true});
-        };
-        zInput.addEventListener("keydown", e => {
-          if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyStandoff(); }
-        });
-        zMeasure.append(zInput, el("span", "ui-field-unit", u));
-        const zApply = mkBtn("Set", "Apply Z standoff to selected component 3D model", applyStandoff, {disabled: !canAct});
-        zValue.append(zMeasure, zApply);
-        zRow.append(el("span", null, "Standoff"), zValue);
-        pop.append(zRow);
+      const sections = [];
+      if (hasSel) {
+        const actRow = el("div", "v3d-pop-actions");
+        actRow.append(
+          mkBtn("CCW 90°", "Rotate selected components 90° counterclockwise", () => doRotate(-90)),
+          mkBtn("CW 90°", "Rotate selected components 90° clockwise", () => doRotate(90)),
+          mkBtn("Flip side", "Flip selected components between Top and Bottom", () => doFlip()));
+        const rotate = input => { const v = +input.value; if (Number.isFinite(v) && v !== 0) { customAngle = v; doRotate(v); } };
+        const [rot, rotInput] = fieldWith(String(customAngle), "15", "°", "Custom rotation angle in degrees", rotate, "Rotate selected components by custom angle", "Rotate");
+        rotInput.addEventListener("change", () => { const v = +rotInput.value; if (Number.isFinite(v)) customAngle = v; });
+        const part = K.section("Part edit", {quiet: true}, actRow, K.propRow("Angle", rot));
+        // Z standoff row when the selected part has a 3D model / STEP body
+        if (standoff != null) {
+          const setStandoff = input => { const mm = parseInputMm(input.value); if (Number.isFinite(mm)) doSetStandoff(selectedIds(), mm, {absolute: true}); };
+          const [z] = fieldWith(fmtInputVal(standoff), u === "mil" ? "5" : "0.1", u, "3D model Z standoff in " + unitWords, setStandoff, "Apply Z standoff to selected component 3D model", "Set");
+          part.append(K.propRow("Standoff", z));
+        }
+        sections.push(part);
       }
-
-      // STEP Face Snap alignment mode + gap
-      const snapSeg = el("div", "v3d-seg ui-segmented");
-      snapSeg.setAttribute("role", "group");
-      snapSeg.setAttribute("aria-label", "STEP face snap alignment");
-      for (const [k, label] of [["auto", "Auto"], ["mate", "Mate"], ["flush", "Flush"]]) {
-        const b = el("button", "ui-segment", label);
-        b.type = "button"; b.dataset.size = "sm";
-        b.setAttribute("aria-pressed", String(snapMode === k));
-        b.addEventListener("click", e => {
-          e.stopPropagation();
-          snapMode = k;
-          for (const child of snapSeg.children) child.setAttribute("aria-pressed", String(child === b));
-          viewer.hudText?.();
-        });
-        snapSeg.append(b);
-      }
-      const gapRow = el("label", "ui-prop-row");
-      const gapMeasure = el("span", "ui-field-measure");
-      const gapInput = el("input", "ui-field");
-      gapInput.type = "number"; gapInput.step = u === "mil" ? "5" : "0.1"; gapInput.value = fmtInputVal(snapGap);
-      gapInput.setAttribute("aria-label", "Face snap clearance gap in " + unitWords);
-      const commitGap = () => {
-        const mm = parseInputMm(gapInput.value);
-        if (Number.isFinite(mm)) snapGap = mm;
-      };
+      // STEP face snap alignment mode and gap
+      const snapSeg = K.segmented([["auto", "Auto"], ["mate", "Mate"], ["flush", "Flush"]], {value: snapMode, label: "STEP face snap alignment", size: "sm", onChange: k => { snapMode = k; viewer.hudText?.(); }});
+      const gap = K.field({type: "number", value: fmtInputVal(snapGap), unit: u, label: "Face snap clearance gap in " + unitWords}), gapInput = gap.querySelector("input");
+      gapInput.step = u === "mil" ? "5" : "0.1";
+      const commitGap = () => { const mm = parseInputMm(gapInput.value); if (Number.isFinite(mm)) snapGap = mm; };
       gapInput.addEventListener("change", commitGap);
-      gapInput.addEventListener("keydown", e => {
-        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitGap(); }
-      });
-      gapMeasure.append(gapInput, el("span", "ui-field-unit", u));
-      gapRow.append(el("span", null, "Snap gap"), gapMeasure);
-      pop.append(el("div", "v3d-sec", "STEP face snap"), snapSeg, gapRow);
+      gapInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitGap(); } });
+      sections.push(K.section("STEP face snap", {quiet: true}, K.propRow("Align", snapSeg), K.propRow("Snap gap", gap)));
+      return sections;
     }
 
     function dispose() {

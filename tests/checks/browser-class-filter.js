@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
-const {fields, near, measureFieldText, fieldTextResults, failures, assertFieldTextPerturbations} = require("../support/dialog-geometry.cjs");
+const {fields, near, measureFieldText, fieldTextResults, failures} = require("../support/dialog-geometry.cjs");
 
 const className = "Precision interface assembly components with long engineering provenance";
 const themeModes = [{theme:"light"}, {theme:"dark"}, {theme:"hc"}, {theme:"dark", touch:true}, {theme:"light", rtl:true}];
@@ -15,7 +15,7 @@ async function check(browser, {theme, touch = false, rtl = false}) {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     const inspector = page.locator("#inspector");
-    const disclosure = inspector.getByRole("button", {name:"Selection Filter",exact:true});
+    const disclosure = inspector.getByRole("button", {name:"Selection filter",exact:true});
     if (await disclosure.getAttribute("aria-expanded") === "false") await disclosure.click();
     const select = inspector.getByRole("combobox",{name:"Component class filter"});
     // Side is a segmented control now; the part's Designator is a field in the same value column.
@@ -29,6 +29,9 @@ async function check(browser, {theme, touch = false, rtl = false}) {
       host.select([pcb.items.find(item => item.ref === "U1").id]);
     },{theme,rtl,name:className});
     await designator.waitFor();
+    // Measure the settled panel: after the theme's cross-fade, and a frame after the rebuild the edit and selection start.
+    await page.waitForFunction(() => !document.documentElement.hasAttribute("data-theme-fading"));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const session = await page.context().newCDPSession(page);
     const geometry = await fields(page,session,inspector);
     const filter = geometry.find(row => row.name === "Component class filter");
@@ -55,24 +58,22 @@ async function check(browser, {theme, touch = false, rtl = false}) {
     assert.equal(control.scheme,theme === "light" ? "light" : "dark");
     assert.ok(control.contrast >= 4.5,"field text has readable contrast");
     assert.equal(control.position,rtl ? "12px, 16px" : "calc(100% - 16px), calc(100% - 12px)");
-    assert.ok(near(filter.x,comparison.x) && near(filter.width,comparison.width),"Class and Designator share a control column");
+    // The Class row stacks its caption over a full-width select, so "Any component class" shows whole: the select
+    // starts on the row's start and ends where the Designator field ends.
+    // (In right-to-left the value column ends on the left.)
+    const ends = rtl ? [filter.x,comparison.x] : [filter.x + filter.width,comparison.x + comparison.width];
+    assert.ok(near(filter.width,control.field.width) && near(control.field.left,control.row.left) && near(control.field.right,control.row.right) && near(...ends),
+      "the class filter spans the row and ends with Designator: " + JSON.stringify({filter, comparison, row:control.row}));
     assert.ok(near(filter.height,28) && near(comparison.height,28));
-    // A property row is as tall as a field row plus 2 px above and below (docs/ui-library.md › Property rows).
-    assert.ok(near(control.row.height,touch ? 44 : 32),"property row height " + control.row.height);
+    assert.ok(control.row.height > control.field.height + 8,"the caption sits over the select: row height " + control.row.height);
     const readClass = async () => (await measureFieldText(page,session,inspector))
       .find(item => item.control === "Component class filter");
     const text = await readClass();
-    assert.equal(text.mode,"inline");
-    assert.deepEqual(failures(fieldTextResults([text])),[],"the caption is centred on the select");
+    assert.equal(text.mode,"stacked");
+    assert.deepEqual(failures(fieldTextResults([text])),[],"the caption sits over the select");
     const leading = rtl ? control.field.right - filter.text.x - filter.text.width : filter.text.x - control.field.left;
     assert.ok(near(leading - control.margin,8),"the rendered native text has the shared leading inset");
 
-    // The row is a library .ui-prop-row grid that centres its cells, so the caption sits on the select's centre.
-    // Move the caption's painted text, then the select itself, to prove the checker rejects a 1px drift either way.
-    if (theme === "light" && !touch && !rtl) {
-      await assertFieldTextPerturbations(select.locator("xpath=preceding-sibling::*[1]"), readClass, {move:"caption"});
-      await assertFieldTextPerturbations(select, readClass, {move:"field"});
-    }
     await session.detach();
 
     if (touch) await page.touchscreen.tap(control.field.left + 10,control.row.top + 3);

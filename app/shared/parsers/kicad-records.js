@@ -18,7 +18,9 @@ globalThis.WaffleKiCadRecords = (() => {
       throw Error("A coordinate or dimension exceeds KiCad's ±2147.483647 mm range.");
     return String(+x.toFixed(6));
   }
-  const q = s => '"' + String(s ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\u0000-\u001f]/g, c => c === "\n" ? "\\n" : c === "\t" ? "\\t" : " ") + '"';
+  // A line feed, carriage return and tab are written escaped, as KiCad's reader and sexpr.js read them
+  // back; the other control characters become spaces.
+  const q = s => '"' + String(s ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\u0000-\u001f]/g, c => c === "\n" ? "\\n" : c === "\r" ? "\\r" : c === "\t" ? "\\t" : " ") + '"';
   function atom(v) {
     if (typeof v === "number") return n(v);
     const s = String(v ?? "");
@@ -449,7 +451,48 @@ globalThis.WaffleKiCadRecords = (() => {
     return clean;
   }
   const footprintId = name => "Waffle:" + String(name || "Footprint").replace(/[:/\\]|[\x00-\x1f]/g, "_");
-  const symbolUuid = (doc, item) => uid(doc.id + "\u001f" + item.id + "/symbol");
+  // An object read from KiCad keeps its UUID (import-kicad.js sourceIdentity) unless another object on
+  // its document has the same one (repeated: repeatedSources of the document, made once per export);
+  // other objects get one derived from their Waffle IDs. A schematic symbol's UUID is also the last step
+  // of its footprint's path.
+  const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  const sourceUuid = (item, repeated) => typeof item?.kicadSourceId === "string" && UUID.test(item.kicadSourceId) &&
+    !repeated?.has(item.kicadSourceId) ? item.kicadSourceId : null;
+  function repeatedSources(doc) {
+    const seen = new Set(), repeated = new Set();
+    for (const item of doc?.items || []) { const id = sourceUuid(item); if (id) { if (seen.has(id)) repeated.add(id); seen.add(id); } }
+    return repeated;
+  }
+  const symbolUuid = (doc, item, repeated) => sourceUuid(item, repeated) || uid(doc.id + "\u001f" + item.id + "/symbol");
+  // A sheet symbol's UUID (the schematic writer's, and its child's instance paths'), and a sheet's own,
+  // from its name: the same in a file read back.
+  const sheetSymbolUuid = (doc, item, repeated) => sourceUuid(item, repeated) || uid(doc.id + "\u001f" + item.id);
+  const sheetUuid = doc => uid(doc.name ? "sheet\u001f" + doc.name : doc.id + "/sheet");
+  // The key a writer derives an object's inner records' UUIDs from: "kicad/" and its UUID when it keeps
+  // one (the same in every file read back), else its Waffle ID, which the writer qualifies with its document's.
+  const keyOf = (item, repeated) => sourceUuid(item, repeated) ? "kicad/" + item.kicadSourceId : item.id;
+  const sourceKey = key => String(key).startsWith("kicad/");
+  // The UUID an object's own record keeps: its key when that is "kicad/" and a UUID, else null.
+  const keyUuid = key => /^kicad\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key) ? key.slice(6) : null;
+  // The middle point to write for an arc from a to b through m, given as written (round: a point to the
+  // numbers written for it). A reader fits the arc through the three written points (WaffleImportFormats
+  // arcFrom3, as import-kicad.js trackArc), and its middle, written again, can differ in the last digit.
+  // The point written is one the next round trip finds again: the fitted middle that returns to itself,
+  // or the least of the middles a round trip cycles through.
+  function settledMid(a, m, b, round) {
+    const from3 = globalThis.WaffleImportFormats?.geom?.arcFrom3, W = globalThis.Waffle, start = round(a), end = round(b);
+    const key = p => p[0] + " " + p[1], seen = [];
+    let mid = round(m);
+    while (from3 && W?.arcPoint && seen.length < 8) {
+      seen.push(key(mid));
+      const g = from3(start, mid, end);
+      if (!g) break;
+      const next = round(W.arcPoint(g, g.start + W.arcSweep(g) / 2)), at = seen.indexOf(key(next));
+      if (at >= 0) return seen.slice(at).map(k => k.split(" ").map(Number)).sort((p, q) => p[0] - q[0] || p[1] - q[1])[0];
+      mid = next;
+    }
+    return mid;
+  }
   function datasheetOf(def) {
     for (const [k, v] of Object.entries(def?.parameters || {})) {
       if (/^data[\s_]*sheet(?:[\s_]*url)?$/i.test(k.trim()) && typeof v === "string" && v) return v;
@@ -473,7 +516,7 @@ globalThis.WaffleKiCadRecords = (() => {
     kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,
     PIN_GRAPHIC_STYLES, kicadPinStyleToWaffle, wafflePinStyleToKiCad,
     LABEL_IO_FROM_KICAD, LABEL_IO_TO_KICAD, kicadLabelShapeToWaffle, waffleLabelShapeToKiCad,
-    nameFor, safeName, footprintId, symbolUuid, datasheetOf
+    nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadRecords;

@@ -1,5 +1,5 @@
 {
- "comment": "Gating end-to-end checks that fail today, each with the bug it shows and a tight regression bound (limit). A listed check that passes fails the suite until its entry is removed (tests/e2e/run.py prints FIXED), and one that exceeds its limit fails as a regression. Bug IDs are the report's.",
+ "comment": "Gating end-to-end checks that fail today, each with the bug it shows and a tight regression bound (limit). A listed check that passes fails the suite until its entry is removed (tests/e2e/run.py prints FIXED), and one that exceeds its limit fails as a regression. Bug IDs are the report's. FR entries are the foreign round trip's (pipeline.cjs foreign.*): import, export to the source's own format, import that export.",
  "failures": [
   {
    "project": "cm4-5-shim",
@@ -46,8 +46,8 @@
    "check": "plot.GTP",
    "bug": "H: Waffle's paste film never plots drilled pads, but KiCad plots paste on through-hole pads that list F.Paste (pin-in-paste): nanoComp's four USB shield pads S1 (*.Cu *.Mask F.Paste, 1.1 x 1.7 mm capsules, 4 x 1.61 mm2 = 6.44 mm2). Needs a native paste opening on drilled pads (model field + fab-outputs.js); the KiCad importer has nowhere to put it",
    "limit": {
-    "xorMm2": 6.443,
-    "missingMm2": 6.443,
+    "xorMm2": 6.442,
+    "missingMm2": 6.442,
     "addedMm2": 0
    }
   },
@@ -78,7 +78,7 @@
   {
    "project": "esp32c3-haptic",
    "check": "plot.GP1",
-   "bug": "T2: Negative plane films GP1/GP2 miss 0.8-0.9 mm2 against Altium's: needs triage",
+   "bug": "T2: Negative plane films GP1/GP2 miss 0.6-0.8 mm2 against Altium's: needs triage",
    "limit": {
     "xorMm2": 0.778,
     "missingMm2": 0.778,
@@ -88,10 +88,10 @@
   {
    "project": "esp32c3-haptic",
    "check": "plot.GP2",
-   "bug": "T2: Negative plane films GP1/GP2 miss 0.8-0.9 mm2 against Altium's: needs triage",
+   "bug": "T2: Negative plane films GP1/GP2 miss 0.6-0.8 mm2 against Altium's: needs triage",
    "limit": {
-    "xorMm2": 0.891,
-    "missingMm2": 0.891,
+    "xorMm2": 0.559,
+    "missingMm2": 0.559,
     "addedMm2": 0
    }
   },
@@ -121,7 +121,7 @@
    "bug": "T3: garganturam copper and mask films differ by 0.4-2.5 mm2 per layer (baseline recorded the same): needs triage",
    "limit": {
     "xorMm2": 1.684,
-    "missingMm2": 0.073,
+    "missingMm2": 0.072,
     "addedMm2": 1.611
    }
   },
@@ -153,6 +153,168 @@
     "missing": 0,
     "extra": 4,
     "wrongSize": 0
+   }
+  },
+  {
+   "project": "pidp11-io-expander",
+   "check": "foreign.fixed-point",
+   "bug": "FR1: the Altium project writer gives each document a fresh DocumentUniqueId in the PrjPcb (2 lines per changed document pair) instead of the source's: open in the Altium schematic codec",
+   "limit": {
+    "changed": 1,
+    "changedLines": {
+     "PiDP-11 I-O Expander Rev A.PrjPcb": 2
+    }
+   }
+  },
+  {
+   "project": "snes-tap",
+   "check": "foreign.reimport-model",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec; FR17: a silk region vertex on an exact half nanometre (an odd Altium half tick) comes back from the ASCII re-export a last bit on the other side of the half, so the import's 1 nm grid (format-2-model.js quantize) rounds them to neighbouring nanometres (16 silk segments, 1 nm): open in the Altium board codec",
+   "limit": {
+    "changed": {
+     "text": 20
+    },
+    "maxDeviation": {
+     "graphics": 0.000001
+    }
+   }
+  },
+  {
+   "project": "snes-tap",
+   "check": "foreign.fixed-point",
+   "bug": "FR1: the Altium project writer gives each document a fresh DocumentUniqueId in the PrjPcb (2 lines per changed document pair) instead of the source's: open in the Altium schematic codec; FR16: the SchDoc writer gives fresh UNIQUEIDs to ports (RECORD=18), multi-part components (RECORD=1 with PARTCOUNT > 1) and RECORD=211 records instead of the source's, so a re-export differs on those lines: open in the Altium schematic codec",
+   "limit": {
+    "changed": 2,
+    "changedLines": {
+     "SNES-Tap v1.2 Rev B.PrjPcb": 2,
+     "maxout_conn.SchDoc": 106
+    }
+   }
+  },
+  {
+   "project": "snes-tap",
+   "check": "foreign.outputs-identical",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec; FR4: the Assembly SVG board outline loses its closing zero-length segment ('L x y' repeating the first vertex) through the ASCII PcbDoc export: open in the Altium board codec",
+   "limit": {
+    "changed": 4
+   }
+  },
+  {
+   "project": "midas-communication",
+   "check": "foreign.reimport-model",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec",
+   "limit": {
+    "changed": {
+     "text": 12
+    }
+   }
+  },
+  {
+   "project": "midas-communication",
+   "check": "foreign.fixed-point",
+   "bug": "FR1: the Altium project writer gives each document a fresh DocumentUniqueId in the PrjPcb (2 lines per changed document pair) instead of the source's: open in the Altium schematic codec",
+   "limit": {
+    "changed": 1,
+    "changedLines": {
+     "MIDAS Hand Communication PCB.PrjPcb": 2
+    }
+   }
+  },
+  {
+   "project": "midas-communication",
+   "check": "foreign.outputs-identical",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec; FR3: Altium drill symbols ('Altium symbol N' in the drill report) are not carried through the ASCII PcbDoc export; the re-import reports the generic cross, x and circle symbols: open in the Altium board codec; FR4: the Assembly SVG board outline loses its closing zero-length segment ('L x y' repeating the first vertex) through the ASCII PcbDoc export: open in the Altium board codec",
+   "limit": {
+    "changed": 4
+   }
+  },
+  {
+   "project": "cm4-5-shim",
+   "check": "foreign.reimport-model",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec",
+   "limit": {
+    "changed": {
+     "text": 2
+    }
+   }
+  },
+  {
+   "project": "cm4-5-shim",
+   "check": "foreign.fixed-point",
+   "bug": "FR1: the Altium project writer gives each document a fresh DocumentUniqueId in the PrjPcb (2 lines per changed document pair) instead of the source's: open in the Altium schematic codec; FR16: the SchDoc writer gives fresh UNIQUEIDs to ports (RECORD=18), multi-part components (RECORD=1 with PARTCOUNT > 1) and RECORD=211 records instead of the source's, so a re-export differs on those lines: open in the Altium schematic codec",
+   "limit": {
+    "changed": 2,
+    "changedLines": {
+     "CM4–5 Shim X1.PrjPcb": 2,
+     "CM5 Adapter.SchDoc": 2
+    }
+   }
+  },
+  {
+   "project": "cm4-5-shim",
+   "check": "foreign.outputs-identical",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec; FR3: Altium drill symbols ('Altium symbol N' in the drill report) are not carried through the ASCII PcbDoc export; the re-import reports the generic cross, x and circle symbols: open in the Altium board codec; FR4: the Assembly SVG board outline loses its closing zero-length segment ('L x y' repeating the first vertex) through the ASCII PcbDoc export: open in the Altium board codec",
+   "limit": {
+    "changed": 5
+   }
+  },
+  {
+   "project": "esp32c3-haptic",
+   "check": "foreign.reimport-model",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec",
+   "limit": {
+    "changed": {
+     "text": 8
+    }
+   }
+  },
+  {
+   "project": "esp32c3-haptic",
+   "check": "foreign.fixed-point",
+   "bug": "FR1: the Altium project writer gives each document a fresh DocumentUniqueId in the PrjPcb (2 lines per changed document pair) instead of the source's: open in the Altium schematic codec",
+   "limit": {
+    "changed": 1,
+    "changedLines": {
+     "ESP32-C3 Haptic Motor Controller V1.PrjPcb": 2
+    }
+   }
+  },
+  {
+   "project": "esp32c3-haptic",
+   "check": "foreign.outputs-identical",
+   "bug": "FR2: TrueType board text loses its saved glyphs (Altium's stored outlines) because the ASCII PcbDoc writer does not write them; the re-import draws it in the stroke-font fallback (silk film XOR, Readme 'TrueType rendering is unavailable here' note): open in the Altium board codec; FR3: Altium drill symbols ('Altium symbol N' in the drill report) are not carried through the ASCII PcbDoc export; the re-import reports the generic cross, x and circle symbols: open in the Altium board codec",
+   "limit": {
+    "changed": 3
+   }
+  },
+  {
+   "project": "garganturam",
+   "check": "foreign.fixed-point",
+   "bug": "FR1: the Altium project writer gives each document a fresh DocumentUniqueId in the PrjPcb (2 lines per changed document pair) instead of the source's: open in the Altium schematic codec; FR16: the SchDoc writer gives fresh UNIQUEIDs to ports (RECORD=18), multi-part components (RECORD=1 with PARTCOUNT > 1) and RECORD=211 records instead of the source's, so a re-export differs on those lines: open in the Altium schematic codec",
+   "limit": {
+    "changed": 12,
+    "changedLines": {
+     "AddressBUS.SchDoc": 138,
+     "CPU_and_EXPANSION_BUS.SchDoc": 224,
+     "Clock.SchDoc": 13,
+     "DataBUS.SchDoc": 366,
+     "Ethernet.SchDoc": 43,
+     "FPGA.SchDoc": 264,
+     "GargantuRAM 1.5 PRE.PrjPcb": 12,
+     "Power.SchDoc": 32,
+     "RAM.SchDoc": 126,
+     "ROM.SchDoc": 6,
+     "SD_RTC_SPI.SchDoc": 29,
+     "Serial_Ports.SchDoc": 16
+    }
+   }
+  },
+  {
+   "project": "garganturam",
+   "check": "foreign.outputs-identical",
+   "bug": "FR3: Altium drill symbols ('Altium symbol N' in the drill report) are not carried through the ASCII PcbDoc export; the re-import reports the generic cross, x and circle symbols: open in the Altium board codec",
+   "limit": {
+    "changed": 1
    }
   }
  ]

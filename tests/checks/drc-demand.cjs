@@ -375,9 +375,7 @@ function checkRuleScopes() {
   } finally { globalThis.WaffleLazy=saved; globalThis.WaffleDesignQueryRecord=reader; }
   console.log("PASS rule scopes: cold validators and detached pour retain version, disabled-set and severity policy");
 }
-let completed = false;
-// A scenario waiting on a promise that never settles would otherwise end the process quietly.
-if (typeof process !== "undefined") process.on("exit", () => {
-  if (!completed && !process.exitCode) {console.error("drc-demand stopped before its last scenario"); process.exitCode = 1;}
+require("../support/async-suite.cjs")(async () => {
+  await test().then(manualOnlineSelection).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes);
+  console.log("SHIM-OK");
 });
-test().then(manualOnlineSelection).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes).then(() => { completed = true; console.log("SHIM-OK"); }, e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });

@@ -15,7 +15,7 @@ async function install(page, name) {
   const folder = path.join(root, "extensions/examples", name);
   const files = Object.fromEntries(fs.readdirSync(folder).filter(f => /\.(json|js)$/.test(f)).map(f => [f, fs.readFileSync(path.join(folder, f), "utf8")]));
   const installing = page.evaluate(data => WaffleExtensions.install(data).then(record => record.id), files);
-  const prompt = page.locator("dialog.ext-prompt[open]"); await prompt.waitFor();
+  const prompt = page.locator("dialog.ext-consent[open]"); await prompt.waitFor();
   if (name === "palette-distributor") assert.equal(await prompt.getByLabel(/Contact https:\/\/catalog\.example/).isChecked(), false);
   await prompt.getByRole("button", {name: "Install", exact: true}).click();
   return installing;
@@ -43,8 +43,10 @@ async function setupShortcut(page) {
   await prefs.getByText(alias + " already belongs to another command.").waitFor(); await target.selectOption(key);
   await prefs.getByRole("button", {name: "Edit shortcut…"}).click();
   const keys = page.getByRole("dialog", {name: "Keyboard shortcuts editor"});
-  await keys.locator('tr[data-command="' + key + '"]').getByRole("button", {name: /Add a key/}).click();
-  await page.keyboard.press(chord); await page.keyboard.press("Enter"); await keys.getByRole("button", {name: "Done"}).click();
+  // A row's + shows on hover and keyboard focus (always on touch).
+  const command = keys.locator('tr[data-command="' + key + '"]'); await command.hover();
+  await command.getByRole("button", {name: /Add a key/}).click();
+  await page.keyboard.press(chord); await page.keyboard.press("Enter"); await keys.getByRole("button", {name: "Close", exact: true}).click();
 }
 async function checkShortcuts(page) {
   const form = page.locator(".nav-palette-screen form");
@@ -147,7 +149,7 @@ async function detailFallback(page, detail) {
 }
 async function themeRun(browser, theme) {
   const page = await browser.newPage({viewport: {width: 1280, height: 900}, deviceScaleFactor: 1}); page.setDefaultTimeout(12000);
-  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs",version:1,values:{"general.startPage":"never"}})));
+  await page.addInitScript(() => { if (window === top) localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs",version:1,values:{"general.startPage":"never"}})); });
   const errors = [], external = [], pictures = {};
   await page.context().setOffline(true);
   page.on("pageerror", e => errors.push(e.message)); page.on("request", r => { if (!/^(file|data|blob):/.test(r.url())) external.push(r.url()); });

@@ -70,6 +70,37 @@ globalThis.WaffleFabOutputs = (() => {
   }
   const copper = l => PCB.index(l) >= 0;
   const sameXY = (a, b) => Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
+  // Whether an arc from p to q around c, all on the output grid, can be written as an arc: no
+  // zero radius, and coincident ends only for at least a half turn (which is then split).
+  const arcFits = (p, q, c, sweep) => !sameXY(p, c) && !sameXY(q, c) && (!sameXY(p, q) || Math.abs(sweep) >= 180);
+  // One contour (Board Shape segments) on an output grid `map`, for the Gerber, ODB++ and IPC-2581
+  // writers: {first, ops: [{kind: "line", q} | {kind: "arc", p, q, c, ccw}]}. An arc starts at the
+  // previous plotted point, so a source gap before it stays inside the arc, or with `heads` (the
+  // Gerber writer) at its own plotted head, joined by a line across the gap. A partial turn whose
+  // ends coincide is split at its middle; an arc that does not fit becomes a line; `close` adds a
+  // line back to the first point.
+  function contourPlan(segments, map, {close = false, heads = false} = {}) {
+    if (!segments.length) return null;
+    const S = WaffleBoardShape, first = map(S.head(segments[0])), ops = [];
+    let prev = first;
+    const line = q => { if (!sameXY(prev, q)) { ops.push({kind: "line", q}); prev = q; } };
+    const arc = (g, q, c) => { ops.push({kind: "arc", p: prev, q, c, ccw: g.ccw}); prev = q; };
+    for (const g of segments) {
+      const q = map(S.tail(g));
+      if (g.kind === "arc") {
+        const p = heads ? map(S.head(g)) : prev, c = map(g.c), sweep = A.arcSweep(g);
+        if (arcFits(p, q, c, sweep)) {
+          line(p);
+          if (!sameXY(p, q) || Math.abs(sweep) >= 360) { arc(g, q, c); continue; }
+          const mid = map(A.arcPoint(g, g.start + sweep / 2));
+          if (!sameXY(mid, c)) { arc(g, mid, c); arc(g, q, c); continue; }
+        }
+      }
+      line(q);
+    }
+    if (close) line(first);
+    return {first, ops};
+  }
   function isoDate(date) {
     const pad = n => String(n).padStart(2, "0"), off = -date.getTimezoneOffset();
     return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) + "T" + pad(date.getHours()) + ":" +
@@ -252,13 +283,20 @@ globalThis.WaffleFabOutputs = (() => {
   }
   // Board parts marked do-not-populate, with the BOM's rules (item flags,
   // DNP/fitted parameters and comment marks, schematic mates) when loaded.
+  // Parts the BOM excludes as "Not in BOM" are marked notInBOM: like Altium,
+  // only Standard components are placed. The BOM counts a designator once.
   function dnpParts(project, doc, parts, collect = globalThis.WaffleBOM?.collect) {
     const out = new Set();
     if (collect) {
       try {
-        const c = collect(project, {source: "pcb", board: doc.id}), ids = new Set();
+        const c = collect(project, {source: "pcb", board: doc.id}), ids = new Set(), {upper} = A.partParameters;
+        const designator = (ref, id) => ref && !String(ref).includes("?") ? "ref:" + upper(ref) : "id:" + id;
         for (const e of c.dnp || []) for (const x of e.instances || [e]) ids.add(x.id ?? x.item?.id);
-        for (const p of parts) if (ids.has(p.item.id)) out.add(p.item);
+        const notInBOM = new Set((c.excluded || []).filter(e => e.reason === "Not in BOM").map(e => designator(e.ref, e.id)));
+        for (const p of parts) {
+          if (ids.has(p.item.id)) out.add(p.item);
+          if (notInBOM.has(designator(p.item.ref, p.item.id))) p.notInBOM = true;
+        }
         return out;
       } catch { out.clear(); }
     }
@@ -663,8 +701,9 @@ globalThis.WaffleFabOutputs = (() => {
       }
     }
     const dnp = dnpParts(project, doc, parts, options?.collectBOM);
-    if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + parts.filter(x => dnp.has(x.item)).map(x => x.item.ref || "?")
-      .sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".");
+    const refs = keep => parts.filter(keep).map(x => x.item.ref || "?").sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".";
+    if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + refs(x => dnp.has(x.item)));
+    if (parts.some(x => x.notInBOM)) note("Components not in the BOM are left out of the pick and place file: " + refs(x => x.notInBOM));
     if (pours === "current" && bigLands.length && globalThis.WafflePolygonPour?.protectStoredLands) {
       const safe = WafflePolygonPour.protectStoredLands(doc, cu.regions, bigLands, {project, defs});
       if (safe !== cu.regions) {
@@ -681,7 +720,7 @@ globalThis.WaffleFabOutputs = (() => {
         if (trace) { owner = r; member = null; }
         // arcs: polygon-pour.js true-arc runs [ring, first vertex, last vertex, cx, cy, ...].
         try { add(r.layer, {t: "pour", rings: WafflePCBPours.contours(r), arcs: Array.isArray(r.arcs) && r.arcs.length ? r.arcs : null, fn: "Conductor", net: r.net || ""}); pourRegions++; }
-        catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Repour All and try again."); }
+        catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Repour all and try again."); }
       }
     }
 
@@ -693,8 +732,8 @@ globalThis.WaffleFabOutputs = (() => {
     if (cu.state === "pending") note("Copper pours are being filled. Outputs are made once the exact fill is ready.");
     if (cu.state === "filled") {
       const never = new Set(cu.unpoured || []), names = ids => ids.map(id => pourName(doc, id)).join(", "), old = cu.filled.filter(id => !never.has(id));
-      if (old.length) note("Copper pours out of date in the design were filled again for these outputs: " + names(old) + ". The design file still holds the older copper; Repour All and save to update it.");
-      if (never.size) note("Copper pours never poured in the design were filled for these outputs: " + names([...never]) + ". Repour All and save to store their copper in the design.");
+      if (old.length) note("Copper pours out of date in the design were filled again for these outputs: " + names(old) + ". The design file still holds the older copper; Repour all and save to update it.");
+      if (never.size) note("Copper pours never poured in the design were filled for these outputs: " + names([...never]) + ". Repour all and save to store their copper in the design.");
     }
     if (cu.imported && !cu.imported.fresh) note(cu.imported.count + " imported copper region" + (cu.imported.count === 1 ? "" : "s") + " without an editable pour " + (cu.imported.count === 1 ? "is" : "are") +
       " plotted as stored in the imported design, but the board has changed since import. Check their clearances with DRC, or replace them with polygon pours.");
@@ -819,14 +858,13 @@ globalThis.WaffleFabOutputs = (() => {
     if (o.drillOrigin !== "shared" && !ORIGINS.includes(o.drillOrigin)) throw Error("Choose a valid NC drill origin.");
     if (!["altium", "jlc", "macrofab", "eurocircuits"].includes(o.pnpStyle)) o.pnpStyle = "altium";
     if (o.pnpCentroid != null && o.pnpCentroid !== "") {
-      if (!["pad-bbox", "pad-mean", "pad-area", "origin"].includes(o.pnpCentroid)) delete o.pnpCentroid;
+      if (!WafflePickAndPlace.CENTROID_MODES.some(m => m[0] === o.pnpCentroid)) delete o.pnpCentroid;
     } else delete o.pnpCentroid;
     if (o.pnpPadFilter != null && o.pnpPadFilter !== "") {
       if (!["electrical", "smd", "all"].includes(o.pnpPadFilter)) delete o.pnpPadFilter;
     } else delete o.pnpPadFilter;
     if (o.pnpAssembler != null && o.pnpAssembler !== "") {
-      if (globalThis.WafflePickAndPlace) o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id;
-      else if (typeof o.pnpAssembler !== "string") delete o.pnpAssembler;
+      o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id;
     } else delete o.pnpAssembler;
     if (o.pnpBottomConvention != null && o.pnpBottomConvention !== "") {
       if (!["top-view", "bottom-view-mirror", "bottom-view-x", "top-view-add180"].includes(o.pnpBottomConvention)) delete o.pnpBottomConvention;
@@ -966,20 +1004,42 @@ globalThis.WaffleFabOutputs = (() => {
   // around a gap (a hole that touches its outline). A contour that is already simple returns null,
   // so valid output is unchanged.
   function simpleLoops(q) {
-    const n = q.length, key = p => p[0] + "," + p[1], same = (a, b) => a[0] === b[0] && a[1] === b[1];
+    const n = q.length, same = (a, b) => a[0] === b[0] && a[1] === b[1];
     if (n < 3) return null;
     const orient = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
     const within = (s, p) => !same(p, s[0]) && !same(p, s[1]) && Math.min(s[0][0], s[1][0]) <= p[0] && p[0] <= Math.max(s[0][0], s[1][0]) &&
       Math.min(s[0][1], s[1][1]) <= p[1] && p[1] <= Math.max(s[0][1], s[1][1]);
     const segs = q.map((a, i) => [a, q[(i + 1) % n]]), extra = segs.map(() => []);
-    const order = segs.map((_, i) => i).sort((i, j) => Math.min(segs[i][0][0], segs[i][1][0]) - Math.min(segs[j][0][0], segs[j][1][0]));
+    const LO = [new Float64Array(n), new Float64Array(n)], HI = [new Float64Array(n), new Float64Array(n)];
+    for (let k = 0; k < n; k++) {
+      const [a, b] = segs[k];
+      LO[0][k] = Math.min(a[0], b[0]); HI[0][k] = Math.max(a[0], b[0]); LO[1][k] = Math.min(a[1], b[1]); HI[1][k] = Math.max(a[1], b[1]);
+    }
+    // Sweep along the axis that tests fewer pairs: long edges along one axis, as in a wide pour, make
+    // a sweep along it test nearly every pair. A sweep tests, for each edge, the later edges that
+    // start within it, counted here by binary search.
+    const sweep = ax => {
+      const lo = LO[ax], hi = HI[ax], order = segs.map((_, i) => i).sort((i, j) => lo[i] - lo[j]), start = order.map(k => lo[k]);
+      let pairs = 0;
+      for (let u = 0; u < n; u++) {
+        let l = u + 1, r = n;
+        while (l < r) { const m = (l + r) >> 1; if (start[m] <= hi[order[u]]) l = m + 1; else r = m; }
+        pairs += l - u - 1;
+      }
+      return {ax, order, pairs};
+    };
+    const sx = sweep(0), sy = sweep(1), {ax, order} = sy.pairs < sx.pairs ? sy : sx;
+    const lo = LO[ax], hi = HI[ax], blo = LO[1 - ax], bhi = HI[1 - ax], xlo = LO[0];
+    // Each pair takes the roles an x-ordered sweep gives it, so a crossing rounds alike on either axis.
+    const first = (a, b) => xlo[a] < xlo[b] || xlo[a] === xlo[b] && a < b;
     let moved = false;
     for (let u = 0; u < n; u++) {
-      const i = order[u], si = segs[i], [p1, p2] = si, xmax = Math.max(p1[0], p2[0]), ymin = Math.min(p1[1], p2[1]), ymax = Math.max(p1[1], p2[1]);
+      const a = order[u], amax = hi[a], bmin = blo[a], bmax = bhi[a];
       for (let v = u + 1; v < n; v++) {
-        const j = order[v], sj = segs[j], [p3, p4] = sj;
-        if (Math.min(p3[0], p4[0]) > xmax) break;
-        if (Math.max(p3[1], p4[1]) < ymin || Math.min(p3[1], p4[1]) > ymax) continue;
+        const b = order[v];
+        if (lo[b] > amax) break;
+        if (bhi[b] < bmin || blo[b] > bmax) continue;
+        const i = first(a, b) ? a : b, j = i === a ? b : a, si = segs[i], sj = segs[j], p1 = si[0], p2 = si[1], p3 = sj[0], p4 = sj[1];
         const d1 = orient(p3, p4, p1), d2 = orient(p3, p4, p2), d3 = orient(p1, p2, p3), d4 = orient(p1, p2, p4);
         if (d1 * d2 < 0 && d3 * d4 < 0) {
           const rx = p2[0] - p1[0], ry = p2[1] - p1[1], sx = p4[0] - p3[0], sy = p4[1] - p3[1];
@@ -987,6 +1047,7 @@ globalThis.WaffleFabOutputs = (() => {
           extra[i].push(x); extra[j].push(x); moved = true;
           continue;
         }
+        if (d1 && d2 && d3 && d4) continue;
         for (const [p, s, k, d] of [[p1, sj, j, d1], [p2, sj, j, d2], [p3, si, i, d3], [p4, si, i, d4]])
           if (d === 0 && within(s, p)) { extra[k].push(p); moved = true; }
       }
@@ -1000,23 +1061,28 @@ globalThis.WaffleFabOutputs = (() => {
         for (const p of extra[i].sort((x, y) => d(x) - d(y))) if (!same(p, a) && !same(p, b) && !same(p, ring.at(-1))) ring.push(p);
       });
     }
-    // Split at each vertex visited twice that does not end a cut-in (a -> b and b -> a).
+    // Split at each vertex visited twice that does not end a cut-in (a -> b and b -> a). Loops are
+    // positions in `ring`; each distinct vertex has a number, and an edge is the number pair as one.
+    const ids = new Map();
+    let V = 0;
+    const vid = ring.map(([x, y]) => { let col = ids.get(x); if (!col) ids.set(x, col = new Map()); let v = col.get(y); if (v == null) col.set(y, v = V++); return v; });
     const cutEnds = loop => {
-      const edges = new Set(loop.map((a, i) => key(a) + ">" + key(loop[(i + 1) % loop.length]))), ends = new Set();
-      loop.forEach((a, i) => { const b = loop[(i + 1) % loop.length]; if (edges.has(key(b) + ">" + key(a))) { ends.add(key(a)); ends.add(key(b)); } });
+      const m = loop.length, edges = new Set(), ends = new Set();
+      for (let i = 0; i < m; i++) edges.add(vid[loop[i]] * V + vid[loop[(i + 1) % m]]);
+      for (let i = 0; i < m; i++) { const a = vid[loop[i]], b = vid[loop[(i + 1) % m]]; if (edges.has(b * V + a)) { ends.add(a); ends.add(b); } }
       return ends;
     };
     const area = loop => { let s = 0; for (let i = 0, m = loop.length; i < m; i++) { const a = loop[i], b = loop[(i + 1) % m]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
-    const loops = [], stack = [ring];
+    const loops = [], stack = [ring.map((_, k) => k)];
     while (stack.length) {
       const loop = stack.pop(), ends = cutEnds(loop), seen = new Map();
       let cut = null;
       for (let i = 0; i < loop.length && !cut; i++) {
-        const k = key(loop[i]);
+        const k = vid[loop[i]];
         if (seen.has(k) && !ends.has(k)) cut = [seen.get(k), i];
         else seen.set(k, i);
       }
-      if (!cut) { if (loop.length >= 3 && area(loop)) loops.push(loop); continue; }
+      if (!cut) { const points = loop.map(k => ring[k]); if (points.length >= 3 && area(points)) loops.push(points); continue; }
       stack.push(loop.slice(cut[0], cut[1]), [...loop.slice(cut[1]), ...loop.slice(0, cut[0])]);
     }
     if (!moved && loops.length === 1 && loops[0].length === ring.length) return null;
@@ -1174,53 +1240,35 @@ globalThis.WaffleFabOutputs = (() => {
       lines.push(xy(q[0]) + "D01*", "G37*");
       return true;
     }
-    function arcCommand(g, start, end) {
-      const center = out(g.c);
-      return (g.ccw ? "G03" : "G02") + xy(end) + "I" + (center[0] - start[0]) + "J" + (center[1] - start[1]) + "D01*";
-    }
-    function drawArc(g, start, end) {
-      // A partial turn whose endpoints share a plot coordinate must never become a full circle.
-      if (sameXY(start, end) && Math.abs(A.arcSweep(g)) < 360) {
-        const mid = out(A.arcPoint(g, g.start + A.arcSweep(g) / 2));
-        if (sameXY(mid, out(g.c))) lines.push("G01*", xy(end) + "D01*");
-        else lines.push(arcCommand(g, start, mid), arcCommand(g, mid, end));
-      } else lines.push(arcCommand(g, start, end));
-    }
     function arcStroke(g, points, width, fn) {
-      const start = out(A.arcPoint(g, g.start)), end = out(A.arcPoint(g, g.end)), center = out(g.c);
-      const sweep = A.arcSweep(g);
       // A zero offset is invalid. Coincident quantised endpoints mean a complete turn in Gerber.
-      if (sameXY(start, center) || sameXY(end, center) || sameXY(start, end) && Math.abs(sweep) < 180) {
+      const sweep = A.arcSweep(g);
+      if (!arcFits(out(A.arcPoint(g, g.start)), out(A.arcPoint(g, g.end)), out(g.c), sweep)) {
         const C = WaffleGeometryCurves;
         // Keep the six-degree replay used by old Drill Drawing at coarse plot grids.
-        stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
+        return stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
           {minSegments: 2, minStep: 6, maxStep: 6, legacyDegrees: true}), width, fn);
-        return;
       }
       select(aperture("C," + val(width), fn));
-      lines.push(xy(start) + "D02*");
-      drawArc(g, start, end);
-      lines.push("G01*");
+      drawArc(g);
+      return "draw";
     }
-    // One exact contour of a stroked profile or a filled region.
+    // One stroked arc with exact G02/G03 opcodes (split where its plotted ends coincide).
+    const drawArc = g => drawContour([{...g, kind: "arc"}]);
+    // One exact contour of a stroked profile or a filled region (G75 is set in the header).
     function drawContour(c) {
-      if (!c.length) return;
-      const S = WaffleBoardShape;
-      let cur = out(S.head(c[0])), linear = true;
-      lines.push(xy(cur) + "D02*");
-      for (const g of c) {
-        const p = out(S.head(g)), q = out(S.tail(g)), center = g.kind === "arc" ? out(g.c) : null;
-        if (g.kind === "arc" && !sameXY(p, center) && !sameXY(q, center) && (!sameXY(p, q) || Math.abs(A.arcSweep(g)) >= 180)) {
-          if (p[0] !== cur[0] || p[1] !== cur[1]) {
-            if (!linear) { lines.push("G01*"); linear = true; }
-            lines.push(xy(p) + "D01*");
-          }
-          drawArc(g, p, q); linear = false;
+      const plan = contourPlan(c, out, {heads: true});
+      if (!plan) return;
+      let linear = true;
+      lines.push(xy(plan.first) + "D02*");
+      for (const op of plan.ops) {
+        if (op.kind === "arc") {
+          lines.push((op.ccw ? "G03" : "G02") + xy(op.q) + "I" + (op.c[0] - op.p[0]) + "J" + (op.c[1] - op.p[1]) + "D01*");
+          linear = false;
         } else {
           if (!linear) { lines.push("G01*"); linear = true; }
-          if (q[0] !== cur[0] || q[1] !== cur[1]) lines.push(xy(q) + "D01*");
+          lines.push(xy(op.q) + "D01*");
         }
-        cur = q;
       }
       if (!linear) lines.push("G01*");
     }
@@ -1231,13 +1279,15 @@ globalThis.WaffleFabOutputs = (() => {
       for (const c of contours) drawContour(c);
       return contours.length;
     }
+    // What was written: "flash" when the points plot to one grid point (D03), "draw", or null.
     function stroke(points, width, fn) {
       const q = points.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
-      if (!q.length) return;
+      if (!q.length) return null;
       select(aperture("C," + val(width), fn));
-      if (q.length === 1) { lines.push(xy(q[0]) + "D03*"); return; }
+      if (q.length === 1) { lines.push(xy(q[0]) + "D03*"); return "flash"; }
       lines.push(xy(q[0]) + "D02*");
       for (let i = 1; i < q.length; i++) lines.push(xy(q[i]) + "D01*");
+      return "draw";
     }
     // Own value on the pad or via, then the design rules (unless the dialog
     // overrides them), then the dialog value.
@@ -1332,9 +1382,9 @@ globalThis.WaffleFabOutputs = (() => {
           inkRegion(ring(f.points), f.holes.map(ring), clear ? "C" : "D");
         } else if (f.t === "region") { regionAttr(f.fn); inkRegion(f.points.map(out), [], clear ? "C" : "D"); }
         else if (f.t === "stroke") {
-          if (f.arc) arcStroke(f.arc, f.points, f.width, f.fn);
-          else stroke(f.points, f.width, f.fn);
-          draws++;
+          // A stroke that plots to one point is a flash on the film, and counted as one.
+          if ((f.arc ? arcStroke(f.arc, f.points, f.width, f.fn) : stroke(f.points, f.width, f.fn)) === "flash") flashes++;
+          else draws++;
         }
         else if (f.t === "circle") {
           const s = out([f.c[0] + f.r, f.c[1]]), c = out(f.c);
@@ -1747,41 +1797,10 @@ globalThis.WaffleFabOutputs = (() => {
     if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s)) s = "'" + s;
     return "\"" + s.replace(/"/g, "\"\"") + "\"";
   }
-  const fittedPlacements = model => model.parts.filter(p => !model.dnp?.has(p.item))
-    .sort((a, b) => a.item.ref.localeCompare(b.item.ref, "en", {numeric: true}));
   function pickPlace(model, o, prepared) {
-    const rows = prepared?.placements(model) ?? fittedPlacements(model);
-    const P = globalThis.WafflePickAndPlace;
-    const camOrigin = originFor(model, o);
-    if (P) {
-      const computed = P.computePlacements(model, {...o, originPoint: camOrigin, projectCam: projectCam(camOrigin)}, rows);
-      return P.formatCsv(model, o, computed, {comment, originText: originText(model, o, 1)});
-    }
-    const jlc = o.pnpStyle === "jlc", mil = !jlc && o.pnpUnits === "mil", unit = mil ? "mil" : "mm";
-    const locate = projectCam(camOrigin, mm => mil ? fixed(mm * (1 / .0254), 2) : fixed(mm, 4) + (jlc ? "mm" : ""));
-    const pad = n => String(n).padStart(2, "0"), d = o.date;
-    const alternateDescription = !jlc && globalThis.WaffleVariants?.appliedDescription(model.project, model.defs);
-    // Fallback without WafflePickAndPlace: footprint origin and raw CCW rotation.
-    const lines = jlc ? ["Designator,Mid X,Mid Y,Layer,Rotation"] :
-      ["Waffle Pick and Place Locations", csvCell(comment(model.doc.name)), "",
-        "=".repeat(120), "File Design Information:", "",
-        "Date:       " + pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getFullYear() % 100),
-        "Time:       " + pad(d.getHours()) + ":" + pad(d.getMinutes()),
-        "Revision:   " + (typeof model.project?.revision?.letter === "string" && model.project.revision.letter || "Not in VersionControl"), "Variant:    " + (model.project?.variantApplied?.name || "No variations"), "Units used: " + unit,
-        "Origin:     " + originText(model, o, 1), "",
-        ["Designator", "Comment", "Layer", "Footprint", "Center-X(" + unit + ")", "Center-Y(" + unit + ")", "Rotation", "Description"].map(csvCell).join(",")];
-    for (const {item, def, fp, side} of rows) {
-      const layer = side === "Bottom" ? "Bottom" : "Top";
-      const [x, y] = locate([item.x, item.y]), rotation = trim(norm360(-(item.angle || 0)), 2);
-      if (jlc) lines.push([csvCell(item.ref), x, y, layer, rotation].join(","));
-      else {
-        const p = def.parameters || {};
-        const description = alternateDescription?.(item) ?? p.Description ?? p.DESCRIPTION ?? def.description ?? def.name ?? "";
-        lines.push([item.ref, item.value ?? "", layer + "Layer", fp.name || def.footprintName || "",
-          x, y, rotation, description].map(csvCell).join(","));
-      }
-    }
-    return {content: lines.join("\r\n") + "\r\n", stats: {components: rows.length, dnp: model.parts.length - rows.length}};
+    const P = WafflePickAndPlace, camOrigin = originFor(model, o);
+    const computed = P.computePlacements(model, {...o, originPoint: camOrigin, projectCam: projectCam(camOrigin)}, prepared?.placements(model));
+    return P.formatCsv(model, o, computed, {comment, originText: originText(model, o, 1)});
   }
 
   // ---------------------------------------------------------------------------
@@ -1933,7 +1952,7 @@ globalThis.WaffleFabOutputs = (() => {
         return units.get(metric);
       },
       placements(model) {
-        if (!placements.has(model)) placements.set(model, fittedPlacements(model));
+        if (!placements.has(model)) placements.set(model, WafflePickAndPlace.fittedPlacements(model));
         return placements.get(model);
       }
     };
@@ -1964,7 +1983,8 @@ globalThis.WaffleFabOutputs = (() => {
     if (o.readme) files.push({name: board + "-Fabrication-Readme.txt", kind: "readme", title: "File list and settings"});
     const seen = new Set();
     for (const f of files) { const k = f.name.toLowerCase(); if (seen.has(k)) throw Error("Two outputs would both be written as " + f.name + "."); seen.add(k); }
-    return {options: o, files, sourceDrill};
+    // Notes on stored pick and place rules, once per plan: the readme and the package both report them.
+    return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
   }
   const warnings = model => [...model.notes].map(([m, n]) => m + (n > 1 ? " (" + n + " instances)" : ""));
   // Copper and solder mask are always plotted by default: an empty mask file
@@ -1972,10 +1992,9 @@ globalThis.WaffleFabOutputs = (() => {
   const plotByDefault = l => !l.optIn && (l.count > 0 || l.group === "Copper" || l.group === "Solder mask");
   function readme(model, p) {
     const o = p.options, shared = o.drillOrigin === "shared";
-    const P = globalThis.WafflePickAndPlace;
-    const pnpCfg = P?.resolveProjectSettings ? P.resolveProjectSettings(model, o) : null;
+    const pnpCfg = WafflePickAndPlace.resolveProjectSettings(model, o);
     const pnpRotLine = (() => {
-      if (!pnpCfg || (pnpCfg.bottomConvention === "top-view" && pnpCfg.direction === "ccw")) {
+      if (pnpCfg.bottomConvention === "top-view" && pnpCfg.direction === "ccw") {
         return "Pick and place rotation: degrees counter-clockwise viewed from the top, for both sides (Altium's convention). Bottom-side parts are mirrored about their Y axis; in IPC-7351B's bottom-view convention a bottom part's rotation is (360 - value) mod 360. X is always the top-view X.";
       }
       const dir = pnpCfg.direction === "cw" ? "degrees clockwise" : "degrees counter-clockwise";
@@ -1990,17 +2009,15 @@ globalThis.WaffleFabOutputs = (() => {
       }
       return "Pick and place rotation: " + dir + " viewed from the top, for both sides. X is always the top-view X.";
     })();
-    const pnpNonDefault = pnpCfg
-      ? (pnpCfg.assembler !== "none" || pnpCfg.centroidMode !== "pad-bbox" || pnpCfg.padFilter !== "electrical"
-        || pnpCfg.bottomConvention !== "top-view" || pnpCfg.direction !== "ccw" || pnpCfg.angleRange !== "[0,360)"
-        || pnpCfg.provenance || pnpCfg.rotationOverrides.length || pnpCfg.projectOverrides.length || pnpCfg.profileOverrides.length)
-      : ((o.pnpAssembler && o.pnpAssembler !== "none") || (o.pnpCentroid && o.pnpCentroid !== "pad-bbox")
-        || (o.pnpRotationOverrides && (Array.isArray(o.pnpRotationOverrides) ? o.pnpRotationOverrides.length : String(o.pnpRotationOverrides).trim())));
+    const pnpNonDefault = pnpCfg.assembler !== "none" || pnpCfg.centroidMode !== "pad-bbox" || pnpCfg.padFilter !== "electrical"
+      || pnpCfg.bottomConvention !== "top-view" || pnpCfg.direction !== "ccw" || pnpCfg.angleRange !== "[0,360)"
+      || pnpCfg.provenance || pnpCfg.rotationOverrides.length || pnpCfg.projectOverrides.length || pnpCfg.profileOverrides.length;
     const pnpSettingsLines = pnpNonDefault
-      ? ["Pick and place settings: centroid " + (pnpCfg ? pnpCfg.centroidMode : (o.pnpCentroid || "pad-bbox"))
-        + (pnpCfg && pnpCfg.padFilter !== "electrical" ? " (" + pnpCfg.padFilter + " pads)" : "")
-        + ", assembler profile " + (pnpCfg ? pnpCfg.assembler : (o.pnpAssembler || "none"))
-        + (pnpCfg ? " (bottom: " + pnpCfg.bottomConvention + (pnpCfg.direction === "cw" ? ", CW" : "") + ")" : (o.pnpBottomConvention ? " (bottom: " + o.pnpBottomConvention + ")" : ""))
+      ? ["Pick and place settings: centroid " + pnpCfg.centroidMode
+        + (pnpCfg.padFilter !== "electrical" ? " (" + pnpCfg.padFilter + " pads)" : "")
+        + ([pnpCfg.rotationOverrides, pnpCfg.projectOverrides, pnpCfg.profileOverrides].some(rules => rules.some(r => r.centroid)) ? " with per-part overrides" : "")
+        + ", assembler profile " + pnpCfg.assembler
+        + " (bottom: " + pnpCfg.bottomConvention + (pnpCfg.direction === "cw" ? ", CW" : "") + ")"
         + "."]
       : [];
     const lines = ["Fabrication outputs for " + model.doc.name, "Generated by Waffle " + VERSION + " on " + isoDate(o.date), "",
@@ -2073,56 +2090,39 @@ globalThis.WaffleFabOutputs = (() => {
   const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit > Origin)" : "Board origin, else lower-left corner"],
     ["outline", "Board lower-left corner"], ["absolute", "Design origin (absolute)"]];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function button(text, fn, cls) { const b = el("button", text, cls); b.type = "button"; if (!b.matches(".ui-tab, .ui-segment")) b.classList.add("ui-button"); b.onclick = fn; return b; }
-  function select(values, current, label) {
-    const s = el("select", null, "ui-field"); s.setAttribute("aria-label", label);
-    for (const [v, t] of values) s.add(new Option(t, v));
-    s.value = current; return s;
-  }
-  function row(text, control, hint) {
-    const l = el(control?.tagName === "BUTTON" ? "div" : "label", null, "work-row fab-row"); l.append(el("span", text), control);
-    if (hint) l.append(el("small", hint));
-    return l;
-  }
-  function number(value, label) {
-    const i = el("input", null, "ui-field"); i.type = "number"; i.dataset.numericUnit = "mm"; i.step = "0.0254"; i.min = "-1"; i.max = "1"; i.value = String(value); i.setAttribute("aria-label", label);
-    return i;
-  }
-  function open(ctx) {
+  async function open(ctx) {
     const boards = ctx.project.documents.filter(d => d.kind === "pcb");
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const boardOptions = remembered.get(ctx.project) || new Map();
     remembered.set(ctx.project, boardOptions);
-    const d = el("dialog", null, "work-dialog ui-dialog fab-dialog"); d.setAttribute("aria-label", "Fabrication outputs");
-    // Closing the dialog cancels a fill it is waiting for (a Repour All it started commits nothing) and any download.
+    // Closing the dialog cancels a fill it is waiting for (a Repour All it started commits nothing) and any export.
     const download = new AbortController();
-    d.onclose = () => { choice++; settling?.abort(); download.abort(); d.remove(); }; document.body.append(d);
-    const heading = el("h2", "Fabrication outputs"), summary = el("p"), status = el("p", null, "fab-status"), warnList = el("ul", null, "fab-warnings");
-    status.setAttribute("role", "status");
-    const tabs = el("div", null, "fab-tabs ui-tabs"); tabs.dataset.strip = ""; // the library tab strip
-    const panels = el("div", null, "fab-panels");
-    tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Output settings");
-    const foot = el("div", null, "work-actions ui-dialog-actions");
-    let model = null, options = null, busy = false, current = "gerber", settling = null, modelVersion = null, choice = 0;
-    const panel = {};
-    for (const [key, label] of [["gerber", "Gerber"], ["drill", "NC Drill"], ["assembly", "Assembly"], ["files", "Files"]]) {
-      const t = button(label, () => show(key), "ui-tab"); t.setAttribute("role", "tab"); t.dataset.tab = key; t.id = "fab-tab-" + key;
-      const p = el("section", null, "fab-panel"); p.setAttribute("role", "tabpanel"); p.setAttribute("aria-labelledby", t.id);
-      p.id = "fab-panel-" + key; t.setAttribute("aria-controls", p.id);
-      tabs.append(t); panels.append(p); panel[key] = {tab: t, body: p};
-    }
+    let model = null, options = null, busy = false, current = "gerber", settling = null, modelVersion = null, choice = 0, stats = "", message = "", d = null;
+    const panel = {gerber: el("div"), drill: el("div"), assembly: el("div"), files: el("div")}, warn = el("div");
+    // The footer status: the board's counts, or what the dialog is doing or why it failed.
+    const say = (text = "") => { message = text; d?.update({status: text || stats}); };
+    const select = (values, value, label, onChange) => K.select(values, {value, label, onChange: (_v, target) => onChange({target})});
+    // A checkbox in a row's value column; the row's caption names it (as a switch in a prop row is named).
+    const check = (on, label, onChange) => { const box = K.checkbox("", {checked: on}), input = box.querySelector("input"); input.setAttribute("aria-label", label); input.onchange = onChange; return box; };
+    const number = (value, label) => {
+      const box = K.field({type: "number", value: String(value), unit: "mm", label}), input = box.querySelector("input");
+      input.dataset.numericUnit = "mm";
+      return [box, input];
+    };
+    const row = (caption, control, help) => K.propRow(caption, control, help ? {help} : {});
     function show(key) {
       current = key;
-      for (const [k, v] of Object.entries(panel)) {
-        const on = k === key;
-        v.tab.setAttribute("aria-selected", String(on)); v.tab.tabIndex = on ? 0 : -1;
-        v.body.hidden = !on;
-      }
       if (key === "files") renderFiles();
+      d?.update({body: [warn, panel[key]]});
     }
-    const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board");
-    boardSelect.onchange = () => { choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === boardSelect.value) || doc; options = null; load(); };
+    const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board", ({target}) => {
+      choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === target.value) || doc; options = null;
+      d.querySelector(".ui-dialog-title").textContent = title(); // the builder's update() takes no title
+      load();
+    });
+    const title = () => "Fabrication outputs · " + doc.name;
     function version() {
       const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, ctx.project);
       const rev = ctx.revision?.();
@@ -2136,27 +2136,26 @@ globalThis.WaffleFabOutputs = (() => {
       if (!d.open) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
       if (choice !== selected || (ctx.currentProject && ctx.currentProject() !== ctx.project) ||
           !ctx.project.documents.includes(doc) || (source && !sameVersion(source, version()))) {
-        throw Error("The design or output settings changed. Download again.");
+        throw Error("The design or output settings changed. Export again.");
       }
     }
     // Copper pours out of date or still settling: the analysis leaves them pending (no solve on this
     // thread) while settle() waits for the live repour or runs Repour All with its progress display;
-    // the analysis refreshes by itself when the fill lands, and downloads wait for it.
+    // the analysis refreshes by itself when the fill lands, and exports wait for it.
     function load(fill) {
       if (!options) {
-        const P = globalThis.WafflePickAndPlace;
-        const pnpInit = P?.resolveProjectSettings ? P.resolveProjectSettings({project: ctx.project, doc}, {}) : null;
-        const pnpSeed = pnpInit ? {
+        const pnpInit = WafflePickAndPlace.resolveProjectSettings({project: ctx.project, doc}, {});
+        const pnpSeed = {
           pnpCentroid: pnpInit.centroidMode,
           pnpPadFilter: pnpInit.padFilter,
           pnpAssembler: pnpInit.assembler,
           pnpBottomConvention: pnpInit.bottomConvention,
           pnpProvenance: pnpInit.provenance
-        } : {};
+        };
         options = {...defaults(), ...pnpSeed, fileStem: defaultStem(ctx.project, doc), ...(boardOptions.get(doc.id) || {})};
       }
       try { model = analyse(ctx.project, doc, {pourFill:fill ? undefined : "defer", omitUnconnectedMidLayerPads:options.omitUnconnectedMidLayerPads}); modelVersion = version(); }
-      catch (e) { status.textContent = e.message; model = null; return; }
+      catch (e) { say(e.message); model = null; return; }
       render();
       if (model.pours === "pending") ready().catch(() => {});
     }
@@ -2164,172 +2163,138 @@ globalThis.WaffleFabOutputs = (() => {
       if (model && model.pours !== "pending") return Promise.resolve(model);
       if (settling) return settling.promise;
       const P = globalThis.WafflePolygonPour, ac = new AbortController(), board = doc;
-      status.textContent = "Filling copper pours before making outputs…";
-      const progress = p => { if (settling?.ac === ac && p.total) status.textContent = "Filling copper pours: " + p.done + " of " + p.total + "…"; };
+      say("Filling copper pours before making outputs…");
+      const progress = p => { if (settling?.ac === ac && p.total) say("Filling copper pours: " + p.done + " of " + p.total + "…"); };
       const promise = (P?.settle ? P.settle(board, new Map(ctx.project.library.map(x => [x.id, x])), {project: ctx.project, signal: ac.signal, onProgress: progress}) : Promise.resolve())
         .then(() => {
           if (ac.signal.aborted) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
           settling = null;
           if (board !== doc) return ready();
-          status.textContent = "";
+          say("");
           // Whatever is still out of date (a pour Repour All left, another board) is filled on a copy.
           load(true);
-          if (!model) throw Error(status.textContent || "The outputs could not be analysed.");
+          if (!model) throw Error(message || "The outputs could not be analysed.");
           return model;
-        }, e => { if (settling?.ac === ac) { settling = null; if (e?.name !== "AbortError") status.textContent = e.message; } throw e; });
+        }, e => { if (settling?.ac === ac) { settling = null; if (e?.name !== "AbortError") say(e.message); } throw e; });
       settling = {ac, promise, abort: () => ac.abort()};
       return promise;
     }
     function remember() { const {date, ...rest} = options; void date; boardOptions.set(doc.id, rest); }
     function render() {
       const holes = model.drills.length, parts = model.parts.length;
-      summary.textContent = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
+      stats = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
         (model.pours === "current" ? " · " + model.pourRegions + " pour regions" : model.pours === "pending" ? " · copper pours filling" : "");
-      warnList.replaceChildren(...warnings(model).map(m => el("li", m)));
-      warnList.hidden = !warnList.childElementCount;
+      // The warnings: one notice holding a list, one item per warning.
+      const list = warnings(model), items = el("ul", null, "fab-warnings");
+      items.append(...list.map(text => el("li", text)));
+      warn.replaceChildren(...(list.length ? [K.notice({tone: "warning", text: items})] : []));
       renderGerber(); renderDrill(); renderAssembly();
       show(current);
+      say(message);
     }
-    function change(fn) { return e => { choice++; fn(e.target); remember(); status.textContent = ""; }; }
+    function change(fn) { return e => { choice++; fn(e.target); remember(); say(""); }; }
     function renderGerber() {
-      const p = panel.gerber.body; p.replaceChildren();
-      const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.units, "Gerber units");
-      const format = select(GERBER_FORMATS[options.units].map(f => [f, LEGACY_FORMATS.has(f) ? f + " (legacy, low resolution)" : f]), settle({units: options.units, format: options.format}).format, "Gerber format");
-      units.onchange = change(t => { options.units = t.value; options.format = GERBER_FORMATS[t.value][0]; renderGerber(); });
-      format.onchange = change(t => { options.format = t.value; });
-      const origin = select(originChoices(model.doc), options.origin === "user" ? "auto" : options.origin, "Origin");
-      origin.onchange = change(t => { options.origin = t.value; });
-      const width = el("input", null, "ui-field"); width.type = "number"; width.dataset.numericUnit = "mm"; width.step = "any"; width.min = "0";
-      width.setAttribute("aria-label", "Profile stroke width (mm)");
-      width.value = Number.isFinite(options.profileWidth) ? String(options.profileWidth) : "";
+      const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.units, "Gerber units", change(t => { options.units = t.value; options.format = GERBER_FORMATS[t.value][0]; renderGerber(); }));
+      const format = select(GERBER_FORMATS[options.units].map(f => [f, LEGACY_FORMATS.has(f) ? f + " (legacy, low resolution)" : f]), settle({units: options.units, format: options.format}).format, "Gerber format", change(t => { options.format = t.value; }));
+      const origin = select(originChoices(model.doc), options.origin === "user" ? "auto" : options.origin, "Origin", change(t => { options.origin = t.value; }));
+      const [widthBox, width] = number(Number.isFinite(options.profileWidth) ? options.profileWidth : "", "Profile stroke width");
+      width.step = "any"; width.min = "0";
       width.onchange = change(t => {
         options.profileWidth = t.validity.badInput ? NaN : t.value === "" ? DEFAULT_PROFILE_WIDTH : t.valueAsNumber;
         if (t.value === "" && !t.validity.badInput) t.value = String(DEFAULT_PROFILE_WIDTH);
       });
-      const stem = el("input", null, "ui-field"); stem.type = "text"; stem.value = options.fileStem || ""; stem.spellcheck = false; stem.setAttribute("aria-label", "File names");
-      stem.placeholder = baseName(model.doc.name);
+      const stem = K.field({value: options.fileStem || "", label: "File names"});
+      stem.spellcheck = false; stem.placeholder = baseName(model.doc.name);
       stem.onchange = change(t => { options.fileStem = slug(t.value) || defaultStem(ctx.project, doc); t.value = options.fileStem; });
-      p.append(row("File names", stem, stem.value ? stem.value + ".GTL, " + stem.value + "-Plated.TXT…" : "Every file starts with this name"),
-        row("Units", units), row("Format", format, "Integer:decimal digits"), row("Origin", origin, "Gerber, drill drawing and pick and place. NC Drill follows this by default."),
-        row("Profile stroke width (mm)", width, "Width of the line along the board edge and cutouts."));
-      if (model.stack.length > 2) {
-        const omit = el("input", null, "ui-checkbox"); omit.type = "checkbox"; omit.checked = options.omitUnconnectedMidLayerPads === true;
-        omit.onchange = change(t => { options.omitUnconnectedMidLayerPads = t.checked; load(); });
-        p.append(row("Omit isolated inner-layer pads", omit, "Applies to verified circular lands of plated through holes and vias."));
-      }
-      p.append(el("h3", "Layers to plot"));
-      const list = el("div", null, "fab-layers");
+      const files = [row("File names", stem, stem.value ? stem.value + ".GTL, " + stem.value + "-Plated.TXT…" : "Every file starts with this name."),
+        row("Units", units), row("Format", format, "Integer:decimal digits."), row("Origin", origin, "Gerber, drill drawing and pick and place. NC drill follows this by default."),
+        row("Profile stroke width", widthBox, "Width of the line along the board edge and cutouts.")];
+      if (model.stack.length > 2) files.push(row("Omit isolated inner-layer pads", check(options.omitUnconnectedMidLayerPads === true, "Omit isolated inner-layer pads",
+        change(t => { options.omitUnconnectedMidLayerPads = t.checked; load(); })), "Applies to verified circular lands of plated through holes and vias."));
+      // Layers to plot: two columns, each layer with its Gerber extension and object count.
+      const layers = el("div", null, "fab-layers");
       for (const l of gerberLayers(model)) {
-        const box = el("input", null, "ui-checkbox"); box.type = "checkbox";
-        box.checked = options.layers[l.ext] ?? plotByDefault(l);
-        box.setAttribute("aria-label", "Plot " + l.title);
-        box.onchange = change(t => { options.layers = {...options.layers, [l.ext]: t.checked}; });
-        const line = el("label", null, "fab-layer");
-        line.append(box, el("span", l.title), el("code", l.ext), el("small", l.count ? l.count + " object" + (l.count === 1 ? "" : "s") : "empty"));
-        list.append(line);
+        const meta = el("span", null, "ui-row-meta fab-layer-meta");
+        meta.append(el("code", l.ext, "ui-code"), el("span", l.count ? l.count + " object" + (l.count === 1 ? "" : "s") : "Empty"));
+        const box = K.checkbox(l.title, {checked: options.layers[l.ext] ?? plotByDefault(l), meta, onChange: (on, input) => change(() => { options.layers = {...options.layers, [l.ext]: on}; })({target: input})});
+        box.querySelector("input").setAttribute("aria-label", "Plot " + l.title);
+        layers.append(box);
       }
-      p.append(list, el("h3", "Solder mask and paste"));
-      const mask = number(options.maskExpansion, "Solder mask expansion"), paste = number(options.pasteExpansion, "Paste expansion");
-      const numeric = (key, input) => change(() => { const v = Number(input.value); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else status.textContent = "Enter an expansion between -1 and 1 mm."; });
+      const [maskBox, mask] = number(options.maskExpansion, "Mask expansion"), [pasteBox, paste] = number(options.pasteExpansion, "Paste expansion");
+      mask.step = paste.step = "0.0254"; mask.min = paste.min = "-1"; mask.max = paste.max = "1";
+      const numeric = (key, input) => change(() => { const v = Number(input.value); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else say("Enter an expansion between -1 and 1 mm."); });
       mask.onchange = numeric("maskExpansion", mask); paste.onchange = numeric("pasteExpansion", paste);
-      const tent = el("input", null, "ui-checkbox"); tent.type = "checkbox"; tent.checked = options.tentVias; tent.setAttribute("aria-label", "Tent vias");
-      tent.onchange = change(t => { options.tentVias = t.checked; });
-      const override = el("input", null, "ui-checkbox"); override.type = "checkbox"; override.checked = !!options.overrideExpansions; override.setAttribute("aria-label", "Override design rule expansions");
-      override.onchange = change(t => { options.overrideExpansions = t.checked; });
-      if (model.expansionRules) p.append(row("Override rules", override, "Use the values below instead of the Solder Mask and Paste Mask rules. Pad and via overrides still apply."));
-      p.append(row("Mask expansion (mm)", mask, model.expansionRules ? "Used where no rule applies, or with Override" : "Common default 0.1016 mm (4 mil)"), row("Tent vias", tent, "No mask openings over vias"), row("Paste expansion (mm)", paste));
-      p.append(el("h3", "Bare-board test"));
-      const ipc356Box = el("input", null, "ui-checkbox"); ipc356Box.type = "checkbox"; ipc356Box.checked = !!options.ipc356; ipc356Box.setAttribute("aria-label", "IPC-D-356 test netlist");
-      ipc356Box.onchange = change(t => { options.ipc356 = t.checked; });
-      p.append(row("IPC-D-356 test netlist", ipc356Box, "Include bare-board electrical test netlist (.d356)"));
-      for (const line of copperText(model)) p.append(el("p", line, "fab-hint"));
+      const masks = [];
+      if (model.expansionRules) masks.push(row("Override rules", check(!!options.overrideExpansions, "Override design rule expansions", change(t => { options.overrideExpansions = t.checked; })),
+        "Use the values below instead of the solder mask and paste mask rules. Pad and via overrides still apply."));
+      masks.push(row("Mask expansion", maskBox, model.expansionRules ? "Used where no rule applies, or with Override rules." : "Common default 0.1016 mm (4 mil)."),
+        row("Tent vias", check(options.tentVias, "Tent vias", change(t => { options.tentVias = t.checked; })), "No mask openings over vias."), row("Paste expansion", pasteBox));
+      panel.gerber.replaceChildren(K.section("Files and format", {}, ...files), K.section("Layers to plot", {}, layers), K.section("Solder mask and paste", {}, ...masks),
+        K.section("Bare-board test", {}, row("IPC-D-356 test netlist", check(!!options.ipc356, "IPC-D-356 test netlist", change(t => { options.ipc356 = t.checked; })),
+          "Include bare-board electrical test netlist (.d356).")),
+        ...copperText(model).map(line => el("p", line, "ui-section-note")));
     }
     function renderDrill() {
-      const p = panel.drill.body; p.replaceChildren();
-      const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.drillUnits, "Drill units");
-      const format = select(DRILL_FORMATS[options.drillUnits].map(f => [f, f === "decimal" ? "Decimal point" : f + ", zeros kept"]), settle(options).drillFormat, "Drill format");
-      units.onchange = change(t => { options.drillUnits = t.value; options.drillFormat = "decimal"; renderDrill(); });
-      format.onchange = change(t => { options.drillFormat = t.value; });
-      const origin = select([["shared", "Use shared origin"], ...originChoices(model.doc)],
-        options.drillOrigin === "user" ? "auto" : options.drillOrigin, "NC drill origin");
-      origin.onchange = change(t => { options.drillOrigin = t.value; });
-      const map = el("input", null, "ui-checkbox"); map.type = "checkbox"; map.checked = options.drillDrawing !== false; map.setAttribute("aria-label", "Drill drawing");
-      map.onchange = change(t => { options.drillDrawing = t.checked; });
-      const report = el("input", null, "ui-checkbox"); report.type = "checkbox"; report.checked = options.drillReport !== false; report.setAttribute("aria-label", "Drill report");
-      report.onchange = change(t => { options.drillReport = t.checked; });
-      p.append(row("Units", units), row("Format", format), row("NC drill origin", origin, "Applies to Excellon drill files."),
-        row("Drill drawing", map, "Gerber (GD1): a symbol per tool and a drill table"), row("Drill report", report, "Text: tools, layer pairs and aspect ratios"));
-      if (viaFillGroups(model).length) {
-        const fill = el("input", null, "ui-checkbox"); fill.type = "checkbox"; fill.checked = !!options.viaFill; fill.setAttribute("aria-label", "Via fill files");
-        fill.onchange = change(t => { options.viaFill = t.checked; });
-        p.append(row("Via fill files", fill, "Extra drill files listing plugged or filled vias (IPC-4761 Type III-VII) for the fill program"));
-      }
-      const groups = drillGroups(model);
-      p.append(el("h3", "Drill files"));
-      if (!groups.length) p.append(el("p", "This board has no drilled holes.", "fab-hint"));
-      const temp = settle(options);
+      const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.drillUnits, "Drill units", change(t => { options.drillUnits = t.value; options.drillFormat = "decimal"; renderDrill(); }));
+      const format = select(DRILL_FORMATS[options.drillUnits].map(f => [f, f === "decimal" ? "Decimal point" : f + ", zeros kept"]), settle(options).drillFormat, "Drill format", change(t => { options.drillFormat = t.value; }));
+      const origin = select([["shared", "Use shared origin"], ...originChoices(model.doc)], options.drillOrigin === "user" ? "auto" : options.drillOrigin, "NC drill origin", change(t => { options.drillOrigin = t.value; }));
+      const rows = [row("Units", units), row("Format", format), row("NC drill origin", origin, "Applies to Excellon drill files."),
+        row("Drill drawing", check(options.drillDrawing !== false, "Drill drawing", change(t => { options.drillDrawing = t.checked; })), "Gerber (GD1): a symbol per tool and a drill table."),
+        row("Drill report", check(options.drillReport !== false, "Drill report", change(t => { options.drillReport = t.checked; })), "Text: tools, layer pairs and aspect ratios.")];
+      if (viaFillGroups(model).length) rows.push(row("Via fill files", check(!!options.viaFill, "Via fill files", change(t => { options.viaFill = t.checked; })),
+        "Extra drill files listing plugged or filled vias (IPC-4761 Type III-VII) for the fill program."));
+      // One row per drill file: its holes and span, and its tools.
+      const groups = drillGroups(model), temp = settle(options), files = [];
+      let failed = null;
       for (const g of groups) {
         let r;
-        try { r = drill(model, g, temp); } catch (e) { const n = el("p", e.message, "ui-notice fab-alert"); n.dataset.tone = "danger"; p.append(n); break; }
-        const box = el("div", null, "fab-drill");
-        box.append(el("strong", (g.plated ? "Plated" : "Non-plated") + " · " + model.stack[g.span[0]] + " to " + model.stack[g.span[1]]),
-          el("small", r.tools.map(t => t.code + " " + trim(t.size, 4) + (temp.drillUnits === "mm" ? " mm" : " in") + " × " + t.hits).join(" · ")));
-        p.append(box);
+        try { r = drill(model, g, temp); } catch (e) { failed = K.notice({tone: "danger", text: e.message}); break; }
+        files.push(K.row({title: (g.plated ? "Plated" : "Non-plated") + " · " + model.stack[g.span[0]] + " to " + model.stack[g.span[1]], role: "listitem",
+          detail: r.tools.map(t => t.code + " " + trim(t.size, 4) + (temp.drillUnits === "mm" ? " mm" : " in") + " × " + t.hits).join(" · ")}));
       }
-      p.append(el("p", "Plated and non-plated holes are written to separate files (<board>-Plated.TXT, <board>-NonPlated.TXT). Blind and buried vias get a file per layer pair.", "fab-hint"));
+      panel.drill.replaceChildren(K.section("Files and format", {}, ...rows), K.section("Drill files", {},
+        groups.length ? K.list(files, {role: "list", label: "Drill files"}) : K.empty({text: "This board has no drilled holes."}), ...(failed ? [failed] : []),
+        el("p", "Plated and non-plated holes are written to separate files (<board>-Plated.TXT, <board>-NonPlated.TXT). Blind and buried vias get a file per layer pair.", "ui-section-note")));
     }
     function renderAssembly() {
-      const p = panel.assembly.body; p.replaceChildren();
-      const pnp = el("input", null, "ui-checkbox"); pnp.type = "checkbox"; pnp.checked = options.pnp; pnp.setAttribute("aria-label", "Pick and place file");
-      pnp.onchange = change(t => { options.pnp = t.checked; });
-      const units = select([["mm", "Millimetres"], ["mil", "Mils"]], options.pnpUnits, "Pick and place units");
-      units.onchange = change(t => { options.pnpUnits = t.value; });
-      const style = select([["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format (mm)"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL (mm)"]], options.pnpStyle || "altium", "Pick and place layout");
-      style.onchange = change(t => { options.pnpStyle = t.value; });
-      const P = globalThis.WafflePickAndPlace;
-      const centroid = select(P ? P.CENTROID_MODES : [["pad-bbox", "Pad extents (IPC-7351)"], ["origin", "Footprint origin"]], options.pnpCentroid || "pad-bbox", "Pick and place centroid");
-      centroid.onchange = change(t => { options.pnpCentroid = t.value; });
-      const asm = select(P ? P.ASSEMBLER_OPTIONS : [["none", "None (footprint orientation)"]], options.pnpAssembler || "none", "Pick and place assembler");
-      asm.onchange = change(t => {
+      const P = WafflePickAndPlace;
+      const units = select([["mm", "Millimetres"], ["mil", "Mils"]], options.pnpUnits, "Pick and place units", change(t => { options.pnpUnits = t.value; }));
+      const style = select([["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format (mm)"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL (mm)"]], options.pnpStyle || "altium", "Pick and place layout", change(t => { options.pnpStyle = t.value; }));
+      const centroid = select(P.CENTROID_MODES, options.pnpCentroid || "pad-bbox", "Pick and place centroid", change(t => { options.pnpCentroid = t.value; }));
+      const asm = select(P.ASSEMBLER_OPTIONS, options.pnpAssembler || "none", "Pick and place assembler", change(t => {
         options.pnpAssembler = t.value;
-        if (P) options.pnpBottomConvention = P.assembler(t.value).bottomConvention;
-      });
-      const overridesBtn = P ? button("Overrides & preview…", () => {
-        P.openOverridesDialog(ctx, model, options, next => {
+        options.pnpBottomConvention = P.assembler(t.value).bottomConvention;
+      }));
+      // Apply in the overrides dialog repaints this tab, so the focus comes back to the button that replaced this one.
+      const overrides = K.button("Overrides and preview…", {run: async () => {
+        const dialog = await P.openOverridesDialog(ctx, model, options, next => {
           Object.assign(options, next);
           choice++;
           remember();
-          status.textContent = "";
+          say("");
           renderAssembly(); renderFiles();
         });
-      }) : null;
-      const top = el("input", null, "ui-checkbox"); top.type = "checkbox"; top.checked = options.assemblyTop; top.setAttribute("aria-label", "Top assembly drawing");
-      top.onchange = change(t => { options.assemblyTop = t.checked; });
-      const bottom = el("input", null, "ui-checkbox"); bottom.type = "checkbox"; bottom.checked = options.assemblyBottom; bottom.setAttribute("aria-label", "Bottom assembly drawing");
-      bottom.onchange = change(t => { options.assemblyBottom = t.checked; });
-      const readmeBox = el("input", null, "ui-checkbox"); readmeBox.type = "checkbox"; readmeBox.checked = options.readme; readmeBox.setAttribute("aria-label", "Readme");
-      readmeBox.onchange = change(t => { options.readme = t.checked; });
+        await dialog?.done;
+        requestAnimationFrame(() => { if (d.open && !d.contains(document.activeElement)) panel.assembly.querySelector("button")?.focus(); });
+      }});
       const bottoms = model.parts.filter(x => x.side === "Bottom").length;
-      const resolvedPnp = P ? P.resolveProjectSettings(model, options) : null;
-      const ruleCount = resolvedPnp ? resolvedPnp.rotationOverrides.length + resolvedPnp.projectOverrides.length : 0;
-      p.append(row("Pick and place", pnp, "True pad centroids with per-assembler rotation offsets"), row("Units", units), row("Layout", style),
-        row("Centroid", centroid), row("Assembler", asm),
-        ...(overridesBtn ? [row("Rotation rules", overridesBtn, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and per-part rotation overrides")] : []),
-        row("Top drawing", top, model.parts.length - bottoms + " components"), row("Bottom drawing", bottom, bottoms ? bottoms + " components, mirrored view" : "No bottom-side components"),
-        row("Readme", readmeBox, "File list and settings for the fabricator"));
+      const resolvedPnp = P.resolveProjectSettings(model, options);
+      const ruleCount = resolvedPnp.rotationOverrides.length + resolvedPnp.projectOverrides.length;
+      panel.assembly.replaceChildren(K.section("Pick and place", {},
+        row("Pick and place", check(options.pnp, "Pick and place file", change(t => { options.pnp = t.checked; })), "True pad centroids with per-assembler rotation offsets."),
+        row("Units", units), row("Layout", style), row("Centroid", centroid), row("Assembler", asm),
+        row("Part overrides", overrides, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and set per-part rotation and centroid overrides.")),
+      K.section("Drawings", {},
+        row("Top drawing", check(options.assemblyTop, "Top assembly drawing", change(t => { options.assemblyTop = t.checked; })), model.parts.length - bottoms + " components."),
+        row("Bottom drawing", check(options.assemblyBottom, "Bottom assembly drawing", change(t => { options.assemblyBottom = t.checked; })), bottoms ? bottoms + " components, mirrored view." : "No bottom-side components."),
+        row("Readme", check(options.readme, "Readme", change(t => { options.readme = t.checked; })), "File list and settings for the fabricator.")));
     }
     function renderFiles() {
-      const p = panel.files.body; p.replaceChildren();
       let planned;
-      try { planned = plan(model, options); } catch (e) { const n = el("p", e.message, "ui-notice fab-alert"); n.dataset.tone = "danger"; p.append(n); return; }
-      const list = el("div", null, "work-list fab-files");
-      for (const f of planned.files) {
-        const line = el("div", null, "review-line"), names = el("div");
-        names.append(el("strong", f.name), el("small", f.title));
-        line.append(names, button("Download", () => save(f)));
-        list.append(line);
-      }
-      p.append(list);
+      try { planned = plan(model, options); } catch (e) { panel.files.replaceChildren(K.notice({tone: "danger", text: e.message})); return; }
+      // Export is each row's one action: it always shows and is a tab stop.
+      panel.files.replaceChildren(K.list(planned.files.map(f => K.row({title: f.name, detail: f.title, role: "listitem", reveal: false,
+        actions: [K.button("Export", {size: "sm", title: "Export " + f.name, run: () => save(f)})]})), {role: "list", label: "Files"}));
     }
     async function translated(fileName) {
       const timing = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "build");
@@ -2351,51 +2316,52 @@ globalThis.WaffleFabOutputs = (() => {
       try {
         const selected = choice;
         if (!settling && modelVersion && !sameVersion(modelVersion, version())) load();
-        if (!model) throw Error(status.textContent || "The outputs could not be analysed.");
+        if (!model) throw Error(message || "The outputs could not be analysed.");
         await ready();
         const source = modelVersion;
         checkDownload(selected, source);
         const {files} = await translated(file.name);
         checkDownload(selected, source);
         if (await ctx.exportFile(files[0].name, files[0].text, {manufacturing:true})) ctx.info?.("Exported " + files[0].name);
-      } catch (e) { if (e?.name !== "AbortError") status.textContent = e.message; }
+      } catch (e) { if (e?.name !== "AbortError") say(e.message); }
       finally { busy = false; }
     }
-    const all = button("Download all (.zip)", async () => {
-      if (busy || !model) return;
-      busy = true; all.disabled = true;
+    // Export fab ZIP: every file in one archive; the dialog closes once it is saved.
+    async function exportAll() {
+      if (busy || !model) return false;
+      busy = true;
       try {
         const selected = choice;
         checkDownload(selected);
         // Live edits may arrive while the modal is open. Refresh only a stale analysis; callers
         // without an editor version fall back to the synchronous fresh build.
         if (!settling && modelVersion && !sameVersion(modelVersion, version())) load();
-        if (!model) throw Error(status.textContent || "The outputs could not be analysed.");
+        if (!model) throw Error(message || "The outputs could not be analysed.");
         await ready();
         const source = modelVersion, check = () => checkDownload(selected, source);
         check();
-        status.textContent = "Generating…";
+        say("Generating…");
         const {files, details} = await translated();
         check();
         const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
-        status.textContent = "";
-        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true})) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); d.close(); }
-      } catch (e) { if (e?.name !== "AbortError") status.textContent = e.message; }
-      finally { busy = false; all.disabled = false; }
-    });
-    const step3d = globalThis.WaffleSTEP ? [button("3D STEP…", () => { d.close(); WaffleSTEP.open({...ctx, doc}); })] : [];
-    all.dataset.variant = "primary"; all.dataset.uiDefault = "false";
-    foot.append(button("Close", () => d.close()), ...step3d, all);
-    d.append(heading);
-    if (boards.length > 1) d.append(row("Board", boardSelect));
-    d.append(summary, warnList, tabs, panels, status, foot);
-    show(current);
+        say("");
+        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true})) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); return; }
+      } catch (e) { if (e?.name !== "AbortError") say(e.message); }
+      finally { busy = false; }
+      return false;
+    }
+    const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open({...ctx, doc}); }}] : [];
+    d = globalThis.WaffleShell.dialog({title: title(), size: "large", height: 720, labelWidth: 160, className: "fab-dialog",
+      tabs: {items: [["gerber", "Gerber"], ["drill", "NC drill"], ["assembly", "Assembly"], ["files", "Files"]], value: current, onChange: show},
+      ...(boards.length > 1 ? {headActions: [K.toolbarField("Board", boardSelect)]} : {}), body: [warn, panel[current]],
+      initialFocus: dialog => boards.length > 1 ? boardSelect : dialog.querySelector(".ui-tab[aria-selected=true]"),
+      actions: [...step3d, {label: "Cancel", role: "dismiss"}, {label: "Export fab ZIP", role: "primary", default: false, run: exportAll}],
+      onClose() { choice++; settling?.abort(); download.abort(); }});
     load();
-    globalThis.WaffleShell.adoptDialog(d, {title: heading, body: panels, actions: foot, initialFocus: boards.length > 1 ? boardSelect : panel[current].tab});
-    d.showModal();
+    return d;
   }
 
-  return Object.freeze({open, analyse, plan, build, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  return Object.freeze({open, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, padShape, padGeom, expandPad, padOutline, pourStatus, copperText, defaults, settle, glyphs, cutIns,
     plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

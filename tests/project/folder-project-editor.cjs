@@ -9,7 +9,7 @@ const fs = require("node:fs"), path = require("node:path"), os = require("node:o
 const hash = b => createHash("sha256").update(b).digest("hex");
 const td = new TextDecoder(), te = new TextEncoder();
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {document,window} = await setup({demo:false,coldScripts:["packages/connectivity/connectivity.js"]});
   await WaffleLazy.need(["WaffleFormat2Closure","WaffleAI"]);
   const C = WaffleFormat2, M = WaffleFormat2Model, H = WaffleNavHost;
@@ -228,6 +228,24 @@ const td = new TextDecoder(), te = new TextEncoder();
   assert.equal(H.doc().items[0],item,"disk refresh retains the authoring identity used by Undo");
   assert.equal(item.text,"External edit");
   assert.equal(H.isDirty(),false);
+  {
+    // The manifest owns the project's settings: one removed outside Waffle is gone from the open project and
+    // stays gone after a Save; one this version does not know, added outside, is kept through a Save.
+    const settings = () => M.parse(paths.get(manifest),{kind:"project"});
+    H.edit(() => { H.project().units = "mil"; },"Units");
+    await H.saveAll();
+    const saved = settings(), units = [...saved.records()].find(row => row.kind === "projectSetting" && row.key === "units");
+    assert.ok(units,"the units setting is saved");
+    const future = {...units,id:"future-setting",key:"futureSetting"};
+    paths.set(manifest,C.serialize(C.edit(saved,{remove:[units.id],put:[future]})));
+    await session.synchronize([manifest]);
+    assert.equal(Object.hasOwn(H.project(),"units"),false,"a setting removed outside is gone from the open project");
+    assert.equal(H.project().futureSetting,"mil","a setting added outside is read");
+    H.edit(() => { H.project().description = "Edited here"; },"Description");
+    await H.saveAll();
+    const keys = [...settings().records()].filter(row => row.kind === "projectSetting").map(row => row.key).sort();
+    assert.deepEqual(keys,["description","futureSetting"],"Save writes neither the removed setting back nor drops the unknown one");
+  }
   const additive = JSON.parse(fs.readFileSync(path.join(__dirname,"../../native/tests/folder-transaction/additive.json"),"utf8"));
   for (const [name,text] of Object.entries(additive.files)) paths.set(name,te.encode(text));
   const withFuture = {grant:"additive",manifest:additive.manifest,name:"Forward sensor"};
@@ -290,7 +308,7 @@ const td = new TextDecoder(), te = new TextEncoder();
     async function saveDependents(...expected) {
       const before = writes.length;
       const saving = H.saveProject();
-      const approval = () => [...document.querySelectorAll("dialog[open] button")].find(node=>node.textContent==="Save All");
+      const approval = () => [...document.querySelectorAll("dialog[open] button")].find(node=>node.textContent==="Save all");
       await until(approval,"active Save requests approval for the related owners");
       assert.equal(writes.length,before);
       approval().click();
@@ -597,4 +615,4 @@ print(json.dumps(str(installed)))
   } finally {fs.rmSync(scratch,{recursive:true,force:true});}
   console.log("PASS folder editor Open, 1,000 dormant documents, invalid manifest isolation, Save, Undo, reload, additive 2.1 and explicit first Save of an imported design");
   void window;
-})().then(()=>process.exit(0),e=>{console.error(e);process.exit(1);});
+}, {exit: true});

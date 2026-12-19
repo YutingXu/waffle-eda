@@ -74,13 +74,17 @@ globalThis.WaffleAutosave = (() => {
     return {action: prompt ? "prompt" : "none", slot, unclean: true, restarted: true, dismissed, snapshots: prompt ? snapshots : []};
   }
   const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
-  function fmtTime(ts, now = Date.now()) {
+  // When a snapshot was taken: its clock time (with the date after the first hour) and, within the hour, its age.
+  function when(ts, now = Date.now()) {
     const d = new Date(ts), age = now - ts, clock = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
-    if (age < MIN) return "just now · " + clock;
-    if (age < HOUR) return Math.round(age / MIN) + " min ago · " + clock;
-    return d.toLocaleDateString([], {month: "short", day: "numeric", year: new Date(now).getFullYear() === d.getFullYear() ? undefined : "numeric"}) + " " + clock;
+    if (age < MIN) return {age: "just now", clock};
+    if (age < HOUR) return {age: Math.round(age / MIN) + " min ago", clock};
+    return {age: null, clock: d.toLocaleDateString([], {month: "short", day: "numeric", year: new Date(now).getFullYear() === d.getFullYear() ? undefined : "numeric"}) + " " + clock};
   }
+  const fmtTime = (ts, now = Date.now()) => { const {age, clock} = when(ts, now); return age ? age + " · " + clock : clock; };
   const REASONS = {auto: "autosave", exit: "on close", saved: "after save", open: "on open", hidden: "autosave"};
+  // Why a snapshot was taken, what it holds and whether it was saved.
+  const facts = m => ({reason: REASONS[m.reason] || m.label || m.reason, objects: (m.items || 0).toLocaleString() + " objects", state: m.dirty ? "unsaved changes" : "saved"});
 
   function create(env = {}) {
     const G = globalThis, now = env.now || (() => Date.now()), perf = () => G.performance?.now?.() ?? Date.now();
@@ -89,7 +93,7 @@ globalThis.WaffleAutosave = (() => {
     const ls = "localStorage" in env ? env.localStorage : (() => { try { return G.localStorage || null; } catch { return null; } })();
     const idbFactory = "indexedDB" in env ? env.indexedDB : (() => { try { return G.indexedDB || null; } catch { return null; } })();
     const SESSION = now().toString(36) + Math.random().toString(36).slice(2, 7);
-    const openingFileAtLaunch = !!G.__waffleOpeningProject;
+    let openingFileAtLaunch = !!G.__waffleOpeningProject;
     const restart = G.__waffleRendererRestart || null;
     function createSessionState() {
       return {
@@ -256,10 +260,13 @@ globalThis.WaffleAutosave = (() => {
       await sweep();
       return drop.length;
     }
+    // A recent project: the slot record the IndexedDB "slots" store keeps, and the localStorage fallback derives
+    // from the slot's newest snapshot.
+    const slotRecord = m => ({slot: m.slot, name: m.name, updated: m.ts, size: m.size, dirty: m.dirty, latest: m.id, kind: m.kind});
     async function refreshRecent() {
       try {
         if (backend === "indexeddb") recentCache = (await tx(["slots"], "readonly", t => req(t.objectStore("slots").getAll()))) || [];
-        else { const by = new Map(); for (const m of lsMetas()) by.set(m.slot, {slot: m.slot, name: m.name, path: m.path, updated: m.ts, size: m.size, dirty: m.dirty, latest: m.id, kind:m.kind}); recentCache = [...by.values()]; }
+        else { const by = new Map(); for (const m of lsMetas()) by.set(m.slot, slotRecord(m)); recentCache = [...by.values()]; }
         recentCache.sort((a, b) => b.updated - a.updated);
       } catch { recentCache = []; }
       return recentCache;
@@ -510,7 +517,7 @@ globalThis.WaffleAutosave = (() => {
       const meta = {id: id || s + "@" + ts + "-" + SESSION + "-" + ++saves, slot: s, ts, name, size, dirty: !!isDirty,
         reason, revision: rev, session: SESSION, kind, docs: p.documents.length,
         items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0), ...extra};
-      return {meta, slotRec: {slot: s, name: meta.name, updated: ts, size, dirty: meta.dirty, latest: meta.id, kind}};
+      return {meta, slotRec: slotRecord(meta)};
     }
     function writeWithRetry(meta, parts, slotRec, urgent, cost, {size, keep = false, st = null, keyed = false, active = null} = {}) {
       return enqueueWrite(async () => {
@@ -617,11 +624,12 @@ globalThis.WaffleAutosave = (() => {
     }
     // Preferences waits for the same startup recovery that attach() schedules. An
     // explicit document opened during that work takes precedence over the last session.
-    let startup;
+    let startup, heldHome = null, openFailed = false;
     function boot() { return startup ||= recoverAtLaunch(); }
     function launchHome(open) {
       const current = () => G.document?.body && !G.__waffleOpeningProject && pref("general.startPage", "auto") !== "never" &&
         (pref("general.startPage", "auto") !== "auto" || host?.isStarter?.() !== false);
+      if (G.__waffleOpeningProject) heldHome = open;
       if (!current()) return;
       const show = plan => {
         if (plan?.openingFile || !current()) return;
@@ -630,6 +638,21 @@ globalThis.WaffleAutosave = (() => {
         else open();
       };
       boot().then(show, () => show());
+    }
+    // The open that held back recovery and Home at launch opened nothing (editor.js finishedOpening). Once the
+    // dialog explaining why is closed, they run as for a launch with no file, except that the last cleanly
+    // closed project does not open in place of the one asked for: unsaved work is still offered.
+    function resumeLaunch() {
+      if (!openingFileAtLaunch && !heldHome) return;
+      const shown = G.document?.querySelector?.("dialog[open]");
+      if (shown) { shown.addEventListener("close", resumeLaunch, {once:true}); return; }
+      openingFileAtLaunch = false;
+      openFailed = true;
+      startup &&= startup.then(plan => plan?.openingFile ? recoverAtLaunch() : plan);
+      if (host) boot().catch(e => host.info?.("Recovery storage: " + e.message));
+      const open = heldHome;
+      heldHome = null;
+      if (open) launchHome(open);
     }
     async function recoverAtLaunch() {
       const explicitOpen = () => openingFileAtLaunch || G.__waffleOpeningProject;
@@ -661,7 +684,8 @@ globalThis.WaffleAutosave = (() => {
         }
         return plan;
       }
-      const plan = decide(previous, all, now(), SESSION, held);
+      const decided = decide(previous, all, now(), SESSION, held);
+      const plan = openFailed && decided.action === "reopen" ? {...decided, action: "none", snapshots: []} : decided;
       const v = readIndex();
       // Sessions that ended (cleanly or not) are settled now; live ones in other windows stay.
       for (const [id, s] of Object.entries(v.sessions || {})) if (id !== SESSION && (s.clean || (held ? !held.has(id) : now() - (s.beat || 0) >= 2 * BEAT))) delete v.sessions[id];
@@ -718,7 +742,7 @@ globalThis.WaffleAutosave = (() => {
       host = h;
       touch({clean: false});
       G.WaffleHost?.startRecoverySession?.(SESSION);
-      try { locks?.request?.(LOCK + SESSION, () => new Promise(() => {})).catch?.(() => {}); } catch { /* no Web Locks */ }
+      try { locks?.request?.(LOCK + SESSION, () => new Promise(() => {})).catch?.(() => { /* silent: probe */ }); } catch { /* no Web Locks */ }
       // The heartbeat tells other windows this session runs. With Web Locks (the held session lock,
       // decide()) it is not needed for that: the beat is refreshed when the window is hidden
       // instead of a localStorage write every BEAT ms for the life of the window (energy.md).
@@ -734,20 +758,23 @@ globalThis.WaffleAutosave = (() => {
       });
       h.registerAction?.("recover", () => { openBrowser(); });
       h.registerAction?.("crash-diagnostics", () => { openDiagnostics(); });
-      G.WaffleNavCommon?.menuItem?.("file", "save-as", "Save As…", {after: "save"});
+      G.WaffleNavCommon?.menuItem?.("file", "save-as", "Save as…", {after: "save"});
       G.WaffleNavCommon?.menuItem?.("file", "recover", "Recover…", {after: "save-as"});
       // After first paint; the deadline keeps busy pages from postponing the prompt.
       const later = env.schedule || (cb => (G.WaffleIdle ? G.WaffleIdle.idle(cb, {timeout: 400}) : G.requestIdleCallback ? G.requestIdleCallback(cb, {timeout: 400}) : setTimeout(cb, 1)));
       later(() => boot().catch(e => host.info?.("Recovery storage: " + e.message)));
     }
     const self = {
-      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, flushSession, createSessionState, pauseSession, useSession, closed, save, detach, attach, boot, launchHome, restore, openRecent, openRecovery, openBrowser, dismiss,
+      retain, decide, decideRestart, plan, fmtSize, fmtTime, schedule, flush, flushSession, createSessionState, pauseSession, useSession, closed, save, detach, attach, boot, launchHome, resumeLaunch, restore, openRecent, openRecovery, openBrowser, dismiss,
       // Stable API: one snapshot's metadata and project text, whatever the storage layout (chunks
       // shared between snapshots, numbered parts, or localStorage). Rejects when it is gone.
       read: id => readData(id).then(({meta, json}) => ({meta, text: json})),
       foreignHeads, list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
-      slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => [fmtTime(m.ts, now()), fmtSize(m.size), (m.items || 0).toLocaleString() + " objects",
-        REASONS[m.reason] || m.label || m.reason, m.dirty ? "unsaved changes" : "saved"].join(" · "), fmtTimeNow: ts => fmtTime(ts, now())};
+      slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => { const f = facts(m); return [fmtTime(m.ts, now()), fmtSize(m.size), f.objects, f.reason, f.state].join(" · "); },
+      // One snapshot as a list row: its time; its age and size; why it was taken, what it holds and its state.
+      parts: m => { const {age, clock} = when(m.ts, now()), f = facts(m), detail = [f.reason, f.objects, f.state].join(" · ");
+        return {time: clock, meta: [age, fmtSize(m.size)].filter(Boolean).join(" · "), detail: detail[0].toUpperCase() + detail.slice(1)}; },
+      fmtTimeNow: ts => fmtTime(ts, now())};
     return self;
   }
 

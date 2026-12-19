@@ -7,7 +7,6 @@
     <LangVersion>9.0</LangVersion>
     <Nullable>disable</Nullable>
     <RootNamespace>Waffle.Windows.Tests</RootNamespace>
-    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../tests/folder-transaction/standalone.json" Link="fixtures/standalone.json" CopyToOutputDirectory="PreserveNewest" />

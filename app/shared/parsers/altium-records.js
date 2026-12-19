@@ -9,8 +9,11 @@
 // flag (0 = text, 1 = binary pin). Rules6 uses a 6-byte head (u16 kind + 4-byte
 // length) and rejects an empty payload. Text is Windows-1252 with %UTF8% fields
 // for characters outside that code page. CFB remains the outer container.
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../geometry-graphics/geometry.js");
 globalThis.WaffleAltiumRecords = (() => {
   const MIL = 0.0254, DXP = 0.254, TICK = 0.00000254; // 127/50 nm per tick
+  // Square ticks (a polygon's AREATHRESHOLD) both ways through one constant, so an area keeps its value.
+  const TICK_SQ = TICK * TICK;
   const cp1252 = new TextDecoder("windows-1252"), utf8 = new TextDecoder(), utf8Enc = new TextEncoder();
 
   const dict = obj => Object.freeze(Object.assign(Object.create(null), obj));
@@ -54,6 +57,8 @@ globalThis.WaffleAltiumRecords = (() => {
   const tickMM = t => t * 127 / 50000000;
   const ticks = mm => Math.max(-2147483648, Math.min(2147483647, Math.round((Number(mm) || 0) / TICK)));
   const mil = mm => n4((Number(mm) || 0) / MIL) + "mil";
+  // Delphi Round: ties go to the even integer, as Altium turns its double coordinates into ticks.
+  const roundEven = v => { const r = Math.round(v); return r - v === .5 && r % 2 ? r - 1 : r; };
   const T = b => b ? "T" : "F";
   const TRUE = b => b ? "TRUE" : "FALSE";
 
@@ -285,6 +290,107 @@ globalThis.WaffleAltiumRecords = (() => {
     const empty = new Uint8Array([0]);
     return concatBytes([head, descB, mid, shortStringBytes(name), shortStringBytes(designator), shortStringBytes(swapIdPin || ""), shortStringBytes(swapIdPart || ""), empty]);
   }
+  // A component's implementation list (record 44): its footprints and other models (45), each with its
+  // pin-to-pad map (46, 47) and parameters (48, 41), as sch-import.js reads them. One writer for the
+  // SchDoc export, the SchLib export and the SchDoc patch. `push(owner, fields)` appends a text record
+  // owned by record `owner` and returns its OWNERINDEX. `footprints` lists [{name, pinMap, description}]
+  // candidates, the current one first; blank and repeated names (any case) are skipped.
+  function modelRecords(push, owner, def, footprints) {
+    const models = (Array.isArray(def.models) ? def.models : []).filter(m => m && typeof m === "object");
+    const named = new Map(), described = new Map();
+    for (const fm of def.footprintModels || []) if (fm?.name && fm.description) described.set(String(fm.name).trim().toLowerCase(), fm.description);
+    for (const fp of footprints) {
+      const name = String(fp?.name || "").trim(), lower = name.toLowerCase();
+      if (name && !named.has(lower)) named.set(lower, {name, pinMap: fp.pinMap || null, description: fp.description || described.get(lower) || name});
+    }
+    if (!named.size && !models.length && !def.spiceModel && !def.ibisModel) return;
+    const list = push(owner, [["RECORD", 44]]);
+    const pinLists = map => Object.entries(map && typeof map === "object" ? map : {}).map(([k, v]) => [k, Array.isArray(v) ? v : [String(v)]]).filter(([k, v]) => k && v.length);
+    const files = list => list.length ? [["DATAFILECOUNT", list.length], ...list.flatMap(([entity, kind], n) => [["MODELDATAFILEENTITY" + n, entity], ["MODELDATAFILEKIND" + n, kind]])] : [];
+    function model(fields, current, pinMap, params) {
+      const impl = push(list, [["RECORD", 45], ...fields, ...(current ? [["ISCURRENT", "T"]] : [])]);
+      const pins = pinLists(pinMap);
+      if (pins.length) {
+        const maps = push(impl, [["RECORD", 46]]);
+        for (const [pin, pads] of pins) push(maps, [["RECORD", 47], ["DESINTF", pin], ["DESIMPCOUNT", pads.length], ...pads.map((pad, n) => ["DESIMP" + n, String(pad)])]);
+      }
+      const values = Object.entries(params && typeof params === "object" ? params : {}).filter(([k, v]) => k && v != null);
+      if (values.length) {
+        const set = push(impl, [["RECORD", 48]]);
+        for (const [k, v] of values) push(set, [["RECORD", 41], ["NAME", k], ["TEXT", encodeParamText(v)]]);
+      }
+    }
+    [...named.values()].forEach((fp, n) => model([["DESCRIPTION", fp.description], ["MODELNAME", fp.name], ["MODELTYPE", "PCBLIB"], ...files([[fp.name, "PCBLib"]])],
+      n === 0, fp.pinMap || (n ? null : def.pinMap)));
+    for (const m of models) model([...(m.description ? [["DESCRIPTION", m.description]] : []), ["MODELNAME", m.name || ""], ["MODELTYPE", String(m.type || "SIM").toUpperCase()],
+      ...files((Array.isArray(m.dataFiles) ? m.dataFiles : []).map(df => [df.entity || "", df.kind || ""]))], !!m.current, m.pinMap, m.parameters);
+    const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k]).map(k => [k, o[k]]));
+    if (def.spiceModel && !models.some(m => /^sim$/i.test(m.type || ""))) {
+      const sp = typeof def.spiceModel === "object" ? def.spiceModel : {name: String(def.spiceModel)};
+      model([["MODELNAME", sp.name || sp.subckt || "SPICE"], ["MODELTYPE", "SIM"], ...files(sp.file ? [[sp.file, sp.kind === "subckt" ? "CKT" : "MDL"]] : [])], true, sp.pinMap, pick(sp, ["kind", "subckt", "file", "modelText"]));
+    }
+    if (def.ibisModel && !models.some(m => /^si$/i.test(m.type || ""))) {
+      const ib = typeof def.ibisModel === "object" ? def.ibisModel : {file: String(def.ibisModel)};
+      model([["MODELNAME", ib.model || ib.component || ib.file || "IBIS"], ["MODELTYPE", "SI"], ...files(ib.file ? [[ib.file, "IBIS"]] : [])], true, ib.pinMap, pick(ib, ["file", "component", "model", "text"]));
+    }
+  }
+  // A component's value as Waffle reads it from its parameters (`get` finds one in any case): Value,
+  // else Comment, else Part Number, else the library reference. "=Name" names another parameter.
+  function componentValue(get, name) {
+    const fallback = () => get("Part Number") || name || "";
+    const value = get("Value") || get("Comment") || fallback();
+    return value.startsWith("=") ? get(globalThis.Waffle?.fieldReference?.(value)?.name ?? value.slice(1)) || fallback() : value;
+  }
+  // A component's parameter records (41), the inverse of componentValue: the definition's parameters,
+  // then the placed part's, each name once (first spelling); empty ones too, as Altium keeps them.
+  // A value that differs from the one the parameters give replaces Value (unless that names another
+  // parameter) or Comment. Comment is added when missing. The field that shows the value, `shown`,
+  // comes first: Comment or Value, whichever shows the value and is not one of the part's own
+  // captions (item.paramShow); else Comment unless it is a caption; else none.
+  function componentParameters(def, item, value) {
+    const fields = [], index = new Map();
+    const put = (name, text) => {
+      const key = name.toUpperCase();
+      if (index.has(key)) fields[index.get(key)].text = text;
+      else { index.set(key, fields.length); fields.push({name, text}); }
+    };
+    for (const params of [def?.parameters, item?.parameters]) for (const [k, v] of Object.entries(params && typeof params === "object" ? params : {}))
+      if (k && !/^designator$/i.test(k) && v != null && typeof v !== "object") put(k, String(v));
+    const get = name => fields[index.get(name.toUpperCase())]?.text;
+    const resolve = name => { const text = get(name); return text?.startsWith("=") ? get(globalThis.Waffle?.fieldReference?.(text)?.name ?? text.slice(1)) : text; };
+    if (value != null && String(value) !== componentValue(get, def?.name)) { const v = get("Value"); put(v && !v.startsWith("=") ? "Value" : "Comment", String(value)); }
+    if (!index.has("COMMENT")) put("Comment", String(value ?? "*"));
+    const shown = componentValue(get, def?.name);
+    const caption = name => Object.entries(item?.paramShow || {}).some(([k, on]) => on && k.toUpperCase() === name);
+    const first = fields[index.get(["COMMENT", "VALUE"].find(name => index.has(name) && resolve(name) === shown && !caption(name)) ?? (caption("COMMENT") ? "" : "COMMENT"))];
+    return first ? [{...first, shown: true}, ...fields.filter(f => f !== first)] : fields;
+  }
+  // The part a placed component shows and the PARTCOUNT it is written with (one more than its parts:
+  // Altium counts part zero, the common graphics). A gate imported from a multi-part Altium
+  // component keeps only its own symbol; its part number (schPaint.designatorUnit) stays the shown
+  // part, so the copy prints U1B again and does not repeat U1's first part.
+  function placedPart(parts, item) {
+    if (parts > 1) return {part: Number.isInteger(item.unit) && item.unit > 0 ? item.unit : Number.isInteger(item.part) && item.part > 0 ? item.part : 1, partCount: parts + 1};
+    const unit = item.schPaint?.designatorUnit;
+    return Number.isInteger(unit) && unit > 0 ? {part: unit, partCount: Math.max(unit + 1, 3)} : {part: 1, partCount: 2};
+  }
+  // Two-point open strokes of a symbol by their end points (Waffle.pointKey): the candidate pin
+  // leads at a pin's connection point, in shape order, found without scanning every stroke per pin.
+  function pinLeads(shapes) {
+    const key = globalThis.Waffle.pointKey, ends = new Map();
+    shapes.forEach((s, k) => {
+      if (s.kind !== "path" || s.arc || s.closed || s.fill || s.points?.length !== 2) return;
+      const a = key(s.points[0]), b = key(s.points[1]);
+      if (a === b) return;
+      for (const end of [a, b]) { const list = ends.get(end); if (list) list.push(k); else ends.set(end, [k]); }
+    });
+    return p => ends.get(key(p)) || [];
+  }
+  // An Altium colour (0x00BBGGRR) from "#rrggbb" (sch-import.js ink reads it back).
+  function colorRef(hex, fallback) {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+    return m ? parseInt(m[1], 16) | parseInt(m[2], 16) << 8 | parseInt(m[3], 16) << 16 : fallback;
+  }
   // SchLib SectionKeys: text property record |KEYCOUNT=n|LIBREF0=...|SECTIONKEY0=...|.
   function schLibSectionKeys(pairs, report) {
     const fields = [["KEYCOUNT", pairs.length]];
@@ -300,21 +406,15 @@ globalThis.WaffleAltiumRecords = (() => {
 
   // ---------------------------------------------------------------- IDs & GUIDs
   function uniqueId(key) {
-    const k = String(key ?? "");
-    let h1 = 2166136261, h2 = 5381;
-    for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; }
-    let s = "", x = (h1 >>> 0) * 4294967296 + (h2 >>> 0);
+    const [a, b] = WaffleGeometry.fnvDjb2(String(key ?? ""));
+    let s = "", x = a * 4294967296 + b;
     for (let i = 0; i < 8; i++) { s += String.fromCharCode(65 + (x % 26)); x = Math.floor(x / 26); }
     return s;
   }
   // Deterministic 36-char RFC 4122-shaped GUID ({XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}) for Delphi StringToGUID.
   function guid(key) {
-    const hex = seed => {
-      let h = seed >>> 0;
-      const k = String(key ?? "");
-      for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619) >>> 0;
-      return h.toString(16).toUpperCase().padStart(8, "0");
-    };
+    const k = String(key ?? "");
+    const hex = seed => WaffleGeometry.fnv1a(k, seed).toString(16).toUpperCase().padStart(8, "0");
     const a = hex(2166136261), b = hex(2654435761), c = hex(374761393), d = hex(668265263);
     return "{" + a + "-" + b.slice(0, 4) + "-" + b.slice(4) + "-" + c.slice(0, 4) + "-" + c.slice(4) + d + "}";
   }
@@ -355,6 +455,249 @@ globalThis.WaffleAltiumRecords = (() => {
     if (layerByte >= 39 && layerByte <= 54) return 0x01010001 + (layerByte - 39);
     if (layerByte >= 57 && layerByte <= 72) return 0x01020001 + (layerByte - 57);
     return 0;
+  }
+
+  // ---------------------------------------------------------------- binary PCB primitive records
+  // One encoder per Arcs6, Pads6, Vias6, Tracks6, Texts6, Fills6 and Regions6 record, shared by the
+  // PcbLib writer and the PcbDoc patch, in the layout Altium Designer writes: on 39 real PcbDoc and
+  // PcbLib files the geometry blocks are track 45 or 49 bytes, arc 56 or 60, fill 46 or 50, via 209 to
+  // 613, text 230 to 252, pad 120 with 0, 596, 628 or 651 bytes of details, each with its V7 layer id.
+  // `u(mm, positive)` gives internal units: the PcbDoc patch rejects a value it cannot write, the
+  // library clamps (ticks). `head` fills the shared header: owner, net, polygon, lock, keep-out, tenting.
+  const NO_INDEX = 0xffff;
+  function typedRecord(type, ...blocks) {
+    return concatBytes([new Uint8Array([type]), ...blocks.map(b => binaryFrame(b, 0))]);
+  }
+  function primitiveHeader(buf, layerByte, {net = NO_INDEX, poly = NO_INDEX, owner = NO_INDEX, locked = false, keepout = false, tentTop = false, tentBottom = false, testTop = false, testBottom = false} = {}) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    buf[0] = layerByte & 0xff;
+    // Flags: bit 2 unlocked, bits 5 and 6 tented top and bottom, bit 7 top test point.
+    buf[1] = (locked ? 0 : 4) | (tentTop ? 32 : 0) | (tentBottom ? 64 : 0) | (testTop ? 0x80 : 0);
+    buf[2] = (keepout ? 2 : 0) | (testBottom ? 1 : 0);
+    dv.setUint16(3, net, true);
+    dv.setUint16(5, poly, true);
+    dv.setUint16(7, owner, true);
+    dv.setUint16(9, NO_INDEX, true);
+    dv.setUint16(11, NO_INDEX, true);
+    return dv;
+  }
+  const setV7 = (dv, at, layerByte) => {
+    const v7 = v7LayerId(layerByte);
+    if (v7) dv.setUint32(at, v7, true);
+  };
+  const keepMask = head => head.keepout && head.keepoutRestrictions != null ? head.keepoutRestrictions & 0xff : null;
+  function trackRecord(a, b, layerByte, width, head = {}, u = ticks) {
+    const geom = new Uint8Array(49), dv = primitiveHeader(geom, layerByte, head), mask = keepMask(head);
+    dv.setInt32(13, u(a[0]), true);
+    dv.setInt32(17, u(-a[1]), true);
+    dv.setInt32(21, u(b[0]), true);
+    dv.setInt32(25, u(-b[1]), true);
+    dv.setInt32(29, Math.max(1, u(width)), true);
+    setV7(dv, 41, layerByte);
+    if (mask != null) geom[45] = mask;
+    return typedRecord(4, geom);
+  }
+  function arcRecord(c, r, startDeg, endDeg, layerByte, width, head = {}, u = ticks) {
+    const mask = keepMask(head), geom = new Uint8Array(mask != null ? 60 : 56), dv = primitiveHeader(geom, layerByte, head);
+    dv.setInt32(13, u(c[0]), true);
+    dv.setInt32(17, u(-c[1]), true);
+    dv.setInt32(21, Math.max(1, u(r)), true);
+    dv.setFloat64(25, startDeg, true);
+    dv.setFloat64(33, endDeg, true);
+    dv.setInt32(41, Math.max(1, u(width)), true);
+    setV7(dv, 52, layerByte);
+    if (mask != null) geom[56] = mask;
+    return typedRecord(1, geom);
+  }
+  function fillRecord(x1, y1, x2, y2, angleDeg, layerByte, head = {}, u = ticks) {
+    const geom = new Uint8Array(50), dv = primitiveHeader(geom, layerByte, head), mask = keepMask(head);
+    dv.setInt32(13, u(x1), true);
+    dv.setInt32(17, u(-y1), true);
+    dv.setInt32(21, u(x2), true);
+    dv.setInt32(25, u(-y2), true);
+    dv.setFloat64(29, mod(-(angleDeg || 0), 360), true);
+    setV7(dv, 42, layerByte);
+    if (mask != null) geom[46] = mask;
+    return typedRecord(6, geom);
+  }
+  const testHead = o => ({tentTop: !!o.tent?.top, tentBottom: !!o.tent?.bottom, testTop: !!o.fabTestpoint && o.fabTestpoint !== "Bottom", testBottom: !!o.fabTestpoint && o.fabTestpoint !== "Top"});
+  // A via with one diameter on every layer (geom[74] 0 = simple stack, 32 per-layer diameters from 75).
+  function viaRecord(o, pos, head = {}, u = ticks) {
+    const geom = new Uint8Array(316), dv = primitiveHeader(geom, 74, {...head, ...testHead(o)});
+    const dia = u(o.diameter, true), drill = u(o.drill, true);
+    dv.setInt32(13, u(pos[0]), true);
+    dv.setInt32(17, u(-pos[1]), true);
+    dv.setInt32(21, dia, true);
+    dv.setInt32(25, drill, true);
+    geom[29] = pcbLayerToByte(o.fromLayer || "Top") || 1;
+    geom[30] = pcbLayerToByte(o.toLayer || "Bottom") || 32;
+    if (Number.isFinite(o.maskExpansion)) {
+      dv.setInt32(54, u(o.maskExpansion), true);
+      geom[66] = 2;
+    }
+    for (let i = 0; i < 32; i++) dv.setInt32(75 + i * 4, dia, true);
+    return typedRecord(3, geom);
+  }
+  // Rounded-rectangle corner as Altium's percentage of the short side's half.
+  function padCornerPercent(pad, row) {
+    const ratio = globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad);
+    return Math.min(100, Math.max(0, Math.round(ratio * 200)));
+  }
+  const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
+  // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is a
+  // rect there, with its shape and corner in the details block (532 + layer, 564 + layer).
+  const legacyPadShape = shape => {
+    const b = PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] || 2;
+    return b === 9 ? 2 : b;
+  };
+  // A pad from its Top, Mid and Bottom rows ({w, h, shape, roundrectRadiusRatio}); `tmb` sets Top-Middle-Bottom mode.
+  function padRecord(o, {top, mid = top, bottom = top, tmb = false}, layerByte, head = {}, u = ticks) {
+    const drill = o.drill > 0 ? o.drill : 0, geom = new Uint8Array(120), dv = primitiveHeader(geom, layerByte, {...head, ...testHead(o)});
+    dv.setInt32(13, u(o.x), true);
+    dv.setInt32(17, u(-o.y), true);
+    dv.setInt32(21, u(top.w), true);
+    dv.setInt32(25, u(top.h), true);
+    dv.setInt32(29, u(mid.w), true);
+    dv.setInt32(33, u(mid.h), true);
+    dv.setInt32(37, u(bottom.w), true);
+    dv.setInt32(41, u(bottom.h), true);
+    dv.setInt32(45, u(drill), true);
+    geom[49] = legacyPadShape(top.shape);
+    geom[50] = legacyPadShape(mid.shape);
+    geom[51] = legacyPadShape(bottom.shape);
+    dv.setFloat64(52, mod(-(o.angle || 0), 360), true);
+    geom[60] = o.plated === false ? 0 : 1;
+    geom[62] = tmb ? 1 : 0;
+    if (Number.isFinite(o.pasteExpansion) && !drill) {
+      dv.setInt32(86, u(o.pasteExpansion), true);
+      geom[101] = 2;
+    }
+    if (Number.isFinite(o.maskExpansion)) {
+      dv.setInt32(90, u(o.maskExpansion), true);
+      geom[102] = 2;
+    }
+    setV7(dv, 114, layerByte);
+    const slot = drill > 0 && Number.isFinite(o.slotLength) && o.slotLength > drill, rounded = [top, mid, bottom].some(r => isRoundRectShape(r.shape));
+    let details = new Uint8Array(0);
+    if (slot || rounded) {
+      details = new Uint8Array(596);
+      const ddv = new DataView(details.buffer);
+      if (slot) {
+        details[262] = 2;
+        ddv.setInt32(263, u(o.slotLength, true), true);
+        ddv.setFloat64(267, mod(-(o.slotAngle || 0), 360), true);
+      }
+      const corner = (k, row) => {
+        if (isRoundRectShape(row.shape)) {
+          details[532 + k] = 9;
+          details[564 + k] = padCornerPercent(o, row);
+        }
+      };
+      corner(0, top);
+      for (let k = 1; k <= 30; k++) corner(k, mid);
+      corner(31, bottom);
+    }
+    // Blocks 1 to 3 are short strings ("", "|&|0", "").
+    const none = shortStringBytes("");
+    return typedRecord(2, shortStringBytes(o.number ?? ""), none, shortStringBytes("|&|0"), none, geom, details);
+  }
+  const TEXT_JUSTIFICATIONS = ["top-left", "middle-left", "bottom-left", "top-center", "center", "bottom-center", "top-right", "middle-right", "bottom-right"];
+  // A text; `role` "designator" or "comment" marks a component's own strings.
+  function textRecord(o, layerByte, wideIdx, role = null, head = {}, u = ticks) {
+    const size = o.size > 0 ? o.size : 1, width = o.width > 0 ? o.width : Math.min(.25, size / 8);
+    const ttf = o.font === "truetype", mirrored = !!o.mirrored, angle = o.angle || 0;
+    const geom = new Uint8Array(252), dv = primitiveHeader(geom, layerByte, head);
+    let bx = o.x, by = o.y;
+    const justify = o.justify ? TEXT_JUSTIFICATIONS.indexOf(o.justify) : -1, box = o.sourceTextBox;
+    if (justify >= 0) {
+      geom[132] = justify + 1;
+      geom[240] = 1;
+      dv.setInt32(244, u(o.x), true);
+      dv.setInt32(248, u(-o.y), true);
+      if (Array.isArray(box?.writingOffset) && box.writingOffset.length === 2 && box.writingOffset.every(Number.isFinite)) {
+        const v = globalThis.Waffle.rotate([mirrored ? -box.writingOffset[0] : box.writingOffset[0], box.writingOffset[1]], angle);
+        bx = o.x + v[0];
+        by = o.y + v[1];
+      }
+    }
+    dv.setInt32(13, u(bx), true);
+    dv.setInt32(17, u(-by), true);
+    dv.setInt32(21, u(size), true);
+    dv.setUint16(25, o.strokeFont === "sans" ? 2 : o.strokeFont === "serif" ? 3 : 1, true);
+    dv.setFloat64(27, mod(-angle, 360), true);
+    geom[35] = mirrored ? 1 : 0;
+    dv.setInt32(36, u(width), true);
+    geom[40] = role === "comment" ? 1 : 0;
+    geom[41] = role === "designator" ? 1 : 0;
+    if (ttf) {
+      geom[43] = 1;
+      geom[44] = o.bold ? 1 : 0;
+      geom[45] = o.italic ? 1 : 0;
+      const family = String(o.family || "Arial").slice(0, 31);
+      for (let i = 0; i < family.length; i++) dv.setUint16(46 + i * 2, family.charCodeAt(i), true);
+      if (o.inverted) {
+        geom[110] = 1;
+        if (Number.isFinite(o.margin)) dv.setInt32(111, u(o.margin), true);
+      }
+    }
+    dv.setUint32(115, wideIdx >>> 0, true);
+    if (box && box.width > 0 && box.height > 0) {
+      const pen = ttf ? 0 : (o.width || 0);
+      dv.setInt32(124, u(box.width + pen), true);
+      dv.setInt32(128, u(box.height + pen), true);
+      if (box.mode === "frame") {
+        geom[230] = 1;
+        if (box.margin > 0) {
+          geom[231] = 1;
+          dv.setInt32(133, u(box.margin), true);
+        }
+      }
+    }
+    setV7(dv, 226, layerByte);
+    return typedRecord(5, geom, shortStringBytes(o.text ?? ""));
+  }
+  // A region (11) or 3D body (12): the header, its properties, then the rings as pairs of doubles. An
+  // extended (shape-based) record stores the outer contour as 37-byte edges that may be arcs.
+  function contourRecord(type, layerByte, rings, contourSegs, propsStr, extended, head = {}, u = ticks) {
+    const clean = rings.map(r => r.length > 3 && Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 1e-8 ? r.slice(0, -1) : r).filter(r => r.length >= 3);
+    if (!clean.length) return null;
+    const props = concatBytes([encodeCp1252(propsStr, true), new Uint8Array([0])]), header = new Uint8Array(22);
+    const hdv = primitiveHeader(header, layerByte, head);
+    hdv.setUint16(14, Math.max(0, clean.length - 1), true);
+    hdv.setUint32(18, props.length, true);
+    const chunks = [header, props];
+    if (extended) {
+      const segs = contourSegs?.length ? contourSegs : clean[0].map((a, i) => ({kind: "line", a, b: clean[0][(i + 1) % clean[0].length]}));
+      const buf = new Uint8Array(4 + 37 * (segs.length + 1)), bv = new DataView(buf.buffer);
+      bv.setUint32(0, segs.length, true);
+      const startOf = seg => seg.kind === "arc" ? globalThis.Waffle.arcPoint(seg, seg.start) : seg.a;
+      segs.forEach((seg, i) => {
+        const at = 4 + 37 * i, p = startOf(seg);
+        bv.setInt32(at + 1, u(p[0]), true);
+        bv.setInt32(at + 5, u(-p[1]), true);
+        if (seg.kind !== "arc") return;
+        buf[at] = 1;
+        bv.setInt32(at + 9, u(seg.c[0]), true);
+        bv.setInt32(at + 13, u(-seg.c[1]), true);
+        bv.setInt32(at + 17, Math.max(1, u(seg.r)), true);
+        bv.setFloat64(at + 21, mod(seg.ccw ? seg.start : seg.end, 360), true);
+        bv.setFloat64(at + 29, mod(seg.ccw ? seg.end : seg.start, 360), true);
+      });
+      const first = startOf(segs[0]), close = 4 + 37 * segs.length;
+      bv.setInt32(close + 1, u(first[0]), true);
+      bv.setInt32(close + 5, u(-first[1]), true);
+      chunks.push(buf);
+    }
+    for (const ring of clean.slice(extended ? 1 : 0)) {
+      const rb = new Uint8Array(4 + 16 * ring.length), rdv = new DataView(rb.buffer);
+      rdv.setUint32(0, ring.length, true);
+      ring.forEach(([x, y], k) => {
+        rdv.setFloat64(4 + 16 * k, x / TICK, true);
+        rdv.setFloat64(4 + 16 * k + 8, -y / TICK, true);
+      });
+      chunks.push(rb);
+    }
+    return typedRecord(type, concatBytes(chunks));
   }
 
   function pcbLayerFromAltium(n) {
@@ -437,9 +780,10 @@ globalThis.WaffleAltiumRecords = (() => {
   // island floats outside the custom polygon outline.
   function inscribedPadSize(poly, w, h, drill) {
     let inside = false, minDist = Infinity;
+    const {crosses} = WaffleGeometry;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const [x1, y1] = poly[j], [x2, y2] = poly[i];
-      if ((y1 > 0) !== (y2 > 0) && 0 < (x2 - x1) * (0 - y1) / (y2 - y1) + x1) inside = !inside;
+      if (crosses(0, 0, x1, y1, x2, y2)) inside = !inside;
       const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
       const t = l2 > 0 ? Math.max(0, Math.min(1, (-x1 * dx - y1 * dy) / l2)) : 0;
       minDist = Math.min(minDist, Math.hypot(x1 + t * dx, y1 + t * dy));
@@ -514,20 +858,21 @@ globalThis.WaffleAltiumRecords = (() => {
   }
 
   return Object.freeze({
-    MIL, DXP, TICK,
+    MIL, DXP, TICK, TICK_SQ,
     isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
-    mod, n4, tickMM, ticks, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
+    mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
-    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin,
+    schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef,
     uniqueId, guid,
     pcbLayerFromAltium, pcbLayerToName, pcbLayerToByte, pcbCopperCode, pcbCopperStackIndex,
     V7_LAYER_BY_BYTE, v7LayerId,
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
-    inscribedPadSize, resolveStepModel
+    inscribedPadSize, resolveStepModel,
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, legacyPadShape, isRoundRectShape, textRecord, contourRecord
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;

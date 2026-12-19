@@ -2,8 +2,11 @@
 // Netlists: export and import (File › Import › Netlist…, File › Export › … Netlist…, MCP export_netlist / import_netlist).
 // Lazy: app/lazy.js loads this file on the first use of one of its actions.
 //
-//   WaffleNetlist.extract(project, {source, board})  -> {source, document, components, nets, issues}
-//       source "schematic" (compiled sheets, hierarchy-aware), "pcb" (pad nets of a board) or "auto"
+//   WaffleNetlist.extract(project, {source, board})  -> {source, document, scope, sheets, components, nets, issues}
+//       source "schematic" (compiled sheets, hierarchy-aware), "pcb" (pad nets of a board) or "auto". A schematic
+//       netlist for a board lists the parts of the sheets the board implements: scope is its stored scope
+//       (Waffle.boardScope: "*" for none) and sheets the IDs of the sheets it implements (Waffle.boardSheets);
+//       without a board, scope "*" and sheets null (every sheet). A board's pad nets have neither.
 //   WaffleNetlist.kicad(netlist, {name, date})       -> KiCad netlist text (.net, s-expression, version "E")
 //   WaffleNetlist.protel(netlist)                    -> Protel-style netlist text ([ component ] and ( net ) blocks)
 //   WaffleNetlist.csv(netlist)                       -> "Net,Designator,Pin,Pin Name" CSV
@@ -38,7 +41,7 @@ globalThis.WaffleNetlist = (() => {
     const type = globalThis.WaffleERC?.pinType?.(p) ?? p?.electrical;
     return type === 7 && p?.kicadElectrical === "power_out" ? "power_out" : TYPES[type] || "passive";
   };
-  const footprintName = d => String(d?.footprint?.name || d?.footprintName || "").trim();
+  const footprintName = (d, fp = d?.footprint) => String(fp?.name || d?.footprintName || "").trim();
   function extract(p, o = {}) {
     const defs = o.defs || new Map(p.library.map(d => [d.id, d])), issues = [];
     const sheets = p.documents.filter(d => d.kind === "schematic");
@@ -47,16 +50,25 @@ globalThis.WaffleNetlist = (() => {
     if (source === "auto") source = sheets.some(s => s.items.some(i => i.kind === "part")) ? "schematic" : "pcb";
     const comps = new Map();
     const comp = (ref, init) => { let c = comps.get(up(ref)); if (!c) comps.set(up(ref), c = {ref: String(ref).trim(), pins: new Map(), ...init}); return c; };
-    let document = null;
+    const boardOf = () => {
+      const board = o.board != null ? boards.find(b => b.id === o.board || up(b.name) === up(o.board)) : boards[0];
+      return board || fail(o.board != null ? "No board is called " + o.board + "." : "The project has no board layout.");
+    };
+    let document = null, scope = null, own = null;
     if (source === "schematic") {
       if (!sheets.length) fail("The project has no schematic sheet.");
-      document = null;
+      const board = o.board != null ? boardOf() : null;
+      scope = board ? A.boardScope(p, board) : "*";
+      if (board) own = A.boardSheets(p, board);
       let hier = o.hierarchy || null;
       if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
+        if (own && !own.has(inst.doc.id)) continue;
         const sheet = inst.doc, graph = hier?.byInstance?.get(inst.id) || A.connectivity(sheet, defs);
+        // A part inside a compile mask is not compiled, so it is left out, as from the BOM.
+        const masked = WaffleSchObjects.maskedIds(sheet, defs);
         for (const i of sheet.items) {
-          if (i.kind !== "part") continue;
+          if (i.kind !== "part" || masked.has(i.id)) continue;
           if (!annotated(i.ref)) { issues.push(sheet.name + " / " + (i.ref || "(no designator)") + " is not annotated and is left out."); continue; }
           const d = defs.get(i.def);
           if (!d?.symbol) continue;
@@ -74,18 +86,17 @@ globalThis.WaffleNetlist = (() => {
         }
       }
     } else {
-      const board = o.board != null ? boards.find(b => b.id === o.board || up(b.name) === up(o.board)) : boards[0];
-      if (!board) fail(o.board != null ? "No board is called " + o.board + "." : "The project has no board layout.");
+      const board = boardOf();
       document = board.id;
       for (const i of board.items) {
         if (i.kind !== "part" || !annotated(i.ref)) continue;
-        const d = defs.get(i.def);
+        const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
         if (comps.has(up(i.ref))) { issues.push("Duplicate board designator " + i.ref + "; only the first is listed."); continue; }
         o.onPart?.(i.ref, board, i);
-        const c = comp(i.ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d), part: d?.name || "", description: d?.description || "",
+        const c = comp(i.ref, {value: i.value ?? d?.value ?? "", footprint: footprintName(d, fp), part: d?.name || "", description: d?.description || "",
           parameters: i.parameters || null, def: d?.id || null});
         const names = new Map((d?.symbol?.pins || []).map(x => [String(x.number), x]));
-        for (const pad of d?.footprint?.pads || []) {
+        for (const pad of fp?.pads || []) {
           // A pad with no number is still a node (Altium writes "U1-"): an exposed pad on GND, say.
           // Footprint-owned vias and thermal vias are not.
           if (pad.kind === "via" || pad.thermalVia) continue;
@@ -104,7 +115,7 @@ globalThis.WaffleNetlist = (() => {
       byNet.get(pin.net).push({ref: c.ref, pin: pin.number, name: pin.name, type: pin.type});
     }
     const nets = [...byNet.keys()].sort(cmp).map((name, k) => ({code: k + 1, name, nodes: byNet.get(name).sort((a, b) => cmp(a.ref, b.ref) || cmp(a.pin, b.pin))}));
-    return {source, document, name: p.name || "", components, nets, issues};
+    return {source, document, scope, sheets: own && [...own], name: p.name || "", components, nets, issues};
   }
 
   // ---------------------------------------------------------------- KiCad (s-expression)
@@ -422,6 +433,8 @@ globalThis.WaffleNetlist = (() => {
     if (!board && o.board != null) fail("No board is called " + o.board + ".");
     let boardAdded = false;
     if (!board) { board = A.sheet("pcb", "Board layout"); p.documents.push(board); boardAdded = true; }
+    const lent = new Map();  // designator -> its one board part's parameters (none when two parts share it)
+    for (const i of board.items) if (i.kind === "part" && annotated(i.ref)) lent.set(up(i.ref), lent.has(up(i.ref)) ? null : i.parameters);
     let name = String(o.sheet_name || o.sheetName || "Netlist import").trim() || "Netlist import";
     const names = new Set(p.documents.map(d => up(d.name)));
     for (let k = 2; names.has(up(name)); k++) name = (o.sheet_name || o.sheetName || "Netlist import") + " " + k;
@@ -441,7 +454,8 @@ globalThis.WaffleNetlist = (() => {
       const at = [A.snap(x - b[0] + 3 * G, G), A.snap(y - b[1] + 2 * G, G)];
       const item = A.instantiate(p, r.def, at, 0);
       item.ref = c.ref; item.value = c.value || r.def.value || "";
-      const params = Object.fromEntries(Object.entries(c.parameters || {}).filter(([k, v]) => k && v != null).map(([k, v]) => [String(k).slice(0, 128), String(v).slice(0, 512)]));
+      // The board part of this designator lends the parameters the netlist does not carry, so Update PCB finds the two sides agree.
+      const params = {...lent.get(up(c.ref)), ...Object.fromEntries(Object.entries(c.parameters || {}).filter(([k, v]) => k && v != null).map(([k, v]) => [String(k).slice(0, 128), String(v).slice(0, 512)]))};
       if (Object.keys(params).length) item.parameters = params;
       delete item.pinNets;
       sheet.items.push(item);

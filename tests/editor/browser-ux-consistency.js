@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
+const {closeTab} = require("../support/window-panels.cjs");
 
 module.exports = async function uxConsistency(browser) {
   for (const theme of ["light", "dark"]) {
@@ -42,7 +43,7 @@ module.exports = async function uxConsistency(browser) {
       await page.getByRole("menuitem", {name:/Properties/}).waitFor();
       await page.keyboard.press("Escape");
       assert.ok(await selected.evaluate(b => b === document.activeElement));
-      await page.locator('[data-dock-close="pours"]').click();
+      await closeTab(page, "pours");
 
       // Open the view from the board and the schematic and restore each document's own controls.
       for (const kind of ["pcb", "schematic"]) {
@@ -63,11 +64,11 @@ module.exports = async function uxConsistency(browser) {
         assert.equal(await page.locator(".layer-bar:visible").count(), kind === "pcb" ? 1 : 0);
 
         await page.evaluate(() => WaffleNavHost.act("rules"));
-        const rules = page.getByRole("dialog", {name:"Rules and Constraints Editor",exact:true});
+        const rules = page.getByRole("dialog", {name:"Rules and constraints",exact:true});
         await rules.waitFor();
         assert.equal(await stripWidth(), beforeHistory, "Rules keeps the design tab strip width");
         assert.equal(await page.locator(".layer-bar:visible").count(), 0);
-        await rules.getByRole("button", {name:"Close",exact:true}).click();
+        await rules.getByRole("button", {name:"Save",exact:true}).click();
         await rules.waitFor({state:"hidden"});
         assert.equal(await stripWidth(), beforeHistory, "closing Rules keeps the same width");
       }
@@ -79,7 +80,7 @@ module.exports = async function uxConsistency(browser) {
       assert.ok(await row.evaluate(n => n.getBoundingClientRect().width > 250));
       await search.focus(); await search.selectText(); await search.click({button:"right"});
       const textMenu = dlg.getByRole("menu", {name:"Text"});
-      await textMenu.getByRole("menuitem", {name:"Select All"}).click();
+      await textMenu.getByRole("menuitem", {name:"Select all"}).click();
       assert.deepEqual(await search.evaluate(n => [n.selectionStart, n.selectionEnd]), [0,"Repour polygons after each edit".length]);
       // Library search field: the first Escape clears the query, the next closes the dialog.
       await page.keyboard.press("Escape");

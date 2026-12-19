@@ -99,10 +99,12 @@ async function open(page, surface, profile) {
   await page.evaluate(() => { document.activeElement?.blur?.(); delete document.documentElement.dataset.focusNav; document.getElementById("waffle-tooltip")?.setAttribute("hidden", ""); });
   await settle(page);
   if (surface.action === "output-jobs") {
-    await page.locator('dialog.rel-dialog[open] #rel-tab-outputs[aria-selected="true"]').waitFor();
-    // The Sensor board has two acid-trap findings, and its Problems button remains visible below Release.
+    await page.locator('dialog.rel-dialog[open] .ui-tabs[data-strip] [role=tab][value=outputs][aria-selected="true"]').waitFor();
+    // The Sensor board has three acid-trap findings, and its Problems button remains visible below Release:
+    // a 45° corner and a 45° GND junction on Bottom, and on Top a BUF track whose 45° bend lies on the
+    // other BUF track's last segment (a T-junction inside a segment, checked since ba002e55).
     const label = await page.evaluate(() => WaffleI18n.t("checks.status.open", {
-      summary: WaffleI18n.t("checks.status.many", {count:2})
+      summary: WaffleI18n.t("checks.status.many", {count:3})
     }));
     await page.locator('#status-problems[aria-busy="false"]').and(page.getByLabel(label, {exact:true})).waitFor();
   }

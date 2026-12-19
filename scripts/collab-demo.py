@@ -2,9 +2,11 @@
 """Two-window collaboration demos in headless Chrome.
 
 Two editor windows ("Alice" and "Bob", separate origins so their preferences differ) sit side by
-side in one page. A stand-in for the native host runs in this script: the lock and presence
-sidecars use the Linux host's own CollabLocks code (native/linux/waffle.py) on a real folder,
-and the project file is a real file in that folder. The live-session demo goes through the real
+side in one page. A stand-in for the native host runs in this script, with the page interface of
+native/bridge.js: project folders are granted, read and committed by the Linux host's own folder
+backend (native/linux/folder_project.py) in a real folder, another window's save reaches a window as
+the folderChanged event a host's watcher sends, and the lock and presence sidecars use the Linux
+host's own CollabLocks code (native/linux/waffle.py). The live-session demo goes through the real
 relay (collab/relay/waffle_relay.py) on 127.0.0.1.
 
     python3 scripts/collab-demo.py [--out docs/images] [--only lock|live]
@@ -29,11 +31,14 @@ import tempfile
 import threading
 import time
 import urllib.request
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import chrome_cdp
+sys.path.insert(0, str(ROOT / "native" / "linux"))
+import folder_project
 
 FAKE_HOST = r"""
 (() => {
@@ -42,22 +47,26 @@ FAKE_HOST = r"""
   try { localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.startPage": "never", "collab.displayName": name, "collab.realtime": true}})); } catch {}
   const session = name + "-" + Math.random().toString(36).slice(2, 8);
   const api = (path, body) => fetch("/fs/" + path, {method: "POST", body: JSON.stringify({session, ...body})}).then(r => r.json()).then(r => { if (r && r.error) throw Error(r.error); return r; });
-  let projectPath = null;
-  const PATH = "/shared/Sensor.waffle";
+  let folderGitGrant = null, generation = 0, seq = 0, since = 0;
+  const changed = detail => dispatchEvent(new CustomEvent("folderChanged", {detail: {seq: ++seq, overflow: false, ...detail}}));
+  const bound = (grant, fromSave = false) => { folderGitGrant = grant; generation++; dispatchEvent(new CustomEvent("atrium-git-binding", {detail: {fromSave}})); };
   window.WaffleHost = {
-    get projectPath() { return projectPath; }, get baseToken() { return null; }, get savedToken() { return null; },
-    acceptProject() { projectPath = PATH; dispatchEvent(new CustomEvent("atrium-host-project", {detail: {path: PATH}})); },
-    clearProjectPath() { projectPath = null; },
-    async save(n, text) { await api("save", {text}); projectPath = PATH; return true; },
-    async saveInPlace(p) { if (typeof p?.text !== "string") throw Error("The save base is out of date."); await api("save", {text: p.text}); return {saved: true, token: null, compacted: true}; },
-    async compactProject() { return {compacted: false}; }, async openedProjectText() { return null; },
-    setDirty() {}, recentFiles() { return []; }, async refreshRecentFiles() { return []; },
-    async openRecent() { const r = await api("read", {}); const f = new File([r.text], "Sensor.waffle"); return [f]; },
-    async writeRecovery() { return false; }, async pendingRecovery() { return null; }, async discardRecovery() { return true; },
-    collabLocks: () => projectPath ? api("list", {}) : Promise.resolve(null),
-    collabLockWrite: (key, data, mode) => api("write", {key, data: JSON.stringify(data), mode}),
-    collabLockRemove: (key, force) => api("remove", {key, force: !!force})
+    get folderGitGrant() { return folderGitGrant; }, get projectGeneration() { return generation; },
+    open: () => api("pick", {}),
+    chooseProjectFolder: q => api("create", {name: q?.name}),
+    folderReadLease: q => api("lease", q), folderRead: q => api("read", q), folderRelease: q => api("release", q),
+    folderLocalState: q => api("localState", q), folderStatus: q => api("status", q),
+    // A host tells the window about its own commit too (the folder's state after it).
+    async folderCommit(q) { const r = await api("commit", q); setTimeout(() => changed({grant: q.grant, paths: [], status: r.status})); return r.result; },
+    async folderAdopt({fromSave = false, grant}) { bound(grant, fromSave); return true; },
+    async folderClose(q) { if (folderGitGrant === q.grant) bound(null); return api("close", q); },
+    clearProjectPath() {}, setDirty() {}, finishedOpening() {}, markOpened() {}, recentFiles() { return []; }, async refreshRecentFiles() { return []; },
+    collabLocks: grant => api("list", {grant}),
+    collabLockWrite: (grant, key, data, mode) => api("write", {grant, key, data: JSON.stringify(data), mode}),
+    collabLockRemove: (grant, key) => api("remove", {grant, key})
   };
+  // The folder watcher: another window's save in a folder this window has open.
+  setInterval(async () => { const r = await api("events", {since}); since = r.next; for (const e of r.events) changed(e); }, 250);
   window.__errors = [];
   addEventListener("error", e => window.__errors.push(String(e.message)));
   addEventListener("message", async e => {
@@ -89,12 +98,15 @@ def linux_locks():
 
 
 class Shared:
-    """The shared folder: the project file and one CollabLocks (the Linux host's code) per window."""
+    """The shared folder: projects saved in it through the Linux host's folder backend, granted to each window as
+    the host grants them, and one CollabLocks (the Linux host's code) per window."""
     def __init__(self, folder):
         self.app = linux_locks()
         self.folder = folder
-        self.project = folder / "Sensor.waffle"
         self.windows = {}
+        self.grants = {}       # grant -> (window session, RootFolder)
+        self.commits = []      # (window session, project directory, paths) in commit order
+        self.saved = None      # the manifest of the project saved last: the one the next Open chooses
         self.lock = threading.Lock()
 
     def locks(self, session):
@@ -102,20 +114,65 @@ class Shared:
             self.windows[session] = self.app.CollabLocks(self.folder / ("support-" + session.split("-")[0]))
         return self.windows[session]
 
+    def grant(self, session, root):
+        grant = uuid.uuid4().hex
+        self.grants[grant] = (session, root)
+        return root.selection(grant)
+
+    def root(self, body):
+        if body.get("grant") not in self.grants:
+            raise ValueError("The project folder is closed.")
+        return self.grants[body["grant"]][1]
+
+    def text(self, manifest):
+        """Every file of a saved project, for checks of what is on disk."""
+        return "\n".join(f.read_text(errors="replace") for f in Path(manifest).parent.rglob("*") if f.is_file() and not f.name.startswith("."))
+
     def handle(self, op, body):
         with self.lock:
-            locks = self.locks(str(body.get("session")))
-            if op == "list":
-                return locks.listing(self.project) if self.project.exists() else {"session": locks.session, "machine": locks.machine, "now": 0, "locks": []}
-            if op == "write":
-                return locks.write(self.project, body.get("key"), body.get("data"), body.get("mode"))
-            if op == "remove":
-                return locks.remove(self.project, body.get("key"), body.get("force") is True)
-            if op == "save":
-                self.project.write_text(body["text"])
-                return {"saved": True}
+            session = str(body.get("session"))
+            if op == "pick":
+                root = folder_project.open_selected(self.saved)
+                return [{"name": root.manifest, "folderProject": self.grant(session, root)}]
+            if op == "create":
+                parent = self.folder / str(len(list(self.folder.glob("[0-9]*"))) + 1)
+                parent.mkdir()
+                root = folder_project.chosen(parent / folder_project.suggested_name(body.get("name")), True)
+                self.saved = root.directory / root.manifest
+                return self.grant(session, root)
+            if op == "events":
+                since = int(body.get("since") or 0)
+                mine = [(grant, root.directory) for grant, (owner, root) in self.grants.items() if owner == session]
+                events = [{"grant": grant, "paths": paths} for writer, directory, paths in self.commits[since:] if writer != session
+                          for grant, open_directory in mine if open_directory == directory]
+                return {"next": len(self.commits), "events": events}
+            root = self.root(body)
+            if op == "lease":
+                return {"lease": root.acquire()}
             if op == "read":
-                return {"text": self.project.read_text()}
+                return root.read(body.get("lease"), body.get("paths"))
+            if op == "release":
+                return root.release(body.get("lease"))
+            if op == "localState":
+                return root.local_state(body.get("localState", body.get("state")))
+            if op == "status":
+                return root.status()
+            if op == "commit":
+                result = {}
+                root.commit(body.get("projectId"), body.get("manifest"), body.get("plan"), result.update)
+                self.commits.append((session, root.directory, sorted({row["path"] for row in body.get("plan") or []})))
+                return {"result": result, "status": root.status()}
+            if op == "close":
+                del self.grants[body["grant"]]
+                root.close()
+                return True
+            locks, project = self.locks(session), root.directory / root.manifest
+            if op == "list":
+                return locks.listing(project)
+            if op == "write":
+                return locks.write(project, body.get("key"), body.get("data"), body.get("mode"))
+            if op == "remove":
+                return locks.remove(project, body.get("key"), False)
         raise ValueError("unknown")
 
 
@@ -152,7 +209,7 @@ def serve(shared, port):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             try:
                 result = shared.handle(self.path.split("/")[-1], body)
-            except ValueError as error:
+            except (OSError, ValueError) as error:
                 result = {"error": str(error)}
             self.send(json.dumps(result), "application/json")
 
@@ -239,10 +296,13 @@ def check(ok, what):
     print(("  ok    " if ok else "  FAIL  ") + what)
 
 
+# What the Share button says: its state ("Sharing", "Live", "Waiting…") leads its accessible name; with no
+# session its name is its tooltip and it reads Share.
+SHARE = "(b => b.getAttribute('aria-label') === b.dataset.tooltip ? 'Share' : b.getAttribute('aria-label').split('. ')[0])(document.querySelector('#collab-share'))"
 BAR = "(() => { const b = document.querySelector('.collab-bar'); return b && !b.hidden ? b.textContent : ''; })()"
 
 
-def lock_demo(cdp, out):
+def lock_demo(cdp, out, shared):
     print("Document locking and presence (shared folder)")
     for i in (0, 1):
         wait(cdp, i, "globalThis.WaffleNavHost && globalThis.WaffleLazy", "editor %d" % i)
@@ -250,10 +310,11 @@ def lock_demo(cdp, out):
     # This demo needs the named sensor board that the participants visit in the screenshots.
     cdp.run(0, "if (!globalThis.WaffleParts) await WaffleLazy.need('WaffleParts'); await WaffleNavHost.replaceProject(WaffleParts.example(), {force: true, copy: true, dirty: false}); globalThis.WaffleStartPage?.close?.(); return true;")
     # Alice saves the project into the shared folder; Bob opens it.
-    cdp.run(0, "const ok = await WaffleIO.save(WaffleNavHost.project(), {as: true}); return ok;")
+    cdp.run(0, "return await WaffleNavHost.saveProject({as: true});")
     wait(cdp, 0, "WaffleCollabLock.manager() && WaffleCollabLock.manager().held().length", "Alice's lock")
     board = cdp.run(0, "const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === 'pcb'); h.selectDocument(b.id); await WaffleCollabLock.take(b.id); return b.id;")
-    cdp.run(1, "const f = await WaffleHost.openRecent(); await WaffleNavHost.openFiles(f); return true;")
+    cdp.run(1, "WaffleNavHost.act('open'); return true;")
+    wait(cdp, 1, "(f => f && f.hasPresented(f.activeId))(WaffleNavHost.folderProject())", "Bob's copy of the shared project")
     wait(cdp, 1, "WaffleCollabLock.manager()", "Bob's manager")
     cdp.run(1, "WaffleNavHost.selectDocument(%s); await WaffleCollabLock.take(%s); await WaffleCollabLock.manager().tick(); return true;" % (json.dumps(board), json.dumps(board)))
     try:
@@ -271,8 +332,8 @@ def lock_demo(cdp, out):
     # Presence badges on tabs and the tree, both ways.
     cdp.run(0, "await WaffleCollabLock.manager().beat(); await WaffleCollabLock.manager().tick(); WaffleCollabPresence.paintBadges(); return true;")
     cdp.run(1, "await WaffleCollabLock.manager().beat(); await WaffleCollabLock.manager().tick(); WaffleCollabPresence.paintBadges(); return true;")
-    wait(cdp, 0, "document.querySelector('#document-tabs .collab-badge.is-viewing, #documents .collab-badge.is-viewing')", "Alice sees Bob viewing")
-    wait(cdp, 1, "document.querySelector('#documents .collab-badge.is-editing')", "Bob sees Alice's lock badge")
+    wait(cdp, 0, "document.querySelector('#document-tabs .collab-badge[data-state=away], #documents .collab-badge[data-state=away]')", "Alice sees Bob viewing")
+    wait(cdp, 1, "document.querySelector('#documents .collab-badge[data-state=active]')", "Bob sees Alice's lock badge")
     check(True, "presence badges on both windows' tabs and Projects tree")
     wait(cdp, 0, "document.querySelector('#collab-faces .collab-person-tip')?.textContent.includes('Viewing Sensor board')", "Bob's open shared-folder document")
     check(cdp.run(0, "return document.querySelector('#collab-faces button').getAttribute('aria-label') === 'Bob';"), "the toolbar shows the other shared-folder editor")
@@ -282,18 +343,18 @@ def lock_demo(cdp, out):
     time.sleep(.6)
     cdp.shot(out / "collab-lock-readonly.png")
     # Alice saves a board change; Bob's read-only board reloads.
-    cdp.run(0, "const d = WaffleNavHost.doc(); WaffleNavHost.edit(() => d.items.push({id: 'via-from-alice', kind: 'via', x: 4, y: 4, diameter: .6})); await WaffleIO.save(WaffleNavHost.project(), {}); return true;")
+    cdp.run(0, "const d = WaffleNavHost.doc(); WaffleNavHost.edit(() => d.items.push({id: 'via-from-alice', kind: 'via', x: 4, y: 4, diameter: .6})); return await WaffleNavHost.saveProject();")
     cdp.run(1, "await WaffleCollabLock.manager().tick(); return true;")
     wait(cdp, 1, "WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === 'via-from-alice'))", "Bob's live reload")
     check(True, "Bob's read-only copy reloads when Alice saves")
     # Bob edits and saves his schematic; Alice's save afterwards merges it (no overwrite).
-    cdp.run(1, "const s = WaffleNavHost.project().documents.find(d => d.id === %s); WaffleNavHost.selectDocument(s.id); WaffleNavHost.edit(() => s.items.push({id: 'label-from-bob', kind: 'netlabel', text: 'BOB', x: 10, y: 10})); return await WaffleIO.save(WaffleNavHost.project(), {});" % json.dumps(sch[0]))
-    cdp.run(0, "const d = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.edit(() => d.items.push({id: 'via-2', kind: 'via', x: 6, y: 4, diameter: .6})); return await WaffleIO.save(WaffleNavHost.project(), {});")
-    disk = json.loads(cdp.run(1, "const f = await WaffleHost.openRecent(); return await f[0].text();"))
-    ids = {i["id"] for d in disk["documents"] for i in d["items"]}
-    check({"label-from-bob", "via-2", "via-from-alice"} <= ids, "per-document merge on save: both people's saved work is in the file")
-    if not {"label-from-bob", "via-2", "via-from-alice"} <= ids:
-        print(sorted(i for i in ids if "-" in i and len(i) < 20), cdp.run(0, "return " + BAR), cdp.run(1, "return " + BAR))
+    cdp.run(1, "const s = WaffleNavHost.project().documents.find(d => d.id === %s); WaffleNavHost.selectDocument(s.id); WaffleNavHost.edit(() => s.items.push({id: 'label-from-bob', kind: 'netlabel', text: 'BOB', x: 10, y: 10})); return await WaffleNavHost.saveProject();" % json.dumps(sch[0]))
+    cdp.run(0, "const d = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.edit(() => d.items.push({id: 'via-2', kind: 'via', x: 6, y: 4, diameter: .6})); return await WaffleNavHost.saveProject();")
+    disk = shared.text(shared.saved)
+    missing = [i for i in ("label-from-bob", "via-2", "via-from-alice") if '"' + i + '"' not in disk]
+    check(not missing, "per-document merge on save: both people's saved work is in the folder")
+    if missing:
+        print("missing", missing, cdp.run(0, "return " + BAR), cdp.run(1, "return " + BAR))
     # Ask to edit, then hand over.
     cdp.run(1, "WaffleNavHost.selectDocument(%s); await WaffleCollabLock.ask(%s); return true;" % (json.dumps(board), json.dumps(board)))
     cdp.run(0, "await WaffleCollabLock.manager().tick(); WaffleCollabPresence.paintBar(); return true;")
@@ -482,11 +543,11 @@ def people_demo(cdp, out, url, key):
         add_people(['Casey Lee', 'Morgan Park', 'Morgan Park'])
         wait(cdp, 0, "document.querySelector('#collab-more').textContent === '+1'", "crowded toolbar")
         cdp.run(0, "document.querySelector('#collab-more').click(); return true;")
-        check(cdp.run(0, "return document.querySelectorAll('.collab-roster li').length === 4;"), "overflow lists every participant, including two with the same name")
+        check(cdp.run(0, "return document.querySelectorAll('dialog.collab-dialog[open] .ui-row').length === 4;"), "overflow lists every participant, including two with the same name")
         cdp.run(0, "document.querySelector('dialog.collab-dialog[open]').close(); return true;")
     else:
         cdp.run(0, bob + ".click(); return true;")
-        check(cdp.run(0, "return document.querySelector('.collab-roster')?.textContent.includes(" + json.dumps(board) + ");"), "tapping the avatar opens the people list")
+        check(cdp.run(0, "return document.querySelector('dialog.collab-dialog[open] .ui-list')?.textContent.includes(" + json.dumps(board) + ");"), "tapping the avatar opens the people list")
         cdp.run(0, "document.querySelector('dialog.collab-dialog[open]').close(); return true;")
 
     cdp.run(1, select % "'schematic'")
@@ -508,7 +569,7 @@ def people_demo(cdp, out, url, key):
         (out / ("collab-people-" + theme + ".png")).write_bytes(base64.b64decode(shot["data"]))
         if extra:
             offsets = [badge_offset(cdp, s) for s in ['#collab-faces button[aria-label="Bob"]',
-                       '#collab-faces button[aria-label="Casey Lee"]', '#collab-more', '#documents .collab-badge.is-live']]
+                       '#collab-faces button[aria-label="Casey Lee"]', '#collab-more', '#documents .collab-badge[data-state=is-live]']]
             check(all(abs(value) <= .75 for pair in offsets for value in pair), "%s theme centres initials and +1 %s" % (theme, offsets))
     cdp.run(0, "WaffleTheme.set({preset:'dark'},{persist:false}); return true;")
     if extra:
@@ -684,7 +745,7 @@ def remote_object_demo(cdp):
         cdp.run(1, "testRemoteMotion.restore();return true;")
 
 
-def live_demo(cdp, out, relay_port):
+def live_demo(cdp, out, relay_port, shared):
     print("Real-time co-editing through a local relay")
     for i in (0, 1):
         wait(cdp, i, "globalThis.WaffleNavHost && globalThis.WaffleLazy", "editor %d" % i)
@@ -742,9 +803,9 @@ def live_demo(cdp, out, relay_port):
     """), "leaving cancels pending reads and discards the frame already being decrypted")
     key = cdp.run(0, "return WaffleCollabTransport.newRoomKey();")
     url = "ws://127.0.0.1:%d" % relay_port
-    check(cdp.run(0, "const b = document.querySelector('#collab-share'); b.click(); const d = document.querySelector('dialog.collab-dialog[open]'); d.close(); return b.textContent.trim() === 'Share' && !WaffleCollabLive.active();"), "Share opens the session controls without starting a session")
+    check(cdp.run(0, "const b = document.querySelector('#collab-share'); b.click(); const d = document.querySelector('dialog.collab-dialog[open]'); d.close(); return " + SHARE + " === 'Share' && !WaffleCollabLive.active();"), "Share opens the session controls without starting a session")
     host = cdp.run(0, "const b = WaffleNavHost.project().documents.find(d => d.kind === 'pcb'); WaffleNavHost.selectDocument(b.id); const s = await WaffleCollabLive.start(%s, %s); return {host: s.host, salt: s.salt};" % (json.dumps(url), json.dumps(key)))
-    wait(cdp, 0, "document.querySelector('#collab-share').textContent.trim() === 'Sharing'", "host's sharing indicator")
+    wait(cdp, 0, SHARE + " === 'Sharing'", "host's sharing indicator")
     check(cdp.run(0, "return !document.querySelector('#collab-faces button');"), "Sharing is visible before the first guest arrives")
     cdp.run(0, """
       const t = WaffleCollabLive.session().t, send = t.send;
@@ -808,13 +869,11 @@ def live_demo(cdp, out, relay_port):
     overlapping_placements(cdp)
     # Save once, then make the next change entirely on the guest. The normal Save action
     # must still write that edit in the host's existing file.
-    assert cdp.run(0, "const h=WaffleNavHost; await h.saveProject({as:true}); return !h.isDirty() && !!WaffleHost.projectPath;")
+    assert cdp.run(0, "const h=WaffleNavHost; await h.saveProject({as:true}); return !h.isDirty() && !!h.folderProject();")
     cdp.run(1, """const h=WaffleNavHost; h.edit(()=>h.doc().items.push({id:'guest-disk-via',kind:'via',x:3,y:4,diameter:.8})); return true;""")
     wait(cdp, 0, "WaffleNavHost.isDirty() && WaffleNavHost.doc().items.some(v=>v.id==='guest-disk-via')", "a guest edit marks the host file as unsaved")
-    check(cdp.run(0, """await WaffleNavHost.saveProject(); const files=await WaffleHost.openRecent();
-      const saved=JSON.parse(await files[0].text());
-      return !WaffleNavHost.isDirty() && saved.documents.some(d=>d.items.some(v=>v.id==='guest-disk-via'));"""),
-          "Save writes an edit made entirely by the guest into the host's existing file")
+    check(cdp.run(0, "await WaffleNavHost.saveProject(); return !WaffleNavHost.isDirty();") and '"guest-disk-via"' in shared.text(shared.saved),
+          "Save writes an edit made entirely by the guest into the host's existing project folder")
     # Follow mode.
     cdp.run(1, "WaffleCollabLive.follow(WaffleCollabLive.peers()[0].id); return true;")
     check(cdp.run(1, "return WaffleCollabLive.session().followed !== null;"), "follow mode")
@@ -822,9 +881,9 @@ def live_demo(cdp, out, relay_port):
     check(not any(errors), "no page errors (%s)" % errors)
     for i in (0, 1):
         cdp.run(i, "await WaffleCollabLive.leave(); return true;")
-    wait(cdp, 0, "document.querySelector('#collab-share').textContent.trim() === 'Share' && !document.querySelector('#collab-faces button, .collab-cursors')", "session cleanup")
+    wait(cdp, 0, SHARE + " === 'Share' && !document.querySelector('#collab-faces button, .collab-cursors')", "session cleanup")
     check(True, "leaving clears live avatars, cursors and sharing status")
-    session_boundaries(cdp, url)
+    session_boundaries(cdp, url, shared)
     shared_versions(cdp, url)
 
 
@@ -869,7 +928,7 @@ def shared_versions(cdp, url):
     cdp.run(0, "WaffleDiffView.session().reviewButton.click();testClick(" + confirm + ",'Cancel');return true;")
     check(cdp.run(1, "return testHasVia('guest-after-checkpoint');"), "canceling the restore keeps the guest's work")
     cdp.run(0, "WaffleDiffView.session().reviewButton.click();testClick(" + confirm + ",'Restore for everyone');return true;")
-    wait(cdp, 1, "!testHasVia('guest-after-checkpoint') && !document.querySelector('dialog[aria-label=\"Restoring shared version\"][open]')", "restored shared project")
+    wait(cdp, 1, "!testHasVia('guest-after-checkpoint') && ![...document.querySelectorAll('dialog[open]')].some(d => d.querySelector('h2')?.textContent === 'Restoring a shared version')", "restored shared project")
     wait(cdp, 0, "!WaffleDiffView.session()", "completed host restore")
     check(cdp.run(0, """const m=(await WaffleAutosave.list()).find(m=>m.reason==='before-restore');
           const p=JSON.parse((await WaffleAutosave.read(m.id)).text);
@@ -939,14 +998,14 @@ def prepare_editors(cdp):
           return true;""")
 
 
-def session_boundaries(cdp, url):
+def session_boundaries(cdp, url, shared):
     """Use two editors to check when an existing local design can enter or leave a room."""
     prepare_editors(cdp)
     key = cdp.run(0, "return WaffleCollabTransport.newRoomKey();")
     # A room key typed by hand on both sides (Share › Use a room key instead): no session salt.
     args = json.dumps(url) + ", " + json.dumps(key) + ", " + json.dumps({"manual": True})
     cdp.run(1, "return !!await WaffleCollabLive.join(" + args + ");")
-    wait(cdp, 1, "document.querySelector('#collab-share').textContent.trim()==='Waiting…'", "guest waits for the shared project")
+    wait(cdp, 1, SHARE + " === 'Waiting…'", "guest waits for the shared project")
     check(cdp.run(1, "return !document.querySelector('#collab-share').classList.contains('is-sharing') && !WaffleCollabLive.session().r;"),
           "joining an empty room keeps the local project private")
     cdp.run(1, "testAddVia('private-while-waiting'); return true;")
@@ -961,7 +1020,7 @@ def session_boundaries(cdp, url):
           const d=document.querySelector('dialog.collab-dialog[open]');
           d.querySelector('input[type=url]').value=%s;
           d.querySelector('input[placeholder="Room key"]').value=%s;
-          testClick(d,'Join with This Key');return true;""" % (json.dumps(url), json.dumps(key)))
+          testClick(d,'Join with this key');return true;""" % (json.dumps(url), json.dumps(key)))
     save_dialog = r"[...document.querySelectorAll('dialog[open]')].find(d=>/^Save changes to .+ before joining\?$/.test(d.querySelector('h2')?.textContent))"
     join_dialog()
     wait(cdp, 1, save_dialog, "offer to save the dirty guest project")
@@ -969,11 +1028,10 @@ def session_boundaries(cdp, url):
     wait(cdp, 1, "!document.querySelector('dialog.collab-dialog[open]')", "return to editing")
     check(cdp.run(1, "return !WaffleCollabLive.active() && testHasVia('private-while-waiting');"), "declining to save keeps the guest's project")
     join_dialog()
-    cdp.run(1, "testClick(" + save_dialog + ",'Save and Join');return true;")
+    cdp.run(1, "testClick(" + save_dialog + ",'Save and join');return true;")
     wait(cdp, 1, "WaffleCollabLive.session()?.r", "saved guest joins")
-    check(cdp.run(1, """const [f]=await WaffleHost.openRecent();const p=JSON.parse(await f.text());
-          return p.documents.some(d=>d.items.some(i=>i.id==='private-while-waiting')) && !testHasVia('private-while-waiting');"""),
-          "Save and Join preserves the local file before opening the shared copy")
+    check('"private-while-waiting"' in shared.text(shared.saved) and cdp.run(1, "return !testHasVia('private-while-waiting');"),
+          "Save and join saves the local project before opening the shared copy")
     cdp.run(0, "testAddVia('same-project-undo');return true;")
     wait(cdp, 1, "testHasVia('same-project-undo')", "ordinary shared edit")
     cdp.run(0, "WaffleNavHost.act('undo');return true;")
@@ -1063,9 +1121,9 @@ def main():
             shared.ports = [free_port(), free_port()]
             servers = [serve(shared, p) for p in shared.ports]
             profile = tmp / ("profile-" + demo)
-            proc = subprocess.Popen([chrome(), "--headless=new", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
+            proc = subprocess.Popen([chrome(), "--headless=new", "--no-first-run", "--use-mock-keychain", "--no-default-browser-check", "--remote-debugging-port=0",
                                      "--user-data-dir=" + str(profile), "--window-size=2560,900", "--hide-scrollbars", "--force-device-scale-factor=1",
-                                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--password-store=basic", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 port_file = profile / "DevToolsActivePort"
                 for _ in range(100):
@@ -1081,9 +1139,9 @@ def main():
                 if demo == "history":
                     shared_versions(cdp, "ws://127.0.0.1:%d" % relay_port)
                 elif demo == "lock":
-                    lock_demo(cdp, out)
+                    lock_demo(cdp, out, shared)
                 else:
-                    live_demo(cdp, out, relay_port)
+                    live_demo(cdp, out, relay_port, shared)
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)

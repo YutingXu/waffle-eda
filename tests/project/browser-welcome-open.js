@@ -9,7 +9,7 @@ module.exports=async function welcomeOpen(browser){
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
   const welcome=()=>page.evaluate(()=>!!document.querySelector("dialog.sp-dialog[open]"));
   const action=name=>page.locator(`dialog.sp-dialog[open] [data-start-action="${name}"]`);
-  // Surface motion holds a dialog's close event until its exit animation ends, and the Start Page
+  // Surface motion holds a dialog's close event until its exit animation ends, and the Start page
   // and Help walkthrough tear down in their close handlers. Checks that depend on a close wait for
   // that event; checks that expect no close wait for every dialog's motion to finish.
   const armClose=dialog=>dialog.evaluate(d=>{globalThis.__dialogClosed=false;d.addEventListener("close",()=>{globalThis.__dialogClosed=true;},{once:true});});
@@ -88,8 +88,7 @@ module.exports=async function welcomeOpen(browser){
     await help.locator("summary").click();
     await help.getByRole("menuitem", {name:"Customise Waffle",exact:true}).click();
     const setup = page.getByRole("dialog", {name:"Customise Waffle",exact:true});
-    const finish = setup.getByRole("button", {name:"Finish setup",exact:true});
-    await finish.waitFor();
+    await setup.getByRole("button", {name:"Next",exact:true}).waitFor();
     assert.equal(await setup.getByRole("navigation", {name:"Start",exact:true}).count(), 0,
       "Help opens setup without project navigation");
     // Count the settings listeners the walkthrough registers, so closing it can be checked to
@@ -109,36 +108,36 @@ module.exports=async function welcomeOpen(browser){
     const startSetup = page.locator("dialog.sp-dialog[open] .wl-panel");
     await startSetup.waitFor({timeout:3000});
     await closed();
-    assert.equal(await page.locator(".wl-panel").count(), 1, "closing the Help walkthrough keeps the Start Page panel");
-    assert.equal(await startSetup.locator(".wl-head:focus").count(), 1, "setup focus follows the Start Page");
+    assert.equal(await page.locator(".wl-panel").count(), 1, "closing the Help walkthrough keeps the Start page panel");
+    assert.equal(await startSetup.locator(".wl-head:focus").count(), 1, "setup focus follows the Start page");
     await startSetup.getByRole("button", {name:"Finish setup",exact:true}).click();
     await startSetup.waitFor({state:"detached"});
-    assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "Finish setup unmounts the Start Page walkthrough");
+    assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "Finish setup unmounts the Start page walkthrough");
 
-    // Overlap order 2: Start Page walkthrough open -> Help / native menu bar Customise Waffle.
+    // Overlap order 2: Start page walkthrough open -> Help / native menu bar Customise Waffle.
     await action("customise").click();
     await startSetup.waitFor({timeout:3000});
     await armClose(page.locator("dialog.sp-dialog[open]"));
     await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
     await setup.waitFor({state:"visible", timeout:3000});
     await closed();
-    assert.equal(await welcome(), false, "opening Customise Waffle from Help closes Start Page");
+    assert.equal(await welcome(), false, "opening Customise Waffle from Help closes Start page");
     assert.equal(await page.locator("dialog[open]").count(), 1, "only the Help walkthrough dialog stays open");
-    assert.equal(await page.locator(".wl-panel").count(), 1, "only one walkthrough panel stays mounted");
-    assert.equal(await setup.locator(".wl-head:focus").count(), 1, "focus moves to the Help walkthrough after Start closes");
+    assert.equal(await page.locator(".wl-panel").count() + await page.locator(".wl-main").count(), 1, "only one walkthrough stays mounted");
+    assert.equal(await setup.locator(".ui-row:focus").count(), 1, "focus moves to the Help walkthrough's step after Start closes");
     assert.equal(await page.evaluate(() => __walkthroughListeners.size), 1, "only the Help walkthrough keeps a settings listener");
 
     // Overlap order 3: Help walkthrough already open -> Help / native menu bar Customise Waffle again.
-    await setup.getByRole("button", {name:"Finish setup",exact:true}).focus();
+    await setup.getByRole("button", {name:"Next",exact:true}).focus();
     await setup.evaluate(d => { globalThis.__helpDialog = d; d.addEventListener("close", () => { d.__closedAgain = true; }, {once:true}); });
     await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
     await dialogsSettled();
     assert.equal(await page.evaluate(() => __helpDialog.open && !__helpDialog.__closedAgain), true, "re-invoking Customise Waffle reuses the open dialog");
     assert.equal(await page.locator("dialog[open]").count(), 1, "re-invoking Customise Waffle keeps a single open dialog");
-    assert.equal(await page.locator(".wl-panel").count(), 1, "re-invoking Customise Waffle keeps a single mounted panel");
-    assert.equal(await setup.locator(".wl-head:focus").count(), 1, "re-invoking Customise Waffle returns focus to the step heading");
+    assert.equal(await page.locator(".wl-main").count(), 1, "re-invoking Customise Waffle keeps a single mounted walkthrough");
+    assert.equal(await setup.locator(".ui-row:focus").count(), 1, "re-invoking Customise Waffle returns focus to the open step");
     await armClose(setup);
-    await setup.getByRole("button", {name:"Finish setup",exact:true}).click();
+    await setup.getByRole("button", {name:"Close",exact:true}).click();
     await closed();
     assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "closing the Help walkthrough cleans up its panel");
     assert.equal(await page.evaluate(() => __walkthroughListeners.size), 0, "closing the walkthrough releases its settings listeners");
@@ -146,7 +145,7 @@ module.exports=async function welcomeOpen(browser){
     assert.equal(await welcome(),false,"closing setup returns to the project");
     assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), documentId);
 
-    // Recent rows on a fresh launch Start Page: clicking immediately shows a spinner and Opening…,
+    // Recent rows on a fresh launch Start page: clicking immediately shows a spinner and Opening…,
     // disables other rows, ignores a second click while opening is in flight, recovers cleanly on
     // error, and closes on atrium-opening so the status-bar progress is immediately visible.
     // The page stands in for a native host (WaffleHost below), so it is served as a host serves the app: a host's
@@ -182,7 +181,7 @@ module.exports=async function welcomeOpen(browser){
       await recentRows.first().focus();
       await recentRows.first().click();
       await recentRows.first().click({force: true});
-      // Competing Start Page actions (e.g. Try the Demo) are ignored while a recent open is in flight.
+      // Competing Start page actions (e.g. Try the demo) are ignored while a recent open is in flight.
       await recentPage.locator('dialog.sp-dialog[open] [data-start-action="demo"]').click();
       const busyState = await recentPage.evaluate(() => {
         const [first, second] = document.querySelectorAll("dialog.sp-dialog[open] .sp-recent-item");
@@ -222,7 +221,7 @@ module.exports=async function welcomeOpen(browser){
         statusText: "Opening PCB-PiDP11IOExpander…",
         stillStarter: true,
       }, "clicking a recent row immediately shows busy feedback, blocks competing actions, and ignores a second click");
-      // Error from openRecent leaves the Start Page open, reports the error, restores the rows,
+      // Error from openRecent leaves the Start page open, reports the error, restores the rows,
       // and preserves keyboard focus on the activated row.
       await recentRows.first().focus();
       await recentPage.evaluate(() => globalThis.__recentResolvers.shift().reject(new Error("Project file moved")));
@@ -255,11 +254,11 @@ module.exports=async function welcomeOpen(browser){
         const [first, second] = document.querySelectorAll("dialog.sp-dialog[open] .sp-recent-item");
         return {ariaBusy: first.getAttribute("aria-busy"), secondDisabled: second.disabled};
       });
-      assert.deepEqual(reopenState, {ariaBusy: null, secondDisabled: false}, "reopening Start Page shows no stale busy row");
-      // Resolve the cancelled open from before reopen: it must not hijack the new Start Page session.
+      assert.deepEqual(reopenState, {ariaBusy: null, secondDisabled: false}, "reopening Start page shows no stale busy row");
+      // Resolve the cancelled open from before reopen: it must not hijack the new Start page session.
       await recentPage.evaluate(() => globalThis.__recentResolvers.shift().resolve([]));
       await recentPage.waitForTimeout(50);
-      assert.equal(await recentPage.evaluate(() => WaffleStartPage.isOpen()), true, "a stale cancelled recent open does not close a reopened Start Page");
+      assert.equal(await recentPage.evaluate(() => WaffleStartPage.isOpen()), true, "a stale cancelled recent open does not close a reopened Start page");
       const fixturePayload = fixtureNames.map(n => ({name:n, bytes:[...fs.readFileSync(path.join(directory,n))]}));
       await recentRows.first().click();
       const closedOnOpening = await recentPage.evaluate(payload => new Promise(resolve => {
@@ -271,11 +270,119 @@ module.exports=async function welcomeOpen(browser){
         globalThis.__recentResolvers.shift().resolve(files);
       }), fixturePayload);
       assert.deepEqual(closedOnOpening, {seenOpening:true, closingOrClosed:true},
-        "recent row closes Start Page on atrium-opening so opening progress is visible");
+        "recent row closes Start page on atrium-opening so opening progress is visible");
       await recentPage.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]"), null, {timeout:5000});
       await recentPage.waitForFunction(() => globalThis.WaffleNavHost?.project().name === "PCB-PiDP11IOExpander", null, {timeout:30000});
       await recentPage.waitForFunction(() => !document.querySelector(".status-progress"));
     } finally { await recentPage.close(); await served.close(); }
+    await launchOpenEnds(browser,errors);
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 };
+
+// A project the host opens at launch (Finder, Open Recent, a new window) holds back Home, recovery and the
+// workbench until that open ends. Refused by the host, failed after selection, or with nothing selected, it
+// ends once: the editor clears the flag, the reason stays readable, Home follows as for a launch with no file,
+// and Open works again. A later Open while the launch open is still being read does not end it; a superseded
+// refusal does not report; an open that adopted its project and then failed leaves that project showing.
+async function launchOpenEnds(browser,errors){
+  const refused="Opening the selected project folder failed: Operation not permitted.";
+  const board={name:"Launch board.kicad_pcb",bytes:[...fs.readFileSync(path.join(__dirname,"../fixtures/import/demo.kicad_pcb"))]};
+  const served=await require("../support/browser-app-server.cjs")();
+  const reason=page=>page.getByRole("dialog",{name:"Couldn’t open this file",exact:true});
+  const state=page=>page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,status:document.getElementById("status").textContent,
+    home:!!document.querySelector("dialog.sp-dialog[open]"),reason:[...document.querySelectorAll("dialog[open]")].some(d=>d.textContent.includes("Couldn’t open this file")),
+    starter:WaffleNavHost.isStarter()}));
+  const opened=async page=>{
+    await page.waitForFunction(()=>!WaffleNavHost.isStarter()&&!document.querySelector(".status-progress"),null,{timeout:30000});
+  };
+  try{
+    for(const first of ["refuse","fail","cancel","pending","stale","adopted"]){
+      const page=await browser.newPage({viewport:{width:1280,height:800}});
+      page.on("pageerror",e=>errors.push(first+": "+e.message));
+      try{
+        // The host's launch flag and a host whose Opens answer from a queue: "refuse", "fail", "pending" (settled by
+        // the test with __settle), a file list, or nothing. It never clears the flag: the editor owns it.
+        await page.addInitScript(({refused,board})=>{
+          window.__waffleOpeningProject=true;
+          Object.assign(globalThis,{__acks:[],__opens:0,__answers:[],__pending:[],__board:board});
+          globalThis.WaffleHost={
+            open(){
+              globalThis.__opens++;
+              const next=globalThis.__answers.shift();
+              if(next==="refuse")return Promise.reject(Error(refused));
+              if(next==="fail")return Promise.resolve([new File(["{}"],"a.wsch"),new File(["{}"],"b.wsch")]);
+              if(next==="pending")return new Promise((resolve,reject)=>globalThis.__pending.push({resolve,reject}));
+              return Promise.resolve(next==="board"?[new File([new Uint8Array(board.bytes)],board.name)]:[]);
+            },
+            finishedOpening(ok){globalThis.__acks.push(ok);},
+            acceptHistorySource(){if(globalThis.__failAfterAdopt)throw Error("Adopted, then failed.");},
+            refreshRecentFiles:async()=>[],recentFiles:()=>[]
+          };
+        },{refused,board});
+        await page.goto(served.url);
+        await page.waitForFunction(()=>globalThis.WaffleNavHost&&globalThis.WafflePrefs&&document.readyState==="complete");
+        await page.waitForTimeout(300);
+        assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,home:!!document.querySelector("dialog.sp-dialog[open]")})),
+          {held:true,home:false},first+": the launch open holds Home back");
+        // The host's own Open command, as main.swift issue("open") sends it.
+        const open=answer=>page.evaluate(answer=>{__answers.push(answer);WaffleNavHost.act("open");},answer);
+        const settle=(index,how)=>page.evaluate(([index,how,refused])=>{const p=__pending[index];
+          how==="board"?p.resolve([new File([new Uint8Array(__board.bytes)],__board.name)]):p.reject(Error(how));},[index,how,refused]);
+        if(first==="pending"){
+          await open("pending");
+          await open("cancel");
+          await open("refuse");
+          await page.waitForFunction(refused=>document.getElementById("status").textContent===refused,refused);
+          await page.waitForTimeout(300);
+          assert.deepEqual(await state(page),{held:true,acks:[],status:refused,home:false,reason:false,starter:true},
+            "a later Open while the launch open is read reports its own answer and leaves the launch open held");
+          await settle(0,"board");
+          await opened(page);
+          assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,opens:__opens})),{held:false,acks:[true],opens:3},
+            "the launch open then opens normally and ends once");
+          continue;
+        }
+        if(first==="stale"){
+          await open("pending");
+          await open("pending");
+          await settle(1,"board");
+          await opened(page);
+          const imported=await page.evaluate(()=>document.getElementById("status").textContent);
+          await settle(0,"Superseded refusal.");
+          await page.waitForTimeout(300);
+          assert.deepEqual(await state(page),{held:false,acks:[true],status:imported,home:false,reason:false,starter:false},
+            "a refusal of a superseded Open neither reports nor ends anything");
+          continue;
+        }
+        if(first==="adopted")await page.evaluate(()=>{WafflePrefs.set("general.startPage","always");globalThis.__failAfterAdopt=true;});
+        await open({refuse:"refuse",fail:"fail",cancel:"cancel",adopted:"board"}[first]);
+        if(first!=="cancel"){
+          await reason(page).waitFor({timeout:30000});
+          const message={refuse:refused,fail:"Open or add one Waffle document or component file at a time.",adopted:"Adopted, then failed."}[first];
+          assert.ok((await reason(page).textContent()).includes(message),first+": the dialog says why");
+          assert.deepEqual(await state(page),{held:false,acks:first==="refuse"?[]:[false],status:message,home:false,reason:true,starter:first!=="adopted"},
+            first+": the editor ended the open once, the host heard only of a selection it handed over, and Home waits for the reason");
+          await reason(page).getByRole("button",{name:"Done",exact:true}).click();
+        }
+        if(first==="adopted"){
+          await page.waitForTimeout(500);
+          assert.deepEqual(await state(page),{held:false,acks:[false],status:"Adopted, then failed.",home:false,reason:false,starter:false},
+            "an open that adopted its project before failing leaves it showing: no Home over it, even when Home always shows");
+          continue;
+        }
+        const home=page.locator("dialog.sp-dialog[open]");
+        await home.waitFor({timeout:10000});
+        await page.waitForFunction(()=>WaffleLazy.has(["WafflePCBEdit","WaffleDock","WaffleTabDrop"]),null,{timeout:10000});
+        assert.deepEqual(await page.evaluate(()=>({held:window.__waffleOpeningProject,acks:__acks,opens:__opens,starter:WaffleNavHost.isStarter()})),
+          {held:false,acks:first==="fail"?[false]:[],opens:1,starter:true},first+": Home and the workbench start as for a launch with no file");
+        await page.evaluate(()=>__answers.push("board"));
+        await home.locator('[data-start-action="open"]').click();
+        await opened(page);
+        await page.waitForFunction(()=>!document.querySelector("dialog.sp-dialog[open]"));
+        assert.deepEqual(await page.evaluate(()=>({acks:__acks,opens:__opens})),
+          {acks:first==="fail"?[false,true]:[true],opens:2},first+": Open works again and is acknowledged once");
+      }finally{await page.close();}
+    }
+  }finally{await served.close();}
+}

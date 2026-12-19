@@ -39,7 +39,7 @@ async function open(browser, {viewport = {width:1440, height:900}, colorScheme =
 // The demo project: a schematic and a board.
 async function demo(page) {
   await page.waitForFunction(() => document.querySelector("dialog[open] [data-start-action=demo]") || globalThis.WaffleNavHost?.project?.()?.documents?.length > 1, null, {timeout:30000});
-  // The start page may still be wiring its buttons: press Try the Demo until the demo opens.
+  // The start page may still be wiring its buttons: press Try the demo until the demo opens.
   await page.waitForFunction(() => {
     if (globalThis.WaffleNavHost?.project?.()?.documents?.some(d => d.kind === "pcb") && !document.querySelector("dialog.sp-dialog[open]")) return true;
     const now = Date.now();
@@ -138,21 +138,21 @@ async function toolbarsPage(browser) {
       [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => b.textContent.startsWith(label)).click();
       await new Promise(r => setTimeout(r, 100));
     }, {title, label});
-    await menuMove("Pan", "Move Down");
+    await menuMove("Pan", "Move down");
     assert.deepEqual((await stored()).slice(0, 2), ["select", "pan"]);
-    await menuMove("Pan", "Move Up");
+    await menuMove("Pan", "Move up");
     assert.deepEqual((await stored()).slice(0, 2), ["pan", "select"]);
     // Search adds a command; a separator joins the end.
     await page.evaluate(() => { const s = document.querySelector(".prf-page input[type=search]"); s.value = "zoom in"; s.dispatchEvent(new Event("input", {bubbles:true})); });
     await page.waitForFunction(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].length);
-    await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].find(r => /Zoom In/i.test(r.textContent)).click());
-    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click());
+    await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-list:not([role=tree]) .ui-row")].find(r => /Zoom in/i.test(r.textContent)).click());
+    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add separator").click());
     await settle(page);
     assert.deepEqual((await stored()).slice(-2), ["zoom-in", "|"]);
-    // Mouse: drag Zoom In by its handle above Pan.
+    // Mouse: drag Zoom in by its handle above Pan.
     const box = await page.evaluate(() => {
       const row = t => [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === t);
-      const h = row("Zoom In").querySelector(".ui-drag-handle").getBoundingClientRect(), p = row("Pan").getBoundingClientRect();
+      const h = row("Zoom in").querySelector(".ui-drag-handle").getBoundingClientRect(), p = row("Pan").getBoundingClientRect();
       return {x:h.x + h.width / 2, y:h.y + h.height / 2, to:p.y + 2};
     });
     await page.mouse.move(box.x, box.y); await page.mouse.down();
@@ -161,7 +161,7 @@ async function toolbarsPage(browser) {
     // Touch: the same handle with a finger (pointer events from a touch screen).
     await page.evaluate(async () => {
       const row = t => [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === t);
-      const h = row("Zoom In").querySelector(".ui-drag-handle"), from = h.getBoundingClientRect(), to = row("Select").getBoundingClientRect();
+      const h = row("Zoom in").querySelector(".ui-drag-handle"), from = h.getBoundingClientRect(), to = row("Select").getBoundingClientRect();
       const ev = (type, y) => h.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:7, pointerType:"touch", isPrimary:true, button:0, buttons:type === "pointerup" ? 0 : 1, clientX:from.x + 4, clientY:y}));
       ev("pointerdown", from.y + 4);
       for (let i = 1; i <= 6; i++) ev("pointermove", from.y + (to.y + to.height - 2 - from.y) * i / 6);
@@ -174,8 +174,8 @@ async function toolbarsPage(browser) {
       const r = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Annotate");
       r.querySelector('[aria-label^="More actions"]').click();
     });
-    await page.waitForFunction(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].some(b => /Flyout of Previous/.test(b.textContent)));
-    await page.evaluate(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => /Flyout of Previous/.test(b.textContent)).click());
+    await page.waitForFunction(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].some(b => /flyout of previous/.test(b.textContent)));
+    await page.evaluate(() => [...document.querySelectorAll(".nav-menu [role=menuitem]")].find(b => /flyout of previous/.test(b.textContent)).click());
     await settle(page);
     const group = (await stored()).find(x => typeof x === "object");
     assert.deepEqual(group, {face:"measure", more:["measure", "goto-location", "goto-object", "comment-mode"]});
@@ -192,11 +192,11 @@ async function toolbarsPage(browser) {
       const k = "schematic", list = WaffleBars.effective(k);
       while (list.length < WaffleBars.LIMITS.bar) list.push("|");
       WaffleBars.setList(k, list); await new Promise(r => setTimeout(r, 100));
-      [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click();
+      [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add separator").click();
       return {count:WafflePrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
     });
     assert.equal(full.count, 24); assert.match(full.status, /at most 24/);
-    // Reset puts this kind back with its faces; Restore Defaults clears every bar and the remembered faces.
+    // Reset puts this kind back with its faces; Restore defaults clears every bar and the remembered faces.
     await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Reset").click());
     await settle(page);
     assert.equal(await stored(), null);
@@ -207,18 +207,18 @@ async function toolbarsPage(browser) {
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Pan").click();
       await new Promise(r => setTimeout(r, 100));
     });
-    // An uncustomised bar with a face: Restore Defaults clears it at once.
+    // An uncustomised bar with a face: Restore defaults clears it at once.
     await chooseFace();
     assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars") ?? null, WafflePref.get("workbench.barFaces") ?? null]), [null, {schematic:{select:"pan"}}]);
     const restore = async () => {
-      await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore Defaults/.test(b.textContent)).click());
-      await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore Defaults"));
-      await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore Defaults").click());
+      await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore defaults/.test(b.textContent)).click());
+      await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore defaults"));
+      await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore defaults").click());
       await settle(page);
     };
     await restore();
     assert.deepEqual(await page.evaluate(() => [WafflePref.get("workbench.barFaces") ?? null, document.querySelector('#tools > [data-action]').dataset.action]), [null, "select"],
-      "Restore Defaults clears a face on an uncustomised bar at once");
+      "Restore defaults clears a face on an uncustomised bar at once");
     // A kind's Reset clears that kind's faces only.
     await chooseFace();
     await page.evaluate(() => WafflePref.set("workbench.barFaces", {...WafflePref.get("workbench.barFaces"), pcb:{select:"pan"}}));
@@ -237,7 +237,7 @@ async function toolbarsPage(browser) {
     assert.equal((await visible(page))[0], "pan");
     await restore();
     assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars") ?? null, (WafflePref.get("workbench.barFaces") ?? null)]), [null, null],
-      "Restore Defaults clears the bars and the remembered faces");
+      "Restore defaults clears the bars and the remembered faces");
     assert.equal((await visible(page))[0], "select", "the face is the default at once");
     // The list removed mid-drag (its dialog closed under a lifted row): the drag ends without a move and
     // leaves no lifted row, no drop line and no listener on the document or the window.
@@ -274,12 +274,12 @@ async function toolbarsPage(browser) {
 async function sticky(browser) {
   const page = await open(browser);
   try {
-    // Choosing Move Object from Select's flyout makes it the face; a click then runs it.
+    // Choosing Move object from Select's flyout makes it the face; a click then runs it.
     const chosen = await page.evaluate(async () => {
       const b = document.querySelector('#tools [data-action="select"]');
       b.focus(); b.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown", bubbles:true}));
       await new Promise(r => setTimeout(r, 400));
-      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Move Object").click();
+      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Move object").click();
       await new Promise(r => setTimeout(r, 200));
       return {tool:WaffleNavHost.tool(), faces:(WafflePref.get("workbench.barFaces") ?? null)};
     });
@@ -367,7 +367,7 @@ async function icons(browser) {
     assert.deepEqual(text, {height:true, wider:true, radius:true, oneLine:true, tooltip:"Paste"}, "the text face keeps the tool's height, radius and tooltip");
     assert.equal(capped, true, "a long title is cut with an ellipsis at four tool widths");
     assert.deepEqual(faces, {undo:"#i-undo", redo:"#i-redo", fit:"#i-fit", "zoom-in":"#i-plus", "zoom-out":"#i-minus", grid:"#i-grid", delete:"#i-delete", rotate:"#i-rotate",
-      paste:"Paste", "move-object":"Move Object"}, "faces reuse the symbols the chrome and the palette draw; Paste does not borrow Zoom In's plus");
+      paste:"Paste", "move-object":"Move object"}, "faces reuse the symbols the chrome and the palette draw; Paste does not borrow Zoom in's plus");
     console.log("PASS command icons: " + count + " built-in commands draw an existing symbol");
   } finally { await page.close(); }
 }
@@ -388,8 +388,8 @@ async function extensionsAndMacros(browser) {
         "main.js":'exports.activate = api => {api.commands.register("bar.hello", () => api.ui.showMessage("Bar hello ran")); api.ui.addActiveBarButton({command:"bar.hello", title:"Say Hello"});};'};
       globalThis.__install = WaffleLazy.need("WaffleExtensions").then(() => WaffleExtensions.install(files));
     });
-    await page.waitForFunction(() => document.querySelector("dialog.ext-prompt[open]"), null, {timeout:20000});
-    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent === "Install").click());
+    await page.waitForFunction(() => document.querySelector("dialog.ext-consent[open]"), null, {timeout:20000});
+    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-consent[open] button")].find(b => b.textContent === "Install").click());
     await page.waitForFunction(() => document.querySelector('#tools .ext-tool[data-command="bar.hello"]'), null, {timeout:20000});
     await settle(page);
     assert.equal((await visible(page)).at(-1), "bar.hello", "a new extension button joins the customised bar at its end");
@@ -475,13 +475,13 @@ async function widgetsAndPower(browser) {
       for (let i = 0; i < 60 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 100));
       const items = [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].map(b => b.getAttribute("aria-label"));
       const n = WaffleNavHost.doc().items.length;
-      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Rich Text").click();
+      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Rich text").click();
       for (let i = 0; i < 40 && WaffleNavHost.doc().items.length === n; i++) await new Promise(r => setTimeout(r, 100));
       const added = WaffleNavHost.doc().items.length - n, face = button().dataset.barRun;
       WaffleNavHost.executeKey("escape");
       return {items, added, face};
     });
-    for (const name of ["Rich Text", "Calculation", "Table", "To-do list", "Counter Widget"]) assert.ok(w.items.includes(name), name + " is in Widgets: " + w.items.join(", "));
+    for (const name of ["Rich text", "Calculation", "Table", "To-do list", "Counter Widget"]) assert.ok(w.items.includes(name), name + " is in Widgets: " + w.items.join(", "));
     const {items, ...state} = w;
     assert.deepEqual(state, {added:1, face:"insert:rich-text"});
     // VDD and GND arm Place › Power Port with their nets and place them (VDD first, before WaffleSchPlace loads).
@@ -561,8 +561,8 @@ async function overflowGroups(browser) {
     await page.evaluate(() => document.querySelector("#tools [data-tool-group=overflow]").click());
     await waitFlyout(page);
     const rows = await flyoutRows(page), at = rows.indexOf("Wire");
-    assert.deepEqual(rows.slice(at - 1, at + 3), ["|", "Wire", "Split Wire", "|"], "the group's commands are one section: " + rows.join(", "));
-    await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split Wire").click());
+    assert.deepEqual(rows.slice(at - 1, at + 3), ["|", "Wire", "Split wire", "|"], "the group's commands are one section: " + rows.join(", "));
+    await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split wire").click());
     await settle(page);
     assert.deepEqual(await page.evaluate(() => [WaffleNavHost.tool(), (WafflePref.get("workbench.barFaces") ?? null)]), ["split-wire", {schematic:{route:"split-wire"}}],
       "choosing from the section runs the command and makes it the group's face");
@@ -743,8 +743,8 @@ async function whenFollowsSelection(browser) {
       const files = {"waffle-extension.json":JSON.stringify(manifest), "main.js":'exports.activate = api => {api.commands.register("when.sel", () => {});};'};
       globalThis.__install = WaffleLazy.need("WaffleExtensions").then(() => WaffleExtensions.install(files));
     });
-    await page.waitForFunction(() => document.querySelector("dialog.ext-prompt[open]"), null, {timeout:20000});
-    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent === "Install").click());
+    await page.waitForFunction(() => document.querySelector("dialog.ext-consent[open]"), null, {timeout:20000});
+    await page.evaluate(() => [...document.querySelectorAll("dialog.ext-consent[open] button")].find(b => b.textContent === "Install").click());
     await page.waitForFunction(() => document.querySelector('#tools .ext-tool[data-command="when.sel"]'), null, {timeout:20000});
     await settle(page);
     const shown = () => page.evaluate(async () => {
@@ -812,7 +812,8 @@ async function toolbarsFitsTouch(browser) {
     await page.waitForFunction(() => document.querySelector(".prf-page [role=tree] .ui-row"), null, {timeout:15000});
     await settle(page);
     const fit = await page.evaluate(() => {
-      const p = document.querySelector(".prf-page"), bar = p.querySelector(".ui-toolbar"), out = [...bar.children].filter(n => n.getBoundingClientRect().right > p.getBoundingClientRect().right + 1);
+      const p = document.querySelector(".prf-page"), parts = p.querySelectorAll(".ui-settings-group-head > *, .ui-settings-row > *");
+      const out = [...parts].filter(n => n.getBoundingClientRect().right > p.getBoundingClientRect().right + 1);
       return {client:p.clientWidth, scroll:p.scrollWidth, out:out.map(n => n.textContent || n.className)};
     });
     assert.ok(fit.client >= fit.scroll - 1, `Preferences › Toolbars fits 390 px: ${fit.scroll} px of content in ${fit.client} px (${fit.out.join(", ")})`);
@@ -857,7 +858,7 @@ async function barKeepsToolState(browser) {
       const undo = document.querySelector('#tools [data-action="undo"]').disabled, chrome = document.querySelector('[data-action="undo"]:not(#tools *)')?.disabled;
       WaffleActiveBar.open(document.querySelector('#tools [data-action="route"]'));
       for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
-      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split Wire").click();
+      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split wire").click();
       await new Promise(r => setTimeout(r, 100));
       return {undo, chrome, tool:WaffleNavHost.tool(), pressed:document.querySelector('#tools [data-action="split-wire"]').getAttribute("aria-pressed")};
     });

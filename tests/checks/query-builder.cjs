@@ -172,7 +172,7 @@ const compileOk = (src, project = {documents: [], library: []}) => {
     items: [
       {id: "nl1", kind: "netlabel", text: "SCL"},
       {id: "pw1", kind: "power", text: "VDD_3V3"},
-      {id: "pt1", kind: "port", name: "IRQ_N"},
+      {id: "pt1", kind: "port", text: "IRQ_N"},
       {id: "sp1", kind: "part", ref: "U2"}
     ]
   };

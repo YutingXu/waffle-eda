@@ -117,7 +117,7 @@ module.exports = async function shortcutLabels(browser) {
       if (await menu("window").evaluate(node => node.open)) await summary("window").click();
 
       await summary("file").press("ArrowDown");
-      const menuSave = menu("file").getByRole("menuitem", {name: "Save Project", exact: true});
+      const menuSave = menu("file").getByRole("menuitem", {name: "Save project", exact: true});
       assert.equal(await menuSave.getAttribute("data-hint"), visual);
       assert.equal(await menuSave.getAttribute("aria-description"), spoken);
       const savedShortcut = menuSave.locator('.ui-shortcut[data-variant="inline"]');
@@ -172,7 +172,7 @@ module.exports = async function shortcutLabels(browser) {
       });
       await page.keyboard.press("Escape");
       await summary("route").press("ArrowDown");
-      const route = menu("route").getByRole("menuitem", {name: "Interactive Routing", exact: true});
+      const route = menu("route").getByRole("menuitem", {name: "Interactive routing", exact: true});
       assert.equal(await route.getAttribute("data-hint"), await hintFor("route"));
       await page.keyboard.press("Escape");
       await summary("window").press("ArrowDown");
@@ -181,7 +181,7 @@ module.exports = async function shortcutLabels(browser) {
       assert.equal(await action("window", "split-right").getAttribute("data-hint"), await hintFor("split-right"));
       await page.keyboard.press("Escape");
 
-      // View › Quick Search… shows the live key before the palette loads (the app bar has no Search field).
+      // View › Quick search… shows the live key before the palette loads (the app bar has no Search field).
       const paletteItem = action("view", "search");
       await summary("view").click();
       await paletteItem.waitFor();
@@ -209,7 +209,7 @@ module.exports = async function shortcutLabels(browser) {
       for (const [count, lefts] of Object.entries(columns)) assert.equal(lefts.length, 1, `${query}: ${count}-cap shortcuts line up whatever their glyphs: ${lefts.join(" | ")}`);
       }
       await input.fill(">save");
-      const saveRow = palette.locator('.nav-palette-item').filter({has: page.locator('.nav-palette-label', {hasText: /^Save Project$/})});
+      const saveRow = palette.locator('.nav-palette-item').filter({has: page.locator('.nav-palette-label', {hasText: /^Save project$/})});
       await assertCaps(saveRow.locator(".ui-shortcut"), "Mod+Alt+F7");
       const run = palette.locator('button[aria-keyshortcuts="Enter"]');
       const actions = palette.locator('button[aria-haspopup="menu"]');
@@ -322,34 +322,34 @@ module.exports = async function shortcutLabels(browser) {
       await page.locator('[data-action="snap-options"]').click();
       const snap = page.locator(".pcb-edit-snap-pop").getByRole("checkbox", {name: "Snap to objects", exact: true});
       await assertTitle(snap, "Snap to objects", "snap-object");
-      const snapKey = snap.locator("..").locator(".ui-shortcut-visual");
-      assert.equal(await snapKey.textContent(), await hintFor("snap-object"));
+      // The hint draws the rebound key as inline keycaps, one cap per key.
+      const snapKey = snap.locator("..").locator(".ui-shortcut");
+      assert.equal((await snapKey.locator(".ui-shortcut-visual").allTextContents()).join(""), await page.evaluate(() =>
+        [...WaffleShortcut.render(WaffleKeymap.hintKey("snap-object", "pcb"), {variant: "inline-keycap"}).querySelectorAll(".ui-shortcut-visual")].map(n => n.textContent).join("")));
+      assert.match(await snapKey.textContent(), /F8/, "the hint follows the rebinding");
       await snap.press("Escape");
 
       await page.evaluate(() => WaffleNavHost.act("query-panel"));
       const filter = page.locator(".panel-query:visible"), clear = filter.getByRole("button", {name:"Clear", exact:true});
-      assert.equal(await filter.locator('.query-apply').getAttribute("aria-description"), platform === "MacIntel" ? "Return" : "Enter");
+      assert.equal(await filter.getByRole("button", {name:"Apply", exact:true}).getAttribute("aria-description"), platform === "MacIntel" ? "Return" : "Enter");
       await assertTitle(clear, "Clear the filter", "query-clear");
       await page.evaluate(() => WaffleKeymap.setBindings("query-clear", []));
       await assertTitle(clear, "Clear the filter", "query-clear");
 
       await page.evaluate(() => WaffleNavHost.act("nets-panel"));
       const override = page.locator(".panel-nets:visible").getByRole("button", {name:"Net colour override", exact:true});
-      assert.equal(await override.locator(".ui-shortcut-visual").textContent(), await hintFor("net-colours"));
+      assert.equal(await override.textContent(), "Override", "the toggle's label is a word; its key is in the tooltip");
+      await assertTitle(override, "Net colour override", "net-colours");
       await page.evaluate(() => WaffleKeymap.setBindings("net-colours", []));
       assert.equal(await override.textContent(), "Override");
-      await assertTitle(override, "Net colour override on the board", "net-colours");
+      await assertTitle(override, "Net colour override", "net-colours");
 
       await page.evaluate(() => {
-        WaffleKeymap.setBindings("clipboard-picker", ["Mod+Alt+F6"]);
         WaffleKeymap.setBindings("copy", ["Mod+F6"]);
         WaffleNavHost.act("clipboard-picker");
       });
       const clipboard = page.getByRole("dialog", {name:"Clipboard history", exact:true});
-      const hint = clipboard.locator('.clip-picker-key.ui-shortcut[data-variant="inline"]');
-      const empty = clipboard.locator(".ui-dock-empty");
-      assert.equal(await hint.locator(".ui-shortcut-visual").textContent(), platform === "MacIntel" ? "⌥⌘F6" : "Ctrl+Alt+F6");
-      assert.equal(await hint.locator(".shortcut-spoken").textContent(), await hintFor("clipboard-picker", true));
+      const empty = clipboard.locator(".ui-empty > p:not(.ui-empty-title)");
       const copyHint = empty.locator('.ui-shortcut[data-variant="inline"]');
       assert.equal(await copyHint.locator(".ui-shortcut-visual").textContent(), platform === "MacIntel" ? "⌘F6" : "Ctrl+F6");
       assert.equal(await copyHint.locator(".shortcut-spoken").textContent(), await hintFor("copy", true));

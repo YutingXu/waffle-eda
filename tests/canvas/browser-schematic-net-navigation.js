@@ -113,7 +113,7 @@ async function snapshot(page, action, maskedPanes) {
 
 async function choose(page, name, maskedPanes) {
   const panel = page.locator(".panel-navp:visible");
-  await panel.getByRole("searchbox", {name:"Search the Navigator"}).fill(name);
+  await panel.getByRole("searchbox", {name:"Filter objects"}).fill(name);
   const row = panel.locator('.navp-row[data-type="net"]:visible').filter({has:page.getByText(name, {exact:true})});
   const click = async () => {
     await row.click();
@@ -182,7 +182,7 @@ async function importedMembership(browser) {
 
     await page.evaluate(() => WaffleNavHost.act("navigator-panel"));
     const tree = page.getByRole("tree",{name:"Compiled design"});
-    await page.getByRole("searchbox",{name:"Search the Navigator"}).fill("SUPPLY");
+    await page.getByRole("searchbox",{name:"Filter objects"}).fill("SUPPLY");
     await tree.locator('.navp-row[data-type="net"]').filter({has:page.getByText("SUPPLY",{exact:true})}).locator('.navp-twisty').click();
     await tree.getByText("TP7-1",{exact:true}).waitFor();
     assert.deepEqual(await tree.locator('.navp-row[data-type="pin"] .navp-label').allTextContents(), ["TP1-1","TP5-1","TP7-1"]);
@@ -249,10 +249,17 @@ async function run(browser, {observe = false} = {}) {
     const compiledPaint = await choose(page, "FEED_B", ["child-a", "child-b"]);
     check(compiledPaint.seen.includes("port-a") && compiledPaint.lit.includes("port-b") && !compiledPaint.lit.includes("port-a"), JSON.stringify(compiledPaint));
     check(compiledPaint.mask["child-a"] > 100 && compiledPaint.mask["child-b"] < 10, "the inactive namesake stays dimmed: " + JSON.stringify(compiledPaint));
+    // Alt+click reads the compiled project from the design worker: no compile on the UI thread.
     await page.evaluate(() => {
-      const h = WaffleNavHost, doc = h.doc(), item = doc.items.find(i => i.id === "input-wire-b");
+      const h = WaffleNavHost, doc = h.doc(), item = doc.items.find(i => i.id === "input-wire-b"), compile = WaffleHierarchy.compileCached;
+      window.restoreCompile = () => {WaffleHierarchy.compileCached = compile;};
+      window.altClickCompiles = 0;
+      WaffleHierarchy.compileCached = (...args) => {if (new Error().stack.includes("/crossprobe.js")) altClickCompiles++; return compile(...args);};
+      h.clearHighlight();
       WaffleCrossProbe.highlightHit({doc, item});
     });
+    await page.waitForFunction(() => !!WaffleNavHost.highlight());
+    check(await page.evaluate(() => {restoreCompile(); return altClickCompiles;}) === 0, "Alt+click does not compile on the UI thread");
     // A wire pick highlights the net it compiles to in its sheet occurrence, not the sheet-local name it shares
     // with the other instance (#254): FEED_B, as from the Navigator.
     const wirePaint = await snapshot(page);

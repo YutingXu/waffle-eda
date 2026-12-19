@@ -131,41 +131,110 @@ globalThis.WaffleKeymap = (() => {
     focus:s=>s.focus||"",
     true:()=>true,false:()=>false
   };
-  const whenCache=new Map();
-  function compileWhen(src){
+  const whenCache=new Map(),CMP=["==","!=",">=","<=",">","<"];
+  // A context as a tree: {or:[…]}, {and:[…]}, {not}, {cmp,left,right}, or a value {name}, {num}, {str}.
+  // compileWhen runs it, whenText prints it and describeWhen words it, so the three cannot disagree.
+  function parseWhen(src){
     src=String(src??"").trim();if(!src)return null;
-    if(whenCache.has(src))return whenCache.get(src);
     const tokens=[],re=/\s*(\(|\)|&&|\|\||!=|==|>=|<=|>|<|!|[A-Za-z_][\w.-]*|-?\d+(?:\.\d+)?|'[^']*'|"[^"]*")/y;
     let at=0;
     while(at<src.length){re.lastIndex=at;const m=re.exec(src);if(!m){if(/^\s*$/.test(src.slice(at)))break;throw Error("Cannot read context “"+src+"” at “"+src.slice(at).trim()+"”.");}tokens.push(m[1]);at=re.lastIndex;}
     let n=0;const peek=()=>tokens[n],next=()=>tokens[n++];
     function value(tok,literal){
       if(tok===undefined)throw Error("Context “"+src+"” ends early.");
-      if(/^-?\d/.test(tok)){const v=Number(tok);return ()=>v;}
-      if(/^['"]/.test(tok)){const v=tok.slice(1,-1);return ()=>v;}
-      if(literal)return ()=>tok;
-      if(VARS[tok])return VARS[tok];
-      const path=tok.split(".");
-      return s=>{let v=s;for(let i=0;i<path.length&&v!=null;i++)v=v[path[i]];return v===undefined&&s.__assume?true:v;};
+      if(/^-?\d/.test(tok))return {num:Number(tok)};
+      if(/^['"]/.test(tok))return {str:tok.slice(1,-1)};
+      return literal?{str:tok}:{name:tok};
     }
     function atom(){
       const t=next();
       if(t==="("){const e=or();if(next()!==")")throw Error("Missing “)” in “"+src+"”.");return e;}
-      if(t==="!"){const e=atom();return (s,c)=>!e(s,c);}
+      if(t==="!")return {not:atom()};
       if(t===")"||t==="&&"||t==="||")throw Error("Unexpected “"+t+"” in “"+src+"”.");
       const left=value(t),op=peek();
-      if(!["==","!=",">=","<=",">","<"].includes(op))return left;
-      next();const right=value(next(),op==="=="||op==="!=");
-      switch(op){
+      if(!CMP.includes(op))return left;
+      next();return {cmp:op,left,right:value(next(),op==="=="||op==="!=")};
+    }
+    const chain=(op,key,sub)=>{const list=[sub()];while(peek()===op){next();list.push(sub());}return list.length>1?{[key]:list}:list[0];};
+    const and=()=>chain("&&","and",atom),or=()=>chain("||","or",and);
+    const tree=or();if(n<tokens.length)throw Error("Unexpected “"+tokens[n]+"” in “"+src+"”.");
+    return tree;
+  }
+  function compileNode(e){
+    if(e.or){const list=e.or.map(compileNode);return (s,c)=>list.some(f=>!!f(s,c));}
+    if(e.and){const list=e.and.map(compileNode);return (s,c)=>list.every(f=>!!f(s,c));}
+    if(e.not){const f=compileNode(e.not);return (s,c)=>!f(s,c);}
+    if(e.cmp){
+      const left=compileNode(e.left),right=compileNode(e.right);
+      switch(e.cmp){
         case "==":return (s,c)=>left(s,c)==right(s,c);case "!=":return (s,c)=>left(s,c)!=right(s,c);
         case ">=":return (s,c)=>left(s,c)>=right(s,c);case "<=":return (s,c)=>left(s,c)<=right(s,c);
         case ">":return (s,c)=>left(s,c)>right(s,c);default:return (s,c)=>left(s,c)<right(s,c);
       }
     }
-    function and(){let e=atom();while(peek()==="&&"){next();const a=e,b=atom();e=(s,c)=>!!a(s,c)&&!!b(s,c);}return e;}
-    function or(){let e=and();while(peek()==="||"){next();const a=e,b=and();e=(s,c)=>!!a(s,c)||!!b(s,c);}return e;}
-    const fn=or();if(n<tokens.length)throw Error("Unexpected “"+tokens[n]+"” in “"+src+"”.");
-    const test=(s,c)=>!!fn(s,c);whenCache.set(src,test);return test;
+    if(e.name===undefined){const v=e.num??e.str;return ()=>v;}
+    if(VARS[e.name])return VARS[e.name];
+    const path=e.name.split(".");
+    return s=>{let v=s;for(let i=0;i<path.length&&v!=null;i++)v=v[path[i]];return v===undefined&&s.__assume?true:v;};
+  }
+  function compileWhen(src){
+    src=String(src??"").trim();if(!src)return null;
+    if(whenCache.has(src))return whenCache.get(src);
+    const fn=compileNode(parseWhen(src)),test=(s,c)=>!!fn(s,c);whenCache.set(src,test);return test;
+  }
+  // The tree as source; `inside` is the binding strength around it (1 within &&, 2 after !).
+  function whenText(e,inside=0){
+    const group=(level,text)=>inside>level?"("+text+")":text;
+    if(e.or)return group(0,e.or.map(x=>whenText(x,0)).join(" || "));
+    if(e.and)return group(1,e.and.map(x=>whenText(x,1)).join(" && "));
+    if(e.not)return "!"+whenText(e.not,2);
+    if(e.cmp)return whenText(e.left,3)+" "+e.cmp+" "+(e.right.str!==undefined&&(e.cmp==="=="||e.cmp==="!=")&&/^[A-Za-z_][\w.-]*$/.test(e.right.str)?e.right.str:whenText(e.right,3));
+    // A string has no escapes: quote it with the mark it does not hold.
+    return e.name??(e.num!==undefined?String(e.num):e.str.includes("'")?'"'+e.str+'"':"'"+e.str+"'");
+  }
+  // A binding's whole context: the command's scope, then each clause of the binding's own context it
+  // does not already hold. "pcb" and "pcb && !placing" give "pcb && !placing".
+  function contextOf(scope,when){
+    const clauses=[],seen=new Set();
+    try{
+      for(const src of [scope,when]){const e=parseWhen(src);if(e)for(const t of e.and||[e]){const text=whenText(t,1);if(!seen.has(text)){seen.add(text);clauses.push(t);}}}
+    }catch{/* silent: probe: a condition that does not parse is shown as written */return [scope,when].filter(Boolean).join(" && ");}
+    return clauses.length?whenText(clauses.length>1?{and:clauses}:clauses[0]):"";
+  }
+  // ---------------------------------------------------------------- when, in words
+  const WHEN_WORDS={pcb:"on boards","!pcb":"not on boards",schematic:"on schematics","!schematic":"not on schematics",
+    routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
+    moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
+    rotatable:"selection can rotate","!rotatable":"nothing to rotate",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
+    suggestion:"route ghost shown",suggestTab:"Tab accepts the route ghost",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",
+    view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
+  const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
+  // Lists that run their own keymap commands (registerCommand `focus`).
+  const FOCUS_WORDS={library:"in the Library list",views:"in the Saved views list",slides:"in the Slides strip"};
+  const COUNT_WORDS={">":"more than ","<":"fewer than ",">=":"at least ","<=":"at most ","==":"exactly ","!=":"not exactly "};
+  const isKind=t=>/^(pcb|schematic)$/.test((t.not||t).name);
+  // One clause in words. Inside a group (`nested`), && reads "and"; a negated group reads "unless …".
+  // An || group `beside` other clauses reads "either … or …", so its grouping stays visible.
+  function clauseWords(e,nested,beside){
+    if(e.or)return (beside?"either ":"")+e.or.map(x=>clauseWords(x,true,false)).join(" or ");
+    if(e.and)return e.and.map(x=>clauseWords(x,true,true)).join(nested?" and ":", ");
+    if(e.not)return e.not.name!==undefined?WHEN_WORDS["!"+e.not.name]||"not "+clauseWords(e.not,true,false):"unless "+clauseWords(e.not,true,false);
+    if(e.cmp){
+      const name=e.left.name,right=e.right.str??e.right.num??e.right.name,eq=e.cmp==="=="||e.cmp==="!=";
+      if(name==="tool"&&eq)return (e.cmp==="=="?"with the ":"not with the ")+(TOOL_WORDS[right]||right)+" tool";
+      if(name==="focus"&&e.cmp==="==")return FOCUS_WORDS[right]||"in the "+right+" list";
+      if(name==="selection.count"&&e.right.num!==undefined)return COUNT_WORDS[e.cmp]+right+" selected";
+      return clauseWords(e.left,true,false)+({"==":" is ","!=":" is not ",">":" above ","<":" below ",">=":" at least ","<=":" at most "})[e.cmp]+right;
+    }
+    return e.name!==undefined?WHEN_WORDS[e.name]||e.name:String(e.num??e.str);
+  }
+  // "pcb && !placing" → "On boards, not placing"; "pcb && (placing || dragging)" → "On boards, either while placing or while dragging".
+  function describeWhen(src){
+    let e;try{e=parseWhen(src);}catch{/* silent: probe: a condition that does not parse is shown as written */return String(src??"").trim();}
+    if(!e)return "";
+    const text=(e.or||[e]).map(alt=>{const terms=alt.and||[alt];
+      return [...terms.filter(isKind),...terms.filter(t=>!isKind(t))].map(t=>clauseWords(t,false,terms.length>1)).join(", ");}).join(" or ");
+    return text.charAt(0).toUpperCase()+text.slice(1);
   }
 
   // ---------------------------------------------------------------- commands
@@ -182,22 +251,22 @@ globalThis.WaffleKeymap = (() => {
     ["duplicate","Duplicate","Edit"],["select-all","Select all","Edit"],["deselect","Deselect all","Edit"],
     ["delete","Delete selection","Edit"],["rotate","Rotate selection","Edit"],
     ["mirror-x","Mirror horizontally (X)","Edit",{when:"schematic",short:"Mirror X"}],["mirror-y","Mirror vertically (Y)","Edit",{when:"schematic",short:"Mirror Y"}],
-    ["find","Find in project…","Edit",{short:"Find",palette:"find"}],["search","Quick Search…","View",{short:"Quick Search",palette:""}],["find-text","Find text…","Edit",{when:"schematic"}],["find-replace","Find and replace text…","Edit"],["paste-special","Paste special…","Edit"],["paste-array","Paste array…","Edit"],
+    ["find","Find in project…","Edit",{short:"Find",palette:"find"}],["search","Quick search…","View",{short:"Quick search",palette:""}],["find-text","Find text…","Edit",{when:"schematic"}],["find-replace","Find and replace text…","Edit"],["paste-special","Paste special…","Edit"],["paste-array","Paste array…","Edit"],
     ["rubber-stamp","Rubber stamp (paste until Escape)","Edit"],["clipboard-picker","Clipboard history (paste an earlier copy)…","Edit",{short:"Clipboard history"}],["sch-auto-increment","Toggle auto-increment on placement","Place",{when:"schematic"}],
-    ["rotate-ccw","Rotate counterclockwise","Edit"],["rotate-cw","Rotate clockwise","Edit"],
+    ["rotate-ccw","Rotate anticlockwise","Edit"],["rotate-cw","Rotate clockwise","Edit"],
     ["move-object","Move object","Edit"],
     ["align-left","Align left","Edit"],["align-right","Align right","Edit"],["align-top","Align top","Edit"],["align-bottom","Align bottom","Edit"],
-    ["align-hcenter","Align horizontal centers","Edit"],["align-vcenter","Align vertical centers","Edit"],
+    ["align-hcenter","Align horizontal centres","Edit"],["align-vcenter","Align vertical centres","Edit"],
     ["distribute-h","Distribute horizontally","Edit"],["distribute-v","Distribute vertically","Edit"],["align-grid","Align to grid","Edit"],
     ["make-row","Make row at pitch…","Edit"],["make-column","Make column at pitch…","Edit"],
     ["lasso-select","Lasso select","Edit",{short:"Lasso"}],["pin-swap","Interactive pin/gate swap","Tools",{when:"pcb",short:"Pin swap"}],
-    ["gate-swap","Interactive gate (part) swap","Tools",{when:"pcb",short:"Gate swap"}],["swap-optimise","Automatic net/pin optimizer…","Tools",{when:"pcb",short:"Pin optimizer"}],
+    ["gate-swap","Interactive gate (part) swap","Tools",{when:"pcb",short:"Gate swap"}],["swap-optimise","Automatic net/pin optimiser…","Tools",{when:"pcb",short:"Pin optimiser"}],
     ["flip-side","Flip component to other side","Edit",{when:"pcb",short:"Flip side"}],["find-similar","Find similar objects…","Edit",{when:"pcb || schematic"}],
     ["lock","Lock selection","Edit",{when:"pcb"}],["unlock","Unlock selection","Edit",{when:"pcb"}],
     ["union-create","Create union from selection","Edit",{when:"pcb"}],["union-add","Add selection to union","Edit",{when:"pcb"}],["union-break","Break union","Edit",{when:"pcb"}],
     ["flip-board","Flip board view","View",{when:"pcb",short:"Flip board"}],["hud","Toggle heads-up display","View",{when:"pcb"}],
-    ["snap-object","Toggle object snap","View",{when:"pcb"}],["snap-options","Snap options…","View",{when:"pcb"}],["customise-active-bar","Customise Active Bar…","View"],["customise-status-bar","Customise Status Bar…","View"],
-    ["symbol-wizard","Symbol wizard (from a pin table)…","Tools",{short:"Symbol wizard"}],["teardrops","Teardrops…","Tools",{when:"pcb",short:"Teardrops"}],["autoplace-proposal","Auto place (proposal)…","Tools",{when:"pcb",short:"Auto place"}],["plan-power-planes","Plan power planes…","Tools",{when:"pcb",short:"Power planes"}],["pdn-analysis","PDN analyzer (DC voltage drop, current density)…","Tools",{when:"pcb",short:"PDN analyzer"}],["calculators","Calculators (track width, via, impedance, E-series …)","Tools",{short:"Calculators"}],["pour-manager","Polygon pour manager (Pours panel)","Design",{when:"pcb",short:"Pours"}],
+    ["snap-object","Toggle object snap","View",{when:"pcb"}],["snap-options","Snap options…","View",{when:"pcb"}],["customise-active-bar","Customise active bar…","View"],["customise-status-bar","Customise status bar…","View"],
+    ["symbol-wizard","Symbol wizard (from a pin table)…","Tools",{short:"Symbol wizard"}],["teardrops","Teardrops…","Tools",{when:"pcb",short:"Teardrops"}],["autoplace-proposal","Auto place (proposal)…","Tools",{when:"pcb",short:"Auto place"}],["plan-power-planes","Plan power planes…","Tools",{when:"pcb",short:"Power planes"}],["pdn-analysis","PDN analyser (DC voltage drop, current density)…","Tools",{when:"pcb",short:"PDN analyser"}],["calculators","Calculators (track width, via, impedance, E-series …)","Tools",{short:"Calculators"}],["pour-manager","Polygon pour manager (pours panel)","Design",{when:"pcb",short:"Pours"}],
     ["smart-guides","Toggle smart guides","View"],
     ["designators-place","Auto-place designators","Tools",{when:"pcb"}],["designators-follow","Designators follow moved parts","Tools",{when:"pcb"}],["split-wire","Split wire","Edit",{when:"schematic"}],["escape","Cancel / end current stage","Edit"],
     ["swap-components","Swap selected components","Edit",{short:"Swap components"}],
@@ -215,10 +284,10 @@ globalThis.WaffleKeymap = (() => {
     ["via","Place via","Place",{when:"pcb",short:"Via"}],["label","Place label","Place",{titles:{pcb:"String",schematic:"Net label"}}],
     ["junction","Place junction","Place",{when:"schematic",short:"Junction"}],["select","Select tool","Place"],
     ["sch-power","Place power port…","Place",{when:"schematic",short:"Power port"}],["sch-port","Place port…","Place",{when:"schematic",short:"Port"}],
-    ["sch-offsheet","Place off sheet connector…","Place",{when:"schematic",short:"Off sheet connector"}],
+    ["sch-offsheet","Place off-sheet connector…","Place",{when:"schematic",short:"Off-sheet connector"}],
     ["sch-sheet-symbol","Place sheet symbol…","Place",{when:"schematic",short:"Sheet symbol"}],["sch-sheet-entry","Place sheet entry","Place",{when:"schematic",short:"Sheet entry"}],
     ["sch-bus","Place bus","Place",{when:"schematic",short:"Bus"}],["sch-bus-entry","Place bus entry","Place",{when:"schematic",short:"Bus entry"}],
-    ["sch-noerc","Place Generic No ERC","Place",{when:"schematic",short:"Generic No ERC"}],["sch-text","Place text string…","Place",{when:"schematic",short:"Text string"}],
+    ["sch-noerc","Place generic no ERC","Place",{when:"schematic",short:"Generic no ERC"}],["sch-text","Place text string…","Place",{when:"schematic",short:"Text string"}],
     ["sch-frame","Place frame","Place",{when:"schematic",short:"Frame"}],
     ["sch-textframe","Place text frame","Place",{when:"schematic",short:"Text frame"}],["sch-note","Place note","Place",{when:"schematic",short:"Note"}],["sch-calculation","Place calculation","Place",{when:"schematic",short:"Calculation"}],
     ["sch-line","Draw line","Place",{when:"schematic",short:"Line"}],["sch-rect","Draw rectangle","Place",{when:"schematic",short:"Rectangle"}],
@@ -226,14 +295,14 @@ globalThis.WaffleKeymap = (() => {
     ["sch-image","Place image…","Place",{when:"schematic",short:"Image"}],
     ["sch-hierarchy-up","Up hierarchy (parent sheet)","Tools",{when:"schematic",short:"Up hierarchy"}],
     ["sch-hierarchy-down","Down hierarchy (child sheet)","Tools",{when:"schematic",short:"Down hierarchy"}],
-    ["sch-sync-entries","Synchronize sheet entries and ports","Design",{when:"schematic"}],
+    ["sch-sync-entries","Synchronise sheet entries and ports…","Design",{when:"schematic"}],
     ["sch-hop-overs","Toggle hop-over wire crossings","View",{when:"schematic"}],
     ["route-diffpair","Interactive differential pair routing","Place",{when:"pcb",short:"Differential pair"}],
     ["polygon-pour","Place polygon pour…","Place",{when:"pcb",short:"Polygon pour"}],
     ["pcb-pour-cutout","Place polygon pour cutout","Place",{when:"pcb",short:"Pour cutout"}],
     ["pcb-pad","Place pad","Place",{when:"pcb",short:"Pad"}],["pcb-fill","Place fill","Place",{when:"pcb",short:"Fill"}],
     ["pcb-region","Place solid region","Place",{when:"pcb",short:"Solid region"}],["pcb-line","Place line","Place",{when:"pcb",short:"Line"}],
-    ["pcb-arc-center","Place arc (center)","Place",{when:"pcb",short:"Arc (center)"}],["pcb-arc-edge","Place arc (edge)","Place",{when:"pcb",short:"Arc (edge)"}],
+    ["pcb-arc-center","Place arc (centre)","Place",{when:"pcb",short:"Arc (centre)"}],["pcb-arc-edge","Place arc (edge)","Place",{when:"pcb",short:"Arc (edge)"}],
     ["pcb-arc-3pt","Place arc (3 points)","Place",{when:"pcb",short:"Arc (any angle)"}],
     ["pcb-keepout-track","Place keepout track","Place",{when:"pcb",short:"Track"}],["pcb-keepout-arc","Place keepout arc","Place",{when:"pcb",short:"Arc"}],
     ["pcb-keepout-fill","Place keepout fill","Place",{when:"pcb",short:"Fill"}],["pcb-keepout-region","Place keepout region","Place",{when:"pcb",short:"Solid region"}],
@@ -266,15 +335,15 @@ globalThis.WaffleKeymap = (() => {
     ["length-amplitude-up","Length tuning: amplitude +","Routing",{action:"length-key",param:"2",repeatable:true}],
     ["length-gap-down","Length tuning: gap −","Routing",{action:"length-key",param:"3",repeatable:true}],
     ["length-gap-up","Length tuning: gap +","Routing",{action:"length-key",param:"4",repeatable:true}],
-    ["length-miter-down","Length tuning: miter −","Routing",{action:"length-key",param:",",repeatable:true}],
-    ["length-miter-up","Length tuning: miter +","Routing",{action:"length-key",param:".",repeatable:true}],
+    ["length-miter-down","Length tuning: mitre −","Routing",{action:"length-key",param:",",repeatable:true}],
+    ["length-miter-up","Length tuning: mitre +","Routing",{action:"length-key",param:".",repeatable:true}],
     ["length-properties","Length tuning: properties","Routing",{action:"length-key",param:"Tab"}],
     ["length-rounding-down","Length tuning: sawtooth rounding −","Routing",{action:"length-key",param:"[",repeatable:true}],
     ["length-rounding-up","Length tuning: sawtooth rounding +","Routing",{action:"length-key",param:"]",repeatable:true}],
     ["length-tune-phase","Interactive phase tuning","Routing",{when:"pcb",short:"Phase tuning"}],
     ["phase-tune-static","Static phase matching (pairs in matched-length groups)","Routing",{when:"pcb"}],
     ["route-autoshrink","Toggle diff pair auto-shrink","Routing",{when:"pcb"}],
-    ["route-transition","Cycle width/gap transitions (mitered, rounded, step)","Routing",{when:"pcb"}],
+    ["route-transition","Cycle width/gap transitions (mitred, rounded, step)","Routing",{when:"pcb"}],
     ["diffpair-retrace","Retrace differential pair…","Routing",{when:"pcb"}],
     ["diffpair-gloss","Smooth pair width and gap transitions","Routing",{when:"pcb"}],
     ["route-gloss","Gloss selected tracks","Routing",{when:"pcb"}],["route-retrace","Retrace selected tracks","Routing",{when:"pcb"}],
@@ -287,7 +356,7 @@ globalThis.WaffleKeymap = (() => {
     ["cursor-up","Step cursor up","Cursor",nudge("cursor-step",[0,-1],1)],["cursor-down","Step cursor down","Cursor",nudge("cursor-step",[0,1],1)],
     ["cursor-left-10","Step cursor left ×10","Cursor",nudge("cursor-step",[-1,0],10)],["cursor-right-10","Step cursor right ×10","Cursor",nudge("cursor-step",[1,0],10)],
     ["cursor-up-10","Step cursor up ×10","Cursor",nudge("cursor-step",[0,-1],10)],["cursor-down-10","Step cursor down ×10","Cursor",nudge("cursor-step",[0,1],10)],
-    ["fit","Fit design","View"],["fit-objects","Fit objects","View",{titles:{pcb:"Fit board"}}],["fit-document","Fit Document","View",{nativeKey:"0"}],
+    ["fit","Fit design","View"],["fit-objects","Fit objects","View",{titles:{pcb:"Fit board"}}],["fit-document","Fit document","View",{nativeKey:"0"}],
     ["zoom-in","Zoom in","View"],["zoom-out","Zoom out","View"],
     ["zoom-in-pointer","Zoom in at cursor","View",{action:"zoom-at",param:1.25,repeatable:true}],
     ["zoom-out-pointer","Zoom out at cursor","View",{action:"zoom-at",param:1/1.25,repeatable:true}],
@@ -300,8 +369,8 @@ globalThis.WaffleKeymap = (() => {
     ["layer-controls","Layer controls","View",{when:"pcb"}],["view-config","View configuration…","View",{when:"pcb"}],["view-planning","Board planning mode","View",{when:"pcb"}],["view-2d","2D layout mode","View",{when:"pcb"}],["view-3d","3D layout mode","View",{when:"pcb"}],
     ["view3d-top","3D: view from top","View",{when:"pcb"}],["view3d-bottom","3D: view from bottom","View",{when:"pcb"}],["view3d-flip","3D: flip board","View",{when:"pcb"}],
     ["layer-mode","Cycle single-layer view","View",{when:"pcb"}],["unrouted","Show unrouted connections","View"],
-    ["insert-palette","Insert or Search…","Place",{palette:"insert"}],
-    ["command-palette","Show all commands (Quick Search)","View",{inForms:true,short:"Quick Search",palette:"command"}],
+    ["insert-palette","Insert or search…","Place",{palette:"insert"}],
+    ["command-palette","Show all commands (quick search)","View",{inForms:true,short:"Quick search",palette:"command"}],
     ["goto-object","Jump to object…","View",{short:"Object",palette:"@"}],["goto-location","Jump to location…","View",{short:"Location",palette:":"}],
     ["net-colours","Net colour override","View",{when:"pcb"}],
     ["cross-probe","Cross probe to the other document","Tools"],["cross-select","Cross select mode","Tools"],["context-menu","Object context menu","Edit"],
@@ -326,7 +395,7 @@ globalThis.WaffleKeymap = (() => {
     ["focus-part-next","Focus next part (side bars, panes, bottom panel)","Window",{inForms:true,short:"Next part"}],["focus-part-prev","Focus previous part","Window",{inForms:true,short:"Previous part"}],
     ["move-panel","Move panel…","Window"],["zen-mode","Zen mode (maximise the canvas)","Window",{short:"Zen mode"}],
     ["layout-save","Save current layout…","Window"],["layout-manage","Manage layouts…","Window"],["layout-default","Layout: Default","Window"],
-    ["layout-schematic","Layout: Schematic Capture","Window"],["layout-pcb","Layout: PCB Routing","Window"],["layout-review","Layout: Review","Window"],
+    ["layout-schematic","Layout: Schematic capture","Window"],["layout-pcb","Layout: PCB routing","Window"],["layout-review","Layout: Review","Window"],
     ["layout-auto","Switch layout by document kind","Window"],
     ["simulate","Mixed sim (SPICE simulation panel)","Design",{when:"schematic",short:"Mixed sim"}],["simulate-op","Simulate: operating point","Design",{when:"schematic"}],
     ["simulate-dc","Simulate: DC sweep","Design",{when:"schematic"}],["simulate-ac","Simulate: AC analysis","Design",{when:"schematic"}],["simulate-tran","Simulate: transient analysis","Design",{when:"schematic"}],
@@ -334,17 +403,17 @@ globalThis.WaffleKeymap = (() => {
     ["autoroute-connection","Auto route connection…","Routing",{when:"pcb",short:"Connection"}],["autoroute-component","Auto route component…","Routing",{when:"pcb",short:"Component"}],
     ["autoroute-area","Auto route area…","Routing",{when:"pcb",short:"Area"}],["fanout","Fanout…","Routing",{when:"pcb",short:"Fanout"}],
     ["whats-new","What's new","Help"],["component-classes","Component classes…","Design",{when:"pcb"}],
-    ["drc-online","Online DRC","Tools",{when:"pcb"}],["drc-check-net","Run DRC on Net","Tools",{when:"pcb"}],["drc-clear","Clear DRC markers","Tools",{when:"pcb"}],["drc-next","Next violation","Tools",{short:"Next violation"}],["drc-prev","Previous violation","Tools",{short:"Previous violation"}],["insights-panel","List design insights","Tools"],["insights-next","Next design insight","Tools",{short:"Next insight"}],["insights-prev","Previous design insight","Tools",{short:"Previous insight"}],["insights-markers","Show design insights","View"],
-    ["nets-panel","Nets panel","Window"],["signals-panel","Signals panel","Window"],["navigator-panel","Navigator panel","Window"],["comments-panel","Comments panel","Window"],["clipboard-panel","Clipboard panel","Window"],["history-panel","History panel (undo steps, local history)","Window"],["comments-show","Show comment pins","View"],["query-panel","Filter panel (query)","Window"],["design-query-panel","Query panel","Window"],["query-clear","Clear filter and net highlight","View"],["layer-sets","Layer sets…","View",{when:"pcb"}],["pcb-list","List panel (SCH List / PCB List)","Window"],
+    ["drc-online","Online DRC","Tools",{when:"pcb"}],["drc-check-net","Run DRC on net","Tools",{when:"pcb"}],["drc-clear","Clear DRC markers","Tools",{when:"pcb"}],["drc-next","Next violation","Tools",{short:"Next violation"}],["drc-prev","Previous violation","Tools",{short:"Previous violation"}],["insights-panel","List design insights","Tools"],["insights-next","Next design insight","Tools",{short:"Next insight"}],["insights-prev","Previous design insight","Tools",{short:"Previous insight"}],["insights-markers","Show design insights","View"],
+    ["nets-panel","Nets panel","Window"],["signals-panel","Signals panel","Window"],["navigator-panel","Navigator panel","Window"],["comments-panel","Comments panel","Window"],["clipboard-panel","Clipboard panel","Window"],["history-panel","History panel (undo steps, local history)","Window"],["comments-show","Show comment pins","View"],["query-panel","Filter panel (query)","Window"],["design-query-panel","Query panel","Window"],["query-clear","Clear filter and net highlight","View"],["layer-sets","Layer sets…","View",{when:"pcb"}],["pcb-list","List panel (SCH list / PCB list)","Window"],
     ["split-toggle","Split editor / close split","Window"],["split-right","Split right","Window"],["split-down","Split down","Window"],
     ["split-close","Close split","Window"],["split-counterpart","Split with counterpart (board or schematic)","Window",{titles:{pcb:"Split with schematic",schematic:"Split with board"},short:"Split with counterpart"}],["split-follow","Follow selection in the other pane","Window",{short:"Follow"}],["toggle-left","Projects panel","Window"],["toggle-right","Properties panel","Window"],["components-panel","Components panel","Window"],["messages","Messages panel","Window"],
     ["rules","Design rules…","Design",{short:"Design rules"}],["stackup","Layer stack manager…","Design"],
     ["drc","Design rule check…","Tools"],["repour","Repour all polygons","Tools",{when:"pcb",short:"Repour all"}],["polygon-slice","Slice polygon pour","Tools",{when:"pcb",short:"Slice polygon"}],["polygon-combine","Combine selected polygons","Tools",{when:"pcb",short:"Combine polygons"}],["polygon-subtract","Subtract polygons from selected","Tools",{when:"pcb",short:"Subtract polygons"}],["annotate","Annotate schematics…","Tools"],["annotate-quiet","Annotate schematics quietly","Tools",{when:"schematic",short:"Annotate quietly"}],["annotate-force","Force annotate all schematics","Tools",{when:"schematic",short:"Force annotate"}],["annotate-reset","Reset schematic designators","Tools",{when:"schematic",short:"Reset designators"}],["keyboard-shortcuts","Keyboard shortcuts…","Tools"],
     ["compile","Validate project (compile)","Project"],["erc","Error reporting options…","Project"],["add-schematic","Add schematic sheet…","Project"],
     ["add-pcb","Add PCB layout…","Project"],["add-existing","Add existing document to project…","Project"],["rename-document","Rename document…","Project"],["eco","Update PCB document (ECO)…","Project",{short:"Update PCB"}],["eco-reverse","Update schematics from PCB…","Project",{short:"Update schematics"}],
-    ["compare","Change table…","Project"],["revisions","Board revisions…","Project"],["revision-release","Release revision…","Project"],["revision-new","New revision from…","Project"],["revision-compare","Compare with revision…","Project"],["review-changes","Changes since last save","Project"],["compare-branches","Compare branches…","Project"],["changes-since-opened","What changed since I last opened","Project"],["project-history","Project history","Project"],["file-history","File history","Project"],["object-history","Show history of this object","Project"],["merge-conflicts","Resolve merge conflicts…","Project"],["merge-files","Merge three files…","Project"],["git-merge-driver","Set up Git merge driver…","Project"],["diff-compare","Compare…","Project"],["diff-compare-with","Compare with…","Project"],["comment-add","Add comment","Project"],["comment-add-area","Add area comment","Project"],["comment-mode","Annotate mode (comment on objects and areas)","Project",{short:"Annotate"}],["symbols","Symbol preferences…","Project"],["blocks","Layout blocks…","Project"],
+    ["compare","Change table…","Project"],["revisions","Board revisions…","Project"],["revision-release","Release revision…","Project"],["revision-new","Start a new revision…","Project"],["revision-compare","Compare with a revision…","Project"],["review-changes","Changes since last save","Project"],["compare-branches","Compare branches…","Project"],["changes-since-opened","What changed since I last opened","Project"],["project-history","Project history","Project"],["file-history","File history","Project"],["object-history","Show history of this object","Project"],["merge-conflicts","Resolve merge conflicts…","Project"],["merge-files","Merge three files…","Project"],["git-merge-driver","Set up Git merge driver…","Project"],["diff-compare","Compare…","Project"],["diff-compare-with","Compare with…","Project"],["comment-add","Add comment","Project"],["comment-add-area","Add area comment","Project"],["comment-mode","Annotate mode (comment on objects and areas)","Project",{short:"Annotate"}],["symbols","Symbol preferences…","Project"],["blocks","Layout blocks…","Project"],
     ["history","History","Project"],["history-object","History of selected object","Project",{action:"object-history"}],
-    ["connectivity","Connectivity review…","Project"],["sheet-overview","Sheet Overview","Project"],["mcp","AI integration…","Project"],["bom","Bill of materials…","Reports"],
+    ["connectivity","Connectivity review…","Project"],["sheet-overview","Sheet overview","Project"],["mcp","AI integration…","Project"],["bom","Bill of materials…","Reports"],
     // Camera (camera.js), selection memory (selection-memory.js) and the minimap (minimap.js); all lazy.
     ["camera-pan-left","Pan view left","View",{repeatable:true,short:"Pan left"}],["camera-pan-left-fast","Pan view left (fast)","View",{repeatable:true,short:"Pan left fast"}],["camera-pan-right","Pan view right","View",{repeatable:true,short:"Pan right"}],["camera-pan-right-fast","Pan view right (fast)","View",{repeatable:true,short:"Pan right fast"}],
     ["camera-pan-up","Pan view up","View",{repeatable:true,short:"Pan up"}],["camera-pan-up-fast","Pan view up (fast)","View",{repeatable:true,short:"Pan up fast"}],["camera-pan-down","Pan view down","View",{repeatable:true,short:"Pan down"}],["camera-pan-down-fast","Pan view down (fast)","View",{repeatable:true,short:"Pan down fast"}],
@@ -360,9 +429,9 @@ globalThis.WaffleKeymap = (() => {
     ["camera-store-8","Save view 8","View",{short:"Mark view 8"}],["camera-recall-8","Go to saved view 8","View",{short:"Saved view 8"}],["selmem-store-8","Store selection in memory 8","Edit"],["selmem-add-8","Add selection to memory 8","Edit"],["selmem-recall-8","Recall selection memory 8 (twice: fly to it)","Edit"],
     ["camera-store-9","Save view 9","View",{short:"Mark view 9"}],["camera-recall-9","Go to saved view 9","View",{short:"Saved view 9"}],["selmem-store-9","Store selection in memory 9","Edit"],["selmem-add-9","Add selection to memory 9","Edit"],["selmem-recall-9","Recall selection memory 9 (twice: fly to it)","Edit"],
     // VS Code-style workbench commands (vscode-keys.js, theme-picker.js, theme-editor.js; lazy).
-    ["quick-open","Quick open (documents and recent files)…","View",{short:"Quick open",palette:"files"}],["theme-picker","Color theme…","View",{short:"Color theme"}],
-    ["theme-editor","Customize theme…","View",{short:"Customize theme"}],["doc-next","Next document (quick switcher)","Window"],["doc-prev","Previous document (quick switcher)","Window"],["next-project","Next project","Window"],["prev-project","Previous project","Window"],
-    ["close-document","Close document tab","Window",{inForms:true}],["reopen-document","Reopen closed document tab","Window"],["focus-projects","Focus the Projects panel","Window"],
+    ["quick-open","Quick open (documents and recent files)…","View",{short:"Quick open",palette:"files"}],["theme-picker","Colour theme…","View",{short:"Colour theme"}],
+    ["theme-editor","Customise theme…","View",{short:"Customise theme"}],["doc-next","Next document (quick switcher)","Window"],["doc-prev","Previous document (quick switcher)","Window"],["next-project","Next project","Window"],["prev-project","Previous project","Window"],
+    ["close-document","Close document tab","Window",{inForms:true}],["reopen-document","Reopen closed document tab","Window"],["focus-projects","Focus the projects panel","Window"],
     ["focus-extensions","Show extensions","Window",{action:"extensions"}],["toggle-console","Toggle the scripting console","Window",{action:"scripting-console"}],
     ["rename-object","Rename designator or net","Edit",{short:"Rename"}],["cheatsheet","Keyboard cheat sheet (overlay)","Help",{short:"Cheat sheet"}],
     ["shortcuts","Keyboard shortcut cheat sheet","Help"],["about","About Waffle","Help"],["licenses","Licences","Help"],["tutorial","Your first board tutorial","Help",{short:"Tutorial"}]
@@ -372,7 +441,7 @@ globalThis.WaffleKeymap = (() => {
   let commandOrder=0;
   function addCommand(spec,builtin){
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
-    const when=[focus&&"focus == "+focus,spec.when&&(focus&&/\|\|/.test(spec.when)?"("+spec.when+")":spec.when)].filter(Boolean).join(" && ");
+    const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
       titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
@@ -390,13 +459,13 @@ globalThis.WaffleKeymap = (() => {
     ["P T","route","pcb","Route track"],["P V","via","pcb","Via"],["P C","library","pcb","Component"],["P S","label","pcb","String"],
     ["P I","route-diffpair","pcb","Differential pair"],["P G","polygon-pour","pcb","Polygon pour"],
     ["P P","pcb-pad","pcb","Pad"],["P F","pcb-fill","pcb","Fill"],["P R","pcb-region","pcb","Solid region"],["P L","pcb-line","pcb","Line"],
-    ["P A","pcb-arc-center","pcb","Arc (center)"],["P E","pcb-arc-edge","pcb","Arc (edge)"],["P N","pcb-arc-3pt","pcb","Arc (any angle)"],
+    ["P A","pcb-arc-center","pcb","Arc (centre)"],["P E","pcb-arc-edge","pcb","Arc (edge)"],["P N","pcb-arc-3pt","pcb","Arc (any angle)"],
     ["P K T","pcb-keepout-track","pcb","Track"],["P K A","pcb-keepout-arc","pcb","Arc"],["P K F","pcb-keepout-fill","pcb","Fill"],["P K R","pcb-keepout-region","pcb","Solid region"],
     ["P D L","pcb-dim-linear","pcb","Linear"],["P D G","pcb-dim-aligned","pcb","Aligned"],["P D R","pcb-dim-radial","pcb","Radial"],["P D A","pcb-dim-angular","pcb","Angular"],
     ["Mod+Shift+M","measure-primitives","pcb","Measure primitives"],["D S E","board-edit-vertices","pcb","Edit board shape"],
-    ["P O","sch-power","schematic","Power port"],["P R","sch-port","schematic","Port"],["P C","sch-offsheet","schematic","Off sheet connector"],
+    ["P O","sch-power","schematic","Power port"],["P R","sch-port","schematic","Port"],["P C","sch-offsheet","schematic","Off-sheet connector"],
     ["P S","sch-sheet-symbol","schematic","Sheet symbol"],["P A","sch-sheet-entry","schematic","Sheet entry"],["P B","sch-bus","schematic","Bus"],
-    ["P U","sch-bus-entry","schematic","Bus entry"],["P V N","sch-noerc","schematic","Generic No ERC"],["P T","sch-text","schematic","Text string"],
+    ["P U","sch-bus-entry","schematic","Bus entry"],["P V N","sch-noerc","schematic","Generic no ERC"],["P T","sch-text","schematic","Text string"],
     ["P F","sch-textframe","schematic","Text frame"],["P D N","sch-note","schematic","Note"],["P D L","sch-line","schematic","Line"],
     ["P D R","sch-rect","schematic","Rectangle"],["P D A","sch-arc","schematic","Arc"],["P D Y","sch-polygon","schematic","Polygon"],
     ["P D G","sch-image","schematic","Image"],["T H","sch-hierarchy-up","schematic","Up hierarchy"],
@@ -523,7 +592,7 @@ globalThis.WaffleKeymap = (() => {
   const defaults=table0(DEFAULTS);
   // Sequence-prefix names for the status bar hint.
   const PREFIX_NAMES={"J":"Jump","P D":"Drawing tools","P V":"Directives","P":"Place","V":"View","M":"Move","X":"Deselect","D":"Design","T":"Tools","T W":"Swap","T A":"Annotation","S":"Select","T G":"Polygon pours","P K":"Keepout","D S":"Board shape",
-    "R":"Reports","E":"Edit","E S":"Select","E M":"Move","A":"Align","C":"Project","U":"Route","U A":"Auto Route","U U":"Un-Route","E G":"Align"};
+    "R":"Reports","E":"Edit","E S":"Select","E M":"Move","A":"Align","C":"Project","U":"Route","U A":"Auto route","U U":"Un-route","E G":"Align"};
 
   const b=(key,when="",extra)=>({key,when,...extra});
   // Waffle Classic, KiCad-like and VS Code-like live in keymap-presets.js (lazy): definePreset() adds them.
@@ -893,7 +962,7 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     eventKey,eventMask,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
-    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,
+    parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,contextOf,describeWhen,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
@@ -908,7 +977,6 @@ globalThis.WaffleKeymap = (() => {
     exportJSON:()=>JSON.stringify(data(),null,2),
     importJSON(text){return applyData(typeof text==="string"?JSON.parse(text):text);},
     conflicts,kinds,cheatSheet,hintKey,hintFor,menuHintKey,applyMenuHints,resolve,focusBinding,
-    describeWhen:src=>globalThis.WaffleKeymapEditor?.describeWhen?.(src)??String(src??"").trim(),
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     // Tests: choose the platform and a storage object.
     setPlatform(isMac){if(!!isMac!==mac)bindingRevision++;mac=!!isMac;compiled=null;markPlatform();},

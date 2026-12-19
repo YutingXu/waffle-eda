@@ -20,7 +20,7 @@ for (const m of [
   "resolved-geometry-curves", "resolved-geometry", "geometry-material",
   "land-contours", "mask-openings", "viastack", "fab-outputs", "bom", "variants",
   "sch-appearance", "canvas", "netlist", "kicad-export", "kicad-schematic", "design-reader",
-  "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"
+  "translator-table", "translator-registry", "translator-provenance", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "translator-adapters", "translators"
 ]) {
   try { require(appFile(m + ".js")); }
   catch { try { require(appFile(m)); } catch { /* optional ui-only deps */ } }
@@ -753,4 +753,4 @@ async function run() {
   }
 }
 
-run().catch(err => { console.error(err); process.exit(1); });
+require("../support/async-suite.cjs")(run);

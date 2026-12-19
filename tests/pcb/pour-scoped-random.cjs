@@ -529,7 +529,7 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
   const host = {
     project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
     ...(withRaf && {drag: () => drag, selection: () => sel}),
-    on(name, fn) { if (name === "change") listeners.add(fn); },
+    on(name, fn) { if (name === "change") listeners.add(fn); }, onEdit(f, o) { return this.on("change", f, o); },
     stageEdit(phase, key, fn) {
       const job = {phase, done: false, current: () => staged.get(key) === job, run: () => { job.done = true; fn(job.current); }, cancel() {}};
       staged.set(key, job);
@@ -1097,11 +1097,11 @@ async function runRegressionTests() {
   console.log("  regression checks (earlier InRoom/near, rule auto, !eligible drag/edit, poly-hole clearance, sole-part membership, anchor drag connect, fast scopeTouched & baseConnect reuse) ok");
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const seeds = quick ? [1, 2] : [1, 2, 3, 4];
   const steps = quick ? 20 : 45;
   for (const seed of seeds) runWorkerRandomOracle(seed, steps);
   await runLiveTileAndTransportTests();
   await runRegressionTests();
   console.log("pour-scoped-random: ok");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

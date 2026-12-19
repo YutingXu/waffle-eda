@@ -89,7 +89,7 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.equal(ofKind(sink, "pin").length, 1, "electrical pin source counted once across repeated placements");
   assert.deepEqual(statuses(sink, "sheet-link"), ["kept", "dropped"]);
   assert.deepEqual(statuses(sink, "sheet-entry"), ["approximated"]);
-  assert.deepEqual(statuses(sink, "bus-alias"), ["dropped"]);
+  assert.deepEqual(statuses(sink, "bus-alias"), ["approximated"], "an alias is written out as its members");
   assert.deepEqual(statuses(sink, "track"), ["kept", "dropped", "dropped", "kept"], "arc tracks stay true arcs");
   assert.deepEqual(statuses(sink, "pad"), ["kept", "approximated", "approximated"]);
   const offsetPad = ofKind(sink, "pad")[1];
@@ -262,6 +262,18 @@ if (globalThis.WaffleTranslators) {
   assert.ok(Waffle.validate({...Waffle.project("Locks"), documents: [doc], library: result.library}), "the model accepts every kept lock");
 }
 console.log("PASS KiCad source identities, hierarchical links, project rules, real conversion branches and paired library origins");
+// An import holds what its first save reads back (format-2-model.js quantize): the sampled points of an arc
+// on the 1 nm grid and angles in [0, 360), so nothing a board makes changes when it is first saved.
+{
+  const pcb = file("grid.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) (net 0 "") (net 1 "N")
+   (footprint "L:Turned" (layer "F.Cu") (at 5 5 -90) (uuid f001) (pad "1" smd rect (at 0.5 0 -90) (size 1 0.6) (layers "F.Cu") (net 1 "N"))
+     (fp_arc (start -1 0) (mid 0 -1.1) (end 1 0) (stroke (width .1) (type solid)) (layer "F.SilkS") (uuid f011)))
+   (arc (start 0 8) (mid 1.3 9.1) (end 2.7 8) (width .2) (layer "F.Cu") (net 1) (uuid a001))
+   (gr_arc (start 5.1 30.3) (mid 10.07 25.11) (end 15.3 30.7) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid a002)))`);
+  const [imported, reopened] = require("../support/native-cad.cjs").importAndReopened(fixed(() => WaffleTranslators.import([pcb])));
+  assert.deepEqual(imported, reopened, "a KiCad board reads back from its first save as imported");
+  console.log("PASS KiCad import holds what its first save reads back");
+}
 
 // One completed document is attributed once. Board and project exports of one polyline
 // agree, rules stay out of those counts, and the Altium sibling keeps its STEP sidecar.

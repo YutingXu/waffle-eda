@@ -30,7 +30,7 @@ function fixture() {
 async function open(page) {
   const menu = page.locator('.menubar [data-menu="project"]');
   await menu.locator(":scope > summary").click();
-  await menu.getByRole("menuitem",{name:"Sheet Overview",exact:true}).click();
+  await menu.getByRole("menuitem",{name:"Sheet overview",exact:true}).click();
   const box = page.locator("#doc-view-sheet-overview");
   await box.locator(".sheet-overview-node").first().waitFor();
   return box;
@@ -76,8 +76,8 @@ async function backOrForward(page, name, doc) {
         await page.keyboard.press("Enter");
         await box.waitFor({state:"hidden"});
         assert.equal(await page.evaluate(() => WaffleNavHost.currentId()),ids.sensor);
-        await backOrForward(page,"Previous View",ids.board);
-        await backOrForward(page,"Next View",ids.sensor);
+        await backOrForward(page,"Previous view",ids.board);
+        await backOrForward(page,"Next view",ids.sensor);
 
         await page.evaluate(id => WaffleNavHost.selectDocument(id), ids.top);
         await open(page);
@@ -87,16 +87,21 @@ async function backOrForward(page, name, doc) {
         await box.locator(".sheet-overview-wire-label").click();
         await page.waitForFunction(({sensor,bus}) => WaffleNavHost.currentId() === sensor && WaffleNavHost.selection().includes(bus),ids);
         await box.waitFor({state:"hidden"});
-        await backOrForward(page,"Previous View",ids.top);
-        await backOrForward(page,"Next View",ids.sensor);
+        await backOrForward(page,"Previous view",ids.top);
+        await backOrForward(page,"Next view",ids.sensor);
         assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.project())),original,"navigation has no project writes");
 
         await open(page);
         await search.fill("nothing here");
         assert.equal(await box.locator(".sheet-overview-connection").count(),0);
         assert.ok(await box.getByText("No matching connections.",{exact:true}).isVisible());
+        // Escape closes the search's query suggestions first when they are open, then the overview.
         await search.press("Escape");
-        await box.waitFor({state:"hidden"});
+        if (!await box.waitFor({state:"hidden",timeout:2000}).then(() => true,() => false)) {
+          assert.ok(await box.isVisible(),"the first Escape closed only the suggestions");
+          await search.press("Escape");
+          await box.waitFor({state:"hidden"});
+        }
         assert.ok(await page.getByRole("tab",{name:"Sheet Overview",exact:true}).isVisible());
         if (theme === "light") {
           await page.evaluate(async () => {

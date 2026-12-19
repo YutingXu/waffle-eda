@@ -114,7 +114,7 @@ globalThis.__uiProbes = (() => {
       }
       const demo = sp.querySelector("[data-start-action=demo]");
       await clickEl(demo);
-      log(await until(3000, () => !sp.open && host().project().name === "Sensor interface" && !host().isDirty()), "Try the Demo opens the Sensor interface project");
+      log(await until(3000, () => !sp.open && host().project().name === "Sensor interface" && !host().isDirty()), "Try the demo opens the Sensor interface project");
     }
     await cleanup();
     const sup = {
@@ -480,7 +480,7 @@ globalThis.__uiProbes = (() => {
     const typed = input.value;
     await key("Enter");
     const applied = await until(2000, () => Q?.applied?.());
-    const count = p.querySelector(".query-count")?.textContent || "";
+    const count = p.querySelector(".ui-status-text")?.textContent || "";
     await shot("filter-panel");
     const r = rect(p);
     log(typed === "IsVia" && !!applied && onScreen(r), "Filter panel: typing IsVia and Enter applies the filter", {typed, count, applied: !!applied, err: p.querySelector(".query-error")?.textContent});
@@ -598,7 +598,7 @@ globalThis.__uiProbes = (() => {
     await key("Escape"); await key("Escape"); h.setTool("select"); await cleanup();
   }
 
-  // ------------------------------------------------------------------ Place › Power Port
+  // ------------------------------------------------------------------ Place › Power port
   async function powerPort() {
     await toKind("schematic"); await cleanup(); await fitView();
     const h = host();
@@ -606,12 +606,12 @@ globalThis.__uiProbes = (() => {
     const place = menu("Place"), edit = menu("Edit");
     const sub = place?.querySelector("#sub-place-power"), trigger = sub?.querySelector(".submenu-trigger");
     const gnd = sub?.querySelector(':scope > .menu-items [data-power-net="GND"]');
-    if (!trigger || !gnd) {log(false, "Place › Power Port has a GND command in the schematic"); return;}
+    if (!trigger || !gnd) {log(false, "Place › Power port has a GND command in the schematic"); return;}
     const opened = () => trigger.getAttribute("aria-expanded") === "true" && visible(gnd);
     const hit = el => el.contains(topAt(...center(el)));
     for (const input of ["hover", "click", "keyboard"]) {
       await cleanup();
-      if (!await openTop(place) || !hit(trigger)) {log(false, "Place › Power Port trigger is reachable by " + input); continue;}
+      if (!await openTop(place) || !hit(trigger)) {log(false, "Place › Power port trigger is reachable by " + input); continue;}
       const keyboard = input === "keyboard";
       if (keyboard) {
         trigger.focus(); await key("ArrowRight");
@@ -622,11 +622,11 @@ globalThis.__uiProbes = (() => {
           await clickEl(trigger); const firstClick = opened();
           await clickEl(trigger); const secondClick = !opened();
           await clickEl(trigger);
-          log(hoverOpened && firstClick && secondClick, "Power Port stays open on the first click after hover and closes on the second", {hoverOpened, firstClick, secondClick});
+          log(hoverOpened && firstClick && secondClick, "Power port stays open on the first click after hover and closes on the second", {hoverOpened, firstClick, secondClick});
         }
       }
       const ready = !!await until(1000, () => opened() && hit(gnd) && (!keyboard || document.activeElement === gnd));
-      if (!ready) {log(false, "Power Port opens its GND item by " + input); continue;}
+      if (!ready) {log(false, "Power port opens its GND item by " + input); continue;}
       if (input === "hover") await shot("power-port-submenu");
       const before = JSON.stringify(h.doc().items), ids = new Set(h.doc().items.map(i => i.id));
       if (keyboard) await key("Enter"); else await clickEl(gnd);
@@ -643,7 +643,7 @@ globalThis.__uiProbes = (() => {
         else if (edit && await openTop(edit)) await clickEl(edit.querySelector('[data-action="undo"]'));
       }
       const undone = !!added && !!await until(1500, () => JSON.stringify(h.doc().items) === before);
-      log(placed && stopped && undone, "Place › Power Port by " + input + " places one GND port and undoes exactly", {armed, net:added?.text, style:added?.style, stopped, undone});
+      log(placed && stopped && undone, "Place › Power port by " + input + " places one GND port and undoes exactly", {armed, net:added?.text, style:added?.style, stopped, undone});
     }
     await cleanup();
   }
@@ -946,7 +946,7 @@ globalThis.__uiProbes = (() => {
   }
   // Right-click on every kind of surface: the Projects panel and tabs open the app's
   // project or document menu; everything else opens no menu at all. WebKit's own menu (Reload, Back,
-  // Inspect…) never shows. Then Close Project from the panel: Cancel keeps unsaved edits, Don't Save
+  // Inspect…) never shows. Then Close project from the panel: Cancel keeps unsaved edits, Don't Save
   // returns to Home with an empty workspace, and the demo comes back for the next probes.
   async function surfaces() {
     await cleanup();
@@ -972,16 +972,16 @@ globalThis.__uiProbes = (() => {
       const m = menu ? await until(2000, ctxMenu) : (await wait(400), ctxMenu());
       const native = (await post("nativeMenus")).filter(Boolean);
       const entries = m ? [...m.querySelectorAll(".nav-menu-item")].map(b => b.textContent.replace(/\s+/g, " ").trim()) : [];
-      const want = menu === "project" ? ["Validate Project", "Add Existing to Project…", "Save Project As…", "Close Project", "Project Options…"]
-        : menu === "document" ? ["Open Document", "Rename Document…", "Save Project"]
-        : menu === "tab" ? ["Close", "Close Others", "Close Documents to the Right", "Close Documents to the Left", "Close All", "Close Saved Documents", "Open Document", "Rename Document…"] : [];
+      const want = menu === "project" ? ["Validate project", "Add existing to project…", "Save project as…", "Close project", "Project options…"]
+        : menu === "document" ? ["Open document", "Rename document…", "Save project"]
+        : menu === "tab" ? ["Close", "Close others", "Close documents to the right", "Close documents to the left", "Close all", "Close saved documents", "Open document", "Rename document…"] : [];
       const ok = !native.length && (menu ? want.every(w => entries.some(e => e.startsWith(w))) : !m);
       results.push({name, ok, native, entries: entries.length, missing: want.filter(w => !entries.some(e => e.startsWith(w)))});
       if (m) {await key("Escape"); await until(800, () => !document.body.contains(m));}
     }
     const bad = results.filter(r => !r.ok);
     log(!bad.length, "every surface opens the app's menu or none, never WebKit's", bad.length ? bad : results.map(r => r.name + ":" + r.entries).join(", "));
-    // The tab menu's Close Others with a real mouse click: the clicked tab is left; the documents stay in the project.
+    // The tab menu's Close others with a real mouse click: the clicked tab is left; the documents stay in the project.
     {
       await cleanup();
       if (host().isDirty()) await host().replaceProject(host().project(), {force: true, dirty: false}); // the demo, saved: no prompt
@@ -990,22 +990,22 @@ globalThis.__uiProbes = (() => {
       await post("nativeMenus");
       await mouse(...center(tab), {button: "right"});
       const m = await until(2000, ctxMenu); await wait(400); await shot("tab-menu");
-      const item = m && [...m.querySelectorAll(".nav-menu-item")].find(b => b.querySelector("span")?.textContent === "Close Others");
+      const item = m && [...m.querySelectorAll(".nav-menu-item")].find(b => b.querySelector("span")?.textContent === "Close others");
       if (item) await clickEl(item);
       const left = await until(2000, () => tabs().length === 1 && tabs());
       const native = (await post("nativeMenus")).filter(Boolean);
       log(!!item && !!left && left[0] === tab && host().project().documents.length === count && !native.length,
-        "a mouse click on the tab menu's Close Others leaves the clicked tab; the documents stay in the project", {left: tabs().map(t => t.textContent), native});
+        "a mouse click on the tab menu's Close others leaves the clicked tab; the documents stay in the project", {left: tabs().map(t => t.textContent), native});
       for (const d of host().project().documents) globalThis.WaffleVSKeys?.show?.(d.id);
     }
-    // Close Project from the Projects panel.
+    // Close project from the Projects panel.
     const h = host(), name = h.project().name;
     const closeFromPanel = async () => {
       await cleanup();
       await mouse(...center(app(".project-tree > summary")), {button: "right"});
       const m = await until(2000, ctxMenu);
       await wait(400); // the menu scales in: click once it has settled
-      const item = m && [...m.querySelectorAll(".nav-menu-item")].find(b => b.textContent.trim().startsWith("Close Project"));
+      const item = m && [...m.querySelectorAll(".nav-menu-item")].find(b => b.textContent.trim().startsWith("Close project"));
       // A real mouse click on the item (WebKit must not close the menu on the press).
       if (item) await clickEl(item);
       return !!item;
@@ -1017,11 +1017,11 @@ globalThis.__uiProbes = (() => {
     const buttons = ask ? [...ask.querySelectorAll("button")].map(b => b.textContent) : [];
     if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Cancel"));}
     await wait(300);
-    log(opened && ask && ["Cancel", "Don’t Save", "Save"].every(b => buttons.includes(b)) && !h.isStarter() && h.isDirty(),
-      "a mouse click on Close Project with unsaved edits asks first; Cancel keeps the project", buttons);
+    log(opened && ask && ["Cancel", "Don’t save", "Save"].every(b => buttons.includes(b)) && !h.isStarter() && h.isDirty(),
+      "a mouse click on Close project with unsaved edits asks first; Cancel keeps the project", buttons);
     opened = await closeFromPanel();
     ask = await until(2000, () => [...document.querySelectorAll("dialog.close-project-dialog[open]")].at(-1));
-    if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Don’t Save"));}
+    if (ask) {await wait(300); await clickEl([...ask.querySelectorAll("button")].find(b => b.textContent === "Don’t save"));}
     const sp = await until(4000, () => document.querySelector("dialog.sp-dialog[open]"));
     log(opened && !!sp && h.isStarter() && !h.isDirty() && h.project().documents.every(d => !d.items.length) && document.title === "Waffle",
       "Don't Save closes the project and returns to Home with an empty workspace", {starter: h.isStarter(), title: document.title});
@@ -1332,16 +1332,16 @@ globalThis.__uiProbes = (() => {
     await inspect("stop");
     note("touch bridge "+JSON.stringify(out));
     log(!bad.length,"Touch display fingers and emulated mouse pan 1:1 with no selection box; two fingers zoom; real mouse and trackpad subtype-touch drags still box-select; a finger on chrome still clicks (sheet and board)",bad.length?{bad,out}:out);
-    // Help › Troubleshooting › Input Diagnostics lists the host's events and what the touch scheme took.
+    // Help › Troubleshooting › Input diagnostics lists the host's events and what the touch scheme took.
     act("input-diagnostics");
     const panel=await until(4000,()=>document.querySelector("dialog.input-diagnostics-dialog[open]"));
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
-    const textOk=await until(3000,()=>{const t=panel?.querySelector("textarea")?.value||"";return /Host events/.test(t)&&/touch scheme/.test(t)&&/taken/.test(t)&&t;});
-    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input Diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("textarea")?.value||"no panel").slice(0,1200));
+    const textOk=await until(3000,()=>{const t=panel?.querySelector("[role=log]")?.textContent||"";return /Host events/.test(t)&&/touch scheme/.test(t)&&/taken/.test(t)&&t;});
+    log(!!panel&&!!textOk&&!document.querySelector("dialog[open]:modal"),"Input diagnostics opens beside the canvas (not modal) and lists host events, their routes and what the touch scheme took",(textOk||panel?.querySelector("[role=log]")?.textContent||"no panel").slice(0,1200));
     panel?.close();
     const stopped=await until(1500,async()=> (await inspect("read"))?.rows?.length===0);
     if(panel){const at=emptyPoint();if(at)await fingers(false)(...at);}
-    log(stopped&&(await inspect("read"))?.rows?.length===0,"closing Input Diagnostics clears the native ring and leaves collection off");
+    log(stopped&&(await inspect("read"))?.rows?.length===0,"closing Input diagnostics clears the native ring and leaves collection off");
     // Harness mouse events carry no physical button state, so within the host's half-second after a finger
     // they would read as that finger's emulated mouse: let it pass before moving the mouse to clear touch mode.
     await wait(700);

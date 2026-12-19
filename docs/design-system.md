@@ -7,11 +7,11 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
 **Components.** The [UI library](ui-library.md) documents every control and pattern built from these tokens. It covers when to use each one, its markup or builder, its states and a composition guide. Its [living gallery](ui-library.md#using-the-library) renders each one. Build UI from the library, and do not add your own controls (`tests/maintenance/ui-library-lint.py`).
 
 - **Colour tokens.** `app/theme.js` (`WaffleTheme.PRESETS`) is the source of truth. Dark
-  is the `:root` block in `app/style.css`; Light, High Contrast and Classic are the blocks
+  is the `:root` block in `app/style.css`; Light, High contrast and Classic are the blocks
   in `app/shell/prefs-theme-i18n/theme.css`. `tests/editor/theme.cjs` checks that the three files agree.
   `app/vscode-theme.js` maps VS Code workbench colours onto the same tokens (its `MAP`,
   `derived()` and `TEXT` tables). The other built-in themes (Ember, Fjord, Obsidian,
-  Clearview, Soldermask, Haze, Vellum, High Contrast Light), user themes and extension
+  Clearview, Soldermask, Haze, Vellum, High contrast light), user themes and extension
   themes are `atrium-theme` documents in `app/theme-library.js`. They are applied as inline
   custom properties over the nearest CSS block; see `docs/themes.md`. A new token must
   also get a rule in `WaffleThemes.derive()`.
@@ -25,7 +25,7 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
 
 ### Semantic colours
 
-Each semantic colour has a Dark, Light, High Contrast and Classic value, and a derived or
+Each semantic colour has a Dark, Light, High contrast and Classic value, and a derived or
 explicit value in every library theme. Text colours reach WCAG AA (4.5:1) on `--panel`,
 `--chrome`, `--field` and `--menu-bg`. `tests/maintenance/css-tokens.py` checks every pair, in every
 built-in theme.
@@ -95,8 +95,9 @@ keyboard focus).
 
 The [UI library](ui-library.md) is the full component reference. The notes below record the older shared patterns that it builds on.
 
-- **Dialogs and sheets.** Use `WaffleShell.dialog({title, body, actions, sheet})` for a
-  new prompt or `WaffleShell.adoptDialog(dialog, {title, body, actions, initialFocus})`
+- **Dialogs and sheets.** Use `WaffleShell.dialog({title, body, actions, size})` for a
+  new prompt (its sizes, plain and banded frames, action roles and refusals are in the
+  [UI library](ui-library.md#dialog)) or `WaffleShell.adoptDialog(dialog, {title, body, actions, initialFocus})`
   to add the shell to existing markup. Use `modeless: true` with `show()` for a modeless dialog inside the window safe area. `body` contains DOM elements and `actions` in
   the builder is a list of action descriptors. For an existing dialog, pass the action
   row element to adoption and keep the feature’s existing `showModal()` or `show()`.
@@ -108,8 +109,10 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   `--fs-14` title. Titles, body sections and action rows carry `.ui-dialog-title`,
   `.ui-dialog-body` and `.ui-dialog-actions`. Add `.ui-sticky-actions` to keep a
   standard-padded dialog’s action row visible while its content scrolls. [Dialog inventory](dialog-inventory.md)
-- **Dialog actions.** In-app action rows place the primary action first on Windows and
-  last on macOS and Linux. The DOM order also sets the keyboard order. Pass
+- **Dialog actions.** In-app action rows place the primary action last, at the far end of the row,
+  on every platform (owner, 2026-12-18; Windows used to put it first). The builder orders its footer by action
+  role: options for the primary, utilities and the status line at the start; alternatives, the dismiss, Back and
+  the primary at the end. Escape runs the dismiss action. The DOM order also sets the keyboard order. Pass
   `order:"provided"` for an action row with a meaningful fixed sequence. Operating
   system file pickers and native sheets use the host’s controls and order. Builder
   actions can set `variant`, `size`, `default` and `focus`. To set an explicit Enter
@@ -137,7 +140,11 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   optical centre of the caption's text, halfway between its cap line and its
   baseline, lies on the centre of the field's border box within 0.5 CSS px. A
   caption that wraps is centred as one block, from its first line's cap line to
-  its last line's baseline. The field centres its own value text, and a unit
+  its last line's baseline. Every single-line field of one height (text,
+  number, search, combobox, select, a stepper's value) has one padding and one
+  line, the font's own, centred `--field-text-lift` (11/32 px) above the box's
+  middle, so their text shares one baseline with each other and with a
+  cap-centred caption in WebKit and Chromium. A unit
   beside the value (`.ui-field-unit`, `.prf-unit`) shares the value's
   alphabetic baseline within 0.5 CSS px. Beside a multiline field (a textarea
   or a list box) the caption's first line is centred on the field's first text

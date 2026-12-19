@@ -20,6 +20,10 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.deepEqual(ids(def), {left: ["projects"], right: ["properties+components+library+nets+messages+pcb-list+scripting"], bottom: []});
   assert.deepEqual(ids(D.restoreLayout(previousDefault)), ids(def), "untouched preview layouts gain the right-hand panels");
   assert.equal(D.locate(D.restoreLayout({...previousDefault, name:"My layout"}), "library").where, "left", "saved custom placements survive");
+  // 0.8.x saved the built-ins' Title Case names: they restore as today's built-in, so its menu check and Save current… still work.
+  assert.equal(D.restoreLayout({...previousDefault, name:"Schematic Capture"}).name, D.BUILTINS.schematic.name);
+  assert.equal(D.builtinName("PCB Routing"), D.BUILTINS.pcb.name);
+  assert.equal(D.restoreLayout({...previousDefault, name:"My layout"}).name, "My layout", "a user's own name is kept");
   // An older version's Default stacked Components in a half-height group of its own under Properties (saved
   // custom, since that moves a startup panel): it joins Properties as a tab again. A layout the user arranged keeps it.
   const stacked = {v:1, name:"Default", custom:true, areas:{left:[{panels:["projects"], auto:true}], right:[{panels:["properties"]}, {panels:["components"]}]}};

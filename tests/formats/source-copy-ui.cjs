@@ -80,8 +80,8 @@ async function run() {
   async function open(name,bytes,ok){
     const opened=()=>ok(status());
     files.clear();files.set(name,bytes);action('open');
-    await until(()=>button(/^(Replace project|Don’t Save)$/)||opened(),'review '+name);
-    button(/^(Replace project|Don’t Save)$/)?.click();await until(opened,'open '+name);
+    await until(()=>button(/^(Replace project|Don’t save)$/)||opened(),'review '+name);
+    button(/^(Replace project|Don’t save)$/)?.click();await until(opened,'open '+name);
   }
   const results=[];
   let cancelSave=false;
@@ -185,4 +185,4 @@ async function run() {
   assert.deepEqual(fs.readFileSync(path.join(fixtures,schName)),sch);assert.deepEqual(fs.readFileSync(path.join(fixtures,pcbName)),pcb);
   console.log('PASS native-copy workbench: picker and save cancellation, stale source refusal, exact no-op copy, receipt, schematic property edits, saved native PCB revisions and explicit original-source linking');
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

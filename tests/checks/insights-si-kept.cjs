@@ -301,6 +301,50 @@ test("a via's rows read again after the copper under its track changed read the 
   s.ed.edit(() => { g1.points = all; }, s.on([g1])); s.check("the plane put back");
   s.ed.edit(() => { s1.x = 20.2; }, s.on([s1])); s.check("the stitching via moved once more");
 });
+test("a via reads past an escape stub inside its antipad, and again when the track that carries on from the stub changes", () => {
+  // CLK1 changes from Top to Bottom at v1. On Bottom a 0.5 mm stub ends inside the clearance cut in the
+  // plane above it (Inner 4), and a separate track carries on from the stub's end: the via's reference
+  // on that side is read from that track, which does not touch the via.
+  const hole = layer => ({id: "cut" + layer, kind: "polygon", cutout: true, layer, points: rect(19.3, 9.3, 20.7, 10.7)});
+  const s = session(() => plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK1", "Bottom", [[20, 10], [20.5, 10]]), track("t3", "CLK1", "Bottom", [[20.5, 10], [40, 10]]), hole("Inner 1"), hole("Inner 4")]));
+  let res = s.check("open");
+  const rows = () => res.insights.filter(x => x.check === "returnPlane" && x.objects.includes("v1")).map(x => x.message).join();
+  const open = rows(), item = id => s.doc.items.find(i => i.id === id);
+  s.ed.edit(() => { item("t1").width = .21; }, s.on([item("t1")])); res = s.check("the Top track widened");
+  assert.equal(rows(), open, "the via still reads past the stub");
+  s.ed.edit(() => { item("t3").points = [[22, 10], [40, 10]]; }, s.on([item("t3")])); res = s.check("the track no longer carries on from the stub");
+  s.ed.go(-1); res = s.check("undo"); assert.equal(rows(), open);
+  const t3 = item("t3");
+  s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(t3), 1); }, s.on([t3])); s.check("the track removed");
+  s.ed.go(-1); res = s.check("undo"); assert.equal(rows(), open);
+  s.ed.edit(() => { item("t2").points = [[20, 10], [20.5, 10], [40, 12]]; }, s.on([item("t2")])); s.check("the stub's own track carries on");
+});
+test("where a long stub ends at the edge of a via's reach, the walk takes only a track that starts within it", () => {
+  // The stub ends 2.45 mm from the via, inside a long clearance. Of the two tracks that carry on from its
+  // end, the first listed starts 2.52 mm from the via (past the reach), the second at the stub's end.
+  const s = session(() => plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK1", "Bottom", [[20, 10], [22.45, 10]]), track("t3a", "CLK1", "Bottom", [[22.52, 10], [35, 10]]), track("t3b", "CLK1", "Bottom", [[22.45, 10], [22.45, 17]]),
+    {id: "cut4", kind: "polygon", cutout: true, layer: "Inner 4", points: rect(17.5, 9.6, 22.47, 10.4)}]));
+  s.check("open");
+  const t1 = s.doc.items.find(i => i.id === "t1");
+  s.ed.edit(() => { t1.width = .21; }, s.on([t1])); s.check("the Top track widened");
+});
+test("copper changed under one track of a net reads the net's other tracks on its layer again (a local pour is a reference by the whole run)", () => {
+  // Two CLK1 tracks on Top, 10 mm each, the first over a GND fill on Bottom: half the run, so the fill is the
+  // run's reference and the second track is over a void. The fill cut back leaves the run with no reference.
+  const s = session(() => {
+    const p = plainBoard([track("t1", "CLK1", "Top", [[2, 5], [12, 5]]), track("t2", "CLK1", "Top", [[16, 5], [26, 5]]),
+      {id: "f", kind: "graphic", fill: true, net: "GND", layer: "Bottom", points: rect(0, 0, 14, 10)}]), d = p.documents[0];
+    d.stackup = {version: 1, layers: S.build(["Signal", "Signal"]).layers};
+    d.items = d.items.filter(i => i.kind !== "polygon");
+    return p;
+  });
+  s.check("open");
+  const f = s.doc.items.find(i => i.id === "f");
+  s.ed.edit(() => { f.points = rect(0, 0, 7, 10); }, s.on([f])); s.check("the fill cut back under the first track");
+  s.ed.edit(() => { f.points = rect(0, 0, 14, 10); }, s.on([f])); s.check("the fill put back");
+});
 test("partial vias in a chain are read as one layer change, as the chain gains and loses a via", () => {
   // CLK2 goes Top → Inner 2 through a blind via and on to Bottom through a buried one 1 mm away,
   // joined on Inner 2: one layer change Top → Bottom, read at the chain's first via.

@@ -51,13 +51,23 @@ globalThis.Waffle = (() => {
     for (const [k, v] of Object.entries(params)) for (const f in FIELD_KEYS) if (!out[f] && v && FIELD_KEYS[f].test(k)) out[f] = v;
     return out;
   };
+  // Code point order, which is the key order of a saved project (format-2-codec.js).
+  const codePointOrder = (a, b) => {
+    for (let i = 0; ; i++) {
+      const x = a.codePointAt(i), y = b.codePointAt(i);
+      if (x !== y) return x === undefined ? -1 : y === undefined ? 1 : x - y;
+      if (x === undefined) return 0;
+      if (x > 0xffff) i++;
+    }
+  };
   // Keep the selected placement ahead of its library defaults, including when
-  // the two spell the same purchasing field differently.
+  // the two spell the same purchasing field differently. Within one side, the first of two spellings
+  // is taken in saved key order, so an imported part reads the same before and after its first save.
   function parameters(item, def) {
     const out = Object.create(null);
     for (const source of [item?.parameters, def?.parameters]) {
       if (!source || typeof source !== "object") continue;
-      for (const [k, v] of Object.entries(source)) {
+      for (const [k, v] of Object.entries(source).sort(([a], [b]) => codePointOrder(a, b))) {
         const key = paramKey(k);
         if (key && !(key in out) && typeof v !== "object") out[key] = clean(v);
       }
@@ -196,6 +206,14 @@ globalThis.Waffle = (() => {
   function arcProjection(s, step = 6) {
     const sweep = arcSweep(s), n = Math.max(2, Math.ceil(Math.abs(sweep) / step));
     return Array.from({length: n + 1}, (_, i) => arcPoint(s, s.start + sweep * i / n));
+  }
+  // The arc a native project file holds (format-2-values.js): centre and radius on the 1 nm grid, start
+  // and sweep on the nanodegree, start in [0, 360). An importer that builds its arc this way gets the
+  // same record back when the saved project is opened, so its outputs do not move after the first save.
+  function fileArc(s) {
+    const nm = v => Math.round(v * 1e6) / 1e6 + 0, turn = 360e9, wrap = n => (n % turn + turn) % turn;
+    const start = wrap(Math.round(s.start * 1e9)), sweep = Math.round(arcSweep(s) * 1e9);
+    return {...s, c: s.c.map(nm), r: nm(s.r), start: start / 1e9, end: wrap(start + sweep) / 1e9, ccw: sweep > 0};
   }
   function transformArc(s, place, rotation = 0, mirrorX = false) {
     const angle = a => (mirrorX ? 180 - a : a) - rotation;
@@ -413,6 +431,65 @@ globalThis.Waffle = (() => {
     return choices.find(d=>d.sourceName)||choices.find(d=>d.items.length||d.outline.length)||
       choices.find(d=>!pristineImportPlaceholder(d))||active||choices[0]||null;
   }
+  // One placed component on doc, given by ID or by designator (case-insensitive; an ID wins). A miss or a
+  // designator several components share throws, naming what was looked for, where, and the candidates
+  // (and arg, the argument that named it, when given).
+  function findPart(doc, key, arg) {
+    const up = s => String(s ?? "").trim().toUpperCase(), parts = doc.items.filter(i => i.kind === "part");
+    const byId = parts.filter(i => i.id === key), list = byId.length ? byId : parts.filter(i => up(i.ref) === up(key));
+    if (!list.length) throw new Error((arg ? arg + ": " : "") + "No component " + key + " is on " + doc.name + " (by ID or designator). List the components to see their IDs and designators.");
+    if (list.length > 1) throw new Error((arg ? arg + ": " : "") + "Several components on " + doc.name + " are called " + key + ": " +
+      list.slice(0, 20).map(i => (i.ref || "?") + " (ID " + i.id + ")").join(", ") + (list.length > 20 ? ", …" : "") + ". Use one ID.");
+    return list[0];
+  }
+  // The schematic sheets a board implements. A board's stored scope (board.sync.scope, the sheet IDs Update
+  // PCB stores in WaffleECO.execute) names them, each with the sheets below it (WaffleHierarchy.subtree). A
+  // board with no stored scope implements every sheet that no other board's stored scope claims: with no
+  // scopes anywhere that is every sheet, as before scopes were stored. IDs of deleted sheets are ignored, and
+  // a scope left with none is no scope. Altium gives each board of a multi-board design its own PCB project,
+  // compiled, checked and updated alone; a stored scope is that.
+  //   boardScope(project, board)         -> "*" (no stored scope) | [sheet IDs]
+  //   boardSheets(project, board)        -> Set of the sheet IDs the board implements
+  //   scopeSheets(project, scope, board) -> the same for a scope the board would have ("*" or sheet IDs)
+  function boardScope(project, board) {
+    const ids = board?.sync?.scope, live = Array.isArray(ids) ? ids.filter(id => project.documents.some(d => d.kind === "schematic" && d.id === id)) : [];
+    return live.length ? live : "*";
+  }
+  function scopeSheets(project, scope, board) {
+    if (scope !== "*") return WaffleHierarchy.subtree(project, scope);
+    const claimed = new Set();
+    for (const other of project.documents) {
+      if (other.kind !== "pcb" || other === board || other.id === board?.id) continue;
+      const ids = boardScope(project, other);
+      if (ids !== "*") for (const id of WaffleHierarchy.subtree(project, ids)) claimed.add(id);
+    }
+    return new Set(project.documents.filter(d => d.kind === "schematic" && !claimed.has(d.id)).map(d => d.id));
+  }
+  const boardSheets = (project, board) => scopeSheets(project, boardScope(project, board), board);
+  // A component is matched by its link, else its designator: partKeys(items) -> {links, refs} of placed parts;
+  // holdsPart(keys, part) for a part {link or links, ref}.
+  function partKeys(items) {
+    const links = new Set(), refs = new Set();
+    for (const i of items) { if (i.link) links.add(i.link); refs.add(String(i.ref ?? "").trim().toUpperCase()); }
+    return {links, refs};
+  }
+  const holdsPart = (keys, part) => (part.links || (part.link ? [part.link] : [])).some(l => keys.links.has(l)) || keys.refs.has(String(part.ref ?? "").trim().toUpperCase());
+  // Boards with no stored scope implement the same sheets, the ones no stored scope claims, and share them: a
+  // part of those sheets is expected on one of these boards, so a part another populated one holds is not
+  // expected on this one. An empty board shares nothing: its first Update PCB brings every part of its sheets.
+  //   sharedBoards(project)        -> the populated boards with no stored scope
+  //   boardExpects(project, board, scope = its stored scope)
+  //                                 -> {sheets: scopeSheets, away: the keys other shared boards hold or null,
+  //                                    expects(part): whether the board expects a part of one of its sheets,
+  //                                    print: a string that changes when sheets or away do, for caches}
+  const boardItems = board => board.items.filter(i => i.kind === "part");
+  const sharedBoards = project => project.documents.filter(d => d.kind === "pcb" && boardScope(project, d) === "*" && d.items.some(i => i.kind === "part"));
+  function boardExpects(project, board, scope = boardScope(project, board)) {
+    const sheets = scopeSheets(project, scope, board), others = scope === "*" && board.items.some(i => i.kind === "part") ? sharedBoards(project).filter(b => b !== board) : [];
+    const away = others.length ? partKeys(others.flatMap(boardItems)) : null, own = away && partKeys(boardItems(board));
+    const print = JSON.stringify([[...sheets].sort(), away && [[...away.links].sort(), [...away.refs].sort()]]);
+    return {sheets, away, print, expects: part => !away || !holdsPart(away, part) || holdsPart(own, part)};
+  }
   function childSheet(project, doc, symbol) {
     return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }
@@ -457,6 +534,85 @@ globalThis.Waffle = (() => {
     return null;
   }
   const geometries = (def, kind, item) => kind === "pcb" ? resolveFootprint(def, item) : def?.symbol;
+  // The footprint a placed part uses: its chosen alternate (part.footprintName) or the definition's default.
+  // Every reader of a placed part's footprint asks this. defs: a Map or an id-keyed object. doc: the board,
+  // optional; it gives the inner layer count and the version that keys the legacy-mirror cache.
+  // A mirror definition derived by an older release (a legacy mirrorSig) kept its pad stacks and polygons
+  // unmirrored and its slot angles unturned. While it is still exactly that derivation of its source, its
+  // default footprint is read with those pads corrected; a source edit or local override stays as stored.
+  const LEGACY_MIRROR = /^(p2:)?[0-9a-f]{8}(?:\/i(\d+))?$/;
+  const mirrorReads = new WeakMap();
+  const padArtwork = p => p.poly || p.padStack;
+  const definitionOf = (defs, id) => typeof defs?.get === "function" ? defs.get(id) : defs?.[id];
+  function placedFootprint(defs, part, doc) {
+    const def = definitionOf(defs, part?.def), fp = resolveFootprint(def, part);
+    return fp && fp === def.footprint && def.mirrorOf ? mirrorFootprint(defs, def, doc) : fp;
+  }
+  // The definition with the placed footprint in it, for helpers that take a whole definition. One object per
+  // footprint, so readers that key caches on the definition keep their entries.
+  const placedDefs = new WeakMap();
+  function placedDefinition(defs, part, doc) {
+    const def = definitionOf(defs, part?.def);
+    const fp = def && placedFootprint(defs, part, doc);
+    if (!fp || fp === def.footprint) return def;
+    let hit = placedDefs.get(fp);
+    if (hit?.def !== def) placedDefs.set(fp, hit = {def, value: {...def, footprint: fp}});
+    return hit.value;
+  }
+  // The source a legacy mirror needs before its first read, when its footprint carries pads to correct.
+  function retainedMirrorSource(def) {
+    const legacy = def?.mirrorOf && LEGACY_MIRROR.exec(def.mirrorSig || "");
+    return legacy && def.footprint?.pads?.some(p => pcbMirror.rotatedSlot(p) || !legacy[1] && padArtwork(p)) ? def.mirrorOf : null;
+  }
+  function sameGeometry(a, b, depth = 0) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b) || depth > 64) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameGeometry(a[k], b[k], depth + 1));
+  }
+  function definitionArtwork(def) {
+    const {id, mirrorOf, mirrorSig, ...value} = definitionGeometry(def);
+    return value;
+  }
+  // A native reopen can change field order and terminal row IDs. Prove the retained definition is exactly
+  // the old derivation before projecting a correction.
+  function mirrorFootprint(defs, def, doc) {
+    const legacy = LEGACY_MIRROR.exec(def.mirrorSig || ""), source = legacy && definitionOf(defs, def.mirrorOf);
+    if (!source?.footprint || source.stub || source.mirrorOf) return def.footprint;
+    const innerBefore = +legacy[2] || 0;
+    const inner = Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l => /^Inner \d+$/.test(l?.key)).length : innerBefore;
+    // One read per definition, inner-layer count and mirror inputs, with or without an undo store (workers have
+    // none), so the same inputs give the same object everywhere. An edit in place moves the board's library
+    // version where one is known; without one, the two definitions' content is compared with the read's.
+    // A changed read that gives the same correction keeps the earlier object.
+    const version = doc && globalThis.WaffleUndoStore?.documentVersions?.(doc)?.library;
+    const content = version == null ? JSON.stringify([def, source]) : undefined;
+    let reads = mirrorReads.get(def);
+    if (!reads) mirrorReads.set(def, reads = new Map());
+    const prior = reads.get(inner);
+    const same = prior?.source === source && prior.sourceFootprint === source.footprint && prior.sig === def.mirrorSig &&
+      prior.stored === def.footprint;
+    if (same && prior.version === version && prior.content === content) return prior.value;
+    const pads = def.footprint.pads || [];
+    const fixArtwork = !legacy[1] && pads.some(padArtwork) &&
+      (inner || !pads.some(p => Object.keys(p.padStack || {}).some(k => /^Inner \d+$/.test(k))));
+    let value = def.footprint;
+    if (fixArtwork || pads.some(pcbMirror.rotatedSlot)) {
+      const authored = definitionArtwork(source);
+      const derived = pcbMirror.footprint(authored.footprint, innerBefore, true);
+      if (legacy[1]) derived.pads = derived.pads.map(p => pcbMirror.padArtwork(p, innerBefore));
+      if (sameGeometry({...authored, footprint: derived}, definitionArtwork(def))) {
+        const corrected = pads.map(p => {
+          const q = fixArtwork ? pcbMirror.padArtwork(p, inner) : p;
+          return pcbMirror.rotatedSlot(q) ? {...q, slotAngle: -q.slotAngle} : q;
+        });
+        if (!sameGeometry(pads, corrected)) value = {...def.footprint, pads: corrected};
+      }
+    }
+    if (same && value !== def.footprint && sameGeometry(prior.value, value)) value = prior.value;
+    reads.set(inner, {source, sourceFootprint: source.footprint, sig: def.mirrorSig, version, content, stored: def.footprint, value});
+    return value;
+  }
   // Multi-gate symbols (symbol.parts > 1) and alternate display modes (symbol.displayModes /
   // symbol.alternate): a placed part shows gate item.part (default 1) in display mode
   // item.displayMode (or item.alt ? 1 : 0). Pins and shapes without a part (or part 0) belong to
@@ -473,6 +629,9 @@ globalThis.Waffle = (() => {
     if (Number.isInteger(item?.displayMode) && item.displayMode >= 0) return item.displayMode;
     return item?.alt ? 1 : 0;
   }
+  // Gate views per symbol, kept while the change journal holds a project and nothing is unrecorded:
+  // every definition edit then moves libraryVersion, which clears them. Hosts without the editor's
+  // journal install one (the design and live-pour workers, MCP's headless.js); with none nothing is kept.
   let gateViews = new WeakMap(), gateVersion;
   function gate(g, item, count) {
     const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (Number.isInteger(g?.parts) && g.parts > 1 ? g.parts : 0);
@@ -480,7 +639,7 @@ globalThis.Waffle = (() => {
     const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
     const part = unitOf(item) || 1, mode = partDisplayMode(item), key = parts + ":" + part + ":" + mode;
-    let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
+    let views = store?.root?.() && !store.unrecorded?.() ? gateViews.get(g) : new Map();
     if (!views) gateViews.set(g, views = new Map());
     let v = views.get(key);
     if (!v) {
@@ -733,6 +892,8 @@ globalThis.Waffle = (() => {
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock
   // wedge (pin.clock) inside it. dir points from the body to the tip; tag (e.g. {part}) is copied on.
   // The symbol editor (WaffleLibrary.buildSymbol) and importers draw pins with this one generator.
+  // PIN_DIR maps a pin's orientation to that body-to-tip direction in the symbol's own axes.
+  const PIN_DIR = Object.freeze({left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]});
   function pinArt(pin, dir, length, tag = {}) {
     const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
     const tip = [r6(pin.x), r6(pin.y)], base = [r6(pin.x - dir[0] * length), r6(pin.y - dir[1] * length)], dot = pin.inverted ? .5 : 0;
@@ -744,6 +905,12 @@ globalThis.Waffle = (() => {
       art.push({kind: "path", style: "body", pinArt: true, ...tag, points: [[r6(base[0] + n[0] * .7), r6(base[1] + n[1] * .7)], [r6(base[0] - dir[0] * 1.1), r6(base[1] - dir[1] * 1.1)], [r6(base[0] - n[0] * .7), r6(base[1] - n[1] * .7)]]});
     }
     return art;
+  }
+  // The pin names and numbers a definition shows on the sheet: its stored pin text (def.schDrawing.pins,
+  // part- and view-tagged for gates and display modes), none when it stores none or a symbol style
+  // preference redrew it (def.sourceSymbolShapes). The sheet painter, its bounds and the Symbol Editor read this one list.
+  function shownPinText(def) {
+    return !def?.sourceSymbolShapes && Array.isArray(def?.schDrawing?.pins) ? def.schDrawing.pins : [];
   }
   function pins(item, def, kind) {
     const g = gate(geometries(def, kind, item), item, kind === "pcb" ? 1 : def);
@@ -880,6 +1047,30 @@ globalThis.Waffle = (() => {
     return {id:id(),kind:"part",def:def.id,ref:other?.ref||nextRef(proj,def.prefix||"U"),value:other?.value??def.value??def.name,
       link:other?.link||id(),x:p[0],y:p[1],angle,pinNets:{},...(fpName?{footprintName:fpName}:{})};
   }
+  // A later gate of a placed package takes the component's link, value and parameters (Altium keeps parameters
+  // on the component); value and parameters the caller gives win. The editor (sch-place.js) and WaffleSchAuthor join here.
+  function joinGate(item,pkg,/** @type {{value?: string, parameters?: Record<string, any>}} */ {value,parameters}={}) {
+    if(pkg.link)item.link=pkg.link;
+    if((value??pkg.value)!=null)item.value=value??pkg.value;
+    const merged={...clone(pkg.parameters||{}),...clone(parameters||{})};
+    if(Object.keys(merged).length)item.parameters=merged;else delete item.parameters;
+    return item;
+  }
+  // Designators for pasted parts: the gates of one copied package (one annotated source designator and
+  // multi-gate definition, distinct units) keep one new designator and join its first gate, as Altium keeps
+  // the gates of a pasted multi-part component together; each gate keeps its own value and parameters.
+  // allocate() gives a package's designator. Paste, Duplicate and Paste Special (paste-plan.js,
+  // paste-special.js) designate here.
+  function packageRefs(defs) {
+    const packages = new Map();
+    return (item, sourceRef, allocate) => {
+      const key = sourceRef && !/[?*]/.test(sourceRef) && (unitCount(defs.get(item.def)) || 1) > 1 ? upper(sourceRef) + "\n" + item.def : null;
+      const pkg = key && packages.get(key), unit = unitOf(item) || 1;
+      if (pkg && !pkg.units.has(unit)) { pkg.units.add(unit); item.ref = pkg.first.ref; joinGate(item, pkg.first, {value:item.value, parameters:item.parameters}); return; }
+      item.ref = allocate();
+      if (key) packages.set(key, {first:item, units:new Set([unit])});
+    };
+  }
   // Unnamed nets on Altium sheets get Altium's name, Net<designator>_<pin> of the lowest designator (NetC1_2), as in the PcbDoc.
   function autoNetName(doc,pins){if(doc?.netNaming!=="first-pin"&&!/\.schdoc$/i.test(doc?.sourceName||""))return "";let b=pins[0];for(const p of pins)if(p[0]<b[0]||p[0]===b[0]&&p[1]<b[1])b=p;return "Net"+b[0]+"_"+b[1];}
   // The one test for a generated net name, matched whole. Ours: an unnamed net is Net-<designator>-<pin>
@@ -933,13 +1124,30 @@ globalThis.Waffle = (() => {
     if (!samePt(last, out[out.length - 1]) || out.length === 1) out.push(last);
     return out;
   }
+  // Net tags: schematic objects whose text names the net at their point (Altium's net label, power
+  // port, port and off-sheet connector). Code that asks whether an object names a net asks here.
+  const NET_TAG_KINDS = Object.freeze(["netlabel", "power", "port", "offsheet"]), netTagKinds = new Set(NET_TAG_KINDS);
+  const isNetTag = item => netTagKinds.has(item?.kind);
+  // The net name a tag gives its point, as connectivity reads it: "" for a bus name, a harness port or no text.
+  function netTagName(item) {
+    if (!isNetTag(item) || item.harnessType || typeof item.text !== "string" || !item.text) return "";
+    return globalThis.WaffleSchObjects?.isBus?.(item.text) ? "" : item.text;
+  }
+  // The net one object is on: on a sheet, the net nets() gives a wire, net tag or junction, else the object's
+  // stored net. nets() is WaffleHierarchy.sheetNets (the compiled names the board and ECO use) or one compiled
+  // instance's maps; a sheet-local connectivity only where the drawn sheet is the point. netTagName is a tag's own text.
+  function itemNet(doc, item, nets) {
+    if (!item) return "";
+    const map = doc?.kind !== "schematic" ? null : item.kind === "wire" ? "byWire" : isNetTag(item) || item.kind === "junction" ? "byTag" : null;
+    return (map && nets?.()?.[map]?.get(item.id)) || item.net || "";
+  }
   // Wires connect at terminals and explicit junctions. A bare crossing joins neither net.
   function connectivity(doc, defs) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "compute");
     return span ? span.run(buildConnectivity, doc, defs) : buildConnectivity(doc, defs);
   }
   function buildConnectivity(doc, defs) {
-    const parent = new Map(), coords = new Map(), contacts = [], names = [], wires=[], entryNodes = new Set();
+    const parent = new Map(), coords = new Map(), contacts = [], names = [], tags = [], wires=[], entryNodes = new Set();
     function node(p) {const k=pointKey(p); if(!parent.has(k)){parent.set(k,k);coords.set(k,p);} return k;}
     function root(k) {let r=k;while(parent.get(r)!==r)r=parent.get(r);while(k!==r){const next=parent.get(k);parent.set(k,r);k=next;}return r;}
     function join(a,b) {const x=root(a),y=root(b);if(x!==y)parent.set(y,x);}
@@ -951,10 +1159,10 @@ globalThis.Waffle = (() => {
         const keys=wireVertices(i.points).map(node); for(const k of keys.slice(1))join(keys[0],k);
         wires.push([i,keys[0]]); if(i.net)names.push([keys[0],i.net]);
       }
-      if (i.kind==="junction") node([i.x,i.y]);
-      if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) names.push([node([i.x,i.y]),i.text]);
+      if (i.kind==="junction") tags.push([node([i.x,i.y]),i.id]);
+      if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) {const k=node([i.x,i.y]);if(i.text)names.push([k,i.text]);tags.push([k,i.id]);}
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
-      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(name)names.push([k,name]);else entryNodes.add(k);}
+      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);if(name)names.push([k,name]);else entryNodes.add(k);}
     }
     // Index connection locations by axis for the common orthogonal case.
     const rows=new Map(),cols=new Map();
@@ -983,8 +1191,9 @@ globalThis.Waffle = (() => {
     for(const [k,name] of names)group(k).names.add(name);
     for(const c of contacts)group(c.key).pins.push(c);
     for(const [w,k] of wires)group(k).wires.push(w);
-    const byPin=new Map(),byWire=new Map(),nets=[],autoNames=new Set();
-    for(const g of groups.values()){
+    const byPin=new Map(),byWire=new Map(),byTag=new Map(),wireGroup=new Map(),nets=[],autoNames=new Set(),rootNet=new Map();
+    for(const [root,g] of groups){
+      for(const w of g.wires)wireGroup.set(w.id,root);
       if(g.pins.length<2 && !g.wires.length && !g.names.size)continue;
       const first=g.pins[0];
       const name=[...g.names][0] || (first ? autoNetName(doc,g.pins.map(c=>[c.i.ref,c.pin.number]))||"Net-"+first.i.ref+"-"+first.pin.number : "Net-"+(nets.length+1));
@@ -992,9 +1201,12 @@ globalThis.Waffle = (() => {
       if(!g.names.size||name.startsWith("Net")&&isAutoNetName(name,g.pins.map(c=>[c.i.ref,c.pin.number])))autoNames.add(name);
       for(const c of g.pins)byPin.set(c.i.id+"/"+c.pin.number,name);
       for(const w of g.wires)byWire.set(w.id,name);
+      rootNet.set(root,name);
       nets.push({name,pins:g.pins.length,wires:g.wires.length,conflict:g.names.size>1});
     }
-    return {byPin,byWire,nets,autoNames};
+    // byTag: the net each net tag and junction is on (a tag in a name conflict reads the name its net took).
+    for(const [k,id] of tags){const name=rootNet.get(root(k));if(name)byTag.set(id,name);}
+    return {byPin,byWire,byTag,wireGroup,nets,autoNames};
   }
   function sheetEntry(project, doc, defs, host) {
     return globalThis.WaffleUndoStore?.sheetEntry?.(project, doc, defs, host);
@@ -1127,6 +1339,8 @@ globalThis.Waffle = (() => {
     }
     return arms;
   }
+  // Where a schematic object touches a wire electrically: a part's pins, a junction, a net label that is not a
+  // bus label, and the net sources of power ports, ports, off-sheet connectors, sheet entries and harness entries.
   function terminalContacts(item, defs) {
     if (item.kind === "part") return pins(item, defs.get(item.def), "schematic").map(p => p.at);
     if (item.kind === "junction" || item.kind === "netlabel" && !globalThis.WaffleSchObjects?.isBus(item.text)) return [[item.x, item.y]];
@@ -1322,7 +1536,7 @@ globalThis.Waffle = (() => {
     }};
   }
   // Power ports, ports, off sheet connectors, net labels and directives alone on a part's pin turn with it.
-  const tagKinds = new Set(["power", "port", "offsheet", "netlabel", "directive"]);
+  const tagKinds = new Set([...netTagKinds, "directive"]);
   function pinTags(doc, defs, item, selected = new Set([item.id]), query) {
     const ε = wireContactTolerance, out = [];
     for (const {at} of pins(item, defs.get(item.def), "schematic")) {
@@ -1914,6 +2128,7 @@ globalThis.Waffle = (() => {
         if(i.width!=null&&(!xy(i.width)||i.width<0))invalid();
         if(i.kind==="part"&&(i.footprintName!=null&&!str(i.footprintName)||!geometries(defs.get(i.def),d.kind,i)||!str(i.ref)||!str(i.value)))invalid();
         if((i.kind==="label"||i.kind==="netlabel")&&!str(i.text))invalid();
+        if(i.kind==="junction"&&i.auto!==undefined&&i.auto!==true)invalid();
         if(i.autoName!==undefined){
           if(d.kind==="schematic"&&i.kind==="netlabel"){
             const a=i.autoName;
@@ -2029,6 +2244,14 @@ globalThis.Waffle = (() => {
     }
     return dropped;
   }
+  // What a check examined, one shape on every check result (check, dfm_check, list_insights, stress_check, ...): how many
+  // documents and which, how many checks or rules ran and which, and how many objects they read (by default every item
+  // of the documents). No problems is then a pass of named checks over named documents, never of nothing.
+  function examined(documents, checks, objects) {
+    const ids = [...new Set(documents.map(d => typeof d === "string" ? d : d.id))], names = [...new Set(checks)].sort();
+    return {documents: ids.length, checks: names.length, objects: objects ?? documents.reduce((n, d) => n + (d.items?.length || 0), 0),
+      document_ids: ids, check_names: names};
+  }
   // Takes the objects with these ids (a Set) out of a document's list, and returns them in list order. The
   // list stays the same array (the undo journal and the views then follow the removal as a change of those
   // objects, not of the whole list). When the journal places each object (WaffleUndoStore.placeOf), a few
@@ -2047,5 +2270,5 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,boardTransform,transformItem,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,wireVertices,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,terminalContacts,examined};
 })();

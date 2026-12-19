@@ -111,6 +111,8 @@ async function main() {
     await doc("control"); await pin.locator("button[data-item=ground0]").waitFor();
     assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>stack.includes("/crossprobe.js")).length),0,
       "a cold board-to-sheet probe does not compile on the UI thread");
+    assert.ok(await page.evaluate(()=>{const h=WaffleNavHost;return h.highlight()==="GND" && h.highlightMembers(h.doc()).ids.has("earth");}),
+      "the worker's compiled nets scope the probe's highlight");
     await page.evaluate(()=>WafflePower.setMode("off"));
     assert.deepEqual(await page.evaluate(()=>WaffleNavHost.selection()),["earth"]);
     await shot("pcb-cross-probe");
@@ -149,8 +151,34 @@ async function main() {
     });
     await ctrlDouble("local");await doc("other");
     assert.deepEqual(await page.evaluate(()=>WaffleNavHost.selection()),["peer-label"]);
+    // Board to sheet, a part, a pin and a net with no port, label or power object select what resolve() finds when it
+    // compiles here; the pin and the net read the design worker's compiled project instead.
+    const expected=await page.evaluate(async()=>{
+      const h=WaffleNavHost,p=WaffleParts.example(),sch=p.documents.find(d=>d.kind==="schematic"),board=p.documents.find(d=>d.kind==="pcb");
+      const label=sch.items.find(i=>i.kind==="netlabel"&&i.text==="VOUT");
+      sch.items.find(i=>i.kind==="wire"&&i.points.some(([,y])=>y===label.y)&&i.points.some(([x])=>x>label.x)).net="VOUT";
+      sch.items.splice(sch.items.indexOf(label),1); // the wire alone names VOUT
+      WafflePower.setMode("off");await h.replaceProject(p,{force:true,dirty:false});
+      const X=await WaffleLazy.need("WaffleCrossProbe"),defs=h.defs(),r2=board.items.find(i=>i.ref==="R2");
+      const pad=Waffle.pins(r2,defs.get(r2.def),"pcb").find(pin=>pin.number==="2");
+      window.probeTargets={part:X.targetAt(board,defs,r2,null),pin:X.targetAt(board,defs,r2,pad.at),net:{kind:"net",net:"VOUT",docId:board.id}};
+      return Object.fromEntries(Object.entries(probeTargets).map(([kind,t])=>[kind,X.resolve(h.project(),defs,board.id,t)])
+        .map(([kind,{docId,ids,net}])=>[kind,{docId,ids,highlight:net||""}]));
+    });
+    assert.equal(expected.net.ids.length,1,"the net's wire on the sheet");
+    for (const kind of ["part","pin","net"]) {
+      await page.evaluate(async kind=>{
+        const h=WaffleNavHost;await h.selectDocument(probeTargets[kind].docId);h.select([]);h.clearHighlight();
+        compilerCalls.length=0;WaffleCrossProbe.probe(probeTargets[kind]);
+      },kind);
+      await page.waitForFunction(({docId,ids})=>WaffleNavHost.currentId()===docId&&WaffleNavHost.selection().join()===ids.join(),expected[kind]);
+      assert.deepEqual(await page.evaluate(()=>{const h=WaffleNavHost;return {docId:h.currentId(),ids:h.selection(),highlight:h.highlight()};}),expected[kind],
+        "a "+kind+" probe selects what resolve() finds");
+      assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>stack.includes("/crossprobe.js")).length),0,
+        "a "+kind+" probe does not compile on the UI thread");
+    }
     assert.deepEqual(errors,[]);
-    console.log("PASS actual hover, thumbnail, click-through, entry selection, Ctrl+double-click, choices, keyboard, Back/Forward, ignored hierarchical names, power cap, board cross-probe, undo and themes");
+    console.log("PASS actual hover, thumbnail, click-through, entry selection, Ctrl+double-click, choices, keyboard, Back/Forward, ignored hierarchical names, power cap, board cross-probe, undo, themes, and part, pin and portless-net probes off the UI thread");
   } catch (e) {
     if (process.env.CONNECTION_TRACE) console.log(await page.evaluate(()=>({input:window.inputTrace,calls:window.compilerCalls,doc:WaffleNavHost.currentId(),selection:WaffleNavHost.selection(),cam:WaffleNavHost.view().camera(),dialog:document.querySelector("dialog[open]")?.className,status:document.querySelector("#status")?.textContent})),errors);
     throw e;

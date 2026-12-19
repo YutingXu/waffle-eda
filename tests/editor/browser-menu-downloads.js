@@ -33,7 +33,7 @@ module.exports = async function menuDownloads(browser, {
   page.setDefaultTimeout(10000);
   try {
     await page.goto(url);
-    await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
+    await page.getByRole("button",{name:"Try the demo",exact:true}).click();
     await page.getByRole("tab",{name:"Sensor board",exact:true}).click();
     const board = await page.evaluate(() => {
       const {name,items,outline} = WaffleNavHost.doc();
@@ -59,8 +59,8 @@ module.exports = async function menuDownloads(browser, {
       }));
     }
     const evidence = [];
-    for (const [format,label,suffix] of [["kicad","KiCad Netlist…",".net"],
-      ["protel","Protel Netlist…","-protel.net"],["csv","Netlist CSV…",".csv"]]) {
+    for (const [format,label,suffix] of [["kicad","KiCad netlist…",".net"],
+      ["protel","Protel netlist…","-protel.net"],["csv","Netlist CSV…",".csv"]]) {
       const [actual] = await capture(() => menu(page,label,true),suffix);
       const parsed = WaffleNetlist.parse(actual.bytes.toString("utf8"));
       assert.equal(parsed.format,format);
@@ -70,7 +70,7 @@ module.exports = async function menuDownloads(browser, {
       evidence.push(actual);
     }
 
-    const [idx] = await capture(() => menu(page,"IDX Baseline…",true),"-baseline.idx");
+    const [idx] = await capture(() => menu(page,"IDX baseline…",true),"-baseline.idx");
     const baseline = idx.bytes.toString("utf8");
     assert.deepEqual(WaffleIDX.validate(baseline),[]);
     const mechanical = WaffleIDX.read(baseline);
@@ -105,18 +105,18 @@ module.exports = async function menuDownloads(browser, {
     evidence.push(zip);
     if (checkBlank) {
       const unexpected = [];
-      for (const label of ["IDX Baseline…","IDF 3.0 (.emn, .emp)…"]) {
+      for (const label of ["IDX baseline…","IDF 3.0 (.emn, .emp)…"]) {
         const blank = await browser.newPage(pageOptions);
         blank.setDefaultTimeout(10000);
         blank.on("pageerror", error => errors.push(error.message));
         blank.on("download", download => unexpected.push(download.suggestedFilename()));
         try {
           await blank.goto(url);
-          await blank.locator("dialog.sp-dialog[open]").getByRole("button",{name:"New Project…",exact:true}).click();
+          await blank.locator("dialog.sp-dialog[open]").getByRole("button",{name:"New project…",exact:true}).click();
           const dialog = blank.getByRole("dialog",{name:"New project",exact:true});
           const name = "Blank mechanical board";
           await dialog.getByRole("textbox",{name:"New project",exact:true}).fill(name);
-          await dialog.getByRole("button",{name:"Apply",exact:true}).click();
+          await dialog.getByRole("button",{name:"Create",exact:true}).click();
           await blank.waitForFunction(name => WaffleNavHost.project().name === name,name);
           await blank.getByRole("tab",{name:"Board layout",exact:true}).click();
           assert.deepEqual(await blank.evaluate(() => {

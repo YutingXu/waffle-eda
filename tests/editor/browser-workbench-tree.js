@@ -28,6 +28,20 @@ async function editorChrome(browser) {
             const at = rect(button), mid = centre(at), icon = centre(rect(button.querySelector(".icon")));
             return {width:at.width, height:at.height, offset:[mid[0] - icon[0], mid[1] - icon[1], mid[1] - centre(title)[1]]};
           }),
+          // Every pixel column from 8 px before + to 8 px after ⋯, on the centre line and 21 px above and below it:
+          // what a tap there reaches (add, more, the project row, or none of them) and what it lies on.
+          taps:(() => {
+            const [add, more] = document.querySelectorAll(".project-entry:first-child [data-project-menu]"), a = rect(add), m = rect(more);
+            const row = document.querySelector(".project-entry:first-child > .project-tree > summary"), y = a.top + a.height / 2, out = [];
+            const what = (x, dy) => { const n = document.elementFromPoint(x, y + dy);
+              return add.contains(n) ? "add" : more.contains(n) ? "more" : row.contains(n) ? "row" : "none"; };
+            for (let x = Math.floor(a.left) - 8; x < m.right + 8; x++) {
+              const c = x + .5, on = c < a.left ? "before" : c < a.right ? "add" : c < m.left ? "gap" : c < m.right ? "more" : "after";
+              // A column within a pixel of a face's edge may round either way.
+              if (![a.left, a.right, m.left, m.right].some(edge => Math.abs(c - edge) < 1)) out.push({x, on, hit:[-21, 0, 21].map(dy => what(c, dy))});
+            }
+            return out;
+          })(),
           rail:document.querySelectorAll(".panel-rail").length,
           dockMenu:!!document.querySelector("#properties .dock-tab-more[aria-label=Panels]")?.getClientRects().length,
         };
@@ -39,9 +53,28 @@ async function editorChrome(browser) {
       assert.equal(projects.rail,0,"no icon rail on the right edge");
       assert.equal(projects.dockMenu,true);
       assert.equal(projects.actions.length,2);
-      const actionSize = touch ? 44 : 24;
+      // The actions stay compact on touch, so the project name keeps its room (issue 528).
       assert.ok(projects.actions.every(({width, height, offset}) =>
-        width === actionSize && height === actionSize && offset.every(value => Math.abs(value) <= .5)));
+        width === 24 && height === 24 && offset.every(value => Math.abs(value) <= .5)), JSON.stringify(projects.actions));
+      // A tap on a face reaches that face's button, and on touch 21 px above and below it too (the 44 px hit area);
+      // in the gap it reaches one of the two; beside them it reaches neither, and just before + it reaches the project row.
+      const wrong = projects.taps.filter(({on, hit:[up, mid, down]}) => {
+        if (on === "add" || on === "more") return mid !== on || (touch ? up !== on || down !== on : false);
+        if (on === "gap") return touch && [up, mid, down].some(h => h !== "add" && h !== "more");
+        return (on === "before" && mid !== "row") || [up, mid, down].some(h => h === "add" || h === "more");
+      });
+      assert.deepEqual(wrong, [], "each tap reaches the control it lies on");
+      if (touch) {
+        // A tap on the project row just before + toggles the project, not Add.
+        const add = await page.locator(".project-entry:first-child [data-project-menu=add]").boundingBox(), tree = page.locator(".project-entry:first-child > .project-tree");
+        const open = () => tree.evaluate(node => node.open);
+        const was = await open();
+        await page.touchscreen.tap(add.x - 3, add.y + add.height / 2);
+        await page.waitForFunction(was => document.querySelector(".project-entry:first-child > .project-tree").open !== was, was);
+        await page.touchscreen.tap(add.x - 3, add.y + add.height / 2);
+        await page.waitForFunction(was => document.querySelector(".project-entry:first-child > .project-tree").open === was, was);
+        assert.equal(await page.locator(".nav-menu[role=menu]:not([inert])").count(), 0, "no Add menu opened");
+      }
       const launcher = page.getByRole("button", {name:"Insert at pointer", exact:true});
       const glyph = tab => tab.locator(".document-tab-close").evaluate(node => getComputedStyle(node).opacity);
       assert.equal(await launcher.isVisible(),touch);
@@ -162,9 +195,9 @@ async function projectMenus(browser) {
     assert.deepEqual((await state()).targets, [await board.getAttribute("data-doc")]);
     await page.keyboard.press("Escape");
 
-    const file = await page.evaluate(() => Object.fromEntries(["New Project…", "Open…", "Close Project"].map(label =>
+    const file = await page.evaluate(() => Object.fromEntries(["New project…", "Open…", "Close project"].map(label =>
       [label, [...document.querySelectorAll("[data-menu=file] [data-action]")].find(node => node.textContent === label)?.dataset.action])));
-    assert.deepEqual(file, {"New Project…":"new", "Open…":"open", "Close Project":"close-project"});
+    assert.deepEqual(file, {"New project…":"new", "Open…":"open", "Close project":"close-project"});
     await page.evaluate(() => { const host = WaffleNavHost; globalThis.__acts = []; globalThis.__act = host.act; host.act = action => { __acts.push(action); }; });
     const entries = () => menu.evaluate(root => [...root.querySelectorAll(":scope > hr, :scope > .nav-menu-item, :scope > .nav-sub")].map(node =>
       node.tagName === "HR" ? "-" : node.classList.contains("nav-sub")
@@ -263,7 +296,7 @@ async function projectMenuTargets(browser) {
     const addUntitled = page.getByRole("button", {name:"Add to Untitled", exact:true});
     await addUntitled.click();
     const addMenu = page.getByRole("menu", {name:"Add to Untitled", exact:true});
-    assert.equal(await addMenu.getByRole("menuitem", {name:"Close Project", exact:true}).isDisabled(), true);
+    assert.equal(await addMenu.getByRole("menuitem", {name:"Close project", exact:true}).isDisabled(), true);
     await addMenu.locator('[data-menu-action="new"]').press("Enter");
     const newProject = page.getByRole("dialog", {name:"New project", exact:true});
     await newProject.getByRole("button", {name:"Cancel", exact:true}).click();
@@ -290,7 +323,7 @@ async function projectMenuTargets(browser) {
     // Work on the other open project without touching the window that opened it.
     await page.bringToFront();
     await addSecond.press("Enter");
-    await second.getByRole("menuitem", {name:"Add New Schematic…", exact:true}).press("Enter");
+    await second.getByRole("menuitem", {name:"Add new schematic…", exact:true}).press("Enter");
     const sheet = second.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     await sheet.getByRole("textbox").fill("Second project only");
     await sheet.getByRole("button", {name:"Add", exact:true}).click();
@@ -300,7 +333,7 @@ async function projectMenuTargets(browser) {
     const scope = second.getByRole("menuitem", {name:"Connections: Global", exact:true});
     await scope.click();
     const connections = second.getByRole("dialog", {name:"Cross-sheet connections", exact:true});
-    await connections.getByLabel("Net identifier scope").selectOption("hierarchical");
+    await connections.locator("input[name=project-net-scope][value=hierarchical]").check();
     await connections.getByRole("button", {name:"Apply", exact:true}).click();
     assert.deepEqual(await state(page), initial);
     const edited = await state(second);
@@ -309,9 +342,9 @@ async function projectMenuTargets(browser) {
     assert.ok(edited.docs.includes("Second project only"));
 
     await addSecond.click();
-    await second.getByRole("menuitem", {name:"Close Project", exact:true}).click();
-    const confirm = second.getByRole("dialog", {name:"Close " + secondName + "?", exact:true});
-    await confirm.getByRole("button", {name:"Discard", exact:true}).click();
+    await second.getByRole("menuitem", {name:"Close project", exact:true}).click();
+    const confirm = second.getByRole("dialog", {name:"Save changes to “" + secondName + "” before closing?", exact:true});
+    await confirm.getByRole("button", {name:"Don’t save", exact:true}).click();
     await second.locator("dialog.sp-dialog[open]").waitFor();
     assert.deepEqual(await state(page), initial);
 
@@ -326,6 +359,35 @@ async function projectMenuTargets(browser) {
     });
     await page.getByRole("button", {name:"Add to Replacement fixture", exact:true}).waitFor();
     assert.equal(await page.getByRole("dialog", {name:"Add schematic sheet", exact:true}).count(), 0);
+    // Undoing that Open brings the first project back with no Open of its own: a menu opened on the replacement
+    // stays inert all the same. (Had its command run, its dialog would cover the page before the next menu.)
+    await page.getByRole("button", {name:"Add to Replacement fixture", exact:true}).click();
+    await page.evaluate(() => {
+      const action = document.querySelector('.nav-menu:not([inert]) [data-menu-action="add-schematic"]');
+      WaffleNavHost.historyGo(-1);
+      action.click();
+    });
+    await addFirst.waitFor();
+    // Add New Schematic waits on its name dialog. A refresh of the same project meanwhile replaces the project
+    // object, and Add still adds the sheet; with another project in its place, Add adds nothing and says so.
+    const addSheet = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
+    const askSheet = async () => {
+      await addFirst.click();
+      await page.getByRole("menuitem", {name:"Add new schematic…", exact:true}).click();
+      await addSheet.waitFor();
+      assert.equal(await addSheet.count(), 1);
+    };
+    await askSheet();
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.clone(WaffleNavHost.project()), {workspaceMirror:true, force:true}));
+    await addSheet.getByRole("textbox").fill("After refresh");
+    await addSheet.getByRole("button", {name:"Add", exact:true}).click();
+    await page.getByRole("treeitem", {name:"After refresh", exact:true}).waitFor();
+    await askSheet();
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.project("Third fixture"), {force:true, copy:true, dirty:false}));
+    await addSheet.getByRole("textbox").fill("Not added");
+    await addSheet.getByRole("button", {name:"Add", exact:true}).click();
+    await page.waitForFunction(() => document.getElementById("status")?.textContent.includes("The project changed."));
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.project().documents.length]), ["Third fixture", 2]);
   } finally {
     await page.context().close();
   }

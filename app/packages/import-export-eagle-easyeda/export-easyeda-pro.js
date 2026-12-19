@@ -1,21 +1,44 @@
 "use strict";
 globalThis.WaffleEasyEDAProWriter = (() => {
-  const basic={Top:1,Bottom:2,Silk:3,"Bottom silk":4,"Top mask":5,"Bottom mask":6,"Top paste":7,"Bottom paste":8,"Mechanical 13":9,"Mechanical 14":10,Outline:11,Multi:12,Mechanical:13};
+  // Layer numbers and units (10 mil on the sheet, 1 mil on the board) are the importer's (import-easyeda.js).
+  const tables=()=>WaffleEasyEDAImport.tables;
   const titles={1:"TOP",2:"BOTTOM",3:"TOP_SILK",4:"BOTTOM_SILK",5:"TOP_SOLDER_MASK",6:"BOTTOM_SOLDER_MASK",7:"TOP_PASTE_MASK",8:"BOTTOM_PASTE_MASK",9:"TOP_ASSEMBLY",10:"BOTTOM_ASSEMBLY",11:"OUTLINE",12:"MULTI",13:"DOCUMENT"};
   const palette={1:"#ff0000",2:"#0000ff",3:"#ffcc00",4:"#33cc66",11:"#cc00cc"};
   const types={0:1,1:3,2:2,4:0,7:4}, loc=i=>[i.x,i.y];
   const encode=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
   const uuid=key=>WaffleSourceFile.sha256(WaffleZip.utf8(key)).slice(0,32);
+  // Library files are named by what they hold, so a reopened, unchanged project saves to the same bytes:
+  // pins and pads by their geometry, without their record IDs (model.js terminalGeometry).
+  const content=v=>JSON.stringify(v,(k,x)=>k==="id"?undefined:x);
+  const terminals=(owner,key)=>owner && {...owner,[key]:owner[key]?.map(Waffle.terminalGeometry)};
   const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,0,0];
   const lineStyle=["LINESTYLE","st1",null,0,"",1];
+  // Line type 1 is dashed (ESCH_PrimitiveLineType).
+  const dashStyle=["LINESTYLE","st3",null,1,"",1];
   const attr=(id,parent,name,value,p=null,show=false)=>["ATTR",id,parent,name,String(value ?? ""),0,+show,p?.[0]??null,p?.[1]??null,0,"st2",0];
   function packageFiles(c,docs,stem) {
     const files=[], meta={schematics:{},pcbs:{},panels:{},symbols:{},footprints:{},devices:{},boards:{},config:{title:stem,cbbProject:false}};
-    const fpIds=new Map(),symbolIds=new Map(),schematicParents=new Map(),pcbKeys=[];
+    const fpIds=new Map(),symbolIds=new Map(),schematicParents=new Map(),pcbKeys=[],owners=new Map(),sheetIds=new Set();
     // A Pro Device and Unique ID bind a schematic placement to its board
     // footprint. A repeated R1 on a different source board has its own identity.
     const projects=new Map(), links=new Map();
+    // A part read from EasyEDA Pro keeps its Unique ID while no other placement in the package claims it.
+    const claimed=new Map();
+    const uniqueId=(i,fallback,v=i.parameters?.["Unique ID"])=>{
+      if(typeof v!=="string" || !v || claimed.has(v) && claimed.get(v)!==i.id)return fallback;
+      claimed.set(v,i.id);return v;
+    };
+    // A Pro board keeps each component's Unique ID on its COMPONENT row; the Designator ATTR names it.
+    function heldIds(d) {
+      const rows=(c.source(d)?.lines || []).flatMap(line=>{try{const r=JSON.parse(line);return Array.isArray(r)?[r]:[];}catch{return []; /* silent: probe (a line that is no JSON row holds no Unique ID) */}});
+      const byComponent=new Map(rows.filter(r=>r[0]==="COMPONENT").map(r=>[r[1],r[7]?.["Unique ID"]]));
+      return new Map(rows.filter(r=>r[0]==="ATTR" && r[7]==="Designator" && byComponent.get(r[3])).map(r=>[String(r[8]),byComponent.get(r[3])]));
+    }
+    // What a compile mask covers on each sheet (WaffleSchObjects.maskedExport). A linked symbol is the
+    // masked definition, on the schematic and the board alike; a part with no live unit is not linked.
+    const maskPlan=WaffleSchObjects.maskedExport(c.project.documents,c.defs);
     for(const d of docs){
+      const masks=d.kind==="schematic"?maskPlan.of(d):null;
       const src=c.source(d), projectKey=src?.manifest || c.project;
       if(!projects.has(projectKey))projects.set(projectKey,new Map());
       const manifest=src?.manifest, member=src?.path || "", pcb=/(?:^|\/)PCB\/([^/]+)\.epcb$/i.exec(member);
@@ -26,21 +49,25 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         const key=JSON.stringify([group,i.link,i.ref]), def=c.defs.get(i.def);
         if(!groups.has(key))groups.set(key,{key:uuid("instance/"+d.id+"/"+i.id)});
         const pair=groups.get(key);links.set(i.id,pair);
-        if(d.kind==="schematic"){if(pair.sym && pair.sym!==def)pair.ambiguous=true;pair.sym=def;}
-        else{if(pair.pcb)pair.ambiguous=true;pair.pcb=i;pair.fp=def;}
+        if(!pair.kept && (pair.kept=uniqueId(i,null)))pair.key=pair.kept;
+        if(d.kind==="schematic"){
+          const sym=masks.partDef(i,def);
+          if(pair.sym && pair.sym!==sym)pair.ambiguous=true;
+          pair.sym=sym;if(masks.offBoard(i))pair.off=true;
+        }
+        else{if(pair.pcb)pair.ambiguous=true;pair.pcb=i;pair.fp=def;pair.board=d;}
       }
     }
     let seq=0,owner=null,doc;
-    const allIds=new Set();
-    for(const d of docs)for(const line of c.source(d)?.lines || []) {
-      const m=/^\s*\[\s*"(?:LINE|ARC|VIA|PAD|POLY|FILL|POUR)"\s*,\s*"([^"]+)"/.exec(line);if(m)allIds.add(m[1]);
-    }
-    const id=()=>{let k;do{k="e"+(++seq);}while(allIds.has(k));return k;};
+    // A new primitive takes a placeholder id. Once the original records kept verbatim are known,
+    // placeholders are numbered past their ids only, so a reopened, unchanged project numbers alike.
+    const keptIds=new Set();
+    const id=()=>"\u0001"+(++seq)+"\u0002";
     const add=(kind,status,why,count)=>c.add(kind,status,doc,owner,why,count);
-    const sp=p=>[c.round(p[0]/.254),c.round(-p[1]/.254)], bp=p=>[c.round(p[0]/.0254),c.round(-p[1]/.0254)];
-    const mil=n=>c.round(n/.0254);
-    const layerNumber=name=>{const m=/^Inner (\d+)$/.exec(name || "");return basic[name] || (m && +m[1]>=1 && +m[1]<=32?14 + +m[1]:0);};
-    const pack=(name,rows)=>files.push({name,data:encode(rows)});
+    const {U,MIL,proLayer:layerNumber}=tables();
+    const sp=p=>[c.round(p[0]/U),c.round(-p[1]/U)], bp=p=>[c.round(p[0]/MIL),c.round(-p[1]/MIL)];
+    const mil=n=>c.round(n/MIL);
+    const pack=(name,rows)=>files.push({name,rows});
     const header=(type,format,info)=>[["DOCTYPE",type,format],["HEAD",info]];
     function outlinePoints(sh) {
       if(sh.points?.length>=2)return sh.points;
@@ -50,8 +77,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const geo=flag?null:def?.symbol;if(!geo && !flag)return null;
       const name=flag ? "Net flag" : def.name || def.id, key=flag?"easyeda-netflag":def.id;
       if(symbolIds.has(key))return symbolIds.get(key);
-      const sid=uuid("symbol/"+key),kind=flag?18:2;
-      symbolIds.set(key,sid);meta.symbols[sid]={title:name,type:kind,desc:""};
+      const sid=uuid("symbol/"+(flag?key:content([name,terminals(geo,"pins")]))),kind=flag?18:2;
+      symbolIds.set(key,sid);if(meta.symbols[sid])return sid;meta.symbols[sid]={title:name,type:kind,desc:""};
       const rows=[...header("SYMBOL","1.1",{symbolType:kind,originX:0,originY:0,version:"2"}),lineStyle,font];
       const total=Math.max(1, Waffle.unitCount(def) || 1);
       for(let unit=1;unit<=total;unit++){
@@ -65,7 +92,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         for(const sh of part.shapes || []){
           const k=id();let rec;
           if(sh.kind==="path" && sh.points?.length>=2)rec=["POLY",k,sh.points.flatMap(sp),+!!sh.closed,"st1",0];
-          else if(sh.kind==="circle")rec=["CIRCLE",k,...sp(loc(sh)),c.round(sh.r/.254),"st1",0];
+          else if(sh.kind==="circle")rec=["CIRCLE",k,...sp(loc(sh)),c.round(sh.r/U),"st1",0];
           else if(sh.kind==="text")rec=["TEXT",k,...sp(loc(sh)),-(sh.angle || 0),String(sh.text || ""),"st2",0];
           if(rec)rows.push(rec);add("Symbol artwork",rec?"approximated":"dropped",rec?"Geometry retained using Pro schematic artwork styles.":"Unsupported symbol geometry.");
         }
@@ -98,16 +125,20 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const p=ps.map(v=>bp(point(v)));
       if(sh.closed && !Waffle.same(p[0],p.at(-1)))p.push(p[0]);
       if(sh.fill)rows.push(["FILL",id(),0,String(sh.net || ""),layer,mil(sh.width || 0),0,[[...p[0],"L",...p.slice(1).flat()]],0]);
-      else if(sh.kind==="track" || sh.kind==="path")for(let j=1;j<p.length;j++)rows.push(["LINE",id(),0,String(sh.net || ""),layer,...p[j-1],...p[j],mil(sh.width || .15),0]);
+      // A track is copper segments; a drawn path of more points is one polyline, as the importer reads it.
+      else if(sh.kind==="track" || sh.kind==="path" && p.length<3)for(let j=1;j<p.length;j++)rows.push(["LINE",id(),0,String(sh.net || ""),layer,...p[j-1],...p[j],mil(sh.width || .15),0]);
       else rows.push(["POLY",id(),0,String(sh.net || ""),layer,mil(sh.width || .15),[...p[0],"L",...p.slice(1).flat()],0]);
       return true;
     }
-    function footprint(def,bottom=false,mirror=false) {
+    // item: the placed part on board, whose footprint (its chosen alternate, or the default) is written.
+    function footprint(def,bottom=false,mirror=false,item=null,board=null) {
       // Pro board components have no mirror flag: a mirrored part uses its reflected footprint.
-      const fp=Waffle.pcbMirror.placed({mirror},def?.footprint).footprint;if(!fp)return null;
-      const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+"/"+bottom+(mirror?"/mirror":"");
+      const chosen=item?Waffle.placedFootprint(c.defs,item,board):def?.footprint, alternate=item?.footprintName && chosen && chosen!==def.footprint ? "/"+chosen.name : "";
+      const fp=Waffle.pcbMirror.placed({mirror},chosen).footprint;if(!fp)return null;
+      const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+alternate+"/"+bottom+(mirror?"/mirror":"");
       if(fpIds.has(key))return fpIds.get(key);
-      const fid=uuid("footprint/"+key), pads=new Map(), defaultNets=new Map();
+      const fid=uuid("footprint/"+content([name,terminals(fp,"pads"),bottom])), pads=new Map(), defaultNets=new Map();
+      if(meta.footprints[fid]){const same=[...fpIds.values()].find(v=>v.fid===fid);fpIds.set(key,same);return same;}
       const rows=header("FOOTPRINT","1.8",{editorVersion:"2.2",title:name});
       const pt=p=>bottom?[p[0],-p[1]]:p, lay=name=>layerNumber(bottom?({"Bottom":"Top","Bottom silk":"Silk","Bottom mask":"Top mask","Bottom paste":"Top paste"})[name] || name:name);
       for(const p of fp.pads || []){
@@ -122,30 +153,38 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const value={fid,pads,defaultNets};fpIds.set(key,value);meta.footprints[fid]={title:name,type:4,desc:""};pack("FOOTPRINT/"+fid+".efoo",rows);return value;
     }
     function device(def,sid,fp) {
-      const did=uuid("device/"+def.id+"/"+(sid || "")+"/"+(fp?.fid || ""));
+      const did=uuid("device/"+content([def.name,def.value,def.parameters])+"/"+(sid || "")+"/"+(fp?.fid || ""));
       if(!meta.devices[did])meta.devices[did]={title:def.name || def.id,attributes:{...def.parameters,...(sid?{Symbol:sid}:{}),...(fp?{Footprint:fp.fid}:{}),Value:String(def.value || "")},description:""};
       return did;
     }
-    function placement(i,def,side,mirror=false) {
-      const p=links.get(i.id), matched=p && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
+    function placement(i,def,side,mirror=false,board=null,held=null) {
+      const p=links.get(i.id), matched=p && !p.off && !p.ambiguous && p.sym?.symbol && p.fp?.footprint;
       const symbolDef=matched?p.sym:def, footprintDef=matched?p.fp:def;
-      const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror);
-      const key=matched?p.key:uuid("instance/"+i.id);
+      const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror,matched?p.pcb:i,matched?p.board:board);
+      const key=matched?p.key:uniqueId(i,uniqueId(i,uuid("instance/"+i.id),held?.get(i.ref)));
       return {sid,fp,key,did:device(symbolDef,sid,fp),part:(symbolDef.name || symbolDef.id)+"."+(i.unit || i.part || 1)};
     }
     function schematic(d) {
-      const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,font];
+      // EasyEDA has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it.
+      const masks=maskPlan.of(d), dashed=d.items.some(i=>i.kind==="compilemask");
+      const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,...(dashed?[dashStyle]:[]),font];
       const wires=d.items.filter(i=>i.kind==="wire" || i.kind==="bus"), wireIds=new Map(wires.map(w=>[w.id,id()]));
       const on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
       const at=(p,kind="wire")=>wires.find(w=>w.kind===kind && w.points.some((b,n)=>n && on(p,w.points[n-1],b)));
-      const joints=d.items.filter(i=>i.kind==="junction").map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
+      const joints=d.items.filter(i=>i.kind==="junction" && !masks.ids.has(i.id)).map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
       const labelWires=new Map(),named=new Map(), circuit=Waffle.connectivity(d,c.defs);
-      for(const i of d.items)if(i.kind==="netlabel"){
+      for(const i of d.items)if(i.kind==="netlabel" && !masks.ids.has(i.id)){
         const w=at(loc(i)) || at(loc(i),"bus");if(!w)continue;
         labelWires.set(i.id,w);if(!named.has(w.id))named.set(w.id,new Set());named.get(w.id).add(i.text);
       }
       for(const i of d.items){
         c.check();owner=i;let ok=true,why;
+        const masked=masks.plan(i);
+        if(masked && masked.as!=="pinless"){
+          for(const g of masked.items || [])rows.push(g.kind==="label"?["TEXT",id(),...sp(loc(g)),0,g.text,"st2",0]:["POLY",id(),g.points.flatMap(sp),+!!g.closed,g.dash?"st3":"st1",0]);
+          add(i.kind,masked.as==="dropped"?"dropped":"approximated",masked.reason);
+          continue;
+        }
         if(i.kind==="wire" || i.kind==="bus"){
           const k=wireIds.get(i.id), segs=[];
           let current=[];
@@ -169,9 +208,10 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         } else if(i.kind==="label" || i.kind==="text")rows.push(["TEXT",id(),...sp(loc(i)),-(i.angle || 0),String(i.text || ""),"st2",0]);
         else if(i.kind==="graphic" && i.points?.length>=2)rows.push(["POLY",id(),i.points.flatMap(sp),+!!i.closed,"st1",0]);
         else if(i.kind==="part"){
-          const def=c.defs.get(i.def);if(!def?.symbol)ok=false;
+          const def=masks.partDef(i,c.defs.get(i.def));if(!def?.symbol)ok=false;
           else {
             const placed=placement(i,def),k=id(),xy=sp(loc(i));
+            why=masked && masked.reason+(masks.offBoard(i)?" It is not linked to the board, and stays on the BOM: this writer has no way to leave it out.":"");
             const angle=i.mirror?(i.angle || 0):-(i.angle || 0);
             rows.push(["COMPONENT",k,placed.part,...xy,angle,+!!i.mirror,{},0],attr(id(),k,"Device",placed.did),attr(id(),k,"Symbol",placed.sid),attr(id(),k,"Unique ID",placed.key),
               attr(id(),k,"Designator",i.ref,sp(Waffle.world(i.refAt || [-2.54,-2.54],i)),i.showRef!==false),attr(id(),k,"Value",i.value ?? def.value ?? "",sp(Waffle.world(i.valueAt || [-2.54,2.54],i)),i.showValue!==false));
@@ -183,15 +223,19 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         } else ok=false;
         add(i.kind,ok?(why?"approximated":"kept"):"dropped",why || (ok?undefined:"No equivalent editable Pro schematic primitive was emitted."));
       }
-      const source=c.source(d),legacy=/(?:^|\/)SHEET\/([^/]+)\//i.exec(source?.path || "");
-      const identity=uuid("schematic/"+(legacy?legacy[1]:c.project.id || c.project.name));
+      const source=c.source(d),legacy=/(?:^|\/)SHEET\/([^/]+)\/(\d+)\.esch$/i.exec(source?.path || "");
+      // A sheet read from Pro keeps its schematic and sheet identities, unless another source already uses them.
+      const kept=legacy && (owners.get(legacy[1]) ?? source.manifest)===source.manifest;
+      const identity=kept?legacy[1]:uuid("schematic/"+(legacy?legacy[1]:c.project.id || c.project.name));
+      if(kept)owners.set(identity,source.manifest);
       let group=meta.schematics[identity];if(!group)group=meta.schematics[identity]={name:legacy && source.manifest?.schematics?.[legacy[1]]?.name || d.name,sheets:[]};
       if(legacy)schematicParents.set(source.manifest, new Map([...(schematicParents.get(source.manifest) || []),[legacy[1],identity]]));
-      const sheet=group.sheets.length+1;group.sheets.push({id:sheet,name:d.name,uuid:uuid("sheet/"+d.id)});
+      const sheet=group.sheets.length+1, read=kept && source.manifest?.schematics?.[identity]?.sheets?.find(x=>String(x?.id)===legacy[2])?.uuid;
+      group.sheets.push({id:sheet,name:d.name,uuid:typeof read==="string" && !sheetIds.has(read)?read:uuid("sheet/"+d.id)});sheetIds.add(group.sheets.at(-1).uuid);
       pack("SHEET/"+identity+"/"+sheet+".esch",rows);
     }
     function pcb(d) {
-      const out=[],nets=new Set(), usedLayers=new Set([1,2,3,4,11,12]);
+      const out=[],nets=new Set(), usedLayers=new Set([1,2,3,4,11,12]), held=heldIds(d);
       const layer=name=>{const l=layerNumber(name);if(l)usedLayers.add(l);return l;};
       const pcbAttr=(parent,key,val,l=3,x=null,y=null,show=false)=>["ATTR",id(),0,parent,l,x,y,key,String(val??""),0,+show,"default",45,6,0,0,3,0,0,0,0,0];
       for(const i of d.items){
@@ -201,12 +245,12 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         }
         const net=String(i.net || "");if(net)nets.add(net);
         const raw=c.source(d)?.record(i);
-        if(raw){const r=JSON.parse(raw);if(!r[2] && (r[0]!=="VIA" || !r[4]) && ["LINE","ARC","PAD","VIA","POLY","FILL","POUR"].includes(r[0])){out.push(r);if(i.layer)layer(i.layer);add(i.kind,"kept","Verified unchanged original Pro record retained.");continue;}}
+        if(raw){const r=JSON.parse(raw);if(!r[2] && (r[0]!=="VIA" || !r[4]) && ["LINE","ARC","PAD","VIA","POLY","FILL","POUR"].includes(r[0])){out.push(r);keptIds.add(String(r[1]));if(i.layer)layer(i.layer);add(i.kind,"kept","Verified unchanged original Pro record retained.");continue;}}
         const l=layer(i.layer || "Top");
         if(i.kind==="part"){
-          const def=c.defs.get(i.def);if(!def?.footprint)ok=false;
+          const def=c.defs.get(i.def);if(!Waffle.placedFootprint(c.defs,i,d))ok=false;
           else{
-            const placed=placement(i,def,i.layer,i.mirror===true),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
+            const placed=placement(i,def,i.layer,i.mirror===true,d,held),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
             out.push(["COMPONENT",k,0,l,...bp(loc(i)),-(i.angle||0),{"Unique ID":placed.key},0,null],pcbAttr(k,"Device",placed.did),pcbAttr(k,"Footprint",fp.fid),
               pcbAttr(k,"Designator",i.ref,silk,...bp(Waffle.world(i.refAt || [-2,-2],i)),i.showRef!==false),pcbAttr(k,"Value",i.value ?? def.value ?? "",silk,...bp(Waffle.world(i.valueAt || [-2,2],i)),i.showValue!==false));
             for(const [number,pids] of fp.pads){const value=i.pinNets?.[number] || fp.defaultNets.get(number);if(value){nets.add(value);for(const pid of pids)out.push(["PAD_NET",k,number,String(value),pid]);}}
@@ -230,7 +274,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const rows=[...header("PCB","1.8",{editorVersion:"2.2",importFlag:0}),["CANVAS",0,0,"mil",5,5,5,5,1,1,2,0,5]];
       for(const l of [...usedLayers].sort((a,b)=>a-b)){const title=titles[l] || "INNER_"+(l-14);rows.push(["LAYER",l,title,title,3,palette[l] || "#bbbbbb",1,palette[l] || "#777777",.5]);}
       for(const name of nets)rows.push(["NET",name,null,null,1,null,0,null]);
-      const idPCB=uuid("pcb/"+d.id);meta.pcbs[idPCB]=d.name;const source=c.source(d),legacy=/(?:^|\/)PCB\/([^/]+)\.epcb$/i.exec(source?.path || "");pcbKeys.push({id:idPCB,source:source?.manifest,key:legacy?.[1]});pack("PCB/"+idPCB+".epcb",[...rows,...out]);
+      const source=c.source(d),legacy=/(?:^|\/)PCB\/([^/]+)\.epcb$/i.exec(source?.path || "");
+      const idPCB=legacy && !meta.pcbs[legacy[1]]?legacy[1]:uuid("pcb/"+d.id);meta.pcbs[idPCB]=d.name;pcbKeys.push({id:idPCB,source:source?.manifest,key:legacy?.[1]});pack("PCB/"+idPCB+".epcb",[...rows,...out]);
       const rules=c.rules(d);
       if(rules)add("Board design rules","dropped","Pro rule definitions are not written; configure the destination board rules before fabrication.",rules.list?.length || 1);
     }
@@ -246,8 +291,11 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     }
     for(const schematic of groups)if(!claimedGroups.has(schematic))board("Board"+(boards.size+1),{schematic});
     meta.boards=Object.fromEntries(boards);
-    files.unshift({name:"project.json",data:JSON.stringify(meta,null,2)});
-    return {name:stem+".epro",bytes:WaffleZip.create(files,{date:c.options.date})};
+    const named=[];
+    for(let j=1,k=0;j<=seq;j++){do k++;while(keptIds.has("e"+k));named[j]="e"+k;}
+    const number=v=>typeof v==="string"?v.replace(/^\u0001(\d+)\u0002$/,(_,j)=>named[j]):Array.isArray(v)?v.map(number):v;
+    const members=[{name:"project.json",data:JSON.stringify(meta,null,2)},...files.map(f=>({name:f.name,data:encode(f.rows.map(number))}))];
+    return {name:stem+".epro",bytes:WaffleZip.create(members,{date:c.options.date})};
   }
   function write(c) {
     return c.scope==="documents" ? c.docs.map(d=>packageFiles(c,[d],c.stems.get(d.id))) :

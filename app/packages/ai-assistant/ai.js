@@ -157,50 +157,28 @@ globalThis.WaffleAI=(()=>{
     ];
   }
   function open(ctx){
-    const mk=(tag,t,cl)=>WaffleNavCommon.el(tag, t, cl);
-    const dlg=mk("dialog",null,"work-dialog ui-dialog ai-integration-dialog"),title=mk("h2","AI integration"),content=mk("div"),body=mk("div",null,"ai-settings-body"),msg=mk("p",null,"ui-status-line"),footer=mk("div",null,"work-actions");
-    const button=(text,run,variant="secondary",size)=>{
-      if(globalThis.WaffleUI?.nativeButton)return WaffleUI.nativeButton(text,run,null,null,{variant,size});
-      const b=mk("button",text,"ui-button");b.type="button";b.dataset.variant=variant;if(size)b.dataset.size=size;b.onclick=run;return b;
-    };
-    const settingRow=(label,help,control,id)=>{
-      const row=mk("div",null,"ui-settings-row"),lbl=mk(id?"label":"span",label,"ui-settings-label"),slot=mk("div",null,"ui-settings-control");
-      if(id)lbl.setAttribute("for",id);
-      row.append(lbl);
-      if(help)row.append(mk("span",help,"ui-settings-help"));
-      slot.append(control);row.append(slot);
-      return row;
-    };
-    const close=button("Close",()=>dlg.close());msg.setAttribute("role","alert");content.append(body,msg);dlg.append(title,content,footer);
-    dlg.onclose=()=>dlg.remove();
-    body.append(mk("p","Connect an MCP client to a saved project to inspect components and nets, check connectivity, or explain Altium rules. Review proposed edits here.","ui-settings-note"));
+    const K=globalThis.WaffleUIKit,mk=(tag,t,cl)=>WaffleNavCommon.el(tag, t, cl);
+    const button=(text,run,variant="secondary",size)=>K.button(text,{variant,size,run});
     const os=platform(),cmd=pythonFor(os),placeholder=placeholderFor(os);
     let pythonScript=os==="windows"?"C:\\path\\to\\Waffle\\mcp\\server.py":"/absolute/path/to/Waffle/mcp/server.py";
     if(globalThis.location?.protocol==="file:"){try{pythonScript=fileUrlPath(location.href);}catch{}}
     pythonScript=globalThis.WaffleHost?.mcpServerPath||pythonScript;
-    const access=mk("select",null,"ui-field");access.id="ai-saved-access";access.setAttribute("aria-label","Saved project access");
-    for(const [v,t] of [["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"],["full","Full trust (writes + harness workspace roots)"]])access.add(new Option(t,v));
-    const wsInput=mk("input",null,"ui-field");
-    wsInput.id="ai-workspace-root";wsInput.type="text";wsInput.value="";wsInput.placeholder=os==="windows"?"C:\\path\\to\\designs (optional workspace root)":"/path/to/designs (optional workspace root)";
-    wsInput.spellcheck=false;wsInput.autocomplete="off";wsInput.setAttribute("aria-label","Workspace root folder");
+    const access=K.select([["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"],["full","Full trust (writes + harness workspace roots)"]],{label:"Saved project access"});
+    const wsInput=K.field({placeholder:os==="windows"?"C:\\path\\to\\designs (optional workspace root)":"/path/to/designs (optional workspace root)",label:"Workspace root folder"});
+    wsInput.spellcheck=false;wsInput.autocomplete="off";
     const configuration=(path,ws)=>JSON.stringify({mcpServers:{"waffle-eda":{command:cmd,args:serverArgs(pythonScript,path||(ws?"":placeholder),access.value,ws)}}},null,2);
-    const input=mk("input",null,"ui-field"), output=mk("pre",null,"ai-code-block"), copy=button("Copy configuration",null,"secondary","sm"), status=mk("span",null,"ui-status-line");
-    input.id="ai-saved-project";input.type="text";input.value=globalThis.WaffleHost?.projectPath||"";input.placeholder=os==="windows"?"C:\\path\\to\\Design.waffle (or .PrjPcb / .kicad_pro)":"/path/to/Design.waffle (or .PrjPcb / .kicad_pro)";
-    input.spellcheck=false;input.autocomplete="off";input.setAttribute("data-project-path","");input.setAttribute("aria-label","Saved project");
-    output.setAttribute("data-config-preview","");copy.setAttribute("data-copy-config","");
-    status.setAttribute("data-copy-status","");status.setAttribute("role","status");
-
-    const accessGroup=mk("section",null,"ui-settings-group");
-    accessGroup.append(
-      mk("h3","Server access","ui-settings-group-title"),
-      settingRow("Saved project access","Choose whether clients can read, propose edits, write in place, or use full workspace trust.",access,access.id),
-      settingRow("Saved project","Absolute path to a .waffle project or foreign Altium/KiCad design (optional if workspace root is set).",input,input.id),
-      settingRow("Workspace root","Optional folder granted for multi-project switching and eval-kit block extraction.",wsInput,wsInput.id)
-    );
-    const details=mk("details",null,"connection-card ai-raw-config");
-    const rawActions=mk("div",null,"ai-code-actions");rawActions.append(status,copy);
-    details.append(mk("summary","Client configuration"),output,rawActions);
-    accessGroup.append(details);
+    const input=K.field({placeholder:os==="windows"?"C:\\path\\to\\Design.waffle (or .PrjPcb / .kicad_pro)":"/path/to/Design.waffle (or .PrjPcb / .kicad_pro)",label:"Saved project"});
+    input.spellcheck=false;input.autocomplete="off";input.setAttribute("data-project-path","");
+    const output=K.codeBlock(""),copy=button("Copy configuration",null,"quiet","sm"),status=K.statusLine("");
+    output.setAttribute("data-config-preview","");copy.setAttribute("data-copy-config","");status.setAttribute("data-copy-status","");
+    const say=(line,text)=>{line.querySelector(".ui-status-text").textContent=text;};
+    // The two disclosures sit where they were: the raw configuration after Server access (closed), the setup steps
+    // after the client select (open). Their copy buttons act on the whole section, so they sit on its heading row.
+    const serverAccess=K.section("Server access",{},
+      K.propRow("Access",access,{help:"Choose whether clients can read, propose edits, write in place, or use full workspace trust."}),
+      K.propRow("Saved project",input,{help:"Absolute path to a .waffle project or foreign Altium/KiCad design (optional if workspace root is set)."}),
+      K.propRow("Workspace root",wsInput,{help:"Optional folder granted for multi-project switching and eval-kit block extraction."}));
+    const rawConfig=K.section("Client configuration",{collapsible:true,open:false,actions:[copy]},output,status);
 
     function update(){
       const path=input.value.trim(), ws=wsInput.value.trim();
@@ -209,32 +187,24 @@ globalThis.WaffleAI=(()=>{
       const hasTarget=Boolean(path||ws||access.value==="full");
       output.textContent=configuration(path,ws);
       copy.disabled=!(okPath&&okWs&&hasTarget&&!foreignWrite);
-      status.textContent=(path&&!okPath)?"Enter an absolute path to a .waffle project folder/manifest or foreign Altium/KiCad/Eagle/EasyEDA design."
+      say(status,(path&&!okPath)?"Enter an absolute path to a .waffle project folder/manifest or foreign Altium/KiCad/Eagle/EasyEDA design."
         :(ws&&!okWs)?"Enter an absolute workspace directory path."
         :foreignWrite?"Foreign designs open read-only: choose Read only / Propose, or leave Saved project blank and pass a Workspace root."
-        :(!hasTarget)?"Enter a project path, workspace root, or select Full trust.":"";
+        :(!hasTarget)?"Enter a project path, workspace root, or select Full trust.":"");
     }
-    const clientGroup=mk("section",null,"ui-settings-group");
-    const pick=mk("select",null,"ui-field");pick.id="ai-mcp-client";pick.setAttribute("aria-label","MCP client");
-    const setup=mk("details",null,"connection-card mcp-setup ai-setup"),where=mk("p",null,"ui-settings-note"),steps=mk("ol",null,"ai-steps"),pre=mk("pre",null,"ai-code-block"),note=mk("p",null,"ui-settings-note"),row=mk("div",null,"ai-code-actions"),said=mk("span",null,"ui-status-line");
-    setup.open=true;
+    const pick=K.select([],{label:"MCP client"});
+    const where=mk("p"),steps=mk("ol",null,"ai-steps"),pre=K.codeBlock(""),note=mk("p"),said=K.statusLine("");
     let list=[],alt=false;
     const copyText=async text=>{try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(text);return true;}catch{const t=mk("textarea");t.value=text;document.body.append(t);t.select();let ok=false;try{ok=document.execCommand?.("copy")===true;}catch{}t.remove();return ok;}};
-    const copyBtn=button("Copy",async()=>{said.textContent=await copyText(pre.textContent)?"Copied. Paste it where shown above.":"Select the text and copy it.";},"secondary","sm");
+    const copyBtn=button("Copy",async()=>{say(said,await copyText(pre.textContent)?"Copied. Paste it where shown above.":"Select the text and copy it.");},"quiet","sm");
     const altBtn=button("",()=>{alt=!alt;show();},"quiet","sm");
-    row.append(said,altBtn,copyBtn);
-    setup.append(mk("summary","Setup instructions"),where,steps,pre,row,note);
-    clientGroup.append(
-      mk("h3","Set up an AI client","ui-settings-group-title"),
-      settingRow("MCP client","Generates the configuration snippet for your client.",pick,pick.id),
-      setup
-    );
+    const setup=K.section("Setup instructions",{collapsible:true,actions:[altBtn,copyBtn]},where,steps,pre,said,note);
     function show(){
       const c=list.find(x=>x.id===pick.value)||list[0];if(!c)return;
       where.textContent="Goes in: "+(alt&&c.alternate?c.alternate.label+" in the project folder":c.file);
       steps.replaceChildren(...c.steps.map(t=>mk("li",t)));pre.textContent=alt&&c.alternate?c.alternate.text:c.text;
       note.textContent=c.note||"Waffle does not edit other apps' settings: copy this and add it yourself.";
-      altBtn.hidden=!c.alternate;altBtn.textContent=alt?"Show command":"Show "+(c.alternate?.label||"");said.textContent="";
+      altBtn.hidden=!c.alternate;altBtn.textContent=alt?"Show command":"Show "+(c.alternate?.label||"");say(said,"");
     }
     pick.onchange=()=>{alt=false;show();};
     function refreshClients(){
@@ -242,59 +212,50 @@ globalThis.WaffleAI=(()=>{
       list=clients({serverPath:pythonScript,access:access.value,projectPath:validProjectPath(p)?p:"",workspaceRoot:validProjectPath(ws)?ws:""});
       if(!pick.options.length)for(const c of list)pick.add(new Option(c.name,c.id));pick.value=keep||list[0].id;show();
     }
-    body.append(accessGroup,clientGroup,mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI Assistant.","ui-settings-note ai-assistant-note"));
     input.addEventListener("input",refreshClients);
     wsInput.addEventListener("input",()=>{update();refreshClients();});
     access.onchange=()=>{update();refreshClients();};
     input.oninput=update;update();refreshClients();
     copy.onclick=async()=>{
       if(copy.disabled)return;
-      try{if(!globalThis.navigator?.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(output.textContent);status.textContent="Copied";}
+      try{if(!globalThis.navigator?.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(output.textContent);say(status,"Copied");}
       catch{
         const selection=window.getSelection?.();if(selection && document.createRange){const range=document.createRange();range.selectNodeContents(output);selection.removeAllRanges();selection.addRange(range);}
         let copied=false;try{copied=document.execCommand?.("copy")===true;}catch{}
-        status.textContent=copied?"Copied":"Select the configuration and use Copy.";
+        say(status,copied?"Copied":"Select the configuration and use Copy.");
       }
     };
-    const review=button("Review proposal…",async()=>{try{
-      const f=await ctx.pickFile([".waffle-ai"]);if(!f)return;const proposal=JSON.parse(await f.text());
+    const fail=e=>{d.update({status:K.statusLine(e.message,{tone:"danger"})});};
+    // Review proposal… turns the dialog into the review of the chosen proposal, in the same frame.
+    const review=async()=>{try{
+      const f=await ctx.pickFile([".waffle-ai"]);if(!f)return false;const proposal=JSON.parse(await f.text());
       if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Open the proposal again.");
       await prepareFolderProposal(ctx,proposal);
-      if(!dlg.open)return;
+      if(!d.open)return false;
       const second=v2(proposal),size=100,first=second?P().inspect(proposal,ctx.project,size):inspect(proposal,ctx.project);
       const total=second?proposal.ops.length:first.length,excluded=new Set();let offset=0;
-      body.replaceChildren();title.textContent="Review proposed edits";msg.textContent="";
+      const body=[];
+      d.querySelector(".ui-dialog-title").textContent="Review proposed edits";
       const ver=second?verificationSummary(proposal):null;
       if(ver){
-        let notice;
-        if(globalThis.WaffleUIKit?.notice){
-          notice=WaffleUIKit.notice({tone:ver.tone,title:ver.headline,live:true});
-          const box=notice.querySelector(".ui-notice-text")||notice;
-          for(const text of ver.lines)box.append(mk("p",text,"ui-settings-note"));
-        } else {
-          notice=mk("div",null,"ui-notice");notice.dataset.tone=ver.tone;
-          const dot=mk("span",null,"ui-dot");dot.dataset.tone=ver.tone;
-          const box=mk("div",null,"ui-notice-text");
-          box.append(mk("span",ver.headline,"ui-notice-title"));
-          for(const text of ver.lines)box.append(mk("p",text,"ui-settings-note"));
-          notice.append(dot,box);
-        }
-        body.append(notice);
-      } else if(second&&proposal.summary)body.append(mk("p",typeof proposal.summary==="string"?proposal.summary:proposal.tool||"Proposed edits","side-note"));
+        const notice=K.notice({tone:ver.tone,title:ver.headline,live:true});
+        const box=notice.querySelector(".ui-notice-text")||notice;
+        for(const text of ver.lines)box.append(mk("p",text,"ui-settings-note"));
+        body.push(notice);
+      } else if(second&&proposal.summary)body.push(mk("p",typeof proposal.summary==="string"?proposal.summary:proposal.tool||"Proposed edits","side-note"));
       const list=mk("div"),status=mk("p",null,"side-note");status.setAttribute("role","status");
       const previous=button("Previous changes",()=>page(offset-size)),next=button("Next changes",()=>page(offset+size));
-      body.append(list,status);
-      if(total>size)body.append(previous,next);
-      const applyButton=button("Apply selected",async()=>{try{
+      body.push(list,status);
+      if(total>size)body.push(previous,next);
+      const applyAction={label:"Apply selected",role:"primary",default:false,run:async()=>{try{
         const selected=second?proposal.ops.map((_,i)=>i).filter(i=>!excluded.has(i)):first.filter((_,i)=>!excluded.has(i)).map(x=>x.row);
-        if(!selected.length)return;
-        applyButton.disabled=true;
+        if(!selected.length)return false;
+        applyAction.button.disabled=true;
         if(ctx.folderProject||proposal.format2_base)await prepareFolderProposal(ctx,proposal);
         const count=await (second?apply(ctx,proposal,selected):apply(ctx,{...proposal,changes:selected}));
-        if(!count){msg.textContent="The edit was blocked. Check the document's edit lock and revision, then try again.";return;}
-        dlg.close();ctx.info(count+" proposed edits applied");
-      }catch(e){msg.textContent=e.message;}finally{if(dlg.open)summary();}},"primary");
-      applyButton.dataset.uiDefault="false";
+        if(!count){fail(Error("The edit was blocked. Check the document's edit lock and revision, then try again."));return false;}
+        ctx.info(count+" proposed edits applied");
+      }catch(e){fail(e);return false;}finally{if(d.open)summary();}}};
       function page(start){
         try{
           const rows=!start?first:second?P().inspect(proposal,ctx.project,size,start):first.slice(start,start+size);
@@ -306,17 +267,18 @@ globalThis.WaffleAI=(()=>{
             line.append(mk("small",second?r.detail:r.d.name+"   "+r.row.before+" → "+r.row.after));l.append(cb,line);list.append(l);
           });
           summary();
-        }catch(e){msg.textContent=e.message;applyButton.disabled=true;}
+        }catch(e){fail(e);applyAction.button.disabled=true;}
       }
-      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+total+" changes · "+(total-excluded.size)+" selected";applyButton.disabled=excluded.size===total;}
-      footer.replaceChildren(close,applyButton);page(0);
-      WaffleShell.adoptDialog(dlg,{actions:footer});
-      (list.querySelector("input")||close).focus({preventScroll:true});
-    }catch(e){msg.textContent=e.message;}},"primary");
-    review.dataset.uiDefault="false";
-    footer.append(close,review);
-    WaffleShell.adoptDialog(dlg,{title,body:content,actions:footer,initialFocus:access});
-    document.body.append(dlg);dlg.showModal();
+      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+total+" changes · "+(total-excluded.size)+" selected";applyAction.button.disabled=excluded.size===total;}
+      d.update({body,status:"",actions:[{label:"Close",role:"dismiss"},applyAction]});page(0);
+      (list.querySelector("input")||d.querySelector(".ui-split-foot-end button")).focus({preventScroll:true});
+    }catch(e){fail(e);}return false;};
+    // Enter in a field changes nothing, as before the builder: the primary only closes the dialog.
+    const d=WaffleShell.dialog({title:"AI integration",frame:"banded",labelWidth:120,initialFocus:access,
+      body:[mk("p","Connect an MCP client to a saved project to inspect components and nets, check connectivity, or explain Altium rules. Review proposed edits here."),
+        serverAccess,rawConfig,K.section("Set up an AI client",{},K.propRow("MCP client",pick,{help:"Generates the configuration snippet for your client."})),setup,
+        mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI assistant.")],
+      actions:[{label:"Review proposal…",role:"utility",run:review},{label:"Close",role:"primary",default:false}]});
   }
   return {open,inspect,apply,clients,verificationSummary,prepareFolderProposal,bindEditorProposal};
 })();

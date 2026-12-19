@@ -1,13 +1,5 @@
-/* Drawing documents (app/drawing.js): the Add Drawing / Add View dialogs and the Properties panel
-   sections for a drawing. Extends .work-dialog and .work-form; Properties rows are the library's .ui-prop-row. */
-.drawing-dialog {width:min(460px,calc(100vw - 32px))}
-.drawing-form {display:grid;gap:var(--s-6)}
-.drawing-row {display:grid;grid-template-columns:minmax(96px,120px) minmax(0,1fr);align-items:center;gap:var(--s-2) var(--s-8);min-height:var(--ctl-h)}
-.drawing-row > span {color:var(--ink)}
-.drawing-dialog select,.drawing-dialog input:not([type=number]) {width:100%;min-width:0}
+/* Drawing documents (drawing.js): the Properties panel sections for a drawing; its rows are the library's .ui-prop-row. */
 .drawing-hint {margin:0;color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
-.drawing-status {min-height:1.2em;margin:0;color:var(--error);font-size:var(--fs-12)}
-.drawing-status:empty {display:none}
 /* Properties panel. */
 .drawing-actions {display:flex;flex-wrap:wrap;gap:var(--s-4);margin:var(--s-4) 0}
 .drawing-sheet {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);align-items:center;gap:var(--s-4);margin:var(--s-6) 0;padding-bottom:var(--s-6);border-bottom:1px solid var(--line)}
@@ -28,17 +20,6 @@
 .drawing-check {display:inline-flex;align-items:center;gap:var(--s-4);color:var(--ink);font-size:var(--fs-12);min-height:var(--ctl-h-sm)}
 .drawing-check input {accent-color:var(--accent)}
 .drawing-warning {margin:var(--s-4) 0}
-/* Title Block Editor and Templates dialogs (placement only; controls come from shell/ui). */
-.drawing-tb-dialog {width:min(620px,calc(100vw - 32px))}
-.drawing-tb-body {display:grid;gap:var(--s-8);max-height:min(72vh,620px);overflow-y:auto}
-.drawing-tb-preview-wrap {padding-bottom:var(--s-6);border-bottom:1px solid var(--line)}
-.drawing-tb-preview {display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:var(--r-sm)}
-.drawing-tb-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-4) var(--s-12)}
+/* Title block editor: a custom field's label, its value and its remove button on one line. */
 .drawing-tb-custom-list {display:grid;gap:var(--s-4)}
 .drawing-tb-custom-row {display:grid;grid-template-columns:minmax(96px,1fr) minmax(120px,1.4fr) auto;align-items:center;gap:var(--s-4)}
-.drawing-tpl-dialog {width:min(540px,calc(100vw - 32px))}
-.drawing-tpl-body {display:grid;gap:var(--s-8);max-height:min(70vh,560px);overflow-y:auto}
-.drawing-tpl-list {max-height:260px;overflow-y:auto}
-@media (max-width:560px) {
-  .drawing-tb-grid {grid-template-columns:minmax(0,1fr)}
-}

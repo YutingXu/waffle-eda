@@ -8,14 +8,14 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 const TOOLS = [
-  ["board-shape", "board-shape", "Board Shape"],
-  ["via-fence", "via-fence", "Via Fencing"],
-  ["component-classes", "component-classes", "Component Classes"],
+  ["board-shape", "board-shape", "Board shape"],
+  ["via-fence", "via-fence", "Via fencing"],
+  ["component-classes", "component-classes", "Component classes"],
   ["panelize", "panelize", "Panelize"],
-  ["eco", "eco", "Update PCB from Schematics"],
-  ["si-analysis", "si", "Signal Integrity"],
-  ["pdn-analysis", "pdn", "PDN Analyzer"],
-  ["thermal-map", "thermal", "Thermal Analysis"],
+  ["eco", "eco", "Update PCB from schematics"],
+  ["si-analysis", "si", "Signal integrity"],
+  ["pdn-analysis", "pdn", "PDN analyser"],
+  ["thermal-map", "thermal", "Thermal analysis"],
 ];
 
 async function testToolLiveDesign(browser) {
@@ -61,6 +61,26 @@ async function testToolLiveDesign(browser) {
       assert.equal(await page.evaluate(id => WaffleToolSurface.list().includes(id), id), false, id + " closes");
     }
 
+    // 1b. Closing Component Classes after filtering its members removes every editor listener it
+    //     added and disposes the filter's query field (#376: onClose threw before its teardown).
+    await page.evaluate(() => {
+      const H = WaffleNavHost, on = H.on, live = window.__ccListeners = new Set();
+      window.__ccOn = on;
+      H.on = (type, fn, opts) => { const off = on.call(H, type, fn, opts), entry = {type}; live.add(entry); return () => { live.delete(entry); return off(); }; };
+    });
+    await openTool("component-classes", "component-classes");
+    const added = await page.evaluate(() => { WaffleNavHost.on = window.__ccOn; return window.__ccListeners.size; });
+    assert.ok(added > 0, "Component Classes listens to the editor while open");
+    const members = surface("component-classes").getByRole("searchbox", {name: "Filter class members"});
+    await members.click();
+    await members.pressSequentially("R");
+    await page.waitForFunction(() => document.querySelector('[aria-label="Filter class members"]')?.dataset.queryFilter === "true");
+    await page.evaluate(() => { window.__ccSearch = document.querySelector('[aria-label="Filter class members"]'); });
+    await closeTool("component-classes");
+    assert.deepEqual(await page.evaluate(() => ({listeners: window.__ccListeners.size, queryField: window.__ccSearch.dataset.queryFilter ?? null})),
+      {listeners: 0, queryField: null}, "closing Component Classes tears down its listeners and query field");
+    assert.deepEqual(errors, [], "Component Classes closes without page errors");
+
     // 2. ECO: a design edit made while the tool is open makes the change list stale. Validate and
     //    Execute are held until a re-compare, so the old list cannot be written to the board.
     await page.evaluate(() => {
@@ -71,13 +91,13 @@ async function testToolLiveDesign(browser) {
       H.edit(() => { part.value = part.value + " A"; });
     });
     await openTool("eco", "eco");
-    // Sync Settings rides in the float's tab strip, and is no taller than the strip's own controls.
+    // Sync settings… rides in the float's tab strip, and is no taller than the strip's own controls.
     const gear = await page.evaluate(() => {
       const g = document.querySelector(".eco-gear"), strip = g.closest(".dock-tabs");
       const tall = n => Math.round(n?.getBoundingClientRect().height || 0);
       return {inStrip: !!strip, height: tall(g), popOut: tall(strip?.querySelector(".ui-tool-strip-end > .ui-icon-button:not([hidden])"))};
     });
-    assert.ok(gear.inStrip && gear.popOut > 0 && gear.height === gear.popOut, "Sync Settings is in the tab strip at its control height: " + JSON.stringify(gear));
+    assert.ok(gear.inStrip && gear.popOut > 0 && gear.height === gear.popOut, "Sync settings… is in the tab strip at its control height: " + JSON.stringify(gear));
     const eco = surface("eco"), execute = eco.locator(".ui-tool-foot button").last(), validate = eco.locator(".ui-tool-foot button", {hasText: "Validate"});
     await eco.locator(".eco-row").first().waitFor();
     await assert.doesNotReject(execute.waitFor());
@@ -95,7 +115,7 @@ async function testToolLiveDesign(browser) {
     await page.waitForFunction(() => ![...document.querySelectorAll('[data-tool-surface="eco"] .ui-tool-foot button')].pop().disabled);
     const text = await eco.locator(".eco-changes-table").innerText();
     assert.match(text, / A B/, "the re-compared list carries the value as it is now");
-    // Docked, the Message and Never Sync columns are hidden; the focused change keeps both reachable.
+    // Docked, the Message and Never sync columns are hidden; the focused change keeps both reachable.
     await page.evaluate(() => WaffleToolSurface.get("eco").dock("right"));
     await frames(4);
     await eco.locator(".eco-row .eco-text").first().click();
@@ -104,7 +124,7 @@ async function testToolLiveDesign(browser) {
       detail: getComputedStyle(root.querySelector(".eco-detail-narrow")).display,
       never: !!root.querySelector(".eco-detail-narrow .eco-never")?.getClientRects().length,
     }));
-    assert.deepEqual(narrow, {column: "none", detail: "flex", never: true}, "a docked ECO keeps Never Sync in the detail strip");
+    assert.deepEqual(narrow, {column: "none", detail: "flex", never: true}, "a docked ECO keeps Never sync in the detail strip");
     await closeTool("eco");
 
     // 3. Via Fencing: the board changes while the tool is open (an edit, an undo). The tool plans
@@ -190,12 +210,12 @@ async function testToolLiveDesign(browser) {
     await page.evaluate(id => WaffleNavHost.selectDocument(id), boardId);
     await openTool("board-dimensions", "board-shape");
     const tab = () => surface("board-shape").locator(".bsh-tab[aria-selected=true]").textContent();
-    assert.equal(await tab(), "Dimensions & Corners");
+    assert.equal(await tab(), "Dimensions and corners");
     await page.evaluate(() => WaffleNavHost.act("board-wizard"));
-    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Board Wizard");
+    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Board wizard");
     // The Dimensions tab repaints from the live outline: a width typed after a canvas edit resizes that outline.
     await page.evaluate(() => WaffleNavHost.act("board-dimensions"));
-    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Dimensions & Corners");
+    await page.waitForFunction(() => document.querySelector('[data-tool-surface="board-shape"] .bsh-tab[aria-selected=true]')?.textContent === "Dimensions and corners");
     const shown = async () => surface("board-shape").locator(".bsh-summary-line").textContent();
     const summary0 = await shown();
     await page.evaluate(() => { const H = WaffleNavHost; H.edit(() => { const d = H.doc(); d.outline = d.outline.map(p => [p[0] * 2, p[1]]); delete d.boardShape; }); });

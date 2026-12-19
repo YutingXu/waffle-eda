@@ -1,5 +1,5 @@
 "use strict";
-// Two-way Sheet Entry & Port Synchronization (Design » Synchronize Sheet Entries and Ports…).
+// Two-way Sheet Entry & Port Synchronization (Design » Synchronise sheet entries and ports…).
 globalThis.WaffleSheetSync = (() => {
   const A = () => globalThis.Waffle;
   const SO = () => globalThis.WaffleSchObjects;
@@ -180,7 +180,7 @@ globalThis.WaffleSheetSync = (() => {
       ["updatedEntries", "entry", "entries", "updated"], ["updatedPorts", "port", "ports", "updated"],
       ["removedEntries", "entry", "entries", "removed"], ["removedPorts", "port", "ports", "removed"]
     ].flatMap(([k, sg, pl, verb]) => counts[k] ? [counts[k] + " " + (counts[k] === 1 ? sg : pl) + " " + verb] : []);
-    return parts.length ? "Synchronized: " + parts.join(", ") + "." : "Sheet entries and ports already match.";
+    return parts.length ? "Synchronised: " + parts.join(", ") + "." : "Sheet entries and ports already match.";
   }
 
   // ------------------------------------------------------------------ dialog UI
@@ -188,50 +188,42 @@ globalThis.WaffleSheetSync = (() => {
   const KIND_META = {"missing-entry": ["Missing entry", "warning"], "missing-port": ["Missing port", "warning"], "io-mismatch": ["I/O mismatch", "info"], "harness-mismatch": ["Harness mismatch", "danger"], matched: ["Matched", "success"]};
   const DIR_MAP = {"from-ports": {"missing-entry": "add-entry", "missing-port": "remove-entry", _: "entry-from-port"}, "from-entries": {"missing-port": "add-port", "missing-entry": "remove-port", _: "port-from-entry"}};
 
+  // Banded large, the twin of Parameter manager: the scope and the bulk directions in the toolbar band, the differences
+  // as the body's table, the count in the footer status, and Cancel · Apply changes.
   function open(ctx, opts = {}) {
     const project = ctx.project(), allPairs = pairs(project);
     if (!allPairs.length) { ctx.info("This project has no sheet symbols linked to child sheets."); return null; }
     const K = WaffleUIKit, selItem = opts.symbol || ctx.selected?.();
     const state = {symbolId: selItem?.kind === "sheetsymbol" && allPairs.some(p => p.symbol.id === selItem.id) ? selItem.id : "", includeMatched: false, rows: []};
-
-    const d = el("dialog", null, "work-dialog ui-dialog sheet-sync-dialog");
-    d.setAttribute("aria-label", "Synchronize sheet entries and ports");
-    const title = el("h2", "Synchronize Sheet Entries and Ports", "ui-dialog-title");
-    const body = el("div", null, "sheet-sync-body"), controls = el("div", null, "sheet-sync-controls");
     const symSel = K.select([["", "All sheet symbols (" + allPairs.length + ")"], ...allPairs.map(p => [p.symbol.id, p.parent.name + " / " + (p.symbol.name || "Sheet") + " → " + p.child.name])],
       {value: state.symbolId, label: "Sheet symbol scope", onChange: v => { state.symbolId = v; refresh(); }});
     const showLabel = K.checkbox("Show matched", {checked: false, onChange: v => { state.includeMatched = v; refresh(); }});
-    const bulk = el("div", null, "sheet-sync-bulk");
     const setDir = pref => { const m = DIR_MAP[pref]; for (const r of state.rows) if (r.kind !== "matched") r.action = m ? (m[r.kind] || m._) : "skip"; render(); };
-    bulk.append(...[["Sync from ports", "from-ports"], ["Sync from entries", "from-entries"], ["Ignore all", "skip"]].map(([lbl, dir]) => K.button(lbl, {variant: "quiet", size: "sm", run: () => setDir(dir)})));
-    controls.append(symSel, showLabel, bulk);
-
-    const wrap = K.analysisTable(["Sheet symbol", "Name", "Parent entry", "Child port", "Difference", "Action"], null, null, {wrapClass: "sheet-sync-table-wrap", tableClass: "ui-table sheet-sync-table"});
-    const tbody = wrap.querySelector("tbody"), status = el("div", null, "ui-dialog-status");
-    status.setAttribute("role", "status"); body.append(controls, wrap);
-
-    const actions = el("div", null, "work-actions");
-    const applyBtn = K.button("Apply changes", {variant: "primary", run: () => {
+    const bulk = [["Sync from ports", "from-ports"], ["Sync from entries", "from-entries"], ["Ignore all", "skip"]].map(([lbl, dir]) => K.button(lbl, {size: "sm", run: () => setDir(dir)}));
+    const table = K.analysisTable(["Sheet symbol", "Name", "Parent entry", "Child port", "Difference", "Action"], null, null, {tableClass: "ui-table"}).firstElementChild;
+    const tbody = table.tBodies[0];
+    const applyChanges = {label: "Apply changes", role: "primary", run: () => {
       const todo = state.rows.filter(r => r.action && r.action !== "skip");
-      if (!todo.length) return;
+      if (!todo.length) return false;
       const touched = []; let counts;
-      ctx.edit(() => { counts = apply(ctx.project(), todo, {defs: ctx.defs?.(), touched}); }, "Synchronize sheet entries and ports", () => touched);
+      ctx.edit(() => { counts = apply(ctx.project(), todo, {defs: ctx.defs?.(), touched}); }, "Synchronise sheet entries and ports", () => touched);
       const msg = counts ? summaryText(counts) : null;
       if (msg) ctx.info?.(msg);
       refresh(msg);
-    }});
-    actions.append(status, K.button("Close", {variant: "secondary", run: () => d.close()}), applyBtn);
+      return false;
+    }};
+    const d = WaffleShell.dialog({title: "Synchronise sheet entries and ports", size: "large", className: "sheet-sync-dialog", toolbar: [symSel, showLabel, "|", ...bulk], body: [table],
+      actions: [{label: "Cancel", role: "dismiss"}, applyChanges], initialFocus: symSel});
 
     const fmtSide = x => x ? (IO_LABELS[x.io] || x.io) + (x.harnessType ? " · " + x.harnessType : "") : "—";
-    const refresh = (statusMsg = null) => { state.rows = diff(ctx.project(), {symbolId: state.symbolId || undefined, includeMatched: state.includeMatched}).rows; render(statusMsg); };
+    function refresh(statusMsg = null) { state.rows = diff(ctx.project(), {symbolId: state.symbolId || undefined, includeMatched: state.includeMatched}).rows; render(statusMsg); }
     function updateSummary(statusMsg = null) {
       const diffs = state.rows.filter(r => r.kind !== "matched");
       const selected = diffs.filter(r => r.action !== "skip").length;
-      status.textContent = statusMsg || (diffs.length ? diffs.length + " difference" + (diffs.length === 1 ? "" : "s") + " · " + selected + " selected" : "In sync");
-      applyBtn.disabled = selected === 0;
+      d.update({status: statusMsg || (diffs.length ? diffs.length + " difference" + (diffs.length === 1 ? "" : "s") + " · " + selected + " selected" : "In sync")});
+      applyChanges.button.disabled = selected === 0;
     }
     function render(statusMsg = null) {
-      tbody.replaceChildren();
       const frag = document.createDocumentFragment();
       for (const r of state.rows) {
         const tr = el("tr"), diffCell = el("td"), actionCell = el("td");
@@ -242,7 +234,7 @@ globalThis.WaffleSheetSync = (() => {
           value: r.action, label: "Action for " + r.name,
           onChange: v => { r.action = v; if (v !== "skip") tr.dataset.state = "active"; else delete tr.dataset.state; updateSummary(); }
         }));
-        tr.append(el("td", r.symbolName + " → " + r.childName), el("td", r.name, "sheet-sync-name"), el("td", fmtSide(r.entry)), el("td", fmtSide(r.port)), diffCell, actionCell);
+        tr.append(el("td", r.symbolName + " → " + r.childName), el("td", r.name), el("td", fmtSide(r.entry)), el("td", fmtSide(r.port)), diffCell, actionCell);
         frag.append(tr);
       }
       if (!state.rows.length) {
@@ -250,11 +242,9 @@ globalThis.WaffleSheetSync = (() => {
         td.append(K.empty({text: "All sheet entries and child ports are in sync.", centred: true}));
         tr.append(td); frag.append(tr);
       }
-      tbody.append(frag); updateSummary(statusMsg);
+      tbody.replaceChildren(frag); updateSummary(statusMsg);
     }
-
-    refresh(); d.append(title, body, actions);
-    WaffleShell.openDialog(d, {title, body, actions, initialFocus: symSel});
+    refresh();
     return d;
   }
 

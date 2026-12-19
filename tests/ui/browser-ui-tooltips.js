@@ -158,6 +158,97 @@ module.exports = async function tooltips(browser) {
     assert.deepEqual(errors,[]);
   } finally { await page.close(); }
 
+  // Cut text has a tooltip (issue 528): text the library cuts short with an ellipsis shows in full through the one
+  // owner (tooltip.js) on hover and keyboard focus here, and on a touch hold below. Text that fits gets none, and a
+  // tooltip of the element's own wins. Gallery specimens, narrowed until they cut.
+  const narrow = async () => {
+    await WaffleLazy.need("WaffleTooltip"); // the workbench loads it (editor.js prepareWorkbench); the gallery alone does not
+    const row = document.querySelector("#ui-row .ui-list .ui-row"), fix = (node, width) => { node.style.flex = "none"; node.style.inlineSize = width; };
+    fix(row.closest(".ui-list"), "96px");
+    row.tabIndex = 0; // a list's roving focus, as its owner gives it
+    row.id = "cut-row";
+    fix(document.querySelector("#ui-toast .ui-status-line"), "64px");
+    fix(document.querySelector("#ui-select select.ui-field"), "72px");
+    row.scrollIntoView({block:"center",behavior:"instant"});
+    // The cut parts in full; a cut detail reads with its title.
+    const [title, detail] = [".ui-row-title", ".ui-row-detail"].map(s => row.querySelector(s)), cut = n => n.scrollWidth > n.clientWidth + 1;
+    return [(cut(title) || cut(detail)) && title.textContent, cut(detail) && detail.textContent].filter(Boolean).join(" · ");
+  };
+  const gallery = await browser.newPage({viewport:{width:1280,height:840}});
+  try {
+    await gallery.goto(url + "#ui-gallery");
+    await gallery.waitForFunction(() => document.querySelector(".ui-gallery") && !document.querySelector("dialog.sp-dialog[open]"));
+    const cut = await gallery.evaluate(narrow), tip = gallery.locator("#waffle-tooltip");
+    assert.match(cut, /^Sensor board/, "the narrowed row cuts its title");
+    // In view first, at once and away from the pointer: the gallery scrolls smoothly, and a scroll that lands
+    // after the pointer arrives dismisses the pending tooltip.
+    const reach = async target => {
+      await gallery.mouse.move(3,3);
+      await target.evaluate(n => new Promise(r => { n.scrollIntoView({block:"center",behavior:"instant"}); requestAnimationFrame(() => requestAnimationFrame(r)); }));
+      await target.hover();
+    };
+    const shows = async (target, text, why) => {
+      await reach(target);
+      await gallery.waitForFunction(text => { const t = document.getElementById("waffle-tooltip"); return t && !t.hidden && t.textContent === text; }, text)
+        .catch(async () => assert.fail(why + ": tooltip " + JSON.stringify(await tip.isVisible() && await tip.textContent())));
+      assert.equal(await target.evaluate(n => WaffleTooltip.text(n)), text, why + ": the owner says the same to tests");
+    };
+    const quiet = async (target, why) => {
+      await reach(target);
+      await gallery.waitForTimeout(700);
+      assert.equal(await tip.isVisible(), false, why);
+    };
+    const row = gallery.locator("#cut-row");
+    await shows(row, cut, "hover on a cut row shows its title and detail in full");
+    await quiet(gallery.locator("#ui-row [role=tree] .ui-row").last(), "a row whose text fits has no tooltip");
+    await shows(gallery.locator("#ui-toast .ui-status-line").first(), "Saved 2 minutes ago", "a cut status line");
+    await shows(gallery.locator("#ui-select select.ui-field").first(), "Millimetres", "a closed select too narrow for its value");
+    await shows(gallery.locator("#ui-prop-row [data-clip]"), "Waffle standard parts · passive components · thick-film chip resistors, 0402", "a cut property value");
+    await row.evaluate(r => { r.dataset.tooltip = "Its own words"; });
+    await shows(row, "Its own words", "a tooltip of the row's own wins over its cut text");
+    await row.evaluate(r => { delete r.dataset.tooltip; });
+    await gallery.mouse.move(3,3);
+    await tip.waitFor({state:"hidden"});
+    await gallery.keyboard.press("Tab");
+    await row.focus();
+    await gallery.waitForFunction(text => { const t = document.getElementById("waffle-tooltip"); return !t.hidden && t.textContent === text; }, cut);
+    assert.equal(await row.getAttribute("aria-describedby"), null, "cut text is already the row's name, not a description");
+    await gallery.keyboard.press("Escape");
+    await tip.waitFor({state:"hidden"});
+
+    // Library tables in a fixed fixture: a cut cell; the same cell in a surface that opts out; a column's resize
+    // grip, which is not the header's text; only drawn text (never aria-hidden or display:none spans); no field value.
+    await gallery.evaluate(() => {
+      const box = document.createElement("div"), cell = 'style="max-inline-size:80px"';
+      box.id = "cut-fixture";
+      box.style.cssText = "position:fixed;inset-block-start:120px;inset-inline-start:520px;z-index:900;background:var(--surface);inline-size:260px";
+      box.innerHTML = `<table class="ui-table" style="table-layout:fixed;inline-size:240px"><colgroup><col style="inline-size:120px"><col style="inline-size:120px"></colgroup>
+        <tr><th id="cut-head" style="position:relative">Manufacturer Part Number<span class="ui-sheet-resize" style="position:absolute;inset-block:0;inset-inline-end:0;inline-size:10px"></span></th>
+          <td id="cut-cell" ${cell}>Thick-film chip resistor 0402</td></tr>
+        <tr><td id="cut-hidden" ${cell}><span>Drawn words that run long</span><span aria-hidden="true"> SECRET-A</span><span style="display:none"> SECRET-B</span></td>
+          <td id="cut-secret"><input type="password" value="hunter2-hunter2-hunter2-hunter2" style="inline-size:100%"></td></tr></table>
+        <table class="ui-table" data-no-cut-tooltip style="table-layout:fixed;inline-size:120px"><tr><td id="cut-quiet">Messages keep their own long line</td></tr></table>`;
+      document.body.append(box);
+    });
+    assert.deepEqual(await gallery.evaluate(() => ["#cut-head", "#cut-cell", "#cut-hidden", "#cut-quiet"].filter(s => { const n = document.querySelector(s); return n.scrollWidth > n.clientWidth + 1; })),
+      ["#cut-head", "#cut-cell", "#cut-hidden", "#cut-quiet"], "every fixture cell is cut");
+    await shows(gallery.locator("#cut-cell"), "Thick-film chip resistor 0402", "a cut table cell");
+    await quiet(gallery.locator("#cut-quiet"), "a cut cell inside a [data-no-cut-tooltip] surface stays quiet");
+    assert.equal(await gallery.locator("#cut-quiet").evaluate(n => WaffleTooltip.text(n)), "");
+    await quiet(gallery.locator("#cut-head .ui-sheet-resize"), "a resize grip is not its header's text");
+    await shows(gallery.locator("#cut-head"), "Manufacturer Part Number", "the header's own text still shows when cut");
+    await shows(gallery.locator("#cut-hidden"), "Drawn words that run long", "only drawn text, never aria-hidden or display:none text");
+    assert.deepEqual(await gallery.evaluate(() => ["#cut-secret", "#cut-secret input"].map(s => WaffleTooltip.text(document.querySelector(s)))), ["", ""], "a password field is never read");
+
+    // A cut text that changes while it shows is followed: new text replaces it, text that fits hides it.
+    const status = gallery.locator("#ui-toast .ui-status-line").first();
+    await shows(status, "Saved 2 minutes ago", "a cut status line before it changes");
+    await status.evaluate(n => { n.querySelector(".ui-status-text").textContent = "Counting matches in every sheet"; });
+    await gallery.waitForFunction(() => { const t = document.getElementById("waffle-tooltip"); return !t.hidden && t.textContent === "Counting matches in every sheet"; });
+    await status.evaluate(n => { n.querySelector(".ui-status-text").textContent = "OK"; });
+    await tip.waitFor({state:"hidden"});
+  } finally { await gallery.close(); }
+
   const context = await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:480,height:800}});
   try {
     const touchPage = await context.newPage();
@@ -195,6 +286,84 @@ module.exports = async function tooltips(browser) {
     await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[labelled]});
     await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     assert.equal(await button.getAttribute("data-tapped"),"yes","a labelled control still receives its normal tap");
+
+    const touchGallery = await context.newPage();
+    await touchGallery.goto(url + "#ui-gallery");
+    await touchGallery.waitForFunction(() => document.querySelector(".ui-gallery") && !document.querySelector("dialog.sp-dialog[open]"));
+    assert.match(await touchGallery.evaluate(narrow), /^Sensor board/, "the held row is cut");
+    const hold = await context.newCDPSession(touchGallery), heldTip = touchGallery.locator("#waffle-tooltip");
+    // A hold shows cut text only where it did before (a property row here); on a row, cut or not, a hold belongs to
+    // the surface (its menu, a drag), and the tap after it is not swallowed.
+    const holdOn = async (locator, wait) => {
+      await locator.evaluate(n => n.scrollIntoView({block:"center",behavior:"instant"}));
+      const b = await locator.boundingBox();
+      await hold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2}]});
+      if (wait) await heldTip.waitFor({state:"visible"}); else await touchGallery.waitForTimeout(800);
+      const shown = await heldTip.isVisible() && await heldTip.textContent();
+      await hold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      return shown;
+    };
+    assert.equal(await holdOn(touchGallery.locator("#ui-prop-row [data-clip]"), true), "Waffle standard parts · passive components · thick-film chip resistors, 0402", "a hold on a cut property value shows it in full");
+    await heldTip.waitFor({state:"hidden",timeout:3000});
+    assert.equal(await holdOn(touchGallery.locator("#cut-row"), false), false, "a hold on a cut row shows nothing, as before");
+    assert.equal(await holdOn(touchGallery.locator("#ui-row [role=tree] .ui-row").last(), false), false, "a hold on a row whose text fits shows nothing");
+
+    // Where main showed a repeat title on a hold (Library rows, Constraint Manager cells), a hold still shows the
+    // cut text, and nothing while it fits.
+    const site = await context.newPage(), siteHold = await context.newCDPSession(site), siteTip = site.locator("#waffle-tooltip");
+    await site.goto(url);
+    await site.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await site.waitForFunction(() => WaffleNavHost.doc().items.length && globalThis.WaffleTooltip);
+    const holdSite = async (locator, wait) => {
+      const b = await locator.boundingBox();
+      await siteHold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2}]});
+      if (wait) await siteTip.waitFor({state:"visible"}); else await site.waitForTimeout(800);
+      const shown = await siteTip.isVisible() && await siteTip.textContent();
+      await siteHold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      if (shown) await siteTip.waitFor({state:"hidden",timeout:3000});
+      return shown;
+    };
+    const libraryCut = await site.evaluate(async () => {
+      await WaffleLazy.need("WaffleLibrary");
+      const def = WaffleNavHost.project().library.find(d => d.name), list = document.createElement("div");
+      list.className = "ui-list"; list.id = "held-library"; list.setAttribute("role", "tree");
+      list.style.cssText = "position:fixed;inset-block-start:160px;inset-inline-start:20px;z-index:900;inline-size:190px;background:var(--surface)";
+      list.append(WaffleLibraryRows.componentRow({def, facts:{prefix:"U", pkg:"SOT-23-5", pins:5}}));
+      document.body.append(list);
+      return WaffleTooltip.text(list.firstElementChild);
+    });
+    assert.ok(libraryCut, "the narrowed Library row is cut");
+    const libraryRow = site.locator("#held-library .lib-row");
+    assert.equal(await holdSite(libraryRow, true), libraryCut, "a hold on a cut Library row shows it in full");
+    await site.locator("#held-library").evaluate(n => { n.style.inlineSize = "640px"; });
+    assert.equal(await holdSite(libraryRow, false), false, "a hold on a Library row that fits shows nothing");
+    await site.locator("#held-library").evaluate(n => n.remove());
+    await site.evaluate(() => WaffleNavHost.act("constraints"));
+    const manager = site.locator(".cm-tool:has(.cm-search)");
+    await manager.waitFor();
+    // The grid repaints its rows, so the cell is found again by row key and column after the column narrows.
+    const at = await manager.evaluate(d => {
+      const td = [...d.querySelectorAll("td[data-c]")].find(n => n.textContent.trim().length > 4 && !n.children.length);
+      const table = td.closest("table"), col = table.querySelectorAll("col")[td.cellIndex];
+      table.style.width = parseFloat(table.style.width) - parseFloat(col.style.width) + 28 + "px";
+      col.style.width = "28px";
+      td.scrollIntoView({block:"center",inline:"start",behavior:"instant"});
+      return {key: td.parentElement.dataset.key, c: td.dataset.c};
+    });
+    await site.waitForTimeout(300);
+    const cell = await manager.evaluate((d, at) => {
+      const td = [...d.querySelectorAll("tr")].find(tr => tr.dataset.key === at.key)?.querySelector(`td[data-c="${at.c}"]`);
+      const b = td.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+      const under = d.ownerDocument.elementFromPoint(x, y);
+      return {text: td.textContent, cut: td.scrollWidth > td.clientWidth + 1, under: under === td, x, y, seen: under?.outerHTML.slice(0, 80), vw: innerWidth};
+    }, at);
+    assert.deepEqual({cut: cell.cut, under: cell.under}, {cut: true, under: true}, "the Constraint Manager cell is cut and under the finger " + JSON.stringify(cell));
+    await siteHold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:cell.x,y:cell.y}]});
+    await siteTip.waitFor({state:"visible"});
+    // The tooltip writes the cell's non-breaking space before its unit as a space.
+    assert.equal(await siteTip.textContent(), cell.text.replace(/\u00a0/g, " "), "a hold on a cut Constraint manager cell shows it in full");
+    await siteHold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    await site.close();
   } finally { await context.close(); }
-  console.log("PASS tooltip cold/warm timing, dynamic labels, keycaps, native dialogs, disabled controls, keyboard, protected canvas placement, reduced motion and real touch");
+  console.log("PASS tooltip cold/warm timing, dynamic labels, keycaps, native dialogs, disabled controls, keyboard, cut text, protected canvas placement, reduced motion and real touch");
 };

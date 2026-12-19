@@ -3,7 +3,7 @@
 # AppKit mouse and key events. Checks the menus and submenus with their keyboard navigation, the
 # object context menus, closed dialogs, sticky dialog footers, colour tokens and color-mix() in
 # every theme, the CSS mask close icon, the Filter panel and Navigator, Ctrl/⌘/Alt+click net
-# highlight, the Shift+W/Shift+V choosers, Place › Power Port and Help › What's New links, and
+# highlight, the Shift+W/Shift+V choosers, Place › Power port and Help › What’s new links, and
 # parses every app stylesheet with WebKit. When Chrome is installed it runs the same CSS audit
 # there and reports only what WebKit drops and Chrome keeps.
 # Uses a non-persistent WebKit data store, its own bundle id (org.waffle.editor.harness) and a
@@ -54,7 +54,7 @@ h = h.replace("</body>", '<script>%s\n</script><script>setTimeout(()=>globalThis
 page = h
 open(w + "/css-audit-chrome.html", "w").write(page)
 PY
-  "$chrome" --headless=new --disable-gpu --no-first-run --user-data-dir=$W/chrome-profile --allow-file-access-from-files --window-size=1380,860 --virtual-time-budget=60000 \
+  "$chrome" --headless=new --disable-gpu --no-first-run --use-mock-keychain --user-data-dir=$W/chrome-profile --allow-file-access-from-files --window-size=1380,860 --virtual-time-budget=60000 \
     --dump-dom "file://$W/css-audit-chrome.html" 2>/dev/null > $W/css-audit-chrome.dom
   python3 - "$W" <<'PY' || { (( rc )) || rc=1; }
 import sys, json, re, html

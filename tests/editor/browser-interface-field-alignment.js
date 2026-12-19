@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const geometry = require("../support/dialog-geometry.cjs");
-const {windowPanel, showPanel} = require("../support/window-panels.cjs");
+const {windowPanel, showPanel, closeTab} = require("../support/window-panels.cjs");
 const {assertPanelCoverage, fieldCoverage} = require("../support/field-coverage.cjs");
 
 const app = pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href;
@@ -76,7 +76,7 @@ async function surfaces(page, sample, profile) {
 
   const inspector = page.locator("#inspector");
   await inspector.getByRole("combobox",{name:"Component class filter"}).waitFor();
-  await sample("PCB · document Properties",inspector,["Component class filter"],"properties");
+  await sample("PCB · document Properties",inspector,[{control:"Component class filter",mode:"stacked"}],"properties");
   await changeDocument(page,"pcb",["part"]);
   // Side is a segmented control (no text field); Height keeps its name "3D height (mm)".
   await inspector.getByRole("group",{name:"Side",exact:true}).waitFor();
@@ -97,10 +97,10 @@ async function surfaces(page, sample, profile) {
   await snap.waitFor({state:"hidden"});
 
   await openAction(page,"view-config");
-  const view = page.getByRole("dialog",{name:"View Configuration",exact:true});
-  await click(view.getByRole("tab",{name:"View Options"}));
-  await sample("PCB · View Configuration",view,["Tracks","Pads","Vias","Polygons"]);
-  await click(view.getByRole("button",{name:"Close View Configuration"}));
+  const view = page.getByRole("dialog",{name:"View configuration",exact:true});
+  await click(view.getByRole("tab",{name:"View options"}));
+  await sample("PCB · View configuration",view,["Tracks","Pads","Vias","Polygons"]);
+  await click(view.getByRole("button",{name:"Close View configuration"}));
   await view.waitFor({state:"hidden"});
 
   const appbar = page.locator(".appbar");
@@ -124,9 +124,9 @@ async function surfaces(page, sample, profile) {
     {control:"Search the library",mode:"standalone"},{control:"Library source",mode:"standalone"},
   ],"library");
   for (const [editor, trigger, fields] of [
-    ["Symbol Editor","New symbol…",["Name","Prefix"]],
+    ["Symbol editor","New symbol…",["Name","Prefix"]],
     // #322 moved the footprint's height into its 3D bodies section as "Default height".
-    ["Footprint Editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Default height",mode:"compound"}]],
+    ["Footprint editor","New footprint…",["Name",{control:"Drawing layer",mode:"stacked"},{control:"Default height",mode:"compound"}]],
   ]) {
     // New symbol… and New footprint… are in the Library's "Library commands" menu.
     await click(library.getByRole("button",{name:"Library commands",exact:true}));
@@ -137,17 +137,14 @@ async function surfaces(page, sample, profile) {
     await page.keyboard.press("Escape");
     await window.waitFor({state:"hidden"});
   }
-  // A closable dock tab takes over its panel header's Close (dock.css), so close through whichever shows:
-  // the dock tab's or the heading's.
-  await click(page.locator('button:is([aria-label="Close Library"],[aria-label="Close the Library panel"]):visible').first());
+  // A closable dock tab takes over its panel header's Close (dock.css): close with the tab's ×.
+  await closeTab(page,"library",{touch:profile.touch});
   await library.waitFor({state:"hidden"});
 
   await windowPanel(page,"nets",{touch:profile.touch});
   const nets = page.locator(".panel-nets:visible");
   await sample("Dock · Nets",nets,[{control:/Filter|Search/,mode:"standalone"}],"nets");
-  // A docked panel whose heading holds only its title hides that heading under the dock tab (dock.css),
-  // so close through whichever close button shows: the dock tab's or the heading's.
-  await click(page.locator('button:is([aria-label="Close Nets"],[aria-label="Close Nets panel"]):visible').first());
+  await closeTab(page,"nets",{touch:profile.touch});
   await openAction(page,"signals-panel");
   const signals = page.locator(".panel-signals:visible");
   await sample("Dock · Signals",signals,[
@@ -155,13 +152,13 @@ async function surfaces(page, sample, profile) {
   ],"signals");
   await click(signals.getByRole("button",{name:"Create from nets…"}));
   await sample("Dock · Signals create from nets",signals,["Name"]);
-  await click(page.locator('button[aria-label="Close Signals"]:visible').first());
+  await closeTab(page,"signals",{touch:profile.touch});
 
   for (const {id, action, selector, fields = [], close = /Close/} of [
     {id:"messages", action:"messages", selector:".msg-panel", fields:[{control:"Filter messages",mode:"standalone"}]},
     {id:"pcb-list", action:"pcb-list", selector:".pl-panel", fields:[{control:"Object kind",mode:"standalone"}]},
-    {id:"navigator", action:"navigator-panel", selector:".panel-navp", fields:[{control:"Search the Navigator",mode:"standalone"}]},
-    {id:"filter", action:"query-panel", selector:".panel-query", fields:[{control:"Query expression",mode:"standalone"}]},
+    {id:"navigator", action:"navigator-panel", selector:".panel-navp", fields:[{control:"Filter objects",mode:"standalone"}]},
+    {id:"filter", action:"query-panel", selector:".panel-query", fields:[{control:"Query expression",mode:"stacked"}]},
     {id:"comments", action:"comments-panel", selector:'.ui-dock-panel[data-dock="comments"]', fields:[{control:"Show comments",mode:"standalone"}]},
     {id:"calculators", action:"calculators", selector:".panel-calc", fields:[{control:"Calculator",mode:"standalone"}]},
     {id:"clipboard", action:"clipboard-panel", selector:'.ui-dock-panel[data-dock="clipboard"]'},
@@ -280,11 +277,11 @@ async function narrowSurfaces(page, sample) {
   const size = page.viewportSize();
   const closeDialogs = () => page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close()));
   try {
-    // Multichannel (packages/schematic-authoring/multichannel.css) stacks its form at 620 px.
+    // Multichannel is built from prop rows, which keep the caption beside the field at any width.
     await page.setViewportSize({width:600,height:900});
     await changeDocument(page,"schematic");
     await openAction(page,"multichannel");
-    await sample("Narrow · Multichannel",page.locator("dialog.mc-dialog[open]"),[{control:"Channel naming",mode:"stacked"}]);
+    await sample("Narrow · Multichannel",page.getByRole("dialog",{name:"Multichannel",exact:true}),["Channel naming"]);
     await closeDialogs();
     // The Rules form (packages/drc/rules-editor.css) stacks at 720 px.
     await page.setViewportSize({width:700,height:900});
@@ -358,14 +355,14 @@ async function run(browser) {
         failures.push(...geometry.failures([...geometry.fieldTextResults(results), ...metrics]).map(item => ({surface:title, ...item})));
         report.push({title,results,panel,census});
         const row = async expected => (await read(scope)).find(item => item.control === expected || item.label === expected);
-        if (title === "PCB · document Properties") {
+        if (title === "PCB · placed component") {
           // Properties rows are library .ui-prop-row grids that centre their cells, so the caption sits on the
-          // select's centre. Move the caption's painted text, then the select, to prove the checker rejects
+          // field's centre. Move the caption's painted text, then the field, to prove the checker rejects
           // a 1px drift either way, in every profile.
-          const control = scope.getByRole("combobox",{name:"Component class filter"});
+          const control = scope.getByRole("textbox",{name:"Designator",exact:true});
           const caption = control.locator("xpath=preceding-sibling::*[1]");
-          probes.push(...await geometry.assertFieldTextPerturbations(caption,() => row("Component class filter"),{move:"caption"}));
-          probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Component class filter"),{move:"field"}));
+          probes.push(...await geometry.assertFieldTextPerturbations(caption,() => row("Designator"),{move:"caption"}));
+          probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Designator"),{move:"field"}));
         }
         if (name === "light" && title === "PCB · copper track") {
           // A number with its unit inside the field's box: the caption centres on the box, and the unit shares
@@ -403,11 +400,11 @@ async function run(browser) {
             await caption.evaluate((node, value) => value === null ? node.removeAttribute("style") : node.setAttribute("style", value), original);
           }
         }
-        if (name === "light" && title === "PCB · View Configuration") {
+        if (name === "light" && title === "PCB · View configuration") {
           const control = scope.locator('output[aria-labelledby="vc-opacity-track"]');
           probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Tracks"),{move:"field"}));
         }
-        if (name === "light" && title === "Footprint Editor · Properties and toolbar") {
+        if (name === "light" && title === "Footprint editor · Properties and toolbar") {
           const caption = scope.getByLabel("Drawing layer",{exact:true}).locator("xpath=../span[1]");
           probes.push(await geometry.assertStackedCaptionPerturbation(caption,() => row("Drawing layer")));
         }

@@ -2,8 +2,8 @@
 // Admit canvas shortcuts immediately. The geometry and menus load on the first gesture.
 WaffleNavCommon.ready(host => {
   const C = WaffleNavCommon;
-  C.menuItem("tools", "cross-probe", "Cross Probe", {after:"drc", separator:true});
-  C.menuItem("tools", "cross-select", "Cross Select Mode", {after:"cross-probe", checkable:true});
+  C.menuItem("tools", "cross-probe", "Cross probe", {after:"drc", separator:true});
+  C.menuItem("tools", "cross-select", "Cross select mode", {after:"cross-probe", checkable:true});
   const enabled = C.crossSelectEnabled();
   C.setChecked("cross-select", enabled);
   const onCanvas = e => e.target?.tagName === "CANVAS" && !!e.target.closest?.("#editor-panes");

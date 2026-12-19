@@ -312,7 +312,7 @@ globalThis.WafflePalettePersonal = (() => {
     const power = key.startsWith("power:"), scopeOf = b => b.closest("[data-scope]")?.dataset.scope || "";
     const scopes = [...new Set(buttons.map(scopeOf))];
     const when = scopes.includes("") ? "" : scopes.map(k => "kind == " + JSON.stringify(k)).join(" || ");
-    const title = power ? "Place Power Port: " + first.dataset.powerNet : G.WaffleNavCommon.menuLabel(first);
+    const title = power ? "Place power port: " + first.dataset.powerNet : G.WaffleNavCommon.menuLabel(first);
     const category = first.closest(".work-menu")?.querySelector("summary")?.textContent.trim() || "View";
     K.registerCommand({id:key,title,category,when:power ? "schematic" : when,run:() => {
       const kind = G.WaffleNavHost?.doc()?.kind;
@@ -337,7 +337,7 @@ globalThis.WafflePalettePersonal = (() => {
     for (const entry of palette()?.entries?.(">") || []) if (!out.has(entry.key)) out.set(entry.key,{key:entry.key,title:entry.label});
     for (const button of document.querySelectorAll('.menubar [data-power-net]:not([data-power-net=""])')) {
       const net = button.dataset.powerNet, key = "power:"+net;
-      if (!out.has(key)) out.set(key,{key,title:"Place Power Port: "+net});
+      if (!out.has(key)) out.set(key,{key,title:"Place power port: "+net});
     }
     return [...out.values()].sort((a,b) => a.title.localeCompare(b.title));
   }
@@ -347,25 +347,17 @@ globalThis.WafflePalettePersonal = (() => {
     feedback.setAttribute("role","status");
     const announce = text => {feedback.textContent = text;};
     const fail = fn => () => {try {fn();} catch (error) {announce(error.message);}};
-    const field = (label,input,help) => {
-      const row = el("div","ui-settings-row prf-row palette-personal-field"), name = el("label","ui-settings-label prf-label",label), control = el("span","ui-settings-control prf-control");
-      name.htmlFor = input.id = "prf-personal-" + ++preferenceFieldId;
+    // A settings row; a button that acts on the field sits under it in the control column.
+    const field = (into,label,input,{help,act} = {}) => {
+      input.id = "prf-personal-" + ++preferenceFieldId;
       input.classList.add("ui-field");
-      control.append(input);
-      row.append(name,control);
-      if (help) {
-        const hint = el("small","ui-settings-help prf-help",help);
-        hint.id = "prf-quicklink-template-help";
-        input.setAttribute("aria-describedby",hint.id);
-        row.append(hint);
-      }
-      return row;
+      return P.setting(into,label,act ? [input,act] : input,{id:input.id,help,stack:!!act,search:label});
     };
     const action = (label,fn) => button(label,fn,"prf-button");
     const rowAction = (label,fn) => { const b = button(label,fn,"prf-button"); b.dataset.size = "sm"; return b; };
     const groups = el("div","palette-personal-groups");
 
-    const commands = group(groups,t("personal.aliasGroup")), target = el("select"), aliasesInput = el("input"), row = el("div","palette-personal-controls");
+    const commands = group(groups,t("personal.aliasGroup")), target = el("select"), aliasesInput = el("input");
     commands.dataset.search = "alias command keyboard global hotkey shortcut";
     let catalog = new Map();
     const sync = () => {
@@ -386,10 +378,10 @@ globalThis.WafflePalettePersonal = (() => {
     target.addEventListener("focus",sync);
     aliasesInput.placeholder = t("personal.aliasHint");
     sync(); read();
-    row.append(action(t("personal.saveAliases"),fail(() => {
+    field(commands,t("personal.command"),target,{act:shortcut});
+    field(commands,t("personal.aliases"),aliasesInput,{act:action(t("personal.saveAliases"),fail(() => {
       aliasesInput.value = saveAliases(target.value,aliasesInput.value).join(", "); announce(t("personal.saved"));
-    })),shortcut);
-    commands.append(field(t("personal.command"),target),field(t("personal.aliases"),aliasesInput),row);
+    }))});
 
     const quicklinks = group(groups,t("personal.quicklinks")), name = el("input"), template = el("input"), formEl = el("form","palette-personal-link-form");
     const list = el("div","ui-list palette-personal-list"), saveButton = action(t("personal.saveLink"));
@@ -417,12 +409,12 @@ globalThis.WafflePalettePersonal = (() => {
       saveLink({id:editing,name:name.value,template:template.value});
       editing = null; formEl.reset(); paintLinks(); announce(t("personal.saved"));
     })();});
-    formEl.append(field(t("personal.linkName"),name),field(t("personal.template"),template,t("personal.linkHint",{example:token})),saveButton);
+    field(formEl,t("personal.linkName"),name);
+    field(formEl,t("personal.template"),template,{help:t("personal.linkHint",{example:token}),act:saveButton});
     quicklinks.append(formEl,list); paintLinks();
 
-    const snippets = group(groups,t("personal.snippets")), items = el("div","ui-list palette-personal-list"), help = el("div","ui-empty palette-personal-empty");
+    const snippets = group(groups,t("personal.snippets")), items = el("div","ui-list palette-personal-list"), help = P.kit().empty({text:t("personal.snippetHint")});
     items.setAttribute("role","list");
-    help.append(el("p",null,t("personal.snippetHint")));
     snippets.dataset.search = "snippet selection clipboard saved group reusable";
     const paintSnippets = () => {
       const rows = (clips()?.list() || []).filter(saved);

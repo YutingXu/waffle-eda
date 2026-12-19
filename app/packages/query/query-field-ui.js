@@ -71,8 +71,7 @@ globalThis.WaffleQueryFieldUI=(()=>{
       }
     }});
     const cancel=uiButton(d,"Cancel",{variant:"secondary",size:"sm",run:()=>close(true)});
-    const platform=G.navigator?.userAgentData?.platform || G.navigator?.platform || "";
-    actions.append(...(/Win/i.test(platform)?[save,cancel]:[cancel,save]));
+    actions.append(cancel,save);
     input.addEventListener("input",()=>{input.removeAttribute("aria-invalid");status.textContent="";status.hidden=true;});
     input.addEventListener("keydown",e=>{
       if(e.key==="Escape" || e.key==="Enter"){e.preventDefault();e.stopPropagation();if(e.key==="Escape")close(true);else save.click();}

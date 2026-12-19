@@ -99,7 +99,7 @@ function cases(page) {
           }, "Move a decoupling capacitor off-board");
           h.act("place-support");
         });
-        await waitDialog("Place Support Components");
+        await waitDialog("Place support components");
       },
     },
     {
@@ -117,7 +117,7 @@ function cases(page) {
         await powerNet.waitFor();
         assert.ok(await powerNet.evaluate(field => field === document.activeElement), "Tab focuses the placement net field");
         await placement.getByRole("combobox",{name:"Style",exact:true}).waitFor();
-        await placement.getByRole("checkbox",{name:"Show net name",exact:true}).waitFor();
+        await placement.getByRole("switch",{name:"Show net name",exact:true}).waitFor();
       },
       async finish() {
         const net = "GEOMETRY_TEST_POWER";
@@ -162,7 +162,7 @@ function cases(page) {
           const diff = await WaffleLazy.need("WaffleDiffView");
           diff.open({fallback:true});
         });
-        await (await waitDialog("Compare")).getByRole("combobox",{name:"Before",exact:true}).waitFor();
+        await (await waitDialog("Compare Sensor interface")).getByRole("combobox",{name:"Before",exact:true}).waitFor();
       },
     },
     {
@@ -177,7 +177,7 @@ function cases(page) {
       name:"Comparison routing changes per net",
       async open() {
         await page.locator(".dv-routing").click();
-        await (await waitDialog("Routing delta")).getByRole("table").waitFor();
+        await (await waitDialog("Routing delta per net")).getByRole("table").waitFor();
       },
     },
     {

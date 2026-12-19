@@ -24,12 +24,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
   const basename = path => path.split("/").at(-1);
   const stem = path => basename(path).replace(/\.[^.]+$/, "");
+  // The reader's portable path rule decides, so a name it refuses is never written.
   function filename(name, kind) {
-    if (typeof name !== "string" || name !== name.normalize("NFC") || !name || /[\\/:*?"<>|\u0000-\u001f\u007f]|[. ]$/.test(name)
-        || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name) || utf8.encode(name + DIR[kind]).length > 240) {
-      throw Error("Choose a valid Waffle document name.");
-    }
-    return name + DIR[kind];
+    const invalid = () => Error("Choose a valid Waffle document name.");
+    if (typeof name !== "string" || name !== name.normalize("NFC") || !name || name.includes("/") || /[. ]$/.test(name)
+        || utf8.encode(name + DIR[kind]).length > 240) throw invalid();
+    try { return globalThis.WaffleFormat2.portablePath(name + DIR[kind]); }
+    catch { throw invalid(); }
   }
   // Document rows contain their actual owning references. Never turn arbitrary strings or
   // provenance paths into authorised reads. A visible view requests just its geometry and images.
@@ -60,10 +61,16 @@ globalThis.WaffleFolderProjectEngine = (() => {
     const bytes = bytesOf(record);
     // A custom projection can derive references that have no corresponding on-disk property.
     const nativeDocument = isDoc(options.kind) && codec === globalThis.WaffleFormat2 && model === globalThis.WaffleFormat2Model;
-    let ownerLinks = true;
-    const file = model.parse(bytes, nativeDocument ? {...options, onDecoded(header, body) {
-      ownerLinks = ownerReferenceKey.test(header) || ownerReferenceKey.test(body);
-    }} : options);
+    let ownerLinks = true, file;
+    try {
+      file = model.parse(bytes, nativeDocument ? {...options, onDecoded(header, body) {
+        ownerLinks = ownerReferenceKey.test(header) || ownerReferenceKey.test(body);
+      }} : options);
+    } catch (error) {
+      // The member's path travels with the error, so whoever reports it names the file.
+      if (error && typeof error === "object" && !error.path) error.path = record.path;
+      throw error;
+    }
     // Retained syntax may escape a key that the canonical reference scan would see.
     const noOwnerLinks = !ownerLinks && !file.newer && !file.readOnly && !file.retainsSyntax;
     return {file, noOwnerLinks, path: record.path, sha256: record.sha256, length: bytes.length};
@@ -193,7 +200,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
       const doc = change.settings || {id: change.id, kind: change.kind};
-      if(change.tableCells?.length && change.tableBase!==base.sha256)throw Error(model.tableEditStale);
+      if(change.tableCells?.length && change.tableBase!==base.sha256)throw model.staleTable();
       return model.documentEdits(base.file, doc, {put,remove:change.remove,tableCells:change.tableCells,settings:!!change.settings,
         copperBases:change.copperBases,state});
     }
@@ -241,6 +248,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       return {path, ids:[...ids], diagnostic:codec.unsupportedMessage?.(file)};
     }
     function plan(message) {
+      const repairedBefore = codec.textRepairs();
       if (manifest.file.readOnly) throw new codec.FormatError("read-only-format", codec.unsupportedMessage?.(manifest.file) ||
         "This project requires a newer Waffle version and is read-only.");
       const targets = [], updates = new Map(), membership = [], dropped = [], assets = new Map(), existingAssets = new Map();
@@ -292,7 +300,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
             ...(isDoc(kind) ? {docKind: kind} : {}), name, path, order:old?.order || (tail = appendOrder(tail))});
         }
         let result = null, file, schematicEdits;
-        if(change.tableCells?.length && (!base || base.upgrade || renamed || kind!=="schematic"))throw Error(model.tableEditStale);
+        if(change.tableCells?.length && (!base || base.upgrade || renamed || kind!=="schematic"))throw model.staleTable();
         const put = !base && change.nativeCopy ? [] : (change.put || []).map(editItem);
         if (!base) file = change.nativeCopy ? parseNativeCopy({...change,bytes:change.nativeCopy}) : convertOwner(change,encoded,put);
         else {
@@ -399,6 +407,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         const delta = {put,remove,...(header ? {header} : {}),...(featureChange ? {featureChange} : {})};
         const {file, splices} = codec.applyDelta(manifest.file, delta);
+        // A new or renamed member must pass the reader's own path checks (portable components, and
+        // no two paths that differ only by case or Unicode form), or the saved project cannot open.
+        if (membership.length) codec.manifestMembers(file);
         const entry = write(manifest.path, manifest.sha256, file, splices);
         if (entry) { targets.push(entry); stagedBytes += file.byteLength; }
         rowsEncoded += put.length + Number(!!delta.header);
@@ -423,7 +434,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         total + (entry.data?.length || 0) + (entry.splice?.edits || []).reduce((n,row)=>n+utf8.encode(row.insert).length,0), 0);
       for (const {assetRef} of message.attachments) if (assets.has(assetRef.sha256)) stagedBytes += assetRef.byteLength;
       for (const {bytes} of payloads.values()) stagedBytes += bytes.length;
-      return {token,plan,membership,dropped,upgraded,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
+      return {token,plan,membership,dropped,upgraded,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
         existingAssets:[...existingAssets.values()].filter(r => !assets.has(r.sha256)),
         metrics:{rowsEncoded,unrelatedVisits:0,stagedBytes,transferBytes}};
     }
@@ -563,7 +574,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     async function run({op, ...m}) {
       switch (op) {
-        case "manifest": return applyManifest(m.record, m.install !== false);
+        case "manifest": {
+          const root = applyManifest(m.record, m.install !== false);
+          // removed: of the fields a reader holds (held), those the manifest stores but no longer carries.
+          return m.held ? {...root, removed: m.held.filter(key => model.manifestField(key) && !Object.hasOwn(root.project, key))} : root;
+        }
         case "owner": return readOwner(m.record, m.ref, m.install !== false);
         case "owners": return m.records.map((record,i) => readOwner(record,m.refs[i]));
         case "workspaceReferences": {
@@ -584,6 +599,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         case "resolveExternal": return resolveExternal(m);
         case "acceptExternal": return acceptExternal(m.id);
+        // Members the manifest no longer lists: their saved cursors go, so a save writes one back as new.
+        case "forget": for (const id of m.ids) { saved.delete(id); external.delete(id); } return true;
         case "asset": {
           const bytes = bytesOf(m.record);
           if (codec.sha256(bytes) !== m.asset.sha256 || bytes.length !== m.asset.byteLength) throw Error("The attachment has changed on disk.");
@@ -658,10 +675,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
           if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
           if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
+          const repairedBefore = codec.textRepairs();
           conversion = model.fromEditor(source,{
             manifestPath:m.manifest,entryDocument:m.entryDocument,encodeModel:m.deferModelEncoding ? false : modelCodec.encode
           });
-          return {residuals:conversion.residuals,modelDiagnostics:conversion.modelDiagnostics};
+          // The conversion report is the first save's report; it names text saved with U+FFFD.
+          const textRepairs = codec.textRepairs() - repairedBefore;
+          return {residuals:conversion.residuals,modelDiagnostics:[...conversion.modelDiagnostics,...(textRepairs ? [codec.textRepairNote(textRepairs)] : [])],textRepairs};
         }
         case "draftConversionMembers": {
           if (!conversion) throw Error("Start the native conversion before preparing the recovery draft.");

@@ -10,7 +10,7 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 const {pathToFileURL}=require("node:url");
 const {chromium,errors:{TimeoutError}}=require("./support/playwright.cjs");
-const {windowPanel,showPanel}=require("./support/window-panels.cjs");
+const {windowPanel,showPanel,closeTab}=require("./support/window-panels.cjs");
 const {readProjectZIP}=require("./support/browser-native-project.cjs");
 const {projectFromRecords}=require("./support/native-cad.cjs");
 
@@ -219,7 +219,7 @@ async function keyboardProfiles(browser){
     await reference.getByRole("button",{name:"Customise…",exact:true}).click();
     const custom=page.getByRole("dialog",{name:"Keyboard shortcuts editor",exact:true});
     assert.equal(await custom.getByRole("combobox",{name:"Context"}).inputValue(),"schematic");
-    await custom.getByRole("button",{name:"Done",exact:true}).click();
+    await custom.getByRole("button",{name:"Close",exact:true}).click();
     await focus();
     await press("Mod+Shift+/");
     await reference.waitFor();
@@ -238,6 +238,7 @@ async function keyboardProfiles(browser){
     console.log("PASS real browser shortcuts for all seven profiles, cold first anchor, routing modes, Modern palette chords, custom bindings and native text undo");
   }finally{await page.close();}
   await require("./schematic/browser-wire-finish.cjs")(browser);
+  await require("./schematic/browser-net-tags.cjs")(browser);
 }
 
 async function extensionPackages(browser){
@@ -285,14 +286,14 @@ async function extensionPackages(browser){
       await panel.getByRole("textbox",{name:"Input voltage",exact:true}).fill("9");
       await panel.getByRole("textbox",{name:"Upper resistor",exact:true}).fill("2000");
       await panel.getByRole("textbox",{name:"Lower resistor",exact:true}).fill("1000");
-      await panel.locator(".calc-out .calc-hero-val").getByText("3 V",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["3 V","3 mA"]);
+      await panel.locator(".calc-out .ui-prop-value[data-headline]").getByText("3 V",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .ui-prop-value").allTextContents(),["3 V","3 mA"]);
       await picker.selectOption({label:"LED series resistor"});
       await panel.getByRole("textbox",{name:"Supply voltage",exact:true}).fill("12");
       await panel.getByRole("textbox",{name:"Forward voltage",exact:true}).fill("2");
       await panel.getByRole("textbox",{name:"LED current",exact:true}).fill("20");
-      await panel.locator(".calc-out .calc-hero-val").getByText("500 Ω",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["500 Ω","200 mW"]);
+      await panel.locator(".calc-out .ui-prop-value[data-headline]").getByText("500 Ω",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .ui-prop-value").allTextContents(),["500 Ω","200 mW"]);
       assert.deepEqual(sources,[],"opening the view never activates a script worker");
       assert.equal(await page.evaluate(()=>WaffleExtensions.workers.length),0,"opening and using native forms starts no extension worker");
       const amps=await page.evaluate(async()=>(await WaffleExtensions.execute("calculators.compute","via",{drill:.3,plating:25,rise:10})).current);
@@ -304,6 +305,7 @@ async function extensionPackages(browser){
   }
   await installedExtensionStartup(browser);
   await require("./extensions/browser-extension-themes.js")(browser);
+  await require("./extensions/browser-extension-dialogs.cjs")(browser);
   console.log("PASS cold extension runtime at Welcome, installed activation, offline first use and load retry");
 }
 
@@ -328,11 +330,13 @@ async function installedExtensionStartup(browser){
     for(const [name,event,keybindings] of activations){
       const command="startup."+name;
       const manifest={id:"test.startup-"+name,name:"Startup "+name,version:"1.0.0",apiVersion:1,main:"main.js",
-        activationEvents:[event],permissions:["ui:command"],contributes:{commands:[{command,title:"Run "+name}],keybindings}};
+        activationEvents:[event],permissions:["ui:command"],contributes:{commands:[{command,title:"Run "+name}],keybindings,
+          // A group written for the Title Case menus still lands in the sentence-case submenu.
+          ...(name==="board"?{menus:{tools:[{command,group:"Polygon Pours"}]}}:{})}};
       const files={"waffle-extension.json":JSON.stringify(manifest),
         "main.js":`exports.activate = api => {api.commands.register(${JSON.stringify(command)}, () => "ran");};`};
       const install=page.evaluate(files=>WaffleExtensions.install(files).then(record=>record.id),files);
-      await page.locator("dialog.ext-prompt[open]").getByRole("button",{name:"Install",exact:true}).click();
+      await page.locator("dialog.ext-consent[open]").getByRole("button",{name:"Install",exact:true}).click();
       assert.equal(await install,manifest.id);
     }
     await page.reload();
@@ -349,6 +353,8 @@ async function installedExtensionStartup(browser){
     await waitForFunction(page,()=>WaffleNavHost.doc().kind==="pcb"&&!WaffleStartPage.isOpen()&&
       WaffleExtensions.list().some(row=>row.id==="test.startup-board"&&row.status==="active"));
     assert.equal(await page.evaluate(()=>WaffleExtensions.execute("startup.board")),"ran");
+    assert.equal(await page.evaluate(()=>document.querySelector('.menubar [data-menu="tools"] [data-extension="test.startup-board"]')
+      ?.closest(".submenu")?.querySelector(":scope > .submenu-trigger")?.textContent.trim()),"Polygon pours","a Title Case group finds its submenu");
     assert.equal(await page.evaluate(()=>WaffleExtensions.list().find(row=>row.id==="test.startup-command").status),"inactive");
     await page.locator("#canvas").focus();
     await page.keyboard.press("Alt+Shift+F7");
@@ -395,7 +401,7 @@ async function firstUseDialogs(browser){
     assert.equal(await prefsPage.evaluate(()=>!!globalThis.WaffleThemePicker),false,"General leaves the Appearance gallery unloaded");
     await search.press("ArrowDown");await prefsPage.keyboard.press("ArrowDown");
     assert.ok(await prefs.getByRole("button",{name:"Appearance",exact:true}).evaluate(b=>b===document.activeElement&&b.getAttribute("aria-current")==="page"));
-    await search.fill("unpacked");await prefs.getByRole("button",{name:"Extensions and Tools",exact:true}).click();
+    await search.fill("unpacked");await prefs.getByRole("button",{name:"Extensions and tools",exact:true}).click();
     await waitFor(prefs.getByRole("switch",{name:"Developer mode: load unpacked extensions from a folder",exact:true}));
     assert.deepEqual(errors,[]);
   }finally{releaseSettings();await prefsPage.close();}
@@ -452,7 +458,7 @@ async function firstUseDialogs(browser){
         // (Properties follows the undo in its frame; flushChrome() brings it at once.)
         await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await net.inputValue(),via.net);
         await page.evaluate(()=>WaffleNavHost.act("find-similar"));
-        await page.getByRole("dialog",{name:"Find Similar Objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
+        await page.getByRole("dialog",{name:"Find similar objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
       }
       const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
       await sheet.click();
@@ -481,7 +487,7 @@ async function firstUseDialogs(browser){
         await waitFor(symbol.getByLabel("Child sheet"));await symbol.getByRole("button",{name:"Cancel"}).click();
         await page.evaluate(()=>WaffleNavHost.act("sch-text"));
         const form=page.getByRole("dialog",{name:"Place text"});await form.getByLabel("Text",{exact:true}).fill("Cold form text");
-        await form.getByRole("button",{name:"OK"}).click();
+        await form.getByRole("button",{name:"Place"}).click();
         await page.locator("#canvas").click({position:{x:180,y:120}});
         assert.ok(await page.evaluate(()=>WaffleNavHost.doc().items.some(i=>i.text==="Cold form text")));
       }
@@ -599,6 +605,7 @@ async function main(){
     if(process.argv.includes("--links-only")){await require("./schematic/browser-part-links.js")(browser);return;}
     if(process.argv.includes("--notebook-only")){await require("./notebook/browser-notebook-integration.js")(browser);return;}
     if(process.argv.includes("--bom-only")){await require("./formats/browser-bom-ui.js")(browser);return;}
+    if(process.argv.includes("--analysis-dialogs-only")){await require("./analysis/browser-analysis-dialogs.cjs")(browser);return;}
     if(process.argv.includes("--print-only")){await require("./formats/browser-print-unify.js")(browser);return;}
     if(process.argv.includes("--accessibility-only")){await accessibility(browser, snapshot);return;}
     if(process.argv.includes("--extensions-only")){await extensionPackages(browser);return;}
@@ -611,8 +618,10 @@ async function main(){
     await firstUseDialogs(browser);
     await require("./ui/browser-ui-tooltips.js")(browser);
     await require("./history/browser-review-composer.js")(browser);
+    await require("./project/browser-collab-review-dialogs.js")(browser);
     await require("./notebook/browser-notebook-integration.js")(browser);
     await require("./formats/browser-print-unify.js")(browser);
+    await require("./formats/browser-outputs-dialogs.js")(browser);
     await require("./motion/diff-blink-browser.cjs")(browser);
     await require("./analysis/browser-calculators.js")(browser);
     await importSurfaces(browser);
@@ -732,19 +741,19 @@ async function main(){
     const closeMessages=dock.getByRole("button",closeName);
     assert.equal(await page.getByRole("button",closeName).count(),1,"a docked Messages panel exposes one Close control");
     assert.equal(await closeMessages.getAttribute("data-dock-close"),"messages","the selected tab owns the visible Close control");
-    await closeMessages.click();
+    await closeTab(page,"messages");
     await waitFor(messages,{state:"hidden"});
     await waitFor(messagesTab,{state:"hidden"});
     await waitForFunction(page,()=>!WaffleMessages.isOpen() &&
       document.activeElement?.matches('#properties [data-dock-tab="properties"][aria-selected="true"]'));
     await page.locator("#project-name").click({button:"right"});
-    await waitFor(page.getByRole("menuitem",{name:"Add Existing to Project…",exact:true}));
-    assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add New to Project"}).count(),1);
+    await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
+    assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);
     await page.keyboard.press("Escape");
     const sheet=page.locator("#documents button").filter({hasText:"Analog front end"});
     await sheet.click({button:"right"});
     await waitFor(page.getByRole("menuitem",{name:/Rename/}));
-    assert.equal(await page.getByRole("menuitem",{name:/^Validate Project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
+    assert.equal(await page.getByRole("menuitem",{name:/^Validate project \(ERC\)/}).getAttribute("data-menu-action"),"compile");
     await page.keyboard.press("Escape");
     assert.deepEqual(await page.evaluate(()=>[!!globalThis.WaffleNetsTable,!!globalThis.WafflePartInspector]),[false,false]);
     for(const panel of ["nets","library"]){
@@ -785,7 +794,7 @@ async function main(){
     await action("undo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),orig);assert.equal(await readComment(),orig);
     await action("redo");await page.evaluate(()=>WaffleNavHost.flushChrome());assert.equal(await value.inputValue(),updatedComment);assert.equal(await readComment(),updatedComment);
     await action("eco");
-    await page.getByRole("button",{name:/^Execute \d+ Changes?$/}).click();
+    await page.getByRole("button",{name:/^Execute \d+ changes?$/}).click();
     const confirm=page.getByRole("button",{name:"Execute anyway",exact:true});
     if(await confirm.isVisible())await confirm.click();
     await waitForFunction(page,()=>globalThis.WaffleNavHost.doc().kind==="pcb");
@@ -795,16 +804,18 @@ async function main(){
     await showPanel(page,"properties");
     assert.equal(await value.inputValue(),updatedComment);
     const before=await save();const board=p=>p.documents.find(d=>d.kind==="pcb");
+    const catalogue=page.getByRole("dialog",{name:"Component library",exact:true}),librarySearch=catalogue.getByRole("searchbox",{name:"Search component library"});
     await action("library-catalogue");
-    await page.locator("#library-search").fill("test point");
+    await librarySearch.fill("test point");
     // The library search field: Escape clears the query first, then closes the dialog.
-    await page.locator("#library-search").press("Escape");
-    assert.equal(await page.locator("#library-search").inputValue(),"","Escape clears the library search first");
-    assert.ok(await page.locator("#library-dialog").isVisible(),"the dialog stays open while the search had text");
-    await page.locator("#library-search").press("Escape");
-    await waitFor(page.locator("#library-dialog"),{state:"hidden"});
-    await action("library-catalogue");await page.locator("#library-search").fill("test point");
-    await page.locator("#library-list button").filter({hasText:/Test point/i}).first().click();
+    await librarySearch.press("Escape");
+    assert.equal(await librarySearch.inputValue(),"","Escape clears the library search first");
+    assert.ok(await catalogue.isVisible(),"the dialog stays open while the search had text");
+    await librarySearch.press("Escape");
+    await waitFor(catalogue,{state:"hidden"});
+    // A press selects a row; a double-click (or Enter, or Place) places it.
+    await action("library-catalogue");await librarySearch.fill("test point");
+    await catalogue.locator(".library-row").filter({hasText:/Test point/i}).first().dblclick();
     const canvas=page.locator("#canvas");await canvas.click({position:{x:60,y:100}});
     const [start,end]=await page.evaluate(()=>{
       const h=WaffleNavHost, part=h.doc().items.find(i=>i.kind==="part"&&i.ref==="J1");
@@ -843,10 +854,10 @@ async function main(){
       }
     }
     await action("library-catalogue");
-    await page.locator("#library-search").fill("resistor");
-    await waitFor(page.locator("#library-list button").filter({hasText:/resistor/i}).first());
-    await page.locator("#library-search").press("Escape");
-    await page.locator("#library-search").press("Escape");
+    await librarySearch.fill("resistor");
+    await waitFor(catalogue.locator(".library-row").filter({hasText:/resistor/i}).first());
+    await librarySearch.press("Escape");
+    await librarySearch.press("Escape");
     const afterStop=await page.evaluate(async()=>{
       const D=globalThis.WaffleDiagnostics, R=await WaffleLazy.need("WaffleRecover");
       return {snapshot:D.performanceSnapshot(), disabled:D.performance===null,
@@ -885,6 +896,7 @@ async function main(){
     await require("./checks/browser-problem-hover.js")(browser);
     await require("./editor/browser-canvas-hover.js")(browser);
     await require("./editor/browser-cursor-ownership.js")(browser);
+    await require("./editor/browser-mirror-window-tools.js")(browser);
     await require("./checks/browser-annular-problems.js")(browser);
     await require("./checks/browser-drc-messages.js")(browser);
     await require("./checks/browser-insights-refill.js")(browser);
@@ -903,8 +915,10 @@ async function main(){
     await require("./pcb/browser-polygon-actions.cjs")(browser);
     await require("./pcb/browser-board-cutouts.cjs")(browser);
     await require("./pcb/browser-pour-cutout.cjs")(browser);
+    await require("./pcb/browser-waffle-icon.cjs")(browser);
     await require("./pcb/browser-keepout-restrictions.cjs")(browser);
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
+    await require("./pcb/browser-pcb-tool-dialogs.cjs")(browser);
     await require("./checks/browser-rule-check-selection.js")(browser);
     await require("./analysis/browser-spice-plot.js")(browser);
     await require("./checks/browser-rules-query-ui.cjs")(browser);
@@ -929,6 +943,8 @@ async function main(){
     await require("./library/browser-library-families.js")(browser);
     await require("./library/browser-library-preview.js")(browser);
     await require("./library/browser-symbol-wizard.js")(browser);
+    await require("./library/browser-library-editors.js")(browser);
+    await require("./library/browser-library-dialogs.js")(browser);
     await require("./library/browser-library-demand.js")(browser);
     await require("./library/browser-group-library.js")(browser);
     await require("./library/browser-component-match.js")(browser);
@@ -938,6 +954,7 @@ async function main(){
     await require("./editor/browser-preferences-layout.js")(browser);
     await require("./adaptive/browser-adaptive.js")(browser);
     await require("./editor/browser-prefs-held.js")(browser);
+    await require("./editor/browser-prefs-search.js")(browser);
     await require("./editor/browser-editor-chrome.js")(browser);
     await require("./editor/browser-chrome-pixels.js")(browser);
     await require("./editor/browser-menu-toggle.js")(browser);
@@ -959,9 +976,11 @@ async function main(){
     await require("./history/browser-history-refs.js")(browser);
     await require("./history/browser-butter-history.cjs")(browser);
     await require("./history/browser-compare-release.js")(browser);
+    await require("./history/browser-history-dialogs.cjs")(browser);
     await require("./editor/browser-inspector-layout.js")(browser);
     await require("./checks/browser-class-filter.js")(browser);
     await require("./formats/browser-bom-ui.js")(browser);
+    await require("./analysis/browser-analysis-dialogs.cjs")(browser);
     await require("./formats/browser-gerber-tools.js")(browser);
     await require("./editor/browser-interface-field-alignment.js")(browser);
     await require("./editor/browser-workbench-tree.js")(browser);
@@ -976,6 +995,7 @@ async function main(){
     await require("./editor/browser-palette-engine.js")(browser);
     await require("./checks/browser-query-filter.js")(browser);
     await require("./editor/browser-update-demand.js")(browser);
+    await require("./editor/browser-workbench-dialogs.js")(browser);
     await require("./editor/browser-palette-lifecycle.js")(browser);
     await require("./project/browser-crash-safety.js")(browser);
     await require("./editor/browser-soak.js")(browser);

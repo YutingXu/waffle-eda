@@ -297,17 +297,18 @@ globalThis.WaffleImport = (() => {
     for (const {f, asset, parsed} of WaffleIO.modelLinks(all, designs, companions, pathOf)) {
       if (!loaded.has(f)) {
         work.check();
-        let text = null;
+        let payload = null;
         if (f.size == null || f.size <= 32 * 1048576 && f.size <= 64 * 1048576 - total) {
           const bytes = new Uint8Array(await f.arrayBuffer());
           work.check();
           if (bytes.byteLength <= 64 * 1048576 - total) {
-            try { text = (await read(f.name, bytes)).modelFile.stepText; total += bytes.byteLength; } catch { /* keep unresolved */ }
+            try { const {file, ...model} = (await read(f.name, bytes)).modelFile; payload = model; total += bytes.byteLength; } catch { /* keep unresolved */ }
           }
         }
-        loaded.set(f, text);
+        loaded.set(f, payload);
       }
-      if (loaded.get(f)) { asset.stepText = loaded.get(f); changed.set(parsed, (changed.get(parsed) || 0) + 1); }
+      // The file's exact bytes: its text, or its bytes when they are not UTF-8 (io.js read).
+      if (loaded.get(f)) { delete asset.stepText; delete asset.zlib; Object.assign(asset, loaded.get(f)); changed.set(parsed, (changed.get(parsed) || 0) + 1); }
     }
     for (const [parsed, count] of changed) WaffleIO.modelNotes(parsed, count);
   }
@@ -348,30 +349,22 @@ globalThis.WaffleImport = (() => {
   // click, then import only the entries in this particular manifest, even in a tree of projects.
   function pickProjectFolder(name) {
     return new Promise((resolve, reject) => {
-      const d = document.createElement("dialog"), title = document.createElement("h2"), note = document.createElement("p");
-      const input = document.createElement("input"), choose = document.createElement("button"), cancel = document.createElement("button");
-      const actions = document.createElement("div");
-      title.textContent = "Open Altium project";
+      const note = document.createElement("p"), input = document.createElement("input");
       const native = globalThis.WaffleHost?.open, directory = Reflect.has(input, "webkitdirectory");
       note.textContent = native ? "Choose " + name + " in the system file picker to open its referenced documents." :
         directory ? "Choose the folder containing " + name + " so the browser can read the documents listed in the project." :
         "Choose the schematic, board and library files listed in " + name + ".";
       input.type = "file"; input.multiple = true; input.hidden = true;
       if (directory) input.webkitdirectory = true; else input.accept = [...WaffleTranslatorRegistry.get("altium").extensions, ...WaffleTranslatorRegistry.get("step").extensions].join(",");
-      choose.textContent = native ? "Choose project…" : directory ? "Choose folder…" : "Choose documents…";
-      choose.type = cancel.type = "button"; choose.dataset.variant = "primary";
-      cancel.textContent = "Cancel"; cancel.onclick = () => d.close();
       let picked = null;
-      input.onchange = () => { picked = Array.from(input.files); d.close(); };
-      input.oncancel = () => d.close();
-      choose.onclick = () => {
+      const choose = {label: native ? "Choose project…" : directory ? "Choose folder…" : "Choose documents…", role: "primary", focus: true, run: () => {
         if (native) native().then(files => { picked = files; d.close(); }, error => { reject(error); d.close(); });
         else input.click();
-      };
-      d.onclose = () => { d.remove(); resolve(picked); };
-      actions.append(cancel, choose); d.append(title, note, input, actions);
-      WaffleShell.adoptDialog(d, {title, body:note, actions, initialFocus:choose});
-      document.body.append(d); d.showModal();
+        return false;
+      }};
+      const d = WaffleShell.dialog({title: "Open Altium project", body: [note, input], actions: [{label: "Cancel", role: "dismiss"}, choose], onClose: () => resolve(picked)});
+      input.onchange = () => { picked = Array.from(input.files); d.close(); };
+      input.oncancel = () => d.close();
     });
   }
 
@@ -409,7 +402,7 @@ globalThis.WaffleImport = (() => {
   // the read results in `files` order). Schematic or board documents open as their own project,
   // as Altium and KiCad open a project and as File › Open does with a .waffle file (the editor
   // asks first when the open project has unsaved edits); libraries alone join the open project.
-  // into (Projects panel › Add Existing to Project…): the documents join a copy of the open project.
+  // into (Projects panel › Add existing to project…): the documents join a copy of the open project.
   // -> {after, newDoc, openLib, libraryTarget}
   function assemble(all, files, project, current, into = false) {
     const A = Waffle, L = WaffleImportLink;

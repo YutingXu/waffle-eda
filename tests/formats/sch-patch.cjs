@@ -55,6 +55,18 @@ assert.throws(()=>WaffleSchPatch.plan(source,[changed(port,{x:3})]),/cannot be t
 const unknown=new Map([["fileheader",Buffer.concat([source.get('fileheader'),raw('|RECORD=999|OwnerIndex=1|SomeOtherLocation=6')])]]);
 assert.throws(()=>WaffleSchPatch.plan(unknown,[changed(part,geometry)]),/unsupported/);
 assert.equal(WaffleSchPatch.plan(source,[]).replacements.size,0);
+{
+  // An added component keeps its Comment, Value and empty parameters, and a gate copied from a
+  // multi-part component shows its own part again.
+  const def={id:"mezz",name:"MEZZ",prefix:"J",value:"*",parameters:{Comment:"100P MEZZ",Value:"*",Tolerance:""},
+    symbol:{pins:[{number:"1",name:"A",x:0,y:0}],shapes:[{kind:"path",points:[[0,0],[2.54,0]]}]}};
+  const added={id:"j9",kind:"part",def:def.id,ref:"J9",value:"*",x:20.32,y:-10.16,angle:0,pinNets:{},schPaint:{designatorUnit:2}};
+  const plan=WaffleSchPatch.plan(source,[],{beforeDoc:sheet,afterDoc:{...sheet,items:[...sheet.items,added]},additions:[added],afterDefs:new Map([[def.id,def]])});
+  const read=parsed(new Map([...source,...plan.replacements])),j9=read.documents[0].items.find(i=>i.ref==="J9"),jDef=read.library.find(d=>d.id===j9.def);
+  assert.equal(j9.value,"*");
+  assert.deepEqual({...jDef.parameters},{Comment:"100P MEZZ",Value:"*",Tolerance:""},"Comment, Value and the empty parameter");
+  assert.equal(j9.schPaint?.designatorUnit,2,"the copy shows part B again");
+}
 const fixtureDir=process.argv[process.argv.indexOf('--fixtures')+1];
 if(process.argv.includes('--fixtures')){
   const name='Level.Shifter.SchDoc', bytes=fs.readFileSync(path.join(fixtureDir,name)),streams=WaffleIO.streams(bytes), sheet=parsed(streams,name).documents[0];

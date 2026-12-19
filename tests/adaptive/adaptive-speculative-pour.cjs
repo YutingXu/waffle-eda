@@ -224,6 +224,7 @@ function makeHost(project, doc, defs, canvas) {
       listeners.get(type).add(fn);
       return () => listeners.get(type).delete(fn);
     },
+    onEdit(f, o) { return this.on("change", f, o); },
     setDrag(d, sel = []) { drag = d; selection = sel; },
     edit(fn, source) {
       Undo.mark(project);
@@ -1312,8 +1313,4 @@ async function main() {
   console.log(`\nAll ${passed} adaptive-speculative-pour tests passed.`);
 }
 
-globalThis.__testDone = main();
-globalThis.__testDone.catch(err => {
-  console.error(err);
-  if (typeof process !== "undefined") process.exitCode = 1;
-});
+require("../support/async-suite.cjs")(main);

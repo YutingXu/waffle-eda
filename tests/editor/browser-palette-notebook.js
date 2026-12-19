@@ -40,7 +40,7 @@ async function check(browser, origin) {
     await row.waitFor();
     if (touch) {
       await row.tap();
-      if (await palette.isVisible()) await palette.getByRole("button",{name:"Insert",exact:true}).tap();
+      if (await palette.isVisible()) await palette.locator(".nav-palette-foot-btn").getByText("Insert",{exact:true}).tap();
     } else {
       const n=Number(await row.getAttribute("data-i"));
       for (let i=0;i<n;i++) await input.press("ArrowDown");
@@ -85,14 +85,14 @@ async function check(browser, origin) {
       return Array.from(png);
     },localPDF());
 
-    await open("Image from Clipboard");
+    await open("Image from clipboard");
     assert.equal(await page.evaluate(()=>!!WafflePalette.index().get("insert:media-clipboard")),false);
     await input.press("Escape");
     await page.evaluate(()=>{mediaFixture.folder=true;mediaFixture.writable=false;});
-    await open("PDF Datasheet Clip"); assert.equal(await page.evaluate(()=>!!WafflePalette.index().get("insert:media-pdf")),false);
+    await open("PDF datasheet clip"); assert.equal(await page.evaluate(()=>!!WafflePalette.index().get("insert:media-pdf")),false);
     await input.press("Escape");
     await page.evaluate(()=>{mediaFixture.writable=true;});
-    await open("Image from File");
+    await open("Image from file");
     const sources = await page.evaluate(()=>["image","pdf","clipboard","camera"].map(k=>!!WafflePalette.index().get("insert:media-"+k)));
     const capture = await page.evaluate(()=>navigator.maxTouchPoints>0 && "capture" in HTMLInputElement.prototype);
     assert.deepEqual(sources,[true,true,true,capture]);
@@ -105,7 +105,7 @@ async function check(browser, origin) {
     assert.deepEqual(await page.evaluate(()=>[mediaFixture.hydrations,mediaFixture.assetReads,mediaFixture.history.length]),[0,0,0]);
     await input.press("Escape");
 
-    for (const [title,operation] of [["Image from File","pick"],["Image from Clipboard","paste"],["PDF Datasheet Clip","clip"],["Take Photo","camera"]]) {
+    for (const [title,operation] of [["Image from file","pick"],["Image from clipboard","paste"],["PDF datasheet clip","clip"],["Take photo","camera"]]) {
       await page.evaluate(typ=>{mediaFixture.selected=typ;mediaFixture.history.length=0;},operation==="clip"?"application/pdf":"image/png");
       const before=await model(); await open(title);
       const camera = operation==="camera"?page.waitForEvent("filechooser"):null;
@@ -125,7 +125,7 @@ async function check(browser, origin) {
       await undo(before); console.log("  "+title+" placement and Undo");
     }
     const before=await model(); await page.evaluate(()=>{mediaFixture.hold=true;mediaFixture.history.length=0;});
-    await open("Image from File"); await choose("Image from File"); await wait(()=>!!mediaFixture.resume);
+    await open("Image from file"); await choose("Image from file"); await wait(()=>!!mediaFixture.resume);
     await page.evaluate(()=>{const f=mediaFixture,h=WaffleNavHost;h.selectDocument(f.ids[1]);h.selectDocument(f.ids[0]);f.resume();});
     await wait(()=>mediaFixture.released.length>0 || /cancel|abort|changed|switch/i.test(document.getElementById("status").textContent));
     assert.equal(await model(),before);

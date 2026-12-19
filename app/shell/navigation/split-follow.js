@@ -2,10 +2,11 @@
 // Schematic | Board split with Follow (lazy: editor.js loads it when a split opens; the
 // split-counterpart and split-follow actions load it too).
 //
-//   Window › Split with Board / Split with Schematic (Ctrl/⌘+Alt+\, split-counterpart): opens the paired
+//   Window › Split with board / Split with schematic (Ctrl/⌘+Alt+\, split-counterpart): opens the paired
 //   document in the other pane and turns Follow on. With the split already open it swaps the other
-//   pane to the counterpart. The pair: a schematic's board (the board with the most of its parts), a
-//   board's sheet that holds the selected part or net, else the first schematic.
+//   pane to the counterpart. The pair: a schematic's board (the board whose stored scope holds it, else the
+//   board with the most of its parts), a board's sheet that holds the selected part or net, else the first
+//   sheet the board implements.
 //
 //   Follow (split-follow; the eye on the inactive pane's tab strip): on whenever the other pane shows a
 //   document of the other kind. Per session (sessionStorage), on by default. A click or a selection
@@ -18,7 +19,8 @@
 // Headless API (pure):
 //   WaffleSplitFollow.counterpartFor(project, defs, docId, ids)       -> docId | null
 //   WaffleSplitFollow.followTarget(project, defs, fromId, ids, opts)  -> {docId, ids, box, label} | null
-//        opts: {toId, point, highlight}; point picks the pin under a click
+//        opts: {toId, point, highlight, instanceId, hierarchy}; point picks the pin under a click; hierarchy: the
+//        compiled project nets and pins come from (WaffleCrossProbe.resolve), omitted it compiles
 //   WaffleSplitFollow.inView(box, cam, w, h, kind)                    -> true when no camera move is needed
 //   WaffleSplitFollow.cameraFor(box, w, h, cam, kind)                 -> camera with margin and minimum view span
 //   WaffleSplitFollow.glide(pane, box, {kind, level, force})          -> "moved" | "jumped" | "in-view" | null
@@ -40,9 +42,9 @@ globalThis.WaffleSplitFollow = (() => {
 
   // ---------------------------------------------------------------- counterpart (pure)
   function partKeys(doc, ids, channels) {
-    const XP = X(), want = ids ? new Set(ids) : null, links = new Set(), refs = new Set();
+    const H = G.WaffleHierarchy, want = ids ? new Set(ids) : null, links = new Set(), refs = new Set();
     const isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
-    const canStripPcb = doc.kind === "pcb" && channels && !channels.byDoc.size && (!channels.known || channels.suffixes.length > 0);
+    const canStripPcb = doc.kind === "pcb" && !!channels?.roomFallback;
     for (const i of doc.items) {
       if (i.kind !== "part" || (want && !want.has(i.id))) continue;
       const lk = partLink(i);
@@ -50,10 +52,10 @@ globalThis.WaffleSplitFollow = (() => {
       if (i.ref && !/[?*]/.test(i.ref)) {
         const r = upper(i.ref);
         refs.add(r);
-        if (isSchChannel && XP?.channelRefsFor) {
-          for (const cr of XP.channelRefsFor(channels, doc, i)) refs.add(cr);
-        } else if (canStripPcb && XP?.stripChannelSuffix) {
-          const stripped = XP.stripChannelSuffix(r, channels.suffixes);
+        if (isSchChannel) {
+          for (const cr of H.channelRefsFor(channels, doc, i)) refs.add(cr);
+        } else if (canStripPcb) {
+          const stripped = H.stripChannelSuffix(r, channels.suffixes);
           if (stripped !== r) refs.add(stripped);
         }
       }
@@ -61,8 +63,8 @@ globalThis.WaffleSplitFollow = (() => {
     return {links, refs};
   }
   function score(doc, keys, channels) {
-    const XP = X(), isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
-    const canStripPcb = doc.kind === "pcb" && channels && !channels.byDoc.size && (!channels.known || channels.suffixes.length > 0);
+    const H = G.WaffleHierarchy, isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
+    const canStripPcb = doc.kind === "pcb" && !!channels?.roomFallback;
     let n = 0;
     for (const i of doc.items) {
       if (i.kind !== "part") continue;
@@ -70,12 +72,12 @@ globalThis.WaffleSplitFollow = (() => {
       if (lk && keys.links.has(lk)) {n += 3; continue;}
       if (!i.ref || !keys.refs.size) continue;
       const r = upper(i.ref);
-      if (isSchChannel && XP?.channelRefsFor) {
-        if (XP.channelRefsFor(channels, doc, i).some(cr => keys.refs.has(cr))) {n += 2; continue;}
+      if (isSchChannel) {
+        if (H.channelRefsFor(channels, doc, i).some(cr => keys.refs.has(cr))) {n += 2; continue;}
         if (keys.refs.has(r)) {n += 1; continue;}
       } else if (keys.refs.has(r)) {n += 2; continue;}
-      if (canStripPcb && XP?.stripChannelSuffix) {
-        const stripped = XP.stripChannelSuffix(r, channels.suffixes);
+      if (canStripPcb) {
+        const stripped = H.stripChannelSuffix(r, channels.suffixes);
         if (stripped !== r && keys.refs.has(stripped)) n += 2;
       }
     }
@@ -87,7 +89,7 @@ globalThis.WaffleSplitFollow = (() => {
     const kind = otherKind(from.kind), docs = project.documents.filter(d => d.kind === kind);
     if (!docs.length) return null;
     if (docs.length === 1) return docs[0].id;
-    const XP = X(), channels = XP?.projectChannels?.(project) || null;
+    const XP = X(), channels = G.WaffleHierarchy.projectChannels(project);
     // 1. The document holding the selected parts (most matches wins).
     const sel = ids?.length ? partKeys(from, ids, channels) : null;
     if (sel && (sel.links.size || sel.refs.size)) {
@@ -109,21 +111,27 @@ globalThis.WaffleSplitFollow = (() => {
         }
       }
     }
-    // 3. A schematic's board: the one with most of the sheet's parts; a board's sheet: the first schematic.
+    // 3. A schematic's board: of the boards that implement the sheet (Waffle.boardSheets), the one whose stored
+    // scope names it, else the one with most of the sheet's parts. A board's sheet: the first it implements.
+    const A = G.Waffle;
     if (kind === "pcb") {
+      const own = docs.filter(d => A.boardSheets(project, d).has(from.id)), pool = own.length ? own : docs;
+      const named = own.find(d => A.boardScope(project, d) !== "*");
+      if (named) return named.id;
       const all = partKeys(from, null, channels);
       let best = null, bestN = 0;
-      for (const d of docs) {const n = score(d, all, channels); if (n > bestN) {best = d; bestN = n;}}
+      for (const d of pool) {const n = score(d, all, channels); if (n > bestN) {best = d; bestN = n;}}
       if (best) return best.id;
       return (G.Waffle?.preferredDocument?.(project, "pcb", null) || docs[0]).id;
     }
-    return docs[0].id;
+    const sheets = A.boardSheets(project, from);
+    return (docs.find(d => sheets.has(d.id)) || docs[0]).id;
   }
 
   // ---------------------------------------------------------------- follow target (pure)
   // What the other document shows for a selection in `fromId`: matching parts (link, then designator),
   // a clicked pin's pad, or the copper / wires of the selected nets; else the highlighted net.
-  function followTarget(project, defs, fromId, ids, {toId = null, point = null, highlight = "", instanceId = null} = {}) {
+  function followTarget(project, defs, fromId, ids, {toId = null, point = null, highlight = "", instanceId = null, hierarchy = undefined} = {}) {
     const XP = X(), C = N();
     const from = project?.documents?.find(d => d.id === fromId);
     if (!from || !XP || !C) return null;
@@ -137,7 +145,7 @@ globalThis.WaffleSplitFollow = (() => {
     if (items.length === 1 && items[0].kind === "part" && point) {
       const t = XP.targetAt(from, defs, items[0], point);
       if (t?.kind === "pin") {
-        const res = XP.resolve(project, defs, fromId, instanceId ? {...t, instanceId} : t);
+        const res = XP.resolve(project, defs, fromId, instanceId ? {...t, instanceId} : t, hierarchy);
         if (res) {
           const inPref = pref && docOf(pref, res.ids);
           const r = inPref ? {...res, docId: pref.id} : res;
@@ -147,7 +155,7 @@ globalThis.WaffleSplitFollow = (() => {
     }
     if (items.length) {
       for (const d of docs) {
-        const got = XP.mirror(project, defs, fromId, ids, d.id);
+        const got = XP.mirror(project, defs, fromId, ids, d.id, hierarchy);
         if (!got.length) continue;
         const want = new Set(got);
         let box = null, n = 0;
@@ -160,9 +168,9 @@ globalThis.WaffleSplitFollow = (() => {
       }
     }
     if (highlight) {
-      const candidates = XP.netCandidates ? XP.netCandidates(project, defs, from, highlight, instanceId) : [highlight];
+      const candidates = XP.netCandidates ? XP.netCandidates(project, defs, from, highlight, instanceId, hierarchy) : [highlight];
       for (const d of docs) {
-        const batch = XP.netObjectsBatch?.(d, defs, candidates, {project, compiled: true});
+        const batch = XP.netObjectsBatch?.(d, defs, candidates, {project, compiled: true, hierarchy});
         for (const net of candidates) {
           const found = batch ? batch.get(net) : XP.netObjects(d, defs, net);
           if (found?.box) return {docId: d.id, ids: found.ids, box: found.box, label: "net " + net, kind: "net", net};
@@ -299,14 +307,19 @@ globalThis.WaffleSplitFollow = (() => {
     const hl = ids.length ? "" : host.highlight?.() || "";
     if (!ids.length && !hl) {lastKey = ""; return;}
     const activeInst = P.a.kind === "schematic" ? N()?.paletteInstance?.(host, P.a.id) ?? null : null;
-    const t = followTarget(host.project(), host.defs(), P.a.id, ids, {toId: P.b.id, point, highlight: hl, instanceId: activeInst});
-    if (!t) {lastKey = ""; return;}
-    const key = t.docId + "|" + t.ids.join(",") + "|" + (point ? t.label : "");
-    if (key === lastKey && !fresh) return;
-    lastKey = key;
-    go(t, keyboard);
+    // A pin, wire, track or net follows from the compiled project (WaffleCrossProbe.withHierarchy); parts need none.
+    const want = new Set(ids), nets = !!point || !!hl || P.a.items.some(i => want.has(i.id) && i.kind !== "part");
+    X().withHierarchy("follow", P.a.id, hierarchy => {
+      if (!enabled()) return;
+      const t = followTarget(host.project(), host.defs(), P.a.id, ids, {toId: P.b.id, point, highlight: hl, instanceId: activeInst, hierarchy});
+      if (!t) {lastKey = ""; return;}
+      const key = t.docId + "|" + t.ids.join(",") + "|" + (point ? t.label : "");
+      if (key === lastKey && !fresh) return;
+      lastKey = key;
+      go(t, keyboard, hierarchy);
+    }, nets, host);
   }
-  function go(t, keyboard) {
+  function go(t, keyboard, hierarchy) {
     if (!host.showInOther(t.docId)) return false;
     const other = panes().find(p => !p.active);
     if (!other) return false;
@@ -314,7 +327,7 @@ globalThis.WaffleSplitFollow = (() => {
     if (kind === "schematic") {
       let nextInst = t.instanceId || null;
       if (!nextInst && t.net) {
-        const occs = X()?.compiledHighlightScope?.(host.project(), host.defs(), t.net)?.get(t.docId);
+        const occs = X().compiledHighlightScope(host.project(), host.defs(), t.net, hierarchy)?.get(t.docId);
         const curInst = N()?.paletteInstance?.(host, t.docId) || null;
         if (occs?.size && (!curInst || !occs.has(curInst))) nextInst = occs.keys().next().value;
       }
@@ -420,7 +433,7 @@ globalThis.WaffleSplitFollow = (() => {
     host.registerAction("split-follow", () => {
       if (!pair()) {
         const key = globalThis.WaffleKeymap?.hintFor?.("split-counterpart", host.doc().kind);
-        host.info(follow ? "Follow works in a schematic and board split. " + (key ? key + " opens it." : "Use Window › Split with Schematic or Board.") : "Follow will show clicks in the other pane once a schematic | board split is open.");
+        host.info(follow ? "Follow works in a schematic and board split. " + (key ? key + " opens it." : "Use Window › Split with schematic or board.") : "Follow will show clicks in the other pane once a schematic | board split is open.");
         setFollow(!follow, true); return;
       }
       setFollow(!follow);

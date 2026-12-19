@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleStackupMaterials && typeof require === "function") (0, require)("./stackup-materials.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") (0, require)("../../kernel/geometry/board-shape-core.js");
 
 // Layer Stack Manager. A PCB document may carry its physical build-up as
 // doc.stackup = {version, layers, drillPairs}. Layers run from the top of the
@@ -422,6 +423,30 @@ globalThis.WaffleStackup = (() => {
   const UNASSIGNED_PLANE = "(plane)";
   const GENERIC_PLANE_RE = /^(?:internal[\s_-]*)?plane(?:[\s_-]*\d*)?$/i;
   const isReferenceNet = net => typeof net === "string" && net.length > 0 && net !== UNASSIGNED_PLANE;
+  // Return copper, after Altium's Return Path rule: fills, regions and polygon pours on Signal or
+  // Plane layers, never a layer for being adjacent. copperFill(i): a board object that is copper over
+  // an area of its layer. referenceCopper(pours, items, isNet, outline): the layers that carry poured
+  // regions or such objects of a net isNet accepts (a reference net: a supply or ground,
+  // WaffleNetIntent.isSupply); given the board outline, only those where that copper is plane-like:
+  // it covers at least half the outline's area (a poured region counts as its polygon, else its bounds),
+  // so that a small supply island leaves a routing layer no reference (a track over such copper for
+  // most of its length still takes it as its own: WaffleSI.nominalRefs). With no outline, any area counts.
+  // references(layers, key, copper): [above, below], on each side of copper layer key the first copper
+  // layer outward that is a Plane layer or in copper, null for none.
+  const copperFill = i => Array.isArray(i.points) && i.points.length >= 3 &&
+    (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout);
+  function referenceCopper(pours, items, isNet, outline) {
+    const area = new Map(), drawn = new Set(), add = (k, a) => area.set(k, (area.get(k) || 0) + a);
+    for (const i of items || []) if (i.layer && copperFill(i) && isNet(i.net || "")) { add(i.layer, Math.abs(WaffleBoardShape.polyArea(i.points))); drawn.add(i.id); }
+    for (const r of pours || []) if (r?.layer && isNet(r.net || "") && !drawn.has(r.polygon)) add(r.layer, r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0);
+    const half = outline?.length > 2 ? Math.abs(WaffleBoardShape.polyArea(outline)) / 2 : 0;
+    return new Set([...area].filter(([, a]) => a >= half).map(([k]) => k));
+  }
+  function references(layers, key, copper) {
+    const cu = layers.filter(isCopper), at = cu.findIndex(l => l.key === key);
+    const find = step => { for (let j = at + step; j >= 0 && j < cu.length; j += step) if (cu[j].type === "Plane" || copper.has(cu[j].key)) return cu[j].key; return null; };
+    return at < 0 ? [null, null] : [find(-1), find(1)];
+  }
   function boardNets(doc) {
     const nets = new Set();
     for (const i of doc?.items || []) {
@@ -448,7 +473,9 @@ globalThis.WaffleStackup = (() => {
     return null;
   }
   // Net assigned to a negative Plane layer: matched from its stackup/board label against
-  // existing board nets, or from single-net poured regions on the layer; else UNASSIGNED_PLANE.
+  // existing board nets, or from single-net poured regions on the layer, or the net the source
+  // file assigned the plane (rec.planeNet: Altium's PLANE<n>NETNAME) while the board still has
+  // that net; else UNASSIGNED_PLANE. The name comes first: it is how a plane is assigned in Waffle.
   function planeNet(doc, defs, key, layerRec, extra) {
     const rec = layerRec ?? get(doc, defs).layers.find(l => l.key === key);
     const getBoardNets = extra?.getBoardNets ?? (() => boardNets(doc));
@@ -465,7 +492,8 @@ globalThis.WaffleStackup = (() => {
       const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
       if (pourNets.length === 1) return pourNets[0];
     }
-    return UNASSIGNED_PLANE;
+    const stored = String(rec?.planeNet || "").trim();
+    return stored && getBoardNets().has(stored) ? stored : UNASSIGNED_PLANE;
   }
 
   // ---- Reading a document ----
@@ -601,7 +629,7 @@ globalThis.WaffleStackup = (() => {
       else e.pads++;
     };
     for (const item of doc?.items || []) if (item.kind === "via" || item.kind === "pad") hole(item);
-    for (const part of parts(doc)) for (const pad of defs?.get?.(part.def)?.footprint?.pads || []) hole(pad);
+    for (const part of parts(doc)) for (const pad of Waffle.placedFootprint(defs, part, doc)?.pads || []) hole(pad);
     return [...pairs.values()].map(p => ({...p, used:p.vias + p.pads + p.npth > 0}))
       .sort((a, b) => (a.kind !== "through") - (b.kind !== "through") || copperIndex(a.from) - copperIndex(b.from) || copperIndex(a.to) - copperIndex(b.to));
   }
@@ -648,7 +676,7 @@ globalThis.WaffleStackup = (() => {
       for (const bd of globalThis.Waffle.backdrillsOf(o)) entry(bd.side, bd.toLayer, bd).vias++;
     };
     for (const item of doc?.items || []) scanBd(item);
-    for (const part of parts(doc)) for (const pad of defs?.get?.(part.def)?.footprint?.pads || []) scanBd(pad);
+    for (const part of parts(doc)) for (const pad of Waffle.placedFootprint(defs, part, doc)?.pads || []) scanBd(pad);
     return [...pairs.values()].map(p => ({...p, used:p.vias > 0}))
       .sort((a, b) => (a.side === "bottom" ? 1 : 0) - (b.side === "bottom" ? 1 : 0) || copperIndex(a.toLayer) - copperIndex(b.toLayer));
   }
@@ -699,7 +727,7 @@ globalThis.WaffleStackup = (() => {
       else u.other++;
     }
     for (const part of parts(doc)) {
-      const g = defs?.get?.(part.def)?.footprint;
+      const g = Waffle.placedFootprint(defs, part, doc);
       for (const o of [...(g?.pads || []), ...(g?.shapes || [])]) if (refers(o, key)) {u.total++; u.footprints++;}
     }
     for (const r of doc?.pcbDrawing?.pours || []) if (r.layer === key) {u.total++; u.pours++;}
@@ -1272,7 +1300,7 @@ globalThis.WaffleStackup = (() => {
     select.append(o);
     return o;
   }
-  const SIDE_MIN = 260, SIDE_MAX = 440, SIDE_DEFAULT = 320, SIDE_KEY = "atrium-stk-side-w";
+  const SIDE_MIN = 260, SIDE_MAX = 440, SIDE_DEFAULT = 272, SIDE_KEY = "atrium-stk-side-w";
   function loadSideW() {
     try { const v = Number(globalThis.localStorage?.getItem(SIDE_KEY)); return Number.isFinite(v) && v >= SIDE_MIN && v <= SIDE_MAX ? v : SIDE_DEFAULT; } catch { return SIDE_DEFAULT; }
   }
@@ -1296,9 +1324,10 @@ globalThis.WaffleStackup = (() => {
     }
     return true;
   }
-  function open(ctx) {
+  async function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to edit its layer stack."); return;}
+    const K = await WaffleLazy.need("WaffleUIKit");
     const A = globalThis.Waffle, units = A?.units, project = ctx.project, defs = ctx.defs;
     const unit = units ? units.normal(project?.units) : "mm";
     const show = mm => units ? String(units.value(mm, unit, unit === "mil" ? 3 : 5)) : String(round(mm, 5));
@@ -1373,35 +1402,28 @@ globalThis.WaffleStackup = (() => {
       backdrillPairs:serializeBdPairs(rows), ...extras()});
     const draftDoc = () => ({kind:"pcb", name:doc.name, outline:doc.outline, boardShape:doc.boardShape, items:[], notes:[], stackup:draft()});
 
-    const d = el("dialog", null, "ui-dialog work-dialog stk-dialog", {"aria-label":"Layer Stack Manager"});
-    const head = el("header", null, "stk-head");
-    const headLeft = el("div", null, "stk-head-left");
-    headLeft.append(el("h2", "Layer Stack Manager", "ui-dialog-title"), el("span", doc.name || "Board", "stk-doc"));
-    if (start.derived) headLeft.append(el("span", "Default stack", "ui-badge", {"data-tone":"accent", title:"Default stack · not yet saved with this board"}));
-    const headRight = el("div", null, "stk-head-right");
-    const importBtn = button("Import…", () => importStackupFile(), "", "Import an Altium .stackup file", {ariaLabel:"Import…"});
-    const presetSelect = el("select", null, "ui-field stk-preset", {"aria-label":"Apply a preset stack"});
-    presetSelect.onchange = () => {const v = presetSelect.value; presetSelect.value = ""; if (v) usePreset(v);};
-    const symBadge = el("span", "Symmetric ✓", "ui-badge stk-sym", {"data-tone":"success"});
-    headRight.append(importBtn, presetSelect, symBadge);
-    head.append(headLeft, headRight);
-
-    const tabs = el("div", null, "stk-tabs ui-tabs", {"data-strip":"", role:"tablist", "aria-label":"Layer stack views"});
-    const panels = {}, tabButtons = {};
-    for (const [id, label] of [["stackup", "Stackup"], ["vias", "Via Types"], ["impedance", "Impedance"], ["regions", "Board Regions"]]) {
-      const b = button(label, () => select(id), "stk-tab ui-tab");
-      b.setAttribute("role", "tab"); b.id = "stk-tab-" + id; b.setAttribute("aria-controls", "stk-panel-" + id);
-      tabButtons[id] = b; tabs.append(b);
-      panels[id] = el("section", null, "stk-panel ui-dialog-body", {role:"tabpanel", id:"stk-panel-" + id, "aria-labelledby":"stk-tab-" + id});
+    // The head: the board after the title, the Default stack and symmetry badges, Import… and the Presets menu.
+    let d = null;
+    const symBadge = K.badge("Symmetric", "success");
+    const badges = [symBadge];
+    if (start.derived) {const b = K.badge("Default stack", "accent"); b.title = "Default stack · not yet saved with this board"; badges.unshift(b);}
+    const importBtn = button("Import…", () => importStackupFile(), "", "Import an Altium .stackup file", {ariaLabel:"Import…", size:"sm"});
+    const presetsBtn = K.menuButton("Presets", () => view ? [{label:"Flex · 1 layer (Top)", run:() => usePreset("flex1")}, {label:"Flex · 2 layers (Top, Bottom)", run:() => usePreset("flex2")}]
+      : PRESETS.map(p => ({label:p.label, run:() => usePreset(p.id)})), {title:"Apply a preset stack"});
+    const TABS = [["stackup", "Stackup"], ["vias", "Via types"], ["impedance", "Impedance"], ["regions", "Board regions"]];
+    const panels = Object.fromEntries(TABS.map(([id]) => [id, el("div", null, "stk-panel stk-panel-" + id)]));
+    // Each tab's commands sit on the dialog's toolbar band; the band shows the front tab's.
+    const tools = {stackup:[], vias:[], impedance:[], regions:[]};
+    const spacer = () => el("span", null, "ui-toolbar-spacer"), sep = () => el("span", null, "ui-toolbar-sep");
+    // The footer status: a message when there is one, otherwise the stack's summary.
+    let summaryText = "", summaryTone = null, messageText = "", messageTone = null;
+    const statusLine = () => messageText ? K.statusLine(messageText, {tone:messageTone}) : K.statusLine(summaryText, {tone:summaryTone});
+    function say(text, kind) {
+      messageText = text || ""; messageTone = kind === "error" ? "danger" : null;
+      if (!text) moveNotice?.remove();
+      d?.update({status:statusLine()});
     }
-    tabs.addEventListener("keydown", e => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      const ids = Object.keys(tabButtons), next = ids[(ids.indexOf(tab) + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
-      select(next); tabButtons[next].focus(); e.preventDefault();
-    });
-    const message = el("div", null, "stk-message", {role:"status", "aria-live":"polite"});
-    const summary = el("div", null, "stk-summary");
-    function say(text, kind) {message.replaceChildren(); message.dataset.kind = kind || ""; message.className = kind === "error" ? "ui-notice stk-message" : "ui-status-line stk-message"; if (kind === "error") message.dataset.tone = "danger"; else delete message.dataset.tone; if (text) message.append(el("span", text));}
+    let moveNotice = null;
     let solveEpoch = 0, solveDebounce = null, dialogClosed = false, fieldRun = null;
     function cancelFieldSolve() {solveEpoch++; clearTimeout(solveDebounce); solveDebounce = null; fieldRun = null;}
     function changed() {dirty = true; cancelFieldSolve(); paintSummary(); paintInspector();}
@@ -1431,13 +1453,12 @@ globalThis.WaffleStackup = (() => {
     }
 
     // Stackup tab: split layout (Altium-style flat grid + via spans on left, interactive SVG cross-section + layer properties on right).
-    const split = el("div", null, "stk-split");
+    const split = el("div", null, "ui-split stk-split");
     const mainPane = el("div", null, "stk-main");
     const splitter = el("div", null, "ui-splitter stk-splitter", {role:"separator", "aria-orientation":"vertical", "aria-label":"Resize inspector", tabindex:"0"});
     const sidePane = el("aside", null, "stk-side", {"aria-label":"Stackup preview and layer properties"});
     split.append(mainPane, splitter, sidePane);
-    panels.stackup.classList.add("stk-panel-split");
-    panels.stackup.append(split);
+    panels.stackup = split;
 
     let sideW = loadSideW();
     const setSideW = (w, persist) => {
@@ -1467,10 +1488,9 @@ globalThis.WaffleStackup = (() => {
       else if (e.key === "End") {e.preventDefault(); setSideW(SIDE_MAX, true);}
     });
 
-    // Substack & Layer toolbar (single compact row on rigid boards; extra substack edit strip appears only when a flex/extra substack is active).
-    const toolbar = el("div", null, "stk-toolbar", {role:"toolbar", "aria-label":"Layer stack commands"});
-    const subSelect = el("select", null, "ui-field stk-select", {"aria-label":"Substack"});
-    const newFlexBtn = button("New flex…", () => newSub(), "", "Add a two-layer flex substack sharing the outer copper layers", {size:"sm"});
+    // Substack and layer commands (the toolbar band), and a substack's own name, flex and delete when there are substacks.
+    const subSelect = K.select([], {label:"Substack"});
+    const newFlexBtn = button("New flex…", () => newSub(), "", "Add a two-layer flex substack sharing the outer copper layers", {variant:"quiet", size:"sm"});
     const addMenuItems = () => [
       {label:"Signal layer", run:() => insert(1, "Signal")},
       {label:"Plane layer", run:() => insert(1, "Plane")},
@@ -1479,31 +1499,29 @@ globalThis.WaffleStackup = (() => {
       {label:"Dielectric · Core", run:() => insert(1, "Core")},
       {label:"Dielectric · Polyimide", run:() => insert(1, "Polyimide")},
       "-",
-      {label:"Solder Mask", run:() => insert(1, "Solder Mask")},
+      {label:"Solder mask", run:() => insert(1, "Solder Mask")},
       {label:"Overlay", run:() => insert(1, "Overlay")},
-      {label:"Surface Finish", run:() => insert(1, "Surface Finish")},
+      {label:"Surface finish", run:() => insert(1, "Surface Finish")},
       "-",
       {label:"Coverlay", run:() => insert(1, "Coverlay")},
       {label:"Adhesive", run:() => insert(1, "Adhesive")},
       {label:"Stiffener", run:() => insert(1, "Stiffener")},
       "-",
-      {label:"Insert Signal above", run:() => insert(0, "Signal")},
-      {label:"Insert Dielectric above", run:() => insert(0, "Prepreg")}
+      {label:"Insert signal above", run:() => insert(0, "Signal")},
+      {label:"Insert dielectric above", run:() => insert(0, "Prepreg")}
     ];
-    const addLayerBtn = button("Add layer", null, "", "Add a layer to the stack", {size:"sm"});
-    if (globalThis.WaffleNavCommon?.actionMenu) WaffleNavCommon.actionMenu(addLayerBtn, addMenuItems);
-    else addLayerBtn.onclick = () => insert(1, "Signal");
-    const upBtn = button("Move up", () => shift(-1), "", "Move the selected layer up", {size:"sm"});
-    const downBtn = button("Move down", () => shift(1), "", "Move the selected layer down", {size:"sm"});
+    const addLayerBtn = K.menuButton("Add layer", addMenuItems, {title:"Add a layer to the stack"});
+    const upBtn = button("Move up", () => shift(-1), "", "Move the selected layer up", {variant:"quiet", size:"sm"});
+    const downBtn = button("Move down", () => shift(1), "", "Move the selected layer down", {variant:"quiet", size:"sm"});
     const delBtn = button("Delete", () => remove(selected), "", "Delete the selected layer", {variant:"quiet", size:"sm"});
-    toolbar.append(el("span", "Substack", "stk-label"), subSelect, newFlexBtn, el("span", null, "stk-sep"), addLayerBtn, upBtn, downBtn, delBtn);
+    tools.stackup.push(K.toolbarField("Substack", subSelect), newFlexBtn, sep(), addLayerBtn, upBtn, downBtn, delBtn);
 
-    const subEditBar = el("div", null, "stk-toolbar stk-subbar", {role:"toolbar", "aria-label":"Substack properties"});
-    const subName = el("input", null, "ui-field stk-text stk-subname", {type:"text", "aria-label":"Substack name", spellcheck:"false"});
-    const subFlex = el("input", null, "ui-checkbox", {type:"checkbox", "aria-label":"Flex substack"});
-    const flexLabel = el("label", null, "stk-check"); flexLabel.append(subFlex, el("span", "Flex"));
+    const subName = K.field({label:"Substack name"});
+    const flexRow = K.checkbox("Flex"), subFlex = flexRow.querySelector("input");
+    subFlex.setAttribute("aria-label", "Flex substack");
     const delSub = button("Delete substack", () => deleteSub(), "", "Delete this substack; its regions return to the main stack", {variant:"danger", size:"sm"});
-    subEditBar.append(el("span", "Name", "stk-label"), subName, flexLabel, delSub);
+    const subEditBar = K.toolbar([K.toolbarField("Name", subName), flexRow, delSub], {label:"Substack properties"});
+    subEditBar.classList.add("stk-subbar");
 
     subSelect.onchange = () => {view = subs.find(s => s.id === subSelect.value) || null; editingCell = null; selected = cur().find(r => isCopper(rowLayer(r))) || cur()[0]; paintSubBar(); paintRows();};
     subName.onchange = () => {const v = subName.value.trim().slice(0, 80); if (view) view.name = v || view.name; else mainInfo.name = v; changed(); paintSubBar();};
@@ -1535,46 +1553,27 @@ globalThis.WaffleStackup = (() => {
       say(gone.name + " deleted. Its regions use the main stack.", "");
     }
 
-    function paintPresets() {
-      presetSelect.replaceChildren(); option(presetSelect, "", "Presets…");
-      if (view) {option(presetSelect, "flex1", "Flex · 1 layer (Top)"); option(presetSelect, "flex2", "Flex · 2 layers (Top, Bottom)");}
-      else for (const p of PRESETS) option(presetSelect, p.id, p.label);
-    }
-
+    // The layer table, flush in its pane; the via-span graphic is its last column, one cell spanning every row.
     const wrap = el("div", null, "stk-table-wrap");
-    const gridRow = el("div", null, "stk-grid-split");
-    const table = el("table", null, "ui-table stk-table", {"aria-label":"Layer stack, top to bottom"});
+    const table = el("table", null, "ui-table stk-table", {"aria-label":"Layer stack, top to bottom", "data-flush":""});
     const thead = el("thead"), hr = el("tr"), rightCols = new Set(["#", "Weight", "Thickness", "Dk", "Df"]);
-    for (const h of ["#", "Name", "Material", "Type", "Weight", "Thickness", "Dk", "Df"]) hr.append(el("th", h, rightCols.has(h) ? "stk-r" : null, {scope:"col"}));
+    const viaHead = el("th", "Via spans", "stk-via-head", {scope:"col"});
+    for (const h of ["#", "Name", "Material", "Type", "Weight", "Thickness", "Dk", "Df"]) hr.append(el("th", h, rightCols.has(h) ? "is-number" : null, {scope:"col"}));
+    hr.append(viaHead, el("th", null, null, {hidden:""})); // the drawing ends the row: no end inset after it
     thead.append(hr); const tbody = el("tbody"); table.append(thead, tbody);
-    const viaCol = el("div", null, "stk-via-col", {role:"button", tabindex:"0", "aria-label":"Via Spans — edit drill pairs on Via Types", title:"Drill pairs — click to edit on Via Types"});
-    const viaColHead = el("div", "Via Spans", "stk-via-head");
-    const viaColBody = el("div", null, "stk-via-body");
-    viaCol.append(viaColHead, viaColBody);
+    const viaCol = el("td", null, "stk-via-col", {role:"button", tabindex:"0", "aria-label":"Via spans — edit drill pairs on Via types", title:"Drill pairs — click to edit on Via types"});
     viaCol.onclick = () => select("vias");
     viaCol.onkeydown = e => {if (e.key === "Enter" || e.key === " ") {e.preventDefault(); select("vias");}};
-    gridRow.append(table, viaCol);
-    wrap.append(gridRow);
+    wrap.append(table);
     const note = el("p", null, "stk-note");
-    mainPane.append(toolbar, subEditBar, wrap, note);
+    mainPane.append(subEditBar, wrap, note);
 
-    // Right inspector: Stackup Cross-Section + Selected Layer Properties
-    const visSec = el("section", null, "ui-section stk-vis-sec");
-    const visHead = el("div", null, "ui-section-head", {"data-quiet":""});
-    const visTitle = el("h3", "Stackup Cross-Section", "ui-section-title");
-    const visMeta = el("span", "", "stk-vis-meta");
-    visHead.append(visTitle, visMeta);
-    const visStage = el("div", null, "stk-vis-stage");
-    visSec.append(visHead, visStage);
-
-    const propSec = el("section", null, "ui-section stk-props-sec");
-    const propHead = el("div", null, "ui-section-head", {"data-quiet":""});
-    const propTitle = el("h3", "Layer Properties", "ui-section-title");
-    const propBadge = el("span", "", "ui-badge", {"data-tone":"accent"});
-    propHead.append(propTitle, propBadge);
-    const propBody = el("div", null, "stk-props-body");
-    propSec.append(propHead, propBody);
-    sidePane.append(visSec, propSec);
+    // The side: the cross-section and the selected layer's properties.
+    const visMeta = el("span", "", "ui-split-meta");
+    const visStage = el("div", null, "ui-cad-well stk-vis-stage");
+    const propBadge = K.badge("", "accent");
+    const propBody = el("div");
+    sidePane.append(K.section("Cross-section", {actions:[visMeta]}, visStage), K.section("Layer properties", {actions:[propBadge]}, propBody));
 
     function cell(row, field, input) {input.dataset.uid = row.uid; input.dataset.field = field; return input;}
     function numberInput(row, field, value, label, onValue, opts = {}) {
@@ -1596,24 +1595,23 @@ globalThis.WaffleStackup = (() => {
     const svgNS = "http://www.w3.org/2000/svg";
     function svg(tag, attrs, text) {const n = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); if (text != null) n.textContent = text; return n;}
 
-    // Paint the row-aligned Via Spans graphic beside the flat grid.
-    function paintViaColumn() {
-      viaColBody.replaceChildren();
-      const list = cur(), spans = view ? [] : resolvedSpans();
-      viaCol.hidden = !!view;
+    // The via-span graphic in the table's last column: one cell spanning the rows, each span drawn from row to row.
+    // It reads the rows' laid-out positions, so it draws again once the dialog is open while the table is not laid out.
+    function paintViaColumn(retry = true) {
+      viaCol.replaceChildren();
+      const list = cur(), spans = view ? [] : resolvedSpans(), trs = [...tbody.children];
+      viaHead.hidden = viaCol.hidden = !!view;
       if (view || !list.length) return;
-      const ROW_H = 30, PITCH = 30, colW = Math.max(68, spans.length * PITCH + 18), H = list.length * ROW_H;
+      if (!trs[0]?.offsetHeight) {if (retry) setTimeout(() => {if (!dialogClosed && trs[0]?.isConnected) paintViaColumn(false);}); return;}
+      const top = trs[0].offsetTop, mid = tr => tr.offsetTop - top + tr.offsetHeight / 2;
+      // The drawing spans the rows less the cell's own hairline, so the cell adds nothing to the rows' heights.
+      const PITCH = 30, colW = Math.max(52, spans.length * PITCH + 18), H = trs.at(-1).offsetTop - top + trs.at(-1).offsetHeight - 1;
       const startX = (colW - (spans.length - 1) * PITCH) / 2;
       const pic = svg("svg", {width:colW, height:H, viewBox:"0 0 " + colW + " " + H, class:"stk-via-svg", role:"img", "aria-label":spans.length + " via span" + (spans.length === 1 ? "" : "s")});
-      // Subtle row hairlines to line up cleanly with the table rows.
-      list.forEach((_, idx) => {
-        pic.append(svg("line", {x1:0, x2:colW, y1:(idx + 1) * ROW_H - 0.5, y2:(idx + 1) * ROW_H - 0.5, stroke:"var(--soft)", "stroke-width":"1"}));
-      });
       spans.forEach((sp, sIdx) => {
         const iA = list.indexOf(sp.a), iB = list.indexOf(sp.b);
         if (iA < 0 || iB < 0) return;
-        const x = startX + sIdx * PITCH;
-        const y1 = iA * ROW_H + ROW_H / 2, y2 = iB * ROW_H + ROW_H / 2;
+        const x = startX + sIdx * PITCH, y1 = mid(trs[iA]), y2 = mid(trs[iB]);
         // Span label above top pad
         pic.append(svg("text", {x, y:Math.max(10, y1 - 8), "text-anchor":"middle", fill:"var(--muted)", "font-size":"9.5", "font-family":"var(--mono)"}, sp.label));
         // Outer copper barrel + inner drill bore
@@ -1623,7 +1621,7 @@ globalThis.WaffleStackup = (() => {
         pic.append(svg("rect", {x:x - 6, y:y1 - 2.5, width:12, height:5, fill:"#d89640", stroke:"#7a4b16", "stroke-width":"0.6", rx:1}));
         pic.append(svg("rect", {x:x - 6, y:y2 - 2.5, width:12, height:5, fill:"#d89640", stroke:"#7a4b16", "stroke-width":"0.6", rx:1}));
       });
-      viaColBody.append(pic);
+      viaCol.append(pic);
     }
 
     // Live interactive cross-section SVG for the active stack / substack.
@@ -1773,54 +1771,54 @@ globalThis.WaffleStackup = (() => {
       visStage.append(pic);
     }
 
-    // Selected Layer Properties inspector (clean .ui-prop-row rows synchronized with the flat grid).
+    // The selected layer's properties: one field per row, units inside, in step with the table.
     function paintLayerProps() {
       propBody.replaceChildren();
       if (!selected) {propBadge.textContent = "None"; propBody.append(el("p", "Select a layer in the stack to edit its properties.", "stk-note")); return;}
       const row = selected, l = rowLayer(row), shared = !!row.ref, cu = copperRows();
       const copperN = cu.indexOf(shared ? row.ref : row);
       propBadge.textContent = copperN >= 0 ? "L" + (copperN + 1) + " · " + keyAt(copperN, cu.length) : l.type;
-      const addProp = (label, control) => {
-        const pr = el(control.matches?.("input,select,textarea,.ui-field-measure") ? "label" : "div", null, "ui-prop-row");
-        pr.append(el("span", label), control);
-        propBody.append(pr);
+      const addProp = (label, control) => propBody.append(K.propRow(label, control));
+      // A number in a field with its unit inside; label is its accessible name. Returns the input; the row is added.
+      const measure = (caption, label, value, unitText, onChange, o = {}) => {
+        const box = K.field({value, unit:unitText, label, placeholder:o.placeholder}), input = box.querySelector?.("input") || box;
+        input.inputMode = "decimal"; input.spellcheck = false;
+        if (o.unit) input.dataset.unit = o.unit;
+        if (o.numericUnit) input.dataset.numericUnit = o.numericUnit;
+        input.onchange = () => onChange(input);
+        addProp(caption, box);
+        return input;
       };
+      const pick = (label, entries, value) => {const s = el("select", null, "ui-field", {"aria-label":label}); for (const [v, t] of entries) option(s, v, t, value === v); return s;};
       // Name
-      if (shared) addProp("Name", el("span", l.name + " (shared)", "ui-prop-value"));
+      if (shared) addProp("Name", l.name + " (shared)");
       else {
-        const nameIn = el("input", null, "ui-field", {type:"text", "aria-label":"Selected layer name", spellcheck:"false"});
-        nameIn.value = l.name;
+        const nameIn = K.field({value:l.name, label:"Selected layer name"});
+        nameIn.spellcheck = false;
         nameIn.onchange = () => {row.layer.name = nameIn.value.trim() || row.layer.type; nameIn.value = row.layer.name; changed(); paintRows();};
         addProp("Name", nameIn);
       }
       // Type
       if (shared) {
         const used = new Set(view.rows.map(r => r.ref).filter(Boolean));
-        const s = el("select", null, "ui-field", {"aria-label":"Shared main-stack copper layer"});
-        for (const r of cu) if (r === row.ref || !used.has(r)) option(s, String(r.uid), r.layer.name + " (" + keyOfRow(r) + ")", r === row.ref);
+        const s = pick("Shared main-stack copper layer", cu.filter(r => r === row.ref || !used.has(r)).map(r => [String(r.uid), r.layer.name + " (" + keyOfRow(r) + ")"]), String(row.ref.uid));
         s.onchange = () => {row.ref = cu.find(r => String(r.uid) === s.value) || row.ref; changed(); paintRows();};
         addProp("Shares", s);
       } else if (isCopper(l) || l.type === "Dielectric") {
-        const s = el("select", null, "ui-field", {"aria-label":"Selected layer type"});
-        for (const v of isCopper(l) ? ["Signal", "Plane"] : DIELECTRICS) option(s, v, v, (isCopper(l) ? l.type : l.dielectric) === v);
+        const s = pick("Selected layer type", (isCopper(l) ? ["Signal", "Plane"] : DIELECTRICS).map(v => [v, v]), isCopper(l) ? l.type : l.dielectric);
         s.onchange = () => {if (isCopper(l)) row.layer.type = s.value; else row.layer.dielectric = s.value; changed(); paintRows();};
         addProp("Type", s);
-      } else addProp("Type", el("span", l.type, "ui-prop-value"));
-      // Material & Library picker
+      } else addProp("Type", l.type);
+      // Material and its library preset
       const ML = WaffleStackupMaterials;
-      if (shared) addProp("Material", el("span", "Copper", "ui-prop-value"));
+      if (shared) addProp("Material", "Copper");
       else if (l.type !== "Overlay") {
         const matList = l.type === "Dielectric" || l.type === "Adhesive" ? ML.list("laminate", customMaterials)
           : l.type === "Coverlay" ? [...ML.list("laminate", customMaterials), ...ML.list("mask", customMaterials).filter(m => /coverlay/i.test(m.id + " " + m.name))]
           : l.type === "Solder Mask" ? ML.list("mask", customMaterials)
           : l.type === "Surface Finish" ? ML.list("finish", customMaterials) : null;
         if (matList) {
-          const libSel = el("select", null, "ui-field", {"aria-label":"Material library preset"});
-          option(libSel, "", "Custom / manual…", !l.materialId);
-          for (const item of matList) {
-            const detail = item.dk ? " · Dk " + item.dk + (item.df != null ? " / Df " + item.df : "") : (item.thickness ? " · " + showShort(item.thickness) : "");
-            option(libSel, item.id, item.name + detail, l.materialId === item.id);
-          }
+          const libSel = pick("Material library preset", [["", "Custom or manual"], ...matList.map(item => [item.id, item.name + (item.dk ? " · Dk " + item.dk + (item.df != null ? " / Df " + item.df : "") : (item.thickness ? " · " + showShort(item.thickness) : ""))])], l.materialId || "");
           libSel.onchange = () => {
             if (!libSel.value) {setManualMaterial(row.layer, row.layer.material); changed(); paintRows(); return;}
             ML.applyToLayer(row.layer, libSel.value, {custom:customMaterials, applyThickness:l.type === "Surface Finish" || l.type === "Solder Mask"});
@@ -1828,17 +1826,14 @@ globalThis.WaffleStackup = (() => {
           };
           addProp("Library", libSel);
         }
-        const matIn = el("input", null, "ui-field", {type:"text", "aria-label":"Selected layer material", spellcheck:"false"});
-        matIn.value = l.material || "";
+        const matIn = K.field({value:l.material || "", label:"Selected layer material"});
+        matIn.spellcheck = false;
         matIn.onchange = () => {setManualMaterial(row.layer, matIn.value.trim()); changed(); paintRows();};
         addProp("Material", matIn);
       }
-      // Dielectric glass weave style & resin content
+      // Dielectric glass weave style and resin content
       if (!shared && l.type === "Dielectric") {
-        const gPair = el("div", null, "stk-prop-pair");
-        const gSel = el("select", null, "ui-field", {"aria-label":"Glass weave style"});
-        option(gSel, "", "None", !l.glassStyle);
-        for (const g of ML.list("glass", customMaterials)) option(gSel, g.id, g.name + " (" + g.resinPct + "%)", l.glassStyle === g.id);
+        const gSel = pick("Glass weave style", [["", "None"], ...ML.list("glass", customMaterials).map(g => [g.id, g.name + " (" + g.resinPct + "%)"])], l.glassStyle || "");
         gSel.onchange = () => {
           if (!gSel.value) {delete row.layer.glassStyle; delete row.layer.resinPct; changed(); paintRows(); return;}
           const lam = ML.find(row.layer.materialId || row.layer.material, "laminate", customMaterials) || {dk:row.layer.dk || 4.2, df:row.layer.df ?? 0.02};
@@ -1849,10 +1844,8 @@ globalThis.WaffleStackup = (() => {
           row.layer.df = adj.df;
           changed(); paintRows();
         };
-        const rcBox = el("span", null, "ui-field-measure");
-        const rcIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Resin content percent", spellcheck:"false"});
-        rcIn.value = l.resinPct != null ? String(l.resinPct) : "";
-        rcIn.onchange = () => {
+        addProp("Glass weave", gSel);
+        measure("Resin content", "Resin content percent", l.resinPct != null ? String(l.resinPct) : "", "% RC", rcIn => {
           if (!rcIn.value.trim()) {delete row.layer.resinPct; changed(); paintRows(); return;}
           const v = Number(rcIn.value);
           if (!Number.isFinite(v) || v < 10 || v > 95) {say("Resin content: enter a percentage from 10 to 95.", "error"); rcIn.value = row.layer.resinPct ?? ""; return;}
@@ -1863,22 +1856,12 @@ globalThis.WaffleStackup = (() => {
             row.layer.dk = adj.dk; row.layer.df = adj.df;
           }
           say(""); changed(); paintRows();
-        };
-        rcBox.append(rcIn, el("span", "% RC", "ui-field-unit"));
-        gPair.append(gSel, rcBox);
-        addProp("Glass / Resin", gPair);
+        });
       }
-      // Copper foil grade & surface roughness
+      // Copper foil grade and surface roughness
       if (!shared && isCopper(l)) {
-        const foilSel = el("select", null, "ui-field", {"aria-label":"Copper foil grade"});
-        option(foilSel, "", "Default (Smooth)", !l.foil && !l.roughness);
-        if (!l.foil && l.roughness) option(foilSel, "__custom__", "Custom / manual…", true);
-        for (const f of ML.list("foil", customMaterials)) {
-          const detail = f.rq != null ? " (Rq " + f.rq + " µm)"
-            : f.hurayRadius != null ? " (a " + f.hurayRadius + " µm" + (f.sr != null ? ", SR " + f.sr : "") + ")"
-            : "";
-          option(foilSel, f.id, f.name + detail, l.foil === f.id);
-        }
+        const foils = ML.list("foil", customMaterials).map(f => [f.id, f.name + (f.rq != null ? " (Rq " + f.rq + " µm)" : f.hurayRadius != null ? " (a " + f.hurayRadius + " µm" + (f.sr != null ? ", SR " + f.sr : "") + ")" : "")]);
+        const foilSel = pick("Copper foil grade", [["", "Default (smooth)"], ...(!l.foil && l.roughness ? [["__custom__", "Custom or manual"]] : []), ...foils], l.foil || (l.roughness ? "__custom__" : ""));
         foilSel.onchange = () => {
           if (foilSel.value === "__custom__") return;
           if (!foilSel.value) {delete row.layer.foil; delete row.layer.roughness; changed(); paintRows(); return;}
@@ -1886,9 +1869,7 @@ globalThis.WaffleStackup = (() => {
           changed(); paintRows();
         };
         addProp("Copper foil", foilSel);
-        const rPair = el("div", null, "stk-prop-pair");
-        const rMod = el("select", null, "ui-field", {"aria-label":"Copper roughness model"});
-        for (const [mv, ml] of [["hammerstad", "Hammerstad"], ["groisse", "Groisse"], ["huray", "Huray"]]) option(rMod, mv, ml, (l.roughness?.model || "hammerstad") === mv);
+        const rMod = pick("Copper roughness model", [["hammerstad", "Hammerstad"], ["groisse", "Groisse"], ["huray", "Huray"]], l.roughness?.model || "hammerstad");
         rMod.onchange = () => {
           const cur = row.layer.roughness ? {...row.layer.roughness} : {rq:1.0};
           cur.model = rMod.value;
@@ -1896,128 +1877,75 @@ globalThis.WaffleStackup = (() => {
           delete row.layer.foil;
           row.layer.roughness = cur; changed(); paintRows();
         };
-        const rqBox = el("span", null, "ui-field-measure");
+        addProp("Roughness", rMod);
         const isHuray = l.roughness?.model === "huray";
         const defaultHurayA = l.roughness?.hurayRadius ?? (l.roughness?.rq != null ? round(l.roughness.rq * 0.5, 4) : 0.35);
-        const rqIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":isHuray ? "Huray snowball radius in micrometers" : "Copper RMS roughness in micrometers", spellcheck:"false"});
-        rqIn.value = isHuray ? String(defaultHurayA) : String(l.roughness?.rq ?? 0);
-        rqIn.onchange = () => {
+        measure(isHuray ? "Huray a" : "Rq", isHuray ? "Huray snowball radius in micrometers" : "Copper RMS roughness in micrometers", isHuray ? String(defaultHurayA) : String(l.roughness?.rq ?? 0), "µm", rqIn => {
           const v = Number(rqIn.value);
           if (!Number.isFinite(v) || v < 0 || v > 50) {say("Roughness: enter a value from 0 to 50 µm.", "error"); rqIn.value = isHuray ? String(defaultHurayA) : String(row.layer.roughness?.rq ?? 0); return;}
           const cur = row.layer.roughness ? {...row.layer.roughness} : {model:"hammerstad"};
           if (isHuray) cur.hurayRadius = round(v, 4); else cur.rq = round(v, 4);
           delete row.layer.foil;
           row.layer.roughness = cur; say(""); changed(); paintRows();
-        };
-        rqBox.append(rqIn, el("span", isHuray ? "a µm" : "Rq µm", "ui-field-unit"));
-        rPair.append(rMod, rqBox);
-        addProp("Roughness", rPair);
-        if (isHuray) {
-          const srBox = el("span", null, "ui-field-measure");
-          const srIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Huray matte surface area ratio SR", spellcheck:"false"});
-          srIn.value = String(l.roughness?.sr ?? 2.4);
-          srIn.onchange = () => {
-            const v = Number(srIn.value);
-            if (!Number.isFinite(v) || v < 0 || v > 100) {say("Huray SR: enter a ratio from 0 to 100.", "error"); srIn.value = String(row.layer.roughness?.sr ?? 2.4); return;}
-            const cur = row.layer.roughness ? {...row.layer.roughness} : {model:"huray", hurayRadius:0.35};
-            cur.sr = round(v, 3);
-            delete row.layer.foil;
-            row.layer.roughness = cur; say(""); changed(); paintRows();
-          };
-          srBox.append(srIn, el("span", "SR", "ui-field-unit"));
-          addProp("Huray SR", srBox);
-        }
+        });
+        if (isHuray) measure("Huray SR", "Huray matte surface area ratio SR", String(l.roughness?.sr ?? 2.4), undefined, srIn => {
+          const v = Number(srIn.value);
+          if (!Number.isFinite(v) || v < 0 || v > 100) {say("Huray SR: enter a ratio from 0 to 100.", "error"); srIn.value = String(row.layer.roughness?.sr ?? 2.4); return;}
+          const cur = row.layer.roughness ? {...row.layer.roughness} : {model:"huray", hurayRadius:0.35};
+          cur.sr = round(v, 3);
+          delete row.layer.foil;
+          row.layer.roughness = cur; say(""); changed(); paintRows();
+        });
       }
-      // Surface finish note & RF loss factor
+      // Surface finish note and RF loss factor
       if (!shared && l.type === "Surface Finish") {
         const finInfo = ML.find(l.materialId || l.material, "finish", customMaterials);
-        const rfBox = el("span", null, "ui-field-measure");
-        const rfIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Surface finish RF loss factor", spellcheck:"false", placeholder:String(finInfo?.rfLossFactor ?? 1)});
-        rfIn.value = l.rfLossFactor != null ? String(l.rfLossFactor) : "";
-        rfIn.onchange = () => {
+        measure("RF loss", "Surface finish RF loss factor", l.rfLossFactor != null ? String(l.rfLossFactor) : "", "×", rfIn => {
           if (!rfIn.value.trim()) {delete row.layer.rfLossFactor; delete row.layer.materialId; say(""); changed(); paintRows(); return;}
           const v = Number(rfIn.value);
           if (!Number.isFinite(v) || v < 0.5 || v > 5) {say("RF loss factor: enter a value from 0.5 to 5.", "error"); rfIn.value = row.layer.rfLossFactor ?? ""; return;}
           row.layer.rfLossFactor = round(v, 4); delete row.layer.materialId; say(""); changed(); paintRows();
-        };
-        rfBox.append(rfIn, el("span", "×", "ui-field-unit"));
-        addProp("RF loss", rfBox);
-        if (finInfo?.note) addProp("Finish notes", el("span", finInfo.note, "ui-prop-value"));
+        }, {placeholder:String(finInfo?.rfLossFactor ?? 1)});
+        if (finInfo?.note) addProp("Finish notes", finInfo.note);
       }
-      // Weight / Thickness
+      // Weight and thickness
       if (shared) {
-        addProp("Weight / Thick", el("span", weight(l.thickness) + " oz · " + showShort(l.thickness), "ui-prop-value"));
+        addProp("Weight", weight(l.thickness) + " oz");
+        addProp("Thickness", showShort(l.thickness));
       } else if (isCopper(l)) {
-        const pair = el("div", null, "stk-prop-pair");
-        const wBox = el("span", null, "ui-field-measure");
-        const wIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Selected copper weight in ounces", spellcheck:"false"});
-        wIn.value = String(weight(l.thickness)); wIn.dataset.numericUnit = "oz/ft²";
-        const tBox = el("span", null, "ui-field-measure");
-        const tIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Selected thickness in " + unit, spellcheck:"false"});
-        tIn.value = show(l.thickness); tIn.dataset.unit = unit;
-        wIn.onchange = () => {
-          const v = Number(wIn.value);
-          if (!Number.isFinite(v) || !(v > 0) || v > 20) {say("Copper weight: enter a value in oz, such as 0.5, 1 or 2.", "error"); wIn.value = String(weight(row.layer.thickness)); return;}
+        let tIn = null;
+        const wIn = measure("Weight", "Selected copper weight in ounces", String(weight(l.thickness)), "oz", input => {
+          const v = Number(input.value);
+          if (!Number.isFinite(v) || !(v > 0) || v > 20) {say("Copper weight: enter a value in oz, such as 0.5, 1 or 2.", "error"); input.value = String(weight(row.layer.thickness)); return;}
           row.layer.thickness = round(v * OZ); tIn.value = show(row.layer.thickness); say(""); changed(); paintRows();
-        };
-        tIn.onchange = () => {
-          const v = parse(tIn.value);
-          if (!Number.isFinite(v) || !(v > 0) || v > 10) {say("Thickness: enter a positive thickness in " + unit + ".", "error"); tIn.value = show(row.layer.thickness); return;}
+        }, {numericUnit:"oz/ft²"});
+        tIn = measure("Thickness", "Selected thickness in " + unit, show(l.thickness), unit, input => {
+          const v = parse(input.value);
+          if (!Number.isFinite(v) || !(v > 0) || v > 10) {say("Thickness: enter a positive thickness in " + unit + ".", "error"); input.value = show(row.layer.thickness); return;}
           row.layer.thickness = round(v); wIn.value = String(weight(row.layer.thickness)); say(""); changed(); paintRows();
-        };
-        wBox.append(wIn, el("span", "oz", "ui-field-unit"));
-        tBox.append(tIn, el("span", unit, "ui-field-unit"));
-        pair.append(wBox, tBox);
-        addProp("Weight / Thick", pair);
+        }, {unit});
       } else if (l.type !== "Overlay") {
-        const tBox = el("span", null, "ui-field-measure");
-        const tIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Selected thickness in " + unit, spellcheck:"false"});
-        tIn.value = show(l.thickness); tIn.dataset.unit = unit;
-        tIn.onchange = () => {
-          const v = parse(tIn.value), pos = l.type !== "Solder Mask" && l.type !== "Surface Finish";
-          if (!Number.isFinite(v) || v < 0 || v > 10 || (pos && !(v > 0))) {say("Thickness: enter a valid thickness in " + unit + ".", "error"); tIn.value = show(row.layer.thickness); return;}
+        measure("Thickness", "Selected thickness in " + unit, show(l.thickness), unit, input => {
+          const v = parse(input.value), pos = l.type !== "Solder Mask" && l.type !== "Surface Finish";
+          if (!Number.isFinite(v) || v < 0 || v > 10 || (pos && !(v > 0))) {say("Thickness: enter a valid thickness in " + unit + ".", "error"); input.value = show(row.layer.thickness); return;}
           row.layer.thickness = round(v); say(""); changed(); paintRows();
-        };
-        tBox.append(tIn, el("span", unit, "ui-field-unit"));
-        addProp("Thickness", tBox);
+        }, {unit});
       }
-      // Dk / Df & frequency dispersion
+      // Dk and Df, and their frequency dispersion
       const hasDk = !shared && hasDkType(l.type);
       const hasDf = !shared && hasDfType(l.type);
+      const dk = () => measure("Dk", "Selected Dk", l.dk ?? "", undefined, input => {const v = Number(input.value); if (!Number.isFinite(v) || v < 1 || v > 20) {say("Dk: enter a value between 1 and 20.", "error"); input.value = row.layer.dk ?? ""; return;} row.layer.dk = v; say(""); changed(); paintRows();});
+      if (hasDk) dk();
       if (hasDk && hasDf) {
-        const pair = el("div", null, "stk-prop-pair");
-        const dkBox = el("span", null, "ui-field-measure");
-        const dkIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Selected Dk", spellcheck:"false"});
-        dkIn.value = l.dk ?? "";
-        dkIn.onchange = () => {const v = Number(dkIn.value); if (!Number.isFinite(v) || v < 1 || v > 20) {say("Dk: enter a value between 1 and 20.", "error"); dkIn.value = row.layer.dk ?? ""; return;} row.layer.dk = v; say(""); changed(); paintRows();};
-        dkBox.append(dkIn, el("span", "Dk", "ui-field-unit"));
-        const dfBox = el("span", null, "ui-field-measure");
-        const dfIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Selected Df", spellcheck:"false"});
-        dfIn.value = l.df ?? "";
-        dfIn.onchange = () => {const v = Number(dfIn.value); if (!Number.isFinite(v) || v < 0 || v > 1) {say("Df: enter a value between 0 and 1.", "error"); dfIn.value = row.layer.df ?? ""; return;} row.layer.df = v; say(""); changed(); paintRows();};
-        dfBox.append(dfIn, el("span", "Df", "ui-field-unit"));
-        pair.append(dkBox, dfBox);
-        addProp("Dk / Df", pair);
-        const fPair = el("div", null, "stk-prop-pair");
-        const frBox = el("span", null, "ui-field-measure");
-        const frIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Reference frequency in GHz", spellcheck:"false"});
-        frIn.value = String(l.dkFreq ?? 1);
-        frIn.onchange = () => {const v = Number(frIn.value); if (!Number.isFinite(v) || !(v > 0) || v > 1000) {say("Reference frequency: enter a positive GHz value.", "error"); frIn.value = String(row.layer.dkFreq ?? 1); return;} row.layer.dkFreq = round(v, 4); say(""); changed(); paintRows();};
-        frBox.append(frIn, el("span", "GHz", "ui-field-unit"));
-        const dSel = el("select", null, "ui-field", {"aria-label":"Dielectric dispersion model"});
-        for (const [dv, dl] of [["djordjevic-sarkar", "Djordjevic-Sarkar"], ["table", "Tabular"], ["static", "Static"]]) option(dSel, dv, dl, (l.dispersion || "djordjevic-sarkar") === dv);
+        measure("Df", "Selected Df", l.df ?? "", undefined, input => {const v = Number(input.value); if (!Number.isFinite(v) || v < 0 || v > 1) {say("Df: enter a value between 0 and 1.", "error"); input.value = row.layer.df ?? ""; return;} row.layer.df = v; say(""); changed(); paintRows();});
+        measure("Ref. frequency", "Reference frequency in GHz", String(l.dkFreq ?? 1), "GHz", input => {const v = Number(input.value); if (!Number.isFinite(v) || !(v > 0) || v > 1000) {say("Reference frequency: enter a positive GHz value.", "error"); input.value = String(row.layer.dkFreq ?? 1); return;} row.layer.dkFreq = round(v, 4); say(""); changed(); paintRows();});
+        const dSel = pick("Dielectric dispersion model", [["djordjevic-sarkar", "Djordjevic-Sarkar"], ["table", "Tabular"], ["static", "Static"]], l.dispersion || "djordjevic-sarkar");
         dSel.onchange = () => {row.layer.dispersion = dSel.value; changed(); paintRows();};
-        fPair.append(frBox, dSel);
-        addProp("Ref Freq / Model", fPair);
+        addProp("Dispersion", dSel);
         if (globalThis.WaffleImpedance?.dielectricAt && l.dk > 1) {
           const at10 = WaffleImpedance.dielectricAt(l, 10, {dispersion:l.dispersion || "djordjevic-sarkar"});
-          addProp("At 10 GHz", el("span", "Dk " + round(at10.er, 3) + " · Df " + round(at10.tanD, 5), "ui-prop-value"));
+          addProp("At 10 GHz", "Dk " + round(at10.er, 3) + " · Df " + round(at10.tanD, 5));
         }
-      } else if (hasDk) {
-        const dkIn = el("input", null, "ui-field", {type:"text", inputmode:"decimal", "aria-label":"Selected Dk", spellcheck:"false"});
-        dkIn.value = l.dk ?? "";
-        dkIn.onchange = () => {const v = Number(dkIn.value); if (!Number.isFinite(v) || v < 1 || v > 20) {say("Dk: enter a value between 1 and 20.", "error"); dkIn.value = row.layer.dk ?? ""; return;} row.layer.dk = v; say(""); changed(); paintRows();};
-        addProp("Dk", dkIn);
       }
     }
 
@@ -2048,9 +1976,8 @@ globalThis.WaffleStackup = (() => {
 
     function paintRows() {
       tbody.replaceChildren();
-      paintPresets();
-      note.textContent = view ? "Substack " + view.name + ": copper layers are shared with the main stack. Click any cell to edit inline, or edit in Layer Properties."
-        : "Click any cell to edit inline, or edit the selected layer in Layer Properties.";
+      note.textContent = view ? "Substack " + view.name + ": copper layers are shared with the main stack. Click any cell to edit inline, or edit in Layer properties."
+        : "Click any cell to edit inline, or edit the selected layer in Layer properties.";
       const cu = copperRows(), list = cur(), used = view ? new Set(view.rows.map(r => r.ref).filter(Boolean)) : null;
       for (const row of list) {
         const l = rowLayer(row), shared = !!row.ref, tr = el("tr", null, "stk-row stk-" + l.type.toLowerCase().replace(/\s+/g, "-"));
@@ -2089,7 +2016,7 @@ globalThis.WaffleStackup = (() => {
 
         // # column
         const copperN = cu.indexOf(shared ? row.ref : row);
-        tr.append(el("td", copperN >= 0 ? String(copperN + 1) : "", "stk-num-cell", copperN >= 0 ? {title:keyAt(copperN, cu.length)} : {}));
+        tr.append(el("td", copperN >= 0 ? String(copperN + 1) : "", "is-number stk-num-cell", copperN >= 0 ? {title:keyAt(copperN, cu.length)} : {}));
 
         // Name column (with swatch + subtle key)
         const nameCell = el("td", null, "stk-name-cell"), nameLine = el("span", null, "stk-name-line");
@@ -2102,7 +2029,8 @@ globalThis.WaffleStackup = (() => {
           attachInlineKeys(inp);
           nameLine.append(inp);
         } else {
-          const labelSpan = el("span", l.name, isCopper(l) ? "stk-cell-strong" : "stk-cell-val");
+          // A row title's text, so its capitals stand on the row's centre line beside the swatch, as in a list row.
+          const labelSpan = el("span", l.name, (isCopper(l) ? "stk-cell-strong" : "stk-cell-val") + " ui-row-title");
           nameLine.append(labelSpan);
           if (copperN >= 0) nameLine.append(el("small", shortKey(keyAt(copperN, cu.length)) + (shared ? " · shared" : row.orig && row.orig !== keyAt(copperN, cu.length) ? " · was " + shortKey(row.orig) : row.orig ? "" : " · new"), "stk-key"));
           if (!shared) {nameCell.classList.add("stk-editable"); nameCell.onclick = e => {e.stopPropagation(); startInlineEdit(row, "name");};}
@@ -2150,7 +2078,7 @@ globalThis.WaffleStackup = (() => {
         tr.append(typeCell);
 
         // Weight column
-        const wCell = el("td", null, "stk-r");
+        const wCell = el("td", null, "is-number");
         if (isCopper(l)) {
           if (!shared && isEditing("weight")) {
             const inp = numberInput(row, "weight", String(weight(l.thickness)), "Copper weight in ounces", v => {row.layer.thickness = round(v * OZ);},
@@ -2163,7 +2091,7 @@ globalThis.WaffleStackup = (() => {
           }
         }
         // Thickness column
-        const tCell = el("td", null, "stk-r");
+        const tCell = el("td", null, "is-number");
         if (l.type === "Overlay") tCell.append(el("span", "—", "stk-muted"));
         else if (!shared && isEditing("thickness")) {
           const inp = numberInput(row, "thickness", show(l.thickness), "Thickness in " + unit, v => {row.layer.thickness = round(v);},
@@ -2177,7 +2105,7 @@ globalThis.WaffleStackup = (() => {
         tr.append(wCell, tCell);
 
         // Dk & Df columns
-        const dkCell = el("td", null, "stk-r"), dfCell = el("td", null, "stk-r");
+        const dkCell = el("td", null, "is-number"), dfCell = el("td", null, "is-number");
         if (!shared && hasDkType(l.type)) {
           if (isEditing("dk")) {
             const inp = numberInput(row, "dk", l.dk ?? "", "Dielectric constant", v => {row.layer.dk = v;}, {inline:true, min:1, max:20, hint:"a Dk between 1 and 20"});
@@ -2197,6 +2125,9 @@ globalThis.WaffleStackup = (() => {
           }
         }
         tr.append(dkCell, dfCell);
+        // The via-span cell spans every row; the other rows end in a hidden cell, so their last visible cell is not
+        // their last child and keeps a middle cell's padding.
+        if (!tbody.children.length) {viaCol.rowSpan = list.length; tr.append(viaCol, el("td", null, null, {hidden:""}));} else tr.append(el("td", null, null, {hidden:""}));
         tbody.append(tr);
       }
       syncButtons(); paintSummary(); paintInspector();
@@ -2213,7 +2144,7 @@ globalThis.WaffleStackup = (() => {
     function paintSummary() {
       const layers = curLayers(), cu = layers.filter(isCopper).length, issues = viewProblems();
       const sym = isSymmetric(layers);
-      symBadge.textContent = sym ? "Symmetric ✓" : "Asymmetric";
+      symBadge.textContent = sym ? "Symmetric" : "Asymmetric";
       symBadge.dataset.tone = sym ? "success" : "warning";
       const spanCount = view ? 0 : resolvedSpans().length;
       const meta = [
@@ -2222,11 +2153,9 @@ globalThis.WaffleStackup = (() => {
         spanCount ? spanCount + " via span" + (spanCount === 1 ? "" : "s") : null,
         subs.length ? (subs.length + 1) + " substacks" : null
       ].filter(Boolean).join(" · ");
-      summary.replaceChildren(
-        el("strong", (view ? view.name + " thickness " : "Total thickness ") + both(sum(layers.filter(l => l.type !== "Stiffener").map(l => Number(l.thickness) || 0)))),
-        el("span", meta)
-      );
-      if (issues.length) summary.append(el("span", issues[0], "stk-warn"));
+      summaryText = [(view ? view.name + " thickness " : "Total thickness ") + both(sum(layers.filter(l => l.type !== "Stiffener").map(l => Number(l.thickness) || 0))), meta, issues[0]].filter(Boolean).join(" · ");
+      summaryTone = issues.length ? "warning" : null;
+      if (!messageText) d?.update({status:statusLine()});
     }
     function insert(after, type = "Signal") {
       const list = cur();
@@ -2299,21 +2228,22 @@ globalThis.WaffleStackup = (() => {
       // The layer still has objects: removing it is blocked unless they move.
       const u = row.orig ? usageOf(row.orig) : {total:0};
       const others = copperRows().filter(r => r !== row && r.orig);
-      say("", "error");
-      message.append(el("span", l.name + " holds " + count + " object" + (count === 1 ? "" : "s") + (u.total ? " (" + describe(u) + ")" : "") + ". Removing it would orphan them."));
-      if (!others.length) {message.append(el("span", " No other existing copper layer can receive them.")); return;}
-      const target = el("select", null, "stk-select", {"aria-label":"Move objects to"});
-      for (const r of others) option(target, String(r.uid), r.layer.name + " (" + keyOfRow(r) + ")");
-      const go = button("Move objects and delete", () => {
+      // A notice above the table says so and offers to move them.
+      moveNotice?.remove();
+      const text = l.name + " holds " + count + " object" + (count === 1 ? "" : "s") + (u.total ? " (" + describe(u) + ")" : "") + ". Removing it would orphan them." + (others.length ? "" : " No other existing copper layer can receive them.");
+      const target = K.select(others.map(r => [String(r.uid), r.layer.name + " (" + keyOfRow(r) + ")"]), {label:"Move objects to"});
+      const go = K.button("Move objects and delete", {size:"sm", run:() => {
         const dest = others.find(r => String(r.uid) === target.value);
         if (!dest) return;
         for (const [k, r] of moves) if (r === row) moves.set(k, dest);
         if (row.orig) moves.set(row.orig, dest);
-        drop(row); say("Objects from " + l.name + " will move to " + dest.layer.name + " when you click OK.", "");
-      }, "stk-danger");
-      const keep = button("Keep layer", () => say(""), "");
-      const line = el("span", null, "stk-move"); line.append(el("label", "Move them to "), target, go, keep);
-      message.append(line); target.focus();
+        moveNotice.remove(); drop(row); say("Objects from " + l.name + " will move to " + dest.layer.name + " when you click Save stackup.", "");
+        tbody.querySelector('[aria-selected="true"]')?.focus();
+      }});
+      const keep = K.button("Keep layer", {size:"sm", run:() => {say(""); tbody.querySelector('[aria-selected="true"]')?.focus();}});
+      moveNotice = K.notice({tone:"danger", text, live:true, actions:others.length ? [K.toolbarField("Move them to", target), go, keep] : []});
+      mainPane.prepend(moveNotice);
+      if (others.length) target.focus();
     }
     function usePreset(id) {
       if (view) {
@@ -2341,7 +2271,7 @@ globalThis.WaffleStackup = (() => {
       for (const pf of profiles) pf.layers = new Map([...pf.layers].filter(([r]) => into.has(r)).map(([r, e]) => [into.get(r), {...e, ...(e.reference ? {reference:e.reference.map(x => x ? into.get(x) || null : null)} : {})}]));
       pendingRuleLayers = null; stackSource = null; fieldRun = null;
       rows = next; selected = nextCu[0]; changed(); paintRows(); paintVias();
-      say("Applied the " + PRESETS.find(v => v.id === id).label + " preset. Click OK to keep it.", "");
+      say("Applied the " + PRESETS.find(v => v.id === id).label + " preset. Click Save stackup to keep it.", "");
     }
     function loadImportedStack(parsed, {initial = false} = {}) {
       const impStack = normalize(parsed?.stackup || parsed);
@@ -2383,7 +2313,7 @@ globalThis.WaffleStackup = (() => {
       if (initial) dirty = true;
       else {changed(); paintSubBar(); paintRows(); paintVias(); if (tab === "impedance") paintImpedance(); if (tab === "regions") paintRegions();}
       const title = parsed?.summary?.name || impStack.main?.name || "stackup";
-      say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + (impWarnings.length ? " " + impWarnings[0] : "") + " Click OK to apply.", "");
+      say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + (impWarnings.length ? " " + impWarnings[0] : "") + " Click Save stackup to apply.", "");
       return true;
     }
     async function importStackupFile() {
@@ -2398,42 +2328,33 @@ globalThis.WaffleStackup = (() => {
         loadImportedStack(parser.parse(data));
       } catch (error) {say(error?.message || String(error), "error");}
     }
-    // Via Types tab
-    const viaTable = el("table", null, "ui-table stk-table stk-vias", {"aria-label":"Drill pairs"});
+    // A table row's actions: shown on the selected row, on hover and on focus (the library's row rule).
+    const rowActions = (...buttons) => {const a = el("span", null, "ui-row-actions"); a.dataset.reveal = ""; a.append(...buttons); return a;};
+    // Via types tab
+    const viaTable = el("table", null, "ui-table stk-vias", {"aria-label":"Drill pairs"});
     const viaBody = el("tbody"), vh = el("tr");
     for (const h of ["Drill pair", "First layer", "Last layer", "Type", "Vias", "Pads", "Status", ""]) vh.append(el("th", h, null, {scope:"col"}));
     const vhead = el("thead"); vhead.append(vh); viaTable.append(vhead, viaBody);
-    const addRow = el("div", null, "stk-toolbar");
-    const fromSel = el("select", null, "stk-select", {"aria-label":"First layer"}), toSel = el("select", null, "stk-select", {"aria-label":"Last layer"});
-    addRow.append(el("span", "Allow span", "stk-label"), fromSel, el("span", "to", "stk-label"), toSel, button("Add drill pair", () => {
+    const fromSel = K.select([], {label:"First layer"}), toSel = K.select([], {label:"Last layer"});
+    tools.vias.push(K.toolbarField("Allow span", fromSel), K.toolbarField("to", toSel), button("Add drill pair", () => {
       const a = rows.find(r => String(r.uid) === fromSel.value), b = rows.find(r => String(r.uid) === toSel.value);
       if (!a || !b || a === b) {say("Choose two different copper layers for the drill pair.", "error"); return;}
       const [x, y] = rows.indexOf(a) < rows.indexOf(b) ? [a, b] : [b, a], cu = copperRows();
       if (x === cu[0] && y === cu.at(-1)) {say("The through-hole pair is always available.", ""); return;}
       if (pairs.some(p => p.a === x && p.b === y)) {say("That drill pair is already defined.", ""); return;}
       pairs.push({a:x, b:y}); changed(); paintVias(); say("Drill pair " + x.layer.name + " – " + y.layer.name + " added.", "");
-    }));
+    }, "", null, {variant:"quiet", size:"sm"}));
     // Backdrill Pairs table (top and bottom controlled-depth backdrilling).
-    const bdHead = el("div", null, "ui-section-head");
-    bdHead.append(el("h3", "Backdrill Pairs", "ui-section-title"));
-    const bdTable = el("table", null, "ui-table stk-table stk-vias", {"aria-label":"Backdrill pairs"});
+    const bdTable = el("table", null, "ui-table stk-vias", {"aria-label":"Backdrill pairs"});
     const bdBody = el("tbody"), bdh = el("tr");
     for (const h of ["Side", "Stop layer", "Removed layers", "Max stub", "Oversize", "Vias", "Status", ""]) bdh.append(el("th", h, null, {scope:"col"}));
     const bdThead = el("thead"); bdThead.append(bdh); bdTable.append(bdThead, bdBody);
-    const bdAddRow = el("div", null, "stk-toolbar");
-    const bdSideSel = el("select", null, "stk-select", {"aria-label":"Backdrill side"});
-    option(bdSideSel, "top", "From Top", true); option(bdSideSel, "bottom", "From Bottom", false);
-    const bdStopSel = el("select", null, "stk-select", {"aria-label":"Backdrill stop layer"});
-    const bdStubBox = el("span", null, "ui-field-measure");
-    const bdStubIn = el("input", null, "stk-num ui-field", {type:"text", inputmode:"decimal", "aria-label":"Backdrill max stub in " + unit, value:show(0.2)});
-    bdStubIn.dataset.unit = unit;
-    bdStubBox.append(bdStubIn, el("span", unit, "ui-field-unit"));
-    const bdOverBox = el("span", null, "ui-field-measure");
-    const bdOverIn = el("input", null, "stk-num ui-field", {type:"text", inputmode:"decimal", "aria-label":"Backdrill oversize in " + unit, value:show(0.2)});
-    bdOverIn.dataset.unit = unit;
-    bdOverBox.append(bdOverIn, el("span", unit, "ui-field-unit"));
-    bdAddRow.append(el("span", "Backdrill", "stk-label"), bdSideSel, el("span", "stop at", "stk-label"), bdStopSel,
-      el("span", "stub", "stk-label"), bdStubBox, el("span", "oversize", "stk-label"), bdOverBox,
+    const bdSideSel = K.select([["top", "From top"], ["bottom", "From bottom"]], {value:"top", label:"Backdrill side"});
+    const bdStopSel = K.select([], {label:"Backdrill stop layer"});
+    const lengthBox = label => {const box = K.field({value:show(0.2), unit, label}), input = box.querySelector("input"); input.inputMode = "decimal"; input.dataset.unit = unit; return [box, input];};
+    const [bdStubBox, bdStubIn] = lengthBox("Backdrill max stub in " + unit), [bdOverBox, bdOverIn] = lengthBox("Backdrill oversize in " + unit);
+    const bdAddRow = K.toolbar([K.toolbarField("Backdrill", bdSideSel), K.toolbarField("stop at", bdStopSel),
+      K.toolbarField("stub", bdStubBox), K.toolbarField("oversize", bdOverBox),
       button("Add backdrill pair", () => {
         const stop = rows.find(r => String(r.uid) === bdStopSel.value), side = bdSideSel.value === "bottom" ? "bottom" : "top", cu = copperRows();
         if (!stop) {say("Choose a copper stop layer for the backdrill pair.", "error"); return;}
@@ -2444,9 +2365,9 @@ globalThis.WaffleStackup = (() => {
         if (!Number.isFinite(ov) || ov < 0 || ov > 5) {say("Oversize: enter a length from 0 to " + showShort(5) + ".", "error"); return;}
         bdPairsState.push({side, stop, stubMax:round(sm, 4), oversize:round(ov, 4)});
         say(""); changed(); paintVias(); say("Backdrill pair " + (side === "top" ? "Top" : "Bottom") + " → " + stop.layer.name + " added.", "");
-      }));
-    panels.vias.append(el("p", "Hole spans used by vias and pads on this board, and the spans you allow for new blind and buried vias. Through holes run from the first to the last copper layer.", "stk-note"), viaTable, addRow,
-      bdHead, el("p", "Allowed controlled-depth backdrill pairs from the top and bottom sides. Stop layer stays connected; layers outside it on the drilled side are removed.", "stk-note"), bdTable, bdAddRow);
+      }, "", null, {variant:"quiet", size:"sm"})], {label:"Add a backdrill pair", wrap:true});
+    panels.vias.append(el("p", "Hole spans used by vias and pads on this board, and the spans you allow for new blind and buried vias. Through holes run from the first to the last copper layer."), viaTable,
+      K.section("Backdrill pairs", {}, el("p", "Allowed controlled-depth backdrill pairs from the top and bottom sides. Stop layer stays connected; layers outside it on the drilled side are removed."), bdTable, bdAddRow));
     function paintVias() {
       const cu = copperRows(), top = cu[0], bottom = cu.at(-1), fromRow = new Map(cu.filter(r => r.orig).map(r => [r.orig, r]));
       const used = drillPairs(doc, defs), list = [];
@@ -2473,8 +2394,8 @@ globalThis.WaffleStackup = (() => {
           el("td", String(p.vias)), el("td", String(p.pads)), el("td", p.defined ? "Allowed" : "In use, not defined", p.defined ? "" : "stk-warn"));
         const act = el("td");
         if (kind !== "Through" && p.defined && pairs.some(v => v.a === p.a && v.b === p.b))
-          act.append(button("Remove", () => {pairs = pairs.filter(v => !(v.a === p.a && v.b === p.b)); changed(); paintVias();}, "", "Remove drill pair " + p.a.layer.name + " – " + p.b.layer.name));
-        else if (!p.defined) act.append(button("Allow", () => {pairs.push({a:p.a, b:p.b}); changed(); paintVias();}, "", "Allow drill pair " + p.a.layer.name + " – " + p.b.layer.name));
+          act.append(rowActions(button("Remove", () => {pairs = pairs.filter(v => !(v.a === p.a && v.b === p.b)); changed(); paintVias();}, "", "Remove drill pair " + p.a.layer.name + " – " + p.b.layer.name, {size:"sm"})));
+        else if (!p.defined) act.append(rowActions(button("Allow", () => {pairs.push({a:p.a, b:p.b}); changed(); paintVias();}, "", "Allow drill pair " + p.a.layer.name + " – " + p.b.layer.name, {size:"sm"})));
         tr.append(act); viaBody.append(tr);
       }
       for (const u of orphan) {
@@ -2514,8 +2435,8 @@ globalThis.WaffleStackup = (() => {
           el("td", p.defined ? "Allowed" : "In use, not defined", p.defined ? "" : "stk-warn")
         );
         const act = el("td");
-        if (p.defined) act.append(button("Remove", () => {bdPairsState = bdPairsState.filter(x => !(x.side === p.side && x.stop === p.stop)); changed(); paintVias();}, "", "Remove backdrill pair"));
-        else act.append(button("Allow", () => {bdPairsState.push({side:p.side, stop:p.stop, stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter > 0 ? {diameter:p.diameter} : null)}); changed(); paintVias();}, "", "Allow backdrill pair"));
+        if (p.defined) act.append(rowActions(button("Remove", () => {bdPairsState = bdPairsState.filter(x => !(x.side === p.side && x.stop === p.stop)); changed(); paintVias();}, "", "Remove backdrill pair", {size:"sm"})));
+        else act.append(rowActions(button("Allow", () => {bdPairsState.push({side:p.side, stop:p.stop, stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter > 0 ? {diameter:p.diameter} : null)}); changed(); paintVias();}, "", "Allow backdrill pair", {size:"sm"})));
         tr.append(act); bdBody.append(tr);
       }
       for (const u of orphanBd) {
@@ -2533,7 +2454,8 @@ globalThis.WaffleStackup = (() => {
         bdBody.append(tr);
       }
       if (!bdList.length && !orphanBd.length) {
-        const tr = el("tr"), td = el("td", "No backdrill pairs defined.", "stk-muted", {colspan:"8"});
+        const tr = el("tr"), td = el("td", null, null, {colspan:"8"});
+        td.append(K.empty({text:"No backdrill pairs defined."}));
         tr.append(td); bdBody.append(tr);
       }
       const keepStop = bdStopSel.value; bdStopSel.replaceChildren();
@@ -2546,17 +2468,17 @@ globalThis.WaffleStackup = (() => {
     const QUALITY_LABEL = {fast:"Fast", normal:"Normal", fine:"Fine"};
     const impList = el("div", null, "ui-list stk-imp-list", {role:"listbox", "aria-label":"Impedance profiles"});
     const impMain = el("div", null, "stk-imp-main");
-    const newType = el("select", null, "stk-select", {"aria-label":"New profile type"});
-    for (const [k, v] of Object.entries(TYPE_LABEL)) option(newType, k, v);
-    const impTools = el("div", null, "stk-toolbar");
-    const addBtn = button("Add profile · Single-ended", () => addProfile(newType.value), "", "Add an impedance profile of the type chosen on the left");
+    // The per-layer table and the cross-section span the whole tab under the profile list and form.
+    const impWide = el("div", null, "stk-imp-wide");
+    const newType = K.select(Object.entries(TYPE_LABEL), {label:"New profile type"});
+    const addBtn = button("Add profile · Single-ended", () => addProfile(newType.value), "", "Add an impedance profile of the type chosen on the left", {variant:"quiet", size:"sm"});
     newType.onchange = () => {addBtn.textContent = "Add profile · " + TYPE_LABEL[newType.value];};
-    impTools.append(newType, addBtn,
-      button("Delete profile", () => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; fieldRun = null; changed(); paintImpedance();}, "stk-danger", "Delete the selected profile"));
+    const delProfile = button("Delete profile", () => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; fieldRun = null; changed(); paintImpedance();}, "", "Delete the selected profile", {variant:"quiet", size:"sm"});
+    tools.impedance.push(newType, addBtn, sep(), delProfile);
     const impBody = el("div", null, "stk-imp");
-    const impSide = el("div", null, "stk-imp-side"); impSide.append(impTools, impList);
-    impBody.append(impSide, impMain);
-    panels.impedance.append(impBody, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.", "stk-note stk-approx"));
+    const impSide = el("div", null, "stk-imp-side"); impSide.append(impList);
+    impBody.append(impSide, impMain, impWide);
+    panels.impedance.append(impBody, K.section("About the impedance models", {collapsible:true, open:false}, el("p", "Closed-form models: Hammerstad-Jensen microstrip with a filling-factor solder mask / coverlay model (±3 %), Cohn and Wheeler stripline (0.5 %), Kirschning-Jansen coupled microstrip (about 1 %), Cohn coupled stripline with a field-solver thickness correction (0.6 %), Ghione CPWG (3–5 %). Switch a profile to 2D Field Solver for a graded-mesh finite-volume Laplace solution (dual dielectrics, conformal solder mask, trapezoidal etch, RLGC matrices and frequency-dependent loss). In rigid-flex boards each region is checked against the profile solved on its own substack. Width left blank is solved from the target. Width and Differential Pairs Routing rules can use a profile.")));
 
     // Dialog-local 2D field solver caches and async worker orchestrator.
     const fieldMemo = new Map();   // fieldSignature -> packed field result
@@ -2564,13 +2486,10 @@ globalThis.WaffleStackup = (() => {
     const fieldErrors = new Map(); // fieldSignature | compareKey -> error string
     let solverStatusNode = null;
     const fmtDelta = pct => (pct >= 0 ? "+" : "") + pct.toFixed(1) + " %";
+    // The library's segmented control (a radio group with arrows); each segment keeps its title.
     function segmented(ariaLabel, items, value, onChange) {
-      const grp = el("div", null, "ui-segmented", {role:"group", "aria-label":ariaLabel});
-      for (const [val, label, title] of items) {
-        const b = el("button", label, "ui-segment", {type:"button", "aria-pressed":String(val === value), ...(title ? {title} : null)});
-        b.onclick = () => {if (val !== value) onChange(val);};
-        grp.append(b);
-      }
+      const grp = K.segmented(items.map(([val, label]) => [val, label]), {value, label:ariaLabel, onChange:val => {if (val !== value) onChange(val);}});
+      for (const [n, [, , title]] of items.entries()) if (title) grp.children[n].title = title;
       return grp;
     }
     function setSolverStatus(text, tone, spinning) {
@@ -2870,9 +2789,11 @@ globalThis.WaffleStackup = (() => {
         if (p.solver === "field-solver") b.append(el("span", "2D", "ui-badge ui-row-meta", {"data-tone":"accent", title:"2D Field Solver"}));
         impList.append(b);
       }
-      impMain.replaceChildren();
+      impMain.replaceChildren(); impWide.replaceChildren();
       solverStatusNode = null;
-      if (!profile) {impMain.append(el("p", "No impedance profiles yet. Add one, then point Width or Differential Pairs Routing rules at it.", "stk-note")); return;}
+      impSide.hidden = !profiles.length; delProfile.disabled = !profile;
+      if (!profile) {impMain.append(K.empty({title:"No impedance profiles yet", text:"Add one, then point Width or Differential pairs routing rules at it.", centred:true,
+        actions:[K.button("Add profile", {size:"sm", run:() => addProfile(newType.value)})]})); return;}
       let st = null;
       try {st = draft();} catch (error) {impMain.append(el("p", "Fix the layer stack to calculate impedance: " + error.message, "stk-warn")); return;}
       const p = profile, isField = p.solver === "field-solver", quality = SOLVER_QUALITIES.includes(p.solverQuality) ? p.solverQuality : "normal";
@@ -2955,10 +2876,10 @@ globalThis.WaffleStackup = (() => {
         impMain.append(notice);
       }
 
-      const tw = el("div", null, "stk-table-wrap stk-imp-table"), t = el("table", null, "ui-table stk-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
+      const t = el("table", null, "ui-table stk-table stk-imp-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
       const fHeader = round(cleaned?.freq ?? p.freq ?? 1, 4);
-      for (const h of ["On", "Layer", "Reference above", "Reference below", "Width (" + unit + ")", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @" + fHeader + " GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
-      const thd = el("thead"); thd.append(th); t.append(thd, tb); tw.append(t);
+      for (const h of ["On", "Layer", "Reference above", "Reference below", "Width", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @" + fHeader + " GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
+      const thd = el("thead"); thd.append(th); t.append(thd, tb);
       let shown = null, shownCmp = null;
       for (const r of subRows) {
         const key = keyOfRow(r), entry = p.layers.get(r), on = !!entry && entry.enabled !== false, tr = el("tr", null, "stk-row");
@@ -3001,9 +2922,10 @@ globalThis.WaffleStackup = (() => {
         });
         const refsSel = refs;
         const lenInput = (f, label, placeholder) => {
-          const i = el("input", null, "stk-num", {type:"text", inputmode:"decimal", "aria-label":label + " " + r.layer.name}); i.dataset.unit=unit;i.value = entry?.[f] > 0 ? show(entry[f]) : ""; i.placeholder = placeholder || ""; i.disabled = !on;
+          const box = K.field({value:entry?.[f] > 0 ? show(entry[f]) : "", unit, label:label + " " + r.layer.name, placeholder, disabled:!on}), i = box.querySelector("input");
+          i.inputMode = "decimal"; i.dataset.unit = unit;
           i.onchange = () => {const s = i.value.trim(); if (!s) delete entry[f]; else {const x = parse(s); if (!(x > 0 && x <= 100)) {say(label + ": enter a length.", "error"); return;} entry[f] = round(x);} say(""); changed(); paintImpedance();};
-          const td = el("td"); td.append(i); tr.append(td);
+          const td = el("td"); td.append(box); tr.append(td);
         };
         lenInput("width", "Width", v?.solved && v.width ? show(v.width) : "auto");
         if (diff) lenInput("gap", "Gap", v?.gap ? show(v.gap) : "");
@@ -3016,7 +2938,7 @@ globalThis.WaffleStackup = (() => {
         const R = v?.result, ok = !fErr && v && !v.error && R;
         const cellState = errText && !isPending ? "error" : isPending || (isField && v?.stale) ? "stale" : null;
         const markCell = (td, state) => {if (state) td.dataset.state = state; return td;};
-        const zc = markCell(el("td", ok ? R.z.toFixed(1) + " Ω" : errText ? "—" : "", ok ? (v.within ? "stk-strong" : "stk-warn") : ""), cellState);
+        const zc = markCell(el("td", ok ? R.z.toFixed(1) + "\u00a0Ω" : errText ? "—" : "", ok ? (v.within ? "stk-strong" : "stk-warn") : ""), cellState);
         if (errText) zc.title = errText;
         tr.append(zc);
         if (diff) tr.append(markCell(el("td", ok && Number.isFinite(R.zodd) && Number.isFinite(R.zeven) ? R.zodd.toFixed(1) + " / " + R.zeven.toFixed(1) : ""), cellState));
@@ -3046,7 +2968,7 @@ globalThis.WaffleStackup = (() => {
         tr.append(mc);
         tb.append(tr);
       }
-      impMain.append(tw);
+      impWide.append(t);
       if (shown) {
         const xs = el("div", null, "stk-xsec-wrap"); xs.append(crossSection(sub, p, shown));
         const facts = el("dl", null, "stk-imp-values"), row = (k, val) => facts.append(el("dt", k), el("dd", val));
@@ -3087,7 +3009,7 @@ globalThis.WaffleStackup = (() => {
           }
         }
         if (Array.isArray(R.warnings) && R.warnings.length) row("Note", R.warnings.join(" "));
-        xs.append(facts); impMain.append(xs);
+        xs.append(facts); impWide.append(xs);
       }
 
       if (!opts.skipAutoSolve && isField && needsFieldSolve) {
@@ -3124,76 +3046,87 @@ globalThis.WaffleStackup = (() => {
       if (!count) {say("A " + (axis === "x" ? "vertical" : "horizontal") + " line at " + show(value) + " " + unit + " crosses no region.", "error"); return;}
       regionsState = next; changed(); paintRegions(); say("Split " + count + " region" + (count === 1 ? "" : "s") + ". Assign substacks below.", "");
     }
+    // Split by coordinate and merge: the Board regions tab's toolbar.
+    const coord = (label, placeholder) => {const box = K.field({unit, label, placeholder}), input = box.querySelector("input"); input.inputMode = "decimal"; input.dataset.unit = unit; return [box, input];};
+    for (const axis of ["x", "y"]) {
+      const [box, i] = coord("Split at " + axis.toUpperCase() + " in " + unit);
+      tools.regions.push(K.toolbarField("Split at " + axis.toUpperCase(), box), button("Split", () => splitAt(axis, parse(i.value)), "", "Split the regions crossed by a " + (axis === "x" ? "vertical" : "horizontal") + " line", {variant:"quiet", size:"sm"}));
+      if (axis === "x") tools.regions.push(sep());
+    }
+    tools.regions.push(spacer(), button("Merge all", () => {regionsState = []; changed(); paintRegions();}, "", "Return to one region on the main stack", {variant:"quiet", size:"sm"}));
     function paintRegions() {
       regionsBody.replaceChildren();
       if (!globalThis.WaffleRigidFlex) {regionsBody.append(el("p", "Rigid-flex support is not loaded.", "stk-warn")); return;}
       let res, st;
       try {st = draft(); res = WaffleRigidFlex.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}
       const subsList = substacks(st);
-      regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split and bend lines on the board in Board Planning mode (View › Board planning mode, key 1), or split here by coordinate.", "stk-note"));
-      const splitBar = el("div", null, "stk-toolbar");
-      for (const axis of ["x", "y"]) {
-        const i = el("input", null, "stk-num", {type:"text", inputmode:"decimal", "data-unit":unit,"aria-label":"Split at " + axis.toUpperCase() + " in " + unit});
-        splitBar.append(el("span", "Split at " + axis.toUpperCase(), "stk-label"), i, button("Split", () => splitAt(axis, parse(i.value)), "", "Split the regions crossed by a " + (axis === "x" ? "vertical" : "horizontal") + " line"));
-      }
-      splitBar.append(el("span", null, "stk-sep"), button("Merge all", () => {regionsState = []; changed(); paintRegions();}, "stk-danger", "Return to one region on the main stack"));
-      regionsBody.append(splitBar);
+      regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split and bend lines on the board in Board planning mode (View › Board planning mode, key 1), or split here by coordinate."));
       const t = el("table", null, "ui-table stk-table", {"aria-label":"Board regions"}), th = el("tr"), tb = el("tbody");
-      for (const h of ["Region", "Substack", "Area (mm²)", "Copper layers", "Thickness", "Notes"]) th.append(el("th", h, null, {scope:"col"}));
+      for (const [h, n] of [["Region"], ["Substack"], ["Area", 1], ["Copper layers"], ["Thickness", 1], ["Notes"]]) th.append(el("th", h, n ? "is-number" : null, {scope:"col"}));
       const thd = el("thead"); thd.append(th); t.append(thd, tb);
       for (const g of res.regions) {
-        const tr = el("tr", null, "stk-row"), name = el("input", null, "stk-text", {type:"text", "aria-label":"Region name"});
-        name.value = g.name; name.onchange = () => {if (!ensureRegions()) return; const r = regionsState.find(x => x.id === g.id); if (r) r.name = name.value.trim().slice(0, 80) || r.name; changed();};
-        const s = el("select", null, "stk-select", {"aria-label":"Substack of " + g.name});
-        for (const x of subsList) option(s, x.id, x.name + (x.flex ? " · flex" : ""), x.id === g.stack);
+        const tr = el("tr", null, "stk-row"), name = K.field({value:g.name, label:"Region name"});
+        name.onchange = () => {if (!ensureRegions()) return; const r = regionsState.find(x => x.id === g.id); if (r) r.name = name.value.trim().slice(0, 80) || r.name; changed();};
+        const s = K.select(subsList.map(x => [x.id, x.name + (x.flex ? " · flex" : "")]), {value:g.stack, label:"Substack of " + g.name});
         s.onchange = () => {if (!ensureRegions()) return; const r = regionsState.find(x => x.id === g.id); if (r) r.stack = s.value; changed(); paintRegions();};
         const c1 = el("td"), c2 = el("td"); c1.append(name); c2.append(s);
         const notes = [g.flex ? "Flex" : "Rigid", ...g.stiffeners.map(x => x.side + " stiffener " + show(x.thickness) + " " + unit)];
-        tr.append(c1, c2, el("td", g.area.toFixed(1)), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit), el("td", notes.join(" · ")));
+        tr.append(c1, c2, el("td", g.area.toFixed(1) + " mm²", "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"), el("td", notes.join(" · ")));
         tb.append(tr);
       }
-      const tw = el("div", null, "stk-table-wrap"); tw.append(t); regionsBody.append(tw);
-      if (!res.coverage.ok) regionsBody.append(el("p", "Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region.", "stk-warn"));
+      const regions = K.section("Regions", {}, t);
+      if (!res.coverage.ok) regions.append(el("p", "Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region.", "stk-warn"));
       // Bends
-      regionsBody.append(el("h3", "Bend lines", "stk-h3"));
       const bt = el("table", null, "ui-table stk-table", {"aria-label":"Bend lines"}), bh = el("tr"), bb = el("tbody");
-      for (const h of ["Name", "Region", "From", "To", "Angle (°)", "Radius (" + unit + ")", "Zone width", "Fold order", "Dynamic", "IPC-2223 minimum", ""]) bh.append(el("th", h, null, {scope:"col"}));
+      for (const h of ["Name", "Region", "From", "To", "Angle", "Radius", "Zone width", "Fold order", "Dynamic", "IPC-2223 minimum", ""]) bh.append(el("th", h, null, {scope:"col"}));
       const bhd = el("thead"); bhd.append(bh); bt.append(bhd, bb);
       const r = ratios();
       bendsState.forEach((b, i) => {
         const rb = res.bends[i], tr = el("tr", null, "stk-row"), td = n => {const c = el("td"); c.append(n); tr.append(c);};
-        const txt = (val, label, set, isLen) => {const x = el("input", null, isLen === "name" ? "stk-text" : "stk-num", {type:"text", inputmode:"decimal", "aria-label":label});if(isLen==="name")x.inputMode="text";else if(isLen)x.dataset.unit=unit;else x.dataset.numericUnit="deg";x.value = val;
-          x.onchange = () => {const s = x.value.trim(), q = isLen === "name" ? s : isLen ? parse(s) : Number(s); if (isLen !== "name" && !Number.isFinite(q)) {say(label + ": enter a number.", "error"); return;} set(q); changed(); paintRegions();}; return x;};
+        const txt = (val, label, set, kind, unitText) => {
+          const box = K.field({value:val, label, unit:unitText}), x = box.querySelector?.("input") || box;
+          if (kind !== "name") {x.inputMode = "decimal"; if (kind === "length") x.dataset.unit = unit; else x.dataset.numericUnit = "deg";}
+          x.onchange = () => {const s = x.value.trim(), q = kind === "name" ? s : kind === "length" ? parse(s) : Number(s); if (kind !== "name" && !Number.isFinite(q)) {say(label + ": enter a number.", "error"); return;} set(q); changed(); paintRegions();};
+          return box;
+        };
         td(txt(b.name, "Bend name", q => {b.name = q || b.name;}, "name"));
         tr.append(el("td", res.regions.find(g => g.id === rb?.region)?.name || "Outside"));
-        td(el("span", show(b.a[0]) + ", " + show(b.a[1]), "stk-ro")); td(el("span", show(b.b[0]) + ", " + show(b.b[1]), "stk-ro"));
-        td(txt(String(b.angle), "Bend angle", q => {b.angle = Math.max(-180, Math.min(180, q));}));
-        td(txt(show(b.radius), "Bend radius", q => {if (q > 0) b.radius = round(q);}, true));
-        td(txt(b.width ? show(b.width) : "", "Bend zone width", q => {b.width = q >= 0 ? round(q) : 0;}, true));
+        tr.append(el("td", show(b.a[0]) + ", " + show(b.a[1])), el("td", show(b.b[0]) + ", " + show(b.b[1])));
+        td(txt(String(b.angle), "Bend angle", q => {b.angle = Math.max(-180, Math.min(180, q));}, "angle", "°"));
+        td(txt(show(b.radius), "Bend radius", q => {if (q > 0) b.radius = round(q);}, "length", unit));
+        td(txt(b.width ? show(b.width) : "", "Bend zone width", q => {b.width = q >= 0 ? round(q) : 0;}, "length", unit));
         // Fold order (flex-fold.js): lower folds first in the 3D view; empty folds with the first group.
-        td(txt(b.order ? String(b.order) : "", "Fold order", q => {if (Number.isInteger(q) && q >= 1 && q <= 99) b.order = q; else delete b.order;}));
-        const dyn = el("input", null, null, {type:"checkbox", "aria-label":"Dynamic flexing"}); dyn.checked = !!b.dynamic; dyn.onchange = () => {b.dynamic = dyn.checked; changed(); paintRegions();}; td(dyn);
+        td(txt(b.order ? String(b.order) : "", "Fold order", q => {if (Number.isInteger(q) && q >= 1 && q <= 99) b.order = q; else delete b.order;}, "count"));
+        const dyn = K.checkbox("", {checked:!!b.dynamic, onChange:on => {b.dynamic = on; changed(); paintRegions();}}).querySelector("input");
+        dyn.setAttribute("aria-label", "Dynamic flexing"); td(dyn);
         const need = rb?.flex ? WaffleRigidFlex.minBendRadius(rb.thickness, rb.copperCount, b.dynamic, r || undefined) : null;
         tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "× " + show(rb.thickness) + ")" : rb?.region ? "Rigid region" : "—", need && b.radius + 1e-9 < need.radius ? "stk-warn" : ""));
-        td(button("Remove", () => {bendsState.splice(i, 1); changed(); paintRegions();}, "", "Remove bend " + b.name));
+        td(rowActions(button("Remove", () => {bendsState.splice(i, 1); changed(); paintRegions();}, "", "Remove bend " + b.name, {size:"sm"})));
         if (rb && !b.width) tr.title = "Zone width defaults to the arc length, " + show(rb.width) + " " + unit;
         bb.append(tr);
       });
-      const btw = el("div", null, "stk-table-wrap"); btw.append(bt); regionsBody.append(btw);
-      const add = el("div", null, "stk-toolbar"), co = ["X1", "Y1", "X2", "Y2"].map(k => el("input", null, "stk-num", {type:"text", inputmode:"decimal", "data-unit":unit,"aria-label":"Bend line " + k + " in " + unit, placeholder:k}));
-      add.append(el("span", "Add bend from", "stk-label"), co[0], co[1], el("span", "to", "stk-label"), co[2], co[3], button("Add bend", () => {
-        const v = co.map(x => parse(x.value));
+      // A new bend by its two end points.
+      const ends = ["X1", "Y1", "X2", "Y2"].map(k => coord("Bend line " + k + " in " + unit, k));
+      const pair = (a, b) => {const p = el("div", null, "stk-prop-pair"); p.append(a[0], b[0]); return p;};
+      const addBend = button("Add bend", () => {
+        const v = ends.map(([, x]) => parse(x.value));
         if (!v.every(Number.isFinite) || Math.hypot(v[2] - v[0], v[3] - v[1]) < 1e-6) {say("Enter two different end points for the bend line.", "error"); return;}
         const ids = new Set(bendsState.map(x => x.id)); let n = bendsState.length + 1; while (ids.has("bend-" + n)) n++;
         bendsState.push({id:"bend-" + n, name:"Bend " + n, a:[v[0], v[1]], b:[v[2], v[3]], angle:90, radius:1, width:0, dynamic:false}); changed(); paintRegions();
-      }));
-      regionsBody.append(add);
+      }, "", null, {size:"sm"});
+      const bends = K.section("Bend lines", {}, bt);
+      if (!bendsState.length) bends.append(K.empty({title:"No bend lines", text:"Draw one on the board in Board planning mode, or add one by coordinate."}));
+      bends.append(K.propRow("From", pair(ends[0], ends[1])), K.propRow("To", pair(ends[2], ends[3])), K.propRow("", addBend));
+      regionsBody.append(regions, bends);
     }
 
+    // A tab shows its panel as the dialog's body and its commands on the toolbar band.
     function select(id) {
       if (tab === "impedance" && id !== "impedance") cancelFieldSolve();
       tab = id;
-      for (const [k, b] of Object.entries(tabButtons)) {b.setAttribute("aria-selected", String(k === id)); b.tabIndex = k === id ? 0 : -1; panels[k].hidden = k !== id;}
+      for (const [k, nodes] of Object.entries(tools)) for (const n of nodes) n.hidden = k !== id;
+      if (d) {d.querySelector(".ui-tabs[data-strip]")?.select?.(id); d.update({body:[panels[id]]});}
+      if (id === "stackup") paintViaColumn();
       if (id === "vias") paintVias();
       if (id === "impedance") paintImpedance();
       if (id === "regions") paintRegions();
@@ -3206,7 +3139,7 @@ globalThis.WaffleStackup = (() => {
       const movesByKey = {};
       for (const [k, r] of moves) if (r.orig) movesByKey[k] = r.orig;
       const result = plan(doc, defs, layers, {moves:movesByKey, drillPairs:drill, backdrillPairs:bdPairs, project, extras:extras(), source:stackSource});
-      if (!result.ok) {select("stackup"); say(result.problems.join(" "), "error"); return;}
+      if (!result.ok) {select("stackup"); say(result.problems.join(" "), "error"); return false;}
       let moved = 0;
       const touched = [{doc, items:[], fields:["sourceRuleLayers"]}];
       try {
@@ -3228,32 +3161,35 @@ globalThis.WaffleStackup = (() => {
           }
         }, undefined, () => touched);
       }
-      catch (error) {say(error.message, "error"); return;}
+      catch (error) {say(error.message, "error"); return false;}
       ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + moved + " layer references updated" : ""));
-      dirty = false; d.close();
+      dirty = false;
     }
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const ok = button("OK", commit);
-    ok.dataset.variant = "primary";
-    actions.append(button("Cancel", () => d.close()), ok);
-    const foot = el("footer", null, "stk-foot");
-    foot.append(summary, actions);
-    d.append(head, tabs, panels.stackup, panels.vias, panels.impedance, panels.regions, message, foot);
-    d.addEventListener("cancel", e => {if (dirty && !confirmDiscard()) e.preventDefault();});
+    // Escape asks before it drops changes, as it did; Cancel closes at once.
+    let escaping = false;
+    const cancel = {label:"Cancel", role:"dismiss", run:() => {const ask = escaping && dirty; escaping = false; if (ask && !confirmDiscard()) return false;}};
     function confirmDiscard() {return typeof confirm !== "function" || confirm("Discard the layer stack changes?");}
-    d.addEventListener("close", () => {dialogClosed = true; cancelFieldSolve(); d.remove();}, {once:true});
-    document.body.append(d);
     const preImport = ctx.importStackup || ctx.importedStack;
     if (preImport) {
       try {loadImportedStack(preImport, {initial:true});}
       catch (error) {say(error?.message || String(error), "error");}
     }
-    paintSubBar(); paintRows(); select(ctx.tab && panels[ctx.tab] ? ctx.tab : "stackup"); globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: () => tbody.querySelector('[aria-selected="true"]'), defaultAction: false}); d.showModal();
-    tbody.querySelector('[aria-selected="true"]')?.focus();
+    paintSubBar(); paintRows();
+    const first = ctx.tab && panels[ctx.tab] ? ctx.tab : "stackup";
+    select(first);
+    d = WaffleShell.dialog({title:"Layer stack manager · " + (doc.name || "Board"), size:"large", height:680, labelWidth:96, className:"stk-dialog", badges, headActions:[importBtn, presetsBtn],
+      tabs:{items:TABS, value:first, onChange:select}, toolbar:Object.values(tools).flat(), body:[panels[first]], status:statusLine(),
+      initialFocus:() => tbody.querySelector('[aria-selected="true"]'),
+      actions:[cancel, {label:"Save stackup", role:"primary", default:false, run:commit}],
+      onClose:() => {dialogClosed = true; cancelFieldSolve();}});
+    const closeRequest = () => {escaping = true; setTimeout(() => {escaping = false;});};
+    d.addEventListener("keydown", e => {if (e.key === "Escape") closeRequest();}, true);
+    d.addEventListener("cancel", closeRequest, true);
+    paintViaColumn();
     return d;
   }
 
-  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, boardNets, planeNet, build, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad, open,
     substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,

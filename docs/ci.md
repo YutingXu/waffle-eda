@@ -19,7 +19,7 @@ repository scripts, so CI and a local run do exactly the same thing.
 
 ## Build the developer preview locally
 
-On macOS with Xcode, Python 3.9 or later and the pinned Rust toolchain, run `scripts/release-preview.sh` from the tested commit. The command generates the runtime assets from a clean Git archive. The command stages the universal app, disk image, Windows portable ZIP, and Debian package in a temporary directory. It uses the pinned .NET SDK for the Windows cross-build, or the SDK selected by `DOTNET`.
+On macOS with Xcode, Python 3.9 or later and the pinned Rust toolchain, run `scripts/release-preview.sh` from the tested commit. The command generates the runtime assets from a clean Git archive. The command stages the universal app, disk image, Windows portable ZIP, and Debian package in a temporary directory. It uses the pinned .NET SDK for the Windows cross-build, or the SDK selected by `DOTNET`. Pass `--repository OWNER/REPO` to set the release feed that Help › Check for updates… reads (`scripts/release-manifest.py configure`); without it the packages cannot check for updates.
 
 The command checks the packages before moving the complete set to `dist/preview-<version>`. Pass a path to use a different new or empty folder. `SHA256SUMS` covers the downloadable packages and the accompanying release notes. The macOS package uses ad hoc signing unless `WAFFLE_SIGN_IDENTITY` selects the stable identity (below). This command runs locally.
 
@@ -56,6 +56,117 @@ then use locale en-US, time zone UTC and mains power unless the suite sets its o
 depend on the host's language, `TZ` or battery. A suite that compares output written in local time requires
 `tests/support/utc.cjs`. `scripts/test-jsc.sh` runs JavaScriptCore with `TZ=UTC`.
 
+A suite that `require()`s app scripts by hand must not load a file that defines a global another loaded file reads
+outside its module closure: the suite would pass where the editor throws. Load the module under test through
+`WaffleLazy.files()` instead. `tests/core/module-closure.cjs` prints how many suites do this.
+
+### Module closure
+
+`tests/core/module-closure.cjs` checks that every `Waffle*` global an app script dereferences with no guard (`X.f`,
+`X()`, `X[k]`, a local assigned from `X` and then dereferenced) is loaded on every path that runs it. A lazy file can
+count only on the eager scripts and on what every module whose closure lists it loads: `app/lazy.js`, the
+registrations in `index.html`, the literal `L.register("X", {scripts, deps})` calls of the app scripts and the Butter
+catalogue's editor handlers. An eager file can count only on the eager scripts. A dereference also passes after a
+`WaffleLazy.need()` earlier in the same or an enclosing function (including `if (!G.WaffleX) await need("WaffleX")`),
+when every call of the local function around it follows such a load, or when a native host injects the global
+(`HOST`). A guarded read takes another path instead; `tests/core/silent-fallbacks.cjs` judges those. Any read of
+a global that no app script defines counts too (a typo, or a module renamed at its definition only). Every app
+script must also run somewhere the check can see: a page context, a worker list or the headless module table
+(`mcp/board_runner.py` and the `mcp/*.py` tables that extend it), `app/extensions/`, or `ELSEWHERE` with where it
+loads. The check shares its scanner with `tests/core/lazy-need-names.cjs` (`tests/support/app-scripts.cjs`).
+
+The dereferences on `main` are counted per file and global in `tests/core/module-closure-baseline.json`, which may only
+shrink. A new one fails with its file and lines, the modules that load the file and the fix: declare the module in
+`app/lazy.js` if every use needs it, or await it on the rare path that does (each declared dependency is loaded with
+the whole module, so prefer the await for a large module needed rarely). When a fix removes dereferences,
+`node tests/support/ratchet.cjs --update tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs` lowers the counts; it never raises one, and a new case still fails.
+
+### Silent fallbacks
+
+`tests/core/silent-fallbacks.cjs` finds failures that app scripts hide from the user and from the tests. It checks
+two shapes:
+
+- **A test of a module the file's closure always loads.** Examples: `G.WaffleX?.f(x) || k`,
+  `WaffleX.f ? WaffleX.f(x) : k`, `WaffleX.f?.(x) ?? k`, `if (WaffleX.f)`, `if (G.WaffleX)`. Because the module is
+  always there, the test can only hide a renamed or removed function behind another value. Only files that load in
+  the page alone count: a file in a worker list or the headless module table runs where the module may be absent. An
+  integration that is optional by design goes in `ALLOW` with the reason. `if (!G.WaffleX && typeof require ===
+  "function") require(…)`, which loads a module under Node, is not a fallback.
+- **A handler that drops the error.** This is a `catch` block or a promise rejection handler (`.catch(e => …)`,
+  `.catch(function () {…})`, `.catch(noop)` where `noop` does nothing, the second argument of `.then`, also when
+  called optionally, as in `p?.catch?.(…)` or `p.then?.(ok, …)`) that neither
+  rethrows, rejects, nor reports through the status or notice owner (`info`, `notify`, `report`, `toast`…;
+  `console` and `warn()` do not count), and gives no reason. A reason is a comment in the handler, or right after it
+  on the line it ends, from a fixed list: `// silent: optional-cache`, `best-effort-cleanup`, `probe` or `cancelled`.
+
+  Generated bundles and vendored files are skipped.
+
+The cases on `main` are counted per file and rule in `tests/core/silent-fallbacks-baseline.json`, which may only
+shrink. A new case fails with its file and line. In a file that already has cases, the failure lists the rule's lines
+in that file. It also gives the fix. `--update` lowers counts and never raises one. A failed reload of a folder
+changed outside Waffle must reach the user as well. `tests/project/browser-live-equals-cold-open.cjs` checks that in
+the browser, because a lint cannot follow the report through the watcher's promise chain.
+
+### Baselines
+
+`node tests/support/ratchet.cjs [--since-main] <checks>` runs both checks in one process, so `app/` is parsed once,
+and reports each failure. The static step passes `--since-main` in a Git checkout: each baseline is compared with the
+one at `git merge-base HEAD origin/main`, and a key that is new or a count that rose fails, so a hand edit cannot grow
+a baseline unseen. Without a merge base, as in a shallow clone, the step fails: fetch `origin/main` with its history
+(the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips both checks, because its shim cannot
+list `mcp/` and `tests/`.
+
+### Every suite runs in CI
+
+`tests/maintenance/ci-suites.py` (static step) fails when a suite under `tests/` is run by no CI entry point. A suite
+is a `.py`, `.js`, `.cjs` or `.mjs` file outside a `support` or `fixtures` folder that is not in `NOT_SUITES` of
+`tests/maintenance/async-suites.py` and that no other file loads with `require` or `import`. The check starts at
+`scripts/ci-local.sh`, `scripts/ci-linux.sh`, `scripts/ci/` and `.github/workflows/` and follows every path they name,
+then every path the files they reach name or load. Comments do not count. Once it reaches `scripts/test-jsc.sh` or
+`scripts/ci/node-suites.sh`, the standalone suites of `tests/support/suite-paths.py` count too, except those the
+Linux `node` step leaves out with `SKIP=` (a browser suite there must also be named in the `browser` step or a
+runner such as `tests/integration-browser.cjs`). Maintenance lints read the files they name as data, so only their
+imports count. Add a new suite to the step where its neighbours run; a suite that is run only by hand (it needs a
+corpus, an installed tool or a Python package no CI image has, or it only measures) goes in `MANUAL` with the reason.
+An entry that CI now runs, or that matches no unrun suite, fails too.
+
+### Live window equals a fresh open
+
+Three browser suites in `tests/project/` hold an open folder project to what a fresh window opening the
+same folder shows. They run in the `browser` step.
+
+- **`browser-live-equals-cold-open.cjs`** changes the folder from outside Waffle and compares the open
+  window with a fresh window after every change. The changes include real MCP writes through
+  `tests/support/mcp_calls.py` (parts, wires, sheets, the project's name) and edits to the files
+  themselves (the manifest, a part's value, a removed library member). The comparison uses
+  `tests/support/browser-project-digest.cjs`, which digests three things:
+  - the model: documents, items and the definitions they reference;
+  - the schematic as the canvas artwork draws it, recorded as drawing calls, not pixels;
+  - the chrome: title, tree, tabs and dirty marks.
+
+  The default run replays fixed seeds. Seed 0 makes every kind of change once; `LIVE_COLD_SEEDS=0` replays
+  only it, and `LIVE_COLD_SOAK=<n>` adds random seeds. On a difference, the suite prints the shortest
+  sequence it found and the differing parts.
+
+  One difference is by design (decision 103) and is checked as a named exception. A library member removed
+  outside Waffle (file and manifest row) stays in the live window, marked missing, which still draws its
+  parts. The status bar says it was removed, with no prompt and no conflict. A fresh window draws nothing
+  for those parts and reports them once, by part and member. Any other difference still fails. With the
+  member's row kept and its file gone, the one prompt's Restore saved copy makes a fresh open equal the live
+  window. With the row removed, opening the folder again makes the window equal a fresh open.
+- **`browser-project-name-agrees.cjs`** requires the name a user chooses to be the stored name and the
+  shown name. It covers New project, the first Save, Save As, and Rename Document.
+- **`browser-consumers-wait-for-members.cjs`** runs each command from `WaffleKeymap.commands()` that reads
+  the whole project in a window that has not yet loaded every sheet. It requires every sheet and
+  definition to be loaded by the time the command's result is up. A new command of that shape fails until
+  it is added to `DRIVEN` or to `UNDRIVABLE` with its reason. Print and Export PDF work the other way:
+  - the dialog opens at once, while a sheet's read is still held;
+  - the output reads every sheet it draws, and not the board, which a truncated write left unreadable;
+  - the output equals the PDF made with the whole project loaded;
+  - with a sheet it draws unreadable, the output refuses and names the file.
+
+All three use the disk-backed host double in `tests/support/browser-folder-host.cjs`.
+
 ## What runs where
 
 **macOS** (`[self-hosted, macOS, ARM64, atrium]`, `scripts/ci-local.sh`):
@@ -67,17 +178,17 @@ depend on the host's language, `TZ` or battery. A suite that compares output wri
 | Sub-stage | Entry point | Scope & fast vs. full tier |
 |---|---|---|
 | Source Census | `tests/e2e/census.cjs` | Independent readers list every object and field in KiCad, Altium, and Eagle boards and in KiCad and Altium schematics; each must be held by the imported model, named in the Import Report, or declared outside a design's meaning (`tests/e2e/census-known-failures.json`). Fast tier (default) runs vendored fixtures; `--tier full` adds cached corpora. |
-| Import-to-Output Pipeline | `tests/e2e/run.py` + `tests/e2e/pipeline.cjs`; offline: `tests/integration/e2e-fidelity.cjs` | Checks an unedited import against an independent reader, ERC/DRC, the original tool's fabrication outputs (including IPC-2581, Gerber X2 attributes, and BOM quantities and MPNs), 2D copper renders, and a native `.waffle` round-trip (`tests/e2e/known-failures.json`). `e2e-fidelity.cjs` runs the same pipeline on the PiDP-11 copy vendored in `tests/fixtures` (no cache, no Python; it runs under `scripts/test-jsc.sh`). `run.py --tier full` (the default; `--fetch` downloads) checks the pinned Altium and KiCad corpora; `run.py --tier fast` checks only PiDP-11, from the same fixture cache. See below for `--update-limits`. |
+| Import-to-Output Pipeline | `tests/e2e/run.py` + `tests/e2e/pipeline.cjs`; offline: `tests/integration/e2e-fidelity.cjs` | Checks an unedited import against an independent reader, ERC/DRC, the original tool's fabrication outputs (including IPC-2581, Gerber X2 attributes, and BOM quantities and MPNs), 2D copper renders, a native `.waffle` round-trip, and a foreign round trip (export to the source's own format, import that export: same model, byte-identical re-export, same outputs, deterministic export) (`tests/e2e/known-failures.json`). The JSON report records each stage's wall time, CPU time and peak resident size. `e2e-fidelity.cjs` runs the same pipeline on the PiDP-11 copy vendored in `tests/fixtures` (no cache, no Python; it runs under `scripts/test-jsc.sh`). `run.py --tier full` (the default; `--fetch` downloads) checks the pinned Altium and KiCad corpora; `run.py --tier fast` checks only PiDP-11, from the same fixture cache; `run.py --folder DIR` runs every project folder under DIR (a manual aid, not gated by the known failures of the corpus). See below for `--update-limits`. |
 | Edit Round-Trip | `tests/e2e/edit-flow.py` | Edits each board through the MCP server (slide a via, drag, rotate, flip, duplicate, route), saves back as KiCad, Eagle XML, and Altium source copy, and verifies every saved file with the independent readers and outputs (`tests/e2e/edit-known-failures.json`). It also moves a schematic part and checks each saved schematic with `tests/e2e/sch-oracle.cjs`: components, pins, power-port directions, nets and the file's own structure (Eagle `<pinref>`s, ground glyphs, Altium record frames). Fast tier (default) runs vendored KiCad, Altium, and Eagle boards; `--tier full --fetch` adds pinned corpora (not gated yet). |
 | Pour Oracle | `tests/formats/pour-oracle.cjs --require-corpus` | Repours PiDP-11 (fast tier omits `--require-corpus`) and the fetched Altium and KiCad corpora against the copper fills stored by the original tools. |
 | Equivalency Mutation Self-Test | `--mutations` (`run.py`, `edit-flow.py`) & `tests/formats/census-*-rules.cjs` | `--mutations` injects model, source, and saved-file mutations during `equiv`; `census-altium-rules.cjs`, `eagle-census-rules.cjs`, `census-kicad-rules.cjs`, and the schematic `census-kicad-sch-rules.cjs` and `census-altium-sch-rules.cjs` run under JS unit suites (`scripts/test-jsc.sh` / `node`) to prove census rules turn red when equivalence breaks. |
 
 Two things are called the fast tier of the import-to-output pipeline. `tests/integration/e2e-fidelity.cjs` is the offline one: it reads the vendored PiDP-11 files, needs no fixture cache and runs with the JavaScriptCore suites. `python3 -B tests/e2e/run.py --tier fast` is the `run.py` runner limited to PiDP-11: it reads the pinned copy from the fixture cache, prints the same report as the full tier and takes the same flags. With `--mutations` on a subset (`--tier fast` or `--only`), a mutation that fits none of the boards that ran is noted rather than failed (the full tier still fails a mutation that applies nowhere, a stale selector), but at least one must apply. The gates' own self-test, `tests/e2e/test-gates.cjs`, runs in `node tests/run.cjs` and at the start of `equiv`.
 
-`run.py` exits 1 when a gating check fails that `tests/e2e/known-failures.json` does not list, when a listed check exceeds its `limit` (counts, the worst pick-and-place offset and rotation exactly; areas in mm² with 0.05 mm² slack; a list such as the Gerber X2 `errorKinds` may not gain an entry, so a defect cannot be swapped for another at the same count), or when a listed check passes (FIXED: remove the entry). `--update-limits` first checks against the recorded limits, then lowers each limit to the measured value where that is smaller (a list drops the entries no longer measured) and prints what it tightened. It never raises a limit: a metric above its limit is printed as `limit NOT raised`, left out of the file, and the run still exits 1. To accept a worse result, edit the limit by hand in a reviewed change.
+`run.py` exits 1 when a gating check fails that `tests/e2e/known-failures.json` does not list, when a listed check exceeds its `limit` (counts, the worst pick-and-place offset and rotation exactly; areas in mm² with 0.05 mm² slack; a list such as the Gerber X2 `errorKinds` may not gain an entry, so a defect cannot be swapped for another at the same count; a map such as the foreign round trip's changes per class or per file may not grow in any entry; a file or class no longer in the map measures 0). A stale entry, a listed check that now passes or measures below its limit, is printed (`stale known failure: now passes, remove the entry`, or `stale limit`); `--strict` also exits 1 for it, so the list cannot rot. `--update-limits` first checks against the recorded limits, then lowers each limit to the measured value where that is smaller (a list drops the entries no longer measured) and prints what it tightened. It never raises a limit: a metric above its limit is printed as `limit NOT raised`, left out of the file, and the run still exits 1. To accept a worse result, edit the limit by hand in a reviewed change.
 
 - Rust/WebAssembly kernels (`rust` step): `cargo test`, then `scripts/build-engine.py --check` (app/engine-core.js must equal a fresh, reproducible build), then `tests/core/engine.cjs`, `engine-pour.cjs`, `drc-equivalence.cjs` and `connectivity.cjs` under JavaScriptCore with `ATRIUM_ENGINE=wasm` and `=js`. The pinned toolchain is installed under `~/.cache/atrium-rust` on first use (`scripts/ci/install-rust.sh`, rustup-init checked by SHA-256). On Linux the `rust` step runs `cargo test` and the same `--check` in the pinned `rust` image with no network.
-- Static checks: `css-tokens.py`, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
+- Static checks: `css-tokens.py`, `ci-suites.py` (see [Every suite runs in CI](#every-suite-runs-in-ci)), `tests/core/module-closure.cjs` (see [Module closure](#module-closure)) and `tests/core/silent-fallbacks.cjs` (see [Silent fallbacks](#silent-fallbacks)) in one process with [baselines](#baselines) that may not grow, `reachability.py --check`, `gen-shortcuts.py --check`, `startup-budget.sh --static`, `prepare-assets.py --check` (freshness), `prepare-assets.py --check-untracked` (Git hygiene), `gen-schema.py --check` (the VS Code JSON schema), `compat-guard.py --check` (format compatibility; see `docs/format-versioning.md`) and `scripts/typecheck.sh` (`tsc --noEmit` against `types/baseline.json`; see `docs/typing.md`). The type check installs the pinned Node and TypeScript under `~/.cache/atrium-ci` on first use.
 - A Swift typecheck of `native/macos`, a full universal ad hoc signed build (`scripts/build-mac.sh` into a scratch folder), and `native/tests/*.py`.
 - The Windows host cross-built on every push: its shared-core tests (`dotnet run --project native/windows/tests`), then `scripts/build-windows.sh`, which produces the portable zip. The .NET 8 SDK is pinned, checked with SHA-512 and installed in user space by `scripts/ci/install-dotnet.sh`.
 - The macOS harness (`native/tests/macos-harness/run.sh`), which needs a logged-in GUI session.
@@ -96,7 +207,8 @@ throwaway container built from `scripts/ci/linux.Dockerfile`:
 - `browser` image: Debian trixie (pinned by digest) with Chromium, Python 3 and Git. The `browser` step runs reachability, click-through, performance probes, `integration-browser` and `browser-format-2-git`. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
 
 **Windows** (`[self-hosted, Windows, X64, atrium]`). When `WINDOWS_RUNNER` is `true`, CI sets up .NET 8,
-runs the core tests, builds the portable package with `-t:WafflePackage`, and uploads the ZIP.
+runs the core tests, builds the portable package with `-t:WafflePackage`, uploads the ZIP, and starts the
+MCP server's extension host from the source tree with the runner's Node 24.
 
 For an interactive GPU timing run, open **Actions › CI › Run workflow** and select **Measure PCB pan and
 zoom on the unlocked Windows test desktop**. This runs the packaged WebView2 app on the public
@@ -168,9 +280,9 @@ The notebook probes check four on-screen formula results after paste and fill. T
 
 ### Recording component performance
 
-Open **Help › Troubleshooting › Frame Monitor** and reproduce the operation. The monitor shows the five operations with the longest p95 times. **Crash Diagnostics…** previews the shareable report. The latest capture stays in memory after the monitor closes and is replaced when the next capture starts. A browser test can acquire its own recording lease. Closing the monitor or completing a test releases only that caller’s lease.
+Open **Help › Troubleshooting › Frame monitor** and reproduce the operation. The monitor shows the five operations with the longest p95 times. **Crash diagnostics…** previews the shareable report. The latest capture stays in memory after the monitor closes and is replaced when the next capture starts. A browser test can acquire its own recording lease. Closing the monitor or completing a test releases only that caller’s lease.
 
-Crash Diagnostics keeps six editor failure counts per UTC day for today and the previous six UTC days. The report contains only the combined count ranges. **Clear error counts** resets those counters for windows sharing the same local storage and updates the preview and subsequent copies and saves. On upgrade, the editor counts eligible entries from the previous detailed log once and removes that log. Older totals without dates are discarded because their retention window cannot be determined.
+Crash diagnostics keeps six editor failure counts per UTC day for today and the previous six UTC days. The report contains only the combined count ranges. **Clear error counts** resets those counters for windows sharing the same local storage and updates the preview and subsequent copies and saves. On upgrade, the editor counts eligible entries from the previous detailed log once and removes that log. Older totals without dates are discarded because their retention window cannot be determined.
 
 The Demo integration test exercises the production recorder across schematic and PCB edits, routing, library search, design checks, drawing and two browser saves. To keep its exact local JSON for comparison, run the following command with the normal Chromium test dependencies installed.
 

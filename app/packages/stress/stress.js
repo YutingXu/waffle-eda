@@ -1,5 +1,5 @@
 "use strict";
-// Component stress and derating check (Tools › Component Stress…), after PSpice's smoke
+// Component stress and derating check (Tools › Component stress…), after PSpice's smoke
 // analysis: every fitted capacitor, resistor and diode/LED of the active assembly variant is
 // checked against its ratings from the part parameters, with the net voltages it sees.
 //
@@ -300,132 +300,141 @@ globalThis.WaffleStress = (() => {
       spice: a.node_voltages ? {nodes: a.node_voltages} : undefined});
     let rows = rep.rows;
     if (a.failing_only) rows = rows.filter(r => r.status === "fail" || r.status === "warn" || r.status === "missing");
-    if (a.refs?.length) { const s = new Set(a.refs.map(x => String(x).toUpperCase())); rows = rows.filter(r => s.has(r.ref.toUpperCase())); }
+    if (a.refs?.length) {
+      // A ref that names no part is refused: a filter that matches nothing would read as a pass.
+      const up = x => String(x ?? "").trim().toUpperCase(), parts = (p.documents || []).flatMap(d => (d.items || []).filter(i => i.kind === "part"));
+      const hit = x => parts.find(i => i.id === x) || parts.find(i => up(i.ref) === up(x)), bad = a.refs.filter(x => !hit(x));
+      if (bad.length) throw Error("refs has no part " + bad.join(", ") + " in the project (by designator or ID). list_components lists the components with their designators.");
+      const s = new Set(a.refs.map(x => up(hit(x).ref)));
+      rows = rows.filter(r => s.has(up(r.ref)));
+    }
     const items = rows.map(r => ({ref: r.ref, id: r.id, document_id: r.docId, kind: r.kind, value: r.value, check: r.check, applied: r.applied, rating: r.rating, limit: r.limit,
       usage_pct: Number.isFinite(r.usage) ? r.usage : r.usage == null ? null : "inf", unit: r.unit, status: r.status, basis: r.basis, nets: r.nets, detail: r.detail}));
     const page = host.page || (x => ({items: x}));
-    return {variant: rep.variant, counts: rep.counts, net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
+    // The schematic sheets with parts (stress.js design), the stress checks that applied and the parts they read.
+    const sheets = (p.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
+    return {variant: rep.variant, counts: rep.counts, examined: globalThis.Waffle.examined(sheets, rep.rows.map(r => r.check), rep.stats.parts), net_voltages: rep.nets, unknown_nets: rep.unknownNets.slice(0, 200), options: rep.options, notes: rep.notes,
       spice: "SPICE operating points come from the SPICE extension in the editor; pass node_voltages to use one here.", ...page(items, a)};
   }
 
   // ------------------------------------------------------------------ dialog
   let H = null, dlg = null;
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
   const PREF = "atrium.stress.options";
   const loadPrefs = () => { try { return JSON.parse(globalThis.localStorage?.getItem(PREF) || "{}") || {}; } catch { return {}; } };
   const savePrefs = o => { try { globalThis.localStorage?.setItem(PREF, JSON.stringify(o)); } catch { /* private mode */ } };
+  // A number and its unit never break apart in the dialog: a non-breaking space between them.
+  const keep = text => String(text ?? "").replace(/(\d) (?=[a-zA-Zµμ°%Ω])/g, "$1\u00a0");
   const fmtNum = (v, unit) => {
     if (v == null) return "—";
     if (!Number.isFinite(v)) return "∞";
     const a = Math.abs(v), [s, p] = a >= 1 || a === 0 ? [1, ""] : a >= 1e-3 ? [1e-3, "m"] : [1e-6, "µ"];
-    return +(v / s).toPrecision(3) + " " + p + unit;
+    return +(v / s).toPrecision(3) + "\u00a0" + p + unit;
   };
+  const LABEL = {ok: ["OK", "success"], warn: ["Over derated", "warning"], fail: ["Over rating", "danger"], missing: ["No rating", "warning"], unknown: ["Not computable"]};
   function open(host) {
     H = host; dlg?.close();
+    const K = globalThis.WaffleUIKit;
     const prefs = {ambient: 25, resistorMargin: 50, supplyMargin: 0, worstCase: true, derating: {...DEFAULTS.derating}, voltages: {}, ...loadPrefs()};
-    let spice = null, onlyIssues = false, rep = null;
-    const d = el("dialog", null, "work-dialog ui-dialog stress-dialog", {"aria-labelledby": "stress-heading"});
-    dlg = d;
-    const head = el("div", null, "stress-head"), summary = el("p", null, "stress-summary", {role: "status", "aria-live": "polite"});
-    const title = el("h2", "Component Stress", null, {id: "stress-heading"});
-    head.append(title, summary);
-    const tools = el("div", null, "work-toolbar stress-tools");
+    let spice = null, onlyIssues = false, rep = null, message = "";
+    // A parameter: a property row, its unit inside the field.
     const num = (label, unit, get, set, title) => {
-      const lab = el("label", null, "stress-field"), inp = el("input", null, "ui-field", {type: "number", step: "any", "aria-label": label + " (" + unit + ")"});
-      inp.dataset.numericUnit = unit; inp.value = String(get()); if (title) lab.title = title;
+      const m = K.field({type: "number", value: String(get()), unit, label: label + " (" + unit + ")"}), inp = m.querySelector("input");
+      inp.step = "any"; inp.dataset.numericUnit = unit;
       inp.onchange = () => { if (inp.value !== "" && Number.isFinite(+inp.value)) { set(+inp.value); savePrefs(prefs); paint(); } };
-      lab.append(el("span", label), inp, el("span", unit, "stress-unit")); return lab;
+      const row = K.propRow(label, m); if (title) row.title = title;
+      return row;
     };
-    tools.append(num("Ambient", "°C", () => prefs.ambient, v => prefs.ambient = v), num("Resistor margin", "%", () => prefs.resistorMargin, v => prefs.resistorMargin = v, "Design limit as a share of the derated power rating"),
-      num("Supply margin", "%", () => prefs.supplyMargin, v => prefs.supplyMargin = v, "Added to rails derived from net names"),
-      num("MLCC X7R/X5R", "%", () => prefs.derating.class2, v => prefs.derating.class2 = v, "Capacitor voltage derating, class II ceramics"),
+    // The two parameter sections side by side, each in its own column.
+    const params = el("div", null, "stress-params"), column = section => { const c = el("div"); c.append(section); return c; };
+    params.append(column(K.section("Conditions", {}, num("Ambient", "°C", () => prefs.ambient, v => prefs.ambient = v),
+      num("Resistor margin", "%", () => prefs.resistorMargin, v => prefs.resistorMargin = v, "Design limit as a share of the derated power rating"),
+      num("Supply margin", "%", () => prefs.supplyMargin, v => prefs.supplyMargin = v, "Added to rails derived from net names"))),
+    column(K.section("Capacitor voltage derating", {}, num("MLCC X7R/X5R", "%", () => prefs.derating.class2, v => prefs.derating.class2 = v, "Capacitor voltage derating, class II ceramics"),
       num("C0G", "%", () => prefs.derating.class1, v => prefs.derating.class1 = v), num("Tantalum", "%", () => prefs.derating.tantalum, v => prefs.derating.tantalum = v),
-      num("Electrolytic", "%", () => prefs.derating.electrolytic, v => prefs.derating.electrolytic = v));
+      num("Electrolytic", "%", () => prefs.derating.electrolytic, v => prefs.derating.electrolytic = v))));
     const V = globalThis.WaffleVariants, variants = (() => { try { return V?.list?.(host.project()) || []; } catch { return []; } })();
-    const varSel = el("select", null, "ui-field", {"aria-label": "Assembly variant"});
-    varSel.append(new Option("Active variant", "__active"), new Option("Base design", ""));
-    for (const v of variants) varSel.append(new Option(v.name, v.id));
-    varSel.onchange = () => paint();
-    const varLab = el("label", null, "stress-field"); varLab.append(el("span", "Variant"), varSel);
-    const wc = el("label", null, "stress-field"), wcBox = el("input", null, "ui-checkbox", {type: "checkbox"}); wcBox.checked = prefs.worstCase !== false;
-    wcBox.onchange = () => { prefs.worstCase = wcBox.checked; savePrefs(prefs); paint(); };
-    wc.append(wcBox, el("span", " Worst case for unknown nets"));
-    const fl = el("label", null, "stress-field"), flBox = el("input", null, "ui-checkbox", {type: "checkbox"});
-    flBox.onchange = () => { onlyIssues = flBox.checked; paint(); };
-    fl.append(flBox, el("span", " Only issues"));
-    const spiceBtn = button("Use SPICE operating point", async () => {
+    const varSel = K.select([["__active", "Active variant"], ["", "Base design"], ...variants.map(v => [v.id, v.name])], {label: "Assembly variant", onChange: () => paint()});
+    const wc = K.checkbox("Worst case for unknown nets", {checked: prefs.worstCase !== false, onChange: on => { prefs.worstCase = on; savePrefs(prefs); paint(); }});
+    const fl = K.checkbox("Only issues", {onChange: on => { onlyIssues = on; paint(); }});
+    const spiceBtn = K.button("Use SPICE operating point", {variant: "quiet", title: "Ask the SPICE extension (in its sandbox) for node voltages and device currents", run: async () => {
       const E = globalThis.WaffleExtensions;
-      if (!E?.attached) { summary.textContent = "The SPICE extension is not running (Tools › Extensions…). Using net-name voltages."; return; }
-      summary.textContent = "Running the SPICE operating point…";
+      if (!E?.attached) { say("The SPICE extension is not running (Tools › Extensions…). Using net-name voltages."); return; }
+      say("Running the SPICE operating point…");
       try {
         const r = await E.execute("spice.simulate", {analysis: "op"});
         if (!r?.nodes) throw Error("The SPICE extension returned no operating point.");
-        spice = {nodes: r.nodes, devices: r.devices || {}}; paint();
-        summary.textContent += " · SPICE .op: " + Object.keys(r.nodes).length + " nodes";
-      } catch (e) { spice = null; summary.textContent = "SPICE: " + e.message + " Using net-name voltages."; }
-    }, "", "Ask the SPICE extension (in its sandbox) for node voltages and device currents");
-    tools.append(varLab, wc, fl, spiceBtn);
-    const wrap = WaffleUIKit.analysisTable(["Part", "Value", "Check", "Applied", "Derated limit", "Rating", "Use", "Status", "Basis", "Detail", ""], null, null, {wrapClass: "stress-table-wrap", tableClass: "analysis-table stress-table"});
+        spice = {nodes: r.nodes, devices: r.devices || {}}; say(""); paint();
+      } catch (e) { spice = null; say("SPICE: " + e.message + " Using net-name voltages."); }
+    }});
+    const COLUMNS = ["Part", "Value", "Check", "Applied", "Derated limit", "Rating", "Use", "Status", "Basis", "Detail", ""];
+    const wrap = WaffleUIKit.analysisTable(COLUMNS, null, null, {wrapClass: "stress-table-wrap", tableClass: "ui-table stress-table"});
+    wrap.querySelectorAll("th").forEach((th, i) => { if (i >= 3 && i <= 6) th.classList.add("is-number"); });
     const tbody = wrap.querySelector("tbody");
-    const netsBox = el("details", null, "stress-nets"), netsBody = el("div", null, "stress-nets-body");
-    netsBox.append(el("summary", "Net voltages"), netsBody);
-    const footer = el("div", null, "work-actions ui-dialog-actions");
-    footer.append(button("Export CSV", () => {
-      if (!rep) return;
-      // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
-      const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-      const lines = [["Ref", "Kind", "Value", "Check", "Applied", "Limit", "Rating", "Unit", "Use %", "Status", "Basis", "Nets", "Detail"].join(",")];
-      for (const r of rep.rows) lines.push([r.ref, r.kind, r.value, r.check, r.applied, r.limit, r.rating, r.unit, Number.isFinite(r.usage) ? r.usage : "", r.status, r.basis, r.nets.join(" "), r.detail].map(q).join(","));
-      host.exportFile?.("component-stress.csv", lines.join("\n") + "\n");
-    }), button("Close", () => d.close(), "is-primary"));
-    d.append(head, tools, wrap, netsBox, footer);
-    d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); } });
-    d.addEventListener("close", () => { if (dlg === d) dlg = null; d.remove(); });
+    const netsBody = el("div", null, "stress-net-grid");
+    const d = globalThis.WaffleShell.dialog({title: "Component stress", size: "large", labelWidth: 120,
+      toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn],
+      body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
+      actions: [{label: "Export CSV", role: "utility", run: () => {
+        if (!rep) return false;
+        // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
+        const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+        const lines = [["Ref", "Kind", "Value", "Check", "Applied", "Limit", "Rating", "Unit", "Use %", "Status", "Basis", "Nets", "Detail"].join(",")];
+        for (const r of rep.rows) lines.push([r.ref, r.kind, r.value, r.check, r.applied, r.limit, r.rating, r.unit, Number.isFinite(r.usage) ? r.usage : "", r.status, r.basis, r.nets.join(" "), r.detail].map(q).join(","));
+        host.exportFile?.("component-stress.csv", lines.join("\n") + "\n");
+        return false;
+      }}, {label: "Close", role: "dismiss", default: false}],
+      onClose: () => { if (dlg === d) dlg = null; }});
+    dlg = d;
+    const statusText = d.querySelector(".ui-dialog-status .ui-status-text");
+    // The status: the last message, else what was checked and how it went.
+    function say(text) { message = text; paintStatus(); }
+    function paintStatus() {
+      const c = rep?.counts;
+      statusText.textContent = message || (rep ? rep.stats.checked + " checks on " + rep.stats.parts + " parts · " + c.fail + " over rating · " + c.warn + " over derated limit · " + c.missing + " missing ratings · " + c.unknown + " not computable" +
+        (rep.variant ? " · variant " + rep.variant.name : "") + (spice ? " · SPICE .op: " + Object.keys(spice.nodes).length + " nodes" : "") + (rep.notes.length ? " · " + rep.notes.join(" ") : "") : "");
+    }
     function locate(r) {
       try {
         if (host.currentId?.() !== r.docId) host.selectDocument(r.docId);
         host.select([r.id], r.id);
         const it = host.doc().items.find(i => i.id === r.id);
         if (it && Number.isFinite(it.x)) host.centerOn?.([it.x, it.y]);
-      } catch (e) { summary.textContent = e.message; }
+      } catch (e) { say(e.message); }
     }
     function paint() {
       const variant = varSel.value === "__active" ? undefined : varSel.value;
-      try { rep = check(host.project(), {...prefs, variant, spice}); } catch (e) { summary.textContent = e.message; tbody.replaceChildren(); return; }
-      const c = rep.counts;
-      summary.textContent = rep.stats.checked + " checks on " + rep.stats.parts + " parts · " + c.fail + " over rating · " + c.warn + " over derated limit · " + c.missing + " missing ratings · " + c.unknown + " not computable" +
-        (rep.variant ? " · variant " + rep.variant.name : "") + (spice ? " · SPICE .op" : "") + (rep.notes.length ? " · " + rep.notes.join(" ") : "");
+      try { rep = check(host.project(), {...prefs, variant, spice}); } catch (e) { rep = null; say(e.message); tbody.replaceChildren(); return; }
+      paintStatus();
       tbody.replaceChildren();
       const rows = onlyIssues ? rep.rows.filter(r => r.status !== "ok" && r.status !== "unknown") : rep.rows;
-      const LABEL = {ok: "OK", warn: "Over derated", fail: "Over rating", missing: "No rating", unknown: "Not computable"};
       for (const r of rows.slice(0, 3000)) {
-        const tr = el("tr", null, "stress-" + r.status); tr.tabIndex = 0;
-        const loc = button("Locate", () => locate(r)); loc.setAttribute("aria-label", "Locate " + r.ref);
-        const act = el("td"); act.append(loc);
-        tr.append(el("td", r.ref), el("td", r.value), el("td", r.check), el("td", fmtNum(r.applied, r.unit), "n"), el("td", fmtNum(r.limit, r.unit), "n"), el("td", fmtNum(r.rating, r.unit), "n"),
-          el("td", r.usage == null ? "—" : Number.isFinite(r.usage) ? Math.round(r.usage) + " %" : "∞", "n"), el("td", r.worstCase ? "Over rating (worst case)" : LABEL[r.status], "stress-status"), el("td", r.basis), el("td", r.detail, "stress-detail"), act);
+        const tr = el("tr"); tr.tabIndex = 0;
+        const actions = el("span", null, "ui-row-actions"); actions.dataset.reveal = "";
+        actions.append(K.iconButton("locate", "Locate " + r.ref, {size: "sm", run: () => locate(r)}));
+        const act = el("td"); act.append(actions);
+        const [label, tone] = r.worstCase ? ["Over rating (worst case)", "danger"] : LABEL[r.status], status = el("td");
+        status.append(K.badge(label, tone));
+        tr.append(el("td", r.ref), el("td", keep(r.value)), el("td", r.check), el("td", fmtNum(r.applied, r.unit), "is-number"), el("td", fmtNum(r.limit, r.unit), "is-number"), el("td", fmtNum(r.rating, r.unit), "is-number"),
+          el("td", r.usage == null ? "—" : Number.isFinite(r.usage) ? Math.round(r.usage) + "\u00a0%" : "∞", "is-number"), status, el("td", r.basis), el("td", keep(r.detail), "stress-detail"), act);
         tr.ondblclick = () => locate(r);
-        tr.onkeydown = e => { if (e.key === "Enter") locate(r); };
+        tr.onkeydown = e => { if (e.key === "Enter" && e.target === tr) locate(r); };
         tbody.append(tr);
       }
-      if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "11"}), box = el("div", onlyIssues ? "No component needs attention." : "No capacitors, resistors or diodes to check.", "ui-empty stress-empty", {"data-centred": ""}); td.append(box); tr.append(td); tbody.append(tr); }
+      if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "11"}); td.append(K.empty({text: onlyIssues ? "No component needs attention." : "No capacitors, resistors or diodes to check."})); tr.append(td); tbody.append(tr); }
       // Net voltages with overrides.
       netsBody.replaceChildren();
-      const list = el("div", null, "stress-net-grid");
       const addNet = (name, v, source) => {
-        const inp = el("input", null, "ui-field", {type: "number", step: "any", "data-numeric-unit": "V", placeholder: v == null ? "unknown" : String(v), "aria-label": "Voltage of " + name});
+        const m = K.field({type: "number", unit: "V", placeholder: v == null ? "unknown" : String(v), label: "Voltage of " + name}), inp = m.querySelector("input");
+        inp.step = "any"; inp.dataset.numericUnit = "V";
         if (own(prefs.voltages, name)) inp.value = String(prefs.voltages[name]);
         inp.onchange = () => { if (inp.value === "") delete prefs.voltages[name]; else prefs.voltages[name] = +inp.value; savePrefs(prefs); paint(); };
-        list.append(el("span", name, "stress-net-name"), inp, el("span", source || "", "stress-unit"));
+        netsBody.append(el("span", name), m, el("span", source || "", "stress-source"));
       };
       for (const [n, v] of Object.entries(rep.nets)) addNet(n, v.v, v.source);
       for (const n of rep.unknownNets.slice(0, 200)) addNet(n, null, "");
-      netsBody.append(list);
     }
     paint();
-    globalThis.WaffleShell.adoptDialog(d, {title, body: wrap, actions: footer, defaultAction: false});
-    document.body.append(d); d.showModal();
     return d;
   }
   function install(host) {

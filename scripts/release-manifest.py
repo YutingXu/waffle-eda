@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write and sign the release manifest that Help › Check for Updates… reads (app/shell/workbench/update-check.js,
+"""Write and sign the release manifest that Help › Check for updates… reads (app/shell/workbench/update-check.js,
 docs/upgrading.md). Uses only the Python standard library and the openssl command (Ed25519).
 
   scripts/release-manifest.py keygen <private.pem>

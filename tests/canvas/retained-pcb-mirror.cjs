@@ -89,7 +89,9 @@ assert.equal(PCB.readDefinition(new Map([[saved.id,changedSaved],[source.id,sour
   const track = {id:"mirror-mask-probe",kind:"track",net:"PROBE",layer:"Bottom",width:.03,
     points:[[3.52,-2.8],[3.53,-2.72]]};
   const board = {...doc,items:[...doc.items,track]};
-  const DFM = WaffleDFM, Fab = WaffleFabOutputs, cache = DFM.createCache();
+  // DFM and the mask film read one stated policy, openings at the land (with none, DFM opens masks by the
+  // export's default expansion), so the corrected and the authored footprints are compared as plotted.
+  const DFM = WaffleDFM, Fab = WaffleFabOutputs, cache = DFM.createCache(), plotted = {maskExpansion:0,overrideExpansions:true};
   const authored = def => points(def.footprint.pads[0].poly.map(q => A.world(A.world(q,def.footprint.pads[0]),part)));
   for (const [library, expected, overlap] of [
     [[saved,source],reflected,true],
@@ -99,18 +101,18 @@ assert.equal(PCB.readDefinition(new Map([[saved.id,changedSaved],[source.id,sour
   ]) {
     const snapshot = {...project,library,documents:project.documents.map(d => d === doc ? board : d)};
     const before = JSON.stringify(snapshot), lookup = new Map(library.map(d => [d.id,d]));
-    const check = DFM.run(board,lookup,{maskToTrace:.03},{checks:["maskTrace"],cache,project:snapshot});
+    const check = DFM.run(board,lookup,{maskToTrace:.03},{checks:["maskTrace"],cache,project:snapshot,maskPolicies:[{...WaffleMaskOpenings.DEFAULTS,...plotted}]});
     assert.deepEqual(check.issues.map(i => [i.id,i.maskSide,i.actual]),overlap ? [[track.id,"bottom",0]] : [],
       "DFM checks the corrected first mask and invalidates its cached footprint on fallback or replacement");
     const output = Fab.analyse(snapshot,board,{pourFill:"stored",pourCheck:false});
     const flash = output.layers.get("Bottom mask").find(f => f.pad?.shape === "custom");
-    const aperture = Fab.plotPad(flash,{maskExpansion:0,overrideExpansions:true});
+    const aperture = Fab.plotPad(flash,plotted);
     assert.deepEqual(points(aperture.poly.map(q => A.world(q,{x:flash.at[0],y:flash.at[1],angle:aperture.angle}))),expected);
     assert.equal(JSON.stringify(snapshot),before,"DFM and fabrication do not edit the saved footprint");
   }
 }
 
-globalThis.__testDone=(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const fixture=path.join(__dirname,"../fixtures/cad-native/saved-mirror");
   const load=member=>new Uint8Array(fs.readFileSync(path.join(fixture,member)));
   const manifest=WaffleFormat2Model.manifest(WaffleFormat2Model.parse(load("Project.waffle")));
@@ -147,4 +149,4 @@ globalThis.__testDone=(async()=>{
     } finally {await session.close();}
   }
   console.log("PASS retained Format 2 PCB mirror: first paint, fabrication and DFM mask parity, 3D, clipboard, scoped folder hydration and zero writes");
-})();
+});

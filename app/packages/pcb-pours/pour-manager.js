@@ -1,5 +1,5 @@
 "use strict";
-// Pours panel (Window › Panels › Pours; Tools › Polygon Pours › Polygon Pour Manager): Altium's
+// Pours panel (Window › Panels › Pours; Tools › Polygon pours › Polygon pour manager): Altium's
 // Polygon Pour Manager as a dock panel, non-modal, beside the board. Lazy: nothing here loads or
 // listens until the panel is first opened, and while it is closed a board edit costs nothing.
 //   List     every pour in pour order: name, net, layer, state (Current, Stale, Failed with its
@@ -11,7 +11,7 @@
 //            connect style, fill mode (Solid, Hatched, None (Outlines Only)), Remove Dead Copper,
 //            Remove Islands Less Than (area), Remove Necks Less Than (width), arc approximation,
 //            minimum primitive length, Locked; Repour, Shelve / Restore, pour order up and down.
-// No hover pop-ups: every control says what it does in its label.
+// No hover pop-ups: every control says what it does in its label (the panel opts out of cut-text tooltips).
 //
 // DOM-free API (tests, MCP headless.js):
 //   WafflePourManager.rows(doc, defs)               -> [{id, name, net, layer, priority, ..., area, islands, dead, state, reason, refill}]
@@ -179,7 +179,7 @@ globalThis.WafflePourManager = (() => {
     "pours.shelve_all": "Shelve All",
     "pours.restore_all": "Restore All",
     "pours.list": "Polygon pours",
-    "pours.empty": "This board has no polygon pours. Place one with Place › Polygon Pour.",
+    "pours.empty": "This board has no polygon pours. Place one with Place › Polygon pour.",
     "pours.no_board": "Open a board layout to manage its pours.",
     "pours.state.poured": "Current",
     "pours.state.empty": "Empty",
@@ -260,7 +260,7 @@ globalThis.WafflePourManager = (() => {
   function build() {
     const dock = document.getElementById("properties");
     if (!dock) return false;
-    panel = el("section", null, "panel panel-pours", {"aria-label": t("pours.title")}); panel.hidden = true;
+    panel = el("section", null, "panel panel-pours", {"aria-label": t("pours.title"), "data-no-cut-tooltip": ""}); panel.hidden = true;
     const count = el("p", "", "pm-count");
     const bulk = el("div", null, "pm-bulk", {role: "toolbar", "aria-label": t("pours.list")});
     const all = btn(t("pours.repour_all"), () => doRepour(null)), stale = btn(t("pours.repour_stale"), () => doRepour(rowsNow.filter(r => r.state === "stale" || r.state === "unpoured" || r.state === "failed").map(r => r.id)));

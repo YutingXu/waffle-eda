@@ -7,7 +7,7 @@ require("../../app/packages/history-diff-merge/git-picker.js");
 const signal = () => new AbortController();
 const pause = () => new Promise(resolve=>setTimeout(resolve,0));
 
-(async()=>{
+require("../support/async-suite.cjs")(async()=>{
   const data = WaffleProjectHistoryData;
   const waiting = [];
   const call = (op,args)=>new Promise(yes=>waiting.push(()=>yes({blobs:Object.fromEntries(args.revisions.map(r=>[r,r]))})));
@@ -35,10 +35,12 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
   active=false;globalThis.WaffleDiffView={start:()=>mounted++};finish();
   await assert.rejects(compare,/active project changed/);
   assert.equal(mounted,0,"A cold Compare cannot open its former project after cancellation");
-  // A failed visual load keeps the same sides and shared-review action for Retry.
+  // A failed visual load keeps the same sides and shared-review action for Try again.
   const before = {project:{}, label:"Shared project now"}, after = {project:{}, label:"Checkpoint"};
   const reviewAction = {label:"Restore for everyone…", run() {}}, calls = [], notices = [];
-  globalThis.WaffleNavCommon = {el: (_, text) => text};
+  // A minimal element: its tag, its text and its attributes.
+  const element = (tag, text, _, attrs = {}) => ({tag, text, attrs});
+  globalThis.WaffleNavCommon = {el: element, elWithAttributes: element};
   globalThis.WaffleShell = {dialog(spec) {
     let choose;
     const done = new Promise(resolve => { choose = resolve; });
@@ -56,9 +58,11 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
     return viewer;
   }};
   const compareShared = WaffleGit.compare(before, after, {reviewAction}); await pause();
-  assert.deepEqual(notices[0].spec.actions.map(action => action.label), ["Cancel", "Retry"]);
+  assert.deepEqual(notices[0].spec.actions.map(action => action.label), ["Close", "Try again"]);
+  // The notice says what failed, as an alert.
+  assert.deepEqual(notices[0].spec.body.map(({text, attrs}) => [text, attrs]), [["Load failed", {role:"alert"}]]);
   assert.equal(calls.length, 0);
-  fail = false; notices[0].choose("Retry");
+  fail = false; notices[0].choose("Try again");
   const [left, right, options] = await compareShared;
   assert.equal(left, before);
   assert.equal(right, after);
@@ -74,7 +78,7 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
   globalThis.WaffleNavHost = {project: () => before.project, revision: () => revision};
   const expired = WaffleGit.compare(before, after); await pause();
   revision++;
-  notices[2].choose("Retry");
+  notices[2].choose("Try again");
   await assert.rejects(expired, /active project changed/);
   assert.equal(calls.length, 1, "a retry cannot open a stale comparison");
 
@@ -84,4 +88,4 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(await superseded, null, "the new Review Changes request closes an older retry");
 
   console.log("PASS bounded reads, pending cancellation, refreshed rename aliases and comparison retry ownership");
-})().catch(e=>{console.error(e);process.exitCode=1;});
+});

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-for (const m of ["model", "pcb-appearance", "rules", "more-rules", "testpoint-manager"]) require(appFile(m + ".js"));
+for (const m of ["model", "pcb-appearance", "rules", "viastack", "mask-openings", "more-rules", "testpoint-manager"]) require(appFile(m + ".js"));
 
 const R = globalThis.WaffleRules;
 const MR = globalThis.WaffleMoreRules;
@@ -42,6 +42,18 @@ function makeBoard(items, rulesList, defs = new Map()) {
   // With flagBridged: true, bridged openings are also flagged
   const b2 = makeBoard(items, [{...rule, flagBridged: true}]);
   assert.equal(R.drc(b2.doc, b2.defs, b2.rules, {types: ["solderMaskSliver"]}).violations.length, 2);
+
+  // Via openings are the export's (WaffleMaskOpenings): a via's own expansion does not open it, its own
+  // tenting or a mask rule does.
+  const pair = extra => [0, .65].map((x, i) => ({id: "w" + i, kind: "via", net: "N" + i, layer: "Multi", x, y: 50, diameter: .6, drill: .3, maskExpansion: 0, ...extra}));
+  const slivers = (vias, mask = {}) => {
+    const b = makeBoard(vias, [rule]);
+    Object.assign(b.rules.list.find(r => r.type === "solderMask"), mask);
+    return R.drc(b.doc, b.defs, b.rules, {types: ["solderMaskSliver"]}).violations.length;
+  };
+  assert.equal(slivers(pair({})), 0, "the export tents vias with no tent flag");
+  assert.equal(slivers(pair({tent: {top: false, bottom: false}})), 2, "own tenting opens both faces");
+  assert.equal(slivers(pair({}), {tentTop: false}), 1, "a mask rule opens the top face");
 }
 
 // 2. SMT To Corner

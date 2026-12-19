@@ -5,7 +5,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
   const fields = {
     project: ["sourceDrillPlots"],
     document: ["sourceName", "sourceEncoding", "sourceSha256", "sourceProject", "sourceRules", "sourceRuleChecks", "sourceRuleLayers", "sourceClasses", "kicadUuid", "kicadInstances", "kicadInstanceList"],
-    item: ["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "kicadSourceId", "kicadPath", "kicadPaths", "kicadUuid"],
+    item: ["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "kicadPath", "kicadPaths", "kicadUuid"],
     library: ["sourceName", "source"]
   };
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -233,7 +233,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
   function visitDrills(doc, defs, visit) {
     for (const item of doc.items || []) {
       if (item.kind==="pad" || item.kind==="via") visit(item,null);
-      if (item.kind==="part") for (const pad of defs.get(item.def)?.footprint?.pads || []) visit(pad,item);
+      if (item.kind==="part") for (const pad of Waffle.placedFootprint(defs, item, doc)?.pads || []) visit(pad,item);
     }
   }
   function drillDrawingSize(project, doc) {

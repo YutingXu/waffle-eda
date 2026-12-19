@@ -38,7 +38,7 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   const node=(s)=>{const n=document.querySelector(s);assert.ok(n,s);return n;};
   function action(n){node('[data-action="'+n+'"]').click();}
   const named=n=>node('dialog.se-dialog [aria-label="'+n+'"]');
-  const button=(str,scope="dialog.se-dialog")=>{const b=[...document.querySelectorAll(scope+" button")].find(n=>n.textContent===str);assert.ok(b,str);return b;};
+  const button=(str,scope="dialog.se-dialog")=>{const b=[...document.querySelectorAll(scope+" button")].find(n=>n.textContent===str||n.getAttribute("aria-label")===str);assert.ok(b,str);return b;};
   function field(n,value,event="change"){const f=named(n);f.value=value;f.dispatchEvent(new window.Event(event,{bubbles:true}));}
   async function until(test,desc){const t=Date.now();while(!test()){if(Date.now()-t>4000)throw Error(desc+" · "+node("#status").textContent);await new Promise(r=>setTimeout(r,6));}}
   const draft=WaffleLibraryEditor.draft(null);
@@ -71,12 +71,17 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   }
   await open(prepare.manifestPath,bytes);
   async function create(){
-    action("library-catalogue");node("#new-library-component").click();
+    // The Component library's New menu: New component….
+    action("library-catalogue");
+    await until(()=>[...document.querySelectorAll("dialog[open] .ui-split-head-actions button")].find(b=>b.textContent==="New"),"the Component library");
+    [...document.querySelectorAll("dialog[open] .ui-split-head-actions button")].find(b=>b.textContent==="New").click();
+    await until(()=>[...document.querySelectorAll("[role=menuitem]")].find(n=>n.textContent.startsWith("New component")),"the New menu");
+    [...document.querySelectorAll("[role=menuitem]")].find(n=>n.textContent.startsWith("New component")).click();
     await until(()=>document.querySelector("dialog.se-dialog[open]"),"New component opened the symbol editor");
   }
   function clickScreen(p){for(const type of ["pointerdown","pointerup"]){const e=new window.Event(type,{bubbles:true,cancelable:true});Object.assign(e,{button:0,pointerId:1,clientX:p[0],clientY:p[1]});node("#canvas").dispatchEvent(e);}}
   await create();field("Name","Sensor link");field("Prefix","J");field("Default value","I²C");field("Use footprint of",donor.id);
-  button("Pin table").click();
+  button("Pins").click();
   for(const [i,name] of ["VDD","SDA","GND"].entries()){
     button("Add pin").click();field("Name of pin "+(i+1),name);
   }
@@ -116,7 +121,7 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   await until(()=>H.project().library.some(i=>i.name==="Sensor link copy"),"duplicate the authored entry");
   listKey("e");
   await until(()=>document.querySelector("dialog.se-dialog[open]"),"edit the duplicate symbol");
-  assert.equal(named("Name").value,"Sensor link copy");button("Pin table").click();field("Name of pin 2","SCL");
+  assert.equal(named("Name").value,"Sensor link copy");button("Pins").click();field("Name of pin 2","SCL");
   button("Save •").click();
   assert.equal(document.querySelector("dialog.se-dialog"),null);
   const copied=await save(),copy=copied.library.find(i=>i.name==="Sensor link copy");
@@ -125,4 +130,4 @@ async function nativeLibraryWorkflow({window,document,openPanel}){
   action("undo");assert.deepEqual(await save(),both);
   console.log("PASS library UI: authored three pins, rejected duplicate numbers, verified linked placements and KiCad exports after native Save, reopened the ZIP, edited the copy and undid each operation");
 }
-globalThis.__testDone=model().then(ui).catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(()=>model().then(ui));

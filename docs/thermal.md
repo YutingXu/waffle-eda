@@ -4,9 +4,9 @@ Waffle has three thermal tools for board layouts:
 
 | Where | What |
 |---|---|
-| **Tools › Thermal › Current Capacity Check** | Every track segment, pad and via barrel of the nets that carry a current, against an allowed temperature rise (IPC-2152). |
-| **Tools › Thermal › Temperature Rise Map…** | An **estimate** of the board's steady-state temperature rise, per copper layer, as a colour map on the board. |
-| **Design › Current Capacity Rules…** (and the **Current Capacity** rule type under *Electrical* in **Design › Rules…**) | The design rule that the DRC checks: nets or classes get a required current and an allowed rise. |
+| **Tools › Thermal › Current capacity check** | Every track segment, pad and via barrel of the nets that carry a current, against an allowed temperature rise (IPC-2152). |
+| **Tools › Thermal › Temperature rise map…** | An **estimate** of the board's steady-state temperature rise, per copper layer, as a colour map on the board. |
+| **Design › Current capacity rules…** (and the **Current Capacity** rule type under *Electrical* in **Design › Rules…**) | The design rule that the DRC checks: nets or classes get a required current and an allowed rise. |
 | **Tools › Calculators › Current capacity** | The calculator for width ↔ current ↔ rise, with the three methods side by side. |
 
 The MCP server has the read-only tools `current_capacity_check` and `thermal_map`.
@@ -44,7 +44,7 @@ At high currents, IPC-2221 asks for much narrower tracks than IPC-2152. For exam
 - **Vias.** A via is checked as its plated barrel, A = π·(d + t)·t, where d is the finished hole and t the plating (25 µm by default). The barrel is checked on the IPC-2152 baseline chart, or as an IPC-2221 external conductor with the IPC-2221 method. This is conservative: the copper the barrel joins cools it.
 - **Pads.** A pad is checked at its narrowest cross-section, so a small pad on a wide power track (a neck) is flagged.
 
-Each conductor is treated as **isolated in still air**. Heat from neighbouring parts and copper adds to its rise. Use the Temperature Rise Map for the board as a whole.
+Each conductor is treated as **isolated in still air**. Heat from neighbouring parts and copper adds to its rise. Use the temperature rise map for the board as a whole.
 
 ### The Current Capacity rule
 
@@ -56,7 +56,7 @@ Each Current Capacity rule has these fields:
 | Required current (A) | The current every conductor in scope must carry. 0 uses the rule file's Net currents or Class currents. |
 | Allowed temperature rise (°C) | The rise each conductor may reach; default 10. |
 | Method | IPC-2152 chart + modifiers, Brooks & Adam, or IPC-2221. |
-| Current | **Required current**, **PDN Analyzer currents** (the current each track and via actually carries in the saved PDN setups), or the larger of the two. |
+| Current | **Required current**, **PDN analyser currents** (the current each track and via actually carries in the saved PDN setups), or the larger of the two. |
 | Check via barrels / Check pads (necks) | Whether vias and pads are checked too. |
 | Via plating (µm) | The barrel plating thickness. |
 
@@ -64,7 +64,7 @@ Each Current Capacity rule has these fields:
 - **PDN currents.** With PDN currents, each track and via is checked at the current it actually carries. Pads are checked only against the required current.
 - **What a violation says.** A violation names the current, the rise it causes, the allowed rise and the current the conductor carries at that rise. For example: "3.00 A raises this 0.25 mm track by 130.5 °C > 10 °C; it carries 924 mA at 10 °C". The DRC lists one violation per track, at its worst segment.
 
-## Temperature Rise Map (an estimate)
+## Temperature rise map (an estimate)
 
 The map is a **simple steady-state model**. It shows where heat collects and how vias, planes, heatsinks and air flow change that. It is not a substitute for a thermal simulation of critical parts. Expect about ±30 % on the rise.
 

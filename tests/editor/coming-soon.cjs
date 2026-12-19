@@ -254,6 +254,8 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
   const via = (id, net, x, y, from, to) => ({id, kind: "via", net, x, y, diameter: .3, drill: .1, layer: "Multi", fromLayer: from, toLayer: to});
   const plane = (id, net, layer) => ({id, kind: "polygon", net, layer, points: [[0, 0], [60, 0], [60, 40], [0, 40]]});
   const stack = {version: 1, layers: S.build(["Signal", "Plane", "Signal", "Signal", "Plane", "Signal"]).layers};
+  // (Inner 3 0.2 mm over Inner 4 and 0.66 mm under Inner 1: it returns in Inner 4 alone, Top in Inner 1: SI.nominalRefs)
+  stack.layers.find(l => l.name === "Dielectric 4").thickness = .2;
   const hb = items => ({kind: "pcb", id: "hb", name: "HDI", outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: JSON.parse(JSON.stringify(stack)), items});
   const rows = items => SI.analyzeNet(SI.context(hb(items), new Map(), {}), "SIG").returns;
   // Top → Inner 3 through three stacked microvias: one layer change (Inner 1 GND → Inner 4 GND).

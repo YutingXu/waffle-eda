@@ -12,7 +12,7 @@ globalThis.WaffleWorkbench = (() => {
   };
   const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorerPane=document.getElementById("navigator"),gridReadout=document.getElementById("grid-value"),schSnap=document.querySelector('.status-snap[data-scope="schematic"]');
   let initialProjectEntry=document.getElementById("documents")?.closest(".project-entry")||null;
-  const projectsBody=initialProjectEntry?.parentElement||null, projectOwners=new WeakMap();
+  const projectsBody=initialProjectEntry?.parentElement||null, projectIds=new WeakMap();
   const projectEntryTemplate=initialProjectEntry?.cloneNode(true)||null;
   if(projectEntryTemplate){
     projectEntryTemplate.querySelector("#project-name")?.removeAttribute("id");
@@ -105,10 +105,10 @@ globalThis.WaffleWorkbench = (() => {
     rightPress = null;
     const prior = keyboard || !press ? target : before?.isConnected && before !== document.body ? before : null;
     if (!host) return;
-    const entry = target.closest(".project-entry"), owner = entry ? projectOwners.get(entry) : null;
+    const entry = target.closest(".project-entry"), owner = entryOwner(entry, host);
+    if (!owner && projectIds.has(entry)) return; // closed since the panel last synced
     const project = owner?.project ?? host.project(), projectId = owner?.id ?? host.activeProjectId?.();
-    const open = !owner || (host.projects ? host.projects().some(p => p.project === project) : host.project() === project);
-    if (project && open) globalThis.WaffleLazy.need("WaffleContextMenu").then(
+    if (project) globalThis.WaffleLazy.need("WaffleContextMenu").then(
       menu => menu.explorer(host, target, x, y, {project, projectId, returnFocus:prior, pointer:!keyboard}), error => host.info(error.message));
   }
   // Read before the press focuses the row (Chrome focuses on mousedown; WebKit does not). A press while a
@@ -145,6 +145,11 @@ globalThis.WaffleWorkbench = (() => {
     return true;
   }
   const docCleanups = new WeakMap();
+  // A context menu (a right-click, the menu key) opens after its module loads, a promise later. An Escape pressed in
+  // between dismisses it before it appears: it must not open afterwards and stay open (context-menu.js asks here).
+  // The request ends at the next press or any other key, so a menu opened by those is never refused.
+  const contextRequests = new WeakMap();
+  const consumeContextRequest = d => { const request = contextRequests.get(d); contextRequests.delete(d); return !!request?.dismissed; };
   onDoc(({type, doc: d, win: w}) => {
     if (!d?.addEventListener) return;
     const win = w || d.defaultView || G;
@@ -154,6 +159,16 @@ globalThis.WaffleWorkbench = (() => {
       return;
     }
     if (docCleanups.has(d)) return;
+    const onRequest = () => contextRequests.set(d, {dismissed:false});
+    const onIntent = event => {
+      const request = contextRequests.get(d);
+      if (!request) return;
+      if (event.type === "keydown" && event.key === "Escape") request.dismissed = true;
+      else if (event.type === "pointerdown" || !["Shift", "Control", "Alt", "Meta"].includes(event.key)) contextRequests.delete(d);
+    };
+    win.addEventListener?.("contextmenu", onRequest, true);
+    win.addEventListener?.("keydown", onIntent, true);
+    win.addEventListener?.("pointerdown", onIntent, true);
     const onMotion = event => motionInput(event, d);
     // Classify the input before the editor handles canvas events at window capture.
     for (const ev of ["keydown", "click", "pointerdown", "wheel"]) win.addEventListener?.(ev, onMotion, {capture:true, passive:true});
@@ -179,6 +194,9 @@ globalThis.WaffleWorkbench = (() => {
     win.addEventListener?.("contextmenu", onWinContext);
     d.addEventListener("keydown", onDocKey);
     docCleanups.set(d, () => {
+      win.removeEventListener?.("contextmenu", onRequest, true);
+      win.removeEventListener?.("keydown", onIntent, true);
+      win.removeEventListener?.("pointerdown", onIntent, true);
       for (const ev of ["keydown", "click", "pointerdown", "wheel"]) win.removeEventListener?.(ev, onMotion, {capture:true});
       win.removeEventListener?.("contextmenu", onWinContext);
       d.removeEventListener("keydown", onDocKey);
@@ -469,8 +487,8 @@ globalThis.WaffleWorkbench = (() => {
   projectsBody?.addEventListener("click", event => {
     const trigger = event.target.closest?.("[data-project-menu]");
     if (trigger) {
-      const host = globalThis.WaffleNavHost, owner = projectOwners.get(trigger.closest(".project-entry"));
-      if (owner?.project && host) globalThis.WaffleLazy.need("WaffleContextMenu").then(
+      const host = globalThis.WaffleNavHost, owner = entryOwner(trigger.closest(".project-entry"), host);
+      if (owner) globalThis.WaffleLazy.need("WaffleContextMenu").then(
         menu => menu.projectActions(host, trigger, owner.project, owner.id), error => host.info(error.message));
       return;
     }
@@ -481,15 +499,24 @@ globalThis.WaffleWorkbench = (() => {
     const pad = coarse ? Math.max(4, (44 - (chevron?.width || 12)) / 2) : 4;
     const hitChevron = !!(chevron && event.detail > 0 && event.clientX >= chevron.left - pad && event.clientX <= chevron.right + pad);
     if (hitChevron) return;
-    const entry = summary.closest(".project-entry"), owner = entry && projectOwners.get(entry);
-    if (entry?.dataset.active === "false" && owner?.id) {
+    const entry = summary.closest(".project-entry"), id = projectIds.get(entry);
+    if (entry?.dataset.active === "false" && id != null) {
       event.preventDefault();
       const details = summary.parentElement;
-      Promise.resolve(activateProjectFn?.(owner.id)).then(ok => {
+      Promise.resolve(activateProjectFn?.(id)).then(ok => {
         if (ok !== false && details?.isConnected) openProjectDetails(details, summary, event);
       }, () => {});
     }
   });
+  // The open project an entry of the Projects panel stands for, asked of the workspace when a press arrives. The
+  // panel syncs in the frame after a change, and a change can replace the project object (Add Existing, undo and
+  // redo do), so the panel keeps only each entry's id: a project object kept here would be the one before such a
+  // change until that frame, and a menu opened on it would find it closed and open nothing. Null for an entry not
+  // synced yet or closed since.
+  function entryOwner(entry, host) {
+    const id = entry ? projectIds.get(entry) : undefined, session = id != null && host ? host.session(id) : null;
+    return session ? {id, project: session.project} : null;
+  }
   let treeLoading, latestExplorer;
   function updateProjectEntryLabels(dom, name) {
     if (dom.title && dom.title.textContent !== name) dom.title.textContent = name;
@@ -548,14 +575,14 @@ globalThis.WaffleWorkbench = (() => {
         }
       } else if (dom.dirtyDot) { dom.dirtyDot.remove(); dom.dirtyDot = null; }
       updateProjectEntryLabels(dom, item.name || item.project.name || "Untitled");
-      projectOwners.set(dom.root, item);
+      projectIds.set(dom.root, item.id);
       const onSelect = item.active ? select : docId => activate?.(item.id, docId);
       pairs.push([dom, item, onSelect]);
     }
     let lostFocus = false;
     for (const [id, dom] of projectEntries) if (!keep.has(id)) {
       if (activeEl && dom.root.contains(activeEl)) lostFocus = true;
-      projectOwners.delete(dom.root);
+      projectIds.delete(dom.root);
       globalThis.WaffleProjectTree?.release?.(dom.docs);
       dom.root.remove();
       projectEntries.delete(id);
@@ -667,5 +694,5 @@ globalThis.WaffleWorkbench = (() => {
     if (side && document.body.classList.contains("hide-" + side)) globalThis.WaffleNavHost?.act?.("toggle-" + side);
     return !!side;
   }
-  return {sync,syncExplorer,wholePixels,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
+  return {sync,syncExplorer,wholePixels,consumeContextRequest,fitMenu:fit,revealPanel,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
 })();

@@ -687,11 +687,13 @@ function makeFabProject() {
     }
   }
 
-  const prevDoc = globalThis.document, prevKit = globalThis.WaffleUIKit, prevEvent = globalThis.Event;
+  const prevDoc = globalThis.document, prevKit = globalThis.WaffleUIKit, prevEvent = globalThis.Event, prevShell = globalThis.WaffleShell;
   const bodyEl = new MockEl("body");
   globalThis.Event = class { constructor(t) { this.type = t; } };
   globalThis.document = {body: bodyEl, createElement: tag => new MockEl(tag)};
   globalThis.WaffleUIKit = {
+    el(tag, cls, text) { const n = new MockEl(tag); n.className = cls || ""; n.textContent = text ?? ""; return n; },
+    empty({text} = {}) { const n = new MockEl("div"); n.className = "ui-empty"; n.textContent = text; return n; },
     statusLine(text) {
       const n = new MockEl("div"); n.className = "ui-status-line";
       const s = new MockEl("span"); s.className = "ui-status-text"; s.textContent = text;
@@ -728,15 +730,39 @@ function makeFabProject() {
     chips(items) { const d = new MockEl("div"); d.className = "ui-chips"; d.append(...items); return d; },
     propRow(caption, control) { const r = new MockEl("div"); r.caption = caption; r.append(control); return r; },
     section(title, {actions = []} = {}, ...content) { const s = new MockEl("section"); s.title = title; s.append(...actions, ...content); return s; },
-    list(rows) { const l = new MockEl("div"); l.className = "ui-list"; l.append(...rows); return l; },
+    // The library's picker list: a click on a row picks it (aria-selected moves, onSelect runs); its arrow keys are the
+    // feature's own here, read on the list.
+    list(rows, {onSelect} = {}) {
+      const l = new MockEl("div"); l.className = "ui-list";
+      const pick = row => { for (const r of l.children) r.setAttribute("aria-selected", String(r === row)); onSelect?.(row); };
+      const append = l.append.bind(l);
+      l.append = (...nodes) => { for (const n of nodes) n?.addEventListener?.("click", () => pick(n)); append(...nodes); };
+      l.append(...rows);
+      return l;
+    },
     row({title, run, selected, actions = []} = {}) {
       const r = new MockEl(run ? "button" : "div"); r.className = "ui-row"; r.textContent = title;
+      if (!run) r.setAttribute("role", "option");
       if (selected != null) r.setAttribute(run ? "aria-pressed" : "aria-selected", String(!!selected));
       if (run) r.addEventListener("click", run);
       r.append(...actions);
       return r;
     },
     checkbox(label, {checked} = {}) { const w = new MockEl("label"); const i = new MockEl("input"); i.checked = !!checked; w.append(i); return w; }
+  };
+  // The builder as far as these dialogs use it: head actions, body, status, and actions whose run returning false keeps it open.
+  globalThis.WaffleShell = {
+    dialog({title, body = [], headActions = [], actions = [], status}) {
+      const K = globalThis.WaffleUIKit, d = new MockEl("dialog"), slot = new MockEl("div"), foot = new MockEl("footer");
+      d.title = title;
+      if (status) slot.append(typeof status === "string" ? K.statusLine(status) : status);
+      d.append(...headActions, ...body, slot, foot);
+      for (const action of actions) foot.append(K.button(action.label, {run: () => { if (action.run?.(d) !== false) d.close(); }}));
+      d.update = ({status: next}) => { if (next !== undefined) slot.replaceChildren(K.statusLine(next)); return d; };
+      d.addEventListener("close", () => d.remove());
+      d.showModal();
+      return d;
+    }
   };
 
   let infoLog = [], redrawn = 0, exportedFiles = [], editRefused = false;
@@ -786,27 +812,28 @@ function makeFabProject() {
       const applyBtn = dlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Apply")[0];
       applyBtn.click();
       assert.equal(dlg.open, false, "dialog closed on Apply");
-      assert.equal(dlg.removed, true, "fallback dialog cleaned up on close");
+      assert.equal(dlg.removed, true, "dialog removed on close");
       assert.equal(doc.drawing.titleBlock.style, "ansi");
       assert.equal(doc.drawing.titleBlock.fields.title, "Custom =Board =Revision");
       assert.equal(doc.drawing.titleBlock.customFields.length, 5, "4 fabrication custom fields + 1 newly added");
       assert(redrawn >= 1, "host redrawn after title block update");
 
-      // 2. Open Templates dialog: verify <div class="ui-row" role="option"> with roving tabindex (0 on selected, -1 on others),
+      // 2. Open Templates dialog: verify <div class="ui-row" role="option"> with roving tabIndex (0 on selected, -1 on others),
       //    Enter on nameField saves, host.edit refusal guards saved, Export/Import use host.exportFile/pickFile
       return TBUI.openTemplatesDialog(host).then(async tdlg => {
         assert(tdlg && tdlg.open, "Templates dialog opened");
         const rows = tdlg.findAll(n => n.className === "ui-row");
-        assert(rows.length >= 8 && rows.every(r => r.tagName === "DIV" && r.getAttribute("role") === "option" &&
-            r.getAttribute("tabindex") === (r.getAttribute("aria-selected") === "true" ? "0" : "-1")),
-          "template rows are <div role='option'> with roving tabindex (0 on selected, -1 on others)");
-        assert.equal(rows.filter(r => r.getAttribute("tabindex") === "0").length, 1, "exactly one listbox option is in tab order");
-        // ArrowDown moves selection and roving tabindex="0" to next option
-        const selRow0 = rows.find(r => r.getAttribute("tabindex") === "0");
-        selRow0.dispatchEvent({type: "keydown", key: "ArrowDown"});
-        const rowsAfterKey = tdlg.findAll(n => n.className === "ui-row");
-        assert.equal(rowsAfterKey.filter(r => r.getAttribute("tabindex") === "0").length, 1, "still exactly one tabindex='0' after ArrowDown");
-        assert.notEqual(rowsAfterKey.find(r => r.getAttribute("tabindex") === "0").dataset.templateId, selRow0.dataset.templateId, "ArrowDown advances roving tabindex");
+        assert(rows.length >= 8 && rows.every(r => r.tagName === "DIV" && r.getAttribute("role") === "option"),
+          "template rows are <div role='option'>");
+        assert.equal(rows.filter(r => r.getAttribute("aria-selected") === "true").length, 1, "exactly one template is selected");
+        // Built-in templates show their names in sentence case; the stored names stay as they were.
+        assert(rows.some(r => r.textContent === "Fabrication drawing") && TPL.getTemplate(project, "fabrication").name === "Fabrication Drawing");
+        // ArrowDown chooses the next template, as on main.
+        const selRow0 = rows.find(r => r.getAttribute("aria-selected") === "true"), list = selRow0.parentElement;
+        list.dispatchEvent({type: "keydown", key: "ArrowDown", target: selRow0});
+        const selRow1 = rows.find(r => r.getAttribute("aria-selected") === "true");
+        assert.equal(selRow1, rows[rows.indexOf(selRow0) + 1], "ArrowDown chooses the next template");
+        assert.equal(selRow1.focused, true, "and focuses it");
         // Refused host.edit must not crash on saved.id
         editRefused = true;
         const saveBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Save current")[0];
@@ -818,7 +845,7 @@ function makeFabProject() {
         nameInput.dispatchEvent({type: "keydown", key: "Enter"});
         assert.equal(project.drawingTemplates.length, 1, "Enter on nameField saved custom template to project");
         // Verify Export JSON routes through host.exportFile
-        const exportBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Export JSON")[0];
+        const exportBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Export JSON…")[0];
         exportBtn.click();
         await Promise.resolve();
         assert.equal(exportedFiles.length, 1, "Export JSON routed through host.exportFile");
@@ -829,10 +856,11 @@ function makeFabProject() {
         await new Promise(r => setTimeout(r, 0));
         assert.equal(project.drawingTemplates.length, 2, "Import JSON routed through host.pickFile");
         // Select ISO A4 Portrait via click & apply
-        const isoRow = tdlg.findAll(n => n.tagName === "DIV" && n.textContent === "ISO A4 Portrait")[0];
+        const isoRow = tdlg.findAll(n => n.tagName === "DIV" && n.textContent === "ISO A4 portrait")[0];
         isoRow.click();
-        const applyTplBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Apply to Current")[0];
+        const applyTplBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Apply to current")[0];
         applyTplBtn.click();
+        assert.equal(tdlg.open, false, "Apply to current closes the dialog");
         assert.equal(doc.drawing.sheets[0].size, "A4");
         assert.equal(doc.drawing.sheets[0].orientation, "portrait");
         assert.equal(doc.drawing.titleBlock.style, "iso");
@@ -846,11 +874,13 @@ function makeFabProject() {
       globalThis.document = prevDoc;
       globalThis.WaffleUIKit = prevKit;
       globalThis.Event = prevEvent;
+      globalThis.WaffleShell = prevShell;
     });
   } catch (e) {
     globalThis.document = prevDoc;
     globalThis.WaffleUIKit = prevKit;
     globalThis.Event = prevEvent;
+    globalThis.WaffleShell = prevShell;
     throw e;
   }
 }

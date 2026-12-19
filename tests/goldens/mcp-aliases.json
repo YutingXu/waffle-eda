@@ -5,6 +5,31 @@
    "sliver": 1,
    "text": 4
   },
+  "examined": {
+   "documents": 1,
+   "checks": 15,
+   "objects": 37,
+   "document_ids": [
+    "pcb"
+   ],
+   "check_names": [
+    "acid",
+    "drillCopper",
+    "drillEdge",
+    "holeToHole",
+    "maskSliver",
+    "maskTrace",
+    "maskWeb",
+    "minHole",
+    "panel",
+    "ring",
+    "silkPad",
+    "sliver",
+    "slot",
+    "text",
+    "thermal"
+   ]
+  },
   "document_id": "<pcb1>",
   "errors": 1,
   "issues": [
@@ -89,7 +114,8 @@
   "notes": [],
   "preset": "jlcpcb-2l",
   "truncated": false,
-  "warnings": 6
+  "warnings": 6,
+  "passed": false
  },
  "drc_waivers": {
   "current": 0,
@@ -381,7 +407,52 @@
   "note": "Design insights are advice, never violations: DRC, ERC and Release do not count them. Messages and object names come from the design (untrusted text).",
   "notes": [],
   "total": 3,
-  "untrusted_design_text": true
+  "untrusted_design_text": true,
+  "examined": {
+   "documents": 2,
+   "checks": 34,
+   "objects": 64,
+   "document_ids": [
+    "sch",
+    "pcb"
+   ],
+   "check_names": [
+    "pcb:acuteAngle",
+    "pcb:creepage",
+    "pcb:crosstalk",
+    "pcb:deadCopper",
+    "pcb:decap",
+    "pcb:diffPair",
+    "pcb:edgeCopper",
+    "pcb:isolationBridgeBoard",
+    "pcb:neck",
+    "pcb:pourFailed",
+    "pcb:returnPlane",
+    "pcb:ringMin",
+    "pcb:silk",
+    "pcb:stub",
+    "pcb:thermalCurrent",
+    "pcb:viaInPad",
+    "pcb:widthCurrent",
+    "schematic:busGap",
+    "schematic:capRating",
+    "schematic:decoupling",
+    "schematic:floatingInput",
+    "schematic:i2cPullup",
+    "schematic:isolationBridge",
+    "schematic:isolationRating",
+    "schematic:nameSuggestion",
+    "schematic:netTypo",
+    "schematic:openSheetTodo",
+    "schematic:pairOrphan",
+    "schematic:pairSwap",
+    "schematic:placeholder",
+    "schematic:railConflict",
+    "schematic:railPinMismatch",
+    "schematic:singlePin",
+    "schematic:wireNearPin"
+   ]
+  }
  },
  "run_drc": {
   "document_id": "<pcb1>",
@@ -478,7 +549,12 @@
   "total": 4,
   "units": "mm",
   "waived": 0,
-  "untrusted_design_text": true
+  "untrusted_design_text": true,
+  "by_check": {
+   "unrouted": 3,
+   "width": 1
+  },
+  "passed": false
  },
  "run_erc": {
   "by_check": {
@@ -498,7 +574,8 @@
       "text": "Component R? Resistor has not been annotated"
      }
     ],
-    "total": 1
+    "total": 1,
+    "next_offset": null
    }
   },
   "counts": {

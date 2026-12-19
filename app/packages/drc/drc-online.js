@@ -66,10 +66,22 @@ globalThis.WaffleDRCOnline = (() => {
   const runPairWide = ({doc, scopeDoc = doc, defs, rules, compiled, project, items, limit = Infinity}) =>
     items.length && compiled.pairs?.size ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc, project, types: [PAIRS], checkMode: "online", limit}).violations.filter(pairWideFinding) : [];
   // Shared local-neighborhood rule evaluation for BOTH incremental committed updates and pre-commit drag previews.
-  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, hasDeletion = false, limit = Infinity}) {
+  // The features the edited objects produce now or produced before the edit (rules.js featuresOf), or
+  // null when an object's state on either side is unknown (every feature).
+  function editFeatures(doc, defs, ids, sides) {
+    if (!R().featuresOf) return null;
+    const items = [];
+    for (const id of ids) {
+      const side = sides(id);
+      if (!side?.some(Boolean)) return null;
+      for (const item of side) if (item) items.push(item);
+    }
+    return R().featuresOf(doc, defs, items);
+  }
+  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, hasDeletion = false, features = null, limit = Infinity}) {
     if (!partIds.size || !runTypes.length) return {fresh: [], runSet: new Set(), touches: () => false};
     const kinds = !hasDeletion && R().rulesReadingKinds && items.length ? new Set(items.map(i => i?.kind).filter(Boolean)) : null;
-    const effective = kinds?.size ? R().rulesReadingKinds(runTypes, kinds) : runTypes;
+    const effective = R().rulesReadingKinds && (kinds?.size || features) ? R().rulesReadingKinds(runTypes, kinds?.size ? kinds : null, features) : runTypes;
     const drop = regionBoxes(nearBoxes, reachOf(rules)), inDrop = p => !!p && drop.some(b => C.inside(p, b));
     const r = effective.length ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit}) : {violations: []};
     const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
@@ -173,8 +185,11 @@ globalThis.WaffleDRCOnline = (() => {
     const items = previewNeighbors(doc, defs, regionBoxes(nearBoxes, 2 * reachOf(rulesObj)), partIds, overlayMap, hiddenSet, {
       boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink
     });
+    let byId = null;
+    const placed = id => opts.order?.get?.(id) ?? (byId ??= new Map(doc.items.map(i => [i.id, i]))).get(id);
+    const features = editFeatures(doc, defs, partIds, id => [placed(id) ?? null, overlayMap.get(id) ?? null]);
     const ev = evaluateLocalRegion({doc, defs, rules: rulesObj, compiled, project, nearBoxes, partIds, items, runTypes: allTypes.filter(t => t !== PAIRS),
-      hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), limit: opts.limit ?? Infinity});
+      hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), features, limit: opts.limit ?? Infinity});
     let pairViolations = [], touchedPairs = null, netIdx = opts.netIndex || null;
     if (allTypes.includes(PAIRS) && !opts.capped?.has?.(PAIRS) && compiled.pairs?.size) {
       touchedPairs = new Set();
@@ -496,10 +511,19 @@ globalThis.WaffleDRCOnline = (() => {
     // The rules for the scope table: compiled for this position (once for every consumer of the
     // summary), or, when no checked rule has a scope, the engine's own, which then still stand.
     const scopeRules = (rules, compiled, doc) => unscoped(compiled, doc) ? {rules, compiled} : {rules};
-    // The objects to re-check: the ones the journal says were edited or, with a resolved-geometry view,
-    // the owners whose geometry changed. items: id -> the live object (absent when it was removed).
-    function editedObjects(doc, hint, delta, S) {
-      if (!hint?.geometry) return {dirty: new Set(S.ids), items: S.items};
+    // The objects to re-check: the ones the journal says were edited, with the texts that show their
+    // fields, or, with a resolved-geometry view, the owners whose geometry changed (that view resolves
+    // those texts again itself). After an edit to another document (a schematic part a text names),
+    // every text that shows a field. items: id -> the live object (absent when it was removed).
+    function editedObjects(doc, hint, delta, S, env) {
+      const shown = textsShowing(doc, S, env, !hint?.geometry);
+      if (!hint?.geometry) {
+        const dirty = new Set(S.ids);
+        if (!shown.length) return {dirty, items: S.items};
+        const items = new Map(S.items);
+        for (const text of shown) { dirty.add(text.id); items.set(text.id, text); }
+        return {dirty, items};
+      }
       const dirty = new Set();
       let beyond = false;
       for (const owner of delta?.owners ?? []) {
@@ -507,7 +531,19 @@ globalThis.WaffleDRCOnline = (() => {
         beyond ||= !S.ids.has(owner.id);
         dirty.add(owner.id);
       }
+      for (const text of shown) { beyond ||= !S.ids.has(text.id); dirty.add(text.id); }
       return {dirty, items: beyond ? new Map(doc.items.filter(item => dirty.has(item.id)).map(item => [item.id,item])) : S.items};
+    }
+    // The board objects whose text shows a field (U1.Value; WaffleNoteFields.shownNames): of an edited
+    // object (named), or of any object after another document's edit. Their ink follows its value.
+    let shownIndex = null;
+    function textsShowing(doc, S, env, named) {
+      const F = globalThis.WaffleNoteFields, names = new Set(), every = !!S.outside?.documents;
+      if (!F) return [];
+      if (named && !every) for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
+      if (!names.size && !every) return [];
+      const X = (shownIndex ??= E().index({keys: (item, doc, defs, add) => { for (const n of F.shownNames(item, defs, doc)) add(n); }, outside: o => o.library})).read(doc, env);
+      return [...new Set([...every ? X.lists.keys() : names].flatMap(n => X.get(n)))];
     }
     // The old and the new extent of each of these objects. The old one is what the candidate index
     // holds; the new one is resolved (the view's, or the board scan's) and takes its place there.
@@ -550,7 +586,9 @@ globalThis.WaffleDRCOnline = (() => {
     // A whole-board pass starts the engine's reading of the journal here. The scope table's first step
     // reads the board, so it is made with the pass and the first edit after it is answered narrowly.
     function started(doc, defs, rules, project, store, key, given) {
-      const reader = follow(doc, store, project, key), S = E().of(doc, reader.cursor, {store: reader.store, defs, project});
+      const reader = follow(doc, store, project, key);
+      journal = reader.store;
+      const S = E().of(doc, reader.cursor, {store: reader.store, defs, project});
       const compiled = given ?? S?.compiled({rules}) ?? R().compiled(doc,{rules,defs,project,...(reader.store ? {store: reader.store} : null)});
       S?.scope(types(doc), {rules, compiled});
       return {reader, compiled};
@@ -578,8 +616,11 @@ globalThis.WaffleDRCOnline = (() => {
       const plane = planeKeeper(doc, defs);
       return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: boardOrder(doc)};
     };
+    // journal: the one this pass reads the board's edits from, for checks that cache on its versions
+    // (Current Capacity's PDN currents).
+    let journal = null;
     const runDrc = (doc, defs, rules, compiled, project, types, extra) =>
-      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, ...extra});
+      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, ...extra});
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
       const c = hint?.connections ?? connections(doc, defs, hint);
@@ -692,6 +733,7 @@ globalThis.WaffleDRCOnline = (() => {
         return rebuild("board dependencies changed");
       // What changed since the engine's last pass (edit-summary.js), from the journal it follows.
       const reader = state.reader;
+      journal = reader.store;
       reader.own?.record(doc, known ? hint.ids : null, known ? hint.items : null, outsideKey(rulesSig, deps));
       const S = E().of(doc, reader.cursor, {store:reader.store, defs, project:hint?.project});
       if (!S) return rebuild("change history unavailable");
@@ -736,7 +778,7 @@ globalThis.WaffleDRCOnline = (() => {
         const polygons = new Set(), owners = new Set(), items = [];
         for (const i of doc.items) {
           if (i.kind === "polygon") { polygons.add(i.id); items.push(i); }
-          else if (D.isKeepout(i) || i.kind === "part" && defs.get(i.def)?.footprint?.shapes?.some(s => D.isKeepout(s))) { owners.add(i.id); items.push(i); }
+          else if (D.isKeepout(i) || i.kind === "part" && Waffle.placedFootprint(defs, i, doc)?.shapes?.some(s => D.isKeepout(s))) { owners.add(i.id); items.push(i); }
         }
         const mine = v => v.type === "clearance" && v.what === "Keep-out" && polygons.has(v.id) && owners.has(v.otherId), kept = violations.filter(v => !mine(v));
         return polygons.size && owners.size ? kept.concat(runDrc({...doc, items}, defs, rules, state.compiled, hint?.project, ["clearance"], {scopeDoc: doc}).violations.filter(mine)) : kept;
@@ -785,7 +827,7 @@ globalThis.WaffleDRCOnline = (() => {
         }
         R().updateNetIndex?.(state.netIndex, S.objects);
       }
-      const edited = editedObjects(doc,hint,delta,S), {dirty} = edited, {boxes} = state;
+      const edited = editedObjects(doc,hint,delta,S,{store:reader.store, defs, project:hint?.project}), {dirty} = edited, {boxes} = state;
       const touchedNets = new Set(state.pendingNets || []);
       if (dirty.size && S?.nets) for (const n of S.nets) if (n) touchedNets.add(n);
       let changedItems = edited.items;
@@ -856,9 +898,15 @@ globalThis.WaffleDRCOnline = (() => {
         if ([...part].some(id => boxes.has(id) && !boxes.get(id))) items = state.order.pick(new Set([...items.map(i => i.id), ...part]));
         // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
         const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
+        const features = editFeatures(doc, defs, part, id => {
+          const o = S.objects?.get?.(id);
+          if (o) return [o.was?.item ?? null, o.now?.item ?? null];
+          const item = changedItems?.get?.(id);
+          return item ? [item] : null;
+        });
         const ev = evaluateLocalRegion({
           doc, defs, rules, compiled: state.compiled, project: hint?.project, nearBoxes: near, partIds: part, items,
-          runTypes: skip ? noClear : local, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), limit: LIMIT
+          runTypes: skip ? noClear : local, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT
         });
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
@@ -1115,7 +1163,8 @@ globalThis.WaffleDRCOnline = (() => {
       : rulesApi.compiled(doc, {rules: rawRules, defs, project});
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
     const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
-    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, orderedTypes.includes("sameNetClearance") ? {padSlots: true} : undefined) : undefined;
+    const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
+    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {project, ...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
     const unit = opts?.unit || "mm", limit = Number.isFinite(opts?.limit) && opts.limit > 0 ? opts.limit : 64;
 

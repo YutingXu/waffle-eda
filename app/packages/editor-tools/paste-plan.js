@@ -11,7 +11,7 @@ globalThis.WafflePastePlan = (() => {
     const cutRefs=cutIds?new Set(clip.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase())):null;
     const restore=cutIds && !doc.items.some(i=>cutIds.has(i.id) || i.kind==="part"&&cutRefs.has(i.ref.toUpperCase()));
     const newDefs=[],mapping=new Map(),dynamic=new Map(),libraryKeys=new Map();
-    let nextRef;
+    let nextRef,packageRef;
     const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
     for(const source of clip.library){
       if(!restore&&source.dynamic){dynamic.set(source.id,source);continue;}
@@ -71,8 +71,8 @@ globalThis.WafflePastePlan = (() => {
         }
         if(i.kind==="part"){
           const prefix=i.ref?.match(/^(.*?)(?:\d+[a-z]?)$/i)?.[1]||defsForPreview.get(i.def)?.prefix||"U";
-          nextRef??=P.refAllocator(project);
-          i.ref=nextRef(prefix);
+          nextRef??=P.refAllocator(project);packageRef??=A.packageRefs(defsForPreview);
+          packageRef(i,src.ref,()=>nextRef(prefix));
         }
       }
       if(i.richText)globalThis.WaffleNotebook?.copyBindings(i,project,doc,clip,ids);

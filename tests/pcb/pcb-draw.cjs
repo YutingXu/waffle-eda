@@ -148,6 +148,59 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   void p;
 }
 
+// ---------------------------------------------------------------- a part's chosen alternate footprint
+// Measure and the keep-out check read the footprint the canvas draws (footprintName), not the default.
+{
+  const pad = x => ({kind: "pad", number: "1", x, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"});
+  const fence = {kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: [[4.5, 2], [5.5, 2], [5.5, 3], [4.5, 3]]};
+  const base = {name: "Default", pads: [pad(0)], shapes: []}, alt = {id: "alt", name: "Alt", footprint: base, footprints: [base, {name: "Shifted", pads: [pad(5)], shapes: [fence]}]};
+  const defs = new Map([[alt.id, alt]]), part = {id: "u1", kind: "part", def: alt.id, ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", footprintName: "Shifted", pinNets: {}};
+  const via = (id, x, y) => ({id, kind: "via", x, y, diameter: .5, drill: .25});
+  assert.deepEqual(WafflePCBAppearance.readDefinition(defs, part.def, null, part).footprint.pads.map(q => q.x), [5], "the canvas draws the pad at x = 5");
+  const doc = {kind: "pcb", items: [part, via("v1", 5, 0)], outline: []};
+  assert.equal(D.measure(doc, defs, part, doc.items[1]).d, 0, "the via on the drawn pad touches it");
+  const keepAt = x => D.keepoutItem({type: "fill", a: [x - 1, -1], b: [x + 1, 1]}, {layer: "Top"});
+  const hits = items => D.keepoutViolations({kind: "pcb", items, outline: []}, defs).map(v => v.id + ":" + v.title);
+  assert.deepEqual(hits([part, keepAt(5)]), ["u1:U1 pad in keep-out (Top)"], "a keep-out over the drawn pad");
+  assert.deepEqual(hits([part, keepAt(0)]), [], "a keep-out where the default footprint's pad would be");
+  assert.equal(hits([part, via("v2", 5, 2.5)]).length, 1, "the alternate footprint's own keep-out");
+}
+
+// A copper fill started on a pad takes the pad's net: the pad of the part's chosen alternate footprint,
+// where the canvas draws it (the tool's netUnder reads the drawn footprint).
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw}, listeners = {};
+  globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
+  globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
+  const file = appFile("pcb-draw.js");
+  delete require.cache[require.resolve(file)]; require(file);
+  const RD = globalThis.WafflePCBDraw, acts = {};
+  const pad = x => ({kind: "pad", number: "1", x, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"});
+  const base = {name: "Default", pads: [pad(0)], shapes: []}, defs = new Map([["alt", {id: "alt", name: "Alt", footprint: base, footprints: [base, {name: "Shifted", pads: [pad(5)], shapes: []}]}]]);
+  const part = {id: "u1", kind: "part", def: "alt", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", footprintName: "Shifted", pinNets: {"1": "VCC"}};
+  const d = {...A.sheet("pcb", "Net under"), items: [part]};
+  const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
+  let tool = "select";
+  const host = {doc: () => d, project: () => ({documents: [d], library: [...defs.values()]}), defs: () => defs, selection: () => [], currentId: () => d.id,
+    activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool, setTool: t => { tool = t; },
+    pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info() {}, redraw() {}, inspect() {}, canvas: () => canvas, hit: () => ({item: part}),
+    view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
+    edit: fn => fn(), registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
+  const ev = (x, y) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}});
+  const clickAt = (x, y) => { for (const t of ["pointerdown", "pointerup"]) for (const fn of listeners[t] || []) fn(ev(x, y)); };
+  try {
+    RD.install(host);
+    acts["pcb-fill"](); clickAt(5, 0); clickAt(7, 2);
+    const fill = d.items.find(i => i.kind === "graphic" && i.fill);
+    assert.ok(fill, "the fill is placed");
+    assert.equal(fill.net, "VCC", "the fill takes the net of the drawn pad");
+  } finally {
+    for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+    globalThis.WafflePCBDraw = saved.D;
+  }
+}
+
 // ---------------------------------------------------------------- keep-outs: DRC rows and obstacles
 {
   const {d, defs} = board();
@@ -307,9 +360,10 @@ if (patched("H2 kicad-export.js", [WaffleKiCad.exportBoard], "keep-out rule area
   D.place(d, {type: "keepout", shape: "fill", a: [10, 10], b: [12, 12]});
   const text = WaffleKiCad.exportBoard(p, d.id).content || "";
   const zones = text.split("\n").filter(l => /\(zone .*\(keepout /.test(l));
-  // Single-layer rule areas name their layer with (layer …); all-layer ones (layers "*.Cu").
-  const on = (l, layer) => l.includes('(layer "' + layer + '")') || l.includes('(layers "' + layer + '")');
-  assert.ok(zones.some(l => on(l, "F.Cu")) && zones.some(l => on(l, "B.Cu")) && zones.some(l => on(l, "*.Cu")), "H2: rule areas per layer and on all layers");
+  // Single-layer rule areas name their layer with (layer …); all-layer ones every copper layer ("*.Cu" is
+  // a pad's wildcard: on a zone KiCad reads it as an undefined layer).
+  const on = (l, layer) => l.includes('(layer "' + layer + '")');
+  assert.ok(zones.some(l => on(l, "F.Cu")) && zones.some(l => on(l, "B.Cu")) && zones.some(l => /\(layers "F\.Cu"( "In\d+\.Cu")* "B\.Cu"\)/.test(l)), "H2: rule areas per layer and on all layers");
   assert.ok(zones.every(l => /\(keepout \(tracks not_allowed\) \(vias not_allowed\) \(pads not_allowed\) \(copperpour not_allowed\)/.test(l) && !/filled_polygon/.test(l)), "H2: rule areas forbid copper and carry no fill");
   assert.ok(!/gr_poly \(pts \(xy 1 1\)/.test(text) && !/gr_line \(start 5 5\)/.test(text), "H2: no keep-out drawn as copper");
 }
@@ -508,7 +562,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
 // Rooms: Place Rectangular / Polygonal Room (each binding), room vertex editing, and the room picks of
 // Delete / Move Room and Edit Room Vertices, driven through the canvas listeners of fresh module instances.
 // The host's pickPoint behaves as the editor's: a tool change resolves it with null.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {appFile} = require("../support/app-source-paths.cjs");
   const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw};
   const listeners = {}, msgs = [], undo = [];
@@ -731,9 +785,14 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
       return {doc, listeners, MockEl};
     };
     const {doc: mockDoc} = makeDom();
-    const saved = {window: globalThis.window, document: globalThis.document, Option: globalThis.Option, D: globalThis.WafflePCBDraw};
+    const saved = {window: globalThis.window, document: globalThis.document, Option: globalThis.Option, D: globalThis.WafflePCBDraw, Shell: globalThis.WaffleShell};
     try {
       globalThis.window = {addEventListener() {}};
+      // The Tab dialog is the builder's: a stand-in that puts the body in an open <dialog> and closes as one does.
+      globalThis.WaffleShell = {dialog({body, onClose}) {
+        const d = mockDoc.createElement("dialog"); d.append(...body); d.open = true;
+        d.addEventListener("close", () => { d.remove(); onClose?.(); }); mockDoc.body.append(d); return d;
+      }};
       globalThis.document = mockDoc;
       globalThis.Option = function (text, value) { return {text, value: value ?? text}; };
       delete require.cache[require.resolve(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"))];
@@ -826,6 +885,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     } finally {
       for (const k of ["window", "document", "Option"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
       globalThis.WafflePCBDraw = saved.D;
+      if (saved.Shell === undefined) delete globalThis.WaffleShell; else globalThis.WaffleShell = saved.Shell;
     }
   }
   // Polygon pour cutouts: DOM-free plan, create(), Multi validation, pour subtraction, KiCad export, lazy/keymap wiring.
@@ -868,4 +928,4 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     assert.ok(D.TOOLS["pcb-pour-cutout"] && D.ACTIONS.includes("pcb-pour-cutout"));
   }
   console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
-})().catch(e => { console.error(e); process.exit(1); });
+});

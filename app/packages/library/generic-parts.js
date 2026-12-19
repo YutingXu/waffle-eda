@@ -442,12 +442,12 @@ globalThis.WaffleGenericParts = (() => {
   const FAMILIES = {
     resistor: {title: "Resistor", prefix: "R", category: "Resistors", value: "10 kΩ", styled: true, pkg: "0603",
       packages: [...CHIP_SIZES, "MicroMELF", "MiniMELF", "MELF", ...Object.keys(AXIAL).map(k => "Axial " + k)],
-      fields: [["Tolerance", "Tolerance", PCT, "1%"], ["Power", "Power", null, p => RES_POWER[p] || "250 mW"], ["Voltage", "Max. voltage", null, p => RES_VOLT[p] || "250 V"],
-        ["Temperature coefficient", "Temp. coefficient", ["25 ppm/K", "50 ppm/K", "100 ppm/K", "200 ppm/K"], "100 ppm/K"]]},
+      fields: [["Tolerance", "Tolerance", PCT, "1%"], ["Power", "Power", null, p => RES_POWER[p] || "250 mW"], ["Voltage", "Maximum voltage", null, p => RES_VOLT[p] || "250 V"],
+        ["Temperature coefficient", "Temperature coefficient", ["25 ppm/K", "50 ppm/K", "100 ppm/K", "200 ppm/K"], "100 ppm/K"]]},
     capacitor: {title: "Capacitor", prefix: "C", category: "Capacitors", value: "100 nF", pkg: "0603",
       packages: [...CHIP_SIZES, ...Object.keys(DISC)],
       fields: [["Tolerance", "Tolerance", ["1%", "2%", "5%", "10%", "20%", "+80/−20%"], "10%"], ["Voltage", "Voltage", VOLTS, p => CAP_VOLT[p] || "50 V"],
-        ["Dielectric", "Dielectric", ["C0G (NP0)", "X5R", "X6S", "X7R", "X7S", "X8R", "Y5V"], "X7R"], ["Temperature coefficient", "Temp. coefficient", null, ""]]},
+        ["Dielectric", "Dielectric", ["C0G (NP0)", "X5R", "X6S", "X7R", "X7S", "X8R", "Y5V"], "X7R"], ["Temperature coefficient", "Temperature coefficient", null, ""]]},
     polarised: {title: "Polarised capacitor", short: "polarised capacitor", prefix: "C", category: "Capacitors", value: "10 µF", styled: true, pkg: "Tantalum 3528-21 (B)",
       packages: Object.keys(TANTALUM).map(k => "Tantalum " + k), polar: true,
       fields: [["Tolerance", "Tolerance", ["10%", "20%"], "20%"], ["Voltage", "Voltage", VOLTS, "16 V"], ["Dielectric", "Type", ["Tantalum (MnO₂)", "Polymer tantalum", "Polymer aluminium"], "Tantalum (MnO₂)"]]},
@@ -784,14 +784,13 @@ globalThis.WaffleGenericParts = (() => {
     for (const [k] of after) if (mine(k) && !before.has(k) && b.get(netOf(after, k)).some(q => before.has(q))) return false;
     return true;
   }
-  const DIRS = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
   function labelMoved(d, movedPins, connBefore, def) {
     let n = 0;
     for (const [i, p, next] of movedPins) {
       const net = connBefore.byPin.get(i.id + "/" + p.number);
       if (!net) continue;
       const name = A().isAutoNetName(net, connBefore) ? String(i.ref + "_" + p.number).replace(/[^A-Za-z0-9_+-]/g, "_") : net;
-      const pin = def.symbol.pins.find(q => String(q.number) === String(p.number)), dir = DIRS[pin?.orientation] || [-1, 0];
+      const pin = def.symbol.pins.find(q => String(q.number) === String(p.number)), dir = A().PIN_DIR[pin?.orientation] || [-1, 0];
       const end = A().world([pin.x + dir[0] * G, pin.y + dir[1] * G], i).map(r6);
       d.items.push({id: A().id(), kind: "netlabel", text: name, x: r6(p.at[0]), y: r6(p.at[1])},
         {id: A().id(), kind: "wire", points: [next.map(r6), end]}, {id: A().id(), kind: "netlabel", text: name, x: end[0], y: end[1]});
@@ -964,7 +963,7 @@ globalThis.WaffleGenericParts = (() => {
       if (i.kind !== "part") continue;
       if ((a.part_id && i.id === a.part_id) || (want && i.ref === want && (d.kind === "schematic" || !a.part_id))) return i;
     }
-    fail("No part " + clip(a.part_id || want, 64) + ".");
+    fail("No part " + clip(a.part_id || want, 64) + " is in the project (" + (a.part_id ? "part_id" : "designator") + "). list_generic_parts lists the generic parts with their designators.");
   }
   function partRow(i, def) {
     return {part_id: i.id, designator: i.ref, value: i.value, unit: i.unit || null, def_id: def.id, bound: !!i.boundTo, parameters: {...(i.parameters || {})}};
@@ -1010,12 +1009,14 @@ globalThis.WaffleGenericParts = (() => {
       const spec = {...(a.parameters_of_family || {}), ...a};
       const {def, part, wired} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters, splitWire: a.split_wire === true});
       ctx.touched();
-      return {document_id: doc.id, ...row(p, def, [part]), ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: partRow(part, def)};
+      // The part's ID is the server's (WaffleUUID), not design text: trusted at the top level too.
+      return {document_id: doc.id, ...row(p, def, [part]), ...(globalThis.WaffleUUID.isV7(part.id) ? {part_id: part.id} : {}),
+        ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: partRow(part, def)};
     }
     if (op === "edit") {
       const part = findPart(p, a);
       const def = defs.get(part.def);
-      if (!isGeneric(def)) fail("That part is not a generic part.");
+      if (!isGeneric(def)) fail(part.ref + " (" + (a.part_id ? "part_id" : "designator") + ") is not a generic part. list_generic_parts lists the generic parts with their designators.");
       let r;
       if (a.unbind) r = unbind(p, part);
       else if (a.bind_def_id) r = bind(p, part, a.bind_def_id);

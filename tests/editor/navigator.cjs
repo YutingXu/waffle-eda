@@ -17,7 +17,7 @@ function panelModel(){
   assert.ok(gnd&&gnd.pins.length>=2,"compiled net with pins");
   assert.ok(gnd.pins.every(x=>/^[A-Z]+\d+-\w+$/.test(x.label)));
   let rows=N.flatten(m);
-  assert.deepEqual(rows.filter(r=>r.type==="group").map(r=>r.label),["Sheets","Components","Nets / Buses","Ports"]);
+  assert.deepEqual(rows.filter(r=>r.type==="group").map(r=>r.label),["Sheets","Components","Nets / buses","Ports"]);
   rows=N.flatten(m,{expanded:new Set(["n:GND"])});
   assert.equal(rows.filter(r=>r.type==="pin").length,gnd.pins.length,"expanded net lists its pins");
   rows=N.flatten(m,{query:"u1"});
@@ -420,4 +420,4 @@ async function run(){
   console.log("PASS virtual navigator: 20,000 components, "+initial.length+" initial mounted rows; initial DOM model "+firstPaint.toFixed(2)+" ms; 5,000 selection updates "+selectionTime.toFixed(2)+" ms; preserved node identity, keyboard navigation and per-document scroll.");
   await panelEdits(parseHTML);
 }
-globalThis.__testDone=run().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(run);

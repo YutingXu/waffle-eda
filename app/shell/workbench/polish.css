@@ -7,10 +7,12 @@
 .shell-dialog ul {margin:0 0 4px;padding-inline-start:19px}
 .shell-dialog > p,.shell-dialog > form > p {margin:0 0 8px}
 .shell-dialog > form > input,.shell-dialog > input {display:block;width:100%}
+/* A busy dialog holds its running actions (WaffleUI.dialog): they look as a disabled button does (controls.css). */
+.ui-dialog-actions[aria-busy=true] button[inert] {opacity:.45;cursor:default}
 
 /* ---- Numbers use the UI font with tabular figures (#4, #13) ------------------------ */
 .polygon-pour-dialog .pp-status,.via-fence-panel .vf-stats,
-.le-unit,.length-table td,.fab-drill small,.rev-values tbody td,.rule-properties {
+.le-unit,.rev-values tbody td,.rule-properties {
   font-family:inherit!important;font-variant-numeric:tabular-nums}
 .ps-dialog input:not([type=checkbox]),.sp-pop input:not([type=checkbox]) {font-variant-numeric:tabular-nums} /* UX review 2 */
 
@@ -19,7 +21,7 @@
 
 /* ---- Focus is always visible (#20) -------------------------------------------------- */
 .msg-grid:focus-visible,.bom-dialog .ui-sheet-wrap:focus-visible,.lib-list:focus-visible,.fe-canvas:focus-visible,
-.v3d-canvas:focus-visible,.print-form:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-2px}
+.v3d-canvas:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-2px}
 .script-editor textarea:focus-visible {box-shadow:inset 0 0 0 var(--focus-w) var(--focus)}
 .nav-menu-item:focus-visible {outline:var(--focus-w) solid var(--selection-ink);outline-offset:-2px}
 .layer-tab:focus-visible,.tool:focus-visible,.command-link:focus-visible,.document-tab:focus-visible,

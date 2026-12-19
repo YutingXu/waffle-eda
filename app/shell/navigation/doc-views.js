@@ -13,7 +13,9 @@
 // ({sameProject:true}: an undo-tree branch switch, a workspace window's mirror refresh), and the views stay.
 // showCanvas() hides the views over the active pane's canvas.
 //
-//   WaffleDocViews.open(id, {title, icon?, mount(el), onClose?, canClose?, mayDiscard?, keep?}) -> the view's element (mount runs once)
+// A view's unsaved() says, asking nobody, whether its mayDiscard() would ask (read by the switch's unsaved()).
+//
+//   WaffleDocViews.open(id, {title, icon?, mount(el), onClose?, canClose?, mayDiscard?, unsaved?, keep?}) -> the view's element (mount runs once)
 //   WaffleDocViews.show(id) / hide(id) / close(id) / isOpen(id) / decorate() / showCanvas() / mayDiscard() -> false keeps the project / keep()
 globalThis.WaffleDocViews = (() => {
   const G = globalThis, views = new Map(), MIME = "application/x-atrium-document-view";
@@ -31,7 +33,7 @@ globalThis.WaffleDocViews = (() => {
       const box = el("div", null, "doc-view");
       box.id = "doc-view-" + id; box.setAttribute("role", "tabpanel");
       box.setAttribute("aria-labelledby", "doc-view-tab-" + id); box.dataset.view = id; box.hidden = true;
-      v = {id, title: o.title || id, tip: o.tip || o.title || id, icon: o.icon || "book", pane: activeIndex(), el: box, onClose: o.onClose || null, onShow: o.onShow || null, onHide: o.onHide || null, canClose: o.canClose || null, mayDiscard: o.mayDiscard || null, keep: o.keep || null, tab: null};
+      v = {id, title: o.title || id, tip: o.tip || o.title || id, icon: o.icon || "book", pane: activeIndex(), el: box, onClose: o.onClose || null, onShow: o.onShow || null, onHide: o.onHide || null, canClose: o.canClose || null, mayDiscard: o.mayDiscard || null, unsaved: o.unsaved || null, keep: o.keep || null, tab: null};
       views.set(id, v);
       place(v);
       o.mount?.(box);
@@ -96,6 +98,7 @@ globalThis.WaffleDocViews = (() => {
   function ask(v) { if (v.canClose?.() !== false) close(v.id); }
   // A project switch: every view may let its work go (false: one kept it, and the project stays).
   function mayDiscard() { for (const v of [...views.values()]) if (v.mayDiscard?.() === false) { keep(); return false; } return true; }
+  const unsaved = () => [...views.values()].some(v => v.unsaved?.());
   // The switch stopped (a later prompt was cancelled, or the open failed): forget the views' answers.
   function keep() { for (const v of views.values()) try { v.keep?.(); } catch { /* the view's own state */ } }
   function showCanvas() { const k = activeIndex(); for (const v of views.values()) if (v.pane === k && !v.el.hidden) hide(v.id); }
@@ -209,7 +212,8 @@ globalThis.WaffleDocViews = (() => {
       h.on?.("replace", detail => { if (!detail?.sameProject) for (const id of [...views.keys()]) close(id, {reason: "replace"}); });
     });
   }
-  // The first participant of every project switch (shell/project-io-staging/leave-project.js); a same-project replace keeps the views.
-  G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => t.sameProject || t.inactive || mayDiscard(), keep: t => { if (!t.inactive) keep(); }});
+  // A participant of every project switch, after what commits its input (shell/project-io-staging/leave-project.js); a same-project replace keeps the views.
+  G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => t.sameProject || t.inactive || mayDiscard(),
+    unsaved: t => !t.sameProject && !t.inactive && unsaved(), keep: t => { if (!t.inactive) keep(); }});
   return Object.freeze({open, show, hide, close, decorate, showCanvas, mayDiscard, keep, focusPane, rememberOrder, move, isOpen: id => views.has(id), isShown: id => !!views.get(id) && !views.get(id).el.hidden});
 })();

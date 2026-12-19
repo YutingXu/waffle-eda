@@ -49,7 +49,7 @@
 // the design worker (headless hosts slice WaffleERC.steps). Each sheet's connectivity graph is
 // cached by its journal version. Until
 // Compile reports a finding it shows at the hint tier (quiet violet, no red while wiring); a finding
-// the last Compile reported keeps its configured severity. Preferences › Design Checks › Live
+// the last Compile reported keeps its configured severity. Preferences › Design checks › Live
 // schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
 globalThis.WaffleChecks = (() => {
   const G = globalThis, now = () => G.performance?.now?.() ?? Date.now();
@@ -59,12 +59,12 @@ globalThis.WaffleChecks = (() => {
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.open": "{summary}. Open Problems.",
-    "checks.pref.title": "Design Checks",
+    "checks.pref.title": "Design checks",
     "checks.pref.live": "Live checking",
     "checks.pref.live_severity": "Live schematic severities",
-    "checks.pref.live_hint": "Hints until Compile",
+    "checks.pref.live_hint": "Hints until compile",
     "checks.pref.live_real": "Real severities while editing",
-    "checks.pref.live_help": "Show hints until Compile confirms a finding.",
+    "checks.pref.live_help": "Show hints until compile confirms a finding.",
     "checks.pref.live_erc": "Check the schematic while editing",
     "checks.pref.layout": "Layout checks",
     "checks.pref.courtyard": "Report footprints without a courtyard",
@@ -430,7 +430,7 @@ globalThis.WaffleChecks = (() => {
     return true;
   }
   // After an edit: layers of documents that are gone, and DFM results of a board that changed since its
-  // DFM run (DFM is not re-run live; Check Design or Tools › DFM Check run it again).
+  // DFM run (DFM is not re-run live; Check Design or Tools › DFM check run it again).
   // (Nothing to look at while the document list is the one last looked at (by the journal), no layer came under a new
   // key, and no layer is a DFM run's: a layer published again under its key is of the same document.)
   let prunedAt = null, keysAdded = 0;
@@ -1165,7 +1165,7 @@ globalThis.WaffleChecks = (() => {
     }
     const s = summary(domains.length === 1 ? {domain: domains[0]} : {});
     const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
-    h.info?.("Check Design: " + text + " · " + Math.round(now() - t0) + " ms");
+    h.info?.("Check design: " + text + " · " + Math.round(now() - t0) + " ms");
     G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;
   }
@@ -1186,19 +1186,40 @@ globalThis.WaffleChecks = (() => {
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : v;
   const matchesCheck = (checks, check, alias) => !checks?.length ||
     checks.some(id => id === check || id === alias || mergedId(id) === check || check.startsWith(id + "."));
+  // A checks entry is a check id, a merged check's old id, or a namespace of ids (layout, layout.fab ...).
+  // Returns the refusal for the entries that are none of these, listing the checks under the namespace used.
+  function unknownChecks(list) {
+    if (!list?.length) return null;
+    syncInsights();
+    const ids = [...REG.keys()], bad = list.filter(c => !MERGED_INTO.has(c) && !ids.some(id => id === c || id.startsWith(c + ".")));
+    if (!bad.length) return null;
+    const ns = String(bad[0]).split(".")[0], under = ids.filter(id => id.startsWith(ns + ".")).sort();
+    return "checks has no check called " + bad.join(", ") + ". " + (under.length ? "The checks under " + ns + " are " + under.join(", ") + "." :
+      "Check ids start with schematic., layout. or cross.") + " A namespace such as layout.fab selects all its checks.";
+  }
   function collect(p, a, env) {
     const defs = new Map((p.library || []).map(d => [d.id, d])), notes = [], diagnostics = [], out = [];
     const wantDoc = d => !a.documents?.length || a.documents.includes(d.id) || a.documents.includes(d.name);
+    // A document that names nothing checkable is refused, never reported as "no problems".
+    const unknown = (a.documents || []).filter(id => !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && (d.id === id || d.name === id)));
+    if (unknown.length) throw Error("No schematic sheet or PCB layout is called " + unknown.join(", ") + ". list_documents lists the documents with their IDs and kinds.");
+    // So is a check id that names no check: a filter that matches nothing would read as a pass.
+    const badChecks = unknownChecks(a.checks);
+    if (badChecks) throw Error(badChecks);
     const domains = a.domains?.length ? a.domains : DOMAINS, wantCheck = prefix => !a.checks?.length || a.checks.some(c => c.startsWith(prefix) || prefix.startsWith(c.split(".").slice(0, 2).join(".")) || mergedId(c).startsWith(prefix));
     const sheets = p.documents.filter(d => d.kind === "schematic" && wantDoc(d)), boards = p.documents.filter(d => d.kind === "pcb" && wantDoc(d));
+    // What ran (Waffle.examined): the engines by their source name and the documents they read.
+    const seen = new Set(), ran = new Set(), read = (source, docs) => { ran.add(source); for (const d of docs) seen.add(d); };
     if (domains.includes("schematic") && sheets.length && G.WaffleERC && wantCheck("schematic.")) {
       const ids = new Set(sheets.map(d => d.id));
+      read("erc", sheets);
       for (const m of G.WaffleERC.run(p).messages) if (!m.documentId || ids.has(m.documentId)) { const v = fromERC(m); if (v) out.push(v); }
     }
     if (domains.includes("layout")) for (const d of boards) {
       if (G.WaffleRules && wantCheck("layout.")) {
         try {
           const result = env.drcOf(d, a.checks?.length ? {checkMode:"all"} : undefined);
+          read("drc", [d]);
           for (const x of result.violations) { const v = fromDRC(x, d.id); if (v) out.push(v); }
           if (result.complete === false && !a.fab) for (const issue of result.diagnostics) {
             if (matchesCheck(a.checks, "layout." + issue.type) ||
@@ -1211,18 +1232,18 @@ globalThis.WaffleChecks = (() => {
       if (D && (d.fabPreset?.id || wantFab)) {
         try {
           const FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id, lim = preset && (D.limitsFor?.(p, d) || FP?.limits?.(preset));
-          if (lim) for (const i of D.run(d, defs, lim, {project: p}).issues) { const v = fromDFM(i, d.id, preset); if (v) out.push(v); }
+          if (lim) { for (const i of D.run(d, defs, lim, {project: p}).issues) { const v = fromDFM(i, d.id, preset); if (v) out.push(v); } read("dfm", [d]); }
         } catch (e) { notes.push(d.name + ": DFM: " + e.message); }
       }
     }
     // Cross-domain checks (checks-cross.js): a project with sheets and a board.
     if (G.WaffleChecksCross && !a.documents?.length && domains.length === 2 && (!a.checks?.length || a.checks.some(c => c.startsWith("cross")))) {
-      try { const r = G.WaffleChecksCross.run(p, {checks: a.checks}); out.push(...r.list); notes.push(...r.notes); } catch (e) { notes.push("Cross-domain checks: " + e.message); }
+      try { const r = G.WaffleChecksCross.run(p, {checks: a.checks}); out.push(...r.list); notes.push(...r.notes); read("cross", [...sheets, ...boards]); } catch (e) { notes.push("Cross-domain checks: " + e.message); }
     }
     if (G.WaffleInsights && a.hints !== false) for (const d of [...(domains.includes("schematic") ? sheets : []), ...(domains.includes("layout") ? boards : [])]) {
-      try { for (const x of G.WaffleInsights.analyze(p, d, defs).insights) { const v = fromInsight(x); if (v) out.push(v); } } catch (e) { notes.push(d.name + ": insights: " + e.message); }
+      try { for (const x of G.WaffleInsights.analyze(p, d, defs).insights) { const v = fromInsight(x); if (v) out.push(v); } read("insights", [d]); } catch (e) { notes.push(d.name + ": insights: " + e.message); }
     }
-    return {list: a.merge === false ? out : merge(out), notes, diagnostics};
+    return {list: a.merge === false ? out : merge(out), notes, diagnostics, examined: G.Waffle.examined([...seen], ran)};
   }
   function plainViolation(v, docs) {
     const o = {key: v.key, check: v.check, severity: v.severity, domain: v.domain, document_id: v.doc, document: docs.get(v.doc) || null, text: v.text,
@@ -1242,7 +1263,7 @@ globalThis.WaffleChecks = (() => {
   }
   function checkRun(p, a, env) {
     const W = G.WaffleWaivers, docs = new Map(p.documents.map(d => [d.id, d.name]));
-    const {list, notes, diagnostics} = collect(p, a, env);
+    const {list, notes, diagnostics, examined} = collect(p, a, env);
     const m = W ? W.match(p, list) : {active: list, waived: [], stale: []};
     const waivedOf = new Map(m.waived.map(x => [x.violation, x.record || x.waiver]));
     let items = [];
@@ -1254,14 +1275,14 @@ globalThis.WaffleChecks = (() => {
     items = items.filter(v => (!a.severity?.length || a.severity.includes(v.severity)) && (!a.fab || v.origin?.kind === "fab" || v.fab) &&
       matchesCheck(a.checks, v.check, v.alias));
     items.sort((x, y) => SEV_RANK[x.severity] - SEV_RANK[y.severity] || String(docs.get(x.doc)).localeCompare(String(docs.get(y.doc))) || x.check.localeCompare(y.check) || (x.at[0]?.point[1] ?? 0) - (y.at[0]?.point[1] ?? 0));
-    return {items, notes, diagnostics, stale: m.stale, waived: m.waived.length, docs, list};
+    return {items, notes, diagnostics, stale: m.stale, waived: m.waived.length, docs, list, examined};
   }
   function headless(op, a = {}, env) {
     if (op === "check") {
       const p = env.project(), r = checkRun(p, a, env), counts = {fatal: 0, error: 0, warning: 0, hint: 0}, byCheck = {};
       for (const v of r.items) { counts[v.severity]++; byCheck[v.check] = (byCheck[v.check] || 0) + 1; }
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
-      return {total: r.items.length, counts, by_check: byCheck, waived: r.waived, units: "mm",
+      return {passed: !counts.fatal && !counts.error && !r.diagnostics.length, total: r.items.length, counts, by_check: byCheck, waived: r.waived, examined: r.examined, units: "mm",
         items: r.items.slice(off, off + lim).map(v => plainViolation(v, r.docs)), next_offset: off + lim < r.items.length ? off + lim : null,
         stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), document_id: w.doc})), notes: r.notes,
         ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, lim)} : {}),
@@ -1279,6 +1300,9 @@ globalThis.WaffleChecks = (() => {
     }
     if (op === "waivers") {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })(), action = a.action || "list";
+      // ids name waivers: one that names none is refused, so a remove or a list never quietly does nothing.
+      const known = a.ids?.length ? new Set(W.records(env.project()).map(x => x.id)) : null, bad = known ? a.ids.filter(id => !known.has(id)) : [];
+      if (bad.length) throw Error("ids has no waiver " + bad.join(", ") + ". The waivers tool with action list gives each waiver's ID.");
       if (action === "remove" || action === "remove_stale") {
         const p = env.mutable();
         let n;
@@ -1291,6 +1315,7 @@ globalThis.WaffleChecks = (() => {
       let recs = m.records.map(x => ({id: x.id, store: x.store, check: x.check, key: x.key, holds: x.holds, state: m.states.get(x.id), note: x.note, author: x.author || null,
         created: x.created || null, objects: x.objects.map(o => o.id), document_id: x.doc, measure: x.measure || null}));
       if (action === "stale") recs = recs.filter(x => x.state === "stale");
+      if (a.ids?.length) recs = recs.filter(x => a.ids.includes(x.id));
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
       return {action, total: recs.length, stale: recs.filter(x => x.state === "stale").length, items: recs.slice(off, off + lim), next_offset: off + lim < recs.length ? off + lim : null};
     }
@@ -1383,11 +1408,11 @@ globalThis.WaffleChecks = (() => {
           e.stopPropagation(); M.close();
         });
       }
-      // Tools › Check Design, first in its group (before Design Rule Check).
-      const b = G.WaffleNavCommon?.menuItem?.("tools", "check-design", "Check Design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
+      // Tools › Check design, first in its group (before Design Rule Check).
+      const b = G.WaffleNavCommon?.menuItem?.("tools", "check-design", "Check design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
       if (b && drc) { drc.before(b); b.title = "Every check: Compile (ERC), design rules (DRC) and the fab's limits (DFM), listed in Messages › Problems"; }
     }
-    if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, () => {});
+    if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
     scheduler.plan("erc");
   }
 

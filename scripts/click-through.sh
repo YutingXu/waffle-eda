@@ -8,7 +8,7 @@
 #   warm  every action in one session, in menu order (catches errors from state left by earlier actions)
 #   cold  every action in its own fresh page (an iframe with cleared storage), so each action runs its
 #         module's first load with nothing loaded before it. An action that only works after another
-#         action has loaded its module fails here (round-3 bug 4: Update Schematics from PCB).
+#         action has loaded its module fails here (round-3 bug 4: Update schematics from PCB).
 # An action fails when it throws, logs console.error, rejects a promise, leaves "Loading…" behind, or
 # shows a "missing feature" message ("unavailable in this build", "Couldn't load …", "did not load", …)
 # at any point while it runs: in the status bar (every intermediate text, not only the last one) or
@@ -74,6 +74,9 @@ h=open(app+"/index.html").read()
 pre='''<base href="file://%s/"><script>window.__errs=[];
 window.ONE=location.hash.startsWith("#one=")?decodeURIComponent(location.hash.slice(5)):null;
 if(ONE){try{localStorage.clear();sessionStorage.clear();}catch{}}
+// A cold frame counts the workers it starts and refuses new ones once it has reported (see settleWorkers).
+window.__workers={started:0,closed:false};
+if(ONE&&window.Worker)window.Worker=class extends Worker{constructor(...a){if(__workers.closed)throw Error("The click-through frame has reported");super(...a);__workers.started++;}};
 const RENDERER=%s;if(RENDERER){try{const k="atrium.prefs",o=JSON.parse(localStorage.getItem(k)||"null")||{format:"atrium-prefs",version:1,values:{}};o.values["display.renderer"]=RENDERER;localStorage.setItem(k,JSON.stringify(o));}catch{}}
 addEventListener("error",e=>__errs.push("error: "+e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));
 addEventListener("unhandledrejection",e=>__errs.push("rejection: "+(e.reason&&e.reason.message||e.reason)));
@@ -216,13 +219,13 @@ async function runOne(a,loadWait){
     for(let i=0;i<loadWait&&!insightsInView()&&__errs.length===errs;i++)await wait(10);
   }
   const similar=a==="find-similar"&&KIND==="pcb";
-  const similarReady=()=>/^Select an object, then Find Similar Objects/.test(st())||document.querySelector(".pcb-edit-similar[open]");
+  const similarReady=()=>/^Select an object, then Find similar objects/.test(st())||document.querySelector(".pcb-edit-similar[open]");
   if(similar){
     // The selection inspector-demand path does not write "Loading…" to the status.
     for(let i=0;i<loadWait&&!similarReady()&&__errs.length===errs;i++)await wait(10);
   }
   if(a==="start-page"&&!startPageWasOpen){
-    // Help > Start Page opens through Preferences without setting a loading status.
+    // Help > Start page opens through Preferences without setting a loading status.
     for(let i=0;i<loadWait&&!startPageVisible()&&__errs.length===errs;i++)await wait(10);
   }
   await wait(30);
@@ -259,6 +262,13 @@ async function runAction(a,loadWait){
     return fail(on,"Insert or Search must be available and focus the open insert palette");
   return on;
 }
+// Chromium's virtual time never moves again once a frame goes away with a worker it started since virtual time last
+// moved, so the cold driver's next frame and its 60 s fallback never run (Export starts its translator worker just as
+// its frame reports). Report after a timer that ran with no worker started meanwhile, and start none after that.
+async function settleWorkers(){
+  for(let i=0,n=-1;i<100&&n!==__workers.started;i++){n=__workers.started;await wait(10);}
+  __workers.closed=true;
+}
 async function probe(){
   await wait(300);
   // Observe the real input request without raising the system dialog.
@@ -272,7 +282,7 @@ async function probe(){
     if(welcome.open)throw Error("Welcome did not finish opening the editor");
   }
   toKind();await wait(50);
-  if(ONE){cleanup();await wait(50);const r=await runAction(ONE,500);parent.postMessage({one:r},"*");return {one:r};}
+  if(ONE){cleanup();await wait(50);const r=await runAction(ONE,500);await settleWorkers();parent.postMessage({one:r},"*");return {one:r};}
   const out=[];
   for(const a of actionList()){out.push(await runAction(a,200));cleanup();await wait(10);}
   return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Waffle/.test(k)).length,results:out,
@@ -280,14 +290,14 @@ async function probe(){
 }
 '''%(json.dumps(kind),json.dumps(via))
 h=h.replace("<head>","<head>"+pre,1)
-h=h.replace("</body>","<script>%s\nsetTimeout(async()=>{let r;try{r=JSON.stringify(await probe())}catch(e){r=JSON.stringify({fatal:e.message+' '+e.stack});if(ONE)parent.postMessage({one:{a:ONE,ok:false,changed:false,status:'',missing:[],errors:['fatal: '+e.message]}},'*')}const p=document.createElement('pre');p.id='CLICK';p.textContent=r;document.body.append(p)},500)</script></body>"%probe)
+h=h.replace("</body>","<script>%s\nsetTimeout(async()=>{let r;try{r=JSON.stringify(await probe())}catch(e){r=JSON.stringify({fatal:e.message+' '+e.stack});if(ONE){await settleWorkers();parent.postMessage({one:{a:ONE,ok:false,changed:false,status:'',missing:[],errors:['fatal: '+e.message]}},'*')}}const p=document.createElement('pre');p.id='CLICK';p.textContent=r;document.body.append(p)},500)</script></body>"%probe)
 open(tmp+"/page.html","w").write(h)
 PY
   for pass in $passes; do
     if [[ $pass == cold ]]; then
       # The action list comes from the warm pass when it ran, else from a quick listing run.
       if [[ ! -s $tmp/dom-$kind-warm.html ]]; then
-        if ! dump_chrome "$kind cold action listing" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-list \
+        if ! dump_chrome "$kind cold action listing" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-list \
           --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
           fail=1; continue
         fi
@@ -328,12 +338,12 @@ PY
           fail=1; continue
         fi
       fi
-      if ! dump_chrome "$kind cold" "$tmp/dom-$kind-cold.html" --headless=new $gpuflag --no-first-run --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-cold \
+      if ! dump_chrome "$kind cold" "$tmp/dom-$kind-cold.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind-cold \
         --window-size=1440,900 --virtual-time-budget=${COLD_VTB:-1200000} --dump-dom "file://$tmp/cold.html"; then
         fail=1; continue
       fi
     else
-      if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
+      if ! dump_chrome "$kind warm" "$tmp/dom-$kind-warm.html" --headless=new $gpuflag --no-first-run --use-mock-keychain --allow-file-access-from-files --user-data-dir=$tmp/profile-$kind \
         --window-size=1440,900 --virtual-time-budget=${VTB:-120000} --dump-dom "file://$tmp/page.html"; then
         fail=1; continue
       fi

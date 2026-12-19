@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -226,19 +227,21 @@ ADAPTERS = {
     "QT03": adapter_sites("sampleHistoryScroll", r'\bsamples\.push\s*\(\s*stamp\s*-\s*last\s*\)',
         """tests/history/browser-butter-history.cjs tests/history/browser-project-history.js"""),
     "UI01": adapter_sites("WaffleUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
-        """app/packages/drc/constraints.js app/packages/drc/rules.js app/shell/commands-keymap/keymap-editor.js app/shell/prefs-theme-i18n/prefs.js
-           app/packages/editor-tools/signals-panel.js app/shell/workbench/start-page.js app/shell/prefs-theme-i18n/theme-editor.js
+        """app/packages/drc/constraints.js app/packages/drc/rules.js app/shell/prefs-theme-i18n/prefs.js
+           app/packages/editor-tools/signals-panel.js app/shell/workbench/start-page.js
            app/packages/onboarding-compat/vscode-keys.js app/packages/bom/bom.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js
-           app/packages/review/review-comments.js app/packages/library/component-swap.js
-           app/packages/calculations/calculation-sheet.js app/packages/editor-tools/variants.js app/packages/eco-netlist/eco.js"""),
+           app/packages/review/review-comments.js
+           app/packages/calculations/calculation-sheet.js app/packages/eco-netlist/eco.js"""),
     "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',
-        """app/packages/pdn/pdn-view.js app/packages/si/si.js app/packages/stress/stress.js app/packages/thermal/thermal-view.js
-           app/shell/workbench/start-page.js app/packages/onboarding-compat/welcome.js app/packages/fab-outputs/fab-profiles.js
+        """app/packages/pdn/pdn-view.js app/packages/si/si.js app/packages/thermal/thermal-view.js
+           app/shell/workbench/start-page.js app/packages/onboarding-compat/welcome.js
            app/shell/project-io-staging/release-ui.js app/packages/pcb-editing/board-shape-ui.js app/packages/pcb-stackup/stackup.js"""),
 }
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
 ADAPTERS["UI03"].update(adapter_sites("WaffleUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/shell/ui/kit.js"))
+# KiCad Béziers sample through the schematic curve owner, never a local cubic (u * u * u).
+ADAPTERS["IO10"] = adapter_sites("WaffleSchCurves.bezierPoints(", r"\b(\w+)\s*\*\s*\1\s*\*\s*\1\b", KICAD)
 
 
 ADAPTERS.update({
@@ -272,9 +275,9 @@ ADAPTERS.update({
         **adapter_sites("projectedCell(", r'\bT\.merged\(', "app/packages/tables/table-visual.js"),
     },
     "CQ02": {
-        **adapter_sites("WaffleKeymap.documentFitEntry(", r'\[\s*"Fit Document"\s*,\s*"(?:fit|fit-document)"',
+        **adapter_sites("WaffleKeymap.documentFitEntry(", r'\[\s*"Fit document"\s*,\s*"(?:fit|fit-document)"',
             "app/shell/workbench/context-menu.js"),
-        **adapter_sites("WaffleKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit Document"|appendingPathComponent\("shell/commands-keymap/keymap\.js"\)',
+        **adapter_sites("WaffleKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit document"|appendingPathComponent\("shell/commands-keymap/keymap\.js"\)',
             "native/macos/main.swift"),
     },
     "ED04": adapter_sites("A.moveItem(", r'\b\w+\.item\.(?:points|arc|x|y)\s*=(?!=)',
@@ -299,7 +302,7 @@ ADAPTERS.update({
     },
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/packages/drc/drc-markers.js"),
-    "UI02": adapter_sites("WaffleShell.openDialog(", r'\bd\.showModal\s*\(',
+    "UI02": adapter_sites(("WaffleShell.openDialog(", "WaffleShell.dialog("), r'\bd\.showModal\s*\(',
         """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-presets.js app/packages/fab-outputs/fab-profiles.js
            app/packages/mcad-dxf/mcad-panel.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js app/packages/history-diff-merge/merge-ui.js"""),
     "UI04": {
@@ -430,12 +433,32 @@ ADAPTERS["ES04"] = {
 }
 
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
+# Project switches (#378). The editor's announceChange is the one place a "change" leaves: an edit's (applyChange),
+# and one for every project shown (a workspace tab, an open, a window's refresh) or put back as it was. A switch
+# that emits only "replace" leaves the modules that refresh on "change" on the old project.
+# ED05: one announceChange, and no "change" or "documentChanged" emitted anywhere else in the editor.
+# ED06: each path that changes or shows the project calls it.
+# ED07: a module that works only after edits subscribes with the host's onEdit, which leaves out the changes that
+# show a project. A raw "change" listener that tells them apart itself (reads shown or SHOWN, also when it is
+# subscribed in a loop over event names or destructures its detail) copies that filter. An edit-only listener that filters nothing still passes: a review question, not one for a text check.
+# These are text checks: they keep the owner and its calls in place, not that a call is reached.
+EDITOR = "app/shell/workbench/editor.js"
+ANNOUNCED = ("applyChange", "restoreProjectEntry", "showProject", "undo")
+RAW_CHANGE = re.compile(r"""\bnavEmit\s*\(\s*["'`]change["'`]|\bnotify\s*(?:\?\.\s*)?\(\s*["'`]documentChanged["'`]""")
+CHANGE_LISTENER = re.compile(r"""\.\s*on\s*(?:\?\.\s*)?(?P<call>\()\s*["'`]change["'`]\s*,\s*"""
+                             r"""|for\s*\(\s*(?:const|let|var)\s+(?P<v>[A-Za-z_$][\w$]*)\s+of\s*\[[^\]]*["'`]change["'`][^\]]*\]\s*\)"""
+                             r"""[^;{]*?\.\s*on\s*(?:\?\.\s*)?(?P<loop>\()\s*(?P=v)\s*,\s*""")
+EDIT_FILTER = re.compile(r"\.\s*shown\b|\bSHOWN\b|\{[^{}]*\bshown\b[^{}]*\}\s*\)\s*=>")
+ROWS["ED05"] = ROWS["ED06"] = {EDITOR: ""}
+SCRIPTS = (path.relative_to(ROOT).as_posix() for path in (ROOT / "app").rglob("*.js") if not path.name.endswith("-source.js"))
+ROWS["ED07"] = dict.fromkeys(sorted(path for path in SCRIPTS if path != EDITOR and not path.startswith("app/extensions/packages/")), "")
 # Codex enables each row or exact path in the integration commit that retires its copies.
 # Review settings here only. The migration worktree cannot grant itself an exception.
 ENFORCED = {row: tuple(ROWS[row]) for row in (
     "T01", "T02", "T03", "T04", "G01", "G02", "G05", "G08", "G09", "G17", "SUI03", "SUI01", "SUI02", "D04", "SUI05", "F03", "M3"
 )}
 ENFORCED.update({row: tuple(sites) for row, sites in ADAPTERS.items()})
+ENFORCED.update({row: tuple(ROWS[row]) for row in ("ED05", "ED06", "ED07")})
 ENFORCED["SUI04"] = tuple(ROWS["SUI04"])
 ENFORCED["SUI07"] = tuple(ROWS["SUI07"])
 ENFORCED["G03"] = (
@@ -456,6 +479,109 @@ ENFORCED["G03"] = (
     "app/packages/pcb-pours/polygon-pour.js",
     "app/packages/pcb-routing/router.js",
 )
+
+# WaffleGeometry's primitives have one owner each. Every other copy in app/ is counted by file: a new copy,
+# in a new file or beside a known one, fails, and so does a known count that fell (retired copies leave the
+# table). The known copies wait for their areas (pours, routing, DRC, connectivity, packages) to delegate.
+# This is a census of the spellings below, not a guarantee: a copy written another way (other operators,
+# a helper, other names) is not seen, so review still has to catch it.
+KIT_FAMILIES = {
+    "KIT01": ("even-odd edge crossing", "WaffleGeometry.crosses / inRingAt / inFlatRing", re.compile(r'\(\s*[\w$.\[\]]+\s*[<>]=?\s*[\w$.\[\]]+\s*\)\s*!==?\s*\(\s*[\w$.\[\]]+\s*[<>]=?\s*[\w$.\[\]]+\s*\)'), {
+        "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 1, "packages/drc/creepage.js": 1, "packages/drc/z-clearance.js": 1,
+        "packages/fab-outputs/fab-outputs.js": 1, "packages/fab-outputs/gerber-parse.js": 2, "packages/insights/insights-pcb.js": 1,
+        "packages/library/footprint-editor.js": 1, "packages/library/library-panel.js": 1, "packages/mcad-dxf/mcad-step.js": 2,
+        "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2, "packages/pcb-editing/pcb-appearance.js": 1,
+        "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 2, "packages/pcb-placement/arrange.js": 1,
+        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 7,
+        "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 1, "packages/pcb-routing/router.js": 2,
+        "packages/schematic-authoring/sch-fields.js": 1, "packages/schematic-authoring/sch-objects.js": 1, "packages/si/si.js": 4,
+        "packages/translator-worker/board-shape-sources.js": 1, "shared/geometry-graphics/copper-solver.js": 1,
+        "shared/geometry-graphics/geometry.js": 1, "shell/canvas-host/canvas-gpu.js": 2, "shell/canvas-host/pcb-net-labels.js": 1,
+        "shell/navigation/sync-status.js": 1,
+    }),
+    "KIT02": ("disjoint-set find loop", "WaffleGeometry.unionFind / keyedUnionFind", re.compile(r'\b(\w+)\[\w+\]\s*=\s*\1\[\1\[\w+\]\]|while\s*\(\s*(\w+)\[(\w+)\]\s*!==?\s*\3\s*\)|while\s*\(\s*\w+\.has\(\w+\)\)\s*\w+\s*=\s*\w+\.get\('), {
+        "packages/connectivity/connectivity-live.js": 1, "packages/connectivity/connectivity.js": 1,
+        "packages/import-export-eagle-easyeda/import-eagle.js": 2, "packages/insights/insights-pcb.js": 2, "packages/pcb-autorouter/autorouter.js": 2,
+        "packages/pcb-pours/polygon-pour.js": 2, "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 2,
+        "packages/pdn/pdn.js": 2, "packages/schematic-authoring/sch-clusters.js": 2, "packages/schematic-authoring/sch-objects.js": 2,
+        "packages/schematic-authoring/wire-edit.js": 1,
+        "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
+    }),
+    "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {
+        "kernel/model/signals.js": 1, "kernel/transactions/undo-store.js": 5, "packages/bom/bom-optimiser.js": 2,
+        "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
+        "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
+        "packages/history-diff-merge/history-view.js": 2, "packages/history-diff-merge/revisions.js": 2,
+        "packages/import-export-altium/pcb-import.js": 2, "packages/insights/insights.js": 2, "packages/insights/net-intent-index.js": 4,
+        "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
+        "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/pcb-edit.js": 2, "packages/pcb-editing/via-fence.js": 2,
+        "packages/pcb-pours/pcb-pours.js": 13, "packages/pcb-pours/polygon-pour.js": 31, "packages/pcb-routing/length-tuning.js": 2,
+        "packages/si/return-path.js": 1, "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
+        "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
+        "shell/problems-diagnostics/checks.js": 2,
+    }),
+    "KIT05": ("CRC-32 polynomial", "WaffleZip.crc32", re.compile(r'(?i)\b0xedb88320\b'), {
+        "packages/datasheets/datasheet-document.mjs": 1, "packages/import-export-altium/altium-library-export.js": 1, "shared/encoding-crypto/zip.js":
+        1,
+    }),
+    "KIT06": ("fixed-offset grid cell key", "WaffleGeometry.boxGrid / boxPairs", re.compile(r'\bOFF\s*\)\s*\*\s*SPAN\b'), {
+        "packages/connectivity/connectivity.js": 2, "packages/drc/drc-certs.js": 1, "packages/drc/rules.js": 2, "packages/insights/insights.js": 1,
+        "packages/pcb-pours/polygon-pour.js": 1,
+    }),
+    "KIT07": ("clamped segment projection", "WaffleGeometry.pointSegmentDistance / projectPointOnSegment / closestSegments",
+              re.compile(r'Math\.(?:max\(\s*0\s*,\s*Math\.min\(\s*1|min\(\s*1\s*,\s*Math\.max\(\s*0)\s*,[^;]{0,24}?\*[^;]{0,40}?\+[^;]{0,40}?\*[^;]{0,30}?\)\s*/'), {
+        "kernel/geometry/board-shape-core.js": 1, "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 2, "packages/drc/creepage.js": 1,
+        "packages/drc/drc-fixes.js": 2, "packages/drc/drc-pours.js": 1, "packages/fab-outputs/gerber-parse.js": 1,
+        "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1, "packages/import-export-eagle-easyeda/import-eagle.js": 1,
+        "packages/insights/insights.js": 1, "packages/notebook-authoring/sch-note-markup.js": 1, "packages/pcb-pours/polygon-pour.js": 2,
+        "packages/pcb-routing/length-tuning.js": 3, "packages/pcb-routing/route-feel.js": 1, "packages/pcb-routing/router.js": 1,
+        "packages/pdn/pdn-view.js": 1, "packages/schematic-authoring/wire-edit.js": 2, "packages/si/si.js": 1,
+        "packages/view3d/view3d-measure-layers.js": 1, "shared/geometry-graphics/geometry.js": 1,
+    }),
+    # JavaScriptCore's optimizing compiler (the macOS app's WKWebView; JavaScriptCore 22626.1.17.11.6 on macOS 27.3)
+    # answers true for every input, 1e16, Infinity and NaN included, once the code is hot. Reproduction (run with
+    # /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc):
+    #   const check = v => Number.isSafeInteger(Math.floor(v));
+    #   for (let i = 0; i < 300000; i++) check(i % 97 + .5);
+    #   print(check(1e16), check(Infinity), check(NaN));   // true true true; Node and a cold run: false false false
+    #   print(Number.isSafeInteger(1e16));                 // false: the bare check is right
+    # Math.round, Math.ceil, Math.trunc and Number.isInteger go the same way. So does the two-step form
+    # (const c = Math.floor(v); return Number.isSafeInteger(c);) when the check is the rounded value's only use,
+    # which this census cannot see; a value that is also used again (returned, divided, compared) was answered
+    # correctly in every probe.
+    "KIT08": ("integer check of a rounded value",
+              "WaffleGeometry.safeCell, which compares Math.abs(n) with Number.MAX_SAFE_INTEGER: JavaScriptCore's "
+              "optimizing compiler answers Number.isSafeInteger(Math.floor(x)) and Number.isInteger(Math.floor(x)) "
+              "with true for every x once the code is hot",
+              re.compile(r'\bNumber\.is(?:Safe)?Integer\(\s*Math\.(?:floor|round|ceil|trunc)\('), {}),
+}
+# The roots a family is counted in, beyond app/.
+KIT_ROOTS = {"KIT08": ("app", "mcp", "native/bridge.js")}
+
+
+def kit_counts(pattern, root, roots=("app",)):
+    """Matches per file, keyed by the path below app/ (other roots keep their repo path)."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *roots], capture_output=True, text=True, check=True).stdout.split("\0")
+    counts = {}
+    for path in listed:
+        if path.endswith((".js", ".mjs")) and "/vendor/" not in path:
+            found = len(pattern.findall((root / path).read_text(encoding="utf-8")))
+            if found:
+                counts[path.removeprefix("app/")] = found
+    return counts
+
+
+def kit_findings(root):
+    for row, (what, owner, pattern, known) in KIT_FAMILIES.items():
+        roots = KIT_ROOTS.get(row, ("app",))
+        counts = kit_counts(pattern, root, roots)
+        for path in sorted(set(counts) | set(known)):
+            have, allowed = counts.get(path, 0), known.get(path, 0)
+            shown = path if any(path == r or path.startswith(r + "/") for r in roots if r != "app") else "app/" + path
+            if have > allowed:
+                yield f"{shown}: {row}: {have - allowed} new private {what}; use {owner}"
+            elif have < allowed:
+                yield f"{shown}: {row}: {allowed - have} {what} retired; lower its count in KIT_FAMILIES"
 
 # Exact expression boundaries. These loops author native vertices, independent
 # hole placements or a fixed lattice. Winding, import grammar and output
@@ -776,11 +902,13 @@ def finds(row, path, raw):
                 continue
             end = at + len(body)
             code = code[:at] + blank(code[at:end]) + code[end:]
-        if owner not in code:
-            yield 0, f"missing delegation to {owner}"
+        # A tuple names owners that are one: the shared dialog adopted (openDialog) or built (dialog).
+        owners = (owner,) if isinstance(owner, str) else owner
+        if not any(o in code for o in owners):
+            yield 0, f"missing delegation to {' or '.join(owners)}"
         duplicate = retired.search(code)
         if duplicate:
-            yield duplicate.start(), f"restored local implementation of {owner}"
+            yield duplicate.start(), f"restored local implementation of {' or '.join(owners)}"
         return
     source = IGNORED.sub(lambda m: blank(m[0]), raw)
     names = ROWS[row][path].split()
@@ -818,6 +946,121 @@ def finds(row, path, raw):
         yield from ui_findings(row, path, source, uncommented)
     if row == "G03":
         yield from curve_findings(path, source)
+    if row in ("ED05", "ED06", "ED07"):
+        yield from change_findings(row, path, source, IGNORED.sub(lambda m: blank(m[0]) if m[0].startswith(("//", "/*")) else m[0], raw))
+
+
+def change_findings(row, path, source, uncommented):
+    if row == "ED07":
+        for hit in CHANGE_LISTENER.finditer(uncommented):
+            start, call = hit.end(), hit.start("call") if hit["call"] else hit.start("loop")
+            name = re.match(r"[A-Za-z_$][\w$]*(?=\s*[,)])", source[start:])
+            try:
+                at, body = function_scope(source, (name[0],)) if name else (start, source[start:end_of(source, call, ")")])
+            except ValueError:
+                continue  # a listener defined some other way
+            if filtered := EDIT_FILTER.search(body):
+                yield at + filtered.start(), "an edit-only \"change\" listener subscribes with onEdit"
+        return
+    try:
+        at, body = function_scope(source, ("announceChange",))
+    except ValueError as error:
+        yield 0, str(error)
+        return
+    if row == "ED05":
+        rest = uncommented[:at] + blank(uncommented[at:at + len(body)]) + uncommented[at + len(body):]
+        for hit in RAW_CHANGE.finditer(rest):
+            yield hit.start(), "the editor emits \"change\" from announceChange only"
+        return
+    for name in ANNOUNCED:
+        try:
+            at, body = function_scope(source, (name,))
+        except ValueError as error:
+            yield 0, str(error)
+            continue
+        if not re.search(r"\bannounceChange\s*\(", body):
+            yield at, f"{name} must announce its change (announceChange)"
+
+
+ANNOUNCER = 'function announceChange(d){G.WaffleExtensions?.notify("documentChanged");navEmit("change",d);} function applyChange(o){announceChange(o);}'
+LISTENERS = "h.onEdit(d => index()); h.on?.('change', refresh); function refresh(d) { paint(d?.source); }"
+
+
+# The footprint a placed part uses is its chosen alternate (part.footprintName) or the default, with a
+# legacy mirror's artwork corrected: Waffle.placedFootprint(defs, part, doc), the one owner. Reading
+# def.footprint for a placed part draws, exports or checks the default under a part that names another
+# footprint; Waffle.resolveFootprint on the stored definition skips the legacy-mirror correction.
+PLACED_ROOTS = ("app", "mcp")
+# A stored definition looked up by a placed part: get(x.def), defOf(defs, x.def), libDef(env, x.def), defs[x.def].
+PLACED_LOOKUP = r"(?:(?:\w|\.|\?\.)*\s*\(\s*(?:[\w.]+\s*,\s*)?\w+\.def\s*\)|[\w.]+\s*(?:\?\.)?\[\s*\w+\.def\s*\])"
+PLACED_INLINE = re.compile(r"(?:\(\s*(?:[\w.]+\s*,\s*)?[\w.]+\.def\s*\)|\[\s*\w+\.def\s*\])\s*\??\.\s*footprint\b(?!s|Name)|"
+                           r"\bresolveFootprint\s*(?:\?\.)?\(\s*" + PLACED_LOOKUP)
+PLACED_ASSIGN = re.compile(r"\b(?:const|let|var)\s+(\w+)\s*=\s*" + PLACED_LOOKUP + r"|"
+                           r"\b(\w+)\s*=\s*[\w.]*?(?:defs|D|defMap|lib|library|index)\w*\s*(?:\?\.)?\.get\s*(?:\?\.)?\(\s*\w+\.def\s*\)")
+# A second owner: a helper outside the kernel that returns resolveFootprint of its own parameters.
+PLACED_WRAPPER = re.compile(r"\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*=>[^;\n]*?\bresolveFootprint\s*\(\s*\1\s*,\s*\2\s*\)|"
+                            r"\bfunction\s+\w+\s*\(\s*(\w+)\s*,\s*(\w+)[^)]*\)\s*\{\s*return\b[^;\n]*?\bresolveFootprint\s*\(\s*\3\s*,\s*\4\s*\)")
+PLACED_WINDOW = 30
+# A line that asks the owner may fall back to the default where the owner is not loaded.
+PLACED_OWNER = re.compile(r"\bplacedFootprint\s*\(")
+# Definition editors: they read or rewrite the definition itself, not one placed part's footprint.
+PLACED_DEFINITION_READS = {
+    "app/packages/pcb-stackup/stackup.js": ("if (def?.footprint && !seen.has(def))",),  # layer remap rewrites the library definitions
+    "app/packages/library/component-swap.js": ("isDefault=itemDef?.footprint",),  # is the target the definition's own default?
+    "app/packages/pcb-placement/layout-transplant.js": (
+        "collectBlobs(origDef.footprint)",  # copies the definition into the block
+        "if (curDef?.footprint) {",  # looks up the definition's mirrored counterpart
+    ),
+    "app/packages/import-export-kicad/kicad-export.js": ("resolved===def?.footprint",),  # is the placed footprint the definition's default?
+    "app/packages/import-export-altium/altium-export.js": (  # does the part select the definition's default?
+        "Atr.resolveFootprint(def, i) === def?.footprint", "Atr.resolveFootprint(def, item) === def.footprint"),
+    "app/packages/import-export-kicad/library-import-kicad.js": ("chosen?.def?.footprint?.name",),  # a library match, not a placed part
+    "app/packages/translator-worker/source-copy.js": ("observed?.footprint", "!baseDef?.footprint||!afterDef?.footprint"),  # definition round trip
+}
+
+
+def placed_footprint_findings(path, source):
+    """Line indexes of placed-part reads of def.footprint outside the owner."""
+    allowed = PLACED_DEFINITION_READS.get(path, ())
+    lines = source.split("\n")
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line) + 1)
+    hits = set()
+    for n, line in enumerate(lines):
+        if PLACED_INLINE.search(line):
+            hits.add(n)
+        for match in PLACED_ASSIGN.finditer(line):
+            name = match.group(1) or match.group(2)
+            read = re.compile(r"\b" + re.escape(name) + r"\s*(?:\?\.|\.)\s*footprint\b(?!s|Name)|"
+                              r"\bresolveFootprint\s*(?:\?\.)?\(\s*" + re.escape(name) + r"\s*,")
+            for k in range(n, min(len(lines), n + PLACED_WINDOW)):
+                if k > n and re.search(r"\b(?:const|let|var)\s+" + re.escape(name) + r"\b", lines[k]):
+                    break
+                if read.search(lines[k][match.end():] if k == n else lines[k]):
+                    hits.add(k)
+                    break
+    if path != "app/kernel/model/model.js":
+        for n, line in enumerate(lines):
+            if PLACED_WRAPPER.search(line):
+                hits.add(n)
+    for n in sorted(hits):
+        if not PLACED_OWNER.search(lines[n]) and not any(snippet in lines[n] for snippet in allowed):
+            yield offsets[n], "placed part reads def.footprint; ask Waffle.placedFootprint(defs, part, doc)"
+
+
+def placed_footprint_scan(root):
+    failed = False
+    for base in PLACED_ROOTS:
+        for file in sorted((root / base).rglob("*.js")):
+            rel = file.relative_to(root).as_posix()
+            if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
+                continue
+            source = file.read_text(encoding="utf-8", errors="replace")
+            for index, reason in placed_footprint_findings(rel, source):
+                print(f"{rel}:{source.count(chr(10), 0, index) + 1}: placed footprint: {reason}")
+                failed = True
+    return failed
 
 
 def controls():
@@ -925,11 +1168,17 @@ def controls():
          "function projectedCell(s,rows,r,c){return T.merged(s,rows[r].id,s.columns[c].id);} function draw(){return projectedCell(s,rows,r,c);}",
          "const merge=T.merged(s,shown.rows[r].id,s.columns[c].id);"),
         ("CQ02", "app/shell/workbench/context-menu.js", "WaffleKeymap.documentFitEntry()",
-         '["Fit Document", "fit-document"]'),
+         '["Fit document", "fit-document"]'),
         ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()")',
-         'command(view, "Fit Document", "0", "fit")'),
+         'command(view, "Fit document", "0", "fit")'),
         ("ED04", "app/shell/workbench/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
          "for (const v of owned) { if (v.points) v.item.points = v.points.map(move); else v.item.x = v.x + dx; }"),
+        *((("ED05", EDITOR, ANNOUNCER, raw) for raw in ('function restoreProjectEntry(e){G.WaffleExtensions?.notify("documentChanged");}',
+                                                          "function showProject(p){navEmit('change',{});}", "function undo(){notify ?. ( `documentChanged` );}"))),
+        *((("ED07", "app/shell/palette-search/palette.js", LISTENERS, raw) for raw in ("h.on('change', d => { if (d?.shown) return; index(); });",
+                                                                                      "h.on?.(`change`, note); function note(d) { if (!d.shown) index(); }",
+                                                                                      'for (const t of ["change", "document"]) h.on?.(t, d => { if (d?.shown) return; index(); });',
+                                                                                      "h.on('change', ({shown}) => { if (!shown) index(); });"))),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          "function propValue(doc, defs, i, key) { return read(i, key); }"),
         ("CQ04", "app/packages/pcb-editing/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
@@ -966,6 +1215,13 @@ def controls():
     for row, path, delegate, restored in behavior:
         if list(finds(row, path, delegate)) or not list(finds(row, path, delegate + "\n" + restored)):
             raise SystemExit(f"single-owner {row} behavior control failed: {path}")
+    paths = ANNOUNCER + ' function restoreProjectEntry(e){navEmit("replace");announceChange(SHOWN);} function undo(){if(!saved)announceChange(SHOWN);}'
+    shown = ' function showProject(p){navEmit("replace");if(clean)announceChange(SHOWN);else change();}'
+    unannounced = shown.replace("announceChange(SHOWN)", "refresh()")
+    if list(finds("ED06", EDITOR, paths + shown)) or not all(list(finds(row, EDITOR, text)) for row, text in (
+            ("ED06", paths + unannounced), ("ED06", paths + unannounced.replace("refresh()", "UNDO.unchanged()")),
+            ("ED05", "function applyChange(o){navEmit('change',o);}"), ("ED05", ANNOUNCER + ANNOUNCER))):
+        raise SystemExit("single-owner ED05/ED06 project switch control failed")
     preview = "function generate() { return captureRun(p, o, settings, s => s.run(set)); }"
     package = "function release() { return captureRun(p, o, settings, s => s.run(set)); }"
     restored = preview.replace("return", "J().settle?.(p, set, o); return")
@@ -976,6 +1232,40 @@ def controls():
     restored = save.replace("const ref", "const old = Store().inflate(project, def); const ref")
     if list(finds("LA03", path, save)) or not list(finds("LA03", path, restored)):
         raise SystemExit("single-owner LA03 folder projection control failed")
+    placed = "app/packages/pcb-routing/route-suggest.js"
+    owned = ("const fp = Waffle.placedFootprint(defs, it, doc);\n"
+             "const def = A.readDefinition(defs, i.def, doc, i); if (!def?.footprint) continue;\n"
+             "const fp = A.resolveFootprint(def, i); const names = def.footprintName;")
+    for leak in ("const fp = defs.get(it.def)?.footprint;", "for (const p of defOf(defs, i.def)?.footprint?.pads || []) add(p);",
+                 "const def = defs.get(i.def), fp = def?.footprint;", "const d = defs?.get?.(p.def);\nif (!d) continue;\nconst pads = d.footprint.pads;",
+                 "const fp = Waffle.resolveFootprint(defs.get(i.def), i);", "const d = defs.get(p.def);\nconst fp = A.resolveFootprint(d, p);",
+                 "const d = defOf(it.def);\nconst pads = d.footprint.pads;", "const pads = defs[it.def]?.footprint?.pads;",
+                 "const pads = A.resolveFootprint(libDef(env, i.def), i)?.pads;",
+                 "const partFp = (def, item) => Waffle.resolveFootprint(def, item);",
+                 "function fpOf(def, part) { return A().resolveFootprint(def, part) || def.footprint; }"):
+        if list(placed_footprint_findings(placed, owned)) or not list(placed_footprint_findings(placed, owned + "\n" + leak)):
+            raise SystemExit("single-owner placed footprint control failed: " + leak)
+    stackup = "app/packages/pcb-stackup/stackup.js"
+    if list(placed_footprint_findings(stackup, "const def = defs?.get?.(p.def);\nif (def?.footprint && !seen.has(def)) {seen.add(def); out.push(def);}")):
+        raise SystemExit("single-owner placed footprint control failed: definition editor")
+    kit = {
+        "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
+        "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),
+        "KIT01 <=": ("if ((a[1] <= y) !== (b[1] <= y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) odd = !odd;", "if (K.inRingAt(x, y, ring)) odd = !odd;"),
+        "KIT04": ("h = Math.imul(h ^ c, 16777619);", "h = K.fnv1a(s, h);"),
+        "KIT04 hex": ("h = Math.imul(h ^ c, 0x1000193);", "h = K.fnv1a(s, h);"),
+        "KIT04 case": ("let h = 0x811C9DC5;", "let h = K.fnv1a(s);"),
+        "KIT05": ("c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;", "const crc = WaffleZip.crc32(bytes);"),
+        "KIT06": ("const key = (x + OFF) * SPAN + (y + OFF);", "grid.insert(id, x0, y0, x1, y1);"),
+        "KIT07": ("const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;", "const d = K.pointSegmentDistance(p, a, b);"),
+        "KIT08": ("const walkable = v => Number.isSafeInteger(Math.floor(v / size));", "const walkable = v => K.safeCell(Math.floor(v / size));"),
+        "KIT08 isInteger": ("if (!Number.isInteger( Math.round(t * 1e6))) return;", "const exact = Math.round(t * 1e6); if (Number.isSafeInteger(exact) && exact / 1e6 === t) return exact;"),
+        "KIT07 min": ("const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));", "const t = Math.max(0, Math.min(1, u));"),
+    }
+    for row, (copy, delegate) in kit.items():
+        pattern = KIT_FAMILIES[row.split()[0]][2]
+        if not pattern.search(copy) or pattern.search(delegate):
+            raise SystemExit(f"single-owner {row} kit family control failed")
     print("single-owner controls: retained format policies, solver transfers and hover formatting; rejected local readers and lifecycle copies")
 
 
@@ -1015,11 +1305,17 @@ def main():
             for index, reason in finds(row, path, source):
                 print(f"{path}:{source.count(chr(10), 0, index) + 1}: {row}: {reason}")
                 failed = True
+    if not args.row and not args.path:
+        failed = placed_footprint_scan(args.root) or failed
+    if not args.row:
+        for finding in kit_findings(args.root):
+            print(finding)
+            failed = True
     if failed:
         raise SystemExit(1)
     pending = [(row, len(set(paths) - set(ENFORCED.get(row, ())))) for row, paths in ROWS.items()]
     pending = [f"{count} {row} paths" for row, count in pending if count]
-    print(f"single-owner: checked {', '.join(selected)}" + ("; pending " + ", ".join(pending) if pending else ""))
+    print(f"single-owner: checked {', '.join(selected)}" + (", " + ", ".join(KIT_FAMILIES) if not args.row else "") + ("; pending " + ", ".join(pending) if pending else ""))
 
 
 if __name__ == "__main__":

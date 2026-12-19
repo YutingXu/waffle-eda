@@ -64,14 +64,17 @@ globalThis.WaffleDiff = (() => {
   const META_DOC = ["schRestored", "sourceSha256", "sourceName", "sourceEncoding", "sourceRules"];
   // Per-object import provenance: the record an object came from in the source file (Altium
   // "tracks6/data#598", the schematic record index; altium-ids.js keeps the id). Re-saving the source renumbers them all.
-  const META_ITEM = ["sourceRecord", "schSource", "altiumSourceId", "kicadSourceId"];
-  const NAMING = new Set(["netlabel", "power", "port", "offsheet"]);
+  const META_ITEM = ["sourceRecord", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId"];
   const COPPER_KINDS = new Set(["track", "via", "pad", "polygon"]);
   const SCH_DRAWN = new Set(["wire", "bus", "busentry", "junction", "noerc"]);
   const COSMETIC_KINDS = new Set(["label", "graphic", "textframe", "image"]);
   const TYPE_NAMES = {part: "Component", track: "Track", arc: "Arc", via: "Via", pad: "Pad", polygon: "Pour", pour: "Pour", wire: "Wire",
-    bus: "Bus", busentry: "Bus entry", junction: "Junction", netlabel: "Net label", power: "Power port", port: "Port", offsheet: "Off-sheet connector",
+    bus: "Bus", busentry: "Bus entry", junction: "Junction",
     sheetsymbol: "Sheet symbol", noerc: "No-ERC marker", label: "Text", graphic: "Graphic", textframe: "Text frame", image: "Image"};
+  // Net tags are named as the schematic names them (WaffleSchObjects.LABELS).
+  const typeName = t => TYPE_NAMES[t] || globalThis.WaffleSchObjects?.kindLabel?.(t);
+  // Where a schematic netlist came from, in words ("compiled+pinNets" is "compiled with pin nets").
+  const sourceLabel = s => s.replace("+pinNets", " with pin nets").replace("pinNets", "pin nets");
 
   // ------------------------------------------------------------------ small helpers
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -254,7 +257,7 @@ globalThis.WaffleDiff = (() => {
     for (const d of p.library || []) if (d && typeof d.id === "string") defs.set(d.id, d);
     return {p, docs, defs, items, byDoc, notes, cache: new Map(), signatures:new WeakMap(), frames:new Map(), prepared:{signatures:0,footprints:0}};
   }
-  const geom = (ix, item, kind) => { const def = ix.defs.get(item.def); return kind === "pcb" ? def?.footprint : def?.symbol; };
+  const geom = (ix, item, kind) => kind === "pcb" ? Waffle.placedFootprint(ix.defs, item) : ix.defs.get(item.def)?.symbol;
   const defName = (ix, id) => { const d = ix.defs.get(id); return d ? d.name || d.footprint?.name || id : id; };
   const fpName = (ix, id) => { const d = ix.defs.get(id); return d?.footprint?.name || d?.name || id; };
 
@@ -762,7 +765,7 @@ globalThis.WaffleDiff = (() => {
     let compiled = false;
     // "auto": sheets that draw connectivity (wires, labels, ports) are compiled; a sheet with
     // none (an MCP- or netlist-authored design) is read from the parts' pinNets.
-    const drawn = d => d.items.some(i => i.kind === "wire" || NAMING.has(i.kind) || i.kind === "sheetsymbol" && i.entries?.length || i.kind === "bus");
+    const drawn = d => d.items.some(i => i.kind === "wire" || A().isNetTag(i) || i.kind === "sheetsymbol" && i.entries?.length || i.kind === "bus");
     const annotated = new Set(mode === "pinNets" ? sheets.map(d => d.id) : mode === "auto" ? sheets.filter(d => !drawn(d)).map(d => d.id) : []);
     if (mode !== "pinNets" && sheets.length) {
       const H = globalThis.WaffleHierarchy;
@@ -819,7 +822,7 @@ globalThis.WaffleDiff = (() => {
     for (const i of doc.items) {
       if (i.kind === "part") {
         nl.parts.add(canon(i.id));
-        const fp = ix.defs.get(i.def)?.footprint, pins = plain(i.pinNets) ? i.pinNets : {};
+        const fp = Waffle.placedFootprint(ix.defs, i, doc), pins = plain(i.pinNets) ? i.pinNets : {};
         const seen = new Set();
         for (const pad of fp?.pads || []) {
           const n = String(pad.number ?? ""); if (!n || seen.has(n)) continue; seen.add(n);
@@ -1526,12 +1529,12 @@ globalThis.WaffleDiff = (() => {
     const areaOf = d => d.kind === "pcb" ? "pcb" : "schematic";
     const typeOf = i => i.kind === "track" && i.arc ? "arc" : i.kind === "polygon" ? "pour" : i.kind;
     function describe(ix, i, d) {
-      const t = TYPE_NAMES[typeOf(i)] || i.kind;
+      const t = typeName(typeOf(i)) || i.kind;
       if (i.kind === "part") {
-        const def = ix.defs.get(i.def), name = d.kind === "pcb" ? def?.footprint?.name || def?.name : def?.name;
+        const def = ix.defs.get(i.def), name = d.kind === "pcb" ? Waffle.placedFootprint(ix.defs, i, d)?.name || def?.name : def?.name;
         return (i.ref || "Component") + " (" + [i.value, name].filter(Boolean).map(v => short(v, 40)).join(", ") + ")";
       }
-      if (NAMING.has(i.kind) || i.kind === "label" || i.kind === "textframe") return t + " " + short(i.text ?? i.name ?? "", 40);
+      if (A().isNetTag(i) || i.kind === "label" || i.kind === "textframe") return t + " " + short(i.text ?? i.name ?? "", 40);
       if (i.kind === "sheetsymbol") return t + " " + short(i.name || i.sheet || "", 40);
       const parts = [i.net && "on " + i.net, i.layer && "(" + i.layer + ")"].filter(Boolean).join(" ");
       return t + (parts ? " " + parts : "");
@@ -1539,7 +1542,7 @@ globalThis.WaffleDiff = (() => {
     function severityAdd(i, d) {
       if (o.skipKinds.has(i.kind)) return null;
       if (i.kind === "part" || i.kind === "sheetsymbol") return "electrical";
-      if (NAMING.has(i.kind)) return touchedNets.has(i.text) ? "electrical" : "cosmetic";
+      if (A().isNetTag(i)) return touchedNets.has(i.text) ? "electrical" : "cosmetic";
       if (d.kind === "pcb" && COPPER_KINDS.has(i.kind)) return i.net && touchedNets.has(i.net) ? "electrical" : "mechanical";
       if (d.kind === "pcb" && i.kind === "graphic" && /^(Top|Bottom|Inner)/.test(i.layer || "")) return "mechanical";
       return "cosmetic";
@@ -1666,7 +1669,7 @@ globalThis.WaffleDiff = (() => {
         }
         return;
       }
-      const type = typeOf(b), name = TYPE_NAMES[type] || b.kind;
+      const type = typeOf(b), name = typeName(type) || b.kind;
       const where = (b.net ? " on " + b.net : "") + (b.layer ? " (" + b.layer + ")" : "");
       const copper = kind === "pcb" && COPPER_KINDS.has(b.kind);
       const geoSev = copper ? "mechanical" : (kind === "pcb" && b.kind === "graphic" && /^(Top|Bottom|Inner)/.test(b.layer || "")) ? "mechanical" : "cosmetic";
@@ -1677,7 +1680,7 @@ globalThis.WaffleDiff = (() => {
       }
       if (b.text !== undefined || a.text !== undefined) {
         handled.add("text");
-        if (!same(a.text, b.text, o)) emit(type + ".text", NAMING.has(b.kind) ? "electrical" : "cosmetic", name + " text “" + short(a.text ?? "") + "” → “" + short(b.text ?? "") + "”", a.text ?? null, b.text ?? null, ["text"]);
+        if (!same(a.text, b.text, o)) emit(type + ".text", A().isNetTag(b) ? "electrical" : "cosmetic", name + " text “" + short(a.text ?? "") + "” → “" + short(b.text ?? "") + "”", a.text ?? null, b.text ?? null, ["text"]);
       }
       if (!same(a.layer, b.layer, o)) { handled.add("layer"); emit(type + ".layer", geoSev, name + where + " layer " + fmt(a.layer) + " → " + fmt(b.layer), a.layer ?? null, b.layer ?? null, ["layer"]); }
       if (Array.isArray(a.points) || Array.isArray(b.points)) {
@@ -2057,7 +2060,8 @@ globalThis.WaffleDiff = (() => {
       prepared:{before:{signatures:IA.prepared.signatures-previously.signatures,footprints:IA.prepared.footprints-previously.footprints},after:IB.prepared},
       confidence: matchConfidence(M), suppressed, options: publicOptions(o),
       netlistSource: {before: netLists.a.schematic.source || "none", after: netLists.b.schematic.source || "none"}, warnings: []};
-    if (stats.netlistSource.before !== stats.netlistSource.after) stats.warnings.push("The schematic netlists come from different sources (before: " + stats.netlistSource.before + ", after: " + stats.netlistSource.after + "); connectivity changes may reflect that.");
+    const {before: from, after: to} = stats.netlistSource;
+    if (from !== to) stats.warnings.push("The schematic netlists come from different sources (before: " + sourceLabel(from) + ", after: " + sourceLabel(to) + "), so connectivity changes may reflect that.");
     const routing = changes.filter(c => c.kind === "routing.changed").map(c => ({net: c.target.net, doc: c.target.doc, docName: c.target.docName,
       lengthBefore: c.before.length, lengthAfter: c.after.length, viasBefore: c.before.vias, viasAfter: c.after.vias, areaBefore: c.before.area, areaAfter: c.after.area, change: c.id}));
     const result = {summary, changes, byObject, byNet, stats, routing, components: M.components};
@@ -2508,7 +2512,7 @@ globalThis.WaffleDiff = (() => {
       "<p class=\"meta\">Waffle diff v" + VERSION + " · matched " + r.stats.matched.total + " objects · " + r.stats.ms + " ms</p></main></body></html>\n";
   }
 
-  return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,
+  return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, sourceLabel, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,
     toMarkdown, toJSON, toHTML, filter: filterChanges, shapeOf, isMove, fieldDiff, same: (a, b, o) => same(a, b, o?.ignore ? o : options(o)), escapeMarkdown: mdEsc, escapeHTML: htmlEsc});
 })();
 if (typeof module === "object" && module && module.exports) module.exports = globalThis.WaffleDiff;

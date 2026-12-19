@@ -345,7 +345,7 @@ globalThis.WaffleReturnPath = (() => {
       obsQuery ??= buildObstacles(doc, defs);
       obsQuery(p, r, visit);
     }
-    const copper = new Map(), cache = new Map(), nomCache = new Map(), ruleCache = new Map(), segCache = new Map();
+    const copper = new Map(), cache = new Map(), profileOf = new Map(), ruleCache = new Map(), segCache = new Map();
     let boardNets = null;
     const getBoardNets = () => (boardNets ??= St.boardNets(doc));
     function layer(key) {
@@ -357,21 +357,22 @@ globalThis.WaffleReturnPath = (() => {
       return c;
     }
     const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, cache,
-      vias, holes, caps, tracksByNet, near, holesNear, obstaclesNear, layer, segCache,
+      vias, holes, caps, tracksByNet, netRun: n => tracksByNet.get(n) || [], near, holesNear, obstaclesNear, layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
-    function nominalFor(net, key, stackId = null) {
-      const ck = net + "\u0001" + key + "\u0001" + (stackId || "");
-      if (nomCache.has(ck)) return nomCache.get(ck);
-      const pair = pairOf.get(net);
-      let prof = null;
-      try {
-        const c = pair ? q?.("diffPairsRouting", {pairName: pair.name, layer: key, stack: stackId || undefined}) : q?.("width", {net, layer: key, stack: stackId || undefined});
-        prof = c?.impedance?.profile || null;
-      } catch { /* fallback to stack geometry */ }
-      const nr = SI.nominalRefs(ctx, key, stackId, prof);
-      const res = {refs: nr.refs, geom: nr.geom, isDiff: !!pair};
-      nomCache.set(ck, res);
-      return res;
+    // The references of a net on a layer (SI.nominalRefs), for a run of its track when given (SI.run).
+    function nominalFor(net, key, stackId = null, along = null) {
+      const ck = net + "\u0001" + key + "\u0001" + (stackId || ""), pair = pairOf.get(net);
+      let prof = profileOf.get(ck);
+      if (prof === undefined) {
+        prof = null;
+        try {
+          const c = pair ? q?.("diffPairsRouting", {pairName: pair.name, layer: key, stack: stackId || undefined}) : q?.("width", {net, layer: key, stack: stackId || undefined});
+          prof = c?.impedance?.profile || null;
+        } catch { /* fallback to stack geometry */ }
+        profileOf.set(ck, prof);
+      }
+      const nr = SI.nominalRefs(ctx, key, stackId, prof, along);
+      return {refs: nr.refs, checks: nr.checks, geom: nr.geom, isDiff: !!pair};
     }
     const solveZ = (key, up, down, w, gap, nominal = null, stackId = null) =>
       globalThis.WaffleImpedance ? SI.solvePiece(ctx, key, stackId, up, down, w, gap, nominal).z : null;
@@ -497,7 +498,9 @@ globalThis.WaffleReturnPath = (() => {
       if (!opts.includePower && isPower(s.net)) continue;
       const ro = ctx.ruleOptsFor(s.net);
       const isHeadTip = s.head && lastHeadByNet.get(s.net) === si;
-      const segKey = !s.head ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig].join("\u0001") : null;
+      // (its references read the net's run on the layer: the board's tracks and the preview's, SI.runOf)
+      const preview = pendingSegs.filter(p => p.net === s.net && p.layer === s.layer);
+      const segKey = !s.head ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig, preview.map(p => p.a + "," + p.b).join(";")].join("\u0001") : null;
       if (segKey && ctx.segCache.has(segKey)) {
         const cachedIssues = ctx.segCache.get(segKey);
         if (cachedIssues.length) issues.push(...cachedIssues);
@@ -505,10 +508,11 @@ globalThis.WaffleReturnPath = (() => {
       }
       const SI = globalThis.WaffleSI;
       const segIssues = [], regPieces = SI.regionPieces(ctx, s);
+      let along = null;
       for (let ri = 0; ri < regPieces.length; ri++) {
         const rp = regPieces[ri], rpLen = dist(rp.a, rp.b);
         if (rpLen <= EPS) continue;
-        const nom = ctx.nominalFor(s.net, s.layer, rp.stack), [up, down] = nom.refs;
+        const nom = ctx.nominalFor(s.net, s.layer, rp.stack, along ??= SI.run(ctx, preview, SI.runOf(ctx, s.net, s.layer))), [up, down] = nom.refs;
         if (!up && !down) {
           segIssues.push({kind: "no-reference", severity: "warn", net: s.net, layer: s.layer, a: rp.a, b: rp.b, at: lerp(rp.a, rp.b, .5), len: r3(rpLen), ref: null,
             detail: "No reference plane adjacent to " + s.layer});
@@ -526,9 +530,11 @@ globalThis.WaffleReturnPath = (() => {
           const a = lerp(rp.a, rp.b, sp.t0), b = lerp(rp.a, rp.b, sp.t1), len = dist(a, b), mid = lerp(a, b, .5);
           const voidSide = sp.up.status === "void" || sp.up.status === "partial" || sp.down.status === "void" || sp.down.status === "partial";
           const antipad = voidSide ? hasAntipadHole(s.net, a, b, mid, len, ro) : false;
-          // Split crossing between adjacent spans on the same nominal reference layer.
+          // Split crossing between adjacent spans on the same nominal reference layer (the sides whose
+          // reference controls the return current, SI.nominalRefs, here and below).
           for (let idx = 0; idx < 2; idx++) {
             const side = idx ? sp.down : sp.up;
+            if (!nom.checks[idx]) continue;
             if (ro.splits && prevNets[idx] != null && side.net != null && prevNets[idx] !== side.net) {
               segIssues.push({kind: "split-crossing", severity: "fail", net: s.net, layer: s.layer, ref: side.layer, from: prevNets[idx], to: side.net, a, b: a, at: a, len: 0,
                 detail: "Crosses plane split " + prevNets[idx] + " → " + side.net + " on " + side.layer});
@@ -537,15 +543,16 @@ globalThis.WaffleReturnPath = (() => {
           }
           if (antipad) continue;
           // Straddling a split along the span.
-          for (const side of [sp.up, sp.down]) {
+          for (const side of [sp.up, sp.down].filter((x, j) => nom.checks[j])) {
             if (ro.splits && side.status === "split") {
               segIssues.push({kind: "split", severity: "fail", net: s.net, layer: s.layer, ref: side.layer, from: side.net, to: side.other || null, a, b, at: mid, len: r3(len),
                 detail: "Straddles split on " + side.layer + " (" + side.net + (side.other ? " / " + side.other : "") + ")"});
             }
           }
           // Reference void / partial coverage + live Z0 discontinuity estimate.
-          if (ro.voids && len >= ro.minVoid - EPS && (sp.up.status === "void" || sp.down.status === "void" || sp.up.status === "partial" || sp.down.status === "partial")) {
-            const bad = sp.up.status === "void" || sp.up.status === "partial" ? sp.up : sp.down;
+          const gaps = [sp.up, sp.down].filter((x, j) => nom.checks[j] && (x.status === "void" || x.status === "partial"));
+          if (ro.voids && len >= ro.minVoid - EPS && gaps.length) {
+            const bad = gaps[0];
             const actUp = sp.up.status === "void" ? fallbackRefAt(ctx, sp.up.layer, -1, mid, rp.stack) : sp.up.layer;
             const actDown = sp.down.status === "void" ? fallbackRefAt(ctx, sp.down.layer, 1, mid, rp.stack) : sp.down.layer;
             const zNom = ctx.solveZ(s.layer, up, down, s.w, gapEst, nom, rp.stack);
@@ -575,8 +582,8 @@ globalThis.WaffleReturnPath = (() => {
         try { const s = ctx.regions.regionAt(pt)?.stack; if (s && s !== "main") stackId = s; } catch { /* main */ }
       }
       const nom = ctx.nominalFor(net, layerKey, stackId), out = [];
-      for (const rk of nom.refs) {
-        if (!rk) continue;
+      for (const [j, rk] of nom.refs.entries()) {
+        if (!rk || !nom.checks[j]) continue;
         const C = ctx.layer(rk);
         if (!C || C.empty) continue;
         // Sample just outside the signal via antipad in 4 directions if the exact centre is voided.
@@ -845,7 +852,7 @@ globalThis.WaffleReturnPath = (() => {
     });
     const C = globalThis.WaffleNavCommon, on = isLiveOn();
     if (typeof document !== "undefined") {
-      C?.menuItem?.("view", "return-path-live", "Return Path While Routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: on});
+      C?.menuItem?.("view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: on});
       C?.setChecked?.("return-path-live", on);
     }
   }

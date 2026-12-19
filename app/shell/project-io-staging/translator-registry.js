@@ -121,16 +121,21 @@ globalThis.WaffleTranslatorRegistry = (() => {
       offset = 0;
     }
   }
-  function referencePage(report, {kind, offset = 0, limit = 100} = {}) {
+  // status pages only the kept, approximated, dropped or not applicable references of the kind.
+  function referencePage(report, {kind, offset = 0, limit = 100, status} = {}) {
     if (!kind || typeof kind !== "string" || !Number.isSafeInteger(offset) || offset < 0 ||
         !Number.isInteger(limit) || limit < 1 || limit > 200) throw Error("Choose a report kind, a nonnegative offset and a page size from 1 to 200.");
-    const row = report.kinds.find(row => row.kind === kind);
+    let row = report.kinds.find(row => row.kind === kind);
+    if (row && status != null) {
+      const refs = row.references.filter(ref => ref.status === status);
+      row = {references: refs, referenceCount: refs.reduce((n, ref) => n + (ref.grouped ? ref.referenceCount : 1), 0)};
+    }
     const total = row?.referenceCount || 0, items = [];
     if (offset < total) for (const ref of references(row, offset)) {
       items.push(ref);
       if (items.length === limit) break;
     }
-    return {kind, offset, total, items, nextOffset: offset + items.length < total ? offset + items.length : null};
+    return {kind, ...(status != null ? {status} : {}), offset, total, items, nextOffset: offset + items.length < total ? offset + items.length : null};
   }
 
   return Object.freeze({limits, references, referencePage, get, list, forName, detect, extensions, accept,

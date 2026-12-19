@@ -1,6 +1,6 @@
 "use strict";
 // Browser integration test for Polygon Slice, Combine and Subtract actions (Issue #239 Task 5):
-//   - Tools › Polygon Pours submenu items (no trailing "…")
+//   - Tools › Polygon pours submenu items (no trailing "…")
 //   - Context menu enablement (1 vs 2 selected pours, hidden on cutout)
 //   - Interactive polygon-slice via T G S chord (clicks + Enter, Tab gap width) + single-step Undo
 //   - polygon-combine via T G C / context menu + repour + single-step Undo
@@ -74,7 +74,7 @@ module.exports = async function run(browser) {
       return WafflePourManager.area((d.pcbDrawing?.pours || []).filter(r => id == null || r.polygon === id));
     }, polyId);
 
-    // 1. Verify Tools › Polygon Pours menu items (labels & no trailing "…")
+    // 1. Verify Tools › Polygon pours menu items (labels & no trailing "…")
     const menuItems = await page.evaluate(() =>
       [...document.querySelectorAll('#sub-tools-pours [role="menuitem"], #sub-tools-pours [role="menuitemcheckbox"]')].map(b => ({
         action: b.dataset.action,
@@ -82,9 +82,9 @@ module.exports = async function run(browser) {
       }))
     );
     const byAction = Object.fromEntries(menuItems.map(m => [m.action, m.label]));
-    assert.equal(byAction["polygon-slice"], "Slice Polygon Pour");
-    assert.equal(byAction["polygon-combine"], "Combine Selected Polygons");
-    assert.equal(byAction["polygon-subtract"], "Subtract Polygons from Selected");
+    assert.equal(byAction["polygon-slice"], "Slice polygon pour");
+    assert.equal(byAction["polygon-combine"], "Combine selected polygons");
+    assert.equal(byAction["polygon-subtract"], "Subtract polygons from selected");
 
     // 2. Context menu enablement: 1 pour vs 2 pours vs cutout
     await setupBoard({
@@ -130,7 +130,7 @@ module.exports = async function run(browser) {
       subtract: {present: true, disabled: false}
     }, "context menu with 2 selected pours");
 
-    // 3. Run Combine Selected Polygons from the open context menu -> merges p1 + p2 + single-step Undo
+    // 3. Run Combine selected polygons from the open context menu -> merges p1 + p2 + single-step Undo
     const beforeCombine = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc()));
     const histCombine = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
     await ctxMenu.locator('[data-menu-action="polygon-combine"]').click();
@@ -152,7 +152,7 @@ module.exports = async function run(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.undoSteps().history.length), histCombine);
     assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc())), beforeCombine, "Undo restores combine cleanly");
 
-    // Right-click cutout edge -> header says "Polygon Pour Cutout" and Slice, Combine, Subtract all hidden!
+    // Right-click cutout edge -> header says "Polygon pour cutout" and Slice, Combine, Subtract all hidden!
     await page.evaluate(() => WaffleNavHost.select([]));
     await rightClickWorld(page, [46, 15]);
     await ctxMenu.waitFor({state: "visible"});
@@ -161,7 +161,7 @@ module.exports = async function run(browser) {
       const head = m.querySelector(".nav-menu-head")?.textContent?.trim() || "";
       return {head, actions: ["polygon-slice", "polygon-combine", "polygon-subtract"].map(a => !!m.querySelector(`[data-menu-action="${a}"]`))};
     });
-    assert.equal(cutoutStates.head, "Polygon Pour Cutout", "cutout context menu header distinguishes cutout from pour");
+    assert.equal(cutoutStates.head, "Polygon pour cutout", "cutout context menu header distinguishes cutout from pour");
     assert.deepEqual(cutoutStates.actions, [false, false, false], "Slice/Combine/Subtract hidden on cutout");
     await page.keyboard.press("Escape");
     await ctxMenu.waitFor({state: "hidden"});

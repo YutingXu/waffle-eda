@@ -82,7 +82,7 @@ async function flips(page) {
     await page.mouse.move(x + 24, y + 12, {steps: 4}); await page.mouse.up();
   });
   assert.equal(await library(page), n + 1, "the flip during the drag made a mirrored definition");
-  // Place Component on the bottom side: L flips the ghost, the click places the part and makes its mirror.
+  // Place component on the bottom side: L flips the ghost, the click places the part and makes its mirror.
   n = await library(page);
   await page.evaluate(() => { const h = WaffleNavHost; h.placeDef(h.project().library.find(d => d.id === "def-place"), "pcb"); });
   const [x, y] = await screen(page, [30, 26]);
@@ -131,7 +131,7 @@ async function updates(page) {
   // A symbol without a footprint takes the resistor's.
   await step(page, "attach a footprint to a symbol", async () => {
     await page.evaluate(() => { const h = WaffleNavHost; WaffleLibraryFamiliesUI.attach({currentProject: h.project, edit: h.edit, info: h.info}, h.project().library.find(d => d.id === "sym-only")); });
-    await top(page).getByLabel("Footprint to use").selectOption("std-r");
+    await top(page).getByRole("listbox", {name: "Footprints"}).locator('[data-key="std-r"]').click();
     await top(page).getByRole("button", {name: "Attach footprint"}).click();
   });
   // The next size of a chip footprint is a definition the swap makes.
@@ -147,7 +147,10 @@ async function blocks(page) {
   const n = await library(page);
   await step(page, "place a layout block with its footprint", async () => {
     await act(page, "blocks");
-    await top(page).getByRole("button", {name: "Place", exact: true}).first().click();
+    // Place is a row action: it shows on hover, selection and focus (as a tab's × does, tests/support/window-panels.cjs).
+    const row = top(page).locator(".ui-row").first();
+    await row.hover();
+    await row.getByRole("button", {name: "Place", exact: true}).click();
     await top(page).getByRole("button", {name: "Choose position"}).click();
     await click(page, [2, 20]);
   });
@@ -163,7 +166,7 @@ async function stackup(page) {
   await down.click(); await down.click();
   await dialog.locator("tbody tr", {hasText: "Dielectric 1"}).click();
   await down.click();
-  const moved = await step(page, "swap the copper layers under a footprint", () => dialog.getByRole("button", {name: "OK"}).click());
+  const moved = await step(page, "swap the copper layers under a footprint", () => dialog.getByRole("button", {name: "Save stackup"}).click());
   const layer = j => JSON.parse(j).library.find(d => d.id === "def-cu").footprint.shapes.at(-1).layer;
   assert.notEqual(layer(moved.after.json), layer(moved.before.json), "the footprint's copper changed layer");
 }

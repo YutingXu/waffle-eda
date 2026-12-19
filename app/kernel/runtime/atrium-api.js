@@ -114,7 +114,7 @@ globalThis.WaffleAPI = (() => {
       documents: {list: m("documents.list"), active: m("documents.active"), get: m("documents.get"), activate: m("documents.activate")},
       items: {page: m("items.page"), list: m("items.list"), get: m("items.get"), count: m("items.count")},
       defs: {list: m("defs.list"), get: m("defs.get")},
-      parts: {pins: m("parts.pins")},
+      parts: {list: m("parts.list"), pins: m("parts.pins")},
       nets: {list: m("nets.list"), items: m("nets.items")},
       selection: {get: m("selection.get"), set: m("selection.set"), items: m("selection.items")},
       layers: {list: m("layers.list")},
@@ -450,6 +450,11 @@ globalThis.WaffleAPI = (() => {
             if (k === "name") { if (typeof v !== "string" || !v.trim()) throw Error(label + "a document name cannot be empty."); d.name = v; }
             else if (k === "grid") { if (!(v >= A.units.MIN_GRID - 1e-9 && v < 1e4)) throw Error(label + "invalid grid."); d.grid = v; }
             else if (k === "outline") { if (!(Array.isArray(v) && (v.length === 0 || A.validOutline(v)))) throw Error(label + "the outline must enclose an area."); d.outline = JSON.parse(JSON.stringify(v)); }
+            else if (k === "sheet") {
+              // A schematic's size and orientation, through the Properties inspector's writer, which replaces d.sheet.
+              if (!plain(v) || Object.keys(v).some(f => f !== "size" && f !== "orientation")) throw Error(label + "sheet takes size and orientation.");
+              try { WaffleSchAppearance.setSheetSetup(d, v); } catch (e) { throw Error(label + e.message); }
+            }
             else throw Error(label + "document field " + k + " cannot be set from a script.");
           }
           break;
@@ -934,9 +939,9 @@ globalThis.WaffleAPI = (() => {
     // AI placement, routing and plane proposals (autoplace.js): dryRun reports, else review.
     function aiPlan(kind, o = {}, mode) {
       const M = globalThis.WaffleAutoplace || globalThis.WaffleLazy?.need?.("WaffleAutoplace") || Promise.reject(Error("AI planning is unavailable in this build."));
-      return then(M, () => { const P = globalThis.WaffleAutoplace, id = board(o.doc).id;
+      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind), () => { const P = globalThis.WaffleAutoplace, id = board(o.doc).id;
         if (o.dryRun) { const copy = JSON.parse(JSON.stringify(project())); return toPlain(P.feature(kind, copy, id, defs(), o)); }
-        return Promise.resolve().then(() => writeFeature(P.LABELS[kind], after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), mode)).finally(() => P.preview.clear()); });
+        return Promise.resolve().then(() => writeFeature(P.LABELS[kind], after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), mode)).finally(() => P.preview.clear()); }));
     }
     function runFeature(action, o, mode) {
       const request = {mode, live: project(), target: options.target?.(), epoch: options.editEpoch?.()};
@@ -967,7 +972,7 @@ globalThis.WaffleAPI = (() => {
             nets.get(net).push(item.ref + "." + pin.number);
             return {number: String(pin.number), name: pin.name || "", net, ...(typeof pin.fn === "string" && pin.fn ? {fn: pin.fn} : {}), ...(pin.part ? {unit: pin.part} : {})};
           }).sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
-          comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: def?.footprint?.name || null, sheet: d.id, pins: rows});
+          comps.push({id: item.id, ref: item.ref, value: item.value || "", definition: def?.name || "", footprint: A.placedFootprint(defs(), item, d)?.name || null, sheet: d.id, pins: rows});
         }
       }
       comps.sort((a, b) => a.ref.localeCompare(b.ref, undefined, {numeric: true}));
@@ -1016,7 +1021,7 @@ globalThis.WaffleAPI = (() => {
     // One net's routed copper with what a channel model needs. Modules load on first use.
     function simulationChannel(name, o = {}) {
       if (typeof name !== "string" || !name) throw Error("simulation.channel expects a net name.");
-      const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules"].filter(g => !globalThis[g]);
+      const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules", "WaffleNetIntent"].filter(g => !globalThis[g]);
       const go = () => channelOf(d, name, o);
       const L = globalThis.WaffleLazy, wantStubs = !globalThis.WaffleViaStubs && L?.modules?.().includes("WaffleViaStubs");
       if (L?.need && (need.length || wantStubs)) {
@@ -1027,17 +1032,19 @@ globalThis.WaffleAPI = (() => {
       return go();
     }
     function channelOf(d, name, o) {
-      const D = defs(), ST = globalThis.WaffleStackup, IM = globalThis.WaffleImpedance;
+      const D = defs(), ST = globalThis.WaffleStackup, IM = globalThis.WaffleImpedance, NI = globalThis.WaffleNetIntent;
       const round = x => Math.round(x * 1e6) / 1e6;
       let stackup = null;
       if (ST) {
-        const st = ST.get(d, D), layers = st.layers || [];
+        if (!NI) throw Error("simulation.channel needs the net intent module (net-intent.js) for the reference layers.");
+        // (each layer's references: the layers that carry return copper on either side, as si_analysis reads them)
+        const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(d.pcbDrawing?.pours, d.items, NI.isSupply, d.outline);
         let z = 0, er = 0, h = 0;
         const out = [];
         for (const l of layers) {
           const t = Number(l.thickness) || 0;
           if (l.type === "Signal" || l.type === "Plane") {
-            const g = IM?.geometry ? IM.geometry(layers, l.key) : null;
+            const g = IM?.geometry ? IM.geometry(layers, l.key, ST.references(layers, l.key, copper)) : null;
             out.push({key: l.key, name: l.name, type: l.type, z: round(z + t / 2), t, geometry: g ? toPlain(g) : null});
           } else if (l.type === "Dielectric" || l.type === "Adhesive") { er += (Number(l.dk) || 4.2) * t; h += t; }
           z += t;
@@ -1186,7 +1193,8 @@ globalThis.WaffleAPI = (() => {
     function slideRefs() {
       return host.documentRefs?.() ?? globalThis.WaffleNavHost?.documentRefs?.() ?? [];
     }
-    function slideFolder(p) {
+    // The folder session that owns project p, when p is a folder project (its members load on demand).
+    function folderOf(p) {
       const f = host.folderProject?.() ?? globalThis.WaffleNavHost?.folderProject?.();
       return f && (globalThis.WaffleNavHost?.project?.() === p || host.project?.() === p) ? f : null;
     }
@@ -1273,7 +1281,7 @@ globalThis.WaffleAPI = (() => {
       const refs = slideRefs();
       const documentId = slide.source?.kind === "frame" ? slide.source.documentId : V.find(p, slide.source?.savedViewId)?.documentId;
       let doc = documentId ? V.document(p, documentId, refs) : null;
-      const folder = slideFolder(p);
+      const folder = folderOf(p);
       if (documentId && doc && !doc.missing && !Array.isArray(doc.items) && folder) {
         doc = await folder.ensureDocument(documentId, {purpose: "Slides export"});
       }
@@ -1342,7 +1350,7 @@ globalThis.WaffleAPI = (() => {
       }, new Set([id]), mode); }),
       "fanout": (o, mode) => withFeature("fanout", f => { const id = board(o.doc).id; return writeFeature("Fanout", after => {
         const d = after.documents.find(x => x.id === id), plan = f(d, defs(), {...o, project: after});
-        if (typeof WaffleFanout.apply === "function") WaffleFanout.apply(d, plan); else d.items.push(...(plan.add || []));
+        d.items.push(...plan.add); // a fanout plan only adds (fanout.js), as its dialog applies it
         return {report: toPlain(plan.report ?? {added: plan.add?.length ?? 0})};
       }, new Set([id]), mode); }),
       "autoplace": (o, mode) => aiPlan("place", o, mode), "routePlan": (o, mode) => aiPlan("route", o, mode), "planes": (o, mode) => aiPlan("planes", o, mode),
@@ -1363,6 +1371,7 @@ globalThis.WaffleAPI = (() => {
       "items.get": [R, (id, o = {}) => { const [d, i] = find(id); return i ? {...pick(i, o.fields), document: d.id} : null; }],
       "defs.list": [R, (o = {}) => project().library.map(d => o.fields ? pick(d, o.fields) : {id: d.id, name: d.name, prefix: d.prefix, value: d.value, category: d.category, symbol: !!d.symbol, footprint: d.footprint?.name || (d.footprint ? d.name : null)})],
       "defs.get": [R, id => defs().get(id) || null],
+      "parts.list": [R, f => filterItems({...f, kind: "part", kinds: null}).map(i => pick(i, f?.fields))],  // items.list, components only
       "parts.pins": [R, partPins],
       "nets.list": [R, (o = {}) => {
         const d = docOf(o.doc);
@@ -1375,7 +1384,8 @@ globalThis.WaffleAPI = (() => {
         const c = A.connectivity(d, defs()), ids = new Set();
         for (const [k, n] of c.byPin) if (n === name) ids.add(k.split("/")[0]);
         for (const [k, n] of c.byWire) if (n === name) ids.add(k);
-        return d.items.filter(i => ids.has(i.id) || (i.kind === "netlabel" && i.text === name)).map(i => pick(i, o.fields));
+        for (const [k, n] of c.byTag) if (n === name) ids.add(k);
+        return d.items.filter(i => ids.has(i.id)).map(i => pick(i, o.fields));
       }],
       "selection.get": [R, () => [...(host.selection?.() || [])]],
       "selection.items": [R, (o = {}) => { const ids = new Set(host.selection?.() || []); return docOf().items.filter(i => ids.has(i.id)).map(i => pick(i, o.fields)); }],
@@ -1396,7 +1406,7 @@ globalThis.WaffleAPI = (() => {
         const d = docOf(o.doc);
         if (d.kind === "pcb") return withFeature("connectivity", f => toPlain(f(d, defs())));
         const c = A.connectivity(d, defs());
-        return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire)};
+        return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire), byTag: Object.fromEntries(c.byTag)};
       }],
       "rules.query": [R, (type, o = {}) => withFeature("rules", f => toPlain(f(board(o.doc), type, o, {project: project()})))],
       "rules.get": [R, (o = {}) => { const d = docOf(o.doc); return globalThis.WaffleRules?.stored(d, project()) || globalThis.WaffleRules?.defaults() || null; }],
@@ -1524,6 +1534,16 @@ globalThis.WaffleAPI = (() => {
       const perm = h[0];
       if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
     }
+    // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
+    const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
+    // A folder project loads its members and definitions on demand. A call that reads or edits the project
+    // (read:project or an edit, and documents.activate) waits until all of them are loaded, as MCP does, so
+    // no document, part, net or definition is left out of its answer. Every call returns a Promise already.
+    function projectLoaded(method, perm) {
+      if (perm !== R && perm !== E && method !== "documents.activate" || READS_ON_DEMAND.has(method)) return null;
+      const f = folderOf(project());
+      return f && !f.completeFor("extension") ? f.requireClosure({purpose: "extension"}) : null;
+    }
     // `inProcess` callers get copies so a script can never mutate the live model.
     function call(method, args = [], inProcess = true) {
       const h = handlers[method];
@@ -1532,7 +1552,13 @@ globalThis.WaffleAPI = (() => {
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
       assertAllowed(method);
-      const value = fn(...(Array.isArray(args) ? args : [args]));
+      const run = () => fn(...(Array.isArray(args) ? args : [args])), loading = projectLoaded(method, perm);
+      // Permissions and the deadline are checked again after the wait: either may have changed during it.
+      const value = loading ? loading.then(() => {
+        assertAllowed(method);
+        if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
+        return run();
+      }) : run();
       if (!inProcess) return value;
       return value && typeof value.then === "function" ? value.then(clone) : clone(value);
     }

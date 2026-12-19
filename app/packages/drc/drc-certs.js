@@ -158,7 +158,7 @@ globalThis.WaffleDRCCerts = (() => {
         const every = cells.get(EVERY); if (every) visit(every);
       }
     }
-    function featuresOf(item) {return X.extract({...doc, items: [item]}, defs).copper.filter(f => f.net);}
+    function featuresOf(item) {return X.extract({...doc, items: [item]}, defs, {project}).copper;}
     function addFeatures(id, list) {
       const obj = new Map();
       const fs = list.map((f, k) => {
@@ -178,7 +178,7 @@ globalThis.WaffleDRCCerts = (() => {
     const list = doc.items.slice();
     for (let k = 0; k < list.length; k += CHUNK) {
       const part = list.slice(k, k + CHUNK), groups = new Map();
-      for (const f of X.extract({...doc, items: part}, defs).copper) if (f.net) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
+      for (const f of X.extract({...doc, items: part}, defs, {project}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
       for (const i of part) {seq.set(i.id, nextSeq++); const g = groups.get(i.id); if (g) addFeatures(i.id, g);}
       pause(); yield; resume();
     }

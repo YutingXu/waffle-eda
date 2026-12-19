@@ -1,7 +1,7 @@
 "use strict";
 // DRC in the docked Messages panel, violation markers on the board, and online DRC.
 //
-// Tools → Run Design Rule Check runs every rule (WaffleRules.drc) and lists the result in
+// Tools → Run design rule check runs every rule (WaffleRules.drc) and lists the result in
 // Messages (grouped "DRC", one row per violation plus a rule summary) with Run DRC,
 // Rules… and Report… buttons. The board shows each violation Altium-style: the
 // offending primitives outlined plus a marker glyph at `at` (drc-markers.js). Hovering a
@@ -385,6 +385,7 @@ globalThis.WaffleDRCView = (() => {
   // The journal's outer count moves with every change outside a board's items. Where the journal also
   // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
   // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
+  // The imported-copper flag stays counted (resolved geometry leaves it out): rules read the pours, which read it.
   const outerOf = v => v.outer - (v.meanders || 0);
   const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : fallback;
   function stamp(d) {
@@ -1035,7 +1036,7 @@ globalThis.WaffleDRCView = (() => {
       for (const d of visibleBoards()) if (!batchCurrent(d)) { writeMarkers(d, null, null, null, true); publish(d); }
       host?.invalidate();
     }
-    host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Run Design Rule Check still runs the batch checks.");
+    host?.info(enabled ? "Online DRC on: edits are re-checked as you work (budget " + budget + " ms)." : "Online DRC off. Tools → Run design rule check still runs the batch checks.");
   }
   // ------------------------------------------------------------------ pre-commit drag preview
   const PREVIEW_SETTLE_MS = 120;
@@ -1520,8 +1521,8 @@ globalThis.WaffleDRCView = (() => {
     schedule();
     if (typeof document === "undefined") return;
     let after = "drc";
-    for (const [id, label, checkable] of [["drc-online", "Online DRC", true], ["drc-check-net", "Run DRC on Net"],
-      ["drc-clear", "Clear DRC Markers"], ["drc-waivers", "DRC Waivers…"], ["drc-next", "Next Violation"], ["drc-prev", "Previous Violation"]]) {
+    for (const [id, label, checkable] of [["drc-online", "Online DRC", true], ["drc-check-net", "Run DRC on net"],
+      ["drc-clear", "Clear DRC markers"], ["drc-waivers", "DRC waivers…"], ["drc-next", "Next violation"], ["drc-prev", "Previous violation"]]) {
       C.menuItem("tools", id, label, {after, ...(checkable ? {checkable} : null), scope: "pcb"}); after = id;
     }
     C.setChecked("drc-online", enabled);

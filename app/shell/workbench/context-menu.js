@@ -9,7 +9,6 @@
 //   track / net   Select Net, Highlight Net, Length Tune, Net Properties, Delete Net Copper, Constraints
 //   via / pad     Properties, Via Stack, Select Net, Highlight Net, Via Fence
 //   pour          Repour (this pour), Repour All, Edit Outline, Pour Properties, Polygon Manager, Live Pours
-//   room          Move Room, Fit Rooms, Lock Rooms, Copy Room Formats
 //   DRC marker    Fix, Explain, Ignore Until Next Check, Waive… (saved with the board), Show in Messages, Rules
 //   empty canvas  Paste, Place ▸, View ▸ (with the overlay toggles checked), Select All
 //   every object and the canvas end with Add Comment (Annotate mode's composer on what was clicked)
@@ -37,9 +36,9 @@ globalThis.WaffleContextMenu = (() => {
   // as the current locale has it.
   globalThis.WaffleI18n?.scope?.(".nav-menu", ["menu"]);
   const t = globalThis.WaffleI18n?.define?.({
-    "ctx.select_net": "Select Net {net}",
-    "ctx.drc_net": "Run DRC on Net {net}",
-    "ctx.net_history": "Show History of Net {net}",
+    "ctx.select_net": "Select net {net}",
+    "ctx.drc_net": "Run DRC on net {net}",
+    "ctx.net_history": "Show history of net {net}",
     "ctx.net_label": "Net {net}",
     "ctx.repour": "Repour {name}",
     "ctx.head_drc": "DRC · {rule}",
@@ -49,10 +48,9 @@ globalThis.WaffleContextMenu = (() => {
     "ctx.net_no_copper": "Net {net} has no unlocked tracks or vias.",
     "ctx.net_deleted_one": "Deleted 1 track and via object on net {net}. Undo restores them.",
     "ctx.net_deleted": "Deleted {count} track and via objects on net {net}. Undo restores them.",
-    "ctx.location": "Location {where}",
-    "ctx.signal_show": "Show Signal {name}",
-    "ctx.signal_declare": "Declare Signal from {net}",
-    "ctx.pair_declare": "Declare Differential Pair {name} ({positive}, {negative})"
+    "ctx.signal_show": "Show signal {name}",
+    "ctx.signal_declare": "Declare signal from {net}",
+    "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})"
   }) || ((k, a) => k + " " + Object.values(a || {}).join(" "));
   const tx = s => globalThis.WaffleI18n?.text?.(s, "menu") ?? s;
   const sub = (label, items, o = {}) => ({sub: label, items, ...o});
@@ -63,9 +61,9 @@ globalThis.WaffleContextMenu = (() => {
   const net = ctx => !!ctx.net;
   const EDIT = [SEP, ["Cut", "cut", {enabled:has}], ["Copy", "copy", {enabled:has}], ["Duplicate", "duplicate", {enabled:has}], ["Delete", "delete", {enabled:has}]];
   // Git (blame.js): who changed the object under the pointer, every change listed.
-  const TAIL = [SEP, ["Show History of This Object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add Comment", "comment-add", {run:addComment}], ["Cross Select Mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for This…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
+  const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
   // Filter panel (query.js): the query that matches this object and objects like it.
-  const FILTER = ["Filter by This", "query-panel", {run:filterByThis, enabled:ctx => ctx.item !== null}];
+  const FILTER = ["Filter by this", "query-panel", {run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
   const hitMeander = ctx => !!meanderIdOf(ctx);
   const runMeander = (ctx, action) => {
@@ -74,151 +72,146 @@ globalThis.WaffleContextMenu = (() => {
     return ctx.host.act(action);
   };
   const NET = [
-    ["Select Net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
+    ["Select net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
       run:ctx => {if (ctx.host.doc() === ctx.doc) selectNet(ctx.host, ctx.net);}}],
-    ["Highlight Net", "highlight-net", {when:net, check:ctx => ctx.host.highlight() === ctx.net}],
-    ["Net Properties", "net-properties", {when:net}],
-    ["Show Net History", "object-history", {when:net, label:ctx => t("ctx.net_history", {net:ctx.net}), run:ctx => objectHistory(ctx, {net:ctx.net, label:t("ctx.net_label", {net:ctx.net})})}],
-    ["Run DRC on Net", "drc-check-net", {kind:"pcb", when:net, label:ctx => t("ctx.drc_net", {net:ctx.net}),
+    ["Highlight net", "highlight-net", {when:net, check:ctx => ctx.host.highlight() === ctx.net}],
+    ["Net properties", "net-properties", {when:net}],
+    ["Show net history", "object-history", {when:net, label:ctx => t("ctx.net_history", {net:ctx.net}), run:ctx => objectHistory(ctx, {net:ctx.net, label:t("ctx.net_label", {net:ctx.net})})}],
+    ["Run DRC on net", "drc-check-net", {kind:"pcb", when:net, label:ctx => t("ctx.drc_net", {net:ctx.net}),
       run:ctx => {
         if (globalThis.WaffleDRCView?.checkNet) return WaffleDRCView.checkNet(ctx.net);
         return globalThis.WaffleLazy?.need?.("WaffleDRCView")?.then?.(() => WaffleDRCView.checkNet?.(ctx.net));
       }}],
     // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
-    ["Show Signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
-    ["Declare Signal from Net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
+    ["Show signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
+    ["Declare signal from net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
-    ["Declare Differential Pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
+    ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
       run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}), SIGNALS)); }}],
   ];
   const TYPES = {
     part: [
       ["Properties", "toggle-right", {run:showProperties}],
-      ["Find Similar Objects…", "find-similar"],
+      ["Find similar objects…", "find-similar"],
       FILTER,
-      ["Cross Probe", "cross-probe", {label:ctx => ctx.kind === "pcb" ? "Show in Schematic" : "Show on Board", run:ctx => XP()?.probe(ctx.target)}],
+      ["Cross probe", "cross-probe", {label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}],
       SEP,
-      ["Edit Footprint…", "edit-footprint", {kind:"pcb"}],
-      ["Edit Symbol…", "edit-symbol", {kind:"schematic"}],
-      ["Dynamic Connector Pins…", "dynamic-connector-pins", {kind:"schematic", when:ctx => !!ctx.def?.dynamic || /conn/i.test(ctx.def?.name || "")}],
+      ["Edit footprint…", "edit-footprint", {kind:"pcb"}],
+      ["Edit symbol…", "edit-symbol", {kind:"schematic"}],
+      ["Dynamic connector pins…", "dynamic-connector-pins", {kind:"schematic", when:ctx => !!ctx.def?.dynamic || /conn/i.test(ctx.def?.name || "")}],
       SEP,
       ["Lock", "lock", {kind:"pcb", when:ctx => !ctx.item.locked}],
       ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item.locked}],
-      ["Flip to Other Side", "flip-side", {kind:"pcb"}],
-      ["Rotate Selection", "rotate"],
-      ["Mirror Horizontally", "mirror-x", {kind:"schematic"}],
-      sub("Swap", [["Swap Components", "swap-components"], ["Next Footprint Size", "swap-variant", {kind:"pcb"}], ["Change Footprint…", "swap-variant-pick"],
-        ["Replace Component…", "swap-library"], ["Pin Swap", "pin-swap", {when:hasAction}], ["Gate Swap", "gate-swap", {when:hasAction}]]),
+      ["Flip to other side", "flip-side", {kind:"pcb"}],
+      ["Rotate selection", "rotate"],
+      ["Mirror horizontally", "mirror-x", {kind:"schematic"}],
+      sub("Swap", [["Swap components", "swap-components"], ["Next footprint size", "swap-variant", {kind:"pcb"}], ["Change footprint…", "swap-variant-pick"],
+        ["Replace component…", "swap-library"], ["Pin swap", "pin-swap", {when:hasAction}], ["Gate swap", "gate-swap", {when:hasAction}]]),
       SEP,
-      ["Component Classes…", "component-classes", {kind:"pcb"}],
-      ["Component Stress…", "component-stress"],
+      ["Component classes…", "component-classes", {kind:"pcb"}],
+      ["Component stress…", "component-stress"],
       ...NET,
       ...EDIT, ...TAIL
     ],
     track: [
       ...NET,
-      ["Find Similar Objects…", "find-similar", {kind:"pcb"}],
+      ["Find similar objects…", "find-similar", {kind:"pcb"}],
       FILTER,
-      ["Interactive Length Tuning", "length-tune", {kind:"pcb"}],
-      ["Retune Meander", "meander-retune", {kind:"pcb", when:hitMeander, run:runMeander}],
-      ["Regenerate Meander", "meander-regenerate", {kind:"pcb", when:hitMeander, run:runMeander}],
-      ["Remove Meander", "meander-remove", {kind:"pcb", when:hitMeander, run:runMeander}],
-      ["Interactive Bus Routing", "route-bus", {kind:"pcb"}],
-      ["Tune Bus Group", "bus-tune-group", {kind:"pcb", when:ctx => ctx.sel.length > 1}],
-      ["Re-route Bus", "bus-reroute", {kind:"pcb", when:ctx => !!globalThis.WaffleBusRoute?.owns?.(ctx.item?.id)}],
-      ["Retrace Differential Pair…", "diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
-      ["Delete Net Copper", "delete-net-copper", {kind:"pcb", when:net}],
+      ["Interactive length tuning", "length-tune", {kind:"pcb"}],
+      ["Retune meander", "meander-retune", {kind:"pcb", when:hitMeander, run:runMeander}],
+      ["Regenerate meander", "meander-regenerate", {kind:"pcb", when:hitMeander, run:runMeander}],
+      ["Remove meander", "meander-remove", {kind:"pcb", when:hitMeander, run:runMeander}],
+      ["Interactive bus routing", "route-bus", {kind:"pcb"}],
+      ["Tune bus group", "bus-tune-group", {kind:"pcb", when:ctx => ctx.sel.length > 1}],
+      ["Re-route bus", "bus-reroute", {kind:"pcb", when:ctx => !!globalThis.WaffleBusRoute?.owns?.(ctx.item?.id)}],
+      ["Retrace differential pair…", "diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
+      ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
       SEP,
-      ["Constraint Manager…", "constraints"],
-      ["Signal Integrity Analysis…", "si-analysis", {kind:"pcb"}],
-      ["Timing Vision", "timing-vision", {kind:"pcb", check:checked}],
-      ["Fence Selected…", "fence-selected", {kind:"pcb"}],
+      ["Constraint manager…", "constraints"],
+      ["Signal integrity analysis…", "si-analysis", {kind:"pcb"}],
+      ["Timing vision", "timing-vision", {kind:"pcb", check:checked}],
+      ["Fence selected…", "fence-selected", {kind:"pcb"}],
       ["Teardrops…", "teardrops", {kind:"pcb"}],
       ...EDIT, ...TAIL
     ],
     via: [
       ["Properties", "toggle-right", {run:showProperties}],
-      ["Edit Via Stack…", "viaStack", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
-      ["Interactive Bus Routing", "route-bus", {kind:"pcb", when:ctx => ctx.item.kind === "via" || ctx.sel.length > 1}],
-      ["Via Templates…", "viaTemplates", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
+      ["Edit via stack…", "viaStack", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
+      ["Interactive bus routing", "route-bus", {kind:"pcb", when:ctx => ctx.item.kind === "via" || ctx.sel.length > 1}],
+      ["Via templates…", "viaTemplates", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
       SEP,
       ...NET,
-      ["Find Similar Objects…", "find-similar", {kind:"pcb"}],
+      ["Find similar objects…", "find-similar", {kind:"pcb"}],
       FILTER,
-      ["Delete Net Copper", "delete-net-copper", {kind:"pcb", when:net}],
-      ["Fence Selected…", "fence-selected", {kind:"pcb"}],
+      ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
+      ["Fence selected…", "fence-selected", {kind:"pcb"}],
       ...EDIT, ...TAIL
     ],
     pour: [
-      ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour This Pour"), run:repourThis}],
-      ["Repour All", "repour", {kind:"pcb"}],
-      ["Edit Outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit Outline", run:editOutline}],
-      ["Pour Properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
+      ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour this pour"), run:repourThis}],
+      ["Repour all", "repour", {kind:"pcb"}],
+      ["Edit outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit outline", run:editOutline}],
+      ["Pour properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
       SEP,
-      ["Slice Polygon Pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
-      ["Combine Selected Polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
-      ["Subtract Polygons from Selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canSubtractPours, run:runPourOp}],
+      ["Slice polygon pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["Combine selected polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
+      ["Subtract polygons from selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canSubtractPours, run:runPourOp}],
       SEP,
-      ["Polygon Pour Manager", "pour-manager", {kind:"pcb"}],
-      ["Live Pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
+      ["Polygon pour manager", "pour-manager", {kind:"pcb"}],
+      ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
       ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
       FILTER,
       ...EDIT, ...TAIL
     ],
     frame: [
       // A frame of a channel group opens that group's card (channels.js), so the entry says so.
-      ["Repeat Frame as Channels…", "sch-repeat-channels", {kind:"schematic", label:ctx => tx(globalThis.WaffleSchChannels?.managesGroup?.(ctx.doc, ctx.defs, ctx.sel.length ? ctx.sel : [ctx.item.id]) ? "Manage Channel Group…" : "Repeat Frame as Channels…")}],
-      ["Convert Frame to Sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}],
-      ...EDIT, ...TAIL
-    ],
-    room: [
-      ["Move Room", "room-move", {kind:"pcb"}], ["Fit Rooms to Components", "rooms-fit", {kind:"pcb"}], ["Lock / Unlock Rooms", "rooms-lock", {kind:"pcb"}],
-      ["Copy Room Formats…", "room-replicate", {kind:"pcb"}], ["Component Classes…", "component-classes", {kind:"pcb"}],
+      ["Repeat frame as channels…", "sch-repeat-channels", {kind:"schematic", label:ctx => tx(globalThis.WaffleSchChannels?.repeatLabel?.(ctx.doc, ctx.defs, ctx.sel.length ? ctx.sel : [ctx.item.id], {frame:true}) ?? "Repeat frame as channels…")}],
+      ["Convert frame to sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}],
       ...EDIT, ...TAIL
     ],
     wire: [
       ...NET,
-      ["Split Wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}],
-      ["Find Similar Objects…", "find-similar", {kind:"schematic"}],
+      ["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}],
+      ["Find similar objects…", "find-similar", {kind:"schematic"}],
       FILTER,
-      ["Cross Probe", "cross-probe", {label:() => "Show on Board", run:ctx => XP()?.probe(ctx.target), enabled:ctx => !!ctx.target}],
+      ["Cross probe", "cross-probe", {label:() => "Show on board", run:ctx => XP()?.probe(ctx.target), enabled:ctx => !!ctx.target}],
       ...EDIT, ...TAIL
     ],
     marker: [
-      ["Fix", "drc-fix", {enabled:ctx => fixable(ctx.marker), label:ctx => fixable(ctx.marker) ? "Fix…" : "Fix (No Automatic Fix)"}],
+      ["Fix", "drc-fix", {enabled:ctx => fixable(ctx.marker), label:ctx => fixable(ctx.marker) ? "Fix…" : "Fix (no automatic fix)"}],
       ["Explain", "drc-explain"],
-      ["Ignore Until Next Check", "drc-ignore"],
+      ["Ignore until next check", "drc-ignore"],
       ["Waive…", "drc-waive", {enabled:ctx => waivable(ctx.marker)}],
       SEP,
-      ["Show in Messages", "messages", {run:ctx => {
+      ["Show in messages", "messages", {run:ctx => {
         const show = () => {if (!globalThis.WaffleMessages?.revealProblem?.(ctx.marker, ctx.host.messageContext?.())) ctx.host.act("messages");};
         const L = globalThis.WaffleLazy;
         if (globalThis.WaffleMessages || !L?.need) show(); else L.need("WaffleMessages").then(show, e => ctx.host.info?.(e.message));
       }}],
-      ["Rules…", "rules"], ["Run Design Rule Check", "drc"], ["Clear DRC Markers", "drc-clear"],
-      ["DRC Markers", "drc-markers", {check:checked}]
+      ["Rules…", "rules"], ["Run design rule check", "drc"], ["Clear DRC markers", "drc-clear"],
+      ["DRC markers", "drc-markers", {check:checked}]
     ],
-    object: [...NET, FILTER, ["Rotate Selection", "rotate"], ...EDIT, ...TAIL],
+    object: [...NET, FILTER, ["Rotate selection", "rotate"], ...EDIT, ...TAIL],
     canvas: [
       ["Paste", "paste"],
       sub("Place", [
-        ["Component", "library"], ["Wire", "route", {kind:"schematic"}], ["Net Label", "label", {kind:"schematic"}], ["Power Port", "sch-power", {kind:"schematic"}],
-        ["Port", "sch-port", {kind:"schematic"}], ["Junction", "junction", {kind:"schematic"}], ["Dynamic Connector", "dynamic-connector", {kind:"schematic"}],
-        ["Text String…", "sch-text", {kind:"schematic"}],
-        ["Track", "route", {kind:"pcb"}], ["Differential Pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
-        ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Polygon Pour Cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
+        ["Component", "library"], ["Wire", "route", {kind:"schematic"}], ["Net label", "label", {kind:"schematic"}], ["Power port", "sch-power", {kind:"schematic"}],
+        ["Port", "sch-port", {kind:"schematic"}], ["Junction", "junction", {kind:"schematic"}], ["Dynamic connector", "dynamic-connector", {kind:"schematic"}],
+        ["Text string…", "sch-text", {kind:"schematic"}],
+        ["Track", "route", {kind:"pcb"}], ["Differential pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
+        ["Polygon pour", "polygon-pour", {kind:"pcb"}], ["Polygon pour cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear dimension", "pcb-dim-linear", {kind:"pcb"}]]),
       sub("View", [
-        WaffleKeymap.documentFitEntry(), ["Fit All Objects", "fit-objects"], SEP,
-        ["Board Planning Mode", "view-planning", {kind:"pcb"}], ["2D Layout Mode", "view-2d", {kind:"pcb"}], ["3D Layout Mode", "view-3d", {kind:"pcb"}],
-        ["View Configuration…", "view-config", {kind:"pcb"}], ["Layer Sets…", "layer-sets", {kind:"pcb", when:hasAction}], SEP,
-        ["Show Grid", "grid", {check:checked}], ["Hop-Over Wire Crossings", "sch-hop-overs", {kind:"schematic", check:checked}],
-        ["Unrouted Connections", "unrouted", {kind:"pcb", check:checked}], ["DRC Markers", "drc-markers", {kind:"pcb", check:checked}],
-        ["Timing Vision", "timing-vision", {kind:"pcb", check:checked}], ["Rooms", "rooms-show", {kind:"pcb", check:checked, when:hasAction}]]),
+        WaffleKeymap.documentFitEntry(), ["Fit all objects", "fit-objects"], SEP,
+        ["Board planning mode", "view-planning", {kind:"pcb"}], ["2D layout mode", "view-2d", {kind:"pcb"}], ["3D layout mode", "view-3d", {kind:"pcb"}],
+        ["View configuration…", "view-config", {kind:"pcb"}], ["Layer sets…", "layer-sets", {kind:"pcb", when:hasAction}], SEP,
+        ["Show grid", "grid", {check:checked}], ["Hop-over wire crossings", "sch-hop-overs", {kind:"schematic", check:checked}],
+        ["Unrouted connections", "unrouted", {kind:"pcb", check:checked}], ["DRC markers", "drc-markers", {kind:"pcb", check:checked}],
+        ["Timing vision", "timing-vision", {kind:"pcb", check:checked}], ["Rooms", "rooms-show", {kind:"pcb", check:checked, when:hasAction}]]),
       SEP,
-      ["Select All", "select-all"], ["Filter Panel", "query-panel", {check:checked, when:hasAction}], ["Navigator", "navigator-panel", {check:checked, when:hasAction}],
-      ["Update PCB Document…", "eco", {kind:"schematic"}], ["Annotate Schematics…", "annotate", {kind:"schematic"}],
-      ["Run Design Rule Check", "drc", {kind:"pcb"}], ["Board Shape…", "board-dimensions", {kind:"pcb"}], ["Board Cutouts…", "board-cutouts", {kind:"pcb"}],
-      ["Compare With…", "diff-compare-with"],
+      ["Select all", "select-all"], ["Filter panel", "query-panel", {check:checked, when:hasAction}], ["Navigator", "navigator-panel", {check:checked, when:hasAction}],
+      ["Update PCB document…", "eco", {kind:"schematic"}], ["Annotate schematics…", "annotate", {kind:"schematic"}],
+      ["Run design rule check", "drc", {kind:"pcb"}], ["Board shape…", "board-dimensions", {kind:"pcb"}], ["Board cutouts…", "board-cutouts", {kind:"pcb"}],
+      ["Compare with…", "diff-compare-with"],
       ...TAIL
     ]
   };
@@ -363,8 +356,7 @@ globalThis.WaffleContextMenu = (() => {
     if (k === "via" || k === "pad") return "via";
     if (k === "polygon") return "pour";
     if (k === "region" || k === "fill" || k === "keepout") return "region";
-    if (k === "room") return "room";
-    if (k === "wire" || k === "bus" || k === "netlabel" || k === "power" || k === "port") return "wire";
+    if (k === "wire" || k === "bus" || globalThis.Waffle.isNetTag(item)) return "wire";
     return "object";
   }
   function context(host, opts = {}) {
@@ -381,7 +373,7 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon Pour Cutout" : "Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
+    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon pour cutout" : "Polygon pour", region:"Region", wire:globalThis.Waffle.isNetTag(i) ? globalThis.WaffleSchObjects.kindLabel(i.kind, "title") : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
     return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
   }
 
@@ -507,6 +499,9 @@ globalThis.WaffleContextMenu = (() => {
       if (e.checked != null) b.setAttribute("aria-checked", String(e.checked));
       b.disabled = !e.enabled;
       b.append(NC().elementIn(targetDoc, "span", e.label));
+      // An entry's title explains it: the one tooltip owner (tooltip.js) shows it on hover and on keyboard focus, and
+      // it is the entry's description. A title that only repeats the label adds nothing and is not shown.
+      if (e.title && e.title.trim() !== String(e.label).trim()) { b.dataset.tooltip = e.title; b.dataset.tooltipDescribe = ""; b.setAttribute("aria-description", e.title); }
       // The key comes only from the keymap: a command shows its `action`'s binding (tests/maintenance/shortcut_lint.py).
       NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
       b.onclick = () => {
@@ -514,10 +509,15 @@ globalThis.WaffleContextMenu = (() => {
         const run = async () => {
           try {
             if (ctx.project) {
-              const open = ctx.host.projects ? ctx.host.projects().some(p => p.project === ctx.project) : ctx.host.project() === ctx.project;
-              if (!open) return;
+              // A project menu acts on its project as it is now: undo, redo, Add Existing or a mirror refresh while
+              // the menu was open replaced the project object but kept the project. A project closed since, or one
+              // another project took the place of (WaffleProjectSession.hold), leaves its menu with nothing to act on.
+              const session = ctx.held();
+              if (!session) return;
+              ctx.project = session.project;
               if (ctx.host.project() !== ctx.project && !e.keepInactive) {
-                if (!ctx.projectId || !await ctx.host.activateProject?.(ctx.projectId) || ctx.host.project() !== ctx.project) return;
+                if (!await ctx.host.activateProject?.(ctx.projectId) || ctx.host.activeProjectId() !== ctx.projectId) return;
+                ctx.project = ctx.host.project();
               }
             }
             await (e.run ? e.run(ctx, e.action) : ctx.host.act(e.action));
@@ -537,7 +537,8 @@ globalThis.WaffleContextMenu = (() => {
     wrap.classList.add("open"); wrap.firstChild.setAttribute("aria-expanded", "true");
     const inner = wrap.lastChild;
     fitMenu(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
-    if (focus) items(inner)[0]?.focus();
+    // As a top menu does: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
+    if (focus) { const first = items(inner)[0]; if (first) first.focus(); else { inner.tabIndex = -1; inner.focus(); } }
   }
   function closeSub(wrap) {wrap.classList.remove("open"); wrap.firstChild.setAttribute("aria-expanded", "false"); for (const s of wrap.querySelectorAll(".nav-sub.open")) closeSub(s);}
   function keys(ev) {
@@ -582,7 +583,7 @@ globalThis.WaffleContextMenu = (() => {
   function detach(id, strip) {
     const W = globalThis.WaffleProjectWindowClient;
     if (globalThis.WafflePrefs?.get("butter.windows") !== true || !W || !globalThis.WaffleHost?.workspaceWindow || strip?.id !== "document-tabs") return [];
-    return [["Move to New Window", "butter.windows.move-tab-to-new-window", {run:() => globalThis.WaffleLazy.need("WaffleWindowsUI")
+    return [["Move to new window", "butter.windows.move-tab-to-new-window", {run:() => globalThis.WaffleLazy.need("WaffleWindowsUI")
       .then(ui => ui.liveSource().run("move-tab-to-new-window", {tab:id})).catch(e => globalThis.WaffleNavHost?.info(e.message))}], SEP];
   }
   function explorer(host, target, x, y, opts = {}) {
@@ -596,68 +597,71 @@ globalThis.WaffleContextMenu = (() => {
     const doc = id && (active ? host.docById(id) : project.documents.find(d => d.id === id) || entry?.refs?.documents?.find(d => d.id === id));
     const H = globalThis.WaffleHost, starter = active && (host.projects?.()?.length || 1) <= 1 && !!host.isStarter?.();
     const grant = active ? host.folderProject?.()?.grant : host.projectEntryInfo?.(projectId)?.folderProject?.grant;
-    const onDocument = action => async () => {
+    // An undo while the menu was open can take the document away: say so rather than do nothing.
+    const onDocument = action => async ctx => {
       await host.selectDocument(id);
-      if (host.project() === project && host.currentId() === id) host.act(action);
+      if (host.activeProjectId?.() !== ctx.projectId) return;
+      if (host.currentId() === id) host.act(action);
+      else if (!host.documentRefs().some(d => d.id === id)) host.info(doc.name + " is no longer in the project.");
     };
     const compare = fn => () => globalThis.WaffleLazy.need("WaffleDiffView").then(fn, e => host.info(e.message));
     const reveal = revealable(host, projectId) ? [["Reveal in Finder", "reveal-project"]] : [];
-    const save = [["Save Project", "save"], ["Save Project As…", "save-as"]];
+    const save = [["Save project", "save"], ["Save project as…", "save-as"]];
     // A document tab (the document strip or a split pane's strip, split-tabs.js): Altium's Close commands
     // first (doc-tabs.js, lazy), counted in the strip the tab is in.
     const strip = active && doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
     const tabs = strip ? [...strip.querySelectorAll("[data-tab]")].filter(n => !n.hidden).map(n => n.dataset.tab) : [], at = tabs.indexOf(id);
     const pane = strip?.classList.contains("pane-tabs") ? +strip.dataset.pane : null, kinds = tabs.map(x => host.docById(x)?.kind);
     const close = cmd => () => globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, cmd, {id, pane}), e => host.info(e.message));
-    const ofKind = {schematic:"Close All Schematic Documents", pcb:"Close All PCB Documents", drawing:"Close All Draftsman Documents",
-      panel:"Close All Panel Documents"}[doc?.kind] || "Close All " + (doc?.kind ? doc.kind[0].toUpperCase() + doc.kind.slice(1) : "") + " Documents";
+    const ofKind = {schematic:"Close all schematic documents", pcb:"Close all PCB documents", drawing:"Close all Draftsman documents",
+      panel:"Close all panel documents"}[doc?.kind] || "Close all " + (doc?.kind || "") + " documents";
     const closing = strip ? [
       ["Close", "close-document", {run:close("close")}],
-      ["Close Others", "close-others", {run:close("others"), enabled:() => tabs.length > 1}],
-      ["Close Documents to the Right", "close-right", {run:close("right"), enabled:() => at >= 0 && at < tabs.length - 1}],
-      ["Close Documents to the Left", "close-left", {run:close("left"), enabled:() => at > 0}],
-      ["Close All", "close-all", {run:close("all")}],
+      ["Close others", "close-others", {run:close("others"), enabled:() => tabs.length > 1}],
+      ["Close documents to the right", "close-right", {run:close("right"), enabled:() => at >= 0 && at < tabs.length - 1}],
+      ["Close documents to the left", "close-left", {run:close("left"), enabled:() => at > 0}],
+      ["Close all", "close-all", {run:close("all")}],
       [ofKind, "close-kind", {run:close("kind"), enabled:() => kinds.includes(doc.kind)}],
-      ["Close Saved Documents", "close-saved", {run:close("saved")}],
+      ["Close saved documents", "close-saved", {run:close("saved")}],
       SEP, ...detach(id, strip)] : [];
     const actions = doc ? [...closing,
-      ["Open Document", "select", active ? {run:() => host.selectDocument(id)} : {keepInactive:true, run:() => host.activateProject?.(projectId, {docId:id})}],
-      ["Rename Document…", "rename-document", {run:onDocument("rename-document")}],
+      ["Open document", "select", active ? {run:() => host.selectDocument(id)} : {keepInactive:true, run:() => host.activateProject?.(projectId, {docId:id})}],
+      ["Rename document…", "rename-document", {run:onDocument("rename-document")}],
       SEP, ...save, ...reveal,
       SEP,
-      ["Compare With…", "diff-compare", {run:compare(v => v.open({doc:id}))}],
+      ["Compare with…", "diff-compare", {run:compare(v => v.open({doc:id}))}],
       ...(grant && (H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant) && H?.gitHead
-        ? [["Compare With HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
-      ...(doc.kind === "pcb" ? [["Run Design Rule Check", "drc", {run:onDocument("drc")}]]
-        : doc.kind === "schematic" ? [["Validate Project (ERC)", "compile", {run:onDocument("compile")}]] : [])
+        ? [["Compare with HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
+      ...(doc.kind === "pcb" ? [["Run design rule check", "drc", {run:onDocument("drc")}]]
+        : doc.kind === "schematic" ? [["Validate project (ERC)", "compile", {run:onDocument("compile")}]] : [])
     ] : [
-      ...(!active ? [["Switch to Project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(projectId)}], SEP] : []),
-      ["Validate Project", "compile"],
+      ...(!active ? [["Switch to project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(projectId)}], SEP] : []),
+      ["Validate project", "compile"],
       SEP,
-      sub("Add New to Project", [["Schematic Sheet…", "add-schematic"], ["PCB Layout…", "add-pcb"], ["Drawing…", "add-drawing"]]),
-      ["Add Existing to Project…", "add-existing"],
+      sub("Add new to project", [["Schematic sheet…", "add-schematic"], ["PCB layout…", "add-pcb"], ["Drawing…", "add-drawing"]]),
+      ["Add existing to project…", "add-existing"],
       SEP, ...save, ...reveal,
       SEP, ...projectControl(starter, active ? null : projectId),
       SEP,
-      ["Compare Revisions…", "diff-compare"],
+      ["Compare revisions…", "diff-compare"],
       SEP,
-      ["Project Options…", "erc"]
+      ["Project options…", "erc"]
     ];
     const ctx = {host, project, projectId, doc:doc || (active ? host.doc() : project.documents[0]), item:null};
     const menu = popup(ctx, resolve(actions, ctx), doc?.name || (starter ? "Untitled" : project.name), x, y,
       opts.returnFocus === undefined ? target : opts.returnFocus, false, false, !!opts.pointer, target);
-    if (target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
+    if (menu && target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
     return menu;
   }
   // The File menu's project commands (same actions, so the same shortcuts and handlers).
   function projectControl(starter, inactiveId = null) {
     return [
-      ["New Project…", "new", {keepInactive:true}],
-      ["Open Project…", "open", {keepInactive:true}],
+      ["New project…", "new", {keepInactive:true}],
+      ["Open project…", "open", {keepInactive:true}],
       SEP,
       inactiveId
-        ? ["Close Project", "close-project", {keepInactive:true, enabled:() => !starter, run:ctx => closeProject(ctx.host, inactiveId)}]
-        : ["Close Project", "close-project", {enabled:() => !starter}]
+        ? ["Close project", "close-project", {keepInactive:true, enabled:() => !starter, run:ctx => closeProject(ctx.host, inactiveId)}]
+        : ["Close project", "close-project", {enabled:() => !starter}]
     ];
   }
   function projectActions(host, trigger, project, projectId = null) {
@@ -670,20 +674,20 @@ globalThis.WaffleContextMenu = (() => {
     const ctx = {host, project, projectId:pid, doc:active ? host.doc() : project.documents[0], item:null};
     const add = trigger.dataset.projectMenu === "add";
     const actions = add ? [
-      ["Add New Schematic…", "add-schematic"], ["Add New PCB…", "add-pcb"], ["Add New Drawing…", "add-drawing"],
-      SEP, ["Add Existing to Project…", "add-existing"],
+      ["Add new schematic…", "add-schematic"], ["Add new PCB…", "add-pcb"], ["Add drawing…", "add-drawing"],
+      SEP, ["Add existing to project…", "add-existing"],
       SEP, ...projectControl(starter, active ? null : pid),
     ] : [
-      ...(!active ? [["Switch to Project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(pid)}], SEP] : []),
-      ["Validate Project", "compile"], ["Project Options…", "erc"],
-      ...(importable(host, project, pid) ? [["Import Report", "import-report"]] : []),
+      ...(!active ? [["Switch to project", "activate-project", {keepInactive:true, run:() => host.activateProject?.(pid)}], SEP] : []),
+      ["Validate project", "compile"], ["Project options…", "erc"],
+      ...(importable(host, project, pid) ? [["Import report", "import-report"]] : []),
       ...(revealable(host, pid) ? [["Reveal in Finder", "reveal-project"]] : []),
     ];
     const list = resolve(actions, ctx);
     if (!add) {
       const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      const item = {label, action:"project-connection-scope", enabled:true, run:() => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
-        .then(() => host.project() === project && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))};
+      const item = {label, action:"project-connection-scope", enabled:true, run:ctx => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
+        .then(() => host.activeProjectId?.() === ctx.projectId && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))};
       const at = !active ? 2 : 0;
       list.splice(at, 0, item, SEP);
     }
@@ -740,7 +744,7 @@ globalThis.WaffleContextMenu = (() => {
     };
     const closeLastProject = async (label, extra) => {
       lastCtx = null;
-      const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
+      const empty = globalThis.Waffle.project(globalThis.WaffleProjectSession.untitledName(), globalThis.WaffleParts?.catalogue || []);
       if (!await host.replaceProject(empty, {copy:true, starter:true, closeProject:true, ...extra})) return false;
       globalThis.WaffleAutosave?.closed?.();
       host.info?.("Closed " + label);
@@ -785,14 +789,21 @@ globalThis.WaffleContextMenu = (() => {
       closingProjects.delete(lockKey);
     }
   }
-  // Add Existing to Project…: a schematic, board or library document joins the open project.
+  // Add Existing to Project…: a schematic, board or library document joins the open project. While the chooser is
+  // open, an undo, redo or mirror refresh keeps the project (the documents join it as it is now, as a project menu
+  // acts); another project in its place, or the project closed, gets nothing, and the status line says so.
   async function addExisting(host) {
-    const project = host.project(), H = globalThis.WaffleHost;
-    const isCurrent = () => host.project() === project;
-    const current = () => { if (!isCurrent()) throw new DOMException("The project changed.", "AbortError"); };
-    const add = files => files?.length && isCurrent() ? host.openFiles(files, {into:true, current}) : null;
+    const held = globalThis.WaffleProjectSession.hold(host), H = globalThis.WaffleHost;
+    const gone = () => { if (held()) return false; host.info(tx("The project changed.")); return true; };
+    const current = () => { if (held() !== host.session()) throw new DOMException("The project changed.", "AbortError"); };
+    const add = async files => {
+      if (!files?.length || gone()) return;
+      const session = held();
+      if (session !== host.session() && (!await host.activateProject(session.id) || held() !== host.session())) return;
+      return host.openFiles(files, {into:true, current});
+    };
     const [registry,files] = await WaffleLazy.need(["WaffleTranslatorRegistry","WaffleEditorFiles"]);
-    if (!isCurrent()) return;
+    if (gone()) return;
     const kinds = [...files.nativeMemberSuffixes,...registry.list("import").filter(row => row.group === "design")
       .flatMap(row => row.extensions.filter(ext => !row.projectExtensions?.includes(ext)))];
     if (H?.open) { H.open(kinds, {into: true}).then(add, e => host.info(e.message)); return; }
@@ -813,6 +824,8 @@ globalThis.WaffleContextMenu = (() => {
   // from their element, so they never take the inset.
   const POINTER_INSET = 2;
   function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
+    // A context menu dismissed with Escape while it was still loading does not open after all (workbench.js).
+    if (globalThis.WaffleWorkbench.consumeContextRequest(docOf(anchor || focus) || document)) return null;
     // A menu opens over the page as the last action left it: the views an action still owes (the selection a
     // right press made) are drawn first, so the frame after it does not redraw what the menu stands on.
     (ctx?.host || globalThis.WaffleNavHost)?.flushChrome?.();
@@ -875,9 +888,13 @@ globalThis.WaffleContextMenu = (() => {
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = focus;
     lastCtx = ctx;
+    if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.hold(ctx.host, ctx.projectId);
     const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
-    items(root)[0]?.focus();
+    // The focus moves into the menu even when no item is enabled: the menu itself takes it, so Escape closes the menu
+    // and only the menu, never the dialog behind it.
+    const first = items(root)[0];
+    if (first) first.focus(); else { root.tabIndex = -1; root.focus(); }
     globalThis.WaffleSurfaceMotion?.popover(root, true, {instant:switching});
     return root;
   }
@@ -979,16 +996,23 @@ globalThis.WaffleContextMenu = (() => {
     if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
     return fn.call(F, host, v);
   }
-  function drcExplain(host) {
+  async function drcExplain(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to explain it."); return;}
     const M = globalThis.WaffleDRCMarkers, d = M?.describe ? M.describe(v, host.units()) : {title:v.ruleName || v.type, measured:v.detail || "", objects:[], where:""};
-    const el = NC().el, body = [el("p", d.measured || "No measurement recorded."), ...(d.detail ? [el("p", d.detail)] : [])];
-    if (d.objects?.length) {const ul = el("ul"); for (const o of d.objects) ul.append(el("li", o)); body.push(ul);}
-    if (d.where) body.push(el("p", t("ctx.location", {where:d.where.replace(/^at /, "")})));
-    body.push(el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists; Ignore hides this marker until the next check.", "side-note"));
     const S = globalThis.WaffleShell;
     if (!S?.dialog) {host.info(d.title + ": " + d.measured); return;}
-    S.dialog({title:d.title, body, actions:[{label:"Rules…", run:() => {host.act("rules");}}, {label:"Close", primary:true}]});
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = NC().el;
+    // The facts as rows: what was measured, then the objects and the place when the marker has them.
+    const facts = el("div");
+    // describe() starts the measurement with "Measured", which the caption already says.
+    facts.append(K.propRow("Measured", (d.measured || "").replace(/^Measured /, "") || "No measurement recorded."));
+    if (d.objects?.length) facts.append(K.propRow("Objects", d.objects.join(", ")));
+    if (d.where) facts.append(K.propRow("Where", d.where.replace(/^at /, "")));
+    // describe() titles a marker "<rule name> · <rule kind>"; the dialog names the violation, then the rule when it has its own name.
+    const [name, kind = name] = d.title.split(" · ");
+    S.dialog({title:kind + " violation" + (name === kind ? "" : " · " + name), labelWidth:120, body:[facts, ...(d.detail ? [el("p", d.detail)] : []),
+      el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.")],
+    actions:[{label:"Rules…", role:"utility", run:() => {host.act("rules");}}, {label:"Close", role:"primary"}]});
   }
   function drcIgnore(host) {
     const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId());
@@ -1001,7 +1025,7 @@ globalThis.WaffleContextMenu = (() => {
   async function drcWaive(host) {
     const v = markerNow(host);
     if (!v || !(globalThis.WaffleDRCView?.violations?.(host.currentId()) || []).includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
-    if (!waivable(v)) {host.info("This violation names no object, so it cannot be waived. Ignore Until Next Check hides it for this session."); return;}
+    if (!waivable(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return;}
     if (!globalThis.WaffleDRCWaivers && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCWaivers")) await WaffleLazy.need("WaffleDRCWaivers");
     const W = globalThis.WaffleDRCWaivers;
     if (!W) {host.info("Waivers are unavailable in this build."); return;}
@@ -1063,14 +1087,14 @@ globalThis.WaffleContextMenu = (() => {
     if (writable) add("Cut", readable, () => transfer("cut"));
     add("Copy", readable, () => transfer("copy"));
     if (writable) add("Paste", true, () => transfer("paste"));
-    if (field) add("Select All", true, () => {
+    if (field) add("Select all", true, () => {
       restore(); if (input) field.select(); else doc.execCommand("selectAll");
     });
     popup({host}, list, tx("Text"), x, y, target, true, false, pointer);
   }
   // A caller's entry for dropdown() and the exported popup(): a command object is enabled unless it says
   // enabled:false (as callers that normalised it themselves did); a button runs its click.
-  const command = entry => isEl(entry) ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
+  const command = entry => isEl(entry) ? {label:entry.textContent, title:entry.getAttribute("data-tooltip") || entry.title || undefined, enabled:!entry.disabled, run:() => entry.click()}
     : !entry || typeof entry !== "object" ? entry // the "-" separator: a string, whose legacy String.prototype.sub is truthy
     : entry.sub ? {...entry, items:entry.items.map(command)} : {...entry, enabled:entry.enabled ?? true};
   // heading names a menu whose button is named by its value. A menu above a button in a bar (the status bar's
@@ -1112,11 +1136,11 @@ globalThis.WaffleContextMenu = (() => {
     const h = globalThis.WaffleNavHost, pct = h?.zoomPercent?.(), [fit, fitAction] = WaffleKeymap.documentFitEntry();
     const preset = (n, label = n + "%") => ({label:tx(label), checked:pct != null && Math.round(pct) === n, radio:true, enabled:pct != null, run:() => h.setZoomPercent(n)});
     return [
-      preset(50), preset(100, "100% (Actual Size)"), preset(200), preset(400), preset(800),
+      preset(50), preset(100, "100% (Actual size)"), preset(200), preset(400), preset(800),
       "-",
       {label:tx(fit), action:fitAction},
-      {label:tx("Fit All Objects"), action:"fit-objects"},
-      {label:tx("Zoom to Selected Object"), action:"camera-zoom-selection", enabled:!!(h?.selection?.()?.length)}
+      {label:tx("Fit all objects"), action:"fit-objects"},
+      {label:tx("Zoom to selected object"), action:"camera-zoom-selection", enabled:!!(h?.selection?.()?.length)}
     ];
   }
   NC()?.ready?.(attach);

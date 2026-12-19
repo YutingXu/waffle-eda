@@ -81,6 +81,21 @@ module.exports = async function terminalDrag(browser) {
     assert.deepEqual(rotated.nets, nets);
     assert.deepEqual(rotated.wires[1], initial.wires[1]);
     assert.deepEqual(rotated.dots[1], initial.dots[1]);
+    // Split wire at a crossing on a pin: the pin already joins both wires, so the split is allowed (#239).
+    const pinCross = await page.evaluate(() => {
+      const h = WaffleNavHost, doc = h.doc(), p = doc.items.find(i => i.ref === "R1");
+      const at = Waffle.pins(p, h.defs().get(p.def), "schematic")[0].at, r = h.canvas().getBoundingClientRect();
+      h.edit(() => doc.items.push({id: "cross-h", kind: "wire", points: [[at[0] - 5.08, at[1] + 7.62], [at[0] + 5.08, at[1] + 7.62]]},
+        {id: "cross-v", kind: "wire", points: [[at[0], at[1] + 2.54], [at[0], at[1] + 12.7]]}), "Crossing");
+      const part = doc.items.find(i => i.ref === "R1");
+      h.edit(() => { part.y += 7.62; }, "Move R1");
+      const [x, y] = h.view().worldToScreen([at[0], at[1] + 7.62]);
+      return {x: r.left + x, y: r.top + y, wires: doc.items.filter(i => i.kind === "wire").length};
+    });
+    await page.evaluate(() => WaffleNavHost.act("split-wire"));
+    await page.mouse.click(pinCross.x, pinCross.y);
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "wire").length), pinCross.wires + 1, "Split wire on a pin crossing splits the wire");
+    await page.keyboard.press("Escape");
     assert.deepEqual(errors, []);
     assert.equal(await page.evaluate(() => WaffleUndoStore.stats().mismatch), 0);
     console.log("PASS imported schematic terminal drag through trusted pointer movement, undo, redo, cancellation and rotated placement");

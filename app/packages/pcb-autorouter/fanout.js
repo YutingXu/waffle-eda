@@ -1,14 +1,14 @@
 "use strict";
 // Fanout: escape tracks from surface-mount pads to vias, as Altium's
-// Auto Route » Fanout and its Fanout Control rule. BGA parts get dog-bone
+// Auto route » Fanout and its Fanout Control rule. BGA parts get dog-bone
 // fanout with an escape analysis that leaves the outer rings that can escape on
 // the top layer without vias and assigns the inner rings to escape layers.
 // The result is an edit plan {add, remove, report} for one ctx.edit.
 globalThis.WaffleFanout = (() => {
   const A = () => globalThis.Waffle, AR = () => globalThis.WaffleAutorouter;
-  const STYLES = [["auto", "Auto"], ["inline", "Inline Rows"], ["staggeredIn", "Staggered In"], ["staggeredOut", "Staggered Out"], ["bga", "BGA (dog-bone)"], ["underPads", "Under Pads"]];
-  const DIRECTIONS = [["disable", "Disable"], ["in", "In Only"], ["out", "Out Only"], ["inThenOut", "In Then Out"], ["outThenIn", "Out Then In"], ["alternating", "Alternating In and Out"]];
-  const PLACEMENTS = [["close", "Close To Pad (Follow Rules)"], ["centered", "Centered Between Pads"]];
+  const STYLES = [["auto", "Auto"], ["inline", "Inline rows"], ["staggeredIn", "Staggered in"], ["staggeredOut", "Staggered out"], ["bga", "BGA (dog-bone)"], ["underPads", "Under pads"]];
+  const DIRECTIONS = [["disable", "Disable"], ["in", "In only"], ["out", "Out only"], ["inThenOut", "In then out"], ["outThenIn", "Out then in"], ["alternating", "Alternating in and out"]];
+  const PLACEMENTS = [["close", "Close to pad (follow rules)"], ["centered", "Centred between pads"]];
   const EPS = 1e-7;
 
   // ---------------------------------------------------------------- classification
@@ -16,7 +16,7 @@ globalThis.WaffleFanout = (() => {
   function partPads(part, def) {
     const out = [];
     const AU = AR();
-    (def?.footprint?.pads || []).forEach((p, i) => {
+    (A().resolveFootprint(def, part)?.pads || []).forEach((p, i) => {
       const layer = AU.copperIndex(p.layer || "") >= 0 ? p.layer : p.layer === "Multi" || p.drill > 0 ? "Multi" : part.layer || "Top";
       const net = Object.hasOwn(part.pinNets || {}, p.number) ? part.pinNets[p.number] : p.net || "";
       const shape = AU.padShape(p, part), at = A().world([p.x, p.y], part);
@@ -86,7 +86,7 @@ globalThis.WaffleFanout = (() => {
     AU.eachCopper(doc, defs, o => {
       const lm = AU.copperMask(o.layers, layers, bit, all);
       if (!lm) return;
-      index.add({k: o.shape.k, c: o.shape.c, r: o.shape.r, lm, net: o.kind === "keepout" || o.kind === "hole" ? "" : o.net, kind: o.kind, keepout: o.kind === "keepout"});
+      index.add({k: o.shape.k, c: o.shape.c, r: o.shape.r, lm, net: o.kind === "keepout" || o.kind === "hole" ? "" : o.net, kind: o.kind, keepout: o.kind === "keepout", item: o.item});
     });
     const outline = AU.outlineOf(doc, defs);
     const edge = Number.isFinite(options.edgeClearance) ? options.edgeClearance : Math.max(style.baseClr, 0.25);
@@ -94,8 +94,10 @@ globalThis.WaffleFanout = (() => {
     const cuts = (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat());
     for (const f of cuts) for (let i = 0, n = f.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [f[2 * i], f[2 * i + 1], f[2 * j], f[2 * j + 1]], r: 0}); }
     const flat = outline ? outline.flat() : null;
-    // Does a new shape of `net` on layers `lm` keep clearance from everything?
+    // Does a new shape of `net` on layers `lm` keep clearance from everything? A circle is a via, any
+    // other shape a track: a keep-out stops it only when it restricts that kind (Waffle.keepoutBlocks).
     function clear(S, net, lm) {
+      const kind = S.k === 0 ? "via" : "track";
       S.bb = G.box(S);
       if (flat) {
         for (let i = 0; i < S.c.length; i += 2) if (!G.inside(S.c[i], S.c[i + 1], flat)) return false;
@@ -103,7 +105,7 @@ globalThis.WaffleFanout = (() => {
         for (const f of cuts) for (let i = 0; i < S.c.length; i += 2) if (G.inside(S.c[i], S.c[i + 1], f)) return false;
       }
       return !index.query(S.bb, 2, o => {
-        if (!(o.lm & lm)) return false;
+        if (!(o.lm & lm) || o.keepout && !A().keepoutBlocks(o.item, kind)) return false;
         if (net && o.net === net && !o.keepout) return false;
         return G.shapeDist(S, o) < clr(net, o.net) - EPS;
       });
@@ -127,7 +129,7 @@ globalThis.WaffleFanout = (() => {
     const add = [], report = {fanned: 0, vias: 0, tracks: 0, skipped: [], components: []};
     const padCount = new Map();
     for (const i of doc.items) {
-      if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
+      if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
       else if (i.kind === "pad" && i.net) padCount.set(i.net, (padCount.get(i.net) || 0) + 1);
     }
     const classes = ctx.rules.netClasses() || {};
@@ -138,7 +140,7 @@ globalThis.WaffleFanout = (() => {
     const minPads = options.minPads ?? 4;
 
     for (const part of parts) {
-      const def = defs.get(part.def);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, part.def, doc, part);
       const pads = partPads(part, def), cl = classify(pads);
       if (cl.kind === "none") continue;
       const smd = pads.filter(p => p.smd);
@@ -307,7 +309,7 @@ globalThis.WaffleFanout = (() => {
     const add = [], report = {engine: "v2", fanned: 0, vias: 0, tracks: 0, microvias: 0, viaInPad: 0, powerVias: 0, thermal: 0, skipped: [], components: [], prefLayers: {}};
     const padCount = new Map();
     for (const i of doc.items) {
-      if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
+      if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) { const n = i.pinNets?.[p.number] ?? p.net ?? ""; if (n) padCount.set(n, (padCount.get(n) || 0) + 1); }
       else if (i.kind === "pad" && i.net) padCount.set(i.net, (padCount.get(i.net) || 0) + 1);
     }
     const classes = ctx.rules.netClasses() || {};
@@ -334,7 +336,7 @@ globalThis.WaffleFanout = (() => {
     const holes = [];
     for (const i of doc.items) {
       if (i.kind === "via" && i.drill > 0) holes.push([i.x, i.y, i.drill / 2]);
-      else if (i.kind === "part") for (const p of defs.get(i.def)?.footprint?.pads || []) if (p.drill > 0) { const c = At.world([p.x, p.y], i); holes.push([c[0], c[1], p.drill / 2]); }
+      else if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) if (p.drill > 0) { const c = At.world([p.x, p.y], i); holes.push([c[0], c[1], p.drill / 2]); }
     }
     const holeOK = (x, y, drill, gap = h2h) => !gap || holes.every(h => Math.hypot(h[0] - x, h[1] - y) >= h[2] + drill / 2 + gap - EPS);
     const pairs = new Map();
@@ -442,7 +444,7 @@ globalThis.WaffleFanout = (() => {
     }
 
     for (const part of parts) {
-      const def = defs.get(part.def);
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, part.def, doc, part);
       const pads = partPads(part, def), cl = classify(pads);
       if (cl.kind === "none") continue;
       const smd = pads.filter(p => p.smd);
@@ -596,64 +598,45 @@ globalThis.WaffleFanout = (() => {
 
   // ---------------------------------------------------------------- dialog
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  function select(options, value) { const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; return s; }
-  function check(label, on) { const l = el("label", null, "ar-check"), c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = on; l.append(c, el("span", label)); return [l, c]; }
   function selectedIds(ctx) {
     try { const s = typeof ctx.selection === "function" ? ctx.selection() : ctx.selectedIds; return [...(s || [])]; } catch { return []; }
   }
-  function open(ctx) {
+  async function open(ctx) {
     const doc = ctx.doc, defs = ctx.defs;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to fan out components."); return; }
-    const dlg = el("dialog", null, "ui-dialog work-dialog ar-dialog ar-fanout");
-    dlg.setAttribute("aria-label", "Fanout");
-    dlg.append(el("h2", "Fanout Options", "ui-dialog-title"));
-    const parts = doc.items.filter(i => i.kind === "part" && (defs.get(i.def)?.footprint?.pads || []).some(p => !(p.drill > 0)));
+    const K = await WaffleLazy.need("WaffleUIKit");
+    const parts = doc.items.filter(i => i.kind === "part" && (Waffle.placedFootprint(defs, i, doc)?.pads || []).some(p => !(p.drill > 0)));
     const sel = new Set(selectedIds(ctx));
     const selectedParts = parts.filter(p => sel.has(p.id));
-    const scope = select([["all", "All components"], ["selected", "Selected components (" + selectedParts.length + ")"], ["one", "Component…"]], selectedParts.length ? "selected" : "all");
-    const comp = select(parts.map(p => [p.id, p.ref + " · " + (defs.get(p.def)?.footprint?.name || p.value)]), selectedParts[0]?.id || parts[0]?.id || "");
-    comp.hidden = scope.value !== "one";
-    scope.onchange = () => { comp.hidden = scope.value !== "one"; };
-    const style = select([["rule", "From Fanout Control rule"], ...STYLES], "rule");
-    const direction = select([["rule", "From Fanout Control rule"], ...DIRECTIONS], "rule");
-    const placement = select([["rule", "From Fanout Control rule"], ...PLACEMENTS], "rule");
-    const grid = el("div", null, "ar-form");
-    const row = (label, ...control) => { grid.append(el("span", label), (() => { const d = el("div"); d.append(...control); return d; })()); };
-    row("Scope", scope, comp);
-    row("Fanout style", style);
-    row("Fanout direction", direction);
-    row("BGA via placement", placement);
+    const fromRule = ["rule", "From Fanout control rule"];
+    const scope = K.select([["all", "All components"], ["selected", "Selected components (" + selectedParts.length + ")"], ["one", "Component…"]], {value: selectedParts.length ? "selected" : "all"});
+    const comp = K.select(parts.map(p => [p.id, p.ref + " · " + (Waffle.placedFootprint(defs, p, doc)?.name || p.value)]), {value: selectedParts[0]?.id || parts[0]?.id || "", label: "Component"});
+    const style = K.select([fromRule, ...STYLES], {value: "rule"});
+    const direction = K.select([fromRule, ...DIRECTIONS], {value: "rule"});
+    const placement = K.select([fromRule, ...PLACEMENTS], {value: "rule"});
     // Engine v2: escape layers per ring, HDI microvias / via-in-pad, plane vias, symmetric pairs.
-    const engine = select([["v2", "v2 (escape layers, HDI, plane vias)"], ["v1", "v1 (classic)"]], AR()?.engineDefault?.() === "v2" ? "v2" : "v1");
-    row("Engine", engine);
-    const [l1, connected] = check("Fanout only pads with connections", true);
-    const [l2, power] = check("Include power nets (fan out to planes)", false);
-    const [l3, outer] = check("BGA: leave balls that can escape on the top layer", true);
-    const [l4, small] = check("Include two- and three-pad parts", false);
-    const opts = el("div", null, "ar-checks");
-    opts.append(l1, l2, l3, l4);
+    const engine = K.select([["v2", "v2 (escape layers, HDI, plane vias)"], ["v1", "v1 (classic)"]], {value: AR()?.engineDefault?.() === "v2" ? "v2" : "v1"});
+    const checks = [["Fanout only pads with connections", true], ["Include power nets (fan out to planes)", false],
+      ["BGA: leave balls that can escape on the top layer", true], ["Include two- and three-pad parts", false]].map(([label, checked]) => K.checkbox(label, {checked}));
+    const [connected, power, outer, small] = checks.map(row => row.querySelector("input"));
+    // The component chooser is a second row under Scope, shown while Scope is "Component…".
+    const compRow = K.propRow("", comp);
+    compRow.hidden = scope.value !== "one";
+    scope.addEventListener("change", () => { compRow.hidden = scope.value !== "one"; });
+    const rows = el("div");
+    rows.append(K.propRow("Scope", scope), compRow, K.propRow("Fanout style", style), K.propRow("Fanout direction", direction),
+      K.propRow("BGA via placement", placement), K.propRow("Engine", engine), ...checks.map(row => K.propRow("", row)));
     const rules = AR().rulesFor(doc, ctx.project);
     const fr = rules.query("fanoutControl", {});
     const summary = el("p", null, "ar-note");
     summary.textContent = rules.available
-      ? "Fanout Control: " + (fr ? (fr.ruleName || "rule") + " · " + (STYLES.find(s => s[0] === fr.style)?.[1] || fr.style) + " · " + (DIRECTIONS.find(s => s[0] === fr.direction)?.[1] || fr.direction) : "no rule, Auto and Alternating are used") + ". Vias follow the Routing Via Style rule; clearances follow the Clearance rules."
+      ? "Fanout control: " + (fr ? (fr.ruleName || "rule") + " · " + (STYLES.find(s => s[0] === fr.style)?.[1] || fr.style) + " · " + (DIRECTIONS.find(s => s[0] === fr.direction)?.[1] || fr.direction) : "no rule, Auto and Alternating are used") + ". Vias follow the Routing via style rule; clearances follow the Clearance rules."
       : "Design rules are unavailable; built-in defaults are used (0.2 mm clearance, 0.6/0.3 mm vias).";
     if (!rules.available || !fr) summary.classList.add("ar-warn");
     const out = el("div", null, "ar-log");
-    const actions = el("div", null, "work-actions ui-dialog-actions");
-    const close = el("button", "Close", "ui-button"), previewBtn = el("button", "Preview", "ui-button"), run = el("button", "Fanout", "ui-button");
-    run.dataset.variant = "primary";
-    close.type = run.type = previewBtn.type = "button";
-    previewBtn.title = "Show the fanout on the board without changing it.";
-    actions.append(close, previewBtn, run);
-    const body = el("div", null, "ui-dialog-body");
-    body.append(summary, grid, opts, out);
-    dlg.append(body, actions);
     const PV = () => globalThis.WaffleAutorouterV2?.preview;
-    if (!globalThis.WaffleAutorouterV2) globalThis.WaffleLazy?.need?.("WaffleAutorouterV2")?.catch?.(() => {});
-    close.onclick = () => dlg.close();
-    dlg.onclose = () => { PV()?.clear(); dlg.remove(); };
-    let last = null;
+    if (!globalThis.WaffleAutorouterV2) globalThis.WaffleLazy?.need?.("WaffleAutorouterV2")?.catch?.(e => ctx.info?.(e.message));
+    let last = null, dlg = null;
     function compute() {
       const pick = v => v === "rule" ? undefined : v;
       const components = scope.value === "all" ? undefined : scope.value === "selected" ? selectedParts.map(p => p.id) : [comp.value];
@@ -661,16 +644,18 @@ globalThis.WaffleFanout = (() => {
         connectedOnly: connected.checked, powerNets: power.checked, escapeOuter: outer.checked, minPads: small.checked ? 2 : 4, project: ctx.project};
       return engine.value === "v2" ? planV2(doc, defs, o) : plan(doc, defs, o);
     }
-    for (const c of [scope, comp, style, direction, placement, engine, connected, power, outer, small]) c.addEventListener("change", () => { last = null; PV()?.clear(); dlg.classList.remove("ar-reviewing"); });
-    previewBtn.onclick = () => {
+    for (const c of [scope, comp, style, direction, placement, engine, connected, power, outer, small]) c.addEventListener("change", () => { last = null; PV()?.clear(); dlg?.classList.remove("ar-reviewing"); });
+    // Preview and Fanout leave the dialog open (their runs return false): the log shows what they did.
+    const preview = () => {
       try {
         last = {result: compute(), revision: ctx.revision?.()};
         const r = last.result.report;
         out.replaceChildren(el("p", "Preview: " + r.vias + " via" + (r.vias === 1 ? "" : "s") + (r.microvias ? " (" + r.microvias + " microvias)" : "") + (r.viaInPad ? ", " + r.viaInPad + " in pads" : "") + ". Fanout applies it as one undo step."));
         if (PV()) { PV().show(doc, last.result); dlg.classList.add("ar-reviewing"); }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
+      return false;
     };
-    run.onclick = () => {
+    const fanout = () => {
       try {
         const result = last && last.revision === ctx.revision?.() ? last.result : compute();
         last = null; PV()?.clear(); dlg.classList.remove("ar-reviewing");
@@ -695,9 +680,13 @@ globalThis.WaffleFanout = (() => {
           ctx.info?.("Fanout added " + r.vias + " vias.");
         }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
+      return false;
     };
-    document.body.append(dlg);
-    globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: scope, defaultAction: false}); dlg.showModal();
+    // Enter in a field does not fan out (main's dialog had no default action).
+    dlg = WaffleShell.dialog({title: "Fanout options", labelWidth: 120, className: "ar-fanout", body: [summary, rows, out],
+      actions: [{label: "Preview", role: "utility", title: "Show the fanout on the board without changing it.", run: preview},
+        {label: "Close", role: "dismiss"}, {label: "Fanout", role: "primary", default: false, run: fanout}],
+      onClose: () => PV()?.clear()});
     return dlg;
   }
   return {plan, planV2, open, classify, partPads, STYLES, DIRECTIONS, PLACEMENTS};

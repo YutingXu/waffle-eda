@@ -252,6 +252,7 @@
     "app/packages/pcb-editing/layer-sets.js",
     "app/lazy.js",
     "app/packages/library/library-editor.js",
+    "app/packages/editor-tools/board-marks.js",
     "app/packages/editor-tools/logo-creator.js",
     "app/packages/history-diff-merge/merge3.js",
     "app/shell/canvas-host/minimap.js",
@@ -360,7 +361,7 @@
       "TS2554": 1
     },
     "app/packages/drc/rules.js": {
-      "TS2339": 7,
+      "TS2339": 6,
       "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
     },
     "app/shared/geometry-graphics/path-record.js": {
@@ -475,7 +476,6 @@
       "why": "Items built as plain objects (kind widens to string) and Waffle.instantiate's widened result."
     },
     "app/packages/schematic-authoring/sch-author.js": {
-      "TS2339": 1,
       "TS2559": 1
     },
     "app/packages/schematic-authoring/sch-place.js": {

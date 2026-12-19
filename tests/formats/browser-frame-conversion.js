@@ -47,7 +47,7 @@ module.exports = async function checkFrameConversion(browser) {
           return {x:b.left+x,y:b.top+y};
         },before.frame);
         await page.mouse.click(hit.x,hit.y,{button:"right"});
-        await page.getByRole("menuitem",{name:"Convert Frame to Sheet"}).click();
+        await page.getByRole("menuitem",{name:"Convert frame to sheet"}).click();
         const notice=page.locator("#project-scope-notice");
         if (choice) {
           await notice.getByRole("button",{name:choice,exact:true}).waitFor();

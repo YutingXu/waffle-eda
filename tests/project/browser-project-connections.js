@@ -35,7 +35,7 @@ module.exports = async function projectConnections(browser) {
     await add.press("Enter");
     const addMenu = page.getByRole("menu", {name:"Add to Sensor interface", exact:true});
     assert.equal(await addMenu.getByRole("menuitem", {name:/^Connections: /}).count(), 0);
-    await addMenu.getByRole("menuitem", {name:"Add New Schematic…", exact:true}).press("Enter");
+    await addMenu.getByRole("menuitem", {name:"Add new schematic…", exact:true}).press("Enter");
     const newSheet = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
     await newSheet.locator("input").fill("Projects row test");
     await newSheet.getByRole("button", {name:"Add", exact:true}).click();
@@ -59,9 +59,9 @@ module.exports = async function projectConnections(browser) {
       assert.equal(await scopeLabel(page),"Connections: Automatic → Global");
       assert.equal(await notice.count(),0);
       const dialog = await openScope(page);
-      assert.equal(await dialog.getByLabel("Net identifier scope").inputValue(),"automatic");
-      assert.equal(await dialog.locator("dt").count(),5); // #334 added Strict-hierarchical
-      assert.equal(await dialog.locator("dd:empty").count(),0,"every scope is described"); await dialog.getByRole("button",{name:"Cancel"}).focus();
+      assert.equal(await dialog.locator("input[name=project-net-scope]:checked").inputValue(),"automatic");
+      assert.equal(await dialog.getByRole("radio").count(),5); // #334 added Strict-hierarchical
+      assert.equal(await dialog.locator(".ui-radio-row .ui-row-detail:not(:empty)").count(),5,"every scope is described"); await dialog.getByRole("button",{name:"Cancel"}).focus();
       await page.keyboard.press("Escape"); await dialog.waitFor({state:"detached"});
       async function addPort() {
         await page.evaluate(() => {
@@ -97,7 +97,7 @@ module.exports = async function projectConnections(browser) {
       assert.equal(await page.locator("#documents [aria-expanded]").count(),0);
       assert.equal(await page.locator('#documents [aria-level="1"]').count(),3);
       await page.locator('#document-tabs [data-kind="pcb"]').click();
-      await openScope(page); await dialog.getByLabel("Net identifier scope").selectOption("hierarchical");
+      await openScope(page); await dialog.locator("input[name=project-net-scope][value=hierarchical]").check();
       await dialog.getByRole("button",{name:"Apply"}).click();
       assert.equal(await scopeLabel(page),"Connections: Hierarchical");
       const group = page.locator("#documents .doc-row").filter({has:page.locator(".doc-channels")});
@@ -121,7 +121,7 @@ module.exports = async function projectConnections(browser) {
       await group.focus(); await page.keyboard.press("ArrowLeft"); assert.equal(await group.getAttribute("aria-expanded"),"false");
       assert.equal(await page.locator('#documents [data-port="branch-port"]').count(),0);
       // Applying the offered conversion is one checkpoint, including the selected scope.
-      await openScope(page); await dialog.getByLabel("Net identifier scope").selectOption("flat");
+      await openScope(page); await dialog.locator("input[name=project-net-scope][value=flat]").check();
       await dialog.getByRole("button",{name:"Apply"}).click();
       const initial = await documentState();
       const plan = () => page.evaluate(() => {
@@ -392,7 +392,7 @@ module.exports = async function projectConnections(browser) {
         if (document.getElementById("project-scope-notice") || H.compileCached(project).effective !== "global") throw Error("First entry reinterpreted the reopened design");
       });
       const settings = await openScope(restored);
-      await settings.getByLabel("Net identifier scope").selectOption("automatic"); await settings.getByRole("button",{name:"Apply"}).click();
+      await settings.locator("input[name=project-net-scope][value=automatic]").check(); await settings.getByRole("button",{name:"Apply"}).click();
       await restored.evaluate(() => {
         const h = WaffleNavHost, p = h.project(), s = p.documents.find(d => d.kind === "schematic").items.find(i => i.entries?.some(e => e.id === "source-entry"));
         if (WaffleHierarchy.sourceAutomatic(p)) throw Error("Explicit Automatic did not override source mode");

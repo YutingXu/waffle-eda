@@ -411,58 +411,14 @@ const board8 = () => {
 }
 
 // 9. Stackup UI regressions: drop(row) prunes promoted outer backdrill stops; missing stop layer renders warning row.
-{
-  function miniEl(tag) {
-    let cls = "", text = "";
-    const attrs = new Map(), children = [];
-    const e = {
-      tagName: String(tag).toUpperCase(), style: {setProperty() {}}, dataset: {}, children,
-      classList: {
-        add(...ns) { const s = new Set(cls.split(/\s+/).filter(Boolean)); ns.forEach(n => s.add(n)); cls = [...s].join(" "); },
-        remove(...ns) { const r = new Set(ns); cls = cls.split(/\s+/).filter(c => c && !r.has(c)).join(" "); },
-        contains(n) { return cls.split(/\s+/).filter(Boolean).includes(n); }
-      },
-      get className() { return cls; },
-      set className(v) { cls = String(v || ""); },
-      get textContent() { return text + children.map(c => c.textContent).join(""); },
-      set textContent(v) { text = v == null ? "" : String(v); children.length = 0; },
-      append(...nodes) {
-        for (const n of nodes) if (n != null && n !== false) {
-          if (typeof n === "string") text += n;
-          else { children.push(n); if (e.tagName === "SELECT" && n.tagName === "OPTION" && (n.selected || children.length === 1)) e.value = n.value; }
-        }
-      },
-      replaceChildren(...nodes) { children.length = 0; text = ""; e.append(...nodes); },
-      setAttribute(k, v) { attrs.set(k, String(v)); if (k === "class") cls = String(v); },
-      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
-      hasAttribute(k) { return attrs.has(k); },
-      removeAttribute(k) { attrs.delete(k); },
-      matches(s) { return s.split(",").some(p => { p = p.trim(); return p.startsWith(".") ? e.classList.contains(p.slice(1)) : e.tagName === p.toUpperCase(); }); },
-      closest() { return null; }, addEventListener() {}, focus() {}, showModal() {}, close() {}, remove() {},
-      findAll(pred, out = []) { for (const c of children) { if (pred(c)) out.push(c); c.findAll?.(pred, out); } return out; },
-      querySelector(sel) { return e.findAll(n => n.matches(sel))[0] || null; },
-      querySelectorAll(sel) { return e.findAll(n => n.matches(sel)); }
-    };
-    return e;
-  }
-  const prevDoc = globalThis.document, prevNav = globalThis.WaffleNavCommon, prevUI = globalThis.WaffleUI;
-  globalThis.document = {createElement: miniEl, createElementNS: (_ns, t) => miniEl(t), body: miniEl("body"), activeElement: null};
-  globalThis.WaffleNavCommon = {elWithAttributes(tag, text, cls, attrs) {
-    const n = miniEl(tag); if (text != null) n.textContent = text; if (cls) n.className = cls;
-    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
-    return n;
-  }};
-  globalThis.WaffleUI = {nativeButton(text, act, cls, title, opts = {}) {
-    const b = miniEl("button"); if (text != null) b.textContent = text; if (cls) b.className = cls;
-    if (title) b.title = title; if (opts.ariaLabel) b.setAttribute("aria-label", opts.ariaLabel);
-    if (act) b.onclick = act; return b;
-  }};
-  try {
+// The dialog opens once the UI kit has loaded, so this runs after the other sections (backdrillUI() at the end).
+async function backdrillUI() {
+  await require("../support/mini-dialog-dom.cjs").withMiniDialogDom(async () => {
     const doc = board8();
     doc.stackup.backdrillPairs = [{side:"top", toLayer:"Inner 1", stubMax:0.15}];
     doc.items.push({id:"v-miss", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1",
       backdrill:{from:"top", toLayer:"Inner 9", stubMax:0.15}});
-    const dlg = S.open({doc, project: Waffle.project("BdUI"), defs: new Map(), tab: "vias", edit: fn => fn(), info() {}});
+    const dlg = await S.open({doc, project: Waffle.project("BdUI"), defs: new Map(), tab: "vias", edit: fn => fn(), info() {}});
     const bdTable = dlg.findAll(n => n.getAttribute("aria-label") === "Backdrill pairs")[0];
     assert.ok(bdTable.textContent.includes("Inner 9") && bdTable.textContent.includes("Layer missing from the stack"),
       "Backdrill Pairs UI renders orphan warning row for missing stop layer");
@@ -470,9 +426,7 @@ const board8 = () => {
     // Delete outer Top copper row -> Inner 1 becomes Top and top->Inner 1 pair is pruned immediately in Backdrill Pairs UI.
     dlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Delete")[0].onclick();
     assert.ok(!bdTable.textContent.includes("Allowed"), "Promoted outer stop layer pair is pruned on drop()");
-  } finally {
-    globalThis.document = prevDoc; globalThis.WaffleNavCommon = prevNav; globalThis.WaffleUI = prevUI;
-  }
+  });
 }
 
 // 10. Round-3 regressions: uniform 1e6 backdrill rounding across Waffle/VS/ViaStubs/mirror and Altium pair dedup.
@@ -535,4 +489,4 @@ const board8 = () => {
   assert.deepEqual(swRep.rows[0].used, ["Top", "Inner 2"], "via-stubs resolves switchable footprintName pad on Top");
 }
 
-console.log("PASS dual-side backdrilling and Backdrill Pairs table.");
+require("../support/async-suite.cjs")(async () => { await backdrillUI(); console.log("PASS dual-side backdrilling and Backdrill Pairs table."); });

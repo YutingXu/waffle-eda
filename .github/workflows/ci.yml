@@ -63,6 +63,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # the static step compares the check baselines with origin/main
       - name: Install the pinned Rust toolchain for application assets
         run: scripts/ci/install-rust.sh
       # Every step below runs even when an earlier one failed, so one run reports everything.
@@ -201,7 +202,15 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: '1'
           DOTNET_NOLOGO: '1'
         run: dotnet run --project native/windows/tests -c Release
+      - name: Windows host conformance (native/tests/host-conformance)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+          DOTNET_NOLOGO: '1'
+        run: python -B native/tests/host-conformance/run.py --only windows --require windows
       - name: Build and package the Windows host
+        id: package
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         env:
@@ -215,6 +224,18 @@ jobs:
           path: dist/Waffle-*-windows.zip
           if-no-files-found: error
           retention-days: 7
+      # The MCP server's sandboxed extension host on Windows, with the runner's own Node 24 (as in
+      # windows-view-feel.ps1) and the packaged folder host. The rest of the MCP suites run on macOS and Linux.
+      - name: MCP extension host (list_extensions, run_extension_command)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          $node = Join-Path (Split-Path -Parent (Split-Path -Parent $env:RUNNER_TEMP)) 'externals/node24/bin'
+          if (-not (Test-Path -LiteralPath (Join-Path $node 'node.exe'))) { throw 'The runner Node 24 executable was not found.' }
+          $env:PATH = "$node;$env:PATH"
+          $env:WAFFLE_FOLDER_MCP_HOST = Join-Path $PWD 'dist/Waffle-windows/Waffle.exe'
+          python -B tests/automation/mcp-extensions-widgets.py ExtensionsAndWidgetsTests.test_builtin_extensions_calculators_and_spice
+          if ($LASTEXITCODE -ne 0) { throw "The MCP extension host test exited with $LASTEXITCODE" }
       - name: Measure packaged WebView2 pan and zoom
         id: windows_pcb_timing
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_view_feel }}

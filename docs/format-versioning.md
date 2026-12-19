@@ -77,8 +77,13 @@ The immutable `schematic-curves` project carries the optional schematic fields t
 keeps as ordinary item and shape values: a symbol circle, a symbol editor arc, ellipses
 (`ellipse {a, b, sweep}`) and Bézier curves (`bezier {controlPoints}`) beside their points, a sheet
 arc in the board form, and the signal, polarity, tags, netClass and diffPair directive fields on wires
-and net labels. Releases 0.8.0 to 0.8.5 open, draw and re-save it with those fields intact.
+and net labels. Releases 0.8.0 to 0.8.7 open, draw and re-save it with those fields intact.
 [Physical project](../tests/fixtures/format-2/schematic-curves) · [Curves](../app/packages/schematic-authoring/sch-curves.js)
+
+The immutable `auto-junctions` project carries the optional junction field `auto: true`, which marks a junction
+that automatic junctioning placed, so it is pruned when its wires no longer need it. A junction without the field
+is manual, as every imported junction is. A 2.0 reader without the field keeps it as an ordinary item value and
+treats the junction as manual. [Physical project](../tests/fixtures/format-2/auto-junctions) · [Junctions](../app/packages/schematic-authoring/wire-edit.js)
 
 ## Butter optional project metadata
 
@@ -160,7 +165,7 @@ new key, so a rollback still finds its data.
 
 ## Updates
 
-`app/shell/workbench/update-check.js` (lazy `WaffleUpdate`, prefetched when idle) shows What's New after an update
+`app/shell/workbench/update-check.js` (lazy `WaffleUpdate`, prefetched when idle) shows What’s new after an update
 and runs the opt-in update check (docs/upgrading.md). Release side:
 
 ```sh

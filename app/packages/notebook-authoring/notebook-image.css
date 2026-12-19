@@ -1,11 +1,9 @@
-.notebook-image-dialog{width:fit-content;max-width:min(48rem,94vw);max-height:90dvh;overflow:auto}
-.notebook-image-grid,.notebook-image-pages,.notebook-image-actions{display:flex;gap:.5rem;align-items:end;flex-wrap:wrap}
-.notebook-image-grid label,.notebook-image-pages label{display:grid;gap:.2rem}
-.notebook-image-grid input{width:10rem;max-width:34vw}
-.notebook-image-grid input[type=text]{width:14rem;max-width:100%}
-.notebook-image-dialog button,.notebook-image-dialog input[type=range]{min-height:var(--ctl-h-touch);box-sizing:border-box}
-.notebook-image-actions{justify-content:flex-end;margin-top:.6rem}
-.notebook-image-preview{position:relative;max-height:45vh;max-width:100%;width:fit-content;margin:.75rem auto;background:var(--soft)}
-.notebook-image-preview canvas{display:block;max-height:45vh;max-width:100%;width:auto;height:auto}
-.notebook-image-preview .notebook-image-overlay{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-.notebook-image-status:empty{display:none}
+/* Edit image and the datasheet page picker (notebook-image-ui.js): the image or page sits in the well at its own shape,
+   200 px high (the page up to 360 px), with the region overlay on it; a region row holds two fields side by side. */
+.notebook-image-well {display:grid;place-items:center;block-size:200px}
+.ui-split-dialog .notebook-image-well {block-size:auto;min-block-size:200px}
+.notebook-image-preview {position:relative}
+.notebook-image-preview canvas {display:block;max-inline-size:100%;max-block-size:200px}
+.ui-split-dialog .notebook-image-preview canvas {max-block-size:min(45vh,360px)}
+.notebook-image-preview .notebook-image-overlay {position:absolute;inset:0;inline-size:100%;block-size:100%;touch-action:none;cursor:crosshair}
+.notebook-image-pair {display:grid;grid-template-columns:1fr 1fr;gap:var(--s-8)}

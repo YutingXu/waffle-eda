@@ -65,6 +65,19 @@ function textMeasure(text, mirror, clip = null) {
     fontFamily:style.fontFamily, fontSize:style.fontSize};
 }
 
+// In the page: measures text runs with textMeasure (passed as source) through an off-screen calibration mirror.
+// read(text) returns the run's measurement and capCentre(run) its optical centre; done() removes the mirror.
+function textReader(doc, source) {
+  const measure = new Function("return " + source)(), mirror = doc.createElement("div");
+  mirror.style.cssText = "all:initial;display:block;position:fixed;inset:0 auto auto -100000px;visibility:hidden;pointer-events:none";
+  mirror.inert = true; mirror.cache = new Map(); mirror.attachShadow({mode:"open"});
+  doc.body.append(mirror);
+  return {read:text => measure(text, mirror), capCentre:run => run.baseline - run.capHeight / 2, done:() => mirror.remove()};
+}
+
+// The sources a page function needs to build a textReader: new Function("return " + reader)()(document, measure).
+const textReaderSource = () => ({reader:textReader.toString(), measure:textMeasure.toString()});
+
 function collect(root, {selector, source}) {
   const doc = root.ownerDocument, id = "waffle-qa-field-text-probe";
   if (doc.getElementById(id)) throw Error("A field text measurement is already in progress.");
@@ -100,7 +113,10 @@ function collect(root, {selector, source}) {
     const ids = node.getAttribute("aria-labelledby")?.trim().split(/\s+/) || [];
     explicit.push(...ids.map(id => [doc.getElementById(id), "ARIA label"]));
     const row = node.closest(".prf-row,.field-row,.ui-field-row,.ui-prop-row,.thp-field,.fw-row");
-    if (row) explicit.push([row.querySelector(".prf-label,label,.field-label,.thp-label,.fw-label") || row.firstElementChild, "field row caption"]);
+    // A property row whose value stacks several controls (data-top: Resolve external changes' path rows, the gallery's
+    // Stacked value) is captioned on its first control; the controls under it name themselves (aria-label).
+    if (row && !(row.matches(".ui-prop-row[data-top]") && row.querySelector(selector) !== node))
+      explicit.push([row.querySelector(".prf-label,label,.field-label,.thp-label,.fw-label") || row.firstElementChild, "field row caption"]);
     // A generic-part row that is not a label (its Value row stacks hints under the field): the caption names the
     // row's first control.
     const part = node.closest(".gp-field");
@@ -236,7 +252,7 @@ function collect(root, {selector, source}) {
     if (structure === "centred") {
       let row = named.text.node;
       while (row && !row.contains(node)) row = row.parentElement;
-      const outer = row.getBoundingClientRect(), field = (node.closest(".ui-stepper,.prf-stepper") || node).getBoundingClientRect();
+      const outer = row.getBoundingClientRect(), field = (node.closest(".ui-stepper,.prf-stepper,.ui-settings-control[data-stack]") || node).getBoundingClientRect();
       centreOffset = field.top + field.height / 2 - (outer.top + outer.height / 2);
     }
     const unitScope = node.closest(".ui-field-measure,.ui-stepper-value,.prf-step-value");
@@ -244,6 +260,8 @@ function collect(root, {selector, source}) {
     const stepper = node.closest(".ui-stepper,.prf-stepper"), frame = stepper ? stepper.getBoundingClientRect() : box;
     mirror.pairs[index] = {control:node, frame:stepper || node, caption:named?.text.textNode, unit:unit?.textNode};
     const boxData = {top:frame.top,bottom:frame.bottom,left:frame.left,right:frame.right};
+    // A settings row's stacked control (a field over its button, data-stack) is what its caption centres on.
+    const stack = node.closest(".ui-settings-control[data-stack]")?.getBoundingClientRect();
     const family = segmented ? "segmented" : node.matches("select") ? "native-select" :
       node.matches("textarea") ? "textarea" : node.matches('input[type=number],input[inputmode=decimal]') ? "numeric" :
       native ? "text-edit" : node.matches("output") ? "output" : node.matches('[role=combobox]') ? "custom-combo" :
@@ -258,7 +276,7 @@ function collect(root, {selector, source}) {
       font:`${optionStyle.fontStyle} ${optionStyle.fontWeight} ${optionStyle.fontSize} ${optionStyle.fontFamily}`,
       fontFamily:optionStyle.fontFamily, fontSize:optionStyle.fontSize} : null;
     const matrix = node.closest(".fw-row")?.querySelectorAll(selector).length > 1;
-    return {index, native, value:value || "", segmented, probed, outer:boxData, wrappedEditor:!!stepper,
+    return {index, native, value:value || "", segmented, probed, outer:boxData, captionFrame:stack ? {top:stack.top, bottom:stack.bottom} : null, wrappedEditor:!!stepper,
       multilineField:node.matches("textarea") || optionList,
       label:named?.text.text || node.getAttribute("aria-label") || node.name || node.id || node.placeholder || node.tagName,
       control:node.getAttribute("aria-label") || node.name || node.id || (node.type && node.tagName + "[" + node.type + "]") || node.tagName,
@@ -457,7 +475,8 @@ function centres(item) {
   const capCentre = text => (text.baseline - text.capHeight + (item.multilineField ? text.baseline : text.lastBaseline)) / 2;
   const captionCentre = capCentre(caption);
   // Beside a multiline field the caption's first line is centred on the field's first text line.
-  const fieldCentre = item.multilineField ? (valueText ? capCentre(valueText) : null) : (outer.top + outer.bottom) / 2;
+  const frame = item.captionFrame || outer;
+  const fieldCentre = item.multilineField ? (valueText ? capCentre(valueText) : null) : (frame.top + frame.bottom) / 2;
   return {captionCentre, fieldCentre, captionOffset:fieldCentre === null ? null : captionCentre - fieldCentre};
 }
 
@@ -468,9 +487,12 @@ function fieldTextResults(items) {
       captionOffset, valueBaseline, captionSource});
     if (item.disposition === "missing painted text") return [metric("field displayed text measurable", 0, 1)];
     if (item.disposition === "empty value") return [];
+    // A single-line select centres its value in its own box (#387), as a text field does.
+    const select = item.family === "native-select" && !item.multilineField && item.valueText ?
+      [metric("select value centred in its box", item.valueText.baseline - item.valueText.capHeight / 2 - (item.outer.top + item.outer.bottom) / 2, 0)] : [];
     if (mode === "standalone") {
       const {top,bottom} = item.valueText, box = item.outer;
-      return [metric("standalone field text contained", Math.max(0, box.top - top, bottom - box.bottom), 0)];
+      return [metric("standalone field text contained", Math.max(0, box.top - top, bottom - box.bottom), 0), ...select];
     }
     const stacked = item.stacked || {};
     const results = mode === "centred" ? [metric("field centred on its row", item.centreOffset, 0)] : mode === "stacked" ? [
@@ -481,7 +503,7 @@ function fieldTextResults(items) {
     ] : [metric(item.family === "output" ? "caption shares the value's baseline" :
       item.multilineField ? "caption centred on first field line" : "caption centred on field", captionOffset, 0)];
     if (item.unit) results.push(metric("field unit text baseline", valueBaseline - item.unit.baseline, 0));
-    return results;
+    return [...results, ...select];
   });
 }
 
@@ -575,4 +597,5 @@ async function assertStackedCaptionPerturbation(caption, measure) {
   }
 }
 
-module.exports = {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL};
+module.exports = {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
+  textReaderSource};

@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-for (const name of ["uuid-v7","model","link-record","design-query-record","calculation-records","datasheet-record","links","links-desktop","source-file","format-2-units","format-2-codec","format-2-values","format-2-model",
+for (const name of ["uuid-v7","model","hierarchy","link-record","design-query-record","calculation-records","datasheet-record","links","links-desktop","source-file","format-2-units","format-2-codec","format-2-values","format-2-model",
   "format-2-closure","folder-project-engine","folder-project","undo-store","proposal","butter","butter-links",
   "camera","saved-views","slides","butter-slides"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
@@ -66,7 +66,7 @@ globalThis.WaffleNavHost = {
 };
 Object.defineProperty(globalThis,"navigator",{configurable:true,value:{clipboard:{writeText:async value => {copy = value;}}}});
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   enabled = false;
   assert.equal(await D.receive(uri),false);
   assert.equal(picked,0);
@@ -107,7 +107,7 @@ Object.defineProperty(globalThis,"navigator",{configurable:true,value:{clipboard
   await datasheetPages();
   await disabledSubFeatures();
   console.log("Desktop links passed: picker consent, recents, clipboard, partial hydration, duplicate identity, part zoom, disk conflict, Git refresh, missing slide source and datasheet pages.");
-})().catch(error => {console.error(error); process.exitCode = 1;});
+});
 
 async function lazyFolderLinks() {
   const F = WaffleFormat2, C = WaffleFolderProject;

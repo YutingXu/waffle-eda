@@ -22,7 +22,7 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 //
 // Markers follow layer visibility (a violation whose objects are all on hidden layers is
 // not drawn) and the selection filter (filtered-out objects draw dimmed and ignore the
-// pointer). View → DRC Markers hides them all. Choosing a violation in Messages zooms to it.
+// pointer). View → DRC markers hides them all. Choosing a violation in Messages zooms to it.
 
 globalThis.WaffleDRCMarkers = (() => {
   const C = () => globalThis.WaffleNavCommon, A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
@@ -310,10 +310,12 @@ globalThis.WaffleDRCMarkers = (() => {
   // publication carries the rows it kept, so an edit or a DRC reply resolves only the rows it changed.
   // Newly exposed rows are resolved only when their world bounds reach the current viewport. The exact
   // scale and viewport still decide every cell winner and draw order.
+  // One state per pane, held under its board as well (pane -> board -> state): the stamp names the board,
+  // so a closed board the pane last showed is not kept alive by the pane, which outlives it.
   const paneEligibility = new WeakMap();
   function eligibilityFor(canvas, stamp, doc, seq) {
     if (!canvas || !stamp) return null;
-    const old = paneEligibility.get(canvas);
+    const old = paneEligibility.get(canvas)?.get(doc);
     if (old?.stamp.length === stamp.length && stamp.every((v, i) => v === old.stamp[i])) {
       if (old.seq !== seq) {
         // An object the journal recorded may now answer the pane's filter differently: forget its
@@ -326,7 +328,7 @@ globalThis.WaffleDRCMarkers = (() => {
       return old;
     }
     const state = {stamp, seq, views: new WeakMap(), allowed: new WeakMap(), index: null};
-    paneEligibility.set(canvas, state);
+    paneEligibility.set(canvas, new WeakMap([[doc, state]]));
     return state;
   }
   // No active findings (the waived ones may still draw): one list, so its plan is kept between calls.
@@ -925,7 +927,9 @@ globalThis.WaffleDRCMarkers = (() => {
   // Tooltip text: {title, measured, objects[], where}.
   function describe(v, unit = "mm") {
     const T = R()?.types?.[v.type], rule = T?.title || v.typeTitle || v.type;
-    const f = x => fmtVal(x, unit), fv = x => fmtVal(x, unit, v.unit);
+    // A length reads "0.15 mm", its unit after a non-breaking space; a rule's own unit (°, Ω) keeps its form.
+    const spaced = (x, u) => u != null ? fmtVal(x, unit, u) : fmtVal(x, unit, u).replace(/(\d)(mm|mil)$/, "$1\u00a0$2");
+    const f = x => spaced(x), fv = x => spaced(x, v.unit);
     let measured = "";
     if (v.delay) measured = "Measured " + v.delay.actual.toFixed(2) + " ps · required " + (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps" + (v.delay.target != null ? " (target " + v.delay.target.toFixed(1) + " ps)" : "");
     else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + fv(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + fv(v.required) + (v.target != null ? " (target " + fv(v.target) + ")" : "");

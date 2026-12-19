@@ -5,8 +5,6 @@
 globalThis.WaffleQueryService = (() => {
   const G = globalThis, Q = G.WaffleDesignQuery, I = G.WaffleDesignQueryIndex, R = G.WaffleDesignQueryRecord;
   const contexts = new WeakMap();
-  const PCB_ONLY_KINDS = new Set(["track", "via", "pad", "polygon", "region", "fill", "keepout", "room", "hole"]);
-  const SCH_ONLY_KINDS = new Set(["wire", "bus", "busentry", "netlabel", "port", "offsheet", "power", "powerport", "sheetsymbol", "junction", "pin"]);
   const stamp = a => a?.version ?? a?.revision;
   const now = () => G.performance?.now?.() ?? Date.now();
   const copy = R.copy;
@@ -83,15 +81,50 @@ globalThis.WaffleQueryService = (() => {
     // Skip documents whose kind cannot contain the queried object kind when scanning a whole project.
     if (!document && docs.length > 1) {
       const parsedKind = G.WaffleDesignQueryParser?.parse?.(query.source)?.kind;
-      if (parsedKind && PCB_ONLY_KINDS.has(parsedKind)) {
+      if (parsedKind && G.WaffleQueryFields.PCB_ONLY_KINDS.has(parsedKind)) {
         const pcbDocs = docs.filter(d => d.kind === "pcb");
         if (pcbDocs.length) docs = pcbDocs;
-      } else if (parsedKind && SCH_ONLY_KINDS.has(parsedKind)) {
+      } else if (parsedKind && G.WaffleQueryFields.SCH_ONLY_KINDS.has(parsedKind)) {
         const schDocs = docs.filter(d => d.kind === "schematic");
         if (schDocs.length) docs = schDocs;
       }
     }
+    const unknown = unknownFields(docs,fields,query.source,{instanceId:where.instanceId,occurrence},options);
+    if (unknown) return failure("fields",unknown);
     return {query,docs:document ? docs : docs.sort((a,b) => I.order(a.id,b.id)),fields,instanceId:where.instanceId,occurrence};
+  }
+  // A field that matches nothing would read null on every row: neither the field catalogue (WaffleQueryFields, as the
+  // query context describes it), nor a parameter of the library or these documents, nor a property the rows of the
+  // queried kind carry (a pad's number or shape, read as raw() reads them). Refused, naming the fields there are.
+  // Each document's parameter names and row properties per kind stay on its query context, which contextFor keeps
+  // for the revision, and the lookup stops once every key is found.
+  function unknownFields(docs,fields,source,selected,options) {
+    if (!fields.length || !docs.length) return null;
+    const D = G.WaffleDesignQueryContext, F = G.WaffleQueryFields, kind = G.WaffleDesignQueryParser.parse(source)?.kind || "object";
+    const ctx = contextFor(docs[0],selected,options);
+    const declared = key => !["undeclared","unavailable"].includes(ctx.describeField(kind,key)?.type ?? "undeclared");
+    const namesOf = doc => contextFor(doc,selected,options).fieldNames ??= {rows:new Map(),
+      params:new Set([...(options.project.library || []),...doc.items].flatMap(x => F.parameters(x.parameters).map(p => p.name.toLowerCase())))};
+    const rowKeys = doc => {
+      const rows = namesOf(doc).rows, c = contextFor(doc,selected,options);
+      if (!rows.has(kind)) {
+        const keys = new Set();
+        for (const item of doc.items) for (const row of D.projectOwner(doc,item,c,{parent:true,terminals:true})) {
+          if (kind !== "object" && c.kindOf(row) !== kind) continue;
+          for (const x of [row,row.item || {}]) for (const [k,v] of Object.entries(x)) if (["string","number","boolean"].includes(typeof v)) keys.add(k);
+        }
+        rows.set(kind,keys);
+      }
+      return rows.get(kind);
+    };
+    let missing = fields.filter(key => !declared(key));
+    for (const doc of docs) if (missing.length) missing = missing.filter(key => !namesOf(doc).params.has(key.toLowerCase()));
+    for (const doc of docs) if (missing.length) missing = missing.filter(key => !rowKeys(doc).has(key));
+    if (!missing.length) return null;
+    const carried = new Set(docs.flatMap(doc => [...rowKeys(doc)]));
+    const known = F.complete(options.project,{kind}).filter(f => !["undeclared","unavailable"].includes(f.type)).map(f => f.id);
+    return "fields: " + missing.map(k => JSON.stringify(k)).join(", ") + " matches no field of " + kind + ", parameter of this design or property its rows carry. Fields of " + kind + ": " +
+      known.slice(0,80).join(", ") + (carried.size ? "; row properties: " + [...carried].filter(k => !declared(k)).sort().slice(0,60).join(", ") : "") + "; or a parameter name.";
   }
   function contextFor(doc, selected, options) {
     const {project,authority,revision} = options, store = options.store ?? G.WaffleUndoStore;
@@ -453,7 +486,7 @@ globalThis.WaffleQueryService = (() => {
       enabled = Rules.ruleActive(DRC.set,stored);
       diagnostics = DRC.diagnostics.filter(d => d.type === stored.type);
       if (focus) {
-        const geo = Rules.kit.extract(doc,defs,{padSlots:true});
+        const geo = Rules.kit.extract(doc,defs,{padSlots:true,project});
         for (const list of Rules.kit.scopeObjects(doc,defs,DRC.set,geo)) for (const subject of list) {
           if (focus.m1(subject)) remember(sides.scope,subject);
           if (focus.m2?.(subject)) remember(sides.scope2,subject);
@@ -499,7 +532,24 @@ globalThis.WaffleQueryService = (() => {
         for (const issue of scopeIssues) if (!diagnostics.some(d => d.ruleId === issue.ruleId && d.side === issue.side && d.code === issue.code))
           diagnostics.push(issue);
         if (unqualifiedPair) diagnostics.push({code:"coverage",message:"A check candidate pair has no selectable object identity."});
-        const traceable = checkable && !Rules.isXsScope(stored) && !opaqueCandidates.has(stored.type);
+        // Mask and paste rules are no DRC check: they win the pad and via openings the export settles by them on a face.
+        const openings = (stored.type === "solderMask" || stored.type === "pasteMask") && G.WaffleMaskOpenings;
+        if (openings) {
+          const PCB = G.WafflePCBAppearance, paste = stored.type === "pasteMask", find = openings.rulesFor(doc,project,paste ? "paste" : "solder").find;
+          const decides = (item,parent,faces) => !!find && faces.some(face =>
+            (item.kind === "via" ? openings.via(item,null,face) : openings.pad(item,parent,face)) && find(item,parent,face)?.id === ruleId);
+          for (const item of doc.items) {
+            if (item.kind === "via" && !paste && decides(item,null,openings.FACES)) remember(winners,item);
+            const parent = item.kind === "part" ? item : null;
+            const pads = parent ? PCB.readDefinition(defs,item.def,doc,item)?.footprint?.pads || [] : item.kind === "pad" ? [item] : [];
+            pads.forEach((pad,padIndex) => {
+              const layer = PCB.padLayer(parent,pad);
+              if (!(paste && pad.drill > 0) && decides(pad,parent,openings.padFaces(layer,pad.drill,PCB.index(layer) >= 0)))
+                remember(winners,parent ? {id:parent.id,kind:"pad",parent,padIndex} : item);
+            });
+          }
+        }
+        const traceable = openings || checkable && !Rules.isXsScope(stored) && !opaqueCandidates.has(stored.type);
         coverage = traceable && !diagnostics.some(d => d.code === "coverage") ? "check-candidates" : "scope-only";
         if (!traceable)
           diagnostics.push({code:"domain",message:"This rule's kernel does not expose a check-candidate preview."});

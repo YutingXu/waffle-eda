@@ -34,8 +34,18 @@ module.exports=async function run(browser) {
       storage.write=(...args)=>{writes.push((args[4] || []).filter(row=>row.id.endsWith("/source")).length);return write(...args);};
       for(const id of ["draft-alpha","draft-bravo"]) {
         const pending={id,kind:"foreign",sourceKey:"same-source",nativeKey:"opaque-binding",sourceLabel:"Source.kicad_pcb",state:"unsaved",name:"Same",translator:"kicad",formatLabel:"KiCad",grant:"never-store"};
-        const entry={id,scopeId:id,adopted:true,names:["Source.kicad_pcb"],documents:ids,report:parsed.report,provenance:parsed.provenance};
-        const model={...parsed.model,name:"Same"}, stamp=await WaffleForeignDrafts.begin({pending,model,entries:[entry]});
+        const entry={id,scopeId:id,adopted:true,names:["Source.kicad_pcb"],documents:ids,report:parsed.report,provenance:structuredClone(parsed.provenance)};
+        // The import's precision rows (translator-adapters.js settle) are held once: the draft's binding takes
+        // them from the editor, so they never travel to the conversion worker, and the import lets them go.
+        const rows=entry.provenance.precision?.rows || [], post=Worker.prototype.postMessage, shipped=[];
+        Worker.prototype.postMessage=function(message,...rest){shipped.push(/"precision":/.test(JSON.stringify(message) || ""));return post.call(this,message,...rest);};
+        let stamp;
+        const model={...parsed.model,name:"Same"};
+        try {stamp=await WaffleForeignDrafts.begin({pending,model,entries:[entry]});}
+        finally {Worker.prototype.postMessage=post;}
+        const key=r=>r.owner+"/"+r.id+"/"+r.property, bound=new Set((entry.residuals || []).map(key));
+        if(!rows.length || !rows.every(r=>bound.has(key(r))) || "precision" in entry.provenance || shipped.some(Boolean))
+          throw Error("An import's precision rows were not held once: "+JSON.stringify({rows:rows.length,bound:bound.size,kept:"precision" in entry.provenance,shipped:shipped.filter(Boolean).length}));
         scopes.push(stamp);
         if(id==="draft-bravo"){
           qaHost.pending=pending;qaHost.model=model;qaHost.entries=[entry];

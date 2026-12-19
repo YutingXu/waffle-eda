@@ -40,6 +40,10 @@
   --r-sm:2px;--r-md:4px;--r-lg:6px;--r-card:10px;--r-pill:999px;--r-note-tool:5px;--r-note-palette:9px;
   --elev-1:0 2px 8px var(--shadow-sm);--elev-2:0 6px 18px var(--shadow-md);--elev-3:0 18px 60px var(--shadow-lg);
   --elev-canvas-tools:0 1px 3px var(--shadow-sm);--elev-workspace-drawer:0 3px 12px var(--shadow-drawer);--elev-sheet-drawer:-8px 0 24px var(--shadow-side);--elev-note-formatting:0 6px 20px var(--shadow-sm);
+  /* Ink for text drawn on the CAD canvas (an empty state in a preview well) and on the schematic sheet (a paper well),
+     muted like body text: light on the canvas and dark on the sheet, as the built-in themes draw them. Where the
+     engine has relative colours (below) the ink follows the surface, so a theme with a light canvas keeps it legible. */
+  --canvas-ink:#c4c4c4;--sheet-ink:#4a4846;
   --printed-paper:#fff;--elev-print-tile:0 1px 4px rgba(0,0,0,.28);--elev-print-zoom:0 2px 10px rgba(0,0,0,.35);
   --z-sticky:1;--z-float:30;--z-toast:35;--z-popover:40;--z-alert:60;--z-top:1000;
   --ctl-h-sm:calc(20px + var(--d-row));--ctl-h:calc(24px + var(--d-row));--ctl-h-lg:calc(28px + var(--d-row));--ctl-h-touch:44px;--ctl-px:8px;--status-min:min(9rem,16vw);--search-w:200px;
@@ -69,6 +73,13 @@
   --font-ui:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,Inter,sans-serif;
   font:calc(12px*var(--fs-scale))/1.35 var(--font-ui);
   color:var(--ink);background:var(--app);-webkit-font-smoothing:antialiased;
+}
+/* White or black, whichever reads on the canvas or the sheet in the theme, mixed 72 % into that surface. */
+@supports (color:oklch(from red l c h)) {
+  :root {
+    --canvas-ink:color-mix(in srgb,oklch(from var(--canvas-bg) clamp(0,(.6 - l) * 1000,1) 0 0) 72%,var(--canvas-bg));
+    --sheet-ink:color-mix(in srgb,oklch(from var(--sheet) clamp(0,(.6 - l) * 1000,1) 0 0) 72%,var(--sheet));
+  }
 }
 * {box-sizing:border-box}
 /* Native behaviour (docs/design-system.md): the window behaves like a Mac app, not a page.
@@ -225,26 +236,34 @@ h1,h2,h3,h4,p {margin:0}
 .panel-projects > .pane-heading {justify-content:space-between;height:var(--chrome-tab-height);background:var(--surface)}
 /* Before the lazy dock titles Projects with its tab: the same weight, so nothing changes when the tab takes over. */
 .panel-projects > .pane-heading h2 {font-weight:var(--fw-medium)}
+/* The title row sits in a band as tall as a touch target, so the actions' hit areas cover no other row. */
 .project-entry {
-  position:relative;--project-action-size:var(--chrome-row-height);
-  --project-title-gutter:calc((var(--project-action-size) - var(--chrome-row-height)) / 2);
+  position:relative;--project-action-size:var(--chrome-row-height);--project-action-gap:var(--s-2);--project-title-band:var(--chrome-row-height);
+  --project-title-gutter:calc((var(--project-title-band) - var(--chrome-row-height)) / 2);
   padding-block-start:var(--project-title-gutter)
 }
 .project-entry + .project-entry {margin-block-start:var(--s-4);padding-block-start:calc(var(--project-title-gutter) + var(--s-4));border-block-start:1px solid var(--divider)}
 .project-actions {
   position:absolute;inset-block-start:0;inset-inline-end:calc(var(--s-6) + var(--s-4));
-  block-size:var(--project-action-size);display:flex;align-items:center;gap:var(--s-2)
+  block-size:var(--project-title-band);display:flex;align-items:center;gap:var(--project-action-gap)
 }
 .project-entry + .project-entry > .project-actions {inset-block-start:var(--s-4)}
 .project-actions > .ui-icon-button {--ui-control-height:var(--project-action-size)}
+/* On touch the actions stay compact and reach 44 px high through hit areas that cover only what nothing else takes:
+   the title band above and below them, and half the gap each. The row on either side stays the project's own
+   target, and each face stays its own button's. */
 @media (any-pointer:coarse) {
-  .project-entry {--project-action-size:var(--ctl-h-touch)}
+  .project-entry {--project-action-gap:var(--s-8);--project-title-band:var(--ctl-h-touch)}
+  .project-actions > .ui-icon-button {position:relative}
+  .project-actions > .ui-icon-button::after {content:"";position:absolute;inset-block:calc(50% - var(--ctl-h-touch) / 2);inset-inline:0}
+  .project-actions > .ui-icon-button:not(:last-child)::after {inset-inline-end:calc(var(--project-action-gap) / -2)}
+  .project-actions > .ui-icon-button:not(:first-child)::after {inset-inline-start:calc(var(--project-action-gap) / -2)}
 }
 .project-tree {--project-row-depth:0}
 .tree-folder {--project-row-depth:1}
 .project-entry > .project-tree > summary {
   margin-block-end:var(--project-title-gutter);
-  --project-row-end:calc(2 * (var(--s-4) + var(--project-action-size)) + var(--s-2))
+  --project-row-end:calc(2 * (var(--s-4) + var(--project-action-size)) + var(--project-action-gap))
 }
 .project-tree > summary {font-weight:var(--fw-semibold)}
 .project-tree > summary .tree-icon {color:var(--accent-text)}
@@ -480,18 +499,6 @@ body > .statusbar {order:2}
 /* A vertex's X and Y rows side by side, each with a caption only as wide as "X12". */
 .vertex-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;--ui-prop-label:max-content}
 
-/* Component library (Altium Components panel look) */
-#library-dialog {--ui-dialog-padding:0;--ui-dialog-width:min(520px,calc(100vw - 32px));--ui-dialog-max-height:min(640px,84vh)}
-#library-dialog[open] {display:flex;flex-direction:column}
-.dialog-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:0 4px 0 12px;height:calc(30px + var(--d-bar));background:var(--panel-head);border-bottom:1px solid var(--rule)}
-.dialog-heading h2 {font-size:var(--fs-12);line-height:1.4;font-weight:600}
-#library-dialog .dialog-heading {height:auto;min-height:38px;flex-wrap:wrap;justify-content:flex-start;padding:6px 8px;gap:6px}
-#library-dialog .dialog-heading h2 {margin-inline-end:auto}
-.library-search {flex:none;margin:var(--s-8)}
-#library-list {margin:0;padding:0 6px 8px;overflow-y:auto;overscroll-behavior:contain;min-height:60px}
-#library-list button {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 8px;text-align:left;color:var(--ink)}
-#library-list button small {font-size:var(--fs-11);color:var(--muted)}
-#library-list p {margin:12px;color:var(--muted)}
 .library-name {display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
 .library-name strong,.library-name small {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-name strong {font-weight:600;font-size:var(--fs-12)}
@@ -500,7 +507,6 @@ body > .statusbar {order:2}
 .message-dialog form {display:block}
 .message-dialog input:not([type=checkbox],[type=radio]) {width:100%}
 .message-dialog textarea {width:100%;min-height:100px;font-variant-numeric:tabular-nums;margin:var(--s-8) 0}
-#new-library-component {margin-left:auto}
 
 /* Collapsible sections (wired by shell.js). The header button carries the state
    so headings keep their place in the document outline. */
@@ -556,23 +562,16 @@ body > .statusbar {order:2}
 :root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) *::after,
 :root:is([data-motion=off],[data-efficient],[data-motion-input=keyboard]) ::backdrop {
   animation:none!important;transition:none!important}
-.about-dialog {width:min(560px,calc(100vw - 32px))}
 .about-wordmark {width:min(240px,100%);aspect-ratio:1650.14/390;background:url("brand/waffle-lockup-eda-on-dark.svg") left center / contain no-repeat}
 :root:is([data-theme=light],[data-theme=classic]) .about-wordmark {background-image:url("brand/waffle-lockup-eda-on-light.svg")}
-/* About and Licenses: an 8/16/24 rhythm, plain text on the surface, actions in the footer row. */
-.about-dialog > .ui-dialog-title {margin-block-end:var(--s-16)}
-.about-dialog > .ui-dialog-title:focus {outline:none}
-.about-dialog h3 {margin:var(--s-16) 0 var(--s-8);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--ink)}
-.about-dialog .about-body > h3:first-child {margin-block-start:0}
-.about-dialog p {margin:0 0 var(--s-8);font-size:var(--fs-12);line-height:var(--lh-loose);color:var(--muted)}
 .about-dialog .about-version {color:var(--ink)}
 .about-dialog :is(.about-notice,.about-renderer) {font-size:var(--fs-11)}
-.about-dialog .about-notice {margin-block-start:var(--s-16)}
-.about-dialog .about-body > p:last-child {margin-block-end:0}
-.about-dialog ul {margin:0 0 var(--s-8);padding-inline-start:var(--s-16);font-size:var(--fs-12);line-height:var(--lh-loose);color:var(--muted)}
-.about-dialog textarea {inline-size:100%;min-height:180px;font-size:var(--fs-11);resize:vertical}
-.about-dialog > .ui-dialog-actions {margin-block-start:var(--s-24)}
-.about-dialog .about-more {margin-inline-end:auto}
+/* A library gap, in one place until the library has it: a code block of a fixed height (K.codeBlock has no height). */
+:is(.about-licence-text,.input-diagnostics-log) {block-size:240px}
+/* Column widths: a reference table's columns share its width; a component's name and its licence share what the
+   version leaves. A cut cell shows its whole text as its tooltip. */
+.cam-ref {table-layout:fixed}
+.about-third-party :is(td:first-child,td:last-child) {inline-size:50%;max-inline-size:0}
 
 /* The generic part editor (generic-parts-ui.js) still writes .field-row rows into Properties. */
 #inspector label.field-row > span {flex-shrink:1;min-width:0;overflow-wrap:anywhere}

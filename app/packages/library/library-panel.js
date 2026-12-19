@@ -8,7 +8,8 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 //   checkFootprint(fp)          -> [{level, code, message, pads?, at?}]  live DRC-lite
 //   pinsFromTable(text)         -> [{number, name, electrical, side?, part?, hidden?}]  CSV/TSV/paste
 //   symbolFromPins(rows, opts)  -> {pins, shapes} editor model, grouped left/right/top/bottom
-//   buildSymbol(model)          -> {symbol, schDrawing?}  pin lines, decorations and pin text
+//   buildSymbol(model)          -> {symbol, schDrawing}  pin lines, decorations and pin text
+//   symbolModel(symbol, def?)   -> editor model; with def, the pin text it shows on the sheet decides hideName/hideNumber
 //   symbolForFootprint(fp)      -> {symbol, schDrawing?}  a default symbol for a footprint
 //   usage(project, id), duplicate(project, def), remove(project, id)
 //   replaceDef(project, def)    -> report; stores an edited def and runs updateParts
@@ -223,7 +224,6 @@ globalThis.WaffleLibrary = (() => {
     if (opts.title) shapes.push({kind: "text", text: opts.title, x: r6(x0), y: r6(y0 - .6), size: 1.5, align: "left", style: "body"});
     return {pins, shapes, parts: 1};
   }
-  const DIRS = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
   const ORIENT_ALIASES = {left: "left", right: "right", up: "up", top: "up", down: "down", bottom: "down"};
   function normalizeOrientation(v) {
     if (typeof v === "number" && Number.isFinite(v)) {
@@ -236,7 +236,7 @@ globalThis.WaffleLibrary = (() => {
   // Infer a pin's orientation and length from its drawn line when the model lacks them.
   function pinGeometry(p, shapes) {
     const orient = normalizeOrientation(p.orientation ?? p.side);
-    if (orient && DIRS[orient]) return {dir: DIRS[orient], length: p.length ?? 2 * GRID};
+    if (orient && A.PIN_DIR[orient]) return {dir: A.PIN_DIR[orient], length: p.length ?? 2 * GRID};
     const line = (shapes || []).find(s => s.kind === "path" && s.points?.length === 2 && A.same(s.points[0], [p.x, p.y]) && (p.alt == null || s.alt == null || !!s.alt === !!p.alt));
     if (line) {
       const [t, b] = line.points, dx = t[0] - b[0], dy = t[1] - b[1], l = Math.hypot(dx, dy) || 1;
@@ -245,7 +245,7 @@ globalThis.WaffleLibrary = (() => {
     return {dir: p.x < 0 ? [-1, 0] : [1, 0], length: p.length ?? 2 * GRID};
   }
   const orientationOf = d => d[0] < 0 ? "left" : d[0] > 0 ? "right" : d[1] < 0 ? "up" : "down";
-  // Editor model {pins, shapes, parts, alternate, displayModes?} -> stored symbol (+ schDrawing for one gate).
+  // Editor model {pins, shapes, parts, alternate, displayModes?, pinFont?} -> stored symbol and its pin text (schDrawing).
   function modeTagOf(x) {
     const dm = Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : (x?.alt === true ? 1 : x?.alt === false ? 0 : null);
     if (dm == null) return {};
@@ -279,7 +279,9 @@ globalThis.WaffleLibrary = (() => {
       // p.extra: fields a newer Waffle stored on the pin (symbolModel), kept as they are.
       const pin = {...(p.extra && typeof p.extra === "object" ? p.extra : {}), number: String(p.number), name: String(p.name ?? ""), x: tip[0], y: tip[1], electrical: p.electrical ?? 4, length: r6(length), orientation: orientationOf(dir), ...tag};
       for (const k of ["id", "nativeId", "nativeIdOwner"]) if (p[k] != null) pin[k] = p[k];
-      for (const k of ["hidden", "inverted", "clock", "hideName", "hideNumber"]) if (p[k]) pin[k] = true;
+      for (const k of ["hidden", "inverted", "clock"]) if (p[k]) pin[k] = true;
+      // A Hide name / Hide number left as opened (p.opened, symbolModel) writes back the pin's own stored flag.
+      for (const k of ["hideName", "hideNumber"]) if (p.opened && !!p[k] === p.opened[k] ? p.opened.stored[k] : p[k]) pin[k] = true;
       const cleanSwap = v => { const s = String(v ?? "").trim(); return s && s !== "0" ? s : ""; };
       const sg = cleanSwap(p.swapGroup), psg = cleanSwap(p.partSwapGroup), pss = psg ? cleanSwap(p.partSwapSeq) : "";
       if (sg) pin.swapGroup = sg; else delete pin.swapGroup;
@@ -288,33 +290,63 @@ globalThis.WaffleLibrary = (() => {
       pins.push(pin);
       if (p.hidden) continue;
       art.push(...A.pinArt(p, dir, length, tag));
-      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0, ...mTag});
+      // The sheet painter (sch-appearance.js pinText) places the text; gates and views keep their tags,
+      // and an imported pin's own font and margins (p.textPaint, symbolModel) go back unchanged.
+      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number,
+        ...(p.textPaint && typeof p.textPaint === "object" ? p.textPaint : {}), ...(multi ? tag : {})});
     }
     const symbol = {...(model.extra && typeof model.extra === "object" ? model.extra : {}), pins, shapes: [...body, ...art]};
     if (parts > 1) symbol.parts = parts;
     if (hasAlt) symbol.alternate = true; else delete symbol.alternate;
     if (modes && modes.length > 1) symbol.displayModes = modes; else delete symbol.displayModes;
-    if (!multi) return {symbol, schDrawing: {pins: text.map(({part, ...t}) => t)}};
-    // Several gates or display modes: pin text becomes gate/mode-tagged text shapes so each view shows its own.
-    for (const t of text) {
-      const vertical = Math.abs(t.direction[1]) > .5, sign = vertical ? -Math.sign(t.direction[1]) : Math.sign(t.direction[0]);
-      const tag = {...(t.part > 0 ? {part: t.part} : {}), ...modeTagOf(t)};
-      if (t.name) symbol.shapes.push({kind: "text", text: t.name, x: r6(t.start[0] - t.direction[0] * .6), y: r6(t.start[1] - t.direction[1] * .6 + (vertical ? 0 : .7)), size: 2.032, align: sign > 0 ? "right" : "left", angle: vertical ? -90 : 0, pinArt: true, ...tag});
-      if (t.number) symbol.shapes.push({kind: "text", text: t.number, x: r6((t.start[0] + t.end[0]) / 2 - (vertical ? .25 : 0)), y: r6((t.start[1] + t.end[1]) / 2 - (vertical ? 0 : .25)), size: 1.8, align: "center", angle: vertical ? -90 : 0, pinArt: true, ...tag});
-    }
-    return {symbol, schDrawing: null};
+    // A part that stored no pin text (model.noPinText, symbolModel) and still shows none stores none.
+    if (model.noPinText && text.every(t => !t.name && !t.number)) return {symbol, schDrawing: null};
+    return {symbol, schDrawing: {...(model.pinFont ? {pinFont: model.pinFont} : {}), pins: text}};
+  }
+  // Which stored pin text shows each pin's name and number: a definition's text on the sheet
+  // (Waffle.shownPinText, none for a part that stores none), or null for a gated symbol saved
+  // before its pin text moved into schDrawing, whose pin flags still say what its text shapes show.
+  const PIN_TEXT_PAINT = ["nameFont", "numberFont", "nameMargin", "numberMargin"];
+  function storedPinText(symbol, def) {
+    const shown = A.shownPinText(def);
+    return shown.length || !(symbol?.shapes || []).some(s => s.pinArt && s.kind === "text") ? shown : null;
+  }
+  const textMode = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : x?.alt == null ? null : x.alt ? 1 : 0;
+  // The stored text of pin p: at its tip, in its gate and view, each text used once (pins stacked at one
+  // tip, as Altium imports them, each keep their own): the one showing p's number, else one showing no number.
+  function pinTextFor(p, text, used) {
+    const m = textMode(p);
+    const at = text.filter(t => !used.has(t) && A.same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
+    const t = at.find(x => x.number === String(p.number)) || at.find(x => !x.number) || at[0];
+    if (t) used.add(t);
+    return t;
   }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
   const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "displayMode", "swapGroup", "partSwapGroup", "partSwapSeq", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
-  function symbolModel(symbol) {
+  // def (the stored definition): the pin text it shows on the sheet sets each pin's hideName and
+  // hideNumber (a pin with no name keeps its own Hide name, so a name typed later shows), and keeps an
+  // imported pin's font and margins. The editor shows what the sheet shows, and saving an unedited
+  // symbol changes nothing: pin.opened holds the flags as opened and as stored, and noPinText says the
+  // part stored no pin text.
+  function symbolModel(symbol, def) {
     const shapes = symbol?.shapes || [];
-    const pinLines = new Set();
+    const pinLines = new Set(), text = def ? storedPinText(symbol, def) : null, used = new Set();
     const pins = (symbol?.pins || []).map(p => {
       const {dir, length, line} = pinGeometry(p, shapes);
       if (line) pinLines.add(line);
       const extra = Object.fromEntries(Object.entries(p).filter(([k]) => !PIN_KEYS.includes(k)));
       const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : undefined);
-      return {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
+      const pin = {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
+      if (text && !p.hidden) {
+        const t = pinTextFor(p, text, used), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
+        const stored = {hideName: !!p.hideName, hideNumber: !!p.hideNumber};
+        const hide = {hideName: pin.name ? !t?.name : stored.hideName, hideNumber: pin.number ? !t?.number : stored.hideNumber};
+        delete pin.hideName; delete pin.hideNumber; delete pin.textPaint;
+        for (const k of ["hideName", "hideNumber"]) if (hide[k]) pin[k] = true;
+        pin.opened = {...hide, stored};
+        if (paint && Object.keys(paint).length) pin.textPaint = paint;
+      }
+      return pin;
     });
     const displayModes = Array.isArray(symbol?.displayModes) && symbol.displayModes.length > 1
       ? symbol.displayModes.map(s => String(s || "").trim()).filter(Boolean)
@@ -325,7 +357,8 @@ globalThis.WaffleLibrary = (() => {
     return {pins, shapes: shapes.filter(s => !s.pinArt && !pinLines.has(s)).map(s => {
       const dm = Number.isInteger(s.displayMode) && s.displayMode >= 0 ? s.displayMode : (s.alt === true ? 1 : s.alt === false ? 0 : undefined);
       return {...s, ...(dm != null ? {displayMode: dm} : {})};
-    }), parts: symbol?.parts || 1, alternate, displayModes, ...(Object.keys(extra).length ? {extra} : {})};
+    }), parts: symbol?.parts || 1, alternate, displayModes, ...(Object.keys(extra).length ? {extra} : {}),
+      ...(text && def.schDrawing?.pinFont ? {pinFont: def.schDrawing.pinFont} : {}), ...(text && !def.schDrawing ? {noPinText: true} : {})};
   }
   // A default symbol for a footprint made by the wizard: the standard resistor or
   // capacitor for two-terminal R/C parts, otherwise a box with one pin per pad number.
@@ -370,6 +403,18 @@ globalThis.WaffleLibrary = (() => {
     let d = Infinity;
     for (let i = 0; i < 4; i++) { d = Math.min(d, A.nearSegment(corners[i], a, b), A.nearSegment(a, corners[i], corners[(i + 1) % 4]), A.nearSegment(b, corners[i], corners[(i + 1) % 4])); }
     return d;
+  }
+  // Edge gap between two pads (negative when they overlap). A round pad is its centre grown by its
+  // radius, so its gap to the other pad's land (WaffleResolvedLand) is exact; other pairs are measured
+  // between their boxes, exact for rectangles at right angles.
+  function padGap(a, b, ra, rb) {
+    const L = globalThis.WaffleResolvedLand;
+    for (const [p, q] of [[a, b], [b, a]]) {
+      const g = L?.geometry(p), other = g?.shape === "circle" && L.geometry(q);
+      if (other) return L.distance(other, [p.x, p.y], [q.x, q.y]) - g.w / 2;
+    }
+    const sx = Math.max(ra[0] - rb[2], rb[0] - ra[2]), sy = Math.max(ra[1] - rb[3], rb[1] - ra[3]);
+    return sx > 0 && sy > 0 ? Math.hypot(sx, sy) : Math.max(sx, sy);
   }
   // A uniform grid over rectangles; query(box) yields the indices whose cells meet the box.
   function rectGrid(rects) {
@@ -470,7 +515,7 @@ globalThis.WaffleLibrary = (() => {
         if (b.thermalVia || String(a.number) === String(b.number)) continue;
         // SMD pads on opposite copper layers (card-edge fingers) cannot short.
         if (!(a.drill > 0) && !(b.drill > 0) && (a.layer || "Top") !== (b.layer || "Top") && /^(Top|Bottom)$/.test(a.layer || "Top") && /^(Top|Bottom)$/.test(b.layer || "Top")) continue;
-        const rb = rects[j], gap = Math.max(ra[0] - rb[2], rb[0] - ra[2], ra[1] - rb[3], rb[1] - ra[3]);
+        const gap = padGap(a, b, ra, rects[j]);
         if (gap <= 1e-9) shorts.push([i, j, gap]);
         else if (gap < minGap - 1e-9) close.push([i, j, gap]);
         else if (!sliver) {
@@ -723,7 +768,7 @@ globalThis.WaffleLibrary = (() => {
     for (const d of project.documents) {
       const parts = byDoc.get(d);
       if (!parts) continue;
-      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [];
+      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [], repinned = [];
       const changed = o.touched ? [] : null;
       const targets = parts.some(i => i.def === def.id || sources.has(i.def));
       const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs()) : null;
@@ -743,6 +788,8 @@ globalThis.WaffleLibrary = (() => {
           const byGate = new Map(pins.map(pin => [gateKey(pin), pin.at]));
           const previous = gated(before.symbol, item, before).pins || [];
           const byNumber = uniquePinsByNumber(pins), oldNumbers = uniquePinsByNumber(previous);
+          const now = new Set(pins.map(pin => A.pointKey(pin.at)));
+          if (previous.length !== pins.length || previous.some(p => !now.has(A.pointKey(A.world([p.x, p.y], item))))) repinned.push(item);
           for (const p of previous) {
             const number = String(p.number), at = A.world([p.x, p.y], item);
             const next = byIdentity.get(identity(p)) ?? byGate.get(gateKey(p)) ??
@@ -796,7 +843,12 @@ globalThis.WaffleLibrary = (() => {
         }
         changed?.push(...rewired);
       }
-      if (WE && (rewired.length || beforePolys.length)) changed?.push(...WE.finish(d, defsById(), rewired, {beforePolys}));
+      // Not inside changed?.push(...): with no undo hints the optional call would skip the finish itself.
+      // The parts whose pins moved go too: a pin that moved onto a wire's interior joins it and gets its dot.
+      if (WE && (rewired.length || beforePolys.length)) {
+        const finished = WE.finish(d, defsById(), [...rewired, ...repinned], {beforePolys});
+        changed?.push(...finished);
+      }
       if (changed?.length) o.touched.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());
@@ -1606,13 +1658,10 @@ globalThis.WaffleLibrary = (() => {
       return document.getElementById("doc-view-" + tabId)?.querySelector(":scope > dialog")?.editor || {};
     },
     showSurface(surface) {
-      if (!surface._isTab) { ui.show(surface); return; }
+      if (!surface._isTab) return; // the modal fallback (ui.dialog) is open already
       const V = globalThis.WaffleDocViews, id = surface._tabId;
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
-      // The modal path adopts the action row in WaffleShell.adoptDialog; the tab adopts it alone.
-      const actions = surface.querySelector(":scope > .lib-actions");
-      if (actions) globalThis.WaffleUI?.adoptActions?.(actions);
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
       // A project switch asks first (WaffleDocViews.mayDiscard: the tab is shown, then the editor asks about
       // unsaved changes; keep() forgets the answer when the switch stops), then closes the tab on "replace", so a
@@ -1625,35 +1674,26 @@ globalThis.WaffleLibrary = (() => {
         mount: box => { box.replaceChildren(surface); },
         // The tab's ×, middle click and Delete ask the editor, which closes itself unless unsaved changes are kept.
         canClose: () => { if (!Object.hasOwn(surface, "requestClose")) return true; surface.requestClose(); return false; },
+        unsaved: () => !!surface.unsaved?.(),
         mayDiscard: () => { if (!surface.unsaved?.()) return true; V.show(id); return surface.mayDiscard(); },
         keep: () => surface.keepDraft?.(),
         onClose: () => { if (surface.open) surface.close(); }
       });
       if (!surface.open) surface.show();
     },
-    // Large modal work surface; Escape closes unless a child handled it.
-    // d.requestClose (set by editors with unsaved state) decides whether × and Esc may close.
+    // The editors' modal frame when no document view can host their tab (editorSurface): the builder's workspace dialog,
+    // opened at once, its × and Escape asking the editor (d.requestClose) when it has unsaved work to protect. The editor
+    // mounts its own split body and footer beside the head (as in its tab), so the builder's empty body region stays hidden.
     dialog(title, cls = "") {
-      const d = ui.el("dialog", null, "lib-dialog " + cls); d.setAttribute("aria-label", title);
-      const head = ui.el("header", null, "lib-dialog-head"); head.append(ui.el("h2", title));
-      const ask = () => { if (Object.hasOwn(d, "requestClose")) d.requestClose(); else d.close(); }; // not the native HTMLDialogElement.requestClose (re-fires cancel)
-      d.addEventListener("cancel", e => { e.preventDefault(); ask(); });
-      const close = ui.button("×", ask, "ui-close lib-close"); close.dataset.variant = "quiet"; close.setAttribute("aria-label", "Close");
-      const drawingEditor = cls === "se-dialog" || cls === "fe-dialog";
-      ui.shortcut(close, "Close", "Escape", drawingEditor ? " with no active tool or selection" : "");
-      head.append(close); d.append(head); d.heading = head;
-      d.addEventListener("close", () => d.remove(), {once: true});
+      const d = WaffleShell.dialog({title, className: cls, size: "workspace", actions: [], close: true});
+      const ask = event => { if (!Object.hasOwn(d, "requestClose")) return; event.preventDefault(); event.stopImmediatePropagation(); d.requestClose(); };
+      const closer = d.querySelector(":scope > .ui-split-head .ui-close");
+      ui.shortcut(closer, "Close", "Escape", " with no active tool or selection");
+      d.addEventListener("click", event => { if (event.target.closest?.(".ui-close") === closer) ask(event); }, true);
+      d.addEventListener("cancel", ask);
+      d.querySelector(":scope > .ui-dialog-body").hidden = true;
+      d.heading = d.querySelector(":scope > .ui-split-head");
       return d;
-    },
-    show(d) {
-      const actions = d.querySelector(":scope > .lib-actions");
-      const body = [...d.children].filter(n => n !== d.heading && n !== actions);
-      globalThis.WaffleShell?.adoptDialog?.(d, {
-        title:d.heading.querySelector("h2"), body, actions, defaultAction:d.classList.contains("lib-small"),
-      });
-      document.body.append(d); d.showModal();
-      if (document.activeElement?.classList?.contains("lib-close"))
-        d.querySelector("select:not(:disabled),input:not([type=hidden]):not(:disabled),textarea:not(:disabled)")?.focus();
     },
     // Each library editor has its own coordinates, draft and undo history.
     paletteSurface(dialog, kind, canvas, stage, actions) {
@@ -1675,7 +1715,7 @@ globalThis.WaffleLibrary = (() => {
         },
         commands: () => [
           ...(actions.commands?.() || []),
-          {key: "cmd:" + kind + ":fit", kind: "command", label: "Fit All Objects", detail: "View", run: () => {stage.fit(); canvas.focus();}}
+          {key: "cmd:" + kind + ":fit", kind: "command", label: "Fit all objects", detail: "View", run: () => {stage.fit(); canvas.focus();}}
         ],
         objects: () => (actions.pins?.() || []).map((p, i) => ({
           key: kind + ":pin:" + i, kind: "pin", label: (kind === "symbol" ? "Pin " : "Pad ") + p.number + (p.name && p.name !== p.number ? " · " + p.name : ""),
@@ -1697,7 +1737,7 @@ globalThis.WaffleLibrary = (() => {
       }, true);
       const launcher = document.querySelector("#editor-panes > .palette-insert-launch").cloneNode(true);
       launcher.removeAttribute("title");
-      dialog.append(launcher);
+      canvas.after(launcher); // on the canvas's corner (nav.css), clear of the editor's footer
       dialog.paletteSurface = surface;
       return surface;
     },
@@ -1846,20 +1886,13 @@ globalThis.WaffleLibrary = (() => {
     else if (globalThis.WaffleLazy) WaffleLazy.need("WaffleLibrarySourcesUI").then(go, e => panel?.ctx?.info?.(e.message));
     else panel?.ctx?.info?.("Library folders are unavailable in this build.");
   }
+  const count = (k, one, many = one + "s") => k + " " + (k === 1 ? one : many);
   // Older copies linked by provenance; none is retargeted unless ticked.
   function chooseCopies(def, older, done) {
-    const d = ui.dialog("Update parts from " + def.name, "lib-small"), box = ui.el("div", null, "lib-diff"), picks = new Map();
-    box.append(ui.el("p", "Placed parts of " + def.name + " are re-synced. Parts placed from these linked copies can also be moved to " + def.name + ":", "fe-note"));
-    for (const o of older) {
-      const l = ui.el("label", null, "fw-check"), c = ui.el("input"); c.type = "checkbox"; picks.set(o.id, c);
-      l.append(c, ui.el("span", o.name + (o.value ? " · " + o.value : "") + (o.libraryRef ? " (from " + (o.libraryRef.name || "library") + ")" : o.sourceName ? " (" + o.sourceName + ")" : "")));
-      box.append(l);
-    }
-    const foot = ui.el("div", null, "lib-actions");
-    foot.append(ui.button("Cancel", () => d.close()), ui.button("Update", () => {
-      d.close(); done(older.filter(o => picks.get(o.id).checked).map(o => o.id));
-    }, null, "primary"));
-    d.append(box, foot); ui.show(d);
+    const K = WaffleUIKit, picks = older.map(o => [o, K.checkbox(o.name + (o.value ? " · " + o.value : "") + (o.libraryRef ? " (from " + (o.libraryRef.name || "library") + ")" : o.sourceName ? " (" + o.sourceName + ")" : ""))]);
+    WaffleShell.dialog({title: "Update parts from " + def.name,
+      body: [ui.el("p", "Placed parts of " + def.name + " are re-synced. Parts placed from these linked copies can also be moved to " + def.name + ":"), ...picks.map(([, box]) => box)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Update", role: "primary", run: () => { done(picks.filter(([, box]) => box.querySelector("input").checked).map(([o]) => o.id)); }}]});
   }
   // ------------------------------------------------------------------ status and health
   const STATE_MARK = {update: "●", edited: "✎", diverged: "◆", missing: "○"};
@@ -1876,20 +1909,22 @@ globalThis.WaffleLibrary = (() => {
   // The short badge for a libraryStatus() state; stateText() is its sentence (the badge's tooltip).
   const STATE_LABEL = {current: "Current", update: "Update", edited: "Edited", diverged: "Diverged", missing: "Missing", pending: "Not read"};
   const stateLabel = s => STATE_LABEL[s?.missing ? "missing" : s?.state] || "";
-  // Library › Check: health checks of the project library or a library source (WaffleLibraryStore.health).
+  // Library › Check: health checks of the project library or a library source (WaffleLibraryStore.health), in one
+  // banded dialog: a folder library's unloaded entries load first under a progress row, which the result replaces.
   // o.current: whether the host that asked still shows `lib` (default: the dock); o.reveal(id): show a project def.
+  const LEVEL = {error: ["Error", "danger"], warning: ["Warning", "warning"], info: ["Note", "info"]};
   function checkLibrary(ctx, lib, checked, o = {}) {
     const S = globalThis.WaffleLibraryStore;
     if (!S) { ctx.info?.("Library checks are unavailable in this build."); return null; }
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const K = WaffleUIKit, project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const title = "Check " + (lib ? lib.name : "project library");
     if (lib?.kind === "folder" && !checked && lib.defs.some(d => d.stub)) {
-      const d = ui.dialog("Check " + lib.name, "lib-small"), line = ui.el("p", "", "fe-note");
-      const actions = ui.el("div", null, "lib-actions"); actions.append(ui.button("Cancel", () => d.close()));
-      line.setAttribute("role", "status"); d.append(line, actions); ui.show(d);
+      const rows = lib.defs, bar = K.progress({value: 0, max: rows.length, label: "Checking components", detail: "0 of " + rows.length});
+      const d = WaffleShell.dialog({title, frame: "banded", body: [bar], actions: [{label: "Cancel", role: "dismiss", variant: "secondary"}]});
       const source = globalThis.WaffleLibrarySources;
       const shown = o.current || (() => !panel || panel.lib === lib && !panel.node.hidden);
       const current = () => d.open && (!ctx.currentProject || ctx.currentProject() === project) && shown() && source.library(lib.folder) === lib;
-      const rows = lib.defs, checked = new Map();
+      const found = new Map();
       // A duplicate-name check needs a content hash only for a repeated name/package.
       const seen = new Set(), repeated = new Set(), key = row => JSON.stringify([row.name?.trim().toLowerCase(), row.footprint?.name || row.package || ""]);
       for (const row of rows) { const k = key(row); if (seen.has(k)) repeated.add(k); seen.add(k); }
@@ -1897,54 +1932,52 @@ globalThis.WaffleLibrary = (() => {
         let last = -Infinity;
         for (let i = 0; i < rows.length && current(); i++) {
           if (performance.now() - last > 12) {
-            line.textContent = "Checking " + i + " of " + rows.length + " components…";
+            bar.set(i, i + " of " + rows.length);
             await new Promise(resolve => setTimeout(resolve, 0)); last = performance.now();
           }
           if (!current()) break;
           const row = rows[i];
           try {
             const full = await source.load(lib, row.id);
-            checked.set(row.id, {issues: S.health([full]).issues, hash: repeated.has(key(row)) ? S.contentHash(full) : null});
+            found.set(row.id, {issues: S.health([full]).issues, hash: repeated.has(key(row)) ? S.contentHash(full) : null});
           } catch (e) {
-            checked.set(row.id, {issues: [{level: "error", code: "unavailable", def: row.id, name: row.name, message: e.message}]});
+            found.set(row.id, {issues: [{level: "error", code: "unavailable", def: row.id, name: row.name, message: e.message}]});
           }
         }
-        const show = current(); if (d.open) d.close();
-        if (show) checkLibrary(ctx, lib, checked, o);
+        if (current()) d.update(checkResult(ctx, () => d, K, lib, project, S.health(lib.defs, {checked: found}), o));
+        else if (d.open) d.close();
       })().catch(e => { if (d.open) d.close(); ctx.info?.(e.message); });
       return d;
     }
-    const r = S.health(lib ? lib.defs : project.library, lib ? {checked} : {project});
-    const d = ui.dialog("Check " + (lib ? lib.name : "project library"), "lib-small"), box = ui.el("div", null, "lib-diff");
-    box.append(ui.el("p", r.counts.error + " error(s), " + r.counts.warning + " warning(s), " + r.counts.info + " note(s) in " + (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length + " components.", "fe-note"));
-    const t = ui.el("table", null, "ui-table se-table");
-    for (const x of r.issues.slice(0, 500)) {
-      const tr = ui.el("tr", null, "lib-health-" + x.level);
-      const name = ui.el("td");
-      if (x.def && !lib) name.append(ui.button(x.name, () => { d.close(); if (o.reveal) o.reveal(x.def); else if (panel) { panel.source = "project"; panel.selected = x.def; panel.render?.(); } }, "lib-mini")); else name.append(ui.el("span", x.name));
-      tr.append(ui.el("td", x.level), name, ui.el("td", x.message)); t.append(tr);
-    }
-    if (r.issues.length) box.append(t); else box.append(ui.el("p", "No issues found.", "fe-note"));
-    const foot = ui.el("div", null, "lib-actions");
-    if (!lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll) foot.append(ui.button("Store 3D models once", () => {
-      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return; }
-      d.close(); ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
-    }));
-    foot.append(ui.button("Close", () => d.close(), null, "primary"));
-    d.append(box, foot); ui.show(d);
-    return r;
+    let d = null;
+    const result = checkResult(ctx, () => d, K, lib, project, S.health(lib ? lib.defs : project.library, lib ? {checked} : {project}), o);
+    return d = WaffleShell.dialog({title, frame: "banded", ...result});
+  }
+  // The result's body, status and actions: one list row per issue, the component with the problem under it and its
+  // severity at the end; a project component's row shows it in the library (a press, Enter or Space on the row, or its
+  // book button). The counts are the status line; Close, the primary, has the focus (STANDARD: Initial focus).
+  function checkResult(ctx, dialog, K, lib, project, r, o) {
+    const S = globalThis.WaffleLibraryStore, reveal = x => { dialog().close(); if (o.reveal) o.reveal(x.def); else if (panel) { panel.source = "project"; panel.selected = x.def; panel.render?.(); } };
+    const shows = x => x.def && !lib;
+    const rows = r.issues.slice(0, 500).map(x => {
+      const [word, tone] = LEVEL[x.level] || [x.level, null];
+      // The book's press reaches the row, whose click shows the component.
+      const row = K.row({title: x.name, detail: x.message, meta: K.badge(word, tone), reveal: false,
+        actions: shows(x) ? [K.iconButton("book", "Show " + x.name + " in the library", {size: "sm"})] : []});
+      if (shows(x)) row.addEventListener("click", () => reveal(x));
+      return row;
+    });
+    const total = (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length;
+    const counts = [["error", "error"], ["warning", "warning"], ["info", "note"]].filter(([k]) => r.counts[k]).map(([k, word]) => count(r.counts[k], word));
+    const store = !lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll ? [{label: "Store 3D models once", role: "utility", run: () => {
+      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return false; }
+      ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
+    }}] : [];
+    return {body: [rows.length ? K.list(rows, {label: "Issues"}) : K.empty({text: "No issues found."})],
+      status: (counts.length ? counts.join(" · ") + " in " : "") + count(total, "component"),
+      actions: [...store, {label: "Close", role: "dismiss", focus: true}]};
   }
   // ------------------------------------------------------------------ library file dialogs
-  function showDiff(title, changes, apply, applyLabel = "Apply") {
-    const d = ui.dialog(title, "lib-small");
-    const box = ui.el("div", null, "lib-diff");
-    if (!changes.length) box.append(ui.el("p", "No differences.", "fe-note"));
-    else { const ul = ui.el("ul"); for (const c of changes.slice(0, 400)) ul.append(ui.el("li", c)); box.append(ul); if (changes.length > 400) box.append(ui.el("p", (changes.length - 400) + " more…", "fe-note")); }
-    const foot = ui.el("div", null, "lib-actions");
-    foot.append(ui.button("Cancel", () => d.close()), ui.button(applyLabel, () => { d.close(); apply(); }, null, "primary"));
-    d.append(box, foot); ui.show(d);
-    return d;
-  }
   async function readPortable(f,{signal}={}) {
     const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
     const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
@@ -2041,88 +2074,72 @@ globalThis.WaffleLibrary = (() => {
         portable = projection.toLegacy({documents:[],library:[def]},provenance).library[0];
       } catch (e) { ctx.info?.(e.message); return; }
     }
-    const list = sourceStore.list();
-    const d = ui.dialog("Save " + def.name + " to a library", "lib-small");
-    const sel = ui.el("select"); sel.setAttribute("aria-label", "Target library");
-    for (const l of list) sel.add(new Option(l.name + " (" + l.defs.length + ")", l.id));
-    sel.add(new Option("New library…", "@new"));
+    const list = sourceStore.list(), K = WaffleUIKit;
+    const sel = K.select([...list.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library"]], {label: "Target library"});
     if (def.libraryRef && list.some(l => l.id === def.libraryRef.library)) sel.value = def.libraryRef.library;
-    const name = ui.el("input"); name.placeholder = "Library name"; name.setAttribute("aria-label", "New library name"); name.value = "My parts";
-    const box = ui.el("div", null, "lib-diff");
-    const message = ui.el("p", null, "lib-error"); message.setAttribute("role", "status");
+    const name = K.field({value: "My parts", label: "New library name"}), rows = [K.propRow("Library", sel), K.propRow("Library name", name)];
     let reviewed;
     const target = () => sel.value === "@new" ? null : sourceStore.sources().find(l => l.id === sel.value);
-    function show() {
-      name.hidden = sel.value !== "@new"; box.replaceChildren();
+    // The body for the chosen library: a new entry is one sentence; a library's own copy lists what saving changes in it.
+    function body() {
+      rows[1].hidden = sel.value !== "@new";
       const lib = target(), ref = def.libraryRef, old = lib?.defs.find(x => x.id === (sameLibrary(lib, ref) ? ref.id : def.id));
       reviewed = lib;
-      const changes = old ? diffDefs(old, portable) : ["new entry " + def.name];
-      const ul = ui.el("ul"); for (const c of changes.slice(0, 300)) ul.append(ui.el("li", c)); box.append(ui.el("p", old ? "Changes to the library's copy:" : "Adds a new entry:", "fe-note"), ul);
+      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, portable).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
+        : ui.el("p", "Adds " + def.name + " to " + (lib ? lib.name : "a new library") + ".")];
     }
-    sel.onchange = show;
-    const foot = ui.el("div", null, "lib-actions");
-    const go = ui.button("Save and export .atrlib", async () => {
-      go.disabled = true;
-      try {
-        const lib = await writeSources(all => {
-          if (!d.open || ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.() ||
-              owner.library.find(x => x.id === def.id) !== def) throw Error("The project changed. Reopen Save to library for the current component.");
-          const create = sel.value === "@new";
-          let lib = create ? null : all.find(l => l.id === sel.value);
-          if (!create && (!lib || !sameSource(lib, reviewed))) { show(); throw changedSource(); }
-          if (create) { lib = {id: A.id(), name: name.value.trim() || "Library", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
-          let saved = false;
-          ctx.edit(() => {
-            saveToLibrary(lib, def, owner, portable);
-            lib.modified = true; storeSources(all); saved = true;
-          }, undefined, [{library: [def]}]);   // the project's copy records the library entry it now follows
-          return saved ? lib : null;
-        });
-        if (!lib) return;
-        d.close(); await exportLibrary(ctx, lib); done?.();
-      } catch (e) { message.textContent = e.message; }
-      finally { go.disabled = false; }
-    });
-    go.dataset.variant = "primary";
-    foot.append(ui.button("Cancel", () => d.close()), go);
-    d.append(ui.label("Library", sel), name, box, message, foot); ui.show(d); show();
+    const show = () => d.update({body: body()});
+    sel.addEventListener("change", show);
+    const d = WaffleShell.dialog({title: "Save " + def.name + " to a library", labelWidth: 120, body: body(),
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Save and export…", role: "primary", run: async () => {
+        try {
+          const lib = await writeSources(all => {
+            if (!d.open || ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.() ||
+                owner.library.find(x => x.id === def.id) !== def) throw Error("The project changed. Reopen Save to library for the current component.");
+            const create = sel.value === "@new";
+            let lib = create ? null : all.find(l => l.id === sel.value);
+            if (!create && (!lib || !sameSource(lib, reviewed))) { show(); throw changedSource(); }
+            if (create) { lib = {id: A.id(), name: name.value.trim() || "Library", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
+            let saved = false;
+            ctx.edit(() => {
+              saveToLibrary(lib, def, owner, portable);
+              lib.modified = true; storeSources(all); saved = true;
+            }, undefined, [{library: [def]}]);   // the project's copy records the library entry it now follows
+            return saved ? lib : null;
+          });
+          if (!lib) return false;
+          d.close(); await exportLibrary(ctx, lib); done?.();
+        } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
+      }}]});
   }
   // Settings → Library sources: the library files this browser knows, with their paths.
   function manageLibraries(ctx, done) {
-    const d = ui.dialog("Library sources", "lib-small");
-    const body = ui.el("div", null, "lib-sources");
-    function render() {
-      body.replaceChildren();
+    const K = WaffleUIKit, files = ui.el("div");
+    // After a change the focus stays in the list: on the row at `at`, or on Open library file… when none is left.
+    function render(at) {
       const list = sourceStore.list();
-      if (!list.length) body.append(ui.el("p", "No library files yet. Open a .atrlib file, or use Save to library on a project component.", "fe-note"));
-      const table = ui.el("table", null, "ui-table se-table");
-      const head = ui.el("tr"); for (const t of ["Library", "Path", "Parts", ""]) head.append(ui.el("th", t)); table.append(head);
-      for (const l of list) {
-        const tr = ui.el("tr");
-        tr.append(ui.el("td", l.name + (l.modified ? " •" : "")), ui.el("td", l.path || "(not saved)"), ui.el("td", String(l.defs.length)));
-        const td = ui.el("td");
-        if (canReload(l)) td.append(ui.button("Reload", () => reloadLibraryFile(ctx, l).then(() => { render(); done?.(); }), "lib-mini")); // native-library-reload-button
-        td.append(ui.button("Save…", () => exportLibrary(ctx, l).then(render), "lib-mini"), ui.button("Remove", () => writeSources(list => {
-          const i = list.findIndex(x => x.id === l.id);
-          if (!sameSource(list[i], l)) throw changedSource();
-          list.splice(i, 1); storeSources(list); render(); done?.();
-        }).catch(e => ctx.info?.(e.message)), "lib-mini"));
-        tr.append(td); table.append(tr);
-      }
-      if (list.length) body.append(table);
-      body.append(ui.el("p", "Each source keeps its file name or path and a copy of its components in this browser. Re-open a file to refresh it after it changes on disk. Library files never store API keys, tokens or passwords.", "fe-note"));
+      const rows = list.map(l => K.row({title: l.name + (l.modified ? " •" : ""), detail: l.path || "Not saved", meta: count(l.defs.length, "part"), actions: [
+        ...(canReload(l) ? [K.button("Reload", {size: "sm", run: () => reloadLibraryFile(ctx, l).then(() => { render(list.indexOf(l)); done?.(); })})] : []), // native-library-reload-button
+        K.button("Save…", {size: "sm", run: () => exportLibrary(ctx, l).then(() => render(list.indexOf(l)))}),
+        K.button("Remove", {size: "sm", run: () => writeSources(all => {
+          const i = all.findIndex(x => x.id === l.id);
+          if (!sameSource(all[i], l)) throw changedSource();
+          all.splice(i, 1); storeSources(all); render(i); done?.();
+        }).catch(e => ctx.info?.(e.message))})]}));
+      files.replaceChildren(rows.length ? K.list(rows, {label: "Library files"}) : K.empty({text: "No library files yet. Open a .atrlib file, or use Save to library on a project component."}));
+      if (at != null) queueMicrotask(() => (rows[Math.min(at, rows.length - 1)] || open).focus());
     }
-    const foot = ui.el("div", null, "lib-actions");
-    foot.append(ui.button("Open library file…", () => openLibraryFile(ctx).then(() => { render(); done?.(); })),
-      ui.button("New empty library", () => writeSources(list => {
-        list.push({id: A.id(), name: WaffleLibrary.uniqueName({library: list}, "New library"), defs: [], path: "", added: new Date().toISOString(), modified: true});
-        storeSources(list); render(); done?.();
-      }).catch(e => ctx.info?.(e.message))),
-      ui.button("Done", () => d.close(), null, "primary"));
-    if (globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker) {
-      foot.prepend(ui.button("KiCad 3D model folders…", () => folderUI(u => u.modelFolders())));
-    }
-    d.append(body, foot); ui.show(d); render();
+    const open = K.button("Open library file…", {variant: "quiet", size: "sm", run: () => openLibraryFile(ctx).then(() => { render(); done?.(); })});
+    const create = K.button("New empty library", {variant: "quiet", size: "sm", run: () => writeSources(list => {
+      list.push({id: A.id(), name: WaffleLibrary.uniqueName({library: list}, "New library"), defs: [], path: "", added: new Date().toISOString(), modified: true});
+      storeSources(list); render(list.length - 1); done?.();
+    }).catch(e => ctx.info?.(e.message))});
+    render();
+    WaffleShell.dialog({title: "Library sources", frame: "banded",
+      body: [K.section("Library files", {actions: [open, create]}, files),
+        ui.el("p", "Each source keeps its file name or path and a copy of its components in this browser. Re-open a file to refresh it after it changes on disk. Library files never store API keys, tokens or passwords.")],
+      actions: [...(globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker ? [{label: "KiCad 3D model folders…", role: "utility", run: () => { folderUI(u => u.modelFolders()); return false; }}] : []),
+        {label: "Close", role: "dismiss", focus: true}]}); // STANDARD: Initial focus, the primary
   }
   function focusPanel(ctx) {
     const p = togglePanel(ctx, true);
@@ -2160,7 +2177,7 @@ globalThis.WaffleLibrary = (() => {
   }
   function addAlternateFootprintDialog(ctx, def, done) {
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
-    const S = globalThis.WaffleLibraryStore, K = globalThis.WaffleUIKit;
+    const S = globalThis.WaffleLibraryStore;
     if (!S || !def) return;
     const existingNames = new Set(S.footprintsOf(def).map(f => String(f.name || "").trim().toUpperCase()));
     const choices = [];
@@ -2179,32 +2196,22 @@ globalThis.WaffleLibrary = (() => {
     }
     choices.sort((a, b) => a.label.localeCompare(b.label, "en", {numeric: true, sensitivity: "base"}));
     if (!choices.length) { ctx.info?.("No other footprints are available in the project library to attach."); return; }
-    const dlg = ui.dialog("Add alternate footprint — " + def.name, "lib-small");
-    const sel = K?.select
-      ? K.select(choices.map(c => [c.id, c.label]), {value: choices[0].id, label: "Footprint"})
-      : (() => { const s = ui.el("select", null, "ui-field"); s.setAttribute("aria-label", "Footprint"); for (const c of choices) s.add(new Option(c.label, c.id)); return s; })();
-    const makeActive = K?.checkbox ? K.checkbox("Set as default footprint", {checked: false}) : null;
-    const body = ui.el("div", null, "lib-family-body");
-    body.append(K?.propRow ? K.propRow("Footprint", sel) : ui.label("Footprint", sel));
-    if (makeActive) body.append(makeActive);
-    const err = ui.el("p", null, "lib-error"); err.setAttribute("role", "status");
-    const foot = ui.el("div", null, "lib-actions");
-    const addBtn = ui.button("Add footprint", () => {
-      const pick = choices.find(c => c.id === sel.value);
-      if (!pick) return;
-      try {
-        const live = project.library.find(d => d.id === def.id);
-        if (!live) throw Error("This component is no longer in the project library.");
-        const next = JSON.parse(JSON.stringify(live));
-        S.addFootprint(next, pick.fp, {activate: !!makeActive?.querySelector?.("input")?.checked});
-        if (!commitDef(ctx, next)) return;
-        dlg.close();
+    const K = WaffleUIKit;
+    const sel = K.select(choices.map(c => [c.id, c.label]), {value: choices[0].id, label: "Footprint"});
+    const makeActive = K.checkbox("Set as default footprint", {checked: false});
+    const d = WaffleShell.dialog({title: "Add alternate footprint to " + def.name, labelWidth: 120,
+      body: [K.propRow("Footprint", sel), K.propRow("", makeActive)],
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Add footprint", role: "primary", run: () => {
+        const pick = choices.find(c => c.id === sel.value);
+        try {
+          const live = project.library.find(x => x.id === def.id);
+          if (!live) throw Error("This component is no longer in the project library.");
+          const next = JSON.parse(JSON.stringify(live));
+          S.addFootprint(next, pick.fp, {activate: makeActive.querySelector("input").checked});
+          if (!commitDef(ctx, next)) return false;
+        } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
         done?.();
-      } catch (e) { err.textContent = e.message; }
-    }, null, "primary");
-    foot.append(ui.button("Cancel", () => dlg.close()), addBtn);
-    dlg.append(body, err, foot);
-    ui.show(dlg);
+      }}]});
   }
   const finishEditorCommit = (ctx, kind) => (made, place) => {
     if (!commitDef(ctx, made)) return false;
@@ -2287,5 +2294,5 @@ globalThis.WaffleLibrary = (() => {
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
-    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, showDiff, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
+    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
 })();

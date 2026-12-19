@@ -66,7 +66,7 @@ globalThis.WaffleDRCFixes = (() => {
     for (const i of items) {
       if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .5, h: i.h || i.diameter || .5, angle: i.angle || 0, net: i.net || "", layer: i.layer || "Top", drill: i.drill || 0, item: i});
       else if (i.kind === "part") {
-        const d = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(d, i) : d?.footprint; if (!fp) continue;
+        const d = A().placedDefinition(defs, i, doc); if (!d?.footprint) continue;
         for (const p of A().pins(i, d, "pcb")) out.push({at: p.at, w: p.w || p.diameter || .5, h: p.h || p.diameter || .5, angle: (p.angle || 0) + (i.angle || 0), net: i.pinNets?.[p.number] ?? p.net ?? "",
           layer: p.drill > 0 ? "Multi" : p.layer || i.layer || "Top", drill: p.drill || 0, part: i, number: String(p.number)});
       }
@@ -207,7 +207,7 @@ globalThis.WaffleDRCFixes = (() => {
     return out;
   }
   function courtyardOf(doc, defs, i, court) {
-    const d = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(d, i) : d?.footprint;
+    const d = defs.get(i.def), fp = A().placedFootprint(defs, i, doc);
     const origDef = d?.mirrorOf ? defs.get(d.mirrorOf) : null;
     const origFp = origDef ? (A().resolveFootprint ? A().resolveFootprint(origDef, i) : origDef.footprint) : null;
     if (!fp?.pads?.length || court(fp) || court(origFp)) return null;
@@ -621,6 +621,8 @@ globalThis.WaffleDRCFixes = (() => {
   const fixLabel = v => hasFix(v) ? LABEL[v.type] : "";
 
   // Runs a fix on copies and re-checks the region it changed.
+  // A finding's identity across two checks of a board: its type and the pair of objects it names (fix previews, run_drc's change).
+  const findingKey = x => x.type + "|" + [x.id, x.otherId].filter(Boolean).sort().join("|");
   function preview(doc, defs, rules, v, fix) {
     const d = {...doc, items: doc.items.map(i => clone(i))}, lib = new Map();
     if (fix.lib) {
@@ -643,12 +645,11 @@ globalThis.WaffleDRCFixes = (() => {
       try { list = list.concat(checks(dd, df)); } catch { /* none */ }
       return list;
     };
-    const key = x => x.type + "|" + [x.id, x.otherId].filter(Boolean).sort().join("|");
     const near = x => (x.at && v.at && dist(x.at, v.at) < 3) || x.id === v.id || x.id === v.otherId;
     const before = check(doc, defs).filter(near), after = check(d, defs2).filter(near);
-    const had = new Set(before.map(key));
-    const remaining = after.filter(x => key(x) === key(v) || x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.otherId || x.otherId === v.otherId || x.id === v.otherId));
-    const introduced = after.filter(x => !had.has(key(x)));
+    const had = new Set(before.map(findingKey));
+    const remaining = after.filter(x => findingKey(x) === findingKey(v) || x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.otherId || x.otherId === v.otherId || x.id === v.otherId));
+    const introduced = after.filter(x => !had.has(findingKey(x)));
     return {doc: d, defs: defs2, lib, clears: !remaining.length, remaining, introduced, ok: !remaining.length && !introduced.length};
   }
   // Applies a fix to the live document (and library); call inside one editor edit.
@@ -673,7 +674,7 @@ globalThis.WaffleDRCFixes = (() => {
     } else if (i.kind === "via") { ctx.beginPath(); ctx.arc(i.x, i.y, (i.diameter || .6) / 2, 0, Math.PI * 2); ctx.fill(); }
     else if (i.kind === "pad") { ctx.save(); ctx.translate(i.x, i.y); ctx.rotate((i.angle || 0) * Math.PI / 180); ctx.fillRect(-(i.w || .5) / 2, -(i.h || .5) / 2, i.w || .5, i.h || .5); ctx.restore(); }
     else if (i.kind === "part") {
-      const def = defs.get(i.def), fp = A().resolveFootprint ? A().resolveFootprint(def, i) : def?.footprint; if (!fp) return;
+      const def = defs.get(i.def), fp = A().placedFootprint(defs, i); if (!fp) return;
       ctx.lineWidth = 1.5 * px;
       for (const s of fp.shapes || []) if (s.points?.length > 1) { const pts = s.points.map(p => A().world(p, i)); ctx.lineWidth = Math.max(s.width || 0, 1.5 * px); ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]); if (s.closed) ctx.closePath(); ctx.stroke(); }
       for (const p of padsOf({items: [i]}, defs)) { ctx.save(); ctx.translate(p.at[0], p.at[1]); ctx.rotate(p.angle * Math.PI / 180); ctx.lineWidth = 1.5 * px; ctx.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore(); }
@@ -714,10 +715,9 @@ globalThis.WaffleDRCFixes = (() => {
       e.preventDefault(); e.stopPropagation(); closePop({restoreFocus: pop.contains(e.target)});
     }
   }
-  // The fix list for a violation: one button per fix, preview on hover or focus, click applies.
-  // Returns {list, status, first} or null when no fix applies. Shared by the popover and the
-  // inspector (onApply runs before the fix is applied, e.g. to close the popover).
-  function build(v, {onApply = null} = {}) {
+  // The fixes for a violation, best first, with their previews: {list, verdict, show}, or null when no fix applies.
+  // show(f) previews f on the board and returns its verdict. Shared by the popover and the inspector.
+  function plan(v) {
     const d = host.doc(); if (d?.kind !== "pcb" || !v) return null;
     const defs = host.defs(), rules = rulesOf(d), fixes = fixesFor(d, defs, rules, v);
     if (!fixes.length) return null;
@@ -728,59 +728,95 @@ globalThis.WaffleDRCFixes = (() => {
     const sorted = fixes.map(f => [rank(f), f]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
     // Of the nudge variants keep the smallest that works.
     const list = sorted.filter((f, i) => !/^nudge-/.test(f.id) || !sorted.slice(0, i).some(g => /^nudge-/.test(g.id) && g.track === f.track && rank(g) <= rank(f)));
-    const status = el("p", null, "drc-fix-status"); status.setAttribute("role", "status");
-    const preview_ = f => {
+    const show_ = f => {
       const x = verdict(f);
       show = {doc: x.doc, base: d, fix: f, verdict: x, defs: x.defs, defs0: defs, lib: x.lib};
-      status.textContent = (x.ok ? "Preview: clears the violation." : x.clears ? "Preview: clears it, but adds " + x.introduced.length + " other violation" + (x.introduced.length === 1 ? "" : "s") + "." : "Preview: would still violate (" + (x.remaining[0]?.actual != null ? x.remaining[0].actual.toFixed(3) + " mm" : "unchanged") + ").") + " " + (f.detail || "");
-      status.dataset.state = x.ok ? "ok" : x.clears ? "warn" : "bad";
       host.redraw();
+      return x;
     };
-    const box = el("div", null, "drc-fix-list");
-    for (const f of list) {
-      const x = verdict(f), b = el("button", null, "drc-fix-button ui-button"); b.type = "button";
-      const tag = el("span", "Fix", "ui-badge"); tag.dataset.tone = "accent";
-      b.append(tag, el("span", f.label), el("span", x.ok ? "✓" : x.clears ? "!" : "✕", "drc-fix-verdict"));
-      b.dataset.state = x.ok ? "ok" : x.clears ? "warn" : "bad";
-      b.title = (x.ok ? "Clears the violation. " : x.clears ? "Clears it but adds other violations. " : "Does not clear it. ") + (f.detail || "");
-      b.onpointerenter = b.onfocus = () => preview_(f);
-      b.onclick = () => { onApply?.(); run(v, f); };
-      box.append(b);
-    }
-    return {list: box, status, first: () => preview_(list[0])};
+    return {base: d, list, verdict, show: show_};
   }
+  const stateOf = x => x.ok ? "ok" : x.clears ? "warn" : "bad";
+  const remaining = x => x.remaining[0]?.actual != null ? x.remaining[0].actual.toFixed(3) + " mm" : "unchanged";
   // Inline fix list for the Violation inspector: an element, or null when no fix applies.
   function panel(h, v) {
     host ||= h;
     closePop();
-    const b = build(v);
-    if (!b) return null;
+    const p = plan(v);
+    if (!p) return null;
+    const status = el("p", null, "drc-fix-status"); status.setAttribute("role", "status");
+    const preview_ = f => {
+      const x = p.show(f);
+      status.textContent = (x.ok ? "Preview: clears the violation." : x.clears ? "Preview: clears it, but adds " + x.introduced.length + " other violation" + (x.introduced.length === 1 ? "" : "s") + "." : "Preview: would still violate (" + remaining(x) + ").") + " " + (f.detail || "");
+      status.dataset.state = stateOf(x);
+    };
+    const box = el("div", null, "drc-fix-list");
+    for (const f of p.list) {
+      const x = p.verdict(f), b = el("button", null, "drc-fix-button ui-button"); b.type = "button";
+      const tag = el("span", "Fix", "ui-badge"); tag.dataset.tone = "accent";
+      b.append(tag, el("span", f.label), el("span", x.ok ? "✓" : x.clears ? "!" : "✕", "drc-fix-verdict"));
+      b.dataset.state = stateOf(x);
+      b.title = (x.ok ? "Clears the violation. " : x.clears ? "Clears it but adds other violations. " : "Does not clear it. ") + (f.detail || "");
+      b.onpointerenter = b.onfocus = () => preview_(f);
+      b.onclick = () => run(v, f);
+      box.append(b);
+    }
     const wrap = el("div", null, "drc-fix-panel");
-    wrap.append(b.list, b.status, el("small", "Hover or focus a fix to preview it · click to apply (one undo step)", "drc-fix-note"));
-    b.first();
+    wrap.append(box, status, el("small", "Hover or focus a fix to preview it · click to apply (one undo step)", "drc-fix-note"));
+    preview_(p.list[0]);
     return wrap;
   }
   // The popover (Messages "Fix" button, context menu, Altium-style click): opened only on an explicit click.
+  // A library popover: the rule as its title, the measurement as a danger status line, one row per fix with its
+  // verdict as the row's meta; the previewed fix is the selected row. Hover or focus previews, a click or Enter applies.
+  let opening = 0;
   function offer(h, v, at) {
     host ||= h;
     const switching = !!pop;
     closePop({instant:true});
-    const b = build(v, {onApply: () => closePop({restoreFocus: true})});
-    if (!b) return false;
-    popTrigger = at?.trigger || (document.activeElement !== document.body ? document.activeElement : null);
-    pop = el("div", null, "drc-fix-pop ui-popover"); pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Suggested fixes");
-    const md = globalThis.WaffleDRCMarkers?.describe?.(v, host.units?.() || "mm");
-    pop.append(el("strong", md?.title || v.ruleName || v.type), el("span", md?.measured || v.detail || "", "drc-fix-measure"));
-    const foot = el("div", null, "drc-fix-foot"), cancel = el("button", "Cancel", "drc-fix-cancel ui-button"); cancel.type = "button"; cancel.onclick = () => closePop({restoreFocus: true});
-    foot.append(el("small", "Hover to preview · click to apply (one undo step)"), cancel);
-    pop.append(b.list, b.status, foot);
-    document.body.append(pop);
-    const r = pop.getBoundingClientRect(), x = at?.x ?? innerWidth / 2, y = at?.y ?? innerHeight / 2;
-    pop.style.left = Math.max(6, Math.min(x + 12, innerWidth - r.width - 6)) + "px"; pop.style.top = Math.max(6 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(y + 12, innerHeight - r.height - 6)) + "px"; // below the title bar
-    b.first();
-    b.list.querySelector("button")?.focus({preventScroll: true});
-    document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc, true);
-    globalThis.WaffleSurfaceMotion?.popover(pop, true, {instant:switching});
+    const p = plan(v);
+    if (!p) return false;
+    const trigger = at?.trigger || (document.activeElement !== document.body ? document.activeElement : null), ticket = ++opening;
+    const open = K => {
+      if (ticket !== opening || host.doc() !== p.base) return;
+      const md = globalThis.WaffleDRCMarkers?.describe?.(v, host.units?.() || "mm");
+      const choose = row => { for (const r of list.children) r.setAttribute("aria-selected", String(r === row)); };
+      const rows = p.list.map(f => {
+        const x = p.verdict(f), meta = el("span", null, "ui-row-meta");
+        meta.append(K.dot(x.ok ? "success" : x.clears ? "warning" : "danger"), " " + (x.ok ? "Clears" : x.clears ? "Adds " + x.introduced.length : "Still fails"));
+        const row = K.row({title: f.label, detail: f.detail || null, meta, selected: false});
+        row.dataset.state = stateOf(x);
+        row.title = (x.ok ? "Clears the violation. " : x.clears ? "Clears it but adds other violations. " : "Does not clear it (" + remaining(x) + "). ") + (f.detail || "");
+        row.addEventListener("pointerenter", () => { p.show(f); choose(row); });
+        row.addEventListener("focus", () => { p.show(f); choose(row); });
+        row.addEventListener("click", () => { closePop({restoreFocus: true}); run(v, f); });
+        return row;
+      });
+      const list = K.list(rows, {label: "Suggested fixes"});
+      // describe() titles a marker "<rule name> · <rule kind>": the kind once when the rule has no name of its own.
+      const [name, kind] = (md?.title || v.ruleName || v.type).split(" · ");
+      pop = K.popover({title: kind && kind !== name ? name + " · " + kind : name, body: [K.statusLine(md?.measured || v.detail || "", {tone: "danger"}), list],
+        status: "Hover to preview · click to apply (one undo step)", onClose: () => closePop({restoreFocus: true})});
+      pop.classList.add("drc-fix-pop"); pop.setAttribute("aria-label", "Suggested fixes"); pop.removeAttribute("aria-labelledby");
+      // Tab stays in the popover (its × and the fix list) until it closes: the library popover leaves it to the page.
+      pop.addEventListener("keydown", e => {
+        if (e.key !== "Tab" || e.defaultPrevented) return;
+        const stops = [pop.querySelector(".ui-popover-head .ui-close"), list.querySelector('[tabindex="0"]')].filter(Boolean);
+        const at = stops.indexOf(document.activeElement);
+        e.preventDefault();
+        stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+      });
+      popTrigger = trigger;
+      document.body.append(pop);
+      const r = pop.getBoundingClientRect(), x = at?.x ?? innerWidth / 2, y = at?.y ?? innerHeight / 2;
+      pop.style.left = Math.max(6, Math.min(x + 12, innerWidth - r.width - 6)) + "px"; pop.style.top = Math.max(6 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(y + 12, innerHeight - r.height - 6)) + "px"; // below the title bar
+      p.show(p.list[0]); choose(rows[0]);
+      rows[0].focus({preventScroll: true});
+      document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc, true);
+      globalThis.WaffleSurfaceMotion?.popover(pop, true, {instant:switching});
+    };
+    const K = globalThis.WaffleUIKit;
+    if (K) open(K); else globalThis.WaffleLazy.need("WaffleUIKit").then(open);
     return true;
   }
   function run(v, f) {
@@ -830,5 +866,5 @@ globalThis.WaffleDRCFixes = (() => {
   let lastPointer = null;
   if (typeof window !== "undefined") window.addEventListener("contextmenu", e => { lastPointer = {x: e.clientX, y: e.clientY}; }, true);
   const fix = (h, v) => offer(h, v, lastPointer) || h?.info?.("No automatic fix applies to this violation.");
-  return Object.freeze({checks, extras, danglingEnds, hasCourtyard, augment, online, fixesFor, preview, apply, hasFix, canFix: hasFix, fix, hint, fixLabel, clipOut, offer, panel, clearPreview, decorate, EXTRA, attach});
+  return Object.freeze({checks, extras, danglingEnds, hasCourtyard, augment, online, fixesFor, findingKey, preview, apply, hasFix, canFix: hasFix, fix, hint, fixLabel, clipOut, offer, panel, clearPreview, decorate, EXTRA, attach});
 })();

@@ -137,21 +137,21 @@ globalThis.WaffleSourceCopy = (() => {
       if (!after && !review && target.kind === "pcb" && /^(?:tracks6|arcs6|vias6|components6)\/data#\d+$/.test(item.sourceRecord || "") && item.sourcePour == null) return [];
       if (!after && !review && target.kind === "schematic" && item.kind === "part" && item.schSource?.role === "part") return [];
       if (!after && !review && item.kind === "part") { recordBlocker({kind:"restore-removal",original:item,restoreId:missingBindings.get(key),restoreDefId:origDefFor(item),message:footprintChange("removed",item)}); return []; }
-      if (!after) { recordBlocker({kind:"restore-removal",original:item,restoreId:missingBindings.get(key),message:describe(item)+" was added or removed (no unique retained record). Removed "+item.kind+"s cannot be written to this Altium source format yet. Undo this change, or export as KiCad / Save as Waffle Project."}); return []; }
+      if (!after) { recordBlocker({kind:"restore-removal",original:item,restoreId:missingBindings.get(key),message:describe(item)+" was added or removed (no unique retained record). Removed "+item.kind+"s cannot be written to this Altium source format yet. Undo this change, or export as KiCad / Save as Waffle project."}); return []; }
       if (item.kind !== "part") return [{...item,id}];
       const afterDef = library.find(d=>d.id===after.def);
       const flipped = (after.layer === "Bottom") !== (item.layer === "Bottom");
       if (flipped) { flippedIds.add(id); if (item.sourceRecord) flippedKeys.add(item.sourceRecord); }
       const origId = flipped && afterDef?.mirrorOf && libraryIds.has(afterDef.mirrorOf) ? afterDef.mirrorOf : libraryIds.has(after.def) ? after.def : null;
       if (!origId || !libraryIds.has(origId))
-        { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:afterDef?.mirrorOf||origDefFor(item),message:"The source library binding for "+describe(after)+" changed. Restore its original component definition, or export as KiCad / Save as Waffle Project."}); return []; }
+        { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:afterDef?.mirrorOf||origDefFor(item),message:"The source library binding for "+describe(after)+" changed. Restore its original component definition, or export as KiCad / Save as Waffle project."}); return []; }
       if (definitions.has(item.def) && definitions.get(item.def) !== origId)
-        { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:origDefFor(item),message:"The source library binding for "+describe(after)+" changed. Restore its original component definition, or export as KiCad / Save as Waffle Project."}); return []; }
+        { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:origDefFor(item),message:"The source library binding for "+describe(after)+" changed. Restore its original component definition, or export as KiCad / Save as Waffle project."}); return []; }
       definitions.set(item.def,origId);
       return [{...item,id,def:origId}];
     });
     if (blockers?.length) return {doc:target,library,blockers};
-    if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed. Restore the original component definition, or export as KiCad / Save as Waffle Project.");
+    if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed. Restore the original component definition, or export as KiCad / Save as Waffle project.");
     const original = {...alignedBase,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
     const source = {...Waffle.project("Source",defs),documents:[original],signals:{signals:[],tags:[]}};
@@ -221,9 +221,13 @@ globalThis.WaffleSourceCopy = (() => {
         ...(Array.isArray(item.boardLabels) && {boardLabels: mirrorTextRows(item.boardLabels)}),
         ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: mirrorTextRows(item.hiddenBoardLabels)})
       })};
-    const cleanTarget = withoutRepours(target, repoured);
-    const [cleanOriginal, cleanStored] = alignSourcePours(mirLabels(withoutRepours(original, repoured)),
-      mirLabels(withoutRepours(resolved(stored.documents[0], target), repoured)), cleanTarget);
+    // The editor's own repours (repouredOwners, as verifyDocument finds them) leave the alignment too: a
+    // project whose numbers are the native file's (a reopened save, a quantised import) restores its other
+    // source islands from the original only once those line up.
+    const repours = target.kind === "pcb" ? new Set([...repoured, ...repouredOwners(original, target)]) : repoured;
+    const cleanTarget = withoutRepours(target, repours);
+    const [cleanOriginal, cleanStored] = alignSourcePours(mirLabels(withoutRepours(original, repours)),
+      mirLabels(withoutRepours(resolved(stored.documents[0], target), repours)), cleanTarget);
     const doc = fromNative(cleanOriginal, cleanStored, cleanTarget);
     if (review) {
       delete doc.sourceSha256;
@@ -263,6 +267,8 @@ globalThis.WaffleSourceCopy = (() => {
         else if(out.net!==peer.net)mut().net=peer.net;
       }else if(out.net===""&&!Object.hasOwn(peer,"net"))delete mut().net;
       if(out.angle===0&&!Object.hasOwn(peer,"angle"))delete mut().angle;
+      // Earlier imports gave a footprint via its component's angle; a via has no rotation.
+      if(out.kind==="via"&&peer.kind==="via"&&out.angle===0&&peer.angle!==undefined)mut().angle=peer.angle;
       if(out.shape==="custom"&&peer.shape==="custom"&&Array.isArray(out.poly)&&Array.isArray(peer.poly)){
         const b=Waffle.bounds(peer.poly);
         if(b){
@@ -304,6 +310,8 @@ globalThis.WaffleSourceCopy = (() => {
       else if(out.mirror===false&&!Object.hasOwn(saved,"mirror"))out=without(out,new Set(["mirror"]));
       return out;
     }
+    // Earlier imports left a pour's own tracks without the pour's net.
+    if(original.kind==="track"&&original.sourcePour!=null&&saved?.sourcePour===original.sourcePour&&saved.net===""&&original.net)return {...original,net:""};
     if(original.kind!=="polygon")return original;
     const optional=["sourcePourOver"];
     if(original.fillMode!=="hatched")optional.push("hatchPitch");
@@ -346,8 +354,8 @@ globalThis.WaffleSourceCopy = (() => {
   const footprintChange = (how,i) => (how==="added" ?
     "The document contains a new or unlinked footprint "+(i.ref||describe(i))+" (placed or duplicated in Waffle)." :
     "Footprint "+(i.ref||describe(i))+" was removed.")+
-    " Its texts are named by index in WideStrings6 and its glyphs in LettersGeometry, so adding a footprint cannot be written to this Altium source format yet. Undo this edit, or export as KiCad / Save as Waffle Project.";
-  const flippedFootprint = i => "Footprint "+(i.ref||describe(i))+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet. Flip it back, or export as KiCad / Save as Waffle Project.";
+    " Its texts are named by index in WideStrings6 and its glyphs in LettersGeometry, so adding a footprint cannot be written to this Altium source format yet. Undo this edit, or export as KiCad / Save as Waffle project.";
+  const flippedFootprint = i => "Footprint "+(i.ref||describe(i))+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet. Flip it back, or export as KiCad / Save as Waffle project.";
   function innerCount(doc, defs) {
     try {
       const l = globalThis.WaffleStackup?.copperLayers?.(doc, defs);
@@ -711,7 +719,7 @@ globalThis.WaffleSourceCopy = (() => {
       const value=(d,other,isBefore)=>field==="pcbDrawing"?sourceDrawing(isBefore?projectAnnotations(d[field],flippedParts,renamed,removedParts):projectAnnotations(d[field],null,null,removedParts),hatch,repoured):field==="bodyModels"?
         modelDescriptors(d.bodyModels,other.bodyModels):d[field];
       const a=value(before,after,true),b=value(after,before,false);
-      if(!(field==="pcbDrawing"?equalSourceDrawing(a,b,rotatedKeys,addedPartRecords):equal(a,b)))throw Error("The "+field+" field changed. It cannot be written to this Altium source format yet. Revert that change, or export as KiCad / Save as Waffle Project.");
+      if(!(field==="pcbDrawing"?equalSourceDrawing(a,b,rotatedKeys,addedPartRecords):equal(a,b)))throw Error("The "+field+" field changed. It cannot be written to this Altium source format yet. Revert that change, or export as KiCad / Save as Waffle project.");
     }
   }
   function assertDefinition(source,target,label) {
@@ -1001,6 +1009,8 @@ globalThis.WaffleSourceCopy = (() => {
       // An object drawn in Waffle acquires source styling on its first native export.
       const ignored = new Set(itemFields);
       if (newRecord && !i.schPaint) ignored.add("schPaint");
+      // A new automatic junction is written as an Altium junction, which has no such mark (sch-patch.js).
+      if (newRecord && i.kind === "junction") ignored.add("auto");
       if (newRecord && i.kind === "part" && doc.kind === "schematic") {
         for (const f of ["refAt", "valueAt", "showRef", "showValue", "paramShow", "parameters", "altiumSourceId"]) if (!Object.hasOwn(i, f)) ignored.add(f);
         ignored.add("footprintName");
@@ -1019,7 +1029,7 @@ globalThis.WaffleSourceCopy = (() => {
         }
       }
       if (newRecord && i.kind === "part" && doc.kind === "pcb") {
-        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId"); ignored.add("footprintName");
+        ignored.add("hiddenBoardLabels"); ignored.add("boardLabels"); ignored.add("altiumSourceId"); ignored.add("altiumSourcePath"); ignored.add("footprintName");
         for (const f of ["showRef", "showValue", "designator", "refAt", "valueAt"]) if (!Object.hasOwn(i, f)) ignored.add(f);
       }
       let expectedItem = i, actualItem = actual ? sourceItemProjection(actual, i) : null;
@@ -1072,7 +1082,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(i.kind==="part"){
         const expected=defs.get(i.def),observed=reopened.defs.get(actual.def);
         if (newRecord) {
-          const expFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expected, i) : expected?.footprint;
+          const expFp = Waffle.placedFootprint(defs, i, doc);
           const ok = doc.kind === "pcb"
             ? equalAddedPcbFootprint(expFp, observed?.footprint, i.layer === "Bottom" ? "Bottom" : "Top", tol, i.pinNets)
             : equalAddedSchSymbol(expected, observed, i, tol);
@@ -1286,7 +1296,7 @@ globalThis.WaffleSourceCopy = (() => {
       const removals=[];
       for (const [key, item] of before) if (!current.has(key)) {
         if (activeDoc.kind!=="pcb" && !(activeDoc.kind==="schematic" && item.kind==="part" && item.schSource?.role==="part")) {
-          record({kind:"restore-removal",original:item,message:describe(item)+" was added or removed without a matching record. Removed "+item.kind+"s cannot be written to this Altium source format yet. Undo this change, or export as KiCad / Save as Waffle Project."});
+          record({kind:"restore-removal",original:item,message:describe(item)+" was added or removed without a matching record. Removed "+item.kind+"s cannot be written to this Altium source format yet. Undo this change, or export as KiCad / Save as Waffle project."});
           continue;
         }
         removals.push(item);
@@ -1298,7 +1308,7 @@ globalThis.WaffleSourceCopy = (() => {
       for(const [key,after] of current){
         const original=before.get(key);
         if(!original || original.kind!==after.kind){
-          record(original ? {kind:"revert-item",original,after,message:"A source record was replaced or could not be matched: "+describe(after)+". Revert that object, or export as KiCad / Save as Waffle Project."} : {kind:"fatal",message:"A source record was replaced or could not be matched: "+describe(after)+"."});
+          record(original ? {kind:"revert-item",original,after,message:"A source record was replaced or could not be matched: "+describe(after)+". Revert that object, or export as KiCad / Save as Waffle project."} : {kind:"fatal",message:"A source record was replaced or could not be matched: "+describe(after)+"."});
           continue;
         }
         originalById.set(after.id, original);

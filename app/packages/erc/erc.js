@@ -21,7 +21,7 @@ globalThis.WaffleERC = (() => {
     {id:"unconnectedPins", group:"Nets", name:"Unconnected pins", level:"Warning",
       help:"A visible pin is not connected to a wire, pin or net label. Pins marked No ERC are skipped."},
     {id:"singlePinNets", group:"Nets", name:"Nets with only one pin", level:"Warning",
-      help:"A named or wired net reaches only one pin in the project."},
+      help:"A net reaches only one component pin in the whole project. Net labels, ports, sheet entries and power ports name a net but are not pins, so a pin wired only to a port whose sheet entry is not yet wired on the parent sheet is reported."},
     {id:"multipleNames", group:"Nets", name:"Nets with multiple names", level:"Warning",
       help:"One connected net carries different net labels or power port names."},
     {id:"netTies", group:"Nets", name:"Net tie problems", level:"Error",
@@ -35,7 +35,7 @@ globalThis.WaffleERC = (() => {
     {id:"danglingWires", group:"Nets", name:"Unconnected wires", level:"Warning",
       help:"A wire end does not reach a pin, wire, junction, net label or No ERC marker."},
     {id:"noDriver", group:"Nets", name:"Nets with no driving source", level:"Warning",
-      help:"A net with input pins has no output, bidirectional, power or open-collector/emitter pin, power port or port."},
+      help:"A net has input pins but no pin that drives it: output, bidirectional, power, open-collector, open-emitter, high-impedance or untyped. Passive pins (resistors, capacitors, crystals) do not drive. Nets named by a power port, port or off-sheet connector, or reaching a sheet entry, are not checked. When the input is driven through a passive part, set the pin's type or place a No ERC marker."},
     {id:"duplicateGate", group:"Components", name:"Gate placed more than once", level:"Error",
       help:"Two placed parts use the same gate (unit) of one multi-gate component."},
     {id:"missingPowerGate", group:"Components", name:"Power gate not placed", level:"Error",
@@ -47,7 +47,7 @@ globalThis.WaffleERC = (() => {
     {id:"duplicatePinNumbers", group:"Components", name:"Duplicate pin numbers", level:"Error",
       help:"A placed component symbol defines two or more pins with the same pin number in the same display mode."},
     {id:"offGrid", group:"Documents", name:"Off-grid objects", level:"Warning",
-      help:"An electrical object or pin endpoint does not lie on the sheet's electrical grid."},
+      help:"An electrical object or pin endpoint does not lie on the sheet's snap grid."},
     {id:"boardMismatch", group:"Documents", name:"Components missing from schematic or board", level:"Warning",
       help:"A component is placed on only one side of a linked schematic and board."},
     {id:"missingSheet", group:"Documents", name:"Sheet symbols without a child sheet", level:"Error",
@@ -177,6 +177,37 @@ globalThis.WaffleERC = (() => {
   const isPortItem = i => SO()?.isPort ? SO().isPort(i) : !!i && (i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port");
   const pushMap = (m, k, v) => { let a = m.get(k); if (!a) m.set(k, a = []); a.push(v); };
   const POINT_OFFGRID_KINDS = new Set(["junction", "netlabel", "power", "port", "offsheet", "busentry", "directive"]);
+  // The offGrid check, for ERC and the authoring commands that warn instead of snapping: a point is off the sheet grid
+  // (doc.grid, 1.27 mm unset) when a coordinate is more than 0.1 µm from a multiple. Electrical parts are judged by
+  // the pins pinsOf gives (by their origin without any), wires and buses by their vertices, the point kinds by their
+  // point; skip(point) exempts a point. -> [{item, at, pins?: the off-grid pins}]
+  const offGridOf = doc => doc.grid ?? 1.27;
+  const offGridPoint = (grid, pt) => Math.abs(pt[0] - Math.round(pt[0] / grid) * grid) > 1e-4 || Math.abs(pt[1] - Math.round(pt[1] / grid) * grid) > 1e-4;
+  function offGrid(doc, items, defs, /** @type {{pinsOf?: (item: any) => any[] | undefined, skip?: (pt: number[]) => boolean}} */ {pinsOf = i => A.pins(i, defs.get(i.def), "schematic").filter(q => !q.hidden), skip = () => false} = {}) {
+    const grid = offGridOf(doc), off = pt => offGridPoint(grid, pt) && !skip(pt), out = [];
+    if (!(grid > 0)) return out;
+    for (const i of items) {
+      if (i.kind === "part") {
+        if (SO()?.notElectrical?.(i, defs.get(i.def))) continue;
+        const pins = pinsOf(i), bad = pins?.filter(q => off(q.at));
+        if (bad?.length) out.push({item: i, at: bad[0].at, pins: bad});
+        else if (!pins?.length && Number.isFinite(i.x) && Number.isFinite(i.y) && off([i.x, i.y])) out.push({item: i, at: [i.x, i.y]});
+      } else if ((i.kind === "wire" || i.kind === "bus") && Array.isArray(i.points)) {
+        const bad = i.points.find(off);
+        if (bad) out.push({item: i, at: bad});
+      } else if (POINT_OFFGRID_KINDS.has(i.kind) && Number.isFinite(i.x) && Number.isFinite(i.y) && off([i.x, i.y])) out.push({item: i, at: [i.x, i.y]});
+    }
+    return out;
+  }
+  // The warning an authoring command gives for the objects it placed off the grid (it keeps exact mm), or null.
+  function offGridWarning(doc, items, defs) {
+    const hits = offGrid(doc, items, defs), at = q => q.map(v => Math.round(v * 1e4) / 1e4).join(", ");
+    if (!hits.length) return null;
+    const what = ({item: i, pins}) => i.kind === "part" ? (i.ref || i.id) + (pins ? " pin " + pins.map(q => q.number).slice(0, 4).join(", ") : "") : i.kind + " " + (i.text || i.id);
+    return hits.length + " object" + (hits.length === 1 ? " is" : "s are") + " off the " + Math.round(offGridOf(doc) * 1e4) / 1e4 + " mm grid of " + doc.name + ": " +
+      hits.slice(0, 12).map(h => what(h) + " at " + at(h.at)).join("; ") + (hits.length > 12 ? " and " + (hits.length - 12) + " more" : "") +
+      ". ERC reports them as off-grid objects, and an off-grid end may miss what it should connect to.";
+  }
   const suppressedBy = (rules, checkId, detail) => !!rules?.some(s => s === null || (checkId && (s.has(checkId) || (detail && s.has(checkId + ":" + detail)))));
   const suppressSig = rules => rules?.length ? rules.map(s => s === null ? "*" : [...s].sort().join("+")).join("|") : "0";
   function graph(doc, defs) {
@@ -584,16 +615,29 @@ globalThis.WaffleERC = (() => {
       if (life === "obsolete")
         report("obsoletePart", p.doc, "Component " + p.i.ref + " (" + (d?.name || p.i.def) + ") uses an obsolete library definition", p.i);
     }
+    // A board expects the parts of the sheets it implements (Waffle.boardSheets): a board with a stored scope
+    // expects each of them; populated boards without one share the sheets no stored scope claims, so such a
+    // part is expected on one of them (Waffle.sharedBoards). A part on a sheet no board implements is not on
+    // any board. An empty board has not been populated yet and expects nothing.
+    const populated = new Map(), sheetsOf = new Map(boards.map(b => [b, A.boardSheets(project, b)])), shared = new Set(A.sharedBoards(project));
     for (const board of boards) {
-      const placed = boardParts.filter(p => p.doc === board);
-      if (!placed.length) continue; // An empty board has not been populated yet.
-      const links = new Set(placed.map(p => p.i.link).filter(Boolean)), refs = new Set(placed.map(p => upper(p.i.ref)));
-      for (const p of parts) if (!unannotated(p.i.ref) && !((p.i.link && links.has(p.i.link)) || refs.has(upper(p.i.ref))))
-        report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + board.name, p.i, undefined, {sig:"board:" + board.id});
+      const placed = boardParts.filter(p => p.doc === board).map(p => p.i);
+      if (placed.length) populated.set(board, A.partKeys(placed));
     }
-    if (boardParts.length) {
-      const links = new Set(parts.map(p => p.i.link).filter(Boolean)), refs = new Set(parts.map(p => upper(p.i.ref)));
-      for (const p of boardParts) if (!((p.i.link && links.has(p.i.link)) || refs.has(upper(p.i.ref))))
+    const stored = new Set(boards.filter(b => A.boardScope(project, b) !== "*"));
+    if (populated.size) for (const p of parts) {
+      if (unannotated(p.i.ref)) continue;
+      const expecting = boards.filter(b => sheetsOf.get(b).has(p.doc.id)), sharing = expecting.filter(b => shared.has(b));
+      for (const board of expecting) if (stored.has(board) && populated.has(board) && !A.holdsPart(populated.get(board), p.i))
+        report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + board.name, p.i, undefined, {sig:"board:" + board.id});
+      if (!expecting.length || sharing.length && !sharing.some(b => A.holdsPart(populated.get(b), p.i))) {
+        const only = sharing.length === 1 ? sharing[0] : null;
+        report("boardMismatch", p.doc, "Component " + p.i.ref + " is not on " + (only ? only.name : "any board"), p.i, undefined, {sig:"board:" + (only ? only.id : "any")});
+      }
+    }
+    for (const board of populated.keys()) {
+      const sheets = sheetsOf.get(board), own = A.partKeys(parts.filter(p => sheets.has(p.doc.id)).map(p => p.i));
+      for (const p of boardParts) if (p.doc === board && !A.holdsPart(own, p.i))
         report("boardMismatch", p.doc, "Board component " + p.i.ref + " has no schematic component", p.i, undefined, {sig:"orphan"});
     }
 
@@ -768,29 +812,18 @@ globalThis.WaffleERC = (() => {
       }
       // Off-grid electrical objects.
       if (grid > 0) {
-        const offPt = pt => (Math.abs(pt[0] - Math.round(pt[0] / grid) * grid) > 1e-4 || Math.abs(pt[1] - Math.round(pt[1] / grid) * grid) > 1e-4) && !g.suppresses(A.pointKey(pt), "offGrid");
+        const skip = pt => g.suppresses(A.pointKey(pt), "offGrid");
         const gridLabel = Math.round(grid * 1e4) / 1e4 + " mm";
         const flagOff = (msg, i, pt, sig = i.id) => report("offGrid", doc, msg + " (grid " + gridLabel + ")", i, pt, {sig:"offGrid:" + sig});
         const visiblePinsByPart = new Map();
         for (const c of g.contacts) if (!c.pin.hidden) pushMap(visiblePinsByPart, c.i.id, c.pin);
-        for (const i of doc.items) {
-          if (g.masked?.has(i.id)) continue;
-          if (i.kind === "part") {
-            if (quiet(i)) continue;
-            const visiblePins = visiblePinsByPart.get(i.id);
-            if (visiblePins?.length) {
-              const bad = visiblePins.filter(pin => offPt(pin.at));
-              if (bad.length) report("offGrid", doc, "Off-grid pin" + (bad.length > 1 ? "s" : "") + " on " + (i.ref || "part") + " (" + list(bad.map(p => p.number), 4) + "; grid " + gridLabel + ")", i, bad[0].at, {sig:"offGrid:" + i.id});
-            } else if (Number.isFinite(i.x) && Number.isFinite(i.y) && offPt([i.x, i.y]))
-              flagOff("Off-grid component " + (i.ref || i.id), i, [i.x, i.y]);
-          } else if ((i.kind === "wire" || i.kind === "bus") && Array.isArray(i.points)) {
-            const badPt = i.points.find(offPt);
-            if (badPt) flagOff("Off-grid " + i.kind + " vertex", i, badPt);
-          } else if (POINT_OFFGRID_KINDS.has(i.kind) && Number.isFinite(i.x) && Number.isFinite(i.y) && offPt([i.x, i.y])) {
-            flagOff("Off-grid " + (i.text ? i.kind + " " + i.text : i.kind), i, [i.x, i.y]);
-          }
+        for (const {item: i, at, pins} of offGrid(doc, doc.items.filter(i => !g.masked?.has(i.id)), defs, {pinsOf: i => visiblePinsByPart.get(i.id), skip})) {
+          if (pins) report("offGrid", doc, "Off-grid pin" + (pins.length > 1 ? "s" : "") + " on " + (i.ref || "part") + " (" + list(pins.map(p => p.number), 4) + "; grid " + gridLabel + ")", i, at, {sig:"offGrid:" + i.id});
+          else if (i.kind === "part") flagOff("Off-grid component " + (i.ref || i.id), i, at);
+          else if (i.kind === "wire" || i.kind === "bus") flagOff("Off-grid " + i.kind + " vertex", i, at);
+          else flagOff("Off-grid " + (i.text ? i.kind + " " + i.text : i.kind), i, at);
         }
-        for (const ec of g.entryContacts) if (offPt(ec.at))
+        for (const ec of g.entryContacts) if (offGridPoint(grid, ec.at) && !skip(ec.at))
           flagOff("Off-grid sheet entry " + ec.name + " on " + (ec.i.name || "sheet symbol"), ec.i, ec.at, ec.i.id + ":" + (ec.entry.id || ec.name));
       }
       // Sheet-local Connection Matrix for Ports and Sheet Entries (Pins ↔ Ports, Pins ↔ Sheet Entries, Ports ↔ Sheet Entries).
@@ -1089,16 +1122,16 @@ globalThis.WaffleERC = (() => {
   function options(ctx) {
     const project = ctx.currentProject?.() || ctx.project, L = globalThis.WaffleLazy;
     if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => options(ctx), e => ctx.info?.(e.message));
-    const base = defaults(), work = settings(project), P = globalThis.WaffleProjectRules;
+    if (!globalThis.WaffleUIKit && L) return L.need("WaffleUIKit").then(() => options(ctx), e => ctx.info?.(e.message));
+    const K = globalThis.WaffleUIKit, base = defaults(), work = settings(project), P = globalThis.WaffleProjectRules;
     const authored = project.rules?.list?.filter(r => r.type === P?.CALCULATION) || [];
     const calcRules = A.clone(authored), baseDefaults = {...project.rules?.calculationTolerances}, calcDefaults = {...baseDefaults};
-    const d = el("dialog", null, "work-dialog ui-dialog erc-options"); d.setAttribute("aria-label", "Project options");
-    d.onclose = () => d.remove(); document.body.append(d);
+    let d = null;
 
     const NAV_GROUPS = [
       {label: "Electrical checks", items: [
-        {id: "Error Reporting", title: "Error Reporting", icon: "schematic"},
-        {id: "Connection Matrix", title: "Connection Matrix", icon: "grid"}
+        {id: "Error reporting", title: "Error reporting", icon: "schematic"},
+        {id: "Connection matrix", title: "Connection matrix", icon: "grid"}
       ]},
       {label: "Project", items: [
         {id: "Options", title: "Options", icon: "branch"},
@@ -1115,13 +1148,9 @@ globalThis.WaffleERC = (() => {
       ["Strict Hierarchical", "Ports connect only to their parent sheet entries, and power ports stay local to their sheet unless passed through ports and sheet entries."]
     ];
 
-    const bodyWrap = el("div", null, "erc-body");
-    const sidebar = el("aside", null, "erc-nav");
-    const head = el("div", null, "erc-window-head");
-    const titleEl = el("h2", "Project options", "erc-title");
-    const projName = el("span", project.name || "Project", "erc-project-name");
-    projName.title = project.name || "Project";
-    head.append(titleEl, projName);
+    // The library's manager: the pages and the search on the side, the selected page (or the search results) beside it.
+    const bodyWrap = el("div", null, "ui-split-manager erc-body");
+    const sidebar = el("aside", null, "ui-manager-side erc-nav");
 
     const searchInput = el("input", null, "ui-field");
     searchInput.type = "search";
@@ -1137,11 +1166,7 @@ globalThis.WaffleERC = (() => {
       searchCount.textContent = text == null ? "" : String(text);
       searchBox.style.setProperty("--ui-search-count-w", searchCount.textContent.length + "ch");
     };
-    L?.need?.("WaffleUIKit")?.then(K => {
-      if (!d.isConnected || !K?.adoptSearch) return;
-      K.adoptSearch(searchInput, {label: "Search project options"});
-      if (query) setSearchCount(lastMatchCount);
-    })?.catch(() => {});
+    K.adoptSearch(searchInput, {label: "Search project options"});
 
     const pickerWrap = el("div", null, "erc-page-picker");
     const picker = el("select", null, "ui-field erc-page-select");
@@ -1168,11 +1193,12 @@ globalThis.WaffleERC = (() => {
         li.setAttribute("role", "presentation");
         const tabId = "erc-tab-" + ++tabIndex;
         tabIds.set(item.id, tabId);
-        const btn = uiButton("", () => show(item.id), "erc-nav-item", {variant: "quiet", title: item.title});
+        // A page is a library row (the pale selection of every list) that stays a tab of the page beside it.
+        const btn = K.row({title: item.title, icon: item.icon, run: () => show(item.id)});
+        btn.classList.add("erc-nav-item");
         btn.id = tabId;
         btn.setAttribute("role", "tab");
         btn.setAttribute("aria-controls", "erc-panel");
-        btn.append(navIcon(item.icon), el("span", item.title));
         li.append(btn);
         ul.append(li);
         navButtons.set(item.id, btn);
@@ -1192,17 +1218,15 @@ globalThis.WaffleERC = (() => {
       show(ids[next]);
       navButtons.get(ids[next])?.focus();
     });
-    sidebar.append(head, searchBox, pickerWrap, navScroll);
+    sidebar.append(searchBox, pickerWrap, navScroll);
 
-    const pane = el("div", null, "erc-page");
+    const pane = el("div", null, "ui-manager-main erc-page");
     pane.id = "erc-panel";
     pane.setAttribute("role", "tabpanel");
     const pageBody = el("div", null, "erc-page-body");
     pane.append(pageBody);
     bodyWrap.append(sidebar, pane);
 
-    const foot = el("div", null, "work-actions erc-footer");
-    d.append(bodyWrap, foot);
 
     const countCheckOverrides = () => CHECKS.filter(c => !c.authored && work.checks[c.id] !== base.checks[c.id]).length;
     const countMatrixOverrides = () => {
@@ -1215,15 +1239,13 @@ globalThis.WaffleERC = (() => {
     };
     const countTotalOverrides = () => countCheckOverrides() + countMatrixOverrides() + (work.scope !== base.scope ? 1 : 0);
 
-    let page = "Error Reporting", query = "", lastMatchCount = null, resetChecksBtn = null;
-    const resetBtn = uiButton("Set to defaults", () => {
-      Object.assign(work, defaults());
-      render();
-    }, "erc-reset", {variant: "quiet"});
+    let page = "Error reporting", query = "", lastMatchCount = null, resetChecksBtn = null;
+    // Restore defaults resets the working copy without asking: off while nothing is overridden.
+    const resetAction = {label: "Restore defaults", role: "utility", run: () => { Object.assign(work, defaults()); render(); return false; }};
 
     function updateSummary() {
-      resetBtn.disabled = countTotalOverrides() === 0;
-      if (resetChecksBtn) resetChecksBtn.hidden = countCheckOverrides() === 0;
+      if (resetAction.button) resetAction.button.disabled = countTotalOverrides() === 0;
+      if (resetChecksBtn) resetChecksBtn.hidden = resetChecksBtn.parentElement.hidden = countCheckOverrides() === 0;
     }
 
     /** @param {{id?: string, label: string, help?: string, control: Node, modified?: boolean, onReset?: () => void}} row */
@@ -1249,12 +1271,9 @@ globalThis.WaffleERC = (() => {
       return row;
     }
 
-    function pageHead(title, action) {
-      const h = el("div", null, "erc-content-head");
-      h.append(el("h3", title, "erc-page-title"));
-      if (action) h.append(action);
-      return h;
-    }
+    // The page has no title of its own (its row in the side list names it): a page-wide action ends a toolbar above it,
+    // shown while the action is.
+    const pageHead = action => { const bar = K.toolbar(["->", action], {label: "Page actions"}); bar.hidden = action.hidden; return bar; };
 
     function buildCheckGroups(filterText) {
       const q = (filterText || "").trim().toLowerCase();
@@ -1271,8 +1290,7 @@ globalThis.WaffleERC = (() => {
       }
       const nodes = [];
       for (const [groupName, checks] of grouped) {
-        const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", groupName, "ui-settings-group-title"));
+        const sec = K.section(groupName, {quiet: true});
         for (const c of checks) {
           let row;
           const control = severitySegmented(work.checks[c.id], c.name, v => {
@@ -1303,7 +1321,7 @@ globalThis.WaffleERC = (() => {
         render();
       }, "erc-page-reset", {variant: "quiet", size: "sm"});
       resetChecksBtn.hidden = countCheckOverrides() === 0;
-      pageBody.append(pageHead("Error Reporting", resetChecksBtn));
+      pageBody.append(pageHead(resetChecksBtn));
       pageBody.append(...buildCheckGroups("").nodes);
     }
 
@@ -1312,10 +1330,10 @@ globalThis.WaffleERC = (() => {
         work.matrix = {...MATRIX};
         render();
       }, "erc-page-reset", {variant: "quiet", size: "sm"});
-      const syncResetMatrix = () => { resetMatrix.hidden = countMatrixOverrides() === 0; };
+      const syncResetMatrix = () => { resetMatrix.hidden = countMatrixOverrides() === 0; if (resetMatrix.parentElement) resetMatrix.parentElement.hidden = resetMatrix.hidden; };
       syncResetMatrix();
-      pageBody.append(pageHead("Connection Matrix", resetMatrix));
-      const sec = el("section", null, "ui-settings-group");
+      pageBody.append(pageHead(resetMatrix));
+      const sec = el("div");
       sec.append(el("p", "Select a cell to cycle the report mode when pins, sheet entries or ports of these electrical types share a net. Pins without an electrical type are not checked.", "ui-settings-note"));
       const wrap = el("div", null, "erc-matrix-wrap");
       const grid = el("table", null, "erc-matrix"), trHead = el("tr");
@@ -1386,11 +1404,8 @@ globalThis.WaffleERC = (() => {
     }
 
     function general() {
-      pageBody.append(pageHead("Options"));
-      const conn = el("section", null, "ui-settings-group");
-      conn.append(el("h4", "Schematic connectivity", "ui-settings-group-title"), scopeRow());
-      const guide = el("section", null, "ui-settings-group");
-      guide.append(el("h4", "Scope reference", "ui-settings-group-title"));
+      const conn = K.section("Schematic connectivity", {quiet: true}, scopeRow());
+      const guide = K.section("Scope reference", {quiet: true});
       for (const [name, desc] of SCOPE_NOTES) {
         const r = el("div", null, "ui-settings-row");
         r.dataset.note = "";
@@ -1401,55 +1416,44 @@ globalThis.WaffleERC = (() => {
     }
 
     function calculations() {
-      pageBody.append(pageHead("Calculations"));
       const wrap = el("div", null, "erc-calc-host");
       pageBody.append(wrap);
       const module = globalThis.WaffleCalculationChecks || L?.need("WaffleCalculationChecks");
       Promise.resolve(module).then(C => {
-        if (!C || !d.isConnected || page !== "Calculations" || query) return;
+        if (!C || !d?.isConnected || page !== "Calculations" || query) return;
         wrap.replaceChildren();
-        C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings",
+        C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings", kit: K,
           onChange: updateSummary,
           onEdit: target => C.focus(globalThis.WaffleNavHost, target).catch(e => ctx.info?.(e.message))});
       }).catch(e => ctx.info?.(e.message));
     }
 
     function renderSearch(q) {
-      pageBody.append(pageHead("Search results"));
       const low = q.toLowerCase();
       let total = 0;
       const {nodes, matched} = buildCheckGroups(q);
       total += matched;
       pageBody.append(...nodes);
       if (("net identifier scope " + Object.values(SCOPES).join(" ") + " flat hierarchical global automatic power ports").toLowerCase().includes(low)) {
-        const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", "Options", "ui-settings-group-title"), scopeRow());
-        pageBody.append(sec);
+        pageBody.append(K.section("Options", {quiet: true}, scopeRow()));
         total++;
       }
       const addPageCard = (haystack, title, label, help) => {
         if (!haystack.toLowerCase().includes(low)) return;
-        const sec = el("section", null, "ui-settings-group");
-        sec.append(el("h4", title, "ui-settings-group-title"));
-        const openBtn = uiButton("Open " + title, () => { searchInput.value = ""; query = ""; setSearchCount(null); show(title); }, null, {variant: "secondary", size: "sm"});
-        sec.append(settingRow({label, help, control: openBtn}));
-        pageBody.append(sec);
+        const openBtn = uiButton("Open " + title.toLowerCase(), () => { searchInput.value = ""; query = ""; setSearchCount(null); show(title); }, null, {variant: "secondary", size: "sm"});
+        pageBody.append(K.section(title, {quiet: true}, settingRow({label, help, control: openBtn})));
         total++;
       };
-      addPageCard("connection matrix pin port sheet entry electrical type " + MATRIX_TYPES.join(" "), "Connection Matrix",
+      addPageCard("connection matrix pin port sheet entry electrical type " + MATRIX_TYPES.join(" "), "Connection matrix",
         "Pin, port and sheet entry connection matrix", "Set report modes for pairs of pin, port and sheet entry electrical types sharing a net.");
       addPageCard("calculations default part tolerances resistors capacitors inductors assertions", "Calculations",
         "Calculation tolerances and assertions", "Configure default resistor, capacitor and inductor tolerances and schematic assertions.");
       lastMatchCount = String(total);
       setSearchCount(lastMatchCount);
-      if (!total) {
-        const empty = el("div", null, "ui-empty");
-        empty.append(el("p", "No project options match \u201C" + q + "\u201D."));
-        pageBody.append(empty);
-      }
+      if (!total) pageBody.append(K.empty({text: "No project options match \u201C" + q + "\u201D."}));
     }
 
-    const pages = {"Error Reporting": reporting, "Connection Matrix": matrix, "Options": general, "Calculations": calculations};
+    const pages = {"Error reporting": reporting, "Connection matrix": matrix, "Options": general, "Calculations": calculations};
 
     function render() {
       resetChecksBtn = null;
@@ -1459,7 +1463,6 @@ globalThis.WaffleERC = (() => {
         const active = !query && current;
         btn.setAttribute("aria-selected", String(active));
         btn.tabIndex = current ? 0 : -1;
-        btn.dataset.variant = active ? "primary" : "quiet";
       }
       if (query) {
         pane.removeAttribute("aria-labelledby");
@@ -1470,7 +1473,7 @@ globalThis.WaffleERC = (() => {
         if (activeTabId) pane.setAttribute("aria-labelledby", activeTabId);
       }
       picker.value = page;
-      pageBody.toggleAttribute("data-wide", !query && page === "Connection Matrix");
+      pageBody.toggleAttribute("data-wide", !query && page === "Connection matrix");
       if (query) renderSearch(query);
       else pages[page]();
       updateSummary();
@@ -1493,7 +1496,6 @@ globalThis.WaffleERC = (() => {
       render();
     });
 
-    const compileNow = uiButton("OK and compile", () => apply(true));
     function apply(then) {
       const before = JSON.stringify(stored(settings(project))), after = JSON.stringify(stored(work));
       const calcChanged = JSON.stringify([calcRules, calcDefaults]) !== JSON.stringify([authored, baseDefaults]);
@@ -1506,13 +1508,14 @@ globalThis.WaffleERC = (() => {
       d.close();
       if (then) compile(ctx);
     }
-    const footLead = el("div", null, "erc-footer-lead");
-    footLead.append(resetBtn);
-    foot.append(footLead, uiButton("Cancel", () => d.close()), compileNow, uiButton("OK", () => apply(false), "is-primary", {variant: "primary"}));
-    globalThis.WaffleShell?.adoptDialog?.(d, {title: titleEl, body: bodyWrap, actions: foot});
-    render(); d.showModal();
+    // Save writes the options; Save and compile writes them and compiles; Cancel drops them.
+    d = globalThis.WaffleShell.dialog({title: "Project options · " + (project.name || "Project"), className: "erc-options", size: "large", height: 620,
+      body: [bodyWrap], actions: [resetAction, {label: "Save and compile", run: () => { apply(true); return false; }}, {label: "Cancel", role: "dismiss"},
+        {label: "Save", role: "primary", run: () => { apply(false); return false; }}]});
+    render();
+    return d;
   }
   return {CHECKS, LEVELS, PIN_TYPES, MATRIX_TYPES, MATRIX, SCOPES, entryMatrixType, portMatrixType, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps, compile,
-    options, pinType, loadCalculations, prepareCalculations,
+    options, pinType, loadCalculations, prepareCalculations, offGrid, offGridWarning,
     open:compile};
 })();

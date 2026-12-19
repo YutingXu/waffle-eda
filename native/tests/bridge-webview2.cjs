@@ -524,4 +524,4 @@ async function main() {
   await performanceBoundaries();
   console.log("Passed GTK/WebView2 launch and WebView2 bridge, including ownership of delayed native drops.");
 }
-main().catch(e => { console.error(e); process.exitCode = 1; });
+require("../../tests/support/async-suite.cjs")(main);

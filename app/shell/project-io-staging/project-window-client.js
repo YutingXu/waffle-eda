@@ -61,7 +61,9 @@ globalThis.WaffleProjectWindowClient = (() => {
     }
     if (!isWatching) {
       isWatching = true;
-      for (const type of ["change", "selection", "highlight"]) editor.on(type, () => publish(type));
+      // (A project shown edits nothing its other windows show: they see this window's edits only.)
+      editor.onEdit(() => publish("change"));
+      for (const type of ["selection", "highlight"]) editor.on(type, () => publish(type));
     }
     return identity;
   }
@@ -419,8 +421,11 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (kind === "probe") {
         const C = await G.WaffleLazy.need("WaffleCrossProbe");
         await session.requireClosure({purpose:"project"});
-        const result = C.resolve(editor.project(), editor.defs(), data.document, data.target);
-        return !!result && C.go(result, !!data.keyboard);
+        // A pin or net reads the design worker's compiled project, never a compile on this thread.
+        return C.withHierarchy("probe", data.document, hierarchy => {
+          const result = C.resolve(editor.project(), editor.defs(), data.document, data.target, hierarchy);
+          return !!result && C.go(result, !!data.keyboard, C.compiledHighlightScope(editor.project(), editor.defs(), result.net, hierarchy));
+        }, data.target?.kind !== "part", editor);
       }
       if (kind === "save" && assigned(packet.from)?.includes(data.document))
         return editor.saveProject(data.all === true ? {all:true} : {only:[data.document]});
@@ -528,7 +533,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;
     installed = true;
-    const actions = [["list-windows","List Windows"], ["move-tab-to-new-window","Move Tab to New Window"], ["merge-all-windows","Merge All Windows"]];
+    const actions = [["list-windows","List windows"], ["move-tab-to-new-window","Move tab to new window"], ["merge-all-windows","Merge all windows"]];
     const buttons = [];
     for (const [command,label] of actions) {
       const action = "butter.windows." + command;

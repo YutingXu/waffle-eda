@@ -17,7 +17,7 @@ for (const name of [
   "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text",
   "pcb-draw", "pcb-appearance", "zip", "sha256", "base64", "library-pairing", "library-store",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "library-import-altium",
-  "sexpr", "io", "altium-library-export", "altium-export",
+  "sexpr", "io", "altium-library-export", "sch-appearance", "altium-export",
   "translator-table", "translator-registry", "translator-provenance", "translator-exports", "translators"
 ]) require(appFile(name + ".js"));
 const oracle = require("../e2e/altium-oracle.cjs");
@@ -399,6 +399,121 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(trBoth.details.counts.footprints, 2, "libraries scope merges PcbLib counts");
 
   console.log("PASS binary .SchLib and .PcbLib export: multi-part, De Morgan, SWAPIDPIN, SIM models, pinMap, SectionKeys, custom/slot/roundrect/TMB pads, embedded zlib STEP, paired round-trip, and translator dispatch");
+}
+
+// ------------------------------------------------------------------ 2b. PcbLib record layouts
+// Every footprint primitive is written in a layout Altium Designer writes. The sizes are the geometry
+// blocks counted on 39 real PcbDoc and PcbLib files (26 boards, 13 libraries); the PcbDoc patch writes
+// the same records. The independent reader (tests/e2e/altium-oracle.cjs) reads the primitives back.
+{
+  const ALTIUM_SIZES = {1: [56, 60], 3: [209, 241, 299, 316, 321, 325, 343, 351, 613], 4: [45, 49], 5: [230, 232, 240, 252], 6: [46, 50]};
+  const PAD_GEOM = [120, 180, 186, 202, 236], PAD_DETAILS = [0, 596, 628, 651];
+  const BLOCKS = {1: 1, 2: 6, 3: 1, 4: 1, 5: 2, 6: 1, 11: 1, 12: 1};
+  const pad = {number: "1", x: -2, y: 0, w: 1, h: .8, shape: "rect", layer: "Top"};
+  const arcPath = (arc, style) => ({kind: "path", ...style, arc, points: [A.arcPoint(arc, arc.start), A.arcPoint(arc, arc.end)]});
+  const fp = {
+    name: "EVERY_PRIMITIVE",
+    pads: [
+      pad,
+      {...pad, number: "2", x: -1, shape: "roundrect", roundrectRadiusRatio: .25, maskExpansion: .05},
+      {...pad, number: "3", x: 0, w: 1.6, h: 1.2, drill: .6, slotLength: 1.1, slotAngle: 90, shape: "oval", layer: "Multi"},
+      {...pad, number: "4", x: 1, w: 1.4, h: 1.4, drill: .7, layer: "Multi", stackMode: "tmb",
+        padStack: {Top: {w: 1.4, h: 1.4, shape: "round"}, Mid: {w: 1, h: 1, shape: "rect"}, Bottom: {w: 1.2, h: 1.2, shape: "roundrect", roundrectRadiusRatio: .2}}},
+      {...pad, number: "5", x: 2, w: 1.4, h: 1.4, drill: .7, layer: "Multi", stackMode: "full",
+        padStack: {Top: {w: 1.4, h: 1.4, shape: "round"}, "Inner 1": {w: 1.1, h: 1.1, shape: "round"}, Bottom: {w: 1.3, h: 1.3, shape: "round"}}},
+      {...pad, number: "6", x: 3, y: 2, w: 2, h: 2, shape: "custom", poly: [[-1, -1], [1, -1], [1, 0], [0, 0], [0, 1], [-1, 1]]},
+      {...pad, number: "7", x: 3, y: -2, drill: .8, holeOnly: true, plated: false, layer: "Multi"},
+      {kind: "via", number: "", x: 0, y: 2, diameter: .6, drill: .3, fromLayer: "Top", toLayer: "Bottom", maskExpansion: .02}
+    ],
+    shapes: [
+      {kind: "path", layer: "Silk", width: .15, points: [[-3, -3], [3, -3]]},
+      {kind: "path", layer: "Keepout", keepout: true, keepoutRestrictions: 3, width: .2, points: [[-3, 3], [3, 3]]},
+      {kind: "circle", layer: "Silk", width: .12, x: -3, y: 2, r: .4},
+      arcPath({kind: "arc", c: [0, 0], r: 2, start: 0, end: 90, ccw: true}, {layer: "Silk", width: .1}),
+      arcPath({kind: "arc", c: [0, 0], r: 1, start: 0, end: 90, ccw: true}, {layer: "Keepout", keepout: true, keepoutRestrictions: 5, width: .1}),
+      {kind: "path", layer: "Top", style: "body", closed: true, fill: true, fillRect: true, width: .05, points: [[-1, 4], [1, 4], [1, 5], [-1, 5]]},
+      {kind: "text", layer: "Silk", text: "STROKE", x: 0, y: -4, size: 1},
+      {kind: "text", layer: "Silk", text: "TTF", x: 0, y: -5.5, size: 1, font: "truetype", family: "Arial", italic: true, justify: "center"}
+    ]
+  };
+  const lib = X.exportPcbLib([{id: "every", name: "EVERY_PRIMITIVE", footprint: fp}], {name: "Layouts"});
+  const files = oracle.compoundFile(lib.bytes);
+  const data = [...files].find(([k]) => /^every_primitive\/data$/.test(k))?.[1];
+  assert.ok(data, "footprint Data stream present");
+  const records = oracle.binaryRecords(data.subarray(4 + new DataView(data.buffer, data.byteOffset).getUint32(0, true)), t => BLOCKS[t] || 0);
+  const kinds = {};
+  for (const {type, blocks} of records) {
+    kinds[type] = (kinds[type] || 0) + 1;
+    if (type === 2) {
+      assert.ok(PAD_GEOM.includes(blocks[4].length), "pad geometry block of " + blocks[4].length + " bytes is a size Altium writes");
+      assert.ok(PAD_DETAILS.includes(blocks[5].length), "pad details block of " + blocks[5].length + " bytes is a size Altium writes");
+    } else if (ALTIUM_SIZES[type]) {
+      assert.ok(ALTIUM_SIZES[type].includes(blocks[0].length), "record type " + type + " block of " + blocks[0].length + " bytes is a size Altium writes");
+      const v7 = {1: 52, 4: 41, 5: 226, 6: 42}[type];
+      if (v7) assert.notEqual(new DataView(blocks[0].buffer, blocks[0].byteOffset).getUint32(v7, true), 0, "record type " + type + " carries its V7 layer id");
+    }
+  }
+  assert.deepEqual(kinds, {1: 3, 2: 7, 3: 1, 4: 2, 5: 2, 6: 1, 11: 1}, "every primitive kind written once per source primitive");
+
+  // The independent reader and Waffle's importer read the same primitives the model holds (Altium is Y up).
+  const byType = t => oracle.writeRecords(records.filter(r => r.type === t));
+  const read = oracle.readStreams(new Map([["tracks6/data", byType(4)], ["arcs6/data", byType(1)], ["vias6/data", byType(3)], ["fills6/data", byType(6)], ["pads6/data", byType(2)]]));
+  const back = WaffleIO.read(lib.name, lib.bytes).library[0].footprint;
+  assert.deepEqual(read.tracks.map(t => [t.layer, t.keepout, +t.x1.toFixed(4), +t.y1.toFixed(4), +t.x2.toFixed(4), +t.y2.toFixed(4), +t.width.toFixed(4)]),
+    [["top-overlay", false, -3, 3, 3, 3, .15], ["keepout", true, -3, -3, 3, -3, .2]]);
+  assert.deepEqual(read.arcs.map(a => [a.layer, a.keepout, +a.cx.toFixed(4), +a.cy.toFixed(4), +a.r.toFixed(4), a.start, a.end, +a.width.toFixed(4)]),
+    [["top-overlay", false, -3, -2, .4, 0, 360, .12], ["top-overlay", false, 0, 0, 2, 0, 90, .1], ["keepout", true, 0, 0, 1, 0, 90, .1]]);
+  assert.deepEqual(read.vias.map(v => [+v.x.toFixed(4), +v.y.toFixed(4), +v.diameter.toFixed(4), +v.drill.toFixed(4), v.from, v.to]), [[0, -2, .6, .3, "top", "bottom"]]);
+  assert.deepEqual(read.fills.map(f => [f.layer, +f.x1.toFixed(4), +f.y1.toFixed(4), +f.x2.toFixed(4), +f.y2.toFixed(4)]), [["top", -1, -5, 1, -4]]);
+  const oraclePads = read.pads.map(q => [q.name, +q.x.toFixed(4), +(-q.y).toFixed(4), +q.drill.toFixed(4), q.mode, q.stack.top.shape, +q.stack.top.w.toFixed(4), +q.stack.bottom.w.toFixed(4)]);
+  assert.deepEqual(oraclePads, [["1", -2, 0, 0, 0, "rect", 1, 1], ["2", -1, 0, 0, 0, "roundrect", 1, 1], ["3", 0, 0, .6, 0, "round", 1.6, 1.6],
+    ["4", 1, 0, .7, 1, "round", 1.4, 1.2], ["5", 2, 0, .7, 1, "round", 1.4, 1.3], ["6", 3, 2, 0, 0, "round", 0, 0], ["7", 3, -2, .8, 0, "rect", 0, 0]]);
+  assert.equal(read.pads.find(q => q.name === "3").slot?.length.toFixed(4), "1.1000", "slot read by the independent reader");
+  const waffleRows = back.pads.filter(q => q.kind !== "via").map(q => [q.number, +q.x.toFixed(4), +q.y.toFixed(4)]).sort();
+  assert.deepEqual(waffleRows, oraclePads.map(r => r.slice(0, 3)).sort(), "Waffle and the independent reader place the same pads");
+  assert.equal(back.pads.filter(q => q.kind === "via").length, 1);
+  assert.deepEqual(back.shapes.filter(q => q.kind === "text" || q.kind === "label").map(q => [q.text, q.font || "stroke", +q.x.toFixed(4)]), [["STROKE", "stroke", 0], ["TTF", "truetype", 0]], "both texts read back");
+  console.log("PASS PcbLib primitive records use Altium's layouts and read back identically through the independent reader");
+}
+
+// ------------------------------------------------------------------ 2c. Library parameters, footprint descriptions and dots
+// A symbol keeps its Comment, its Value and an empty parameter, and each footprint link its
+// description; a footprint keeps a dot (a stroke that starts and ends on one spot, a zero-length
+// track in Altium).
+{
+  const def = {id: "mezz", name: "MEZZ", prefix: "J", value: "*", parameters: {Comment: "100P MEZZ", Value: "*", Tolerance: ""},
+    footprintName: "DF40", footprintModels: [{name: "DF40", description: "Mezzanine, 100 contacts"}, {name: "DF40_L", description: "Mezzanine, least"}],
+    symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: [{kind: "path", points: [[0, 0], [2.54, 0]]}]},
+    footprint: {name: "DF40", pads: [{number: "1", x: 0, y: 0, w: 1, h: .8, shape: "rect", layer: "Top"}],
+      shapes: [{kind: "path", layer: "Top", width: .125, points: [[1, 1], [1, 1]]}, {kind: "path", layer: "Silk", width: .1, points: [[2, 2], [2.000035, 2]]}]}};
+  const sym = WaffleIO.read("Mezz.SchLib", X.exportSchLib([def], {name: "Mezz"}).bytes).library[0];
+  assert.equal(sym.value, "*");
+  assert.deepEqual({...sym.parameters}, {Comment: "100P MEZZ", Value: "*", Tolerance: ""}, "Comment, Value and the empty parameter");
+  assert.deepEqual(sym.footprintModels.map(m => [m.name, m.description]), [["DF40", "Mezzanine, 100 contacts"], ["DF40_L", "Mezzanine, least"]]);
+  const fp = WaffleIO.read("Mezz.PcbLib", X.exportPcbLib([def], {name: "Mezz"}).bytes).library[0].footprint;
+  assert.deepEqual(fp.shapes.filter(q => q.kind === "path").map(q => [q.layer, q.points.length, +q.width.toFixed(3)]), [["Top", 2, .125], ["Silk", 2, .1]], "both dots are written");
+  console.log("PASS library export keeps Comment, Value, empty parameters, footprint descriptions and dots");
+}
+
+// ------------------------------------------------------------------ 2d. STEP sidecars through a re-import
+// A sidecar is copied byte for byte, also when its bytes are not UTF-8 (a GB2312 product name),
+// and the project lists the sidecars in one order whichever part first used each.
+{
+  const [head, tail] = sampleStep.split("FILE_NAME('");
+  const gb = Buffer.concat([Buffer.from(head + "FILE_NAME('"), Buffer.from([0xb5, 0xe7, 0xd7, 0xe8]), Buffer.from(tail)]);
+  const p = A.project("Sidecars"), b = p.documents.find(d => d.kind === "pcb");
+  b.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  p.library = [{id: "r", name: "R0402", prefix: "R", value: "R", footprint: {name: "R0402", pads: [{number: "1", x: 0, y: 0, w: .5, h: .5, shape: "rect", layer: "Top"}], shapes: []}}];
+  const part = (id, x, model3d) => ({id, kind: "part", def: "r", ref: id.toUpperCase(), value: "1k", x, y: 10, angle: 0, layer: "Top", pinNets: {}, model3d});
+  b.items = [part("r2", 10, {file: "zz.step", zlib: require("node:zlib").deflateSync(gb).toString("base64")}), part("r1", 20, {file: "aa.step", stepText: sampleStep})];
+  const sidecars = exp => exp.files.filter(f => /\.step$/i.test(f.name)).map(f => [f.name, Buffer.from(f.bytes)]);
+  const want = [["aa.step", Buffer.from(sampleStep)], ["zz.step", gb]];
+  const first = X.exportProject(p);
+  assert.deepEqual(sidecars(first), want, "sidecars by name, bytes as given");
+  for (const m of ["altium-ids", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "translator-adapters"]) require(appFile(m + ".js"));
+  const again = WaffleTranslators.import(first.files.map(f => ({name: f.name, bytes: f.bytes})), {translator: "altium", name: "Sidecars"}).model;
+  assert.deepEqual(sidecars(X.exportProject(again)), want, "the re-import keeps each sidecar's bytes");
+  console.log("PASS STEP sidecars keep their bytes and order through a re-import");
 }
 
 // ------------------------------------------------------------------ 3. Deep regressions: 3D transforms, arcs, WideStrings, binary SectionKeys, PlanesQfn & PiDP-11

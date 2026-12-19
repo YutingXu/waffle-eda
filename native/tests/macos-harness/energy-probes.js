@@ -68,7 +68,8 @@ async function waffleEnergyProbe(onlyText) {
   }
 
   // The small project: the starter, behind the start page.
-  // A visible, focused window: WebKit's occlusion detection stays off (as ui.sh and frame.sh run), so the
+  // A visible window (focused only with HARNESS_FOREGROUND=1; by default the app stays in the background):
+  // WebKit's occlusion detection stays off (as ui.sh and frame.sh run), so the
   // page renders and its timers run as in a window on screen even when the display sleeps or the screen
   // is locked (an unattended run). It is turned on only for the background, occluded, minimised and
   // hidden scenarios. WafflePower is told the window is on screen to match.
@@ -81,10 +82,11 @@ async function waffleEnergyProbe(onlyText) {
   // The small project is a saved one: the starter example opened from a file, as Finder opens it.
   {
     if (!globalThis.WaffleParts) await WaffleLazy.need("WaffleParts");
-    const path = await post("openFile", {text: JSON.stringify(WaffleParts.example()), name: "Energy.waffle"});
-    for (let n = 0; n < 150 && globalThis.WaffleHost?.projectPath !== path; n++) await wait(100);
+    const name = "Energy.waffle", opened = () => globalThis.WaffleNavHost?.folderProject?.()?.manifestPath === name;
+    await post("openFile", {text: JSON.stringify(WaffleParts.example()), name});
+    for (let n = 0; n < 150 && !opened(); n++) await wait(100);
     for (let n = 0; n < 100 && !globalThis.WaffleCollabLock?.manager?.(); n++) await wait(100);
-    R.saved = {path: globalThis.WaffleHost?.projectPath === path, collab: !!globalThis.WaffleCollabLock?.manager?.()};
+    R.saved = {path: opened(), collab: !!globalThis.WaffleCollabLock?.manager?.()};
     note("saved project " + JSON.stringify(R.saved));
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
     await settle(3000);
@@ -195,7 +197,9 @@ async function waffleEnergyProbe(onlyText) {
   for (const [name, on, off] of [["big.pcb.background", "deactivate", "restore"], ["big.pcb.occluded", "cover", "uncover"], ["big.pcb.minimised", "minimize", "restore"], ["big.pcb.hidden", "hide", "unhide"]]) {
     if (only.size && !only.has(name)) continue;
     await post("occlusionDetection", {on: true});
-    const w = await post("window", {act: on}); await wait(1000);
+    const w = await post("window", {act: on});
+    if (w?.skipped) { R.scenarios[name] = {skipped: w.skipped}; note(name + " skipped: " + w.skipped); await post("occlusionDetection", {on: false}); continue; }
+    await wait(1000);
     await measure(name, 20, {window: w, power: globalThis.WafflePower?.state?.()});
     await post("window", {act: off}); await post("occlusionDetection", {on: false}); await post("focusWindow"); onScreen(); await settle(2000);
   }

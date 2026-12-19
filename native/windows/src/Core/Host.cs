@@ -548,10 +548,6 @@ namespace Waffle.Windows
                 case "exportBinaryCopy":
                     ExportBinaryCopy(id, request);
                     return;
-                case "printPDF":
-                    // WebView2 prints the mounted pages in-page (bridge.js calls window.print()).
-                    Reply(id, null, "Printing is unavailable.");
-                    return;
                 case "export":
                     Export(id, request);
                     return;

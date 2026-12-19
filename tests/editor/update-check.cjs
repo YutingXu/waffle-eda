@@ -128,7 +128,7 @@ async function checkManifestBuilder() {
   }
 }
 
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   // ---- hashes (FIPS 180-4 test vectors) -----------------------------------------------------------------------
   assert.equal(U.sha256(enc("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   assert.equal(U.sha256(enc("")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -237,17 +237,27 @@ globalThis.__testDone = (async () => {
     shell: globalThis.WaffleShell, document: globalThis.document};
   Object.defineProperty(globalThis, "navigator", {value: {userAgent: "Macintosh"}, configurable: true, writable: true});
   globalThis.document = {};
-  globalThis.WaffleNavCommon = {elementIn: (d, tag, text, cls) => Object.assign(element(tag), {textContent: text ?? "", className: cls})};
+  const node = (tag, text, cls) => Object.assign(element(tag), {textContent: text ?? "", className: cls});
+  globalThis.WaffleNavCommon = {elementIn: (d, tag, text, cls) => node(tag, text, cls)};
+  // The library builders the dialog uses, as plain nodes: a section keeps its actions and its rows.
+  const kit = {button: (label, o = {}) => Object.assign(node("button", label), {disabled: !!o.disabled}),
+    switchRow: () => Object.assign(node("switch"), {querySelector: () => ({})}),
+    notice: o => Object.assign(node("notice", o.text), {tone: o.tone}),
+    section: (title, o, ...rows) => Object.assign(node("section", title), {actions: o.actions || [], children: rows}),
+    propRow: (label, value) => node("row", label)};
+  globals.lazy = globalThis.WaffleLazy;
+  globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleUIKit"); return kit; }};
   let dialog;
   globalThis.WaffleShell = {dialog: options => (dialog = options)};
+  const said = status => status.children.map(c => c.textContent).join("");
   try {
     const dialogFiles = {...files, "Atrium-macOS.zip": bytes("Atrium-macOS.zip")};
     const offer = async capability => {
       const asked = [];
       const host = {capabilities: {installUpdate: true}, updateCapability: async () => capability,
         installUpdate: async request => { asked.push(request); return host.outcome; }};
-      U.open(null, {fetch: server(dialogFiles), publicKey: TEST_KEY, url: FEED, current: "0.4.0", host, noSubtle: true});
-      const [, , now, status, result] = dialog.body;
+      await U.open(null, {fetch: server(dialogFiles), publicKey: TEST_KEY, url: FEED, current: "0.4.0", host, noSubtle: true});
+      const updates = dialog.body[1], [now] = updates.actions, [, status, result] = updates.children;
       await now.onclick();
       return {install: result.children.find(b => b.tag === "button" && /^Install/.test(b.textContent)), now, status, asked, host, result};
     };
@@ -264,15 +274,15 @@ globalThis.__testDone = (async () => {
     assert.match((await offer(can)).install.textContent, /^Install/, "Install for the download the host names, whatever this browser reports");
     const restarting = await opened({outcome: "restarting"});
     assert.equal(restarting.asked.length, 1);
-    assert.equal(restarting.status.textContent, "Restarting Waffle…");
+    assert.equal(said(restarting.status), "Restarting Waffle…");
     assert.equal(restarting.install.disabled, true, "Install stays disabled once Waffle is restarting");
     assert.equal(restarting.now.disabled, true, "and so does Check Now");
     const cancelled = await opened({outcome: "cancelled"});
-    assert.equal(cancelled.status.textContent, "Install cancelled.");
+    assert.equal(said(cancelled.status), "Install cancelled.");
     assert.equal(cancelled.install.disabled, false, "a cancelled install can be tried again");
   } finally {
     if (globals.navigator) Object.defineProperty(globalThis, "navigator", globals.navigator); else delete globalThis.navigator;
-    Object.assign(globalThis, {WaffleNavCommon: globals.common, WaffleShell: globals.shell, document: globals.document});
+    Object.assign(globalThis, {WaffleNavCommon: globals.common, WaffleShell: globals.shell, document: globals.document, WaffleLazy: globals.lazy});
   }
 
   // ---- startup: What's New after an update; no network unless enabled ---------------------------------------------------
@@ -306,5 +316,4 @@ globalThis.__testDone = (async () => {
   assert.equal(own[1], "Extensions using apiVersion 1 still work.");
   const major = U.notes({...good, formats: {writes: "3.0"}, apiVersions: [2]});
   assert.ok(major.some(n => /need an update/.test(n)) && major.some(n => /format 3\.0\. This build uses format 2\.0\./.test(n)), major.join("\n"));
-})();
-globalThis.__testDone.catch(e => { console.error(e); process.exitCode = 1; });
+});

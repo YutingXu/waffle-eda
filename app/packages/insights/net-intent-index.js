@@ -70,9 +70,9 @@ globalThis.WaffleNetIntentIndex = (() => {
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b, 33) ^ c; }
     return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
   }
-  const NAMED = new Set(["netlabel", "power", "port", "offsheet"]);
-  // Objects whose change can change a sheet's nets, names or pins.
-  const ELECTRICAL = new Set(["part", "wire", "netlabel", "power", "port", "offsheet", "junction", "busentry", "bus", "sheetsymbol", "noerc"]);
+  // Objects whose change can change a sheet's nets, names or pins; a compile mask takes what it covers
+  // out of the nets (WaffleSchObjects.maskedIds).
+  const ELECTRICAL = new Set(["part", "wire", "netlabel", "power", "port", "offsheet", "junction", "busentry", "bus", "sheetsymbol", "noerc", "compilemask"]);
 
   // ------------------------------------------------------------------ facts per document
   const nameEntry = () => ({n: 0, power: 0, port: 0, label: 0, wire: 0, board: 0, items: []});
@@ -93,7 +93,10 @@ globalThis.WaffleNetIntentIndex = (() => {
       e.n++; e[kind === "power" ? "power" : kind === "port" || kind === "offsheet" ? "port" : kind === "wire" ? "wire" : "label"]++;
       if (e.items.length < 64) e.items.push({id: item.id, kind, at: at ? [at[0], at[1]] : null, doc: sheet.id, item});
     };
+    // What a compile mask covers is not compiled, so it gives no name or pin.
+    const masked = S?.maskedIds ? S.maskedIds(sheet, defs) : new Set();
     for (const i of sheet.items) {
+      if (masked.has(i.id)) continue;
       if (i.kind === "part") {
         const def = defs.get(i.def);
         if (S?.notElectrical?.(i, def)) continue;
@@ -106,7 +109,7 @@ globalThis.WaffleNetIntentIndex = (() => {
           pins.push(e); mine.push(e);
         }
         if (mine.length === 2) twoPin.push({part: i, def, ref: String(i.ref || ""), nets: [mine[0].net, mine[1].net], pins: mine, doc: sheet.id});
-      } else if (NAMED.has(i.kind) && typeof i.text === "string" && i.text.trim() && !S?.isBus?.(i.text)) addName(i.text.trim(), i.kind, i, [i.x, i.y]);
+      } else if (A().netTagName(i).trim()) addName(A().netTagName(i).trim(), i.kind, i, [i.x, i.y]);
       else if (i.kind === "wire" && i.net) addName(i.net, "wire", i, i.points?.[0]);
     }
     // Two names on one net (only when connectivity saw a net with more than one): each name object is

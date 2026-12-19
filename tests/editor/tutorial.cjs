@@ -10,17 +10,26 @@ for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "conn
   "board-shape", "step-export", "fab-outputs", "impedance", "z-clearance", "flex-drc", "drc", "keymap", "tutorial"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const T = WaffleTutorial, A = Waffle;
 
-// A minimal editor host: project, current document, edit() as one undo step, change events.
+// A minimal editor host: the workspace's project slots, the current document, edit() as one undo step, change
+// events. A parked slot keeps its project and its folder binding; a replace in a slot drops the binding, as the
+// editor's replaceProject closes the folder session.
 function fakeHost(project) {
-  let p = project, current = p.documents[0].id;
+  const slots = [{id: "own", project, folder: {grant: "own-folder"}}];
+  let active = slots[0], current = project.documents[0].id;
   const listeners = new Map(), emit = k => { for (const f of listeners.get(k) || []) f(); };
+  const show = () => { const p = active.project; current = (p.documents.find(d => d.kind === "pcb") || p.documents[0]).id; emit("change"); return true; };
   const host = {
     acts: [], infos: [], exported: [], edits: 0,
-    project: () => p, doc: () => p.documents.find(d => d.id === current), currentId: () => current, defs: () => new Map(p.library.map(d => [d.id, d])),
-    selectDocument(id) { if (p.documents.some(d => d.id === id)) { current = id; emit("document"); } },
-    edit(fn) { const before = JSON.stringify(p); try { fn(); } catch (e) { p = JSON.parse(before); throw e; } host.edits++; emit("change"); },
+    project: () => active.project, doc: () => active.project.documents.find(d => d.id === current), currentId: () => current,
+    defs: () => new Map(active.project.library.map(d => [d.id, d])), folderProject: () => active.folder,
+    selectDocument(id) { if (active.project.documents.some(d => d.id === id)) { current = id; emit("document"); } },
+    edit(fn) { const before = JSON.stringify(active.project); try { fn(); } catch (e) { active.project = JSON.parse(before); throw e; } host.edits++; emit("change"); },
     on(k, f) { if (!listeners.has(k)) listeners.set(k, new Set()); listeners.get(k).add(f); return () => listeners.get(k).delete(f); },
-    async replaceProject(np) { p = np; current = (np.documents.find(d => d.kind === "pcb") || np.documents[0]).id; emit("change"); return true; },
+    async replaceProject(np) { active.project = np; active.folder = null; return show(); },
+    async openProject(np, o) { assert.equal(o.forceNewSlot, true); slots.push(active = {id: "slot-" + slots.length, project: np, folder: null}); return show(); },
+    async activateProject(id) { const s = slots.find(x => x.id === id); if (!s) return false; active = s; return show(); },
+    closeProjectEntry(id) { const i = slots.findIndex(x => x.id === id); if (i < 0 || slots[i] === active) return false; slots.splice(i, 1); return true; },
+    projects: () => slots.map(s => ({id: s.id, project: s.project, name: s.project.name, active: s === active})), activeProjectId: () => active.id,
     isStarter: () => false, isDirty: () => true, info: s => host.infos.push(s), act: a => host.acts.push(a),
     async exportFile(name, bytes) { host.exported.push({name, size: bytes.length}); return true; }
   };
@@ -34,6 +43,17 @@ const run = async () => {
   assert.equal(T.STEPS.length, 15);
   for (const s of T.STEPS) for (const k of ["title", "body", "wait", "altium", "kicad"]) assert.ok(T.STRINGS["step." + s.id + "." + k], s.id + "." + k);
   assert.equal(T.t("card.step", {n: 3, total: 15}), "Step 3 of 15");
+  // A step that names a dialog's button names it as the dialog labels it.
+  const source = f => require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile(f), "utf8");
+  for (const [step, file, labels] of [["annotate", "annotate.js", ["Update change list", "Annotate"]], ["eco", "eco.js", ["Execute changes"]],
+    ["autoroute", "autorouter.js", ["Route all"]], ["pour", "polygon-pour.js", ["Pour"]], ["fab", "fab-outputs.js", ["Export fab ZIP"]]]) {
+    const text = source(file);
+    for (const label of labels) {
+      assert.ok(T.STRINGS["step." + step + ".body"].includes(" " + label), step + " step names " + label);
+      const shown = label === "Route all" ? text.includes('"Route " + scopes') && text.includes('["all", "All"') : text.includes('"' + label + '"') || text.includes("'" + label + "'");
+      assert.ok(shown, file + " has a button " + label);
+    }
+  }
   globalThis.WaffleI18n = {t: k => k === "tutorial.title" ? "Ma première carte" : k};
   assert.equal(T.t("title"), "Ma première carte", "routes through WaffleI18n.t when present");
   assert.equal(T.t("intro.start"), "Start", "falls back to the table");
@@ -52,14 +72,16 @@ const run = async () => {
   assert.equal(T.menuPath(wire, "schematic"), "Place › Wire", "menu path without menus comes from the table");
 
   // ---- the whole tutorial, headless: Skip every step; each completes from state
-  const storage = memory(), host = fakeHost(userProject()), c = T.create(host, {storage, sync: true});
+  const own = userProject(), storage = memory(), host = fakeHost(own), c = T.create(host, {storage, sync: true});
   const events = [];
   c.on(ev => events.push(typeof ev === "string" ? ev : ev.type + ":" + ev.step.id));
   assert.equal(c.state().status, "intro");
   assert.equal(await c.begin({track: "kicad"}), true);
   assert.equal(c.state().status, "running");
   assert.equal(host.project().name, "My First Board (tutorial)", "works in a practice project");
-  assert.equal(c.returnTo.project.name, "My own project", "keeps the user's project to go back to");
+  assert.deepEqual(c.returnTo, {id: "own", name: "My own project"}, "keeps the user's project to go back to");
+  assert.deepEqual(host.projects().map(e => [e.name, e.active]), [["My own project", false], ["My First Board (tutorial)", true]],
+    "the practice project opens beside the user's project, which stays open");
   assert.equal(c.state().step, "led");
   const order = [];
   for (let guard = 0; c.state().status === "running" && guard < 20; guard++) {
@@ -93,7 +115,9 @@ const run = async () => {
   assert.equal(c.state().status, "finished", "reopening shows the completed board step");
   // Back to the user's own project.
   assert.equal(await c.goBack(), true);
-  assert.equal(host.project().name, "My own project");
+  assert.equal(host.project(), own, "the user's own project comes back as it was");
+  assert.deepEqual(host.folderProject(), {grant: "own-folder"}, "still bound to its folder");
+  assert.deepEqual(host.projects().map(e => e.name), ["My own project"], "the practice project closes");
   c.dispose();
 
   // ---- doing the step by hand (an edit through the host) completes it; work out of order counts
@@ -114,12 +138,17 @@ const run = async () => {
   assert.equal(c2.state().step, "erc", "the Annotate dialog was used");
 
   // ---- deviation: another project pauses the tutorial; coming back resumes it
+  await h2.activateProject("own");
+  assert.equal(c2.state().status, "paused", "the user's own project in front pauses the tutorial");
+  assert.equal(await c2.returnToSandbox(), true);
+  assert.deepEqual([c2.state().status, h2.projects().length, h2.folderProject()], ["running", 2, null], "Back to the tutorial shows its practice project again");
   await h2.replaceProject(userProject());
   assert.equal(c2.state().status, "paused");
   h2.edit(() => { h2.project().name = "Edited elsewhere"; });
   assert.equal(c2.state().status, "paused", "edits in another project change nothing");
   assert.equal(await c2.returnToSandbox(), true);
   assert.equal(c2.state().status, "running"); assert.equal(c2.state().step, "erc");
+  assert.deepEqual(h2.projects().map(e => e.name), ["My own project", "Edited elsewhere", "My First Board (tutorial)"], "a replaced practice project reopens beside the others");
   c2.dispose();
 
   // ---- resume: saved progress rebuilds the practice board up to the saved step
@@ -142,4 +171,4 @@ const run = async () => {
   c4.dispose();
   console.log("SHIM-OK tutorial");
 };
-run().catch(e => { console.log("SHIM-FAIL " + e.message + "\n" + e.stack); });
+require("../support/async-suite.cjs")(run);

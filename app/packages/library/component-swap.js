@@ -53,11 +53,11 @@ globalThis.WaffleSwap = (() => {
           changed=true;
         }
         if(changed){pts=pts.filter((p,i,a)=>!i||!A().same(p,a[i-1]));if(pts.length===1)pts.push(pts[0].slice());wires.push({doc:doc.id,id:w.id,points:pts.map(p=>p.map(round))});}
-      }else if((w.kind==="netlabel"||w.kind==="junction")&&Number.isFinite(w.x)){
+      }else if((A().isNetTag(w)||w.kind==="junction")&&Number.isFinite(w.x)){
         const k=key([w.x,w.y]),target=moved.get(k);
         if(target){
           ops.push({doc:doc.id,id:w.id,set:{x:round(target[0]),y:round(target[1])}});
-          if(w.kind==="netlabel")addMovedAt(k,w.id);
+          if(A().isNetTag(w))addMovedAt(k,w.id);
         }
       }
     }
@@ -205,9 +205,9 @@ globalThis.WaffleSwap = (() => {
     if(def&&code&&CHIP[code]&&baseId(defId)===baseId(def.id)&&def.footprint?.pads.length===2){const made=synthesize(def,code);return {def:made,added:made};}
     return {def:null,added:null};
   }
-  // Pad pairing [oldIndex,newIndex]: by number when the numbers match, else in order.
-  function pairing(fromDef,toDef,kind){
-    const a=terminals(fromDef,kind),b=terminals(toDef,kind);
+  // Pad pairing [oldIndex,newIndex] into a and b (all terminals, or one gate's pins): by number
+  // when the definitions' numbers match, else in order.
+  function pairing(fromDef,toDef,kind,a=terminals(fromDef,kind),b=terminals(toDef,kind)){
     if(signature(fromDef,kind)===signature(toDef,kind))return a.map((p,i)=>[i,b.findIndex(q=>String(q.number)===String(p.number))]);
     return a.map((_,i)=>[i,i]).filter(([,j])=>j<b.length);
   }
@@ -231,7 +231,7 @@ globalThis.WaffleSwap = (() => {
         if(doc.kind==="pcb"){const nets=remapNets(item,from,target);if(nets)set.pinNets=nets;}
         if(valueFrom&&item.value===(from.value??from.name))set.value=target.value??target.name;
         ops.push({doc:doc.id,id:item.id,set});
-        if(doc.kind==="schematic")moves.push(...pinMoves(item,from,"schematic",{defObject:target},pairing(from,target,"schematic")));
+        if(doc.kind==="schematic")moves.push(...pinMoves(item,from,"schematic",{defObject:target},pairing(from,target,"schematic",A().pins(item,from,"schematic"),A().pins(item,target,"schematic"))));
       }
       if(!moves.length)continue;
       const mineOps=ops.filter(o=>o.doc===doc.id),w=connected(doc,defs,mineOps,moves);
@@ -259,7 +259,7 @@ globalThis.WaffleSwap = (() => {
     const list=A().footprintsOf(def);
     const target=list.find(f=>f.name===want)||list.find(f=>String(f.name||"").trim().toUpperCase()===want.toUpperCase());
     if(!target)return fail("Footprint "+want+" is not defined on "+(def.name||part.ref)+".");
-    const current=A().resolveFootprint(def,part);
+    const current=A().placedFootprint(defs,part,doc);
     if(current&&String(current.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase())
       return fail(part.ref+" already uses "+target.name+".");
     const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),items=[];
@@ -287,17 +287,17 @@ globalThis.WaffleSwap = (() => {
   }
   function planVariant(doc,defs,id,defId,opts={}){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
-    const from=defs.get(part.def);if(!from?.footprint)return fail(part.ref+" has no footprint.");
+    const from=defs.get(part.def),placed=Waffle.placedFootprint(defs,part,doc);if(!placed)return fail(part.ref+" has no footprint.");
     const {def:target,added}=resolveDef(doc,defs,id,defId);
     if(!target?.footprint)return fail("Footprint "+defId+" is not available.");
-    if(target.footprint.pads.length!==from.footprint.pads.length)return fail(fpName(target)+" has a different pad count.");
+    if(target.footprint.pads.length!==placed.pads.length)return fail(fpName(target)+" has a different pad count.");
     if(target.id===from.id)return fail(part.ref+" already uses "+fpName(target)+".");
     const all=new Map(defs);if(added)all.set(added.id,added);
     const {docs,items}=targets(doc,part,opts),edit=retarget(docs,all,items,target,false);
     if(edit.error)return fail(edit.error);
     const refs=[...new Set(items.map(i=>i.ref))];
     return {ok:true,action:"variant",ops:edit.ops,wires:edit.wires,addDefs:added?[added]:[],def:target.id,
-      message:refs.join(", ")+": "+fpName(from)+" → "+fpName(target)+"."};
+      message:refs.join(", ")+": "+(placed.name||fpName(from))+" → "+fpName(target)+"."};
   }
 
   // ------------------------------------------------------------ library replacement
@@ -370,44 +370,54 @@ globalThis.WaffleSwap = (() => {
     if(action==="swap-variant-pick"){
       const list=variants(doc,defs,part.id);
       if(list.length<2){ctx.info("No compatible footprints for "+part.ref+".");return false;}
-      return pick("Footprint for "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
-        id=>commit(planVariant(doc,defs,part.id,id,{project,ids:same})));
+      return pick("Choose footprint · "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
+        id=>commit(planVariant(doc,defs,part.id,id,{project,ids:same})),{verb:"Use footprint"});
     }
     if(action==="swap-library"){
       const list=libraryCandidates(doc,defs,part.id);
       if(!list.length){ctx.info("No library parts with "+terminals(defs.get(part.def),doc.kind).length+" pins.");return false;}
-      return pick("Replace "+part.ref+" with",list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
-        id=>commit(planLibrary(doc,defs,part.id,id,{project})));
+      return pick("Replace "+part.ref,list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
+        id=>commit(planLibrary(doc,defs,part.id,id,{project})),{verb:"Replace",icon:"chip"});
     }
     return false;
   }
-  // A small searchable list. Enter takes the first match; arrows move; Esc closes.
-  function pick(title,items,choose){
-    const doc=globalThis.document,el=(t,x,c)=>WaffleNavCommon.elementIn(doc, t, x, c);
-    const d=el("dialog",null,"work-dialog swap-pick");d.setAttribute("aria-label",title);
-    const search=el("input");search.type="search";search.placeholder="Filter";search.setAttribute("aria-label","Filter");
-    const list=el("div",null,"ui-list swap-list");list.setAttribute("role","listbox");
-    const foot=el("div",null,"work-actions"),cancel=el("button","Cancel");cancel.type="button";cancel.onclick=()=>d.close();foot.append(cancel);
-    const find=WaffleUI.searchField(search,{cls:"swap-find",type:true});d.append(el("h2",title),find,list,foot);
+  // A picker: a filter over a list of choices, the current one shown but not chosen. A press or Space selects a row; the
+  // verb, a double-click or Enter on the row chooses it (on main a row's Enter chose it); Enter in the filter takes the
+  // first match.
+  /** @param {string} title @param {{id:string,label:string,detail?:string,current?:boolean}[]} items @param {(id:string)=>any} choose
+   *  @param {{verb:string,icon?:string}} options */
+  async function pick(title,items,choose,{verb,icon}){
+    const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit");
+    let chosen=items.find(it=>!it.current)||null;
+    const use={label:verb,role:"primary",disabled:!chosen,run:()=>{choose(chosen.id);}};
+    const search=K.search({placeholder:"Filter",label:"Filter"});
+    const list=K.list([],{label:title,fixed:true,search:search.input,onSelect:row=>{chosen=items[Number(row.dataset.key)];use.button.disabled=false;}});
     function render(){
-      const q=search.value.trim().toLowerCase();list.replaceChildren();
-      for(const it of items){
-        if(q&&!(it.label+" "+(it.detail||"")).toLowerCase().includes(q))continue;
-        // A library list row: the part, and its detail as the row's meta.
-        const b=el("button",null,"ui-row"+(it.current?" swap-current":""));b.type="button";b.setAttribute("role","option");
-        const text=el("span",null,"ui-row-text");text.append(el("span",it.label+(it.current?" (current)":""),"ui-row-title"));
-        b.append(text,el("small",it.detail||"","ui-row-meta"));
-        b.onclick=()=>{d.close();if(!it.current)choose(it.id);};list.append(b);
-      }
+      const q=search.input.value.trim().toLowerCase();
+      const shown=items.filter(it=>!q||(it.label+" "+(it.detail||"")).toLowerCase().includes(q));
+      if(!shown.includes(chosen))chosen=shown.find(it=>!it.current)||null;
+      use.button.disabled=!chosen;
+      list.replaceChildren(...shown.map(it=>{
+        const row=K.row({title:it.label+(it.current?" (current)":""),detail:it.detail||"",icon,current:it.current,selected:it===chosen});
+        row.dataset.key=String(items.indexOf(it));
+        if(it.current)row.setAttribute("aria-disabled","true");
+        else{
+          const run=()=>{chosen=it;use.button.click();};
+          row.addEventListener("dblclick",run);
+          row.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();run();}});
+        }
+        return row;
+      }));
     }
-    search.oninput=render;
-    d.addEventListener("keydown",e=>{
-      const buttons=[...list.querySelectorAll("button")],i=buttons.indexOf(doc.activeElement);
-      if(e.key==="Enter"&&doc.activeElement===search){e.preventDefault();(buttons.find(b=>!b.classList.contains("swap-current"))||buttons[0])?.click();}
-      else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(i<=0&&e.key==="ArrowUp")search.focus();else buttons[Math.min(buttons.length-1,i+(e.key==="ArrowDown"?1:-1))]?.focus();}
+    search.input.addEventListener("input",render);
+    search.input.addEventListener("keydown",e=>{
+      if(e.key!=="Enter"||e.isComposing)return;
+      e.preventDefault();
+      const first=list.querySelector("[role=option]:not([aria-disabled=true])");
+      if(first){chosen=items[Number(first.dataset.key)];use.button.click();}
     });
-    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[find,list], actions:foot, initialFocus:search});
-    d.onclose=()=>d.remove();render();doc.body.append(d);d.showModal();search.focus();
+    WaffleShell.dialog({title,body:[search,list],actions:[{label:"Cancel",role:"dismiss"},use],initialFocus:search.input});
+    render();
     return true;
   }
   return {planSwap,planVariant,planFootprint,planLibrary,variants,nextVariant,libraryCandidates,apply,run,pick,setOptions,options:()=>({...prefs}),synthesize,family:familyOf,sizeCode:codeOf};

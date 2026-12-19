@@ -369,7 +369,7 @@ test("Ctrl+Shift+G cycles the gloss effort of the route in progress and the pref
   } finally { delete globalThis.WafflePrefs.set; delete prefs["routing.glossEffort"]; }
 });
 
-test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks left to the pair commands", () => {
+test("Gloss selected and Retrace selected: one undo step, counts, pair tracks left to the pair commands", () => {
   require("../../app/packages/pcb-routing/diffpair.js");
   const doc = {kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, items: [
     {id: "w", kind: "track", points: [[0, 5], [2, 5], [2, 6], [4, 6], [4, 5], [8, 5]], width: .25, layer: "Top", net: "Y"},
@@ -383,7 +383,7 @@ test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks le
   const run = (action, ids) => { sel = ids; edits = 0; F.editTracks(action, host, {mode: () => mode}); return text; };
   try {
     // Weak (the default) keeps the deliberate wiggle; strong straightens it. Off has nothing to do.
-    assert.equal(run("route-gloss", ["w", "p"]), "Nothing to gloss · 1 pair track left to Smooth Pair Transitions");
+    assert.equal(run("route-gloss", ["w", "p"]), "Nothing to gloss · 1 pair track left to Smooth pair transitions");
     assert.equal(edits, 0);
     prefs["routing.glossEffort"] = "off";
     assert.match(run("route-gloss", ["w"]), /^Gloss on finish is Off/);
@@ -391,7 +391,7 @@ test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks le
     assert.equal(run("route-gloss", ["w"]), "Glossed 1 track");
     assert.equal(edits, 1);
     assert.deepEqual(doc.items[0].points, [[0, 5], [8, 5]]);
-    assert.match(run("route-gloss", ["p", "q"]), /^Differential pair tracks: use Route › Differential Pairs › Smooth Pair Transitions/);
+    assert.match(run("route-gloss", ["p", "q"]), /^Differential pair tracks: use Route › Differential pairs › Smooth pair transitions/);
     // Retrace at the rule's 0.6 mm: walkaround (the last mode) goes round the neighbour; the push preference shoves it.
     mode = "walkaround";
     assert.equal(run("route-retrace", ["t"]), "Retraced 1 track");
@@ -399,7 +399,7 @@ test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks le
     assert.equal(doc.items[2].points[1][1], .5, "the neighbour stays put");
     doc.items[1].points = [[0, 0], [10, 0]];
     prefs["routing.conflictMode"] = "push";
-    assert.equal(run("route-retrace", ["t", "q"]), "Retraced 1 track · pushed 1 · 1 pair track left to Retrace Differential Pair");
+    assert.equal(run("route-retrace", ["t", "q"]), "Retraced 1 track · pushed 1 · 1 pair track left to Retrace differential pair");
     assert.equal(edits, 1);
     assert.deepEqual(doc.items[1].points, [[0, 0], [10, 0]]);
     assert.ok(doc.items[2].points[1][1] > .5, "the neighbour was pushed");

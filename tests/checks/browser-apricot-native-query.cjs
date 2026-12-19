@@ -114,11 +114,11 @@ async function filter(page,source,diagnostic){
   const settled=await page.waitForFunction(({source,diagnostic})=>{
     const panel=document.querySelector(".panel-query");
     if(diagnostic)return new RegExp(diagnostic,"i").test(panel.querySelector(".query-error").textContent);
-    return globalThis.WaffleQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".query-count").textContent);
+    return globalThis.WaffleQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".ui-status-text").textContent);
   },{source,diagnostic},{timeout:5000}).then(()=>true,()=>false);
   const status=await panel.locator(".query-error").textContent();
   const tone=await panel.locator(".query-error").getAttribute("data-tone");
-  const matched=await panel.locator(".query-count").textContent();
+  const matched=await panel.locator(".ui-status-text").textContent();
   const selected=await page.evaluate(()=>Array.from(WaffleNavHost.selection()).sort());
   const hint=await panel.locator(".query-field-assist").allTextContents();
   return {source:await input.inputValue(),matched,selected,status,tone,hint:hint.join(" "),settled};
@@ -244,7 +244,7 @@ async function countRows(page){
 }
 async function compileProject(page){
   await selectDoc(page,"power");
-  await menuAction(page,"project","Validate Project (ERC)");
+  await menuAction(page,"project","Validate project (ERC)");
   const messages=page.getByRole("region",{name:"Messages",exact:true});
   await messages.getByText("Unconnected pin R1-1",{exact:true}).waitFor();
   const observed=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.group==="Compiler" && m.check==="unconnectedPins")
@@ -257,7 +257,7 @@ async function compileProject(page){
 }
 async function drc(page,id){
   await selectDoc(page,id);
-  await menuAction(page,"tools","Run Design Rule Check");
+  await menuAction(page,"tools","Run design rule check");
   await page.getByRole("region",{name:"Messages",exact:true}).waitFor();
   await page.waitForFunction(id=>globalThis.WaffleMessages?.messages().some(m=>m.group==="DRC" && m.documentId===id && m.source==="DRC"),id);
   return page.evaluate(id=>WaffleMessages.messages().filter(m=>m.group==="DRC" && m.documentId===id && m.drc)
@@ -292,7 +292,7 @@ function compareScopeSave(before,after,scope){
 async function ruleEditor(page,source=targetScope){
   await selectDoc(page,"analog");
   await menuAction(page,"design","Rules…");
-  const dialog=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+  const dialog=page.getByRole("dialog",{name:"Rules and constraints"});
   await dialog.waitFor();
   const item=dialog.getByRole("treeitem",{name:/Analog guard threshold/});
   await item.click();
@@ -307,16 +307,16 @@ async function ruleEditor(page,source=targetScope){
   try{
     await page.waitForFunction(source=>WaffleNavHost.project().rules.list.some(r=>r.id==="local-rail" && r.scope?.source===source),source);
   }catch(e){
-    throw Error("Rules Apply did not update the project. "+await dialog.locator(".rules-feedback").textContent(),{cause:e});
+    throw Error("Rules Apply did not update the project. "+await dialog.locator(".rules-footer [role=alert] .ui-status-text").textContent(),{cause:e});
   }
-  await dialog.getByRole("button",{name:"Close",exact:true}).click();
+  await dialog.getByRole("button",{name:"Save",exact:true}).click();
 }
 async function boundScope(browser,page,dir,commits,folder){
   const source="track near origin of U3 within 1 mm";
   const before=readAll(dir),previousCommits=commits.length;
   await ruleEditor(page,source);
   assert.equal((await state(page)).dirty,true);
-  await menuAction(page,"file","Save All");
+  await menuAction(page,"file","Save all");
   await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   const after=readAll(dir);
   assert.deepEqual(commits.slice(previousCommits),[[manifest]]);
@@ -359,7 +359,7 @@ async function savedRules(browser,page,dir,original,commits,folder){
   await ruleEditor(page);
   const h=await state(page);
   assert.equal(h.dirty,true);
-  await menuAction(page,"file","Save All");
+  await menuAction(page,"file","Save all");
   await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   const scope={languageVersion:1,source:targetScope};
   const manifestSha256=compareScopeSave(original,readAll(dir),scope);
@@ -410,7 +410,7 @@ async function incompleteChecks(browser,folder){
     assert.equal(finding.scopeDiagnostic.code,"dimension");
     assert.equal(invalidBoardScope.slice(...finding.scopeDiagnostic.span),"1 V");
     assert.equal(finding.actual,undefined);
-    await selectDoc(page,"power");await menuAction(page,"project","Validate Project (ERC)");
+    await selectDoc(page,"power");await menuAction(page,"project","Validate project (ERC)");
     await page.waitForFunction(()=>globalThis.WaffleMessages?.messages().some(m=>m.group==="Compiler" && m.check==="ruleScope"));
     const failure=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.ruleId==="low-ohms" && m.check==="ruleScope").map(m=>({severity:m.class,description:m.text})));
     assert.equal(failure.length,1);
@@ -488,7 +488,7 @@ async function queryConsumers(page,requested) {
   });
   await bom.getByRole("button",{name:"Export PDF…",exact:true}).click();
   const print = page.locator(".print-report-dialog[open]");
-  await print.locator(".print-thumb").first().waitFor();
+  await print.locator(".ui-thumb").first().waitFor();
   const report = await page.evaluate(() => window.queryBOMReport);
   assert.equal(report.sections[0].rows.length,1);
   assert.ok(report.sections[0].rows[0].includes("R1"));
@@ -504,7 +504,7 @@ async function queryConsumers(page,requested) {
     assert.match(text,/\bR1\b/);
     assert.doesNotMatch(text,/\b(?:R2|C1|R9)\b/);
   } finally { await document.destroy(); }
-  await print.getByRole("button",{name:"Close",exact:true}).click();
+  await print.getByRole("button",{name:"Cancel",exact:true}).click();
   await input.fill("R2");
   await page.waitForFunction(() => {
     const tbody = document.querySelector(".bom-dialog .ui-sheet-grid tbody");
@@ -557,10 +557,10 @@ async function workerPanel(page) {
   await page.waitForFunction(() => WaffleKeymap.command("assist.design-query"));
   await page.evaluate(() => WaffleKeymap.command("assist.design-query").run());
   const panel = page.locator(".panel-design-query"), input = panel.locator(".intel-query-source");
-  await panel.getByRole("button",{name:"Document",exact:true}).click();
+  await panel.getByRole("radio",{name:"Document",exact:true}).click();
   await input.fill("pad on layer Top near U3 within 1 mm");
   await page.waitForFunction(() => WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows()[0]?.ownerId === "probe-edge");
-  await panel.getByRole("button",{name:"Project",exact:true}).click();
+  await panel.getByRole("radio",{name:"Project",exact:true}).click();
   await input.fill("resistor where value < 1 kΩ");
   await page.waitForFunction(() => WaffleNavHost.folderProject().completeFor("project") &&
     WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows().some(row => row.id === "r-small"));

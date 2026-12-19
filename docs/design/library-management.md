@@ -216,8 +216,8 @@ Review…"*. Following the user's preferences, there is no modal dialog and no h
 
 ### The update dialog
 
-The current `showDiff` text list grows into a visual review that reuses AtriumDiff's `library`
-category and canvas overlays:
+The update review (`library-diff.js`, which replaced the old `showDiff` text list) is visual and reuses
+AtriumDiff's `library` category and canvas overlays:
 
 1. **Symbol:** old and new drawn on top of each other, with added pins in green and removed pins
    in red, followed by a pin table showing number, name, type and gate.

@@ -71,7 +71,7 @@ const transportLoader = globalThis.WaffleLazy;
 require("../support/3d-geometry.cjs");
 const {files, needsRuleQuery} = globalThis.WaffleLazy;
 globalThis.WaffleLazy = {...transportLoader, files, needsRuleQuery};
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(() => (async () => {
   // ---- Headless: a rule edit makes the pour stale; the outputs carry the exact fill.
   {
     const p = project(), before = top(F.build(p, pcb(p), {date}).files);
@@ -164,87 +164,46 @@ globalThis.__testDone = (async () => {
     PP.live.reset();
   }
 
-  // ---- The Fabrication Outputs dialog (a minimal DOM): opened on stale pours, it fills them and its
-  // analysis refreshes by itself; a download waits for the fill; closing it mid-fill saves nothing.
-  {
-    require("../../app/shell/workbench/nav-common.js");
-    class Node {
-      constructor(tag) {
-        this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.dataset = {}; this.hidden = false;
-        this.textContent = ""; this.className = ""; this.value = ""; this.parent = null;
-        this.listeners = new Map();
-        this.classList = {
-          contains: name => this.className.split(/\s+/).includes(name),
-          add: name => { if (!this.classList.contains(name)) this.className = (this.className + " " + name).trim(); }
-        };
-      }
-      matches(selectors) {
-        return selectors.split(",").some(selector => {
-          const s = selector.trim();
-          if (/^\.[\w-]+$/.test(s)) return this.classList.contains(s.slice(1));
-          if (s === "[data-variant=danger][data-ui-default]:not([data-ui-default=false])") {
-            return this.dataset.variant === "danger" && "uiDefault" in this.dataset && this.dataset.uiDefault !== "false";
-          }
-          throw Error("Unsupported fabrication-dialog test selector: " + s);
-        });
-      }
-      append(...list) { for (const c of list) { const n = typeof c === "string" ? Object.assign(new Node("#text"), {textContent: c}) : c; n.parent?.removeChild?.(n); n.parent = this; this.children.push(n); } }
-      prepend(...list) { this.append(...list); this.children.unshift(...this.children.splice(-list.length)); }
-      removeChild(n) { this.children = this.children.filter(x => x !== n); n.parent = null; }
-      replaceChildren(...list) { for (const c of this.children) c.parent = null; this.children = []; this.append(...list); }
-      remove() { this.parent?.removeChild(this); }
-      setAttribute(k, v) { this.attrs[k] = String(v); }
-      getAttribute(k) { return this.attrs[k] ?? null; }
-      hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
-      get type() { return this.getAttribute("type") || (this.tagName === "BUTTON" ? "submit" : "text"); }
-      set type(value) { this.setAttribute("type", value); }
-      addEventListener(type, fn) {
-        if (!this.listeners.has(type)) this.listeners.set(type, []);
-        this.listeners.get(type).push(fn);
-      }
-      get childElementCount() { return this.children.length; }
-      add(o) { this.children.push(o); if (this.children.length === 1) this.value = o.value; }
-      showModal() { this.open = true; }
-      close() { if (!this.open) return; this.open = false; this.onclose?.(); }
-      text() { return this.textContent + this.children.map(c => typeof c.text === "function" ? c.text() : "").join(" "); }
-      find(f) { if (f(this)) return this; for (const c of this.children) { const r = c.find?.(f); if (r) return r; } return null; }
-    }
-    globalThis.document = {createElement: tag => new Node(tag), body: new Node("body")};
-    globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
-    require("../../app/shell/ui/dialog.js");
-    globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog};
+  // ---- The Fabrication outputs dialog (linkedom and the builder): opened on stale pours, it fills them and its
+  // analysis refreshes by itself; Export fab ZIP waits for the fill; closing it mid-fill saves nothing.
+  const dom = require("../support/builder-dom.cjs").install();
+  if (!dom) console.log("SKIP the Fabrication outputs dialog: linkedom is not installed");
+  else try {
     const p = project(), H = editor(p);
     PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(H);
     setClearance(p, 1.4);
     const ref = reference(p), saved = [];
     const ctx = {project: p, doc: pcb(p), revision: H.revision, currentProject: H.project, info() {}, exportFile: async (name, data) => { saved.push({name, data}); return true; }};
     const latin1 = b => { let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return s; };
-    const open = () => { F.open(ctx); return document.body.children.at(-1); };
-    const status = d => d.find(n => n.className === "fab-status").textContent;
-    const summary = d => d.find(n => n.tagName === "P" && n.className === "").textContent;
-    const downloadAll = d => d.find(n => n.tagName === "BUTTON" && n.textContent === "Download all (.zip)");
-    let d = open();
-    assert.ok(d.find(n => n.classList?.contains("ui-dialog-title")), "the fabrication dialog uses the shared title");
-    assert.equal(downloadAll(d).dataset.variant, "primary");
-    assert.equal(d.find(n => n.textContent === "Close").dataset.variant, "secondary");
-    assert.match(summary(d), /copper pours filling/, "opened on stale pours: " + summary(d));
-    assert.match(status(d), /Filling copper pours/);
+    const status = d => d.querySelector(".ui-dialog-status")?.textContent || "";
+    // Presses a footer button and waits while its run holds the dialog.
+    const press = async (d, label) => {
+      const b = dom.button(d, label);
+      assert.ok(b, label + " is in the footer");
+      b.click();
+      for (let i = 0; i < 20000 && d.querySelector(".ui-split-foot[aria-busy]"); i++) await wait(1);
+    };
+    let d = await F.open(ctx);
+    assert.ok(d.querySelector(".ui-dialog-title"), "the fabrication dialog uses the shared title");
+    assert.equal(dom.button(d, "Export fab ZIP").dataset.variant, "primary");
+    assert.equal(dom.button(d, "Cancel").dataset.variant, "secondary");
+    assert.match(status(d), /Filling copper pours/, "opened on stale pours: " + status(d));
     for (let i = 0; i < 2000 && (H.edits < 1 || /Filling/.test(status(d))); i++) await wait(1);
     assert.equal(H.edits, 1, "the dialog's fill is Repour All (one undo step)");
-    assert.match(summary(d), /\d+ pour regions/, "the analysis refreshed by itself: " + summary(d));
-    assert.ok(d.text().includes("Copper pours: the exact fill stored in the design"), "the Gerber tab says which copper is plotted");
-    await downloadAll(d).onclick();
+    assert.match(status(d), /\d+ pour regions/, "the analysis refreshed by itself: " + status(d));
+    assert.ok(d.textContent.includes("Copper pours: the exact fill stored in the design"), "the Gerber tab says which copper is plotted");
+    await press(d, "Export fab ZIP");
     assert.equal(saved.length, 1, status(d));
     assert.ok(latin1(saved[0].data).includes(ref.gtl.slice(ref.gtl.indexOf("G36*"), ref.gtl.lastIndexOf("G37*"))), "the zip carries the exact copper");
     assert.equal(d.open, false, "the dialog closed after saving");
 
-    // Stale again, solves held: Download all waits; closing the dialog cancels it and saves nothing.
+    // Stale again, solves held: Export fab ZIP waits; closing the dialog cancels it and saves nothing.
     setClearance(p, .6);
     const stored = JSON.stringify(pcb(p).pcbDrawing);
     let release;
     held = new Promise(r => { release = r; });
-    d = open();
-    const pending = downloadAll(d).onclick();
+    d = await F.open(ctx);
+    const pending = press(d, "Export fab ZIP");
     for (let i = 0; i < 400 && !/Filling copper pours: 0 of/.test(status(d)); i++) await wait(1);
     d.close();
     release(); held = null;
@@ -255,7 +214,7 @@ globalThis.__testDone = (async () => {
     assert.equal(JSON.stringify(pcb(p).pcbDrawing), stored);
     console.log("ok - the dialog fills stale pours, refreshes its analysis by itself, and a close mid-fill saves nothing");
     PP.live.reset();
-    // One unchanged panel analysis; an edit before Download gets fresh manufacturing data.
+    // One unchanged panel analysis; an edit before the export gets fresh manufacturing data.
     // Freeze time so every record including the Gerber date and DOS ZIP stamps is comparable.
     const fresh = project(), host = editor(fresh), emitted = [];
     const RealDate = Date;
@@ -263,27 +222,24 @@ globalThis.__testDone = (async () => {
     try {
       globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [date.getTime()])); } };
       globalThis.WafflePolygonPour = {...PP, outputCopper(...args) { analyses++; return PP.outputCopper(...args); }};
-      const begin = () => {
-        F.open({project: fresh, doc: pcb(fresh), revision: host.revision, currentProject: host.project,
-          exportFile: async (name, bytes) => { emitted.push({name, bytes}); return true; }});
-        return document.body.children.at(-1);
-      };
+      const begin = () => F.open({project: fresh, doc: pcb(fresh), revision: host.revision, currentProject: host.project,
+        exportFile: async (name, bytes) => { emitted.push({name, bytes}); return true; }});
       const expected = () => F.build(fresh, pcb(fresh), {fileStem: F.defaultStem(fresh, pcb(fresh))});
-      let expectedResult = expected(), panel = begin(), before = analyses;
-      await downloadAll(panel).onclick();
-      assert.equal(analyses, before, "Download reuses the panel's settled board analysis");
+      let expectedResult = expected(), panel = await begin(), before = analyses;
+      await press(panel, "Export fab ZIP");
+      assert.equal(analyses, before, "the export reuses the panel's settled board analysis");
       assert.equal(emitted[0].name, expectedResult.name);
       assert.deepEqual([...emitted[0].bytes], [...F.zip(expectedResult)], "same filenames, contents, settings, order and ZIP bytes");
-      panel = begin(); host.edit(() => { pcb(fresh).origin = [8, 9]; }); before = analyses;
-      await downloadAll(panel).onclick();
+      panel = await begin(); host.edit(() => { pcb(fresh).origin = [8, 9]; }); before = analyses;
+      await press(panel, "Export fab ZIP");
       assert.equal(analyses, before + 1, "a board edit after opening refreshes exactly once");
       expectedResult = expected();
       assert.deepEqual([...emitted[1].bytes], [...F.zip(expectedResult)]);
       for (const stop of [p => p.close(), () => host.edit(() => { setClearance(fresh, .8); })]) {
-        panel = begin();
+        panel = await begin();
         let interrupted = false;
         interruptExport = () => { interrupted = true; stop(panel); };
-        try { await downloadAll(panel).onclick(); }
+        try { await press(panel, "Export fab ZIP"); }
         finally { interruptExport = null; }
         assert.ok(interrupted, "the worker generated the export before the dialog was closed or edited");
         assert.equal(emitted.length, 2, "a close or rule edit during an export cannot publish an outdated ZIP");
@@ -292,8 +248,7 @@ globalThis.__testDone = (async () => {
     } finally {
       globalThis.Date = RealDate; globalThis.WafflePolygonPour = PP;
     }
-    delete globalThis.document; delete globalThis.Option; delete globalThis.WaffleShell; delete globalThis.WaffleUI;
-  }
+  } finally { dom.restore(); }
 
   // ---- Imported copper without an editable pour: plotted as stored, with a note.
   {
@@ -318,9 +273,4 @@ globalThis.__testDone = (async () => {
     assert.ok(job.report.warnings.some(w => /changed since import/.test(w)), "the job report carries the note");
     console.log("ok - imported stored fill is honoured with a note");
   }
-})().finally(restoreWorker).catch(e => { console.error(e); process.exitCode = 1; throw e; });
-if (typeof process.once === "function") {
-  let completed = false;
-  globalThis.__testDone.then(() => { completed = true; }, () => { completed = true; });
-  process.once("beforeExit", () => assert.ok(completed, "Fabrication scenarios did not finish."));
-}
+})().finally(restoreWorker));

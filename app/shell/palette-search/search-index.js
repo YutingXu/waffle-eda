@@ -784,7 +784,7 @@ globalThis.WaffleSearchIndex = (() => {
             if (!i.ref) continue;
             key = "obj:" + d.id + ":" + i.id;
             // The record reads the definition's name and footprint name too (a renamed library part).
-            const def = getDef(i.def), foot = i.footprint || def?.footprint?.name || "";
+            const def = getDef(i.def), foot = i.footprint || Waffle.placedFootprint(defs, i, d)?.name || "";
             yield* syncPins(ix,ds,d,i,def,key,geoCache);
             fp = i.ref + SEP + (i.value ?? "") + SEP + (i.comment ?? "") + SEP + (i.def ?? "") + SEP + foot + SEP + (def?.name ?? "");
             seen.add(key);
@@ -804,7 +804,8 @@ globalThis.WaffleSearchIndex = (() => {
             ix.put({key,kind:"notebook",label,kw,detail:"Notebook · " + d.name,docId:d.id,target:{type:"item",docId:d.id,id:i.id}});
           } else if (LABEL_KINDS[i.kind] && (i.kind !== "label" || (d.kind === "schematic" && !i.hidden)) && (i.kind !== "textframe" || isPlainTextFrame(i)) && (i.text || i.name)) {
             const text = i.text || i.name;
-            if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") nets.add(text);
+            const net = globalThis.Waffle.netTagName(i);
+            if (net) nets.add(net);
             const lblKind = i.kind === "textframe" && i.note ? "note" : i.kind;
             key = "lbl:" + d.id + ":" + i.id; fp = lblKind + SEP + text;
             seen.add(key);

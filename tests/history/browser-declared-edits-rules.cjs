@@ -38,15 +38,15 @@ async function waivers(browser) {
     // Waive… on a violation, from the marker's dialog.
     await step(page, "waive a violation", async () => {
       await page.evaluate(pick, "clearance");
-      await page.evaluate(() => { WaffleDRCWaivers.waiveDialog(WaffleNavHost, globalThis.__v); });
+      await page.evaluate(async () => { await WaffleDRCWaivers.waiveDialog(WaffleNavHost, globalThis.__v); });
       await page.locator("dialog.drc-waive-dialog[open] textarea").fill("checked");
       await press(page, "Waive", "dialog.drc-waive-dialog[open]");
     });
     // The waivers dialog: Remove one, then (after undo brought it back) Remove All.
     await violations(page);
-    await step(page, "remove a waiver", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove a waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open] .ui-row"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
-    await step(page, "remove all waivers", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove All", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove all waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove all", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     // The violation inspector removes the waiver of a waived violation.
     await violations(page);
@@ -60,10 +60,10 @@ async function waivers(browser) {
     await violations(page);
     const stale = async () => { await violations(page); await page.waitForFunction(() => { const d = WaffleNavHost.doc(); return WaffleDRCWaivers.list(d, WaffleDRCView.violations(d.id).concat(WaffleDRCView.waived(d.id) || [])).some(w => w.state === "stale"); }); };
     await stale();
-    await step(page, "keep a stale waiver", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Keep", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "keep a stale waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Keep", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await stale();
-    await step(page, "remove stale waivers", async () => { await page.evaluate(() => { WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove Stale", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove stale waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove stale", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
   } finally { await page.close(); }
 }
 
@@ -87,12 +87,13 @@ async function fixes(browser) {
     const fix = (label, type, id, fixId) => step(page, label, async () => {
       await violations(page);
       await page.waitForFunction(({type, id}) => WaffleDRCView.violations(WaffleNavHost.doc().id).some(v => v.type === type && v.id === id), {type, id});
-      await page.evaluate(({type, id, fixId}) => {
+      await page.evaluate(async ({type, id, fixId}) => {
+        await WaffleLazy.need("WaffleUIKit");
         const h = WaffleNavHost, d = h.doc(), v = WaffleDRCView.violations(d.id).find(v => v.type === type && v.id === id);
         const rules = WaffleRules.stored(d, h.project()) || WaffleRules.defaults();
         const f = WaffleDRCFixes.fixesFor(d, h.defs(), rules, v).find(f => f.id.startsWith(fixId)) || (() => { throw Error("No fix " + fixId); })();
         if (!WaffleDRCFixes.offer(h, v, {x: 400, y: 300})) throw Error("No fix offered for " + type);
-        const b = [...document.querySelectorAll(".drc-fix-pop .drc-fix-button")].find(b => b.children[1].textContent === f.label) || (() => { throw Error("No button for " + f.label); })();
+        const b = [...document.querySelectorAll(".drc-fix-pop .ui-row")].find(b => b.querySelector(".ui-row-title").textContent === f.label) || (() => { throw Error("No button for " + f.label); })();
         b.click();
       }, {type, id, fixId});
     });
@@ -116,7 +117,7 @@ async function ruleRecords(browser) {
     await page.evaluate(() => { globalThis.prompt = () => "House rules"; WaffleNavHost.act("rule-sets"); });
     const sets = "dialog.rset-dialog[open]";
     await page.locator(sets).waitFor();
-    await press(page, "Fab & Library Presets", sets);
+    await press(page, "Fab and library presets", sets);
     await step(page, "rule sets: save the board rules as a set", () => press(page, "Save board rules", sets));
     await step(page, "rule sets: make a set active", () => press(page, "Make active", sets));
     await step(page, "rule sets: add a set to the board", () => press(page, "Add to board", sets));
@@ -125,17 +126,17 @@ async function ruleRecords(browser) {
       await page.locator(".nav-menu [role=menuitem], .nav-menu button").filter({hasText: item}).first().click();
     };
     await step(page, "rule sets: delete a set", () => menu("Library preset actions", "Delete"));
-    await press(page, "Board Sets", sets);
-    await step(page, "board rule sets: create a set", async () => { await page.locator(sets + ' input[aria-label="Rule set name"]').fill("Bench"); await press(page, "New", sets); });
+    await press(page, "Board sets", sets);
+    await step(page, "board rule sets: create a set", async () => { await page.locator(sets + ' button[aria-label="New rule set"]').click(); await page.locator(sets + ' input[aria-label="Rule set name"]').fill("Bench"); await page.keyboard.press("Enter"); });
     await step(page, "board rule sets: duplicate a set", () => menu("Board set actions", "Duplicate"));
     await closeDialogs(page);
     // A constraint cell is a rule: the edit stores the board's rules.
     await page.evaluate(() => WaffleNavHost.act("constraints"));
-    const cell = page.locator('dialog.cm-dialog[open] tr[data-key="A1"] td.editable[data-c="widthMax"]');
+    const cell = page.locator('.cm-tool tr[data-key="A1"] td.editable[data-c="widthMax"]');
     await cell.waitFor();
     await step(page, "constraints: set a cell", async () => {
       await cell.evaluate(td => td.dispatchEvent(new MouseEvent("dblclick", {bubbles: true})));
-      await page.locator("dialog.cm-dialog[open] input[data-grid-editing]").fill("0.5");
+      await page.locator(".cm-tool input[data-grid-editing]").fill("0.5");
       await page.keyboard.press("Enter");
     });
     await closeDialogs(page);
@@ -145,13 +146,13 @@ async function ruleRecords(browser) {
     await page.locator(erc).waitFor();
     await step(page, "ERC options: change a check's level", async () => {
       await page.evaluate(erc => { const b = [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Fatal" && b.getAttribute("aria-pressed") !== "true" && b.getAttribute("aria-checked") !== "true"); b.click(); }, erc);
-      await page.evaluate(erc => { [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "OK").click(); }, erc);
+      await page.evaluate(erc => { [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Save").click(); }, erc);
     });
   } finally { await page.close(); }
 }
 
-// The change order: Execute (parts and nets arrive on an empty board), Never Sync, Sync Again and
-// Forget Sync History.
+// The change order: Execute (parts and nets arrive on an empty board), Never sync, Sync again and
+// Forget sync history.
 async function changeOrder(browser) {
   const page = await open(browser, {setup: () => { const h = WaffleNavHost; h.doc().items = []; WaffleUndoStore.record(h.project()); }});
   try {
@@ -159,13 +160,14 @@ async function changeOrder(browser) {
     await page.evaluate(() => WaffleNavHost.act("eco"));
     await page.locator(eco + " button", {hasText: "Execute"}).first().waitFor();
     const settings = async () => { await page.evaluate(() => document.querySelector("button.eco-gear").click()); await pause(page, 200); };
-    await step(page, "ECO: never sync a change", () => press(page, "Never Sync", eco));
+    await step(page, "ECO: never sync a change", () => press(page, "Never sync", eco));
     await settings();
-    await step(page, "ECO: sync a change again", () => press(page, "Sync Again", eco));
-    await press(page, "Back to Changes", eco);
+    await step(page, "ECO: sync a change again", () => press(page, "Sync again", eco));
+    // Back to changes is the same head command, in the tool's tab strip.
+    await settings();
     await press(page, "Re-compare", eco);
     await step(page, "ECO: execute the change order", async () => {
-      await press(page, "Validate Changes", eco);
+      await press(page, "Validate changes", eco);
       await press(page, "Execute", eco);
       // Notes on the changes ask for a second click.
       if (await page.evaluate(() => !WaffleNavHost.doc().items.length)) await press(page, "Execute", eco);
@@ -174,7 +176,7 @@ async function changeOrder(browser) {
     await page.evaluate(() => WaffleNavHost.act("eco"));
     await page.locator("button.eco-gear").waitFor();
     await settings();
-    await step(page, "ECO: forget the sync history", () => press(page, "Forget Sync History", eco));
+    await step(page, "ECO: forget the sync history", () => press(page, "Forget sync history", eco));
   } finally { await page.close(); }
 }
 
@@ -193,9 +195,9 @@ async function annotation(browser) {
       if (quiet) await step(page, "annotate quietly", async () => { await page.evaluate(() => WaffleNavHost.act("annotate-quiet")); await page.waitForFunction(() => !WaffleNavHost.project().documents[0].items.some(i => i.ref === "R?")); });
       else {
         await page.evaluate(() => WaffleNavHost.act("annotate"));
-        await page.locator("dialog.annotate-dialog[open]").waitFor();
-        await press(page, "Update Changes List", "dialog.annotate-dialog[open]");
-        await step(page, "annotate: accept changes", () => press(page, "Accept Changes", "dialog.annotate-dialog[open]"));
+        await page.getByRole("dialog", {name: "Annotate schematics", exact: true}).waitFor();
+        await press(page, "Update change list");
+        await step(page, "annotate: accept changes", () => press(page, "Annotate"));
       }
     } finally { await page.close(); }
   }
@@ -207,11 +209,11 @@ async function fab(browser) {
   try {
     await page.evaluate(() => WaffleNavHost.act("fab-preset"));
     await page.locator("dialog.fps-dialog[open]").waitFor();
-    await step(page, "apply a fab preset", () => press(page, "Apply", "dialog.fps-dialog[open]"));
+    await step(page, "apply a fab preset", () => press(page, "Apply profile", "dialog.fps-dialog[open]"));
     await closeDialogs(page);
     await page.evaluate(() => WaffleNavHost.act("fabProfiles"));
-    await page.locator("dialog.fp-dialog[open]").waitFor();
-    await step(page, "apply a fab profile", () => press(page, "Apply profile", "dialog.fp-dialog[open]"));
+    await page.locator("dialog.fab-profiles-dialog[open]").waitFor();
+    await step(page, "apply a fab profile", () => press(page, "Apply profile", "dialog.fab-profiles-dialog[open]"));
   } finally { await page.close(); }
 }
 

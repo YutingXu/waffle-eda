@@ -95,6 +95,25 @@ test("locked copper and fixed nets are never touched", () => {
   assert.ok(b.items.includes(locked));
   assert.deepEqual(r.violations, []); assert.equal(r.shorts, 0);
 });
+// The post-routing checker reads the keep-out restrictions the router does (Waffle.keepoutBlocks): under a
+// via-only keep-out the tracks gloss and shorten as on a bare board, and none of the copper is in a keep-out
+// (WafflePCBDraw.keepoutViolations).
+test("post-processing honours keep-out restrictions", () => {
+  for (const m of ["spatial", "pcb-appearance", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const run = restrictions => {
+    const {p, b, defs} = sample();
+    b.items = b.items.filter(i => !(i.kind === "track" || i.kind === "via"));
+    const [x0, y0, x1, y1] = A.bounds(b.outline);
+    if (restrictions !== undefined) b.items.push({id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true, points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], keepoutRestrictions: restrictions});
+    const plan = V2.routeBoard(b, defs, {project: p}), before = new Set(b.items.map(i => i.id));
+    V2.applyPlan(b, plan);
+    assert.deepEqual(WafflePCBDraw.keepoutViolations(b, defs, {limit: Infinity}).filter(v => !before.has(v.id)), []);
+    return plan.report;
+  };
+  const bare = run(), vias = run(A.keepoutBits.via);
+  assert.ok(bare.gloss.changed > 0 && bare.directConnections.changed > 0, "the bare board is glossed and shortened");
+  assert.deepEqual([vias.routed, vias.gloss, vias.directConnections], [bare.routed, bare.gloss, bare.directConnections], "a via-only keep-out stops no track change");
+});
 test("vias keep the hole-to-hole clearance (v1 and v2)", () => {
   for (const engine of ["v1", "v2"]) {
     const {d, defs} = H.routingBoard({seed: 2, ics: 6, passives: 50});
@@ -116,6 +135,17 @@ test("v2 uses fewer vias than v1 on a dense QFN board, with the same completion"
   assert.ok(r2.plan.report.vias < r1.plan.report.vias);
   assert.deepEqual(r2.violations, []); assert.ok(r2.shorts <= 0);
 });
+test("connection shortening budgets each walkaround on the router's work clock", () => {
+  const R = globalThis.WaffleRouter, walk = R.core.walkaround, budgets = [];
+  R.core.walkaround = (ctx, ...args) => { budgets.push(ctx.until - R.core.clock()); return walk(ctx, ...args); };
+  try {
+    const b = B.synthetic.qfn48();
+    V2.routeBoard(b.d, b.defs, {layers: b.layers});
+  } finally { R.core.walkaround = walk; }
+  assert.ok(budgets.length > 0, "the QFN board shortens connections round copper");
+  for (const ms of budgets) assert.ok(Math.abs(ms - 4) < 1e-9, "walk budget " + ms + " ms of work");
+});
+
 test("differential pairs stay coupled and clean under v2", () => {
   const {d, defs} = H.pairBoard();
   const plan = V2.routeBoard(d, defs, {});
@@ -265,6 +295,26 @@ test("holeToHole.allowStackedMicrovias === false forces staggered fanout and blo
   const afterAr = {...db, items: [...db.items, ...plan.add]};
   const arDrc = WaffleRules.drc(afterAr, new Map(), WaffleRules.stored(db, pb), {project: pb, types: ["holeToHole", "hdiVias"]});
   assert.deepEqual(arDrc.violations, [], JSON.stringify(arDrc.violations));
+});
+// The canvas preview draws each layer in the colour the PCB editor gives it (WafflePCBAppearance.color).
+test("the preview draws routes in the layers' colours", () => {
+  require(require("../support/app-source-paths.cjs").appFile("pcb-appearance.js"));
+  const {b} = sample(), hadDocument = "document" in globalThis, oldHost = globalThis.WaffleNavHost;
+  let renderer = null;
+  globalThis.WaffleNavHost = {addRenderer: f => { renderer = f; return () => { renderer = null; }; }, redraw() {}};
+  if (!hadDocument) globalThis.document = {};
+  try {
+    V2.preview.show(b, {add: [{kind: "track", net: "N1", layer: "Top", width: .2, points: [[0, 0], [1, 0]]},
+      {kind: "track", net: "N2", layer: "Inner 1", width: .2, points: [[0, 1], [1, 1]]}]});
+    const strokes = [], ctx = {save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, fill() {},
+      stroke() { strokes.push(this.strokeStyle); }};
+    renderer(b).overlay(ctx, {scale: 1});
+    assert.deepEqual(strokes, [WafflePCBAppearance.color("Top"), WafflePCBAppearance.color("Inner 1")]);
+  } finally {
+    V2.preview.clear();
+    globalThis.WaffleNavHost = oldHost;
+    if (!hadDocument) delete globalThis.document;
+  }
 });
 
 let failed = 0;

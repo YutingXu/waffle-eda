@@ -120,7 +120,7 @@ async function screenshot(page, directory, name) {
   await page.screenshot({path:path.join(directory, name + ".png"), animations:"disabled"});
 }
 
-const commandSearch = page => page.getByRole("dialog",{name:"Quick Search",exact:true})
+const commandSearch = page => page.getByRole("dialog",{name:"Quick search",exact:true})
   .getByRole("combobox");
 
 async function preferences(page, audit, detailed) {
@@ -204,20 +204,37 @@ async function editorPanels(page, audit, kind) {
   await page.keyboard.press("ArrowDown");
   assert.ok(await nets.getAttribute("aria-activedescendant"), "Nets exposes the active grid row");
   await audit("Nets");
-  const netsTab = page.getByRole("tab", {name:"Nets", exact:true});
-  const closeNets = page.getByRole("button", {name:"Close Nets", exact:true});
-  await netsTab.focus();
-  await page.keyboard.press("Tab");
-  await focusRing(closeNets, "the active dock tab's close button is a distinct control");
-  await page.keyboard.press("Enter");
-  await nets.waitFor({state:"hidden"});
+  // A tab too narrow for its × beside its label is tight (dock.js markTight, #584): it shows no close button, to
+  // keyboard and touch alike, and closes with Delete, which every dock tab names in aria-keyshortcuts. A tab of
+  // ordinary width keeps its close button as the next tab stop. Which of the two "Nets" is depends on the font.
+  const closesByButton = async (name, panel) => {
+    const tab = page.getByRole("tab", {name, exact:true});
+    await tab.focus();
+    if (await tab.evaluate(node => node.closest(".ui-tab-wrap").hasAttribute("data-tight"))) {
+      assert.equal(await page.getByRole("button", {name:`Close ${name}`, exact:true}).count(), 0, `the tight ${name} tab offers no close button`);
+      assert.match(await tab.getAttribute("aria-keyshortcuts") || "", /\bDelete\b/, `the tight ${name} tab names Delete as its way to close`);
+      return false;
+    }
+    await page.keyboard.press("Tab");
+    await focusRing(page.getByRole("button", {name:`Close ${name}`, exact:true}), "the active dock tab's close button is a distinct control");
+    await page.keyboard.press("Enter");
+    await panel.waitFor({state:"hidden"});
+    return true;
+  };
+  if (!await closesByButton("Nets", nets)) {
+    await page.keyboard.press("Delete");
+    await nets.waitFor({state:"hidden"});
+  }
 
   await chooseMenu(page, "window", "Panels", "library-panel");
   await page.locator(".panel-library:visible").waitFor();
   await audit("Library");
-  await page.locator('.dock-tab[data-dock-tab="library"][aria-selected=true][aria-keyshortcuts~="Delete"]').focus();
-  await page.keyboard.press("Delete");
-  await page.locator(".panel-library:visible").waitFor({state:"hidden"});
+  const library = page.locator(".panel-library:visible");
+  if (!await closesByButton("Library", library)) {
+    await page.locator('.dock-tab[data-dock-tab="library"][aria-selected=true][aria-keyshortcuts~="Delete"]').focus();
+    await page.keyboard.press("Delete");
+    await library.waitFor({state:"hidden"});
+  }
 
   if (kind !== "pcb") return;
   await chooseMenu(page, "window", "Panels", "pour-manager");
@@ -253,18 +270,18 @@ async function editorPanels(page, audit, kind) {
 async function editorViews(page, audit, kind, theme, screenshotDir) {
   if (kind === "pcb") {
     await chooseMenu(page, "design", "rules");
-    const rules = page.getByRole("dialog", {name:"Rules and Constraints Editor"});
+    const rules = page.getByRole("dialog", {name:"Rules and constraints"});
     const tree = rules.getByRole("tree", {name:"Design rules"});
     await tree.waitFor();
     await audit("Rules and Constraints");
     await page.keyboard.press("ArrowDown");
-    const hints = tree.getByRole("treeitem", {name:"Rule Hints", exact:true});
+    const hints = tree.getByRole("treeitem", {name:"Rule hints", exact:true});
     assert.ok(await focused(hints), "Rules exposes hints through its keyboard tree");
     await audit("Rule Hints");
     await screenshot(page, screenshotDir, "rule-hints-" + theme);
     await page.keyboard.press("Escape");
     await rules.waitFor({state:"hidden"});
-    const tab = page.getByRole("tab", {name:"Rules and Constraints", exact:true});
+    const tab = page.getByRole("tab", {name:"Rules and constraints", exact:true});
     await tab.focus();
     await page.keyboard.press("Delete");
     await tab.waitFor({state:"hidden"});
@@ -343,14 +360,14 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
   const errors = [], violations = [], inventory = {};
   page.on("pageerror", error => errors.push(error.message));
   const cdp = await page.context().newCDPSession(page);
-  let context = "Start Page", audits = 0;
+  let context = "Start page", audits = 0;
   async function audit(state) {
     violations.push(...await axeFindings(page, context + " / " + state));
     audits++;
   }
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
     await demo.waitFor();
     await page.addScriptTag({path:axe});
     await audit("Demo choices");
@@ -380,12 +397,12 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
         const trigger = menuOf(page, "file").locator(":scope > summary");
         await trigger.focus();
         await page.keyboard.press("Enter");
-        await focusRing(menuOf(page, "file").getByRole("menuitem", {name:"New Project…", exact:true}), "Enter places focus inside File");
+        await focusRing(menuOf(page, "file").getByRole("menuitem", {name:"New project…", exact:true}), "Enter places focus inside File");
         await audit("File menu");
         await page.keyboard.press("Tab");
         assert.ok(await focused(menuOf(page, "edit").locator(":scope > summary")), "Tab leaves File from its trigger");
         assert.equal(await trigger.getAttribute("aria-expanded"), "false");
-        const toolbar = page.getByRole("toolbar", {name:"Active Bar", exact:true});
+        const toolbar = page.getByRole("toolbar", {name:"Active bar", exact:true});
         const select = toolbar.getByRole("button", {name:"Select", exact:true});
         await select.focus();
         await page.keyboard.press("ArrowDown");
@@ -462,7 +479,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
       await editorPanels(page, audit, kind);
       await editorViews(page, audit, kind, theme, screenshotDir);
       if (kind === "pcb") {
-        await page.getByRole("button", {name:"Split with Schematic", exact:true}).press("Enter");
+        await page.getByRole("button", {name:"Split with schematic", exact:true}).press("Enter");
         const pane = page.getByRole("tablist", {name:"Pane 2 documents"});
         await pane.waitFor();
         await inspectAX(cdp, "tablist", /^Pane 2 documents$/);

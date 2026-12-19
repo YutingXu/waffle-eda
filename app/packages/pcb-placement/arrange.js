@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-// Arrange Within Board / Room / Rectangle (Tools › Component Placement), as in Altium.
+// Arrange Within Board / Room / Rectangle (Tools › Component placement), as in Altium.
 // A simple, fast packer: it puts the chosen footprints inside the board outline (or a room's
 // polygon, or a picked rectangle) without overlapping each other or the footprints already there.
 // It is not the placement optimiser (autoplace.js); with {optimise:true} and WaffleAutoplace
@@ -23,9 +23,14 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //      summed-area table answers "is this box free" in O(1). The first part of a cluster goes
 //      to the free spot nearest the top-left, reading order; each other part to the free spot
 //      nearest the centre of its already placed neighbours (weighted by shared nets).
+//   4. Keep-outs, as the DRC reads them (WafflePCBDraw.boardKeepouts) and as auto placement checks a position: a spot
+//      is skipped when a keep-out there holds the part off (keepoutHoldsPart), or when one of the part's own
+//      keep-outs would hold off a footprint already there or cover free copper it restricts (keepoutCopperTest).
 // Deterministic: no randomness, fixed iteration order. DOM-free except command().
 globalThis.WaffleArrange = (() => {
   const A = () => globalThis.Waffle;
+  const fail = m => { throw Error(m); };
+  const Draw = () => globalThis.WafflePCBDraw || fail("Arrange needs the board drawing module (pcb-draw.js) for keep-outs.");
   const EPS = 1e-9, MAX_CELLS = 400, MIN_STEP = 0.25;
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(GND|AGND|DGND|PGND|SGND|EARTH|VSS|VDD|VCC|VEE|VBAT|VBUS|VIN|VREF|\+?\d+V\d*|\+?\d+V|V\d+V\d*|-\d+V\d*)\b/i;
@@ -49,13 +54,13 @@ globalThis.WaffleArrange = (() => {
     const pts = court.length ? court : shapes.length ? shapes.flatMap(s => s.points || (s.kind === "circle" ? [[s.x - s.r, s.y - s.r], [s.x + s.r, s.y + s.r]] : [[s.x, s.y]])) : (A()?.symbolPoints?.(fp) || []);
     return bbox(pts) || bbox(A()?.symbolPoints?.(fp) || []) || [-0.5, -0.5, 0.5, 0.5];
   }
-  // The box relative to the part origin at its angle and side.
-  function partBox(item, def) {
-    const [x0, y0, x1, y1] = localBox(def?.footprint), origin = {x: 0, y: 0, angle: item.angle, mirror: item.mirror};
+  // The box of a part's placed footprint (Waffle.placedFootprint) relative to its origin at its angle and side.
+  function partBox(item, fp) {
+    const [x0, y0, x1, y1] = localBox(fp), origin = {x: 0, y: 0, angle: item.angle, mirror: item.mirror};
     const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(p => A().world(p, origin));
     return bbox(pts);
   }
-  const worldBox = (item, def) => { const b = partBox(item, def); return [b[0] + item.x, b[1] + item.y, b[2] + item.x, b[3] + item.y]; };
+  const worldBox = (item, fp) => { const b = partBox(item, fp); return [b[0] + item.x, b[1] + item.y, b[2] + item.x, b[3] + item.y]; };
 
   function outlineOf(doc) { return Array.isArray(doc?.outline) && doc.outline.length >= 3 ? doc.outline.map(p => [+p[0], +p[1]]) : null; }
   function cutoutsOf(doc) {
@@ -71,13 +76,16 @@ globalThis.WaffleArrange = (() => {
   /** Unlocked parts whose courtyard is not inside the board outline (all parts when there is none). */
   function unplaced(doc, defs, project) {
     const D = defsOf(defs, project), outline = outlineOf(doc);
-    return (doc?.items || []).filter(i => i.kind === "part" && i.locked !== true && D.get(i.def)?.footprint && (!outline || !within(worldBox(i, D.get(i.def)), outline, 0))).map(i => i.id);
+    return (doc?.items || []).filter(i => {
+      const fp = i.kind === "part" && i.locked !== true && Waffle.placedFootprint(D, i, doc);
+      return !!fp && (!outline || !within(worldBox(i, fp), outline, 0));
+    }).map(i => i.id);
   }
 
   // Nets per part (pad number -> net), signal nets only.
-  function netsOf(item, def) {
+  function netsOf(item, fp) {
     const out = new Set();
-    for (const p of def?.footprint?.pads || []) {
+    for (const p of fp?.pads || []) {
       const n = item.pinNets && Object.prototype.hasOwnProperty.call(item.pinNets, String(p.number)) ? item.pinNets[String(p.number)] : p.net;
       if (n) out.add(String(n));
     }
@@ -91,13 +99,13 @@ globalThis.WaffleArrange = (() => {
     // o.polygon (a room) is a further limit: inside it and inside the board, clear of the board's cutouts.
     const poly = Array.isArray(o.polygon) && o.polygon.length >= 3 ? o.polygon.map(p => [+p[0], +p[1]]) : null;
     const outline = outlineOf(doc), rect = !poly && Array.isArray(o.region) ? [Math.min(o.region[0], o.region[2]), Math.min(o.region[1], o.region[3]), Math.max(o.region[0], o.region[2]), Math.max(o.region[1], o.region[3])] : null;
-    if (!rect && !poly && !outline) throw Error("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle.");
+    if (!rect && !poly && !outline) throw Error("Set the board shape first (Design › Board shape), or use Arrange within rectangle.");
     if (rect && (rect[2] - rect[0] < 0.5 || rect[3] - rect[1] < 0.5)) throw Error("The rectangle is too small.");
     // margin: from the room's edge (default 0) or the board's (default 0.5, also the board edge's margin in a room).
     const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect || poly ? 0 : 0.5;
     const region = rect || bbox(poly || outline);
     const want = new Set(o.ids || unplaced(doc, D));
-    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && D.get(i.def)?.footprint);
+    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && Waffle.placedFootprint(D, i, doc));
     const locked = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked === true).map(i => i.id);
     if (!parts.length) return {moves: [], failed: [], locked, region, clusters: 0, ms: Math.round(now() - t0)};
 
@@ -143,11 +151,23 @@ globalThis.WaffleArrange = (() => {
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) blocked[j * nx + i] = 1;
     };
     // Fixed footprints, free pads and vias (mounting holes) are obstacles.
+    const fixed = [];
     for (const i of doc.items) {
       if (want.has(i.id) && i.locked !== true) continue;
-      if (i.kind === "part" && D.get(i.def)?.footprint) mark(worldBox(i, D.get(i.def)), gap);
+      const fp = i.kind === "part" && Waffle.placedFootprint(D, i, doc);
+      if (fp) { const b = worldBox(i, fp); mark(b, gap); fixed.push({item: i, box: b, kinds: new Map()}); }
       else if ((i.kind === "pad" || i.kind === "via") && Number.isFinite(i.x)) { const r = Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.size || 0, 0.3) / 2; mark([i.x - r, i.y - r, i.x + r, i.y + r], gap); }
     }
+    // Keep-outs that stay put (the board's and those in the fixed footprints) and the footprints a keep-out can hold
+    // off, by position (WaffleSpatial); a placed part adds its footprint and its own keep-outs where it goes.
+    const keeps = WaffleSpatial.create(Draw().boardKeepouts(doc, D, fixed.map(b => b.item)), x => x.box), bodies = WaffleSpatial.create(fixed, b => b.box);
+    let rank = 0, copper = null;
+    const shift = (b, to) => [b[0] + to[0], b[1] + to[1], b[2] + to[0], b[3] + to[1]];
+    const keptOut = (r, to) => {
+      if (keeps.query(shift(r.b, to)).some(x => x.r !== r && Draw().keepoutHoldsPart(x, r.item, D, doc, r.kinds))) return true;
+      return r.keeps.some(k => { const kb = shift(k.box, to);
+        return bodies.query(kb).some(b => b.r !== r && Draw().keepoutHoldsPart(k, b.item, D, doc, b.kinds)) || (copper ??= Draw().keepoutCopperTest(doc, D))(k.k, k.layers, kb); });
+    };
     // Summed-area table of blocked cells; rebuilt after each placement.
     const sat = new Int32Array((nx + 1) * (ny + 1));
     const build = () => {
@@ -157,16 +177,20 @@ globalThis.WaffleArrange = (() => {
 
     // Parts, nets and clusters.
     const rec = parts.map((item, n) => {
-      const def = D.get(item.def), b = partBox(item, def), w = b[2] - b[0] + gap, h = b[3] - b[1] + gap;
-      return {n, item, def, b, w, h, cw: Math.max(1, Math.ceil(w / step - 1e-6)), ch: Math.max(1, Math.ceil(h / step - 1e-6)), nets: netsOf(item, def), at: null};
+      const def = D.get(item.def), fp = Waffle.placedFootprint(D, item, doc), b = partBox(item, fp), w = b[2] - b[0] + gap, h = b[3] - b[1] + gap;
+      // Its own keep-outs, where its footprint puts them about its origin (the angle and side stay).
+      const keeps = Draw().footprintKeepouts({...item, x: 0, y: 0}, D, doc).map(x => ({k: x.k, layers: x.layers, box: x.box}));
+      return {n, item, def, b, w, h, cw: Math.max(1, Math.ceil(w / step - 1e-6)), ch: Math.max(1, Math.ceil(h / step - 1e-6)), nets: netsOf(item, fp), at: null, keeps, kinds: new Map()};
     });
     const netPins = new Map();
     for (const r of rec) for (const net of r.nets) { if (!netPins.has(net)) netPins.set(net, []); netPins.get(net).push(r.n); }
     // Fixed parts on the same nets pull too (their centres).
     const fixedNet = new Map();
-    for (const i of doc.items) if (i.kind === "part" && !(want.has(i.id) && i.locked !== true) && D.get(i.def)?.footprint) {
-      const wb = worldBox(i, D.get(i.def)), c = [(wb[0] + wb[2]) / 2, (wb[1] + wb[3]) / 2];
-      for (const net of netsOf(i, D.get(i.def))) { if (!fixedNet.has(net)) fixedNet.set(net, []); fixedNet.get(net).push(c); }
+    for (const i of doc.items) {
+      const fp = i.kind === "part" && !(want.has(i.id) && i.locked !== true) && Waffle.placedFootprint(D, i, doc);
+      if (!fp) continue;
+      const wb = worldBox(i, fp), c = [(wb[0] + wb[2]) / 2, (wb[1] + wb[3]) / 2];
+      for (const net of netsOf(i, fp)) { if (!fixedNet.has(net)) fixedNet.set(net, []); fixedNet.get(net).push(c); }
     }
     const signal = net => !POWER.test(net) && (netPins.get(net)?.length || 0) + (fixedNet.get(net)?.length || 0) <= 12;
     const link = rec.map(() => new Map());
@@ -192,8 +216,8 @@ globalThis.WaffleArrange = (() => {
       }
     }
 
-    // Pack.
-    const moves = [], failed = [];
+    // Pack. A part whose box starts at cell corner (x, y) has its origin at at(r, x, y).
+    const moves = [], failed = [], at = (r, x, y) => [r2(x + gap / 2 - r.b[0]), r2(y + gap / 2 - r.b[1])];
     let cursor = [region[0], region[1]];
     build();
     for (const {r, seed} of order) {
@@ -209,16 +233,17 @@ globalThis.WaffleArrange = (() => {
           const x = region[0] + i * step, y = region[1] + j * step;
           // Seeds fill in reading order from the last seed; members hug their neighbours.
           const s = target ? Math.hypot(x + r.w / 2 - target[0], y + r.h / 2 - target[1]) : (y - region[1]) * W * 4 + (x - region[0]);
-          if (s < bs - 1e-9) { bs = s; best = [i, j]; }
+          if (s < bs - 1e-9 && !keptOut(r, at(r, x, y))) { bs = s; best = [i, j]; }
         }
       }
       if (!best) { failed.push(r.item.id); continue; }
-      const [i, j] = best, x = region[0] + i * step, y = region[1] + j * step;
+      const [i, j] = best, x = region[0] + i * step, y = region[1] + j * step, to = at(r, x, y);
       r.at = [x, y];
       for (let jj = j; jj < j + r.ch; jj++) for (let ii = i; ii < i + r.cw; ii++) blocked[jj * nx + ii] = 1;
       build();
+      bodies.insert({item: r.item, box: shift(r.b, to), kinds: r.kinds, r}, rank++);
+      for (const k of r.keeps) keeps.insert({...k, box: shift(k.box, to), r}, rank++);
       if (seed) cursor = [x, y];
-      const to = [r2(x + gap / 2 - r.b[0]), r2(y + gap / 2 - r.b[1])];
       moves.push({id: r.item.id, ref: r.item.ref || "", from: [+r.item.x || 0, +r.item.y || 0], to, angle: +r.item.angle || 0});
     }
     return {moves, failed, locked, region, clusters, grid: step, ms: Math.round(now() - t0)};
@@ -272,7 +297,7 @@ globalThis.WaffleArrange = (() => {
       return r;
     };
     if (action === "arrange-board") {
-      if (!outlineOf(doc)) { ctx.info("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle."); return null; }
+      if (!outlineOf(doc)) { ctx.info("Set the board shape first (Design › Board shape), or use Arrange within rectangle."); return null; }
       if (!ids.length) { ctx.info("Nothing to arrange: every component is already inside the board. Select components to rearrange them."); return null; }
       return run({region: "board"}, "inside the board");
     }
@@ -280,11 +305,11 @@ globalThis.WaffleArrange = (() => {
     // are packed inside its polygon and the board.
     if (action === "arrange-room") {
       const R = globalThis.WaffleRooms;
-      if (!R?.list(doc).length) { ctx.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return null; }
+      if (!R?.list(doc).length) { ctx.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return null; }
       let room = R.roomFor(doc, {selection: chosen});
       if (!room) {
-        if (!ctx.pickPoint) { ctx.info("Arrange Within Room needs the board canvas."); return null; }
-        const p = await ctx.pickPoint("Arrange Within Room: click inside a room. Escape cancels.");
+        if (!ctx.pickPoint) { ctx.info("Arrange within room needs the board canvas."); return null; }
+        const p = await ctx.pickPoint("Arrange within room: click inside a room. Escape cancels.");
         if (!p) return null;
         room = R.roomFor(doc, {point: p});
       }
@@ -295,8 +320,8 @@ globalThis.WaffleArrange = (() => {
     }
     if (action === "arrange-rect") {
       if (!ids.length) { ctx.info("Select the components to arrange."); return null; }
-      if (!ctx.pickPoint) { ctx.info("Arrange Within Rectangle needs the board canvas."); return null; }
-      const a = await ctx.pickPoint("Arrange Within Rectangle: click the first corner (" + plural(ids.length, "component") + ").");
+      if (!ctx.pickPoint) { ctx.info("Arrange within rectangle needs the board canvas."); return null; }
+      const a = await ctx.pickPoint("Arrange within rectangle: click the first corner (" + plural(ids.length, "component") + ").");
       if (!a) return null;
       const b = await ctx.pickPoint("Click the opposite corner.");
       if (!b) return null;

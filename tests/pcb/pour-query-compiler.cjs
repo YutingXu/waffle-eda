@@ -26,7 +26,7 @@ const gnd = r => r.nets.find(n => n.name === "GND");
   finally {globalThis.WaffleDesignQuery = compiler;}
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // Imported artwork: tagged source regions without links, adopted on first inspection.
   const {project, doc, defs} = board({imported:true});
   assert.equal(doc.pcbDrawing.sourceFill, true);
@@ -114,4 +114,4 @@ const gnd = r => r.nets.find(n => n.name === "GND");
     assert.equal(P.state(d4, f4, {project:p4}), "source");
   }
   console.log("pour-query-compiler: source copper verified only with its scoped rules (" + verdicts.join(" -> ") + "), ground joined, a real break shown, outputs and rule acceptance wait for the compiler, a bare source pour leaves its neighbour's copper OK");
-})().catch(error => {console.error(error);process.exitCode = 1;});
+});

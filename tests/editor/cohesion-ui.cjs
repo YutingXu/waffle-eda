@@ -29,7 +29,7 @@ async function run() {
     }
     const button = $('#tools [data-action="library"]');
     assert.equal(button.getAttribute("aria-haspopup"), "menu");
-    const bar = globalThis.WaffleActiveBarMenu.GROUPS[button.dataset.toolGroup];
+    const bar = globalThis.WaffleActiveBar.GROUPS[button.dataset.toolGroup];
     for (const a of ["sch-power", "sch-port", "sch-text"]) assert.ok(bar.some(([action, , scope]) => action === a && scope === "schematic"), a + " on the schematic Active Bar");
   });
 
@@ -136,6 +136,5 @@ async function run() {
   });
 
   console.log("PASS cohesion-ui: " + passed + " checks");
-  process.exit(0);
 }
-run().catch(e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(run, {exit: true});

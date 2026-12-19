@@ -89,7 +89,7 @@ async function run() {
       return dialog;
     };
     const dialog = await selectPreset();
-    await dialog.getByRole("button", {name: "Apply", exact: true}).click();
+    await dialog.getByRole("button", {name: "Apply profile", exact: true}).click();
     await dialog.waitFor({state: "hidden"});
     const preset = await current(page);
     assertIds(preset);
@@ -108,7 +108,7 @@ async function run() {
     assert.deepEqual(await current(page), preset);
     const profile = async () => {
       await menu(page, "design", "fabProfiles");
-      const dialog = page.locator("dialog.fp-dialog[open]");
+      const dialog = page.locator("dialog.fab-profiles-dialog[open]");
       await dialog.getByRole("option").filter({hasText: "OSH Park 2-layer"}).click();
       await dialog.getByRole("button", {name: "Apply profile", exact: true}).click();
       await dialog.getByRole("status").filter({hasText: /Applied\./}).waitFor();
@@ -126,7 +126,7 @@ async function run() {
     const ruleSet = async () => {
       await menu(page, "design", "rule-sets");
       const dialog = page.locator("dialog.rset-dialog[open]");
-      await dialog.getByRole("tab", {name: /Fab & Library Presets/}).click();
+      await dialog.getByRole("tab", {name: /Fab and library presets/}).click();
       await dialog.getByRole("option").filter({hasText: /^JLC 2-layer/}).click();
       await dialog.getByRole("button", {name: "Make active", exact: true}).click();
       await dialog.getByRole("status").filter({hasText: "JLC 2-layer is now the active rule set"}).waitFor();

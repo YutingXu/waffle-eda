@@ -3,7 +3,7 @@
 Waffle extensions add commands, menus, panels and design automation. They are written in plain JavaScript against **WaffleAPI v1**. The same API runs:
 
 - in the editor, inside a sandboxed Worker;
-- in the Scripting Console (Tools › Scripting Console);
+- in the Scripting Console (Tools › Scripting console);
 - headlessly over MCP (`WaffleScripting.runHeadless`).
 
 Samples live in `extensions/examples/` (see its README). First-party extensions shipped with Waffle live in `app/extensions/<id>/`. Every call is documented in the generated [API reference](../docs/extension-api.md); `scripts/new-extension.py <id>` scaffolds a new extension, and **Preferences › Extension Development** turns on developer mode (Load unpacked…, Reload from folder, Console).
@@ -170,7 +170,7 @@ const r = await api.transaction("Add vias", tx => {
   tx.move(partId, 1, 0);                // schematic wires follow moved parts
   tx.transform(partId, {angle: 90});
   tx.remove([a, b]);
-  tx.setDocument(doc, {name, grid, outline});
+  tx.setDocument(doc, {name, grid, outline, sheet: {size: "A3", orientation: "landscape"}});  // sheet: a schematic's paper
   tx.select([id]);
 });
 // r = {applied, added: [ids], removed}. With propose:edits the user may pick a subset: {declined: true} if discarded.
@@ -213,7 +213,7 @@ The full set of element types is `heading`, `text`, `code`, `kv`, `table`, `list
 
 ## Scripts
 
-The Scripting Console (Tools › Scripting Console) runs the body of an async function with `api`, `console` and `args`:
+The Scripting Console (Tools › Scripting console) runs the body of an async function with `api`, `console` and `args`:
 
 - Ctrl/Cmd+Enter runs.
 - Tab indents.
@@ -253,7 +253,7 @@ It reads the board's width rule and via drills, and never edits.
 
 ### AI Assistant
 
-The AI Assistant (`extensions/ai-assistant`, Tools › AI Assistant) chats with Claude, ChatGPT or a local model about the open design, using the user's own API key.
+The AI Assistant (`extensions/ai-assistant`, Tools › AI assistant) chats with Claude, ChatGPT or a local model about the open design, using the user's own API key.
 
 - **Files.** `agent.js` holds the provider adapters and the tool loop (no editor access; tested with recorded streams). `tools.js` holds the tools, which reuse the MCP server's names (`run_drc`, `list_components`, `propose_component_edits`, …). `main.js` holds the panel and commands.
 - **Providers.** Anthropic Messages API (`claude-opus-5-5` by default), OpenAI Chat Completions, and any OpenAI-compatible server on this computer (Ollama, LM Studio). Replies stream over SSE, with tool use. 429 and overloaded errors back off and retry. A reply stops after the configured number of tool rounds (default 8).
@@ -261,12 +261,12 @@ The AI Assistant (`extensions/ai-assistant`, Tools › AI Assistant) chats with 
 - **Keys.** Keys are kept in the extension's own storage on this computer. They are never written to the project or a log, never rendered back into the panel, and sent only to the provider host as a header.
 - **Design data.** Design data is read only through tools. With "Ask before sending design data" (on by default), the first read in each chat asks first.
 - **Edits.** Edits are queued as proposals. **Review proposal** checks that the objects still match what the model saw, then opens the editor's review dialog. The result is one undo step.
-- **Commands.** `ai.show` and `ai.askSelection` (Ask AI about Selection, Mod+Alt+I). The Modern profile uses Mod+Alt+Shift+I.
+- **Commands.** `ai.show` and `ai.askSelection` (Ask AI about selection, Mod+Alt+I). The Modern profile uses Mod+Alt+Shift+I.
 - **Tests.** `scripts/test-jsc.sh ai-assistant`.
 
 ### SPICE Simulation
 
-Open **Design › Simulate › Mixed Sim** on a schematic, or **Tools › SPICE Simulation** from either editor. The built-in solver runs offline in the extension worker. On the desktop, **Configure simulators…** opens **Preferences › External Tools**. Choose your installed ngspice or LTspice executable there. Waffle asks for approval when an extension first runs that program.
+Open **Design › Simulate › Mixed sim** on a schematic, or **Tools › SPICE simulation** from either editor. The built-in solver runs offline in the extension worker. On the desktop, **Configure simulators…** opens **Preferences › External Tools**. Choose your installed ngspice or LTspice executable there. Waffle asks for approval when an extension first runs that program.
 
 - **Test benches.** Choose an analysis, fill in its settings, enter a bench name and choose the engine. **Run** uses those settings immediately. **Save bench** opens a review, then stores the settings and probes in the project. Select a saved bench to use it again, or **New bench** for a separate setup. Each bench has its own engine.
 - **Probes and coverage.** Select wires, labels or parts and choose **Probe selection**, or enter net names. Probe markers and operating-point voltages attach to pins on the schematic. The panel shows model coverage by rung and can locate the part named by a simulator error. **Use generic**, **Exclude** and **Save model** open a review of the part or shared component assignment.

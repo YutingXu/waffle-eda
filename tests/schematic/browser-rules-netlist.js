@@ -96,7 +96,7 @@ function metrics(project) {
             const board=project.documents.find(d=>d.kind==="pcb"),row=WaffleRules.sourceReport(board.sourceRules,board).find(r=>r.status==="source-only");
             // The project's ⋯ menu opens the report; without a retained import it is the Import details sheet.
             await page.locator('[data-project-menu="more"]').click();
-            await page.locator(".nav-menu [role=menuitem]",{hasText:"Import Report"}).click();
+            await page.locator(".nav-menu [role=menuitem]",{hasText:"Import report"}).click();
             const report=page.getByRole("dialog").filter({has:page.getByRole("heading",{name:"Import details"})});
             await report.locator("details > summary").filter({hasText:board.name+" · "+board.sourceRules.length+" Altium design rules"}).click();
             await report.getByText(row.name+" · Source only",{exact:true}).click();
@@ -145,13 +145,13 @@ function metrics(project) {
             } else {await view.locator("pre").focus();await page.keyboard.press("Escape");}
           }
           if(label==="sensor"){
-            await choose("rules");const dlg=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
-            await dlg.getByRole("treeitem",{name:"Rule Hints",exact:true}).click();
+            await choose("rules");const dlg=page.getByRole("dialog",{name:"Rules and constraints"});
+            await dlg.getByRole("treeitem",{name:"Rule hints",exact:true}).click();
             for(const t of ["Impossible scope","Priority shadow","Contradictory limits","No board matches"])await dlg.locator("strong").filter({hasText:t}).first().waitFor();
             await shot("rules");await dlg.locator(".rules-hints").getByRole("button",{name:"Input and ground",exact:true}).click();
             assert.equal(await dlg.getByLabel("Rule name",{exact:true}).inputValue(),"Input and ground");
             await dlg.getByLabel("Scope query",{exact:true}).fill('object where net.name = "VIN"');
-            await dlg.getByRole("treeitem",{name:"Rule Hints",exact:true}).click();
+            await dlg.getByRole("treeitem",{name:"Rule hints",exact:true}).click();
             assert.equal(await dlg.locator(".rules-hints strong").filter({hasText:"Impossible scope"}).count(),0);
             assert.ok((await dlg.locator(".rules-hints li").filter({hasText:"Input and ground"}).textContent()).includes("Priority shadow"));
           }

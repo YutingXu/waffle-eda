@@ -5,12 +5,12 @@
 //
 //   "workbench.bars" (WafflePrefs)  {version:1, active:{<kind>:[item…]}}, only the kinds the user
 //       changed. An item is a command id, a "power:<net>" key (the palette's and key map's own key for
-//       Place › Power Port › <net>), "|" (a separator) or {face, more:[id…]} (a button and its flyout).
+//       Place › Power port › <net>), "|" (a separator) or {face, more:[id…]} (a button and its flyout).
 //       At most 24 items per bar and 16 per flyout. Unknown ids are kept and not drawn; a malformed
-//       value draws the default. Settings export, import and Restore Defaults carry it as any preference.
+//       value draws the default. Settings export, import and Restore defaults carry it as any preference.
 //       "seen":{<kind>:[id…]} lists the extension buttons a customised bar has already met: a new one is
 //       added once at the end, and one the user removed stays removed.
-//   "workbench.barFaces" (WafflePrefs, beside the bars: the Toolbars page's Restore Defaults, Reset all,
+//   "workbench.barFaces" (WafflePrefs, beside the bars: the Toolbars page's Restore defaults, Reset all,
 //       export and import carry it as any preference) {<kind>:{<slot>:face}}: the last flyout choice per
 //       button (sticky flyouts), separate from the bars, so a choice is not an edit to a bar. A face is a
 //       command id, or {id, label, icon, group} for an entry a module provides (the notebook's Widgets);
@@ -24,7 +24,7 @@ globalThis.WaffleBars = (() => {
   const LIMITS = Object.freeze({bar:24, flyout:16}), KINDS = Object.freeze(["schematic", "pcb", "drawing"]);
   const t = G.WaffleI18n?.define?.({
     "bars.more_tools": "More tools",
-    "bars.customise": "Customise Active Bar…",
+    "bars.customise": "Customise active bar…",
     "bars.power_port": "{net} power port",
     "bars.unavailable": "{name} is not available here."
   }) || ((k, p) => k);
@@ -100,7 +100,7 @@ globalThis.WaffleBars = (() => {
   if (!D) return Object.freeze(model);
 
   // ------------------------------------------------------------------ storage
-  const K = () => G.WaffleKeymap, C = () => G.WaffleNavCommon, M = () => G.WaffleActiveBarMenu;
+  const K = () => G.WaffleKeymap, C = () => G.WaffleNavCommon, M = () => G.WaffleActiveBarMenu, A = () => G.WaffleActiveBar;
   const kind = () => D.body.dataset.kind || "schematic";
   const stored = () => { try { return normalize(G.WafflePref?.get(PREF)); } catch { return null; } };
   const listFor = k => stored()?.active[k] ?? null;
@@ -147,7 +147,7 @@ globalThis.WaffleBars = (() => {
   const defaultList = k => defaults(entries().filter(e => e.sep || !hiddenOn(k).has(e.id)), k, extNodes().map(n => ({id:idOf(n), when:n.dataset.when || ""})), allows);
   const effective = k => listFor(k) ?? defaultList(k);
   // Commands come and go (macros, extensions): a stored bar draws what exists now.
-  // The bars and the faces change through their preferences (an edit, a flyout choice, Restore Defaults,
+  // The bars and the faces change through their preferences (an edit, a flyout choice, Restore defaults,
   // Reset all, a settings import) and commands through the key map: a microtask after either, the bar is
   // drawn again when the stored bar or the faces differ from what it shows.
   let pending = 0, drawn = "[null,null]"; // the markup, until the first drawing
@@ -166,7 +166,7 @@ globalThis.WaffleBars = (() => {
     availableIds ??= new Set(K().commands().map(x => x.id));
     return availableIds.has(id) ? c : null;
   }
-  // Whether an id draws on a kind's bar: the markup's scope, Place › Power Port on sheets, an
+  // Whether an id draws on a kind's bar: the markup's scope, Place › Power port on sheets, an
   // extension button, or a command whose context allows the kind.
   function drawable(id, k) {
     if (!isId(id)) return false;
@@ -179,13 +179,13 @@ globalThis.WaffleBars = (() => {
     const c = command(id);
     return !!c && (!c.whenTest || ever(c.whenTest, k));
   }
-  const groundNet = net => (G.WaffleSchPlace?.powerStyleFor?.(net) ?? (/^(GND|VSS|0V|AGND|DGND|PGND|EARTH)/i.test(net) ? "gnd" : "bar")) !== "bar";
+  const groundNet = net => (G.WaffleSchObjects.powerStyleFor(net) || "bar") !== "bar";
   // The name of an id in a flyout or a list: a built-in group's wording, the menu's, the command's.
   function name(id, k) {
     if (id.startsWith("power:")) return id.slice(6);
     const own = template(id);
     if (own) return K()?.command(id)?.titles?.[k] || base(own);
-    for (const key of Object.keys(M()?.GROUPS || {})) { const r = M().rows(key, k)?.find(x => x.id === id); if (r) return r.label; }
+    for (const key of Object.keys(A()?.GROUPS || {})) { const r = A().rows(key, k)?.find(x => x.id === id); if (r) return r.label; }
     const m = [...D.querySelectorAll('.menubar .menu-items [data-action]:not([data-power-net])')].find(b => b.dataset.action === id);
     if (m) return C()?.menuLabel(m) || id;
     const c = K()?.command(id);
@@ -218,11 +218,12 @@ globalThis.WaffleBars = (() => {
       if (icon && D.getElementById("i-" + icon)) c.icon = icon;
     }
   }
-  // Load the palette's table only when a button to draw has no icon yet (or the Toolbars page asks).
+  // Load the palette's table only when a button to draw has no icon yet (or the Toolbars page asks);
+  // null once it has loaded.
   function loadIcons() {
-    const L = G.WaffleLazy;
-    return tableLoad ??= L.need("WafflePalette").then(P => P.actionIcons()).then(icons => { table = icons; }, () => { table = {}; })
-      .then(() => pairIcons());
+    if (table) return null;
+    return tableLoad ??= G.WaffleLazy.need("WafflePalette").then(P => P.actionIcons()).catch(() => ({}))
+      .then(icons => { table = icons; pairIcons(); });
   }
   function needIcons(ids) {
     if (table || !ids.some(id => !template(id) && !id.startsWith("power:") && command(id) && !command(id).icon)) return null;
@@ -281,7 +282,7 @@ globalThis.WaffleBars = (() => {
   function holds(key, id, k) {
     if (groups.has(key)) return groups.get(key).includes(id) && drawable(id, k);
     if (key === "widgets") return known.get(id)?.group === key;
-    return !!M()?.rows(key, k)?.some(r => r.id === id);
+    return !!A()?.rows(key, k)?.some(r => r.id === id);
   }
   const divider = () => { const s = D.createElement("span"); s.className = "tool-divider"; s.setAttribute("aria-hidden", "true"); made.add(s); return s; };
 
@@ -322,10 +323,10 @@ globalThis.WaffleBars = (() => {
         if (!drawable(id, k)) continue;
         const ext = extNode(id);
         let n;
-        if (object(x) && members(x).length > 1) { const key = "bar-" + g++; groups.set(key, members(x)); n = asFace(ext || build(id, k), key, ext ? null : template(id)); slots.set(n, id); n = face(id, key, n); }
+        if (object(x) && members(x).filter(m => drawable(m, k)).length > 1) { const key = "bar-" + g++; groups.set(key, members(x)); n = asFace(ext || build(id, k), key, ext ? null : template(id)); slots.set(n, id); n = face(id, key, n); }
         else if (ext) n = ext;
         else if (object(x)) {
-          // A group whose flyout was emptied: the button alone.
+          // A group whose flyout was emptied, or holds only its face on this kind: the button alone.
           n = build(id, k); slots.set(n, id); n.classList.remove("has-flyout");
           for (const a of ["data-tool-group", "aria-haspopup", "aria-expanded"]) n.removeAttribute(a);
         } else {
@@ -404,7 +405,7 @@ globalThis.WaffleBars = (() => {
     const parts = [...bar.querySelectorAll(":scope > [data-overflow]")].filter(n => !isDivider(n) && !n.hidden).map(n => {
       const one = [{id:idOf(n), label:base(n), run:() => n.click()}];
       if (!n.dataset.toolGroup) return one;
-      return Promise.resolve(flyout(n, k) ?? M()?.rows(n.dataset.toolGroup, k)).then(rows => {
+      return Promise.resolve(flyout(n, k) ?? A()?.rows(n.dataset.toolGroup, k)).then(rows => {
         const items = rows?.filter(r => r && r.id && !r.sep && !r.heading);
         return items?.length ? items.map(r => ({...r, owner:n})) : one;
       }, () => one);
@@ -501,7 +502,7 @@ globalThis.WaffleBars = (() => {
     const key = template(x)?.dataset.toolGroup;
     if (!key) return [];
     if (key === "widgets") return [];
-    return M()?.rows(key, k)?.map(r => r.id) || [];
+    return A()?.rows(key, k)?.map(r => r.id) || [];
   }
   // What the Toolbars page shows for an id on a kind's bar.
   const info = (id, k) => ({id, label:id.startsWith("power:") ? t("bars.power_port", {net:id.slice(6)}) : name(id, k), icon:iconOf(id, k),
@@ -528,7 +529,7 @@ globalThis.WaffleBars = (() => {
     // workbench.bars and workbench.barFaces.
     const prefs = P => P?.on?.("workbench.bar", () => later());
     if (G.WafflePrefs) prefs(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs").then(prefs, () => {});
-    // View › Customise Active Bar… (a built-in command; lazy.js loads this module for it).
+    // View › Customise active bar… (a built-in command; lazy.js loads this module for it).
     G.WaffleNavCommon?.ready?.(h => h.registerAction?.("customise-active-bar", customise));
     pairIcons();
     queueMicrotask(fit);

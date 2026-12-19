@@ -46,4 +46,18 @@ async function showPanel(page, target, options = {}) {
   else if (how === "menu") await windowPanel(page, target, options);
 }
 
-module.exports = {ITEM, openPanelsMenu, windowPanel, panelChecked, showPanel};
+// Close a docked panel with its tab's ×, as a user does. The × shows on hover, and on touch on the selected tab;
+// while hidden it takes no pointer (controls.css), so hover the tab first, or on touch select it first. A tight tab
+// (data-tight) shows its × only when selected, on hover, and never on touch, where its panel closes from Window › Panels.
+async function closeTab(page, target, {touch = false} = {}) {
+  const tab = page.locator('[data-dock-tab="' + target + '"]'), close = page.locator('[data-dock-close="' + target + '"]');
+  const tight = await tab.evaluate(t => t.parentElement.hasAttribute("data-tight"));
+  if (!touch) {
+    if (tight && await tab.getAttribute("aria-selected") !== "true") await tab.click();
+    await tab.hover(); await close.click(); return;
+  }
+  if (await tab.getAttribute("aria-selected") !== "true") await tab.tap();
+  await (tight ? windowPanel(page, target, {touch}) : close.tap());
+}
+
+module.exports = {ITEM, openPanelsMenu, windowPanel, panelChecked, showPanel, closeTab};

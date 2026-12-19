@@ -196,7 +196,7 @@ globalThis.WaffleZClearance = (() => {
       ctx.restore();
     };
   }
-  // View → Z-Axis Clearance Overlay: violations of the board's zClearance rules, refreshed after edits.
+  // View → Z-axis clearance overlay: violations of the board's zClearance rules, refreshed after edits.
   let enabled = false, host = null, cache = null;
   function list(d) {
     const rev = host?.revision?.();
@@ -223,7 +223,7 @@ globalThis.WaffleZClearance = (() => {
       const l = list(d);
       return l.length ? {overlay: overlay(d, h.defs(), l)} : null;
     });
-    try { globalThis.WaffleNavCommon?.menuItem?.("view", "z-clearance-overlay", "Z-Axis Clearance Overlay", {after: "drc-markers", scope: "pcb", checkable: true}); } catch { /* no menu */ }
+    try { globalThis.WaffleNavCommon?.menuItem?.("view", "z-clearance-overlay", "Z-axis clearance overlay", {after: "drc-markers", scope: "pcb", checkable: true}); } catch { /* no menu */ }
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({dielectric, drc, check, overlay, attach, get enabled() { return enabled; }});

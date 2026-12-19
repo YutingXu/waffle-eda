@@ -19,7 +19,7 @@
 // "vendor" packages lay Gerber (zipped), BOM, pick-and-place and order notes out flat as the board
 // house's upload form expects; it fills in only options and folders a set leaves unset.
 // Template fields: {project} {board} {rev} {date} (YYYY-MM-DD) {time} (HHMM) {job} {folder}, and
-// {stem}: the fabrication file stem, as File › Fabrication Outputs names files (the project name
+// {stem}: the fabrication file stem, as File › Fabrication outputs names files (the project name
 // slugified, plus the board name when the project has several boards: "Sensor-interface").
 // Gerber, drill, readme, pick-and-place and assembly files start with {stem}; vendor layouts use it too.
 //
@@ -97,7 +97,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
       ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
       ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW (Altium / JLCPCB / PCBWay)"], ["bottom-view-mirror", "Bottom-view CCW mirrored (IPC-7351B / Eurocircuits / MacroFab)"], ["bottom-view-x", "Bottom-view X-mirror (180° − top CCW)"], ["top-view-add180", "Top-view + 180°"]]],
-      ["rotationOverrides", "Rotation overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, QFN-*:+270"],
+      ["rotationOverrides", "Part overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, fp:0603:centroid=origin"],
       ["provenance", "Include provenance columns", "bool", false, "Adds centroid delta and rotation offset columns to the CSV"],
       ["name", "File name", "text", "", "Template; empty uses the default name"]]},
     assembly: {label: "Assembly drawings", folder: "Assembly", fields: [["top", "Top drawing", "bool", true], ["bottom", "Bottom drawing", "bool", true]]},
@@ -414,7 +414,7 @@ globalThis.WaffleOutputJobs = (() => {
     const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
     const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
     const files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
-    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:model.parts.length - (model.dnp?.size || 0)});
+    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
   }
   const translatedBy = (translator, generate) => Object.assign(generate, {translator});
   const stepFormat = opt => opt.format === "glb" ? "glb" : "step";
@@ -977,7 +977,7 @@ globalThis.WaffleOutputJobs = (() => {
   // File › Release… (the "output-jobs" action) opens the Release page (release-ui.js), which
   // loads with release.js and release-preview.js on first use. Registered here so the eager
   // index.html stays the same size.
-  globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["packages/query/design-query-worker-modules.js", "packages/fab-outputs/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
+  globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["packages/query/design-query-worker-modules.js", "packages/fab-outputs/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool", "WaffleUIKit"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
   async function open(ctx, options) {
     const UI = globalThis.WaffleReleaseUI || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleReleaseUI") : null);
     if (!UI) { ctx?.info?.("The Release page is not available in this build."); return null; }

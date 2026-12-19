@@ -135,16 +135,17 @@ globalThis.WaffleConnectionPreview = (() => {
       host.canvas().focus({preventScroll: true}); flashTarget(t);
     });
   }
-  function probe(targets, net, keyboard) {
+  // scope: the net's highlight scope, from the worker's compiled nets (WaffleCrossProbe.probe).
+  function probe(targets, net, keyboard, scope) {
     if (!targets.length) return false;
     const pane = host.panes().find(p => host.docById(p.docId)?.kind === "schematic");
     const t = targets.find(x => x.doc.id === pane?.docId) || targets[0];
     if (!pane || pane.active) {
       const ok = jump(t);
-      if (ok) host.setHighlight(net, G.WaffleCrossProbe?.compiledHighlightScope?.(host.project(), host.defs(), net) ?? null);
+      if (ok) host.setHighlight(net, scope);
       return ok;
     }
-    const ok = G.WaffleCrossProbe?.go({docId: t.doc.id, ids: [t.item.id], net, box: C.grow(T.bounds(t), 3), label: describe(t), kind: "net", ...(t.instance ? {instanceId: t.instance.id} : {})}, keyboard) ?? false;
+    const ok = G.WaffleCrossProbe?.go({docId: t.doc.id, ids: [t.item.id], net, box: C.grow(T.bounds(t), 3), label: describe(t), kind: "net", ...(t.instance ? {instanceId: t.instance.id} : {})}, keyboard, scope) ?? false;
     if (ok) { if (t.instance) activateInstance(t.doc.id, t.instance.id); pendingProbe = t; flashTarget(t); }
     return ok;
   }
@@ -358,7 +359,12 @@ globalThis.WaffleConnectionPreview = (() => {
     });
     h.on("panes", () => { close(); prepare(); });
     h.on("folder-owner", () => { close(); cancelPreparation(); prepared = null; updateLists(); prepare(); });
-    h.on("replace", () => { close(); clearFlash(); cancelPreparation(); disposeView(pinned); prepared = pinned = focusEntry = occurrence = pendingProbe = null; T.reset(); });
+    // The same project shown again (a workspace window's refresh after each edit) keeps the sheet entry chosen in the
+    // Inspector and the active sheet instance, which are ids; the Inspector builds its connections again.
+    h.on("replace", detail => {
+      close(); clearFlash(); cancelPreparation(); disposeView(pinned); prepared = pinned = pendingProbe = null; T.reset();
+      if (!detail?.sameProject) focusEntry = occurrence = null;
+    });
     h.on("change", () => { close(); cancelPreparation(); if (!current()) { updateLists(); prepare(!!pinned?.root.isConnected); } });
     h.on("move-end", () => { if (!current()) prepare(!!pinned?.root.isConnected); });
     h.on("frame", () => {

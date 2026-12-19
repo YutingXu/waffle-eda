@@ -92,6 +92,67 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
     assert.equal(types.get("3"),4,"unknown pin types are passive, not power");
   }
 }
+// Sheet arcs and Béziers, and board and footprint arcs, keep their exact curve beside the sampled
+// points, and the import report counts them as kept, not approximated.
+{
+  const rows = [], fidelity = {add: (kind, status, source, reason) => rows.push({kind, status, reason}), track: (kind, status, source, object, reason) => rows.push({kind, status, reason}), produced() {}, note() {}};
+  const sch = `(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
+  (lib_symbols (symbol "X:CURVY" (property "Reference" "U" (at 0 0 0)) (symbol "CURVY_1_1"
+   (arc (start 2.54 0) (mid 0 2.54) (end -2.54 0) (stroke (width 0.254) (type default)) (fill (type none)))
+   (bezier (pts (xy 0 0) (xy 1 2) (xy 3 2) (xy 4 0)) (stroke (width 0.254) (type default)) (fill (type none))))))
+  (symbol (lib_id "X:CURVY") (at 50 50 0) (unit 1) (uuid "44444444-4444-4444-4444-444444444444") (property "Reference" "U1" (at 50 45 0)))
+  (arc (start 10 10) (mid 15 5) (end 20 10) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "22222222-2222-2222-2222-222222222222"))
+  (bezier (pts (xy 30 30) (xy 31 28) (xy 33 28) (xy 34 30)) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "33333333-3333-3333-3333-333333333333")))`;
+  const pcb = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user)) (net 0 "")
+  (footprint "X:ARCY" (layer "F.Cu") (at 20 20) (fp_arc (start -2 0) (mid 0 -2) (end 2 0) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))
+  (gr_arc (start 5 30) (mid 10 25) (end 15 30) (stroke (width 0.15) (type solid)) (layer "F.SilkS")))`;
+  const [sheet, board] = I.readSet([file("curves.kicad_sch", sch), file("curves.kicad_pcb", pcb)], {fidelity});
+  const g = sheet.documents[0].items.filter(i => i.kind === "graphic");
+  assert.ok(A.pathArc(g[0]) && WaffleSchCurves.bezier(g[1]), "the sheet arc and Bézier are exact");
+  assert.deepEqual(g[1].points.map(p => p.map(v => +v.toFixed(4))), WaffleSchCurves.bezierPoints([[30, 30], [31, 28], [33, 28], [34, 30]], 16).map(p => p.map(v => +v.toFixed(4))), "the sheet Bézier is sampled in 16 even steps");
+  const silk = board.documents[0].items.find(i => i.kind === "graphic"), shape = board.library.find(d => d.footprint).footprint.shapes.find(s => s.kind === "path");
+  assert.ok(A.pathArc(silk) && A.pathArc(shape), "the board and footprint arcs are exact");
+  assert.deepEqual(rows.filter(r => r.kind === "graphic").map(r => r.status), ["kept", "kept", "kept", "kept", "kept", "kept"], JSON.stringify(rows.filter(r => r.kind === "graphic")));
+  console.log("PASS KiCad sheet, board and footprint curves import as exact curves");
+}
+// A footprint excluded from position files is reported as still placed, unless it is also excluded from
+// the BOM: parts the BOM leaves out are not in the pick-and-place file.
+{
+  const rows = [], fidelity = {add() {}, track: (kind, status, source, object, reason) => rows.push({kind, ref: object?.ref, reason}), produced() {}, note() {}};
+  const fp = (ref, attr, x) => `(footprint "X:R" (layer "F.Cu") (at ${x} 5) (property "Reference" "${ref}" (at 0 0 0) (layer "F.SilkS")) (attr ${attr})
+   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask")))`;
+  const pcb = `(kicad_pcb (version 20240108) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user)) (net 0 "")
+  ${fp("TP1", "smd exclude_from_pos_files exclude_from_bom", 5)} ${fp("TP2", "smd exclude_from_pos_files", 10)})`;
+  I.readSet([file("pos.kicad_pcb", pcb)], {fidelity});
+  const reason = ref => rows.find(r => r.kind === "part" && r.ref === ref)?.reason || "";
+  assert.doesNotMatch(reason("TP1"), /position files/, "excluded from the BOM too: the part is not in the pick-and-place file");
+  assert.match(reason("TP2"), /exclusion from position files is not kept: the footprint is in the pick-and-place file/);
+  console.log("PASS KiCad position-file exclusion is reported only for parts still placed");
+}
+// The exact arc an import keeps is the arc a saved project reads back (format-2-values.js), so outputs
+// made before the first save match those made after it: a placed semicircle stays 180°, not 180.00000000001°.
+{
+  for (const f of ["format-2-units", "format-2-values"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  const V = WaffleFormat2Values, arcs = [];
+  const pcb = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) (net 0 "")
+  (footprint "X:SEMI" (layer "F.Cu") (at 137.33 81.71 90) (fp_arc (start -1.44 -0.08) (mid -1.39 -0.13) (end -1.34 -0.08) (stroke (width 0.1) (type solid)) (layer "F.SilkS")))
+  (gr_arc (start 5.1 30.3) (mid 10.07 25.11) (end 15.3 30.7) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (arc (start 40.1 10.2) (mid 32.93 7.07) (end 30.3 0.1) (width 0.2) (layer "F.Cu") (net 0)))`;
+  const legacy = '(kicad_pcb (version 20171130) (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) (gr_arc (start 1.5 -2) (end 4.5 2.1) (angle 200) (layer F.SilkS) (width 0.1)))';
+  const sch = `(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
+  (lib_symbols (symbol "X:CURVY" (property "Reference" "U" (at 0 0 0)) (symbol "CURVY_1_1" (arc (start 2.54 0.1) (mid 0.07 2.53) (end -2.5 0.3) (stroke (width 0.254) (type default)) (fill (type none))))))
+  (symbol (lib_id "X:CURVY") (at 50 50 0) (unit 1) (uuid "44444444-4444-4444-4444-444444444444") (property "Reference" "U1" (at 50 45 0)))
+  (arc (start 10.1 10.3) (mid 15.07 5.11) (end 20.3 10.7) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "22222222-2222-2222-2222-222222222222")))`;
+  for (const result of I.readSet([file("semi.kicad_pcb", pcb), file("legacy.kicad_pcb", legacy), file("curves.kicad_sch", sch)])) {
+    for (const doc of result.documents) arcs.push(...doc.items.filter(i => i.arc));
+    for (const def of result.library) arcs.push(...(def.footprint || def.symbol)?.shapes.filter(s => s.arc) || []);
+  }
+  assert.equal(arcs.length, 6, "three board arcs, a footprint arc, a sheet arc and a symbol arc");
+  for (const item of arcs) assert.deepEqual(V.decode(V.encode(item.arc)), item.arc, "a saved " + item.kind + " arc reads back as imported");
+  console.log("PASS KiCad arcs import as the saved project holds them");
+}
+
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
@@ -106,6 +167,14 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   for (const points of [legacy, modern]) {
     assert.ok(nearP(points[0], [5, 0]) && nearP(points.at(-1), [0, 5]), "the arc runs from (5, 0) to (0, 5)");
     assert.ok(points.every(p => near(Math.hypot(...p), 5) && p[1] >= -1e-9), "through the positive Y quadrant");
+  }
+  // The exact arc comes from the file's centre and angle, not from rounded samples: it holds up to 359°.
+  const graphicOf = source => I.readSet([file("arc.kicad_pcb", '(kicad_pcb (layers (0 "F.Cu" signal) (37 "F.SilkS" user)) ' + source + ")")])[0]
+    .documents[0].items.find(i => i.kind === "graphic");
+  for (const angle of [90, -90, 200, 330, 345, 359, -359]) {
+    const g = graphicOf("(version 20171130) (gr_arc (start 1.5 -2) (end 4.5 2) (angle " + angle + ") (layer F.SilkS) (width 0.1))");
+    assert.ok(A.pathArc(g), "a " + angle + " degree legacy arc is exact");
+    assert.deepEqual([g.arc.c, g.arc.r, Math.round(-A.arcSweep(g.arc) * 1e9) / 1e9], [[1.5, -2], 5, angle], "its centre, radius and angle");
   }
 }
 function projectOf(results) {
@@ -728,6 +797,18 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   console.log("PASS KiCad filled graphics retain explicit positive boundary widths without adding zero-width outlines");
 }
 
+// KiCad 5 wrote a footprint's own designator and value as %R and %V in its other texts; KiCad reads them
+// as ${REFERENCE} and ${VALUE} (its upgrade rewrites them), so the fab layer shows the part's values.
+{
+  const source = `(kicad_pcb (version 20171130) (layers (0 F.Cu signal) (37 F.SilkS user) (49 F.Fab user))
+    (module "Old" (layer F.Cu) (at 10 10) (fp_text reference R7 (at 0 -2) (layer F.SilkS)) (fp_text value 10k (at 0 2) (layer F.Fab))
+      (fp_text user %R (at 0 0) (layer F.Fab)) (fp_text user %V (at 0 1) (layer F.Fab)) (fp_text user "%R and more" (at 0 1.5) (layer F.Fab))))`;
+  const [read] = I.readSet([file("legacy.kicad_pcb", source)]);
+  const texts = read.library.flatMap(d => d.footprint?.shapes || []).filter(s => s.kind === "text").map(s => s.text);
+  assert.deepEqual(texts, [".Designator", ".Comment", "%R and more"], "%R and %V are the footprint's fields; other text is as written");
+  console.log("PASS KiCad 5 footprint texts %R and %V read as the part's designator and value");
+}
+
 {
   const {pointSeg} = require("../support/segment-distance.cjs");
   const source = `(kicad_pcb (version 20240108)
@@ -976,7 +1057,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const realReadSet = I.readSet; I.readSet = (...a) => { fallbackCalls++; return realReadSet(...a); };
     delete g.WaffleImport; new Function(clientSrc)();
     const Imp = g.WaffleImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];
-    g.__testDone = (async () => {
+    require("../support/async-suite.cjs")(async () => {
       try {
         await assert.rejects(Imp.readSet(f1), /out of memory/); assert.equal(fallbackCalls, 0, "no editor-thread retry");
         behaviour = "hang";
@@ -988,8 +1069,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
         await assert.rejects(pending, /cancelled/);
         console.log("PASS worker client: no UI-thread retry, watchdog, cancel, restart and progress");
       } finally { I.readSet = realReadSet; Object.assign(g, saved); }
-    })();
+    });
     status.push(9);
   }
   console.log("PASS KiCad import regressions for cases " + [...new Set(status)].sort((a, b) => a - b).join(", ") + " (2 is in tests/automation/mcp.py)");
 }
+

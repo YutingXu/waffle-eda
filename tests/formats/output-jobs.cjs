@@ -6,7 +6,7 @@ require("../support/utc.cjs");   // job folders carry the local date of a fixed 
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, Z = WaffleZip, date = new Date(Date.UTC(2026, 10, 18, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const project = () => WaffleParts.example();
@@ -246,7 +246,7 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
 }
 
 // ---- Asynchronous runner with progress and an asynchronous PDF -----------------
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
   const p = project(), events = [];
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const one = {name:"Synthetic",outputs:[{kind:"readme"}]}, original = J.run(p, one, {date});
@@ -352,4 +352,4 @@ globalThis.__testDone = (async () => {
     if (prevPref === undefined) delete globalThis.WafflePref; else globalThis.WafflePref = prevPref;
   }
   console.log("PASS output-jobs: format, presets (JLCPCB, PCBWay, Full release, Review pack), manifest, thresholds, zip, paths, async + PDF; dense job " + ms + " ms");
-})();
+});

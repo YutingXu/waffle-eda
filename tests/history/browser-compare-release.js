@@ -1,6 +1,6 @@
 "use strict";
 
-// Closing a comparison releases it. The Change table (Project › Compare › Change Table…) is opened,
+// Closing a comparison releases it. The Change table (Project › Compare › Change table…) is opened,
 // filled from a saved project ZIP and closed several times, with the pointer crossing its lists as a
 // user's would. After the first round (which loads the comparison modules and their styles once) the
 // document's node count stays flat and no closed dialog survives as a detached tree. The overlay
@@ -79,7 +79,7 @@ async function compareRelease(browser) {
         // keeps the closed dialog alive, which would hide what the app itself releases.
         await dialog.getByRole("button", {name:"Choose project ZIP…"}).waitFor();
         const at = await page.evaluate(() => {
-          const b = [...document.querySelectorAll(".revision-dialog .rev-sources button")].find(b => !b.hidden && /ZIP/.test(b.textContent));
+          const b = [...document.querySelectorAll('dialog[aria-label="Change table"] button')].find(b => !b.hidden && /ZIP/.test(b.textContent));
           const r = b.getBoundingClientRect(); return {x:r.left + r.width / 2, y:r.top + r.height / 2};
         });
         const [opened] = await Promise.all([once(picker, "Page.fileChooserOpened", {signal:AbortSignal.timeout(15000)}), page.mouse.click(at.x, at.y)]);
@@ -91,12 +91,12 @@ async function compareRelease(browser) {
       await openCompare();
       // The pointer crosses the dialog, its change list and its detail pane, away from their edges; the
       // keyboard closes it. Before the fix each closed dialog stayed with every scroller it had crossed.
-      const boxes = await page.evaluate(() => [".revision-dialog", ".revision-dialog .rev-list", ".revision-dialog .rev-detail"].map(s => {
+      const boxes = await page.evaluate(() => ['dialog[aria-label="Change table"]', 'dialog[aria-label="Change table"] .rev-list', 'dialog[aria-label="Change table"] .rev-detail'].map(s => {
         const r = document.querySelector(s)?.getBoundingClientRect(); return r && {x:r.left, y:r.top, w:r.width, h:r.height};
       }).filter(Boolean));
       for (const b of boxes) await page.mouse.move(b.x + b.w / 2, b.y + b.h / 2, {steps:4});
       await page.keyboard.press("Escape");
-      await page.waitForFunction(() => !document.querySelector(".revision-dialog"));
+      await page.waitForFunction(() => !document.querySelector('dialog[aria-label="Change table"]'));
     }
 
     const rows = [];
@@ -218,20 +218,20 @@ async function compareRelease(browser) {
     // A thumb held in the Change table when Escape closes it, released only afterwards.
     await openCompare();
     const grip = await page.evaluate(() => {
-      const list = [...document.querySelectorAll(".revision-dialog *")].find(e => e.scrollHeight - e.clientHeight > 40 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+      const list = [...document.querySelectorAll('dialog[aria-label="Change table"] *')].find(e => e.scrollHeight - e.clientHeight > 40 && /auto|scroll/.test(getComputedStyle(e).overflowY));
       const r = list.getBoundingClientRect();
       globalThis.__releaseDialog = new WeakRef(list.closest("dialog"));
       return {x:r.right - 4, y:r.top + 30};
     });
     await page.mouse.move(grip.x - 60, grip.y, {steps:3});
     await page.mouse.move(grip.x, grip.y, {steps:3});
-    await page.waitForFunction(() => !!document.querySelector(".revision-dialog .ui-scroll-thumb[data-hot]"));
-    const held = await page.evaluate(() => { const r = document.querySelector(".revision-dialog .ui-scroll-thumb[data-hot]").getBoundingClientRect(); return {x:r.left + r.width / 2, y:r.top + Math.min(10, r.height / 2)}; });
+    await page.waitForFunction(() => !!document.querySelector('dialog[aria-label="Change table"] .ui-scroll-thumb[data-hot]'));
+    const held = await page.evaluate(() => { const r = document.querySelector('dialog[aria-label="Change table"] .ui-scroll-thumb[data-hot]').getBoundingClientRect(); return {x:r.left + r.width / 2, y:r.top + Math.min(10, r.height / 2)}; });
     await page.mouse.move(held.x, held.y);
     await page.mouse.down();
     await page.mouse.move(held.x, held.y + 20, {steps:3});
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !document.querySelector(".revision-dialog"));
+    await page.waitForFunction(() => !document.querySelector('dialog[aria-label="Change table"]'));
     await page.mouse.up();
     await collect();
     assert.equal(await page.evaluate(() => globalThis.__releaseDialog.deref() === undefined), true, "a Change table closed mid-drag is not kept by the drag");

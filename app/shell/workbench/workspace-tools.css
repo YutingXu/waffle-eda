@@ -28,7 +28,6 @@
 .intel-proposal-state {margin-block-start:var(--s-6)}
 
 /* Review sheet shared by AI suggestions and macro replays */
-.intel-review-dialog {inline-size:min(34rem,var(--dialog-avail-w,92vw))}
 .intel-review {display:grid;gap:var(--s-8);min-inline-size:0}
 .intel-review-list {max-block-size:min(18rem,40vh);overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}
 .intel-review-message:empty {display:none}
@@ -39,6 +38,8 @@
 /* Query */
 .intel-query-editor {display:grid;gap:var(--s-4)}
 .intel-panel .intel-query-source {inline-size:100%;font-family:var(--mono);resize:vertical;min-block-size:calc(var(--field-height) * 1.75)}
+/* The typed query is code; its placeholder is UI text. */
+.intel-panel .intel-query-source::placeholder {font-family:var(--font-ui)}
 .intel-query-echo {font-family:var(--mono);font-size:var(--fs-11);white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .intel-query-actions {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4)}
 .intel-query-actions > .ui-segmented {margin-inline-end:auto}
@@ -59,5 +60,3 @@
 /* Links in Properties */
 .intel-links .inspector-disclosure-body {display:grid;gap:var(--s-8)}
 .intel-link-address {font-family:var(--mono);font-size:var(--fs-11);overflow-wrap:anywhere}
-.intel-picker {display:grid;gap:var(--s-8);min-inline-size:min(28rem,80vw)}
-.intel-picker > .ui-list {max-block-size:min(18rem,45vh);overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}

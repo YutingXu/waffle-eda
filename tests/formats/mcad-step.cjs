@@ -98,6 +98,99 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
   assert.deepEqual(MC.compare(p, d, des).map(x => x.label), [], "the board matches the STEP");
 }
 
+// ---- Waffle's own STEP read back: nothing to propose ------------------------------------------------
+// A half-round board edge, a slot and a round cutout: the section follows the curved walls (a
+// triangulation of the unwrapped wall joined points 50 degrees apart and cut 0.3 mm inside the arc),
+// and the round cutout, read as a hole, is that cutout. A hole within a micrometre of its STEP
+// section (single-precision triangles) is unchanged.
+{
+  const B = WaffleBoardShape, p = mcadBoard(), d = p.documents[0];
+  B.apply(d, {contour: [B.line([0, 0], [35.3, 0]), B.line([35.3, 0], [35.3, 5]), B.arc([38.3, 5], 3, 180, 0, true), B.line([41.3, 5], [41.3, 0]), B.line([41.3, 0], [60, 0]),
+    B.line([60, 0], [60, 40]), B.line([60, 40], [0, 40]), B.line([0, 40], [0, 0])], cutouts: [[B.arc([50, 20], 1.5, 0, 360, true)]]}, "test");
+  d.items.push({id: "slot", kind: "pad", number: "", x: 30, y: 30, w: 3, h: 1.4, drill: 1, slotLength: 2.6, shape: "oval", layer: "Multi", net: "", plated: false});
+  const des = ST.boardFromStep(S.export(p, d, {deterministic: true}));
+  const arc = des.board.outline.filter(q => q[1] > 5.01 && q[1] < 39);
+  assert.ok(arc.length > 8 && arc.every(q => Math.abs(Math.hypot(q[0] - 38.3, q[1] - 5) - 3) < 0.03), "the section follows the half-round edge: " + JSON.stringify(arc));
+  assert.deepEqual(MC.compare(p, d, des).map(x => x.label), []);
+  const h1 = des.holes.find(h => Math.abs(h.x - 4) < 0.1 && Math.abs(h.y - 36) < 0.1);
+  h1.x += 0.0004; h1.d += 0.0004;
+  assert.deepEqual(MC.compare(p, d, des).map(x => x.label), [], "a hole within the section's precision");
+  h1.x += 0.002;
+  assert.deepEqual(MC.compare(p, d, des).map(x => x.label), ["Hole Ø3.2 → Ø3.2 mm, moved"], "a hole moved by more than the precision");
+}
+// A notch drawn as a cutout on the board edge and two cutouts that overlap: the body is the outline less
+// them (its top and bottom faces are written and read), with a note, and reads back as the same board.
+{
+  const B = WaffleBoardShape, p = mcadBoard(), d = p.documents[0], R = (x0, y0, x1, y1) => [B.line([x0, y0], [x1, y0]), B.line([x1, y0], [x1, y1]), B.line([x1, y1], [x0, y1]), B.line([x0, y1], [x0, y0])];
+  B.apply(d, {contour: R(0, 0, 60, 40), cutouts: [R(10, 36, 14, 40), R(40, 10, 46, 14), R(44, 12, 48, 16)]}, "test");
+  const m = S.model(p, d.id, {components: false}), text = S.step(m, {deterministic: true});
+  assert.equal(WaffleSTEPImport.tessellate(text).stats.skipped, 0, "every board face has a boundary");
+  assert.ok(m.notes.includes("2 cutouts meet the board edge or another cutout and were merged with it."), m.notes.join(" | "));
+  const des = ST.boardFromStep(text);
+  assert.equal(des.board.cutouts.length, 1, "the overlapping cutouts are one");
+  assert.ok(des.board.outline.some(q => Math.abs(q[0] - 12) < 2.1 && Math.abs(q[1] - 36) < 1e-3), "the notch is in the outline");
+  assert.deepEqual(MC.compare(p, d, des).map(x => x.label), [], "the notched outline is the board with its edge cutout");
+}
+// A hole wider than the 6.5 mm a section reads as a hole comes back as a round cutout: it is that hole.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  d.items.push({id: "h8", kind: "pad", number: "", x: 52, y: 22, w: 8, h: 8, drill: 8, shape: "round", layer: "Multi", net: "", plated: false});
+  const des = ST.boardFromStep(S.export(p, d, {deterministic: true, components: false}));
+  assert.equal(des.board.cutouts.length, 2, "the board's cutout and the Ø8 hole");
+  assert.deepEqual(MC.compare(p, d, des).map(x => x.label), [], "a round cutout on a hole is that hole");
+}
+// A via inside a mounting hole and a duplicate via: STEP keeps the mounting hole and one via, and neither
+// the inner via nor the duplicate is reported removed.
+{
+  const p = mcadBoard(), d = p.documents[0], via = (id, x, y) => ({id, kind: "via", x, y, diameter: 0.6, drill: 0.3, net: "GND"});
+  d.items.push(via("inner", 52, 22), {id: "m25", kind: "pad", number: "", x: 52, y: 22, w: 2.5, h: 2.5, drill: 2.5, shape: "round", layer: "Multi", net: "", plated: false}, via("twinA", 50, 5), via("twinB", 50, 5));
+  const des = ST.boardFromStep(S.export(p, d, {deterministic: true, components: false}));
+  assert.ok(des.holes.some(h => h.x === 52 && h.y === 22 && h.d === 2.5), "the mounting hole is written, not the via inside it");
+  assert.deepEqual(MC.compare(p, d, des).map(x => x.label), []);
+}
+// A display module wider than the board, resting on it beside a smaller part: the board is the slab
+// with holes, not the largest upward face.
+{
+  const m = S.model(mcadBoard(), "pcb1", {components: false});
+  m.board.bodies = [
+    {name: "Board", prism: {loops: [rect(0, -40, 60, 0), S.circleLoop([20, -20], 1, false)], z0: 0, z1: 1.6}},
+    {name: "Display", prism: {loops: [rect(-5, -45, 65, 5)], z0: 4, z1: 6}},
+    {name: "Spacer", prism: {loops: [rect(10, -30, 20, -10)], z0: 1.6, z1: 4}},
+    {name: "Part", prism: {loops: [rect(40, -30, 50, -20)], z0: 4, z1: 5}}];
+  m.parts = []; m.layers = [];
+  const des = ST.boardFromStep(S.step(m, {deterministic: true}));
+  assert.equal(des.board.thickness, 1.6);
+  assert.deepEqual(des.board.outline.map(q => q.map(v => Math.round(v * 1000) / 1000)).sort(), [[0, 0], [0, 40], [60, 0], [60, 40]]);
+  assert.deepEqual(des.holes.map(h => [h.x, h.y, h.d]), [[20, 20, 2]]);
+}
+// Other solids in the board's section are not its holes: a pin through a hole (material inside it), a square
+// post through the board, and a can sunk 0.9 mm into the board over two holes (its walls inside the slab).
+{
+  const m = S.model(mcadBoard(), "pcb1", {components: false});
+  m.board.bodies = [
+    {name: "Board", prism: {loops: [rect(0, -40, 60, 0), S.circleLoop([20, -20], 1, false), S.circleLoop([40, -18], 0.4, false), S.circleLoop([40, -22], 0.4, false)], z0: 0, z1: 1.6}},
+    {name: "Pin", prism: {loops: [S.circleLoop([20, -20], 0.5, true)], z0: -3, z1: 4}},
+    {name: "Post", prism: {loops: [rect(9.7, -10.3, 10.3, -9.7)], z0: -3, z1: 4}},
+    {name: "Can", prism: {loops: [S.circleLoop([40, -20], 3, true), S.circleLoop([40, -20], 2.7, false)], z0: 0.7, z1: 6}},
+    {name: "Base", prism: {loops: [S.circleLoop([40, -20], 2.7, true), S.circleLoop([40, -20], 2.4, false)], z0: 0.7, z1: 1.1}}];
+  m.parts = []; m.layers = [];
+  const des = ST.boardFromStep(S.step(m, {deterministic: true}));
+  assert.deepEqual(des.board.cutouts, [], "no cutouts from other solids");
+  assert.deepEqual(des.holes.map(h => [h.x, h.y, h.d]).sort(), [[20, 20, 2], [40, 18, 0.8], [40, 22, 0.8]], "the board's three holes only");
+}
+// A section closes over a joint where the faces either side meet 3 um apart (a wall projected onto its own
+// cylinder moves an off-surface vertex by that much): within the board shape's 10 um chaining tolerance.
+{
+  const C = [[0, 0], [10, 0], [10, 10], [0, 10]], tris = [];
+  for (let i = 0; i < 4; i++) {
+    const a = C[i].slice(), b = C[(i + 1) % 4].slice();
+    if (i === 2) { a[1] += 3e-3; b[1] += 3e-3; }
+    tris.push(a[0], a[1], 0, b[0], b[1], 0, b[0], b[1], 1, a[0], a[1], 0, b[0], b[1], 1, a[0], a[1], 1);
+  }
+  const loops = ST.section({tris: Float64Array.from(tris)}, 0.5);
+  assert.equal(loops.length, 1, "one closed loop");
+  assert.deepEqual([0, 1].map(k => Math.max(...loops[0].map(q => q[k]))), [10, 10.003]);
+}
 // ---- STEP export: byte-stable, stable names ------------------------------------------------------
 {
   const a = S.export(mcadBoard(), "pcb1"), b = S.export(mcadBoard(), "pcb1");
@@ -112,5 +205,45 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
   const diff = la.filter((l, i) => l !== lc[i]);
   assert.ok(diff.length > 0 && diff.length <= 2, "only R1's placement point changes (" + diff.length + " lines)");
   assert.equal(S.export(mcadBoard(), "pcb1", {timestamp: "2026-11-19T12:00:00"}).includes("2026-11-19T12:00:00"), true);
+}
+// ---- hole matching without identifiers (STEP compares every via and pin hole) is linear -------------
+{
+  const p = mcadBoard(), d = p.documents[0], N = 2000;
+  for (let i = 0; i < N; i++) d.items.push({id: "v" + i, kind: "via", x: 1 + (i % 50) * 1.1, y: 1 + Math.floor(i / 50) * 0.9, diameter: 0.6, drill: 0.3, net: "GND"});
+  // Two vias on one spot each take one MCAD hole; a slot and a round hole on one spot keep their kind;
+  // a slot whose width changed still matches its slot.
+  const pad = (id, x, d, slot) => ({id, kind: "pad", number: "", x, y: 60, w: d + 0.4 + (slot ? 1.6 : 0), h: d + 0.4, drill: d, ...(slot && {slotLength: d + 1.6}), shape: slot ? "oval" : "round", layer: "Multi", net: "", plated: false});
+  d.items.push({id: "twinA", kind: "via", x: 60, y: 60, diameter: 0.6, drill: 0.3, net: "GND"}, {id: "twinB", kind: "via", x: 60, y: 60, diameter: 0.6, drill: 0.3, net: "GND"},
+    pad("round", 70, 0.8), pad("slot", 70, 0.8, true), pad("wider", 80, 0.8, true));
+  const snap = MC.snapshot(p, d, {vias: true, pinHoles: true});
+  const holes = snap.holes.filter(h => h.key !== "v7").map(h => ({ident: null, x: h.x + (h.key === "v5" ? 0.025 : 0), y: h.y, d: h.d + (h.key === "v9" ? 0.005 : 0), plated: h.plated, slot: h.slot || null})).reverse();
+  holes.push({ident: null, x: 30.5, y: 30.5, d: 0.4, plated: true, slot: null});
+  holes.find(h => h.x === 80).d = 1;
+  const hypot = Math.hypot;
+  let calls = 0;
+  Math.hypot = (...a) => { calls++; return hypot(...a); };
+  const out = MC.compare(p, d, {source: "step", kind: "baseline", full: true, scope: {holes: true, keepouts: false}, parts: [], holes, keepouts: [], removed: [], responses: [], notes: []},
+    {vias: true, pinHoles: true, tolerance: .03, ignorePlating: true});
+  Math.hypot = hypot;
+  assert.deepEqual(out.map(x => x.kind + ":" + x.key), ["hole-change:wider", "hole-change:v9", "hole-change:v5", "hole-add:null", "hole-remove:v7"]);
+  assert.ok(calls <= 3 * snap.holes.length, "distance checks grow with the hole count, not its square: " + calls + " for " + snap.holes.length + " holes");
+}
+// A hole at exactly the position tolerance still matches when h - r rounds past it (via at x -0.0211,
+// MCAD hole at 0.028900000000000006, tolerance 0.05), and a hole inside the tolerance square but
+// outside its circle does not.
+{
+  const holesOf = (vias, holes, tolerance) => {
+    const p = mcadBoard(), d = p.documents[0];
+    d.items = d.items.filter(i => !["part", "pad", "via"].includes(i.kind));
+    vias.forEach(([x, y], i) => d.items.push({id: "h" + i, kind: "via", x, y, diameter: 0.6, drill: 0.3, net: "GND"}));
+    const design = {source: "step", kind: "baseline", full: true, scope: {holes: true, keepouts: false}, parts: [], keepouts: [], removed: [], responses: [], notes: [],
+      holes: holes.map(([x, y]) => ({ident: null, x, y, d: 0.3, plated: true, slot: null}))};
+    return MC.compare(p, d, design, {vias: true, tolerance}).filter(x => x.kind.startsWith("hole")).map(x => x.kind + ":" + x.key + (/moved/.test(x.label) ? ":moved" : ""));
+  };
+  assert.deepEqual(holesOf([[-0.0211, 5]], [[0.028900000000000006, 5]], .05), ["hole-change:h0:moved"], "a hole at the tolerance edge");
+  const t = .03, q = 10 + t * 0.9;
+  assert.deepEqual(holesOf([[10, 10]], [[q, q]], t).sort(), ["hole-add:null", "hole-remove:h0"], "a diagonal hole between the tolerance and its square");
+  // Of two holes in reach, the first in board order matches, not the nearer one, as the linear scan did.
+  assert.deepEqual(holesOf([[10.02, 5], [10.01, 5]], [[10, 5]], t), ["hole-change:h0:moved", "hole-remove:h1"], "the first hole in reach");
 }
 console.log("SHIM-OK");

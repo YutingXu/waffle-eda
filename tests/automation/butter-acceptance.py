@@ -4,6 +4,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import queue
 import re
@@ -239,6 +240,9 @@ def run_dynamic_feature(feature, specs, fixture):
     assert isinstance(session_cli, list) and set(session_cli) <= names.keys() and len(set(session_cli)) == len(session_cli)
     host_cases = fixture.get("hostCases", {})
     assert set(host_cases) == set(specs) - names.keys(), f"{feature}: account for host-only commands"
+    # Commands that need a backend the process owner installs (named by its environment variable).
+    optional = fixture.get("optionalBackend", {})
+    assert set(optional) <= names.keys(), (feature, "optionalBackend names public commands", sorted(optional))
     result = subprocess.run([sys.executable, "-B", str(suite)], cwd=ROOT, text=True, capture_output=True, timeout=120)
     assert result.returncode == 0, (feature, result.stdout, result.stderr)
     prefix = "BUTTER_COMMAND_COVERAGE "
@@ -255,6 +259,9 @@ def run_dynamic_feature(feature, specs, fixture):
         if name in session_cli:
             required.remove("cliRead" if spec["kind"] == "read" else "cliPlan")
             required.add("cliNoSession")
+        if name in optional and not os.environ.get(optional[name]):
+            # Without the backend the suite witnesses the refusal on stdio and the CLI, and the denied write.
+            required = {"unavailable"} | (required & {"denied"})
         outcomes = coverage[name]
         assert isinstance(outcomes, list) and set(outcomes) == required and len(outcomes) == len(required), (feature, name, sorted(required), outcomes)
     verify_host_cases(feature, host_cases)

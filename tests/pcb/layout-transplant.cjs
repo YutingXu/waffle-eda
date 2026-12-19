@@ -12,7 +12,7 @@ for (const mod of [
   "design-query-index", "design-query", "query-exchange", "altium-records", "altium-rules",
   "land-contours", "rules", "project-rules", "rule-scope-demand", "viastack",
   "dfa", "polygon-pour", "net-ties", "connectivity", "electrical-material",
-  "pdn", "ipc2152", "si", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text",
+  "pdn", "ipc2152", "si", "sch-objects", "hierarchy", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text",
   "designator-place", "mask-openings", "drc", "waivers", "drc-waivers", "blocks", "autoplace", "router", "fanout", "autorouter",
   "layout-transplant", "ai",
 ]) {
@@ -101,7 +101,7 @@ function makeFourLayerEvalKit() {
     {id: A.id(), kind: "part", def: cDef.id, ref: "C1", value: "22uF", x: 20, y: 40, angle: 0, link: linkC1},
     {id: A.id(), kind: "wire", points: [[47.62, 40], [52.38, 40]]},
     {id: A.id(), kind: "netlabel", text: "SW", x: 50, y: 40, angle: 0},
-    {id: A.id(), kind: "power", net: "PGND", x: 40, y: 50, style: "gnd", direction: 3},
+    {id: A.id(), kind: "power", text: "PGND", net: "PGND", x: 32.38, y: 42.54, style: "gnd", direction: 3},
   );
 
   // PCB components: U1 at (20, 20), L1 at (28, 20), C1 at (14, 20), plus an unrelated J1 at (70, 50)
@@ -207,6 +207,60 @@ assert.ok(block.schematic && block.schematic.items.some(i => i.kind === "part" &
 assert.equal(block.rules.impedanceSpecs.length, 1, "RF_CLK 50-ohm signal spec extracted");
 assert.equal(block.rules.rules.length, 2, "component-scoped and query-scoped rules extracted");
 assert.equal(block.blobs?.[STEP_SHA], "ISO-10303-21;STEP-IC-BUCK", "3D STEP blob extracted with block");
+
+// 1b. Copper selection takes only the selected parts' nets plus, when asked, vias on pour or plane nets,
+// in every mode and whatever the item order. R1 sits on A and GND; R2 has no GND pin.
+function makeNetFilterBoard(pinNets, order, extra = []) {
+  const p = A.project("NetFilter");
+  const pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const def = makeFootprint("C0603", [{number: "1", x: -1, y: 0}, {number: "2", x: 1, y: 0}]);
+  p.library.push(def);
+  pcb.items.push({id: A.id(), kind: "part", def: def.id, ref: "R1", value: "1k", x: 20, y: 20, angle: 0, pinNets});
+  const via = {id: A.id(), kind: "via", net: "SD1", x: 21, y: 21.5, diameter: 0.5, drill: 0.25};
+  const track = {id: A.id(), kind: "track", layer: "Bottom", net: "SD1", width: 0.2, points: [[21, 21.5], [21, 60]]};
+  pcb.items.push(
+    ...(order === "via-first" ? [via, track] : [track, via]),
+    {id: A.id(), kind: "track", layer: "Top", net: "OTHER", width: 0.2, points: [[19, 21.2], [19.5, 21.2]]},
+    {id: A.id(), kind: "track", layer: "Top", net: "A", width: 0.2, points: [[19, 19.2], [19.5, 19.2]]},
+    {id: A.id(), kind: "track", layer: "Top", net: "A", width: 0.2, points: [[19, 20], [5, 20]]},
+    {id: A.id(), kind: "via", net: "GND", x: 19, y: 18.5, diameter: 0.5, drill: 0.25},
+    ...extra,
+  );
+  return p;
+}
+const copperOf = b => b.items.filter(i => i.kind === "track" || i.kind === "via").map(i => i.kind + ":" + i.net).sort().join(" ");
+const gndPour = () => ({id: A.id(), kind: "polygon", layer: "Bottom", net: "GND", points: [[0, 0], [100, 0], [100, 80], [0, 80]]});
+const expectNets = {
+  strict: "track:A via:GND",
+  region: "track:A via:GND",
+  connected: "track:A track:A via:GND",
+};
+for (const mode of ["strict", "region", "connected"]) {
+  for (const stitch of [true, false]) {
+    const run = (pinNets, order, extra) => LT.extract(makeNetFilterBoard(pinNets, order, extra), {components: ["R1"], include_copper: mode, include_stitching_vias: stitch});
+    const own = run({"1": "A", "2": "GND"}, "via-first", [gndPour()]);
+    assert.equal(copperOf(own), expectNets[mode], mode + " stitch=" + stitch + ": own-net copper only, GND via kept");
+    assert.deepEqual(own.nets, ["A", "GND"], mode + " stitch=" + stitch + ": block nets are the selected nets");
+    const swapped = run({"1": "A", "2": "GND"}, "track-first", [gndPour()]);
+    assert.equal(copperOf(swapped), copperOf(own), mode + " stitch=" + stitch + ": via-first and track-first agree");
+    assert.deepEqual(swapped.nets, own.nets);
+    const stitchVia = stitch ? " via:GND" : "";
+    const viaGnd = expectNets[mode].replace(" via:GND", "");
+    const pour = run({"1": "A", "2": "B"}, "via-first", [gndPour()]);
+    assert.equal(copperOf(pour), viaGnd + stitchVia, mode + " stitch=" + stitch + ": GND via on a pour net is a stitching via");
+    assert.deepEqual(pour.nets, stitch ? ["A", "B", "GND"] : ["A", "B"]);
+    const bare = run({"1": "A", "2": "B"}, "track-first");
+    assert.equal(copperOf(bare), viaGnd, mode + " stitch=" + stitch + ": a via on a net with no pour or plane is not stitching");
+  }
+}
+{
+  // A negative Plane layer named after the net makes it a plane net.
+  const p = makeNetFilterBoard({"1": "A", "2": "B"}, "via-first");
+  p.documents.find(d => d.kind === "pcb").stackup = A.clone(evalKit.documents.find(d => d.kind === "pcb").stackup);
+  const b = LT.extract(p, {components: ["R1"], include_copper: "strict"});
+  assert.equal(copperOf(b), "track:A via:GND", "GND via on the GND plane is a stitching via");
+}
 
 // 2. Transplant onto 2-layer target WITHOUT layer_map fails with actionable message
 const targetFail = makeTwoLayerTargetBoard();
@@ -490,5 +544,261 @@ for (const sp of newSchParts) {
 assert.equal(reportNew.untrusted_design_text.net_mapping.SW, "BUCK2_SW");
 assert.ok(newSheet.items.some(i => i.kind === "netlabel" && i.text === "BUCK2_SW"), "schematic netlabel remapped");
 assert.ok(newSheet.items.some(i => i.kind === "power" && i.net === "GND"), "schematic power port remapped");
+
+// 11. The schematic sub-circuit follows the selected pins' wires on every sheet. U1 and R1 are on the first
+// sheet, U2 (spelt u2, unlinked) on a second; C5 has no symbol. U1 pin 1 runs a 22 mm stub to a label, past
+// the old 12.7 mm window; the unselected R9's stub sits inside that window and stays out. A rail drawn as wire
+// joins R1 to the label RAIL; its tap to R9 leads nowhere the block keeps. The MCU sheet's R1 is linked to R7.
+function makeSchematicBoard() {
+  const p = A.project("SchBlock");
+  const sheetA = p.documents.find(d => d.kind === "schematic");
+  const sheetB = A.sheet("schematic", "MCU");
+  p.documents.push(sheetB);
+  const pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const ic = makeFootprint("IC_X", [{number: "1", x: -1.5, y: -1}, {number: "2", x: -1.5, y: 1}, {number: "3", x: 1.5, y: -1}, {number: "4", x: 1.5, y: 1}]);
+  const two = makeFootprint("C0603", [{number: "1", x: -0.8, y: 0}, {number: "2", x: 0.8, y: 0}]);
+  p.library.push(ic, two);
+  const lU1 = A.id(), lR1 = A.id(), lR9 = A.id(), lR7 = A.id();
+  sheetA.items.push(
+    {id: A.id(), kind: "part", def: ic.id, ref: "U1", value: "IC", x: 50, y: 50, angle: 0, link: lU1},
+    {id: A.id(), kind: "part", def: two.id, ref: "R1", value: "1k", x: 80, y: 50, angle: 0, link: lR1},
+    {id: A.id(), kind: "part", def: two.id, ref: "R9", value: "1k", x: 50, y: 65, angle: 0, link: lR9},
+    {id: A.id(), kind: "wire", points: [[57.62, 50], [72.38, 50]]},
+    {id: A.id(), kind: "wire", points: [[42.38, 50], [20, 50]]},
+    {id: A.id(), kind: "netlabel", text: "LONG", x: 20, y: 50, angle: 0},
+    {id: A.id(), kind: "busentry", x: 30, y: 50},
+    {id: A.id(), kind: "power", text: "GND", x: 42.38, y: 52.54, style: "gnd", direction: 3},
+    {id: A.id(), kind: "noerc", x: 57.62, y: 52.54},
+    {id: A.id(), kind: "wire", points: [[57.62, 65], [62, 65]]},
+    {id: A.id(), kind: "netlabel", text: "R9NET", x: 62, y: 65, angle: 0},
+    {id: A.id(), kind: "port", text: "MID", io: "bidirectional", x: 65, y: 50},
+    {id: A.id(), kind: "wire", points: [[20, 80], [95, 80]]},
+    {id: A.id(), kind: "wire", points: [[87.62, 50], [87.62, 80]]},
+    {id: A.id(), kind: "wire", points: [[42.38, 65], [42.38, 80]]},
+    {id: A.id(), kind: "netlabel", text: "RAIL", x: 95, y: 80, angle: 0},
+  );
+  sheetB.items.push(
+    {id: A.id(), kind: "part", def: ic.id, ref: "u2", value: "MCU", x: 50, y: 50, angle: 0},
+    {id: A.id(), kind: "wire", points: [[42.38, 50], [30, 50]]},
+    {id: A.id(), kind: "netlabel", text: "LONG", x: 30, y: 50, angle: 0},
+    {id: A.id(), kind: "power", text: "GND", x: 42.38, y: 52.54, style: "gnd", direction: 3},
+    {id: A.id(), kind: "part", def: two.id, ref: "R1", value: "1k", x: 80, y: 50, angle: 0, link: lR7},
+    {id: A.id(), kind: "wire", points: [[87.62, 50], [95, 50]]},
+    {id: A.id(), kind: "netlabel", text: "DECOY", x: 95, y: 50, angle: 0},
+  );
+  pcb.items.push(
+    {id: A.id(), kind: "part", def: ic.id, ref: "U1", value: "IC", x: 20, y: 20, angle: 0, link: lU1, pinNets: {"1": "LONG", "2": "MID", "3": "GND", "4": ""}},
+    {id: A.id(), kind: "part", def: two.id, ref: "R1", value: "1k", x: 30, y: 20, angle: 0, link: lR1, pinNets: {"1": "MID", "2": "RAIL"}},
+    {id: A.id(), kind: "part", def: ic.id, ref: "U2", value: "MCU", x: 40, y: 20, angle: 0, pinNets: {"1": "LONG", "2": "", "3": "GND", "4": ""}},
+    {id: A.id(), kind: "part", def: two.id, ref: "C5", value: "1u", x: 50, y: 20, angle: 0, pinNets: {"1": "GND", "2": ""}},
+    {id: A.id(), kind: "part", def: two.id, ref: "R9", value: "1k", x: 60, y: 40, angle: 0, link: lR9, pinNets: {"1": "RAIL", "2": "R9NET"}},
+    {id: A.id(), kind: "part", def: two.id, ref: "R7", value: "1k", x: 70, y: 40, angle: 0, link: lR7, pinNets: {"1": "", "2": "DECOY"}},
+  );
+  A.validate(p);
+  return p;
+}
+const schBoard = makeSchematicBoard();
+const schBlock = LT.extract(schBoard, {components: ["U1", "R1", "U2", "C5"], include_schematic: true, name: "Controller"});
+const schOf = kind => schBlock.schematic.items.filter(i => i.kind === kind);
+assert.deepEqual(schOf("part").map(i => i._blockRef).sort(), ["R1", "U1", "U2"], "symbols on both sheets, u2 matched case-insensitively, R9 and R7's R1 left out");
+assert.equal(schOf("wire").length, 5, "U1-R1 wire, U1's long stub, U2's stub, the rail and R1's tap; not R9's stub or tap");
+assert.deepEqual(schOf("netlabel").map(i => i.text).sort(), ["LONG", "LONG", "RAIL"], "both ends of LONG and RAIL; not R9NET or DECOY");
+assert.deepEqual(schOf("port").map(i => i.text), ["MID"]);
+assert.equal(schOf("power").length, 2, "GND ports on U1 and U2 pins");
+assert.equal(schOf("noerc").length, 1, "No ERC marker on U1 pin 4");
+assert.equal(schOf("busentry").length, 0, "bus entries are not carried");
+assert.deepEqual(schBlock.schematic.sourceSheets.map(s => s.name), [sheetNameOf(schBoard, 0), "MCU"]);
+const [placedA, placedB] = schBlock.schematic.sourceSheets;
+assert.ok(placedB.at[0] >= placedA.at[0] + placedA.size[0], "the second sheet's content sits beside the first");
+const schSummary = LT.summarizeBlock(schBlock);
+assert.deepEqual(schSummary.schematic, {parts_expected: 4, parts_found: 3, parts_missing: 1, wires_attached: 6, wires_captured: 5, sheets: 2, skipped: {busentry: 1}});
+assert.deepEqual(schSummary.untrusted_design_text.schematic.missing, ["C5"]);
+assert.deepEqual(schSummary.untrusted_design_text.schematic.sheets.map(s => s.parts), [["R1", "U1"], ["U2"]]);
+assert.ok(schSummary.warnings.some(w => /1 of 4 selected parts/.test(w)), schSummary.warnings);
+assert.ok(schSummary.warnings.some(w => /busentry/.test(w)), schSummary.warnings);
+const schTarget = A.project("SchTarget");
+schTarget.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+const schReport = LT.transplant(schTarget, schBlock, {at: [50, 40], bind_existing: false, instantiate_schematic: true, verify: false});
+A.validate(schTarget);
+assert.equal(schReport.counts.schematic_parts, 3);
+assert.deepEqual(schReport.untrusted_design_text.unlinked_parts, [schReport.untrusted_design_text.component_mapping.C5], "the created C5 has no symbol");
+assert.ok(schReport.warnings.some(w => /no schematic symbol/.test(w)), schReport.warnings);
+const targetSheet = schTarget.documents.find(d => d.id === schReport.schematic.document_id), mapped = schReport.untrusted_design_text.net_mapping;
+assert.deepEqual(targetSheet.items.filter(i => i.kind === "port").map(i => i.text), [mapped.MID], "a port takes its net's new name, as the labels do");
+assert.ok(targetSheet.items.filter(i => i.kind === "netlabel").every(i => i.text === mapped.LONG || i.text === mapped.RAIL));
+function sheetNameOf(project, n) { return project.documents.filter(d => d.kind === "schematic")[n].name; }
+
+// 12. Verification is ok only when its checks ran. With every net skipped, SI has nothing to check; DRC decides.
+const verifyBlock = LT.extract(makeNetFilterBoard({"1": "A", "2": "B"}, "via-first"), {components: ["R1"]});
+const verifyRun = drcOf => {
+  const t = A.project("VerifyTarget");
+  t.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  return LT.transplant(t, verifyBlock, {at: [50, 40], unmapped_nets: "skip", drcOf}).verification;
+};
+assert.equal(verifyRun(() => ({violations: [], total: 0})).ok, true, "clean DRC that ran");
+const noDrc = verifyRun(() => null);
+assert.equal(noDrc.drc.checked, false);
+assert.equal(noDrc.ok, false, "a DRC that did not run is not a pass");
+const thrown = verifyRun(() => { throw Error("engine gone"); });
+assert.equal(thrown.ok, false);
+assert.ok(thrown.warnings.some(w => /DRC/.test(w) && /engine gone/.test(w)), thrown.warnings);
+
+// 13. A block is saved to the project without a transplant; replace overwrites the block of the same name.
+const store = A.project("Store");
+const first = LT.saveToProject(store, schBlock, false);
+const second = LT.saveToProject(store, schBlock, false);
+assert.deepEqual([first.name, second.name, first.replaced, second.replaced], ["Controller", "Controller (2)", false, false]);
+const edited = A.clone(schBlock);
+edited.items = edited.items.filter(i => i.kind === "part");
+const third = LT.saveToProject(store, edited, true);
+assert.deepEqual([third.id, third.name, third.replaced], [first.id, "Controller", true]);
+assert.equal(store.layoutBlocks.length, 2);
+assert.equal(store.layoutBlocks[0].items.length, edited.items.length, "the stored block is the new one");
+WaffleBlocks.validate(store.layoutBlocks[0]);
+const replacedByTransplant = LT.transplant(store, verifyBlock, {at: [50, 40], save_to_project_blocks: true, replace: true, verify: false});
+assert.equal(replacedByTransplant.saved_block.replaced, false, "no block of that name yet");
+assert.equal(LT.transplant(store, verifyBlock, {at: [50, 40], save_to_project_blocks: true, replace: true, verify: false}).saved_block.replaced, true);
+assert.equal(store.layoutBlocks.length, 3);
+
+// 14. A repeated sheet gives each selected channel part its own copy of the channel's symbol and circuitry.
+{
+  const p = A.project("Channels");
+  const top = p.documents.find(d => d.kind === "schematic"), child = A.sheet("schematic", "Channel");
+  p.documents.push(child);
+  p.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const two = makeFootprint("C0603", [{number: "1", x: -0.8, y: 0}, {number: "2", x: 0.8, y: 0}]);
+  p.library.push(two);
+  const symId = A.id(), lR5 = A.id();
+  top.items.push({id: symId, kind: "sheetsymbol", x: 10, y: 10, w: 20, h: 10, name: "Repeat(CH,1,2)", sheet: child.id, entries: []});
+  child.items.push(
+    {id: A.id(), kind: "part", def: two.id, ref: "R5", value: "1k", x: 50, y: 50, angle: 0, link: lR5},
+    {id: A.id(), kind: "wire", points: [[42.38, 50], [30, 50]]},
+    {id: A.id(), kind: "netlabel", text: "CHNET", x: 30, y: 50, angle: 0},
+  );
+  for (const n of [1, 2]) {
+    p.documents.find(d => d.kind === "pcb").items.push({id: A.id(), kind: "part", def: two.id, ref: "R5_CH" + n, value: "1k", x: 10 * n, y: 20, angle: 0,
+      link: lR5 + "@" + top.id + "/" + symId + "#" + (n - 1), sourceLink: lR5, pinNets: {"1": "CHNET", "2": ""}});
+  }
+  A.validate(p);
+  const b = LT.extract(p, {components: ["R5_CH1", "R5_CH2"], include_schematic: true});
+  assert.deepEqual(b.schematic.items.filter(i => i.kind === "part").map(i => i._blockRef).sort(), ["R5_CH1", "R5_CH2"], "one symbol per channel part");
+  assert.equal(b.schematic.items.filter(i => i.kind === "wire").length, 2);
+  const t = A.project("ChannelTarget");
+  const r = LT.transplant(t, b, {at: [50, 40], bind_existing: false, instantiate_schematic: true, verify: false});
+  assert.deepEqual(r.untrusted_design_text.unlinked_parts, []);
+}
+
+// 15. Sheet-local labels of the same name on two sheets (flat scope) are two nets in the source and stay two
+// in the block: each label takes its net's compiled name.
+{
+  const p = A.project("Local");
+  const sheetA = p.documents.find(d => d.kind === "schematic"), sheetB = A.sheet("schematic", "Second");
+  p.documents.push(sheetB);
+  p.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const two = makeFootprint("C0603", [{number: "1", x: -0.8, y: 0}, {number: "2", x: 0.8, y: 0}]);
+  p.library.push(two);
+  WaffleProjectRules.setNetScope(p, "flat");
+  const links = [A.id(), A.id()];
+  [sheetA, sheetB].forEach((sheet, k) => sheet.items.push(
+    {id: A.id(), kind: "part", def: two.id, ref: "R" + (k + 1), value: "1k", x: 50, y: 50, angle: 0, link: links[k]},
+    {id: A.id(), kind: "wire", points: [[42.38, 50], [30, 50]]},
+    {id: A.id(), kind: "netlabel", text: "FB", x: 30, y: 50, angle: 0},
+  ));
+  for (const k of [0, 1]) p.documents.find(d => d.kind === "pcb").items.push({id: A.id(), kind: "part", def: two.id, ref: "R" + (k + 1), value: "1k",
+    x: 10 + 10 * k, y: 20, angle: 0, link: links[k], pinNets: {"1": k ? "FB_Second" : "FB", "2": ""}});
+  A.validate(p);
+  const b = LT.extract(p, {components: ["R1", "R2"], include_schematic: true});
+  assert.deepEqual(b.schematic.items.filter(i => i.kind === "netlabel").map(i => i.text).sort(), ["FB", "FB_Second"], "two local FB nets stay two");
+}
+
+// 16. A check that applies and could not run fails ok; a check whose result was not needed does not.
+{
+  const ipc = globalThis.WaffleIPC2152;
+  delete globalThis.WaffleIPC2152;
+  try {
+    const t = A.project("NoIPC");
+    t.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+    const v = LT.transplant(t, verifyBlock, {at: [50, 40], unmapped_nets: "skip", currents: {A: 1}, drcOf: () => ({violations: [], total: 0})}).verification;
+    assert.equal(v.ok, false, "requested current check that could not run");
+    assert.ok(v.warnings.some(w => /IPC-2152/.test(w)), v.warnings);
+  } finally { globalThis.WaffleIPC2152 = ipc; }
+  const plan = globalThis.WaffleImpedancePlan;
+  globalThis.WaffleImpedancePlan = {...plan, plan() { throw Error("planner down"); }};
+  try {
+    const v = LT.transplant(makeTwoLayerTargetBoard(), block, {at: [45, 35], component_map: {U1: "U4", L1: "L2", C1: "C10"}, layer_map: {"Inner 1": "Bottom"},
+      drcOf: () => ({violations: [], total: 0})}).verification;
+    assert.ok(v.impedance.items.every(x => x.actual_z_ohm != null), "the measured impedance decides every row");
+    assert.ok(!v.warnings.some(w => /Impedance/.test(w)), v.warnings);
+  } finally { globalThis.WaffleImpedancePlan = plan; }
+}
+
+// 17. Saving names blocks as the saved_block lookup finds them: replace matches the name in any case.
+{
+  const s = A.project("Case");
+  const a = LT.saveToProject(s, verifyBlock, false);
+  const renamed = {...A.clone(verifyBlock), name: verifyBlock.name.toUpperCase()};
+  const r = LT.saveToProject(s, renamed, true);
+  assert.deepEqual([r.replaced, r.id, s.layoutBlocks.length], [true, a.id, 1]);
+  assert.equal(WaffleBlocks.find(s, verifyBlock.name.toLowerCase()).id, a.id);
+  assert.equal(WaffleBlocks.store(s, A.clone(s.layoutBlocks[0]), true), true, "store says it replaced");
+}
+
+// 18. A selected pin whose wires reach only objects a block cannot carry keeps its stub and its net's compiled
+// name on a label, and the summary names those objects. U1 pin 1 runs to a bus entry, pin 3 to the sheet entry
+// D0. U1 pin 2 meets R1 at a T whose third branch runs to the unselected R9: that branch leads nowhere the block
+// keeps. A power port that touches nothing sits beside U1 and stays out.
+{
+  const p = A.project("Stops");
+  const top = p.documents.find(d => d.kind === "schematic"), child = A.sheet("schematic", "Bus");
+  p.documents.push(child);
+  p.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const ic = makeFootprint("IC_X", [{number: "1", x: -1.5, y: -1}, {number: "2", x: -1.5, y: 1}, {number: "3", x: 1.5, y: -1}, {number: "4", x: 1.5, y: 1}]);
+  const two = makeFootprint("C0603", [{number: "1", x: -0.8, y: 0}, {number: "2", x: 0.8, y: 0}]);
+  p.library.push(ic, two);
+  const lU1 = A.id(), lR1 = A.id(), lR9 = A.id();
+  child.items.push({id: A.id(), kind: "port", text: "D0", io: "bidirectional", x: 10, y: 10});
+  top.items.push(
+    {id: A.id(), kind: "part", def: ic.id, ref: "U1", value: "IC", x: 50, y: 50, angle: 0, link: lU1},
+    {id: A.id(), kind: "part", def: two.id, ref: "R1", value: "1k", x: 80, y: 50, angle: 0, link: lR1},
+    {id: A.id(), kind: "part", def: two.id, ref: "R9", value: "1k", x: 80, y: 70, angle: 0, link: lR9},
+    {id: A.id(), kind: "wire", points: [[42.38, 50], [30, 50]]},
+    {id: A.id(), kind: "busentry", x: 30, y: 50},
+    {id: A.id(), kind: "bus", points: [[32.54, 47.46], [32.54, 30]]},
+    {id: A.id(), kind: "sheetsymbol", x: 0, y: 40, w: 15, h: 20, name: "Bus", sheet: child.id, entries: [{id: A.id(), name: "D0", side: "right", offset: 12.54, io: "bidirectional"}]},
+    {id: A.id(), kind: "wire", points: [[42.38, 52.54], [15, 52.54]]},
+    {id: A.id(), kind: "wire", points: [[57.62, 50], [65, 50]]},
+    {id: A.id(), kind: "wire", points: [[65, 50], [72.38, 50]]},
+    {id: A.id(), kind: "wire", points: [[65, 50], [65, 70], [72.38, 70]]},
+    {id: A.id(), kind: "junction", x: 65, y: 50},
+    {id: A.id(), kind: "power", text: "GND", x: 50, y: 58, style: "gnd", direction: 3},
+  );
+  const names = WaffleHierarchy.compile(p, {defs: new Map(p.library.map(d => [d.id, d]))}).byDoc.get(top.id).byPin;
+  const u1 = top.items[0], pinNet = n => names.get(u1.id + "/" + n);
+  assert.equal(pinNet(3), "D0");
+  p.documents.find(d => d.kind === "pcb").items.push(
+    {id: A.id(), kind: "part", def: ic.id, ref: "U1", value: "IC", x: 20, y: 20, angle: 0, link: lU1, pinNets: {"1": pinNet(1), "2": pinNet(2), "3": "D0", "4": ""}},
+    {id: A.id(), kind: "part", def: two.id, ref: "R1", value: "1k", x: 30, y: 20, angle: 0, link: lR1, pinNets: {"1": pinNet(2), "2": ""}},
+    {id: A.id(), kind: "part", def: two.id, ref: "R9", value: "1k", x: 40, y: 20, angle: 0, link: lR9, pinNets: {"1": pinNet(2), "2": ""}},
+  );
+  A.validate(p);
+  const b = LT.extract(p, {components: ["U1", "R1"], include_schematic: true});
+  const of = kind => b.schematic.items.filter(i => i.kind === kind);
+  assert.equal(of("wire").length, 4, "both stubs, U1 to the T and the T to R1; not the branch to R9");
+  assert.deepEqual(of("netlabel").map(i => i.text).sort(), [pinNet(1), "D0"].sort(), "each stub ends in a label with its net's compiled name");
+  const stubEnd = of("wire").find(w => w.points.some(q => of("netlabel").some(l => l.text === "D0" && A.pointKey(q) === A.pointKey([l.x, l.y]))));
+  assert.ok(stubEnd, "the D0 label sits on its stub");
+  assert.equal(of("power").length, 0, "a floating power port beside U1 stays out");
+  assert.deepEqual([of("busentry").length, of("sheetsymbol").length, of("bus").length], [0, 0, 0]);
+  const s = LT.summarizeBlock(b);
+  assert.deepEqual(s.schematic.skipped, {busentry: 1, sheetsymbol: 1});
+  assert.ok(s.warnings.some(w => /1 busentry, 1 sheetsymbol/.test(w)), s.warnings);
+  const t = A.project("StopsTarget");
+  t.documents.find(d => d.kind === "pcb").outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const r = LT.transplant(t, b, {at: [50, 40], bind_existing: false, instantiate_schematic: true, verify: false});
+  A.validate(t);
+  const placed = t.documents.find(d => d.id === r.schematic.document_id);
+  assert.ok(placed.items.some(i => i.kind === "netlabel" && i.text === r.untrusted_design_text.net_mapping.D0), "the label follows the net's new name");
+}
 
 console.log("PASS layout-transplant: extract, ECO bind, instantiate+schematic, rotation/flip, 4L->2L mapping, repour, impedance/IPC-2152/DRC verification, and autoplace/autoroute lock protection");

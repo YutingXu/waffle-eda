@@ -267,12 +267,13 @@ globalThis.WaffleBOM = (() => {
     }
     const unannotated = included.filter(e => !e.ref || e.ref.includes("?")).length;
     if (unannotated) notes.push(unannotated + " component" + (unannotated === 1 ? " is" : "s are") + " not annotated.");
-    // Differences between the schematic and the board, matched by designator.
+    // Differences between the board and the parts it expects (Waffle.boardExpects: the sheets it implements,
+    // less the parts another board shares), matched by designator.
     let mismatches = [];
     if (board && sheets.length) {
       const physical = e => !["Not in BOM", "Power or virtual symbol", "No footprint"].includes(classify(e));
-      const left = new Map(), right = new Map();
-      for (const e of sheetUnique) if (e.ref && !e.ref.includes("?") && physical(e)) left.set(upper(e.ref), e);
+      const left = new Map(), right = new Map(), own = Waffle.boardExpects(project, board);
+      for (const e of sheetUnique) if (own.sheets.has(e.docId) && own.expects(e.item || e) && e.ref && !e.ref.includes("?") && physical(e)) left.set(upper(e.ref), e);
       for (const e of boardUnique) if (e.ref && !e.ref.includes("?")) right.set(upper(e.ref), e);
       const add = (kind, s, b) => mismatches.push({ref: (s || b).ref, kind,
         schematic: s ? (kind === "footprint" ? s.footprint : s.comment) : "", board: b ? (kind === "footprint" ? b.footprint : b.comment) : "",
@@ -310,7 +311,9 @@ globalThis.WaffleBOM = (() => {
 
   // ---------------------------------------------------------------- columns
   const titleCase = s => s.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
-  // group:false columns can't be grouped; editable ones are written back to the parts.
+  // group:false columns can't be grouped; editable ones are written back to the parts. label is the column's name on
+  // screen; header, where it differs, is the name every export writes (CSV, XLSX, HTML, print, output jobs, MCP), so a
+  // file's header row stays the format it has always been.
   const builtins = [
     {key: "line", label: "Line #", numeric: true, group: false},
     {key: "status", label: "Status", group: false},
@@ -321,13 +324,13 @@ globalThis.WaffleBOM = (() => {
     {key: "libref", label: "LibRef"},
     {key: "quantity", label: "Quantity", numeric: true, group: false},
     {key: "manufacturer", label: "Manufacturer", editable: true},
-    {key: "mpn", label: "Manufacturer Part Number", editable: true},
-    {key: "partChoices", label: "Part Choices", group: false},
+    {key: "mpn", label: "Manufacturer part number", header: "Manufacturer Part Number", editable: true},
+    {key: "partChoices", label: "Part choices", header: "Part Choices", group: false},
     {key: "alternates", label: "Alternates", group: false},
     {key: "supplier", label: "Supplier", editable: true},
-    {key: "supplierPn", label: "Supplier Part Number", editable: true},
+    {key: "supplierPn", label: "Supplier part number", header: "Supplier Part Number", editable: true},
     {key: "stock", label: "Stock", numeric: true, group: false},
-    {key: "price", label: "Unit Price", numeric: true, group: false},
+    {key: "price", label: "Unit price", header: "Unit Price", numeric: true, group: false},
     {key: "lifecycle", label: "Lifecycle", group: false},
     {key: "dnp", label: "DNP", editable: true},
     {key: "document", label: "Document"}
@@ -740,7 +743,7 @@ globalThis.WaffleBOM = (() => {
       date: settings.date || isoDate(now), created: settings.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
       totalParts: collected.parts.length, lineCount: rows.length, excluded: collected.excluded.length,
       titleBlock: settings.titleBlock !== false,
-      columns: visible.map(c => ({key: c.key, label: c.label, numeric: c.numeric})),
+      columns: visible.map(c => ({key: c.key, label: c.header || c.label, numeric: c.numeric})),
       rows: rows.map(r => visible.map(c => r.values[c.key] ?? ""))
     };
   }
@@ -914,8 +917,6 @@ globalThis.WaffleBOM = (() => {
   const RENDER_ALL = 150;
   // Inline optimiser hints in the Lines grid.
   const T = globalThis.WaffleI18n?.define?.({
-    "bom.hint.optimise": "Optimise…",
-    "bom.hint.optimise_label": "Optimise… · {suggestions}",
     "bom.hint.chip": "{suggestions} · −{lines}",
     "bom.hint.chip_label": "Show only lines with suggestions",
     "bom.hint.mark_label": "{suggestions}. {key} opens them.",
@@ -988,7 +989,8 @@ globalThis.WaffleBOM = (() => {
     // Hints: the analysis behind them (shared with the Optimise tab), its key, the hints per grid line,
     // the flat index of the line whose hint strip is open and that strip's measured height.
     let hintAnalysis = null, hintKey = "", hintData = null, lineHints = new Map(), stripAt = -1, stripH = 72, hintTimer = 0, hintIdle = 0, optStale = false;
-    const projectKey = () => (typeof globalThis.WaffleHost?.projectPath === "string" && globalThis.WaffleHost.projectPath) || clean(live().name) || "untitled";
+    // Dismissed hints are kept per project name (the host gives the page no path that outlives a session).
+    const projectKey = () => clean(live().name) || "untitled";
     const dismissed = O?.dismissals ? O.dismissals(projectKey()) : null;
     const keymap = globalThis.WaffleKeymap;
     const stripBinding = "Mod+.", stripKeySpoken = keymap?.display(stripBinding, true) || "Control+Period";
@@ -1008,29 +1010,10 @@ globalThis.WaffleBOM = (() => {
     };
 
     // ------------------------------------------------------------ skeleton
-    const d = el("dialog", null, "work-dialog ui-dialog bom-dialog"); d.dataset.grid = "";
-    d.setAttribute("aria-labelledby", "bom-heading");
-    const heading = el("h2", "Bill of Materials", "ui-sheet-title"); heading.id = "bom-heading";
-    const summary = el("p", null, "bom-summary"); summary.setAttribute("role", "status");
+    const K = globalThis.WaffleUIKit;
     const hintChip = el("button", "", "ui-chip bom-hint-chip"); hintChip.type = "button";
     hintChip.onclick = () => { state.hintsOnly = !state.hintsOnly; if (state.tab !== "lines") showTab("lines"); refilter(); paintSummary(); paintHintUI(); };
     hintChip.hidden = true; hintChip.setAttribute("aria-pressed", "false");
-    const titleRow = el("div", null, "bom-title-row"); titleRow.append(heading, hintChip);
-    const titleBox = el("div"); titleBox.append(titleRow, summary);
-    const tabs = el("div", null, "bom-tabs ui-tabs"); tabs.dataset.boxed = ""; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Bill of Materials views");
-    const tabLines = button("Lines", () => showTab("lines")), tabOpt = button("Optimise", () => showTab("optimise"));
-    for (const t of [tabLines, tabOpt]) { t.setAttribute("role", "tab"); t.className = "bom-tab ui-tab"; }
-    tabLines.id = "bom-tab-lines"; tabOpt.id = "bom-tab-optimise";
-    tabLines.setAttribute("aria-controls", "bom-lines");
-    tabs.append(tabLines); if (O) tabs.append(tabOpt);
-    tabs.onkeydown = e => {
-      if (!O || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-      e.preventDefault();
-      const next = e.key === "Home" ? "lines" : e.key === "End" ? "optimise" : (state.tab === "lines" ? "optimise" : "lines");
-      showTab(next);
-      (next === "lines" ? tabLines : tabOpt).focus();
-    };
-    const top = el("header", null, "bom-head"); top.append(titleBox, tabs);
 
     const sourceSelect = el("select", null, "ui-field"); sourceSelect.setAttribute("aria-label", "BOM source");
     const viewSelect = el("select", null, "ui-field"); viewSelect.setAttribute("aria-label", "BOM view");
@@ -1039,22 +1022,13 @@ globalThis.WaffleBOM = (() => {
     // DNP (do not populate): parts kept in the design but left off the assembled board, from a DNP
     // parameter, the DNP column or a variant that marks them Not Fitted (Altium's model). They never
     // count in a line; this toggle lists them, struck through, in lines of their own.
-    const dnpCheck = el("input", null, "ui-checkbox"); dnpCheck.type = "checkbox"; dnpCheck.id = "bom-show-dnp";
+    const dnpCount = el("span", null, "ui-count");
+    const dnpToggle = K.checkbox("Show DNP parts", {meta: dnpCount, onChange: on => { state.showDnp = on; regroup({layoutChanged: false}); }});
+    const dnpCheck = dnpToggle.querySelector("input"); dnpCheck.id = "bom-show-dnp";
     dnpCheck.setAttribute("aria-describedby", "bom-dnp-help");
-    dnpCheck.onchange = () => { state.showDnp = dnpCheck.checked; regroup({layoutChanged: false}); };
-    const dnpCount = el("span", null, "ui-count bom-count");
-    const dnpToggle = el("label", null, "bom-check bom-dnp-toggle");
-    dnpToggle.append(dnpCheck, el("span", "Show DNP parts"), dnpCount);
     dnpToggle.title = DNP_HELP;
-    const dnpHelp = el("span", DNP_HELP, "bom-sr"); dnpHelp.id = "bom-dnp-help";
-    const field_ = (label, control) => { const l = el("label", null, "bom-field"); l.append(el("span", label), control); return l; };
-    const tools = el("div", null, "ui-sheet-toolbar");
-    const variantField = field_("Variant", variantSelect);
-    // The optimiser's entry point; the Optimise tab stays reachable from the tab list too.
-    const optButton = button("", () => showTab("optimise"), "bom-opt-button");
-    const optLabel = el("span", T("bom.hint.optimise")), optCount = el("span", null, "ui-count bom-opt-count"); optCount.dataset.tone = "accent";
-    optButton.append(optLabel, optCount); optButton.hidden = !O;
-    tools.append(field_("Source", sourceSelect), variantField, field_("View", viewSelect), WaffleUI.searchField(search), dnpToggle, dnpHelp, optButton);
+    const dnpHelp = el("span", DNP_HELP, "visually-hidden"); dnpHelp.id = "bom-dnp-help";
+    const variantField = K.toolbarField("Variant", variantSelect), viewField = K.toolbarField("View", viewSelect), searchBox = WaffleUI.searchField(search);
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "parts", project: live, onReady: () => refilter()});
 
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
@@ -1065,7 +1039,8 @@ globalThis.WaffleBOM = (() => {
     const panel = el("aside", null, "ui-drawer bom-columns"); panel.id = "bom-columns"; panel.setAttribute("aria-label", "Columns");
     const panelBody = el("div", null, "bom-panel-body"); panelBody.id = "bom-columns-body";
     const panelTitle = el("strong", "Columns", "bom-panel-title");
-    const panelFold = button("", () => setPanel(!state.panelOpen), "bom-panel-fold");
+    const panelFold = K.iconButton("chevron", "Hide columns panel", {size: "sm", run: () => setPanel(!state.panelOpen)});
+    panelFold.classList.add("bom-panel-fold");
     panelFold.setAttribute("aria-controls", panelBody.id);
     const panelHead = el("div", null, "bom-panel-head"); panelHead.append(panelTitle, panelFold);
     const panelEdge = el("div", null, "ui-splitter bom-panel-edge"); panelEdge.setAttribute("role", "separator"); panelEdge.setAttribute("aria-orientation", "vertical");
@@ -1097,10 +1072,13 @@ globalThis.WaffleBOM = (() => {
     };
     // The collapsed rail is the handle: a press anywhere on it opens the panel.
     panel.addEventListener("click", e => { if (!state.panelOpen && !e.target.closest(".bom-panel-fold")) setPanel(true); });
-    const body = el("div", null, "ui-sheet-body"); body.id = "bom-lines";
-    body.setAttribute("role", "tabpanel"); body.setAttribute("aria-labelledby", tabLines.id); body.append(gridWrap, panel);
+    const body = el("div", null, "ui-sheet-body"); body.append(gridWrap, panel);
     const detail = el("div", null, "bom-detail");
     const notes = el("div", null, "bom-notes");
+    // The lines over the selected line's detail and the notes, which keep the height of their content. A split layout,
+    // so it fills the dialog's body edge to edge.
+    const lines = el("div", null, "ui-split bom-split");
+    lines.append(body, detail, notes);
 
     const format = el("select", null, "ui-field"); format.setAttribute("aria-label", "Export format");
     format.add(new Option("CSV (.csv)", "csv"));
@@ -1113,19 +1091,38 @@ globalThis.WaffleBOM = (() => {
       if (state.format === "xlsx") state.format = "csv";
     }
     format.value = state.format;
-    const titleCheck = el("input", null, "ui-checkbox"); titleCheck.type = "checkbox"; titleCheck.checked = state.titleBlock;
-    const titleLabel = el("label", null, "bom-check"); titleLabel.append(titleCheck, el("span", "Title block"));
-    const status = el("span", null, "bom-status"); status.setAttribute("role", "status");
+    const titleLabel = K.checkbox("Title block", {checked: state.titleBlock, onChange: on => { state.titleBlock = on; remember(); }});
+    // The footer's status: the last message, else what the open tab counts (the lines, or the optimiser's metrics).
+    let message = "", optSummary = "";
     // Print… and Export PDF… open the shared report dialog (print-report.js): paper, orientation and
     // a preview, then the system print panel. Mod+P while the BOM is open does the same.
-    const print = button("Print…", () => printReport("print")), pdfButton = button("Export PDF…", () => printReport("pdf"));
-    const exporter = button("Export", exportNow);
-    exporter.dataset.variant = "primary"; exporter.dataset.uiDefault = "false";
-    const foot = el("div", null, "work-actions ui-dialog-actions bom-actions");
-    foot.append(status, titleLabel, format, print, pdfButton, button("Close", () => d.close()), exporter);
+    const exporter = {label: "Export…", role: "primary", default: false, run: () => exportNow().then(() => false)};
+    const d = globalThis.WaffleShell.dialog({title: "Bill of materials · " + live().name, size: "workspace", labelWidth: 120, className: "bom-dialog",
+      tabs: O ? {items: [["lines", "Lines"], ["optimise", "Optimise"]], value: state.tab, onChange: t => showTab(t)} : undefined,
+      toolbar: [K.toolbarField("Source", sourceSelect), variantField, viewField, searchBox, dnpToggle, dnpHelp, hintChip],
+      body: [lines], footStart: [titleLabel, format], status: " ",
+      actions: [{label: "Print…", role: "utility", run: () => { printReport("print"); return false; }},
+        {label: "Export PDF…", role: "utility", run: () => { printReport("pdf"); return false; }},
+        {label: "Cancel", role: "dismiss"}, exporter],
+      initialFocus: () => gridWrap, onClose: cleanup});
+    d.dataset.grid = "";
+    const strip = d.querySelector(".ui-tabs[data-strip]");
+    const statusText = d.querySelector(".ui-dialog-status .ui-status-text");
+    function say(text) { message = text || ""; paintStatus(); }
+    const titleNode = d.querySelector("h2");
+    // The title follows the project (a rename, a replace); the status shows the last message or the tab's counts.
+    function paintStatus() {
+      titleNode.textContent = "Bill of materials · " + live().name;
+      statusText.textContent = message || (state.tab === "optimise" ? optSummary : summaryText());
+    }
     d.dataset.printTarget = "";
     d.addEventListener("atrium-print", e => { e.stopPropagation(); printReport(e.detail?.mode === "pdf" ? "pdf" : "print"); });
-    d.append(top, tools, body, detail, notes, foot);
+    // Escape first leaves a cell editor or a hint strip; only then does it cancel the dialog.
+    d.addEventListener("keydown", e => {
+      if (e.key !== "Escape" || e.defaultPrevented || (!editor && !state.strip)) return;
+      e.preventDefault();
+      if (editor) cancelEdit(); else closeStrip(true);
+    }, true);
 
     function settings() {
       return {source: state.source, board: state.board, columns: state.columns, groupBy: state.groupBy, sort: state.sort, titleBlock: state.titleBlock,
@@ -1157,7 +1154,7 @@ globalThis.WaffleBOM = (() => {
       return report(live(), options, source, matches);
     }
     async function exportNow() {
-      status.textContent = "";
+      say("");
       try {
         const r = await currentReport(), base = baseName();
         let saved;
@@ -1170,18 +1167,18 @@ globalThis.WaffleBOM = (() => {
           saved = await ctx.exportFile(name, state.format === "csv" ? csv(r) : html(r));
           if (saved) ctx.info?.("Exported " + name);
         }
-        if (saved) status.textContent = "Exported " + count(r.lineCount, "line") + ".";
-      } catch (e) { status.textContent = e.message || String(e); }
+        if (saved) say("Exported " + count(r.lineCount, "line") + ".");
+      } catch (e) { say(e.message || String(e)); }
     }
     async function printReport(mode) {
-      status.textContent = "";
+      say("");
       try {
         const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
         if (!R) throw Error("Printing is unavailable in this build.");
         if (!d.open) return;
         const base = baseName();
-        R.open(ctx, {mode, title: "Bill of Materials", report: async () => printable(await currentReport(), base)});
-      } catch (e) { status.textContent = e.message || String(e); }
+        R.open(ctx, {mode, title: "Bill of materials", report: async () => printable(await currentReport(), base)});
+      } catch (e) { say(e.message || String(e)); }
     }
 
     // --------------------------------------------------------------- data
@@ -1285,7 +1282,7 @@ globalThis.WaffleBOM = (() => {
         if (!request.current()) return;
         gridWrap.removeAttribute("aria-busy");
         displayRows([],keepId);
-        status.textContent = error.message;
+        say(error.message);
         paintSummary();
       });
     }
@@ -1323,27 +1320,19 @@ globalThis.WaffleBOM = (() => {
       state.active.c = Math.max(0, Math.min(cols.length - 1, state.active.c));
       if (state.anchor) { state.anchor.r = Math.min(state.anchor.r, flat.length - 1); state.anchor.c = Math.min(state.anchor.c, cols.length - 1); }
     }
-    // The excluded count links to the list of excluded parts (and why), the DNP count to the toggle.
-    const excludedLink = button("", () => showExcluded(), "bom-link"), dnpLink = button("", () => {
-      if (!state.showDnp) { state.showDnp = true; regroup({layoutChanged: false}); }
-      dnpCheck.focus();
-    }, "bom-link");
-    excludedLink.setAttribute("aria-controls", "bom-excluded"); dnpLink.setAttribute("aria-controls", "bom-show-dnp");
-    dnpLink.title = DNP_HELP;
-    function paintSummary() {
-      const parts = collected.parts.length, dnp = collected.dnp?.length || 0;
-      const text = [live().name, (collected.source === "pcb" ? "Board · " + collected.board?.name : "All schematic sheets"),
+    // What the lines count: the source, the variant, the lines (and how many show), the parts and the DNP parts.
+    function summaryText() {
+      if (!collected) return "";
+      const dnp = collected.dnp?.length || 0;
+      return [(collected.source === "pcb" ? "Board · " + collected.board?.name : "All schematic sheets"),
         ...(collected.variant ? ["Variant " + collected.variant.name] : []),
-        count(rows.length, "line") + (shown.length !== rows.length ? " (" + shown.length + " shown)" : ""), count(parts, "part")].join(" · ");
-      excludedLink.textContent = count(collected.excluded.length, "excluded part");
-      excludedLink.setAttribute("aria-label", excludedLink.textContent + ": show which and why");
-      dnpLink.textContent = dnp + " DNP";
-      dnpLink.setAttribute("aria-label", dnp + " do not populate: " + (state.showDnp ? "listed in the lines" : "show them in the lines"));
-      summary.replaceChildren(text + " · ", excludedLink, ...(dnp ? [" (", dnpLink, ")"] : []));
+        count(rows.length, "line") + (shown.length !== rows.length ? " (" + shown.length + " shown)" : ""), count(collected.parts.length, "part"),
+        ...(dnp ? [dnp + " DNP"] : [])].join(" · ");
     }
+    const paintSummary = () => paintStatus();
     function showExcluded() {
       const box = notes.querySelector('details[data-k="excluded"]'); if (!box) return;
-      notes.hidden = false; box.open = true;
+      box.open = true;
       box.scrollIntoView?.({block: "nearest"});
       box.querySelector("summary")?.focus({preventScroll: true});
     }
@@ -1375,7 +1364,7 @@ globalThis.WaffleBOM = (() => {
         b.title = (c.key === "dnp" ? "DNP: do not populate (not fitted on the assembled board) · Enter or double-click toggles · " : "") +
           "Sort by " + c.label + " · Shift-click adds a secondary sort · drag to move";
         if (si >= 0) { b.dataset.dir = state.sort[si].dir < 0 ? "▼" : "▲"; if (state.sort.length > 1) b.dataset.rank = String(si + 1); }
-        if (state.groupBy.includes(c.key)) { b.classList.add("grouped"); b.title += " · grouped"; }
+        if (state.groupBy.includes(c.key)) { b.classList.add("grouped"); b.title += " · Grouped by this column"; }
         const grip = el("span", null, "ui-sheet-resize"); grip.dataset.key = c.key; grip.setAttribute("aria-hidden", "true");
         th.append(b, grip); tr.append(th);
         const fth = el("th"); if (i < state.pinned) { fth.classList.add("pin"); fth.style.left = pinLeft(i) + "px"; }
@@ -1619,7 +1608,7 @@ globalThis.WaffleBOM = (() => {
         ta.remove(); gridWrap.focus();
       };
       if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback); else fallback();
-      status.textContent = "Copied " + count((s.r1 - s.r0 + 1) * (s.c1 - s.c0 + 1), "cell") + ".";
+      say("Copied " + count((s.r1 - s.r0 + 1) * (s.c1 - s.c0 + 1), "cell") + ".");
     }
 
     // ---------------------------------------------------------- hints
@@ -1655,6 +1644,7 @@ globalThis.WaffleBOM = (() => {
     }
     function hintStrip(row, span) {
       const tr = el("tr", null, "bom-hint-strip"), td = el("td");
+      tr.dataset.noCutTooltip = ""; // click and keyboard only, no hover pop-ups (bom.css)
       td.colSpan = span;
       // Animates once when it opens, not on the repaints that scrolling makes.
       const box = el("div", null, "bom-hint-box" + (stripFresh ? " entering" : ""));
@@ -1758,11 +1748,7 @@ globalThis.WaffleBOM = (() => {
     }
     function paintHintUI() {
       const on = !!(O?.hints && state.hints && hintData), n = on ? hintData.count : 0;
-      optCount.textContent = n ? String(n) : "";
-      optCount.hidden = !n;
-      optButton.setAttribute("aria-label", n ? T("bom.hint.optimise_label", {suggestions: count(n, "suggestion")}) : T("bom.hint.optimise"));
-      optButton.hidden = !O || state.tab !== "lines";
-      hintChip.hidden = !on || (!n && !state.hintsOnly);
+      hintChip.hidden = !on || (!n && !state.hintsOnly) || state.tab !== "lines";
       hintChip.textContent = on && hintData.lines ? T("bom.hint.chip", {suggestions: count(n, "suggestion"), lines: count(hintData.lines, "line")}) : count(n, "suggestion");
       hintChip.setAttribute("aria-pressed", String(state.hintsOnly));
       hintChip.setAttribute("aria-description", T("bom.hint.chip_label"));
@@ -1783,8 +1769,8 @@ globalThis.WaffleBOM = (() => {
       try {
         if (!h) throw Error("This suggestion no longer applies.");
         r = O.applyHint(live(), hintAnalysis, id, typeof ctx.edit === "function" ? ctx.edit : null);
-      } catch (e) { status.textContent = e.message || String(e); return; }
-      status.textContent = T("bom.hint.applied", {title: h.title, parts: count(h.parts.length || r.parts, "part")});
+      } catch (e) { say(e.message || String(e)); return; }
+      say(T("bom.hint.applied", {title: h.title, parts: count(h.parts.length || r.parts, "part")}));
       ctx.info?.("BOM optimisation applied");
       state.strip = null;
       recollect();
@@ -1794,7 +1780,7 @@ globalThis.WaffleBOM = (() => {
     function dismissHint(id) {
       if (!dismissed) return;
       dismissed.add(id);
-      status.textContent = T("bom.hint.dismissed");
+      say(T("bom.hint.dismissed"));
       const inStrip = !!globalThis.document?.activeElement?.closest?.(".bom-hint-strip");
       rehint(); paintPanel(); optView?.repaint();
       if (inStrip) (tbody.querySelector(".bom-hint-strip button") || gridWrap).focus({preventScroll: true});
@@ -1867,8 +1853,8 @@ globalThis.WaffleBOM = (() => {
         try {
           const touched = [], run = () => V.setParts(live(), collected.variant.id, keys, {fitted: !on}, touched);
           if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
-        } catch (e) { status.textContent = e.message || String(e); return; }
-        status.textContent = (on ? "Not fitted" : "Fitted") + " in " + collected.variant.name + ": " + count(targetParts(f).length, "part") + ".";
+        } catch (e) { say(e.message || String(e)); return; }
+        say((on ? "Not fitted" : "Fitted") + " in " + collected.variant.name + ": " + count(targetParts(f).length, "part") + ".");
         recollect();
         return;
       }
@@ -1880,9 +1866,9 @@ globalThis.WaffleBOM = (() => {
       try {
         const touched = [], run = () => applyChanges(live(), changes, touched);
         if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
-      } catch (e) { status.textContent = e.message || String(e); return; }
+      } catch (e) { say(e.message || String(e)); return; }
       const parts = new Set(changes.map(x => x.ref)).size;
-      status.textContent = "Set " + what + " on " + count(parts, "part") + ".";
+      say("Set " + what + " on " + count(parts, "part") + ".");
       recollect();
     }
 
@@ -1903,16 +1889,15 @@ globalThis.WaffleBOM = (() => {
         group.setAttribute("aria-label", "Group by " + c.label);
         group.onchange = () => { state.groupBy = group.checked ? [...state.groupBy, key] : state.groupBy.filter(k => k !== key); regroup(); refocus(i, "group"); };
         const move = (delta, label) => {
-          const b = button(delta < 0 ? "↑" : "↓", () => {
+          const b = K.iconButton("chevron", label, {size: "sm", disabled: delta < 0 ? i === 0 : i === state.order.length - 1, run: () => {
             const j = i + delta; if (j < 0 || j >= state.order.length) return;
             [state.order[i], state.order[j]] = [state.order[j], state.order[i]];
             regroup({rebuild: false}); refocus(j, delta < 0 ? "up" : "down");
-          }, "bom-move");
-          b.dataset.role = delta < 0 ? "up" : "down"; b.setAttribute("aria-label", label); b.title = label;
-          b.disabled = delta < 0 ? i === 0 : i === state.order.length - 1;
+          }});
+          b.classList.add("bom-move"); b.dataset.role = delta < 0 ? "up" : "down";
           return b;
         };
-        const name = el("span", c.label, "bom-column-name"); name.title = (c.param ? "Parameter " + c.param + " · " : "") + "Drag to reorder";
+        const name = el("span", c.label, "bom-column-name"); name.title = [c.label, c.param && "Parameter " + c.param, "Drag to reorder"].filter(Boolean).join(" · ");
         row.append(name, show, group, move(-1, "Move " + c.label + " up"), move(1, "Move " + c.label + " down"));
         list.append(row);
       });
@@ -1921,8 +1906,7 @@ globalThis.WaffleBOM = (() => {
       for (let n = 0; n <= 4; n++) pin.add(new Option(n ? "First " + n : "None", String(n)));
       pin.value = String(state.pinned);
       pin.onchange = () => { state.pinned = Number(pin.value); regroup({rebuild: false}); };
-      const opts = el("div", null, "bom-panel-row"); opts.append(field_("Pin", pin));
-      panel.append(opts);
+      panel.append(K.propRow("Pin", pin));
       // Optimiser hints in the lines: on by default; dismissed ones are kept per project.
       if (O?.hints) {
         const hv = el("div", null, "bom-views bom-hint-settings");
@@ -1953,15 +1937,15 @@ globalThis.WaffleBOM = (() => {
           const run = () => { saved = saveView(live(), v); };
           if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
           state.viewName = saved.name; paintViews(); remember(); paintPanel();
-          status.textContent = "Saved view " + saved.name + " in the project.";
-        } catch (e) { status.textContent = e.message; }
+          say("Saved view " + saved.name + " in the project.");
+        } catch (e) { say(e.message); }
       });
       const del = button("Delete", () => {
         const n = state.viewName; if (!n) return;
         const run = () => deleteView(live(), n);
         if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
         state.viewName = ""; Object.assign(state, viewState(prefsView())); paintViews(); recollect(true);
-        status.textContent = "Deleted view " + n + ".";
+        say("Deleted view " + n + ".");
       });
       del.disabled = !state.viewName;
       const vr = el("div", null, "bom-panel-row"); vr.append(name, save, del);
@@ -1977,7 +1961,7 @@ globalThis.WaffleBOM = (() => {
     // ---------------------------------------------------------- solutions
     function canReveal(part) { return typeof ctx.select === "function" || (typeof ctx.locate === "function" && part.docId === ctx.doc?.id); }
     function reveal(part) {
-      if (!part || !canReveal(part)) { status.textContent = part ? "Open " + part.docName + " to locate " + part.ref + "." : ""; return; }
+      if (!part || !canReveal(part)) { say(part ? "Open " + part.docName + " to locate " + part.ref + "." : ""); return; }
       d.close();
       if (typeof ctx.select === "function") ctx.select(part.id); else ctx.locate(part.id, part.at);
       ctx.info?.("Located " + part.ref);
@@ -1991,8 +1975,8 @@ globalThis.WaffleBOM = (() => {
     async function findOffers(row) {
       const mpn = row.parts.find(p => p.mpn)?.mpn;
       const providers = supplierProviders();
-      if (!providers.length) { status.textContent = "Enable a supplier in Optimise › Suppliers first. Waffle stays offline until you do."; return; }
-      status.textContent = "Looking up " + (mpn || row.values.comment) + "…";
+      if (!providers.length) { say("Enable a supplier in Optimise › Suppliers first. Waffle stays offline until you do."); return; }
+      say("Looking up " + (mpn || row.values.comment) + "…");
       const line = {key: "x", refs: row.refs, qty: row.parts.length, comment: row.values.comment, mpn, manufacturer: row.parts.find(p => p.manufacturer)?.manufacturer,
         supplierPn: row.parts.find(p => p.supplierPn)?.supplierPn};
       try {
@@ -2004,9 +1988,9 @@ globalThis.WaffleBOM = (() => {
         const ranked = rank(offers, qty);
         if (mpn && ranked[0]) state.solutions.set(upper(mpn), {supplier: ranked[0].offer.supplier, sku: ranked[0].offer.sku, stock: ranked[0].offer.stock,
           unit: ranked[0].unit, currency: ranked[0].offer.currency, lifecycle: ranked[0].offer.lifecycle});
-        status.textContent = offers.length ? count(offers.length, "offer") + " found." : "No exact match." + (res.errors[0] ? " " + res.errors[0].message : "");
+        say(offers.length ? count(offers.length, "offer") + " found." : "No exact match." + (res.errors[0] ? " " + res.errors[0].message : ""));
         rebuildRows(); applyFilter(row.parts[0].id);
-      } catch (e) { status.textContent = e.message || String(e); }
+      } catch (e) { say(e.message || String(e)); }
     }
     // Offers that cover the quantity first, then by price at that quantity.
     function rank(offers, qty) {
@@ -2027,9 +2011,8 @@ globalThis.WaffleBOM = (() => {
         detail.append(hint); return;
       }
       const row = f.row;
-      const head = el("div", null, "bom-sol-head");
-      head.append(el("strong", "Line " + row.line + " · " + count(row.parts.length, "component")));
-      for (const s of row.status) { const badge = el("span", STATUS_TEXT[s], "ui-badge bom-badge"); if (s !== "dnp" || SEVERE.has(s)) badge.dataset.tone = SEVERE.has(s) ? "danger" : "warning"; head.append(badge); }
+      // The line heads its detail; its state badges and the hint button end the head.
+      const marks = row.status.map(s => K.badge(STATUS_TEXT[s], s !== "dnp" || SEVERE.has(s) ? (SEVERE.has(s) ? "danger" : "warning") : undefined));
       const hs = lineHints.get(row);
       if (hs) {
         const suggestions = count(hs.length, "suggestion");
@@ -2040,7 +2023,7 @@ globalThis.WaffleBOM = (() => {
         b.setAttribute("aria-expanded", String(state.strip === lineKey(row)));
         b.append(...WaffleNavCommon.shortcutParts(T("bom.hint.detail", {suggestions, key:"{key}"}), {key:stripBinding}));
         b.setAttribute("aria-label", T("bom.hint.detail", {suggestions, key:stripKeySpoken}));
-        head.append(b);
+        marks.push(b);
       }
       const chips = el("div", null, "bom-chips");
       for (const p of row.parts.slice(0, 60)) {
@@ -2049,7 +2032,8 @@ globalThis.WaffleBOM = (() => {
         chips.append(b);
       }
       if (row.parts.length > 60) chips.append(el("span", "+" + (row.parts.length - 60), "bom-hint"));
-      const left = el("div", null, "bom-sol-parts"); left.append(head, chips);
+      const left = el("div", null, "bom-sol-parts");
+      left.append(K.section("Line " + row.line + " · " + count(row.parts.length, "component"), {quiet: true, actions: marks}, chips));
       const sol = el("div", null, "bom-solutions");
       const mpn = row.values.mpn, maker = row.values.manufacturer;
       const PC = globalThis.WafflePartChoices, firstPart = row.parts[0], liveDef = firstPart?.primaryDef || firstPart?.def || null;
@@ -2084,16 +2068,15 @@ globalThis.WaffleBOM = (() => {
         try {
           if (typeof ctx.edit === "function") ctx.edit(run, "Update part choices: " + what, touched);
           else run();
-          status.textContent = "Saved part choices (" + what + ").";
+          say("Saved part choices (" + what + ").");
           recollect();
-        } catch (err) { status.textContent = err.message || String(err); }
+        } catch (err) { say(err.message || String(err)); }
       };
-      const pcHead = el("div", null, "bom-sol-mpn");
-      pcHead.append(el("span", "Part choices (ranked)", "bom-hint"),
-        el("strong", currentChoices.length ? currentChoices.length + " choice" + (currentChoices.length === 1 ? "" : "s") + (mpn ? " · #1 " + mpn : "") : (mpn ? mpn + (maker ? " · " + maker : "") : "None")));
+      // The head counts the ranked choices; with none, the editor's own sentence says so.
       const pcHost = el("div", null, "bom-pc-host");
       PC.renderEditor(pcHost, {choices: currentChoices, relatedAlternates: liveDef?.related || [], onSave: saveRowChoices});
-      sol.append(pcHead, pcHost);
+      const pcMeta = currentChoices.length ? currentChoices.length + " choice" + (currentChoices.length === 1 ? "" : "s") + (mpn ? " · #1 " + mpn : "") : mpn ? mpn + (maker ? " · " + maker : "") : "";
+      sol.append(K.section("Part choices (ranked)", {quiet: true, actions: pcMeta ? [el("span", pcMeta, "ui-split-meta")] : []}, pcHost));
       const offers = state.offers.get(lineKey(row));
       if (offers?.length) {
         const qty = row.parts.length * Math.max(1, O?.loadSettings().quantity || 1);
@@ -2118,9 +2101,8 @@ globalThis.WaffleBOM = (() => {
         }
         sol.append(list);
       } else if (O) {
-        const b = small("Find offers", () => findOffers(row)); b.classList.add("bom-find-offers");
-        b.title = "Look up this line at your enabled suppliers (sends only the MPN or value)";
-        sol.append(b);
+        const b = K.button("Find offers", {variant: "quiet", size: "sm", run: () => findOffers(row), title: "Look up this line at your enabled suppliers (sends only the MPN or value)"});
+        (pcHost.querySelector(".pc-add-form") || sol).append(b);
       }
       detail.append(left, sol);
     }
@@ -2134,13 +2116,15 @@ globalThis.WaffleBOM = (() => {
     function paintNotes() {
       // Sections stay open across repaints (every edit regroups); the difference list is built when shown.
       const open = new Set([...notes.querySelectorAll("details[open]")].map(x => x.dataset.k));
-      const section = k => { const box = el("details"); box.dataset.k = k; box.open = open.has(k); return box; };
+      // A closed section of the library: its title is the summary, the rest its content.
+      const section = (k, title) => { const box = K.section(title, {collapsible: true, open: open.has(k)}); box.dataset.k = k; return box; };
+      // The notes share one row, each section in a column of its own.
+      const column = box => { const c = el("div"); c.append(box); notes.append(c); };
       notes.replaceChildren();
       const ex = collected.excluded;
       {
-        const box = section("excluded"), reasons = new Map(); box.id = "bom-excluded";
+        const box = section("excluded", ex.length ? count(ex.length, "component") + " excluded" : "No components excluded"), reasons = new Map(); box.id = "bom-excluded";
         for (const x of ex) { if (!reasons.has(x.reason)) reasons.set(x.reason, []); reasons.get(x.reason).push(x.ref || "?"); }
-        box.append(el("summary", ex.length ? count(ex.length, "component") + " excluded" : "No components excluded"));
         box.append(el("p", "Left out of the lines: DNP (do not populate) parts, which stay in the design but are not fitted on the assembled board, " +
           "power and virtual symbols, parts without a footprint and parts marked Not in BOM.", "bom-hint"));
         const ul = el("ul");
@@ -2153,12 +2137,11 @@ globalThis.WaffleBOM = (() => {
           ul.append(li);
         }
         if (ul.childElementCount) box.append(ul);
-        notes.append(box);
+        column(box);
       }
       const mm = collected.mismatches;
       if (collected.board && collected.sheets.length) {
-        const box = section("differences");
-        box.append(el("summary", mm.length ? count(mm.length, "schematic and board difference") : "Schematic and " + collected.board.name + " match"));
+        const box = section("differences", mm.length ? count(mm.length, "schematic and board difference") : "Schematic and " + collected.board.name + " match");
         const fill = () => {
           const ul = el("ul", null, "bom-mismatches"), byId = new Map();
           for (const p of collected.parts) if (!byId.has(p.id)) byId.set(p.id, p);
@@ -2173,42 +2156,34 @@ globalThis.WaffleBOM = (() => {
           if (mm.length > 300) ul.append(el("li", "Showing 300 of " + mm.length + "."));
           box.append(ul);
         };
-        if (mm.length) { if (box.open) fill(); else box.addEventListener("toggle", () => { if (box.open && box.childElementCount < 2) fill(); }); }
-        notes.append(box);
+        if (mm.length) { if (box.open) fill(); else box.addEventListener("toggle", () => { if (box.open && !box.querySelector(".bom-mismatches")) fill(); }); }
+        column(box);
       }
       if (collected.notes.length) {
-        const box = section("notes"), ul = el("ul");
-        box.append(el("summary", count(collected.notes.length, "note")));
+        const box = section("notes", count(collected.notes.length, "note")), ul = el("ul");
         for (const n of collected.notes) ul.append(el("li", n));
-        box.append(ul); notes.append(box);
+        box.append(ul); column(box);
       }
-      notes.hidden = !notes.childElementCount || state.tab !== "lines";
+      notes.hidden = !notes.childElementCount;
     }
 
     // ---------------------------------------------------------- tabs
     function showTab(t) {
       state.tab = t === "optimise" && O ? "optimise" : "lines";
-      const lines = state.tab === "lines", revealLines = lines && body.hidden;
-      tabLines.setAttribute("aria-selected", String(lines)); tabOpt.setAttribute("aria-selected", String(!lines));
-      tabLines.tabIndex = lines ? 0 : -1; tabOpt.tabIndex = lines ? -1 : 0;
-      body.hidden = detail.hidden = !lines;
-      for (const x of [search, dnpToggle, viewSelect.parentElement]) x.hidden = !lines;
-      notes.hidden = !lines || !notes.childElementCount;
-      if (!lines) {
+      const lines_ = state.tab === "lines", revealLines = lines_ && !lines.isConnected;
+      strip?.select(state.tab);
+      for (const x of [searchBox, dnpToggle, viewField]) x.hidden = !lines_;
+      if (!lines_) {
         if (!optView) {
-          optView = O.panel(ctx, {project: live, status, onApplied: () => recollect(), dismissed: dismissed || undefined,
+          optView = O.panel(ctx, {project: live, say, metrics: text => { optSummary = text; paintStatus(); }, onApplied: () => recollect(), dismissed: dismissed || undefined,
             restore: id => restoreHint(id), text: {hidden: T("bom.hint.hidden"), restore: T("bom.hint.restore")}});
-          optView.element.id = "bom-optimise";
-          optView.element.setAttribute("role", "tabpanel"); optView.element.setAttribute("aria-labelledby", tabOpt.id);
-          tabOpt.setAttribute("aria-controls", optView.element.id);
-          d.insertBefore(optView.element, foot);
           optStale = true;
         }
         if (optStale) { optView.update(collected, analysisNow()); optStale = false; }
-        optView.element.hidden = false;
-      } else if (optView) optView.element.hidden = true;
-      paintHintUI();
-      exporter.textContent = lines ? "Export" : "Export optimised";
+      }
+      d.update({body: [lines_ ? lines : optView.element]});
+      paintHintUI(); paintStatus();
+      exporter.button.textContent = lines_ ? "Export…" : "Export optimised…";
       remember();
       if (revealLines) requestAnimationFrame(() => paintRows());
     }
@@ -2230,30 +2205,24 @@ globalThis.WaffleBOM = (() => {
       state.query = search.value;
       designFilter?.controller.abort();
       designFilter = null;
-      status.textContent = "";
+      say("");
       applyFilter();
     };
     search.onkeydown = e => { if (!e.defaultPrevented && (e.key === "ArrowDown" || e.key === "Enter")) { e.preventDefault(); gridWrap.focus(); } };
     format.onchange = () => { state.format = format.value; remember(); };
-    titleCheck.onchange = () => { state.titleBlock = titleCheck.checked; remember(); };
     const offQueryPrefs = globalThis.WafflePrefs?.on("butter.query", () => { if (d.open) applyFilter(); });
-    d.onclose = () => {
+    function cleanup() {
       disposeQF?.(); searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints();
       resizeObserver?.disconnect();
       if (typeof cancelAnimationFrame === "function") {
         if (measureFrame) { cancelAnimationFrame(measureFrame); measureFrame = 0; }
         if (scrollFrame) { cancelAnimationFrame(scrollFrame); scrollFrame = 0; }
       }
-      d.remove();
-    };
-    d.oncancel = e => { if (editor) { e.preventDefault(); cancelEdit(); } else if (state.strip) { e.preventDefault(); closeStrip(true); } };
-    globalThis.WaffleShell.adoptDialog(d, {title: heading, body, actions: foot, initialFocus: () => state.tab === "lines" ? gridWrap : tabOpt});
+    }
     setPanel(state.panelOpen);
-    document.body.append(d);
-    d.showModal();
     recollect();
     showTab(state.tab);
-    (state.tab === "lines" ? gridWrap : tabOpt).focus({preventScroll: true});
+    (state.tab === "lines" ? gridWrap : strip.querySelector('[aria-selected="true"]')).focus({preventScroll: true});
     return d;
   }
 

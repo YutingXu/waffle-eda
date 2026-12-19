@@ -28,9 +28,11 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     return {project, doc:documentFor(project,opt,kind)};
   }
   function documentFor(project, opt, kind = "pcb") {
-    const id = kind === "panel" ? opt.panelId : opt.documentId;
-    const doc = project.documents.find(d => d.kind === kind && (id == null || d.id === id));
-    if (!doc) throw Error(kind === "panel" ? "Choose a PCB panel to export." : "Choose a PCB layout to export.");
+    // By ID or name (the rule of the MCP document resolver), of the kind exported.
+    const id = kind === "panel" ? opt.panelId : opt.documentId, fits = project.documents.filter(d => d.kind === kind);
+    const doc = id == null ? fits[0] : fits.find(d => d.id === id) || fits.find(d => d.name === id) || fits.find(d => String(d.name).toLowerCase() === String(id).toLowerCase());
+    const what = kind === "panel" ? "PCB panel" : "PCB layout";
+    if (!doc) throw Error(id == null ? "Choose a " + what + " to export." : "The project has no " + what + " " + id + ". list_documents lists the documents with their IDs and kinds.");
     return doc;
   }
   function dateOf(value) {
@@ -57,7 +59,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       if (member) {
         let suffix = members.get(member);
         if (!suffix) {
-          const footprint = defs.get(owner.def)?.footprint;
+          const footprint = Waffle.placedFootprint(defs, owner, doc);
           for (const [name, list] of [["pad", footprint?.pads], ["graphic", footprint?.shapes]])
             (list || []).forEach((m, i) => members.set(m, name + "/" + (i + 1)));
           suffix = members.get(member);
@@ -172,9 +174,10 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       if (f.layer?.key === "outline" && fm.outline.length) sink.add("Board profile", "kept", ref(doc.name, doc.id + "/outline"));
       if (f.kind === "pnp" || f.kind === "assembly") for (const part of fm.parts) {
         if (f.side && part.side !== f.side) continue;
-        const omitted = f.kind === "pnp" && fm.dnp.has(part.item);
+        const omitted = f.kind !== "pnp" ? undefined : fm.dnp.has(part.item) ? "This assembly variant marks the component as unfitted."
+          : part.notInBOM ? "The component is not in the BOM, so it is not placed." : undefined;
         sink.add(f.kind === "pnp" ? "Placement" : "Assembly placement", omitted ? "dropped" : "kept",
-          ref(doc.name, part.item.id + (part.instance == null ? "" : "/instance/" + part.instance)), omitted ? "This assembly variant marks the component as unfitted." : undefined);
+          ref(doc.name, part.item.id + (part.instance == null ? "" : "/instance/" + part.instance)), omitted);
       }
       if (f.kind === "drillmap" || f.kind === "drillreport") sink.add(f.kind === "drillmap" ? "Drill drawing" : "Drill report", "kept", ref(doc.name, doc.id + "/drill table"));
       if (f.kind === "ipc356") sink.add("IPC-D-356A test netlist", "kept", ref(doc.name, f.name));
@@ -183,7 +186,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     const {plottedFeature, layers, fileStem:stem, ...settled} = plan.options;
     const layerInfo = catalogue.map(l => ({ext:l.ext, title:l.title, objects:l.count}));
     for (const i of doc.items) {
-      if (i.kind === "part" && !fm.defs.get(i.def)?.footprint) sink.add("Footprint", "dropped", ref(doc.name, i.id), "The placed component has no footprint.");
+      if (i.kind === "part" && !Waffle.placedFootprint(fm.defs, i, doc)) sink.add("Footprint", "dropped", ref(doc.name, i.id), "The placed component has no footprint.");
       else if (i.kind === "track" && !(i.width > 0) && selected.some(f => f.layer?.key === i.layer))
         sink.add("Track", "dropped", ref(doc.name, i.id), "A zero-width copper track produces no Gerber draw.");
     }

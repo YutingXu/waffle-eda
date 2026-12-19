@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const file of ["model", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values",
-  "design-query-record", "format-2-model", "import-sidecars", "import-reports", "undo-store"])
+  "design-query-record", "format-2-model", "import-sidecars", "import-reports", "undo-store", "translator-precision"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const cleanup = require("../support/import-worker.cjs")({client:true});
 const C = WaffleTranslatorClient, M = WaffleFormat2Model, F = WaffleFormat2, S = WaffleImportSidecars, R = WaffleImportReports;
@@ -88,12 +88,32 @@ async function nestedFields(source) {
   delete pad.id;
   assert.equal((await emitted([group]))[0],"15.123456789");
 }
+// An import holds the native grid (format-2-model.js quantize) and Altium's exact values come back from its
+// precision rows. A text's lettering box takes its exact size with the text, so the writer still finds them
+// equal; an arc track's points stay on its arc where Altium's 2.54 nm grid would move them off it.
+{
+  const project = Waffle.project("Grid"), board = project.documents.find(d => d.kind === "pcb");
+  const arc = {kind:"arc", c:[75.13014946,-76.841477], r:.5547995, start:223.86438168400002, end:0, ccw:true};
+  const sweep = Waffle.arcSweep(arc), points = Array.from({length:24}, (_, k) => Waffle.arcPoint(arc, arc.start + sweep * k / 23));
+  board.items = [{id:"legend", kind:"label", layer:"Silk", text:"Grid", x:1, y:1, size:2.99999908, font:"truetype", family:"Arial",
+      sourceTextBox:{text:"Grid", size:2.99999908, width:6.00000128, height:2.73410934, family:"Arial", mode:"frame"}},
+    {id:"piece", kind:"track", layer:"Top", width:.2032, points, arc}];
+  const rows = M.quantize(project), [legend, piece] = project.documents.find(d => d.kind === "pcb").items;
+  const exact = WaffleTranslatorPrecision.forExport(project, [{precision:{version:1, scopeId:"grid", documents:[board.id], rows}}], "altium");
+  const doc = project.documents.find(d => d.id === board.id), text = exact.item(doc, legend);
+  assert.equal(text.size, text.sourceTextBox.size, "a text and its lettering box keep one exact size");
+  assert.ok(Waffle.pathArc(exact.item(doc, piece)), "an arc track's points still follow its arc");
+}
 async function main() {
   const k = await C.import([input("Measure.kicad_pcb",pcb)],{translator:"kicad"});
   const a = await C.import([input("Measure.SchDoc",sch)],{translator:"altium"});
   await nestedFields(k);
   const model = {...k.model,documents:[...k.model.documents,...a.model.documents]};
-  const native = M.fromEditor(model), project = reopen(native), [board,sheet] = project.documents;
+  // Each import holds what its native file holds (format-2-model.js quantize); the exact values it dropped ride
+  // on its provenance to the first save, which records them as its own.
+  assert.ok([k,a].every(r => r.model.documents.every(d => r.provenance.precision.rows.some(row => row.owner === d.id))));
+  const native = M.fromEditor({model,provenance:{precision:{rows:[...k.provenance.precision.rows,...a.provenance.precision.rows]}}});
+  const project = reopen(native), [board,sheet] = project.documents;
   const part = board.items.find(i => i.kind === "part"), label = sheet.items.find(i => i.text === "Witness");
   assert.ok(part && label);
   const proof = native.residuals.find(r => r.id === part.id && r.property === "/angle");
@@ -126,9 +146,12 @@ async function main() {
   assert.equal(out.rotation,"12.1234567894");
   const writtenKiCad=file(await C.export("kicad",project,scope(board)),".kicad_pcb");
   const parsedKiCad=await C.import([input(writtenKiCad.name,writtenKiCad.text)],{translator:"kicad"});
-  assert.equal(parsedKiCad.model.documents[0].items.find(i=>i.kind==="part").angle,-12.1234567894);
+  // A reimport holds the file's nanodegree (format-2-model.js quantize); its residual keeps the exact angle.
+  const angle = r => { const part = r.model.documents[0].items.find(i=>i.kind==="part"), row = r.provenance.precision.rows.find(row=>row.id===part.id&&row.property==="/angle");
+    return [part.angle, row.nativeValue, row.numerator, row.denominator]; };
+  assert.deepEqual(angle(parsedKiCad),[347.876543211,12123456789,"2","5"]);
   const parsed = await C.import([file(out.foreign,".PcbDoc")],{translator:"altium"});
-  assert.equal(parsed.model.documents[0].items.find(i=>i.kind==="part").angle,-12.1234567894);
+  assert.deepEqual(angle(parsed),[347.876543211,12123456789,"2","5"]);
   const sheetResult = await C.export("kicad",project,scope(sheet));
   const [px,py] = sheetPoint(sheetResult), [ox,oy] = sheetResult.details.offset;
   assert.equal(Math.round((px-ox)*1e6),100);
@@ -178,4 +201,6 @@ async function main() {
   assert.equal(await S.sha(input("src",sch).bytes),a.provenance.files[0].sha256);
   console.log("Exact foreign precision passed for scoped native fields, grids, rotation, edit, Undo and discard.");
 }
-main().finally(()=>{C.cancel();cleanup();}).catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(async()=>{
+  try{await main();}finally{C.cancel();cleanup();}
+});

@@ -1,12 +1,12 @@
 # Theming and customisation
 
-Appearance settings live in **File → Preferences… → Appearance** (`Mod+,`) and **View → Theme → Appearance Settings…**.
+Appearance settings live in **File → Preferences… → Appearance** (`Mod+,`) and **View → Theme → Appearance settings…**.
 
 ## Presets and options
 
 | Setting | Values |
 | --- | --- |
-| Theme | **Dark** (default), **Light**, **High Contrast**, **Classic** grey. "Follow system" switches between a light and a dark choice with the OS. |
+| Theme | **Dark** (default), **Light**, **High contrast**, **Classic** grey. "Follow system" switches between a light and a dark choice with the OS. |
 | Accent | The desktop uses the system accent when available. The browser defaults to blue. You can choose a preset accent or enter a custom colour. |
 | Density | Compact, Default, Comfortable (row and bar heights) |
 | UI font size | 11, 12, 13 or 14 px |
@@ -15,7 +15,7 @@ Appearance settings live in **File → Preferences… → Appearance** (`Mod+,`)
 
 The built-in presets use contrast checks for text and control states (`tests/editor/theme.cjs`). Waffle applies the theme before first paint.
 
-PCB layer colours are separate: **View Configuration** (`L` on a board, or **View → View Configuration…**) edits layer colours, opacity and system colours. **Reset to Altium®-style defaults** restores the classic layer palette.
+PCB layer colours are separate: **View Configuration** (`L` on a board, or **View → View configuration…**) edits layer colours, opacity and system colours. **Reset to Altium®-style defaults** restores the classic layer palette.
 
 ## Theme files
 
@@ -43,11 +43,11 @@ Share a theme by publishing the JSON file. A theme cannot contain code.
 ## VS Code® themes and keybindings
 
 - **Preferences → Appearance → Import VS Code theme…** accepts a theme `.json` (comments allowed) or a `.vsix`. Workbench colours map onto Waffle tokens, text is checked for WCAG contrast, and you can also take its colours for the canvas. Colours with no Waffle counterpart (editor syntax, terminal, minimap) are listed and skipped.
-- **Preferences → Keyboard → Import VS Code keybindings…** accepts your `keybindings.json`. Commands with a Waffle equivalent are added on top of your key map. Nothing changes until you apply, and VS Code `when` clauses are ignored.
+- **Preferences → Keyboard → Import VS Code keybindings…** accepts your `keybindings.json`. Commands with a Waffle equivalent are added on top of your key map. Nothing changes until you import, and VS Code `when` clauses are ignored.
 
 ## Keyboard
 
-Open **Tools → Keyboard Shortcuts…** to manage bindings.
+Open **Tools → Keyboard shortcuts…** to manage bindings.
 
 - Record chords or Altium-style sequences and choose where they apply.
 - See conflicts between bindings.
@@ -62,7 +62,7 @@ The Mac interface uses the same modifier symbols as System Settings. For example
 
 ## Further customisation
 
-- **Project templates:** `WaffleTemplates.register(spec)` adds an entry to the start page and File → New from Template (see `app/templates.js`).
-- **Active Bar:** **View → Customise Active Bar…** opens **Preferences → Toolbars**, where each document kind's bar can be rearranged, grouped into flyouts and extended with any command or macro ([design note](design/customisable-bars.md)).
+- **Project templates:** `WaffleTemplates.register(spec)` adds an entry to the start page and File → New from template (see `app/templates.js`).
+- **Active Bar:** **View → Customise active bar…** opens **Preferences → Toolbars**, where each document kind's bar can be rearranged, grouped into flyouts and extended with any command or macro ([design note](design/customisable-bars.md)).
 - **Extensions** can add commands, menus, Active Bar buttons, panels and status items ([extensions.md](extensions.md)). An extension's Active Bar button is an ordinary bar item: it is added to the default bar and can be moved, grouped or removed on the Toolbars page.
 - **Panels:** dock sections collapse and remember their state. **Window → Panels** shows or hides each panel (a check marks the open ones), and a dock's tab header ends in a menu of the tabs that do not fit.

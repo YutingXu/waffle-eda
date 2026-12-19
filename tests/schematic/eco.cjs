@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
 const {load,defsOf}=require("./support/helpers.cjs");
-load(["model","parts","sch-objects","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author"]);
+load(["model","parts","sch-objects","hierarchy","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author","eco-findings"]);
 const A=Waffle,E=WaffleECO;
 const dualDef=(extraPins=[],padCount=4,fpName="D")=>{
   const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
@@ -99,6 +99,24 @@ function scratch(){
   const again=E.plan(p,{board:pcb.id});
   assert.deepEqual(byAction(again,"addComponent").map(x=>x.object),["C1"]);
 }
+// 3a. A pad whose schematic pin is left open is disconnected, and a parameter the schematic part dropped leaves the
+// board part, both ticked by default (Altium: every change of an ECO starts enabled).
+{
+  const {p,sch,pcb,c}=scratch();
+  const sC=sch.items.find(i=>i.ref===c.ref);sC.parameters={LCSC:"C1525",MPN:"OLD"};
+  E.update(p,{board:pcb.id});
+  const bC=parts(pcb).find(i=>i.ref===c.ref);
+  assert.deepEqual(bC.parameters,{LCSC:"C1525",MPN:"OLD"});assert.equal(bC.pinNets["2"],"GND");
+  sC.parameters={MPN:"NEW"};sch.items.splice(sch.items.findIndex(i=>i.kind==="power"),1);
+  const plan=E.plan(p,{board:pcb.id}),open=byAction(plan,"padNet");
+  assert.deepEqual(open.map(x=>[x.object,x.before,x.after,x.selected]),[[c.ref+"-2","GND","",true]]);
+  assert.deepEqual(byAction(plan,"param").map(x=>[x.key,x.before,x.after,x.selected]),[["LCSC","C1525",null,true],["MPN","OLD","NEW",true]]);
+  assert.match(E.describe(plan.changes.find(x=>x.key==="LCSC")),/LCSC C1525 → \(none\)/);
+  const r=E.execute(p,plan);assert.equal(r.failed+r.skipped,0,JSON.stringify(r.rows.filter(x=>x.state!=="done")));
+  assert.deepEqual(bC.parameters,{MPN:"NEW"});assert.ok(!bC.pinNets["2"]);
+  sC.parameters=null;E.update(p,{board:pcb.id});assert.ok(!("parameters" in bC),"no empty parameter object is left");
+  assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
+}
 // 3. Designator, comment, parameter, footprint, rename and remove nets, extras and locks.
 {
   const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
@@ -149,7 +167,16 @@ function scratch(){
   for(const s of parts(sch))assert.equal(s.link,u.link);
   assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
   assert.throws(()=>W.placePart(p,{def:"dual",x:0,y:10,designator:"U1"}),/Every gate/);
-  void sch;
+  // A later gate takes the package's parameters (Altium: they belong to the component); its own win.
+  W.placePart(p,{def:"dual",x:0,y:20,designator:"U7",parameters:{MPN:"LM358DR",Tolerance:"1%"}});
+  const g=W.placePart(p,{def:"dual",x:20.32,y:20,designator:"U7",parameters:{Tolerance:"5%"}});
+  assert.deepEqual(sch.items.find(i=>i.id===g.id).parameters,{MPN:"LM358DR",Tolerance:"5%"});
+  // A parameter leaves the board part only when no gate has it: one gate's missing key is no removal.
+  E.update(p,{board:pcb.id});
+  const [ga,gb]=sch.items.filter(i=>i.ref==="U7"),mpn=()=>byAction(E.plan(p,{board:pcb.id}),"param").filter(x=>x.key==="MPN").map(x=>x.after);
+  assert.equal(parts(pcb).find(i=>i.ref==="U7").parameters.MPN,"LM358DR");
+  delete ga.parameters.MPN;assert.deepEqual(mpn(),[]);
+  delete gb.parameters.MPN;assert.deepEqual(mpn(),[null]);
 }
 // 5. Net class and differential pair directives act on the board live (signals.js); Update PCB copies
 //    nothing, and once the nets exist on the board the classes and the pair are there.
@@ -215,7 +242,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   const tp=parts(pcb).find(i=>i.ref===t.ref);assert.equal(tp.pinNets["1"],"SPI_CLK");
   const scoped=E.plan(p,{board:pcb.id,scope:sch.id});
   assert.equal(byAction(scoped,"removeNet").length,0,"nets of other sheets are not removed");
-  assert.equal(E.plan(p,{board:pcb.id,scope:"Second"}).scope,second.id,"scope by sheet name");
+  assert.deepEqual(E.plan(p,{board:pcb.id,scope:"Second"}).scope,[second.id],"scope by sheet name");
   assert.throws(()=>E.plan(p,{board:pcb.id,scope:"Nope"}),/No schematic sheet/);
   E.execute(p,scoped);assert.equal(tp.pinNets["1"],"SPI_CLK");
   // A conflicting label skips C1-2: GND stays on every pad.
@@ -440,4 +467,108 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   assert.ok(warns.some(w=>w.kind==="copper"&&/R1/.test(w.text)),"warnings detects routed copper on alternate footprint pads");
   void sch;
 }
+// Problems findings point at the board part each plan row changes (targetId), not at whichever part
+// now carries the designator: board R1 and R2 swap designators, then the schematic R1 changes.
+{
+  const p=WaffleParts.example(),[s,b]=p.documents,F=WaffleECOFindings;
+  const sR1=s.items.find(i=>i.ref==="R1"),bR1=b.items.find(i=>i.ref==="R1"),bR2=b.items.find(i=>i.ref==="R2");
+  bR1.ref="R2";bR2.ref="R1";sR1.value="47 kΩ";bR1.pinNets["1"]="STALE";
+  b.items.push({id:"b-extra",kind:"part",def:bR1.def,ref:"R9",value:"",x:70,y:70,angle:0,pinNets:{}});
+  const plan=E.plan(p,{board:b.id,scope:"*",direction:"pcb"});
+  for(const c of plan.changes)c.selected=true;
+  const findings=F.forBoard(p,b,plan),onBoard=f=>f.objects.filter(o=>o.doc===b.id).map(o=>o.id);
+  const rows=plan.changes.filter(c=>c.targetId&&!/^addComponent$/.test(c.action));
+  assert.ok(["value","padNet","removeComponent"].every(a=>rows.some(c=>c.action===a)),JSON.stringify(rows.map(c=>c.action)));
+  for(const c of rows){
+    const f=findings.find(x=>x.sig===c.action+"|"+c.object+"|"+(c.after??""));
+    assert.ok(f,c.action+" "+c.object+" has a finding");
+    assert.deepEqual(onBoard(f),[c.targetId],c.action+" "+c.object+" points at its target, not at the part printed "+c.component);
+    assert.equal(f.domain,"layout");
+  }
+  // A row with no board part (a net only the board has) points at no board part.
+  for(const c of plan.changes.filter(c=>c.action==="removeNet")){const f=findings.find(x=>x.sig.startsWith("removeNet|"+c.object+"|"));if(f)assert.deepEqual(onBoard(f),[]);}
+  console.log("PASS ECO findings follow targetId: "+rows.map(c=>c.action+" "+c.object).join(", "));
+}
+// Rows of a component still to be added are skipped by its partId, not its designator: a second sheet adds
+// another R1 while the board's R1 changes value. A room row points at the members already on the board.
+{
+  const p=WaffleParts.example(),[s,b]=p.documents,F=WaffleECOFindings,sR1=s.items.find(i=>i.ref==="R1"),bR1=b.items.find(i=>i.ref==="R1");
+  sR1.value="47 kΩ";
+  p.documents.push({...structuredClone(s),id:"s2",name:"Second",items:[{...structuredClone(sR1),id:"dupR1",link:undefined}]});
+  const plan=E.plan(p,{board:b.id,scope:"*",direction:"pcb"}),add=plan.changes.find(c=>c.action==="addComponent");
+  assert.equal(add?.object,"R1","the second R1 is added");
+  plan.changes.push({action:"room",id:"room-test",object:"Sheet",sheet:s.id,sheetName:s.name,before:"",after:"Sheet",members:[bR1.id,add.partId],selected:true});
+  const findings=F.forBoard(p,b,plan),sig=x=>findings.filter(f=>f.sig.startsWith(x));
+  assert.deepEqual(sig("value|R1|").map(f=>f.objects.filter(o=>o.doc===b.id).map(o=>o.id)),[[bR1.id]],"the board R1's value row keeps its finding");
+  assert.equal(sig("padNet|").length,0,"the added R1's pad rows come with it");
+  assert.deepEqual(sig("room|").map(f=>[f.domain,f.objects.map(o=>o.id)]),[["layout",[bR1.id]]],"a room row points at its members on the board");
+  // Without a position index, one index per document: a handful of reads per row, not a scan of the board.
+  for(let k=0;k<400;k++)b.items.unshift({id:"filler"+k,kind:"track",net:"",layer:"Top",width:.2,points:[[k,90],[k,91]]});
+  let reads=0;const raw=b.items;
+  b.items=new Proxy(raw,{get(t,k,r){if(typeof k==="string"&&/^\d+$/.test(k))reads++;return Reflect.get(t,k,r);}});
+  try{F.forBoard(p,b,plan);}finally{b.items=raw;}
+  assert.ok(reads<=raw.length+plan.changes.length*2,"board item reads "+reads+" for "+raw.length+" items and "+plan.changes.length+" rows");
+  console.log("PASS ECO findings skip added parts by partId and follow room members; "+reads+" board reads");
+}
 console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse unintended joins (H2), bottom-side footprints mirror, pad rows wait for footprints, renames keep disconnected pads, rooms, gate designators, net classes follow renames, variants re-keyed, cutouts kept");
+
+// ---------------------------------------------------------------- board scope
+// The sheets a board implements: board.sync.scope (Waffle.boardScope), a sheet with the sheets below it. A
+// write stores the scope it compared, a dry run does not, All schematics removes it, and it is part of the
+// ECO's undo step. A plan without a scope compares the stored one. Format 2 keeps it with the board.
+{
+  for(const m of ["shared/encoding-crypto/uuid-v7","undo-store","source-file","pour-marker","format-2-codec","format-2-units","format-2-values","format-2-model"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const {declared}=require("../support/declared-edit.cjs");
+  const p=A.project("Two boards",WaffleParts.catalogue),[sch,pcb]=p.documents;
+  const cart=A.sheet("schematic","Cartridge"),power=A.sheet("schematic","Cartridge power"),pcb2=A.sheet("pcb","Cartridge board");
+  p.documents.push(cart,power,pcb2);
+  cart.items.push({id:A.id(),kind:"sheetsymbol",name:"Power",sheet:power.id,x:100,y:0,w:20,h:20,entries:[]});
+  for(const [sheet,n] of [[sch,3],[cart,2],[power,1]])for(let k=0;k<n;k++)W.placePart(p,{sheet:sheet.id,def:"std-r",x:15.24*k,y:0});
+  const refs=b=>parts(b).map(i=>i.ref).sort(),sheetRefs=d=>parts(d).map(i=>i.ref).sort();
+  E.update(p,{board:pcb.id,scope:sch.id});
+  assert.deepEqual(pcb.sync.scope,[sch.id],"a write stores its scope");
+  assert.deepEqual(refs(pcb),sheetRefs(sch));
+  E.update(p,{board:pcb2.id,scope:"Cartridge",dryRun:true});
+  assert.equal(pcb2.sync?.scope,undefined,"a dry run stores nothing");
+  const r=E.update(p,{board:pcb2.id,scope:"Cartridge"}).report;
+  assert.ok(r.scopeChanged);assert.deepEqual(pcb2.sync.scope,[cart.id]);
+  assert.deepEqual(refs(pcb2),[...sheetRefs(cart),...sheetRefs(power)].sort(),"a sheet's scope holds the sheets below it");
+  assert.deepEqual(A.boardScope(p,pcb2),[cart.id]);assert.deepEqual([...A.boardSheets(p,pcb2)].sort(),[cart.id,power.id].sort());
+  const stored=E.plan(p,{board:pcb2.id});
+  assert.deepEqual(stored.scope,[cart.id],"a plan without a scope compares the stored one");assert.equal(stored.changes.length,0);
+  // No stored scope ("*") is every sheet no other board's stored scope claims, so the boards never ask for each other's parts.
+  assert.equal(byAction(E.plan(p,{board:pcb2.id,scope:"*"}),"addComponent").length,0,"* leaves out the sheets Board layout claims");
+  delete pcb.sync.scope;
+  assert.deepEqual([...A.boardSheets(p,pcb)],[sch.id]);
+  const unscoped=E.plan(p,{board:pcb.id});
+  assert.equal(unscoped.scope,"*");assert.equal(unscoped.changes.filter(c=>c.selected).length,0,"an unscoped board leaves out the sheets Cartridge board claims");
+  pcb2.sync.scope=[cart.id,sch.id];
+  assert.equal(A.boardSheets(p,pcb).size,0);assert.equal(byAction(E.plan(p,{board:pcb.id}),"addComponent").length,0,"a board left with no sheet plans nothing to add");
+  pcb2.sync.scope=[cart.id];pcb.sync.scope=[sch.id];
+  // Executing stores a new scope even with nothing to change: how a board already in sync gets one.
+  delete pcb2.sync.scope;
+  const again=E.execute(p,E.plan(p,{board:pcb2.id,scope:cart.id}));
+  assert.equal(again.applied,0);assert.ok(again.scopeChanged);assert.deepEqual(pcb2.sync.scope,[cart.id]);
+  assert.ok(!E.execute(p,E.plan(p,{board:pcb2.id})).scopeChanged,"the same scope is not written again");
+  assert.ok(!E.execute(p,E.plan(p,{board:pcb2.id,scope:"*"}),[],{keepScope:true}).scopeChanged,"keepScope (import_netlist) leaves the scope");assert.deepEqual(pcb2.sync.scope,[cart.id]);
+  // All schematics removes the scope, in the ECO's one undo step (the editor declares every document whole).
+  const every=E.plan(p,{board:pcb2.id,scope:"*"});
+  const cleared=declared(p,t=>{t.push(...p.documents.map(doc=>({doc,items:doc.items,fields:true})),{library:true},{fields:true});return E.execute(p,every,[]);},{label:"All schematics, nothing ticked"});
+  assert.ok(cleared.scopeChanged);assert.equal(pcb2.sync?.scope,undefined,"All schematics removes the scope");
+  E.execute(p,stored);
+  // Boards without a stored scope share the sheets (Waffle.boardExpects): a populated one leaves out the parts the
+  // other holds; an empty one shares nothing and takes every part.
+  delete pcb.sync.scope;delete pcb2.sync.scope;
+  assert.deepEqual([byAction(E.plan(p,{board:pcb.id}),"addComponent").length,byAction(E.plan(p,{board:pcb2.id}),"addComponent").length],[0,0],"neither board asks for the other's parts");
+  const spare=A.sheet("pcb","Spare board");p.documents.push(spare);
+  assert.equal(byAction(E.plan(p,{board:spare.id}),"addComponent").length,6,"an empty board takes every part");
+  p.documents.pop();pcb.sync.scope=[sch.id];pcb2.sync.scope=[cart.id];
+  // A deleted sheet leaves the scope; with none left the board implements every sheet again.
+  assert.deepEqual(A.boardScope({...p,documents:p.documents.filter(d=>d!==cart)},pcb2),"*");
+  // Format 2 keeps the scope in the board's settings.
+  const M=WaffleFormat2Model,F2=WaffleFormat2;
+  const file=M.fromEditor(p).files.map(f=>M.parse(F2.serialize(f.file))).find(f=>f.header.id===pcb2.id);
+  assert.deepEqual(M.document(file).sync.scope,[cart.id],"Format 2 round trip");
+  console.log("PASS board scope: stored on write, not on a dry run, subtrees, default plan, cleared by All schematics in one undo step, deleted sheets, Format 2");
+}

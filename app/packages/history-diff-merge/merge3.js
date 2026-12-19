@@ -59,12 +59,13 @@ globalThis.WaffleMerge3 = (() => {
   }
   // Documents and other objects that hold id-keyed lists merge entry by entry, never as one object.
   const container = o => Object.values(o).some(v => Array.isArray(v) && v.length && keyed(v));
-  function label(obj, path) {
-    if (!isObj(obj)) return path.map(p => typeof p === "object" ? p.id : p).join(" › ");
-    const kind = obj.kind ? String(obj.kind) : path.length && typeof path[path.length - 2] === "string" ? String(path[path.length - 2]).replace(/s$/, "") : "object";
-    const name = obj.ref || obj.name || obj.text || obj.net || obj.id;
-    return kind + " " + String(name).slice(0, 80);
+  // What an object is called: its kind (or its collection, "library") and its name.
+  function naming(obj, path) {
+    if (!isObj(obj)) return {noun: "", name: path.map(p => typeof p === "object" ? p.id : p).join(" › ")};
+    const noun = obj.kind ? String(obj.kind) : path.length && typeof path[path.length - 2] === "string" ? String(path[path.length - 2]).replace(/s$/, "") : "object";
+    return {noun, name: String(obj.ref || obj.name || obj.text || obj.net || obj.id).slice(0, 80)};
   }
+  function label(obj, path) { const {noun, name} = naming(obj, path); return noun ? noun + " " + name : name; }
   // An item's document while it merges as one object (never a real field name: JSON keys from files are not NUL).
   const DOC = "\u0000document";
   // id -> {doc, item, index} for every document item of one side.
@@ -125,7 +126,7 @@ globalThis.WaffleMerge3 = (() => {
     if (!isObj(item)) return out;
     if (typeof item.net === "string" && item.net) out.push(item.net);
     if (isObj(item.pinNets)) for (const v of Object.values(item.pinNets)) if (typeof v === "string" && v) out.push(v);
-    if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port") && typeof item.text === "string" && item.text) out.push(item.text);
+    if (globalThis.Waffle.isNetTag(item) && typeof item.text === "string" && item.text) out.push(item.text);
     return out;
   }
   // {old: new} for nets every base object renamed consistently on this side, to a name the base did not use.
@@ -162,7 +163,7 @@ globalThis.WaffleMerge3 = (() => {
     if (!isObj(item)) return m;
     if (typeof item.net === "string") m.set("net", item.net);
     if (isObj(item.pinNets)) for (const [k, v] of Object.entries(item.pinNets)) if (typeof v === "string") m.set("pin:" + k, v);
-    if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port") && typeof item.text === "string") m.set("text", item.text);
+    if (globalThis.Waffle.isNetTag(item) && typeof item.text === "string") m.set("text", item.text);
     return m;
   }
   function applyRenames(item, map) {
@@ -175,7 +176,7 @@ globalThis.WaffleMerge3 = (() => {
       for (const [k, v] of Object.entries(pins)) if (typeof v === "string" && map[v]) { pins[k] = map[v]; changed = true; }
       out.pinNets = pins;
     }
-    if ((out.kind === "netlabel" || out.kind === "power" || out.kind === "port") && typeof out.text === "string" && map[out.text]) { out.text = map[out.text]; changed = true; }
+    if (globalThis.Waffle.isNetTag(out) && typeof out.text === "string" && map[out.text]) { out.text = map[out.text]; changed = true; }
     return changed ? out : item;
   }
 
@@ -320,7 +321,7 @@ globalThis.WaffleMerge3 = (() => {
     }
     function conflict(path, b, o, t, fields, oursValue, theirsValue) {
       const obj = isObj(o) ? o : isObj(t) ? t : isObj(b) ? b : null;
-      conflicts.push({id: "c" + (conflicts.length + 1), path, fields, label: label(obj, path), ...owner(path),
+      conflicts.push({id: "c" + (conflicts.length + 1), path, fields, label: label(obj, path), ...naming(obj, path), ...owner(path),
         objectId: isObj(path[path.length - 1]) ? path[path.length - 1].id : null, kind: obj?.kind || null,
         base: clone(b), ours: clone(oursValue !== undefined ? oursValue : o), theirs: clone(theirsValue !== undefined ? theirsValue : t),
         // As each side wrote it (ours/theirs above also carry the other side's non-conflicting fields).

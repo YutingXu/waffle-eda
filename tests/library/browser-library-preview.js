@@ -6,11 +6,12 @@ module.exports = async function libraryPreview(browser) {
   const page = await browser.newPage({viewport: {width: 1200, height: 900}}), errors = [];
   page.on("pageerror", e => errors.push(e.message));
   try {
-    await page.setContent('<main id="properties"></main><dialog><input id="library-search"><div id="library-list"></div></dialog>' +
-      '<style>#library-list,.lib-list{max-height:400px;overflow:auto}.cat-pv-pics canvas{width:90px;height:58px}</style>');
+    await page.setContent('<main id="properties"></main>' +
+      '<style>.cat-list,.lib-list{max-height:400px;overflow:auto}.cat-pv-pics canvas{width:90px;height:58px}</style>');
     for (const file of [
       "shared/encoding-crypto/uuid-v7.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "packages/pcb-editing/pcb-appearance.js",
       "shell/canvas-host/canvas.js", "packages/library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
+      "shell/prefs-theme-i18n/i18n.js", "shell/prefs-theme-i18n/i18n-core.js", // the rows' plural counts (WaffleLibrary's dependency in lazy.js)
       "packages/library/library-ui.js", "packages/library/library-panel.js",
     ]) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});
@@ -39,7 +40,9 @@ module.exports = async function libraryPreview(browser) {
       window.requestAnimationFrame = fn => { if (!holding) return frame(fn); const id = serial--; held.set(id, fn); return id; };
       window.cancelAnimationFrame = id => { if (held.delete(id)) cancelled++; else cancel(id); };
       WaffleCanvas.preview = (c, d, k) => { calls.push([d.id, k]); return real(c, d, k); };
-      const panel = WaffleLibrary.togglePanel(ctx, true), dialog = document.querySelector("dialog"), list = document.querySelector("#library-list");
+      globalThis.WaffleShell ||= {dialog: WaffleUI.dialog};
+      const panel = WaffleLibrary.togglePanel(ctx, true);
+      let dialog = null, list = null; // the Component library, while open (WaffleCatalogue.open)
       const wait = () => new Promise(r => frame(() => frame(r)));
       const choice = (host, id) => host.querySelector('[data-def="' + id + '"]');
       const probe = {
@@ -47,7 +50,7 @@ module.exports = async function libraryPreview(browser) {
         pickDock(id) { choice(panel.node.querySelector(".lib-list"), id).click(); },
         pickDialog(id) { choice(list, id).focus(); },
         renderPicker(q = "Family") { C.render(list, {owner: project, pool: project.library, query: q, key: "dialog", target: "schematic"}); },
-        openPicker() { dialog.showModal(); this.renderPicker(); },
+        openPicker() { dialog = C.open({commands: () => [], onSearch() {}}); list = dialog.list; this.renderPicker(); },
         async take() { await wait(); return calls.splice(0); },
         pending() { return {frames: held.size, cancelled}; },
         hold() { holding = true; cancelled = 0; },
@@ -56,7 +59,7 @@ module.exports = async function libraryPreview(browser) {
           const def = project.library.find(d => d.id === id), host = surface === "dock" ? panel.node.querySelector(".lib-detail") : dialog;
           const found = host.querySelector(".cat-pv");
           if (found?.dataset.def !== id) return false;
-          return [...found.querySelectorAll("figure canvas")].every(c => {
+          return [...found.querySelectorAll("canvas[data-kind]")].every(c => {
             const fresh = document.createElement("canvas");
             fresh.style.width = c.clientWidth + "px"; fresh.style.height = c.clientHeight + "px";
             document.body.append(fresh);
@@ -78,7 +81,7 @@ module.exports = async function libraryPreview(browser) {
     });
     const take = () => page.evaluate(() => previewTest.take());
     const pair = id => [[id, "schematic"], [id, "pcb"]];
-    const dock = page.locator(".panel-library"), picker = page.locator("dialog");
+    const dock = page.locator(".panel-library"), picker = page.getByRole("dialog", {name: "Component library"});
     await page.evaluate(() => previewTest.filter("Family"));
     assert.equal(await dock.locator(".cat-family-packages .lib-row").count(), 72);
     assert.equal(await dock.locator(".lib-row .ui-row-icons use").count(), 144);

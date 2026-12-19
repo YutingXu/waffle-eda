@@ -22,11 +22,13 @@ const model = {
   parse: codec.parse,
   manifest(file) { return {project:{id:file.header.id,name:file.header.name,documents:[],library:[]},
     members:codec.manifestMembers(file),entryDocument:file.header.entryDocument}; },
+  manifestField: key => key !== "documents" && key !== "library",
   documentWithDependencies(file,{name}) {
     const items = [...file.records()];
     return {owner:{...file.header,name,items}, dependencies:{libraries:items.filter(r=>r.kind==="part").map(r=>r.def),assets:[]}};
   },
   library(file) { return file.header; },
+  manifestEdits(file, project) { return project.name === file.header.name ? {} : {header:{...file.header,name:project.name}}; },
   documentEdits(_, __, {put,remove}) {return {put,remove};},
   createDocument(d) {return make({id:d.id,kind:d.kind},d.items.slice());},
 };
@@ -38,7 +40,7 @@ const hash = b => crypto.createHash("sha256").update(b).digest("hex");
 function mock({formatVersion="2.0"} = {}) {
   const paths = new Map(), reads = [], writes = [], leases = new Set(), staged = new Map();
   const manifests = new Set();
-  let next = 0, gate, state;
+  let next = 0, gate, state, readGate;
   const manifest = "Fixture.waffle", doc = i => "Board " + i + ".wpcb";
   const header = {kind:"project",id:"project",name:"Fixture",entryDocument:"doc-1",formatVersion};
   const source = {id:"layout-library",kind:"library",path:"libraries/part.wlib"};
@@ -50,6 +52,7 @@ function mock({formatVersion="2.0"} = {}) {
     async folderReadLease() { const lease = "lease-"+(++next); leases.add(lease); return {lease}; },
     async folderRead({lease,paths:requested}) {
       assert.ok(leases.has(lease)); reads.push(...requested);
+      if (readGate && requested.includes(readGate.path)) await readGate.done;
       if (formatVersion !== "2.0" && !manifests.has(lease)) {
         assert.equal(requested[0],manifest,"a later-version member is scoped by the same lease's manifest");
         manifests.add(lease);
@@ -87,9 +90,147 @@ function mock({formatVersion="2.0"} = {}) {
     async folderClose() {assert.equal(leases.size,0);}
   };
   return {host,paths,reads,writes,manifest,doc,staged,open: {grant:"root", manifest, name:"Fixture"},
-    hold(p) { gate=p; }};
+    hold(p) { gate=p; },
+    // holdRead(path): reads of path wait until the returned release() is called.
+    holdRead(path) { let release; readGate = {path,done:new Promise(resolve => release = resolve)}; return () => { readGate = null; release(); }; }};
 }
-globalThis.__testDone = (async () => {
+require("../support/async-suite.cjs")(async () => {
+  {
+    // A library member deleted outside Waffle (its file gone, still listed): the open loads every definition
+    // that exists and reports the missing one by the parts that use it and the member they are on.
+    const gone = mock(), other = {id:"other-library",kind:"library",path:"libraries/other.wlib"};
+    const root = codec.parse(gone.paths.get(gone.manifest));
+    gone.paths.set(gone.manifest,codec.serialize(codec.create(root.header,[...root.records(),other])));
+    gone.paths.set(other.path,codec.serialize(make({kind:"library",id:other.id,name:"Other part"},[])));
+    const board = codec.parse(gone.paths.get(gone.doc(1)));
+    gone.paths.set(gone.doc(1),codec.serialize(codec.edit(board,{put:[{kind:"part",id:"d1",ref:"D1",def:other.id,x:4,y:0}]})));
+    gone.paths.delete("libraries/part.wlib");
+    const p = await C.open(gone.open,{host:gone.host,workerFactory});
+    try {
+      assert.deepEqual(p.project.library.map(def => def.id),[other.id],"the definition that exists is loaded");
+      assert.deepEqual(p.loadedDocument("doc-1")?.items.filter(i => i.kind === "part").map(i => i.def).sort(),["layout-library",other.id],
+        "the board opens with every part: the one whose definition is missing draws as a missing definition");
+      assert.equal(p.initialDiagnostic,"Board 1.wpcb: part-doc-1 uses library definition layout-library, which is missing from the project folder.");
+      await assert.rejects(p.requireClosure({purpose:"compare"}),/Board 1\.wpcb: part-doc-1 uses library definition layout-library/);
+    } finally { await p.close(); }
+  }
+  {
+    // Members removed outside in one change (their manifest rows and files, as MCP delete_document writes them).
+    // A board without unsaved edits leaves the open project; a library member in use stays live, marked missing
+    // (decision 103); boards with unsaved edits stay as documents added here. One event tells all of it, and a
+    // repeated watcher event tells nothing again.
+    const removed = mock(), p = await C.open(removed.open,{host:removed.host,workerFactory});
+    try {
+      const told = [], diagnostics = [];
+      p.on((kind,detail) => {
+        if (kind === "outside") told.push(detail);
+        if (kind === "diagnostic") diagnostics.push(detail.message);
+      });
+      for (const id of ["doc-2","doc-3"]) {
+        await p.ensureDocument(id);
+        const board = p.loadedDocument(id);
+        p.record([{id,kind:"pcb",put:[{...board.items[0],x:7}]}]);
+      }
+      const root = codec.parse(removed.paths.get(removed.manifest)), gone = new Set(["layout-library","doc-1","doc-2","doc-3"]);
+      removed.paths.set(removed.manifest,codec.serialize(codec.create(root.header,[...root.records()].filter(row => !gone.has(row.id)))));
+      const paths = [removed.manifest,"libraries/part.wlib",removed.doc(1),removed.doc(2),removed.doc(3)];
+      for (const path of paths.slice(1)) removed.paths.delete(path);
+      await p.synchronize(paths);
+      await p.synchronize(paths);
+      assert.deepEqual(told,[{notice:"2 documents were removed from the project outside Waffle: Board 1, part.",
+        edited:[{id:"doc-2",name:"Board 2"},{id:"doc-3",name:"Board 3"}],conflicts:[]}]);
+      assert.deepEqual(diagnostics,[]);
+      assert.deepEqual(p.project.documents.map(doc => doc.id),["doc-2","doc-3"],"Board 1 left the project; the edited boards stay");
+      assert.equal(p.getDocumentRef("doc-1"),undefined);
+      assert.deepEqual(p.documents().map(doc => doc.id),["doc-4","doc-5","doc-6","doc-2","doc-3"]);
+      assert.equal(p.getDocumentRef("layout-library").missing,true);
+      assert.ok(p.project.library.some(def => def.id === "layout-library"),"the definition stays live");
+      assert.equal(p.conflicts.size,0);
+      // Undo replaying an edit on the board that left changes nothing that could be saved.
+      p.record([{id:"doc-1",kind:"pcb",put:[{id:"part-doc-1",kind:"part",def:"layout-library",x:3,y:0}]}]);
+      assert.equal(p.modified("doc-1"),false);
+      assert.equal(await p.discardRemoved(["doc-3"]),1);
+      assert.deepEqual(p.project.documents.map(doc => doc.id),["doc-2"],"a discarded board leaves the project");
+      await p.save({all:true});
+      assert.equal(codec.parse(removed.paths.get(removed.doc(2))).get("part-doc-2").x,7,"the kept board is written back with its edit");
+      assert.equal(codec.parse(removed.paths.get(removed.manifest)).get("doc-2")?.path,removed.doc(2),"and listed again");
+      assert.equal(removed.paths.has(removed.doc(3)),false);
+      assert.equal(p.getDocumentRef("doc-2")?.path,removed.doc(2));
+      assert.equal(p.dirty,false);
+    } finally { await p.close(); }
+  }
+  {
+    // A truncated library file: the diagnostic and a refused closure name the library file, not the sheet.
+    const cut = mock(), bytes = cut.paths.get("libraries/part.wlib");
+    cut.paths.set("libraries/part.wlib",bytes.subarray(0,bytes.length-1));
+    const p = await C.open(cut.open,{host:cut.host,workerFactory});
+    try {
+      assert.match(p.initialDiagnostic,/^libraries\/part\.wlib: A native file needs [^:;]*final LF\.$/);
+      await assert.rejects(p.requireClosure({purpose:"compare"}),error => {
+        assert.match(error.message,/; libraries\/part\.wlib: A native file needs [^:;]*final LF\./);
+        assert.doesNotMatch(error.message,/wpcb: A native file/);
+        return true;
+      });
+    } finally { await p.close(); }
+  }
+  {
+    // Two reads of the same unopened document (a closure and a navigation) overlap: the first install stays,
+    // so an edit made to it is never replaced by the second read's copy.
+    const twice = mock(), p = await C.open(twice.open,{host:twice.host,workerFactory});
+    try {
+      const release = twice.holdRead(twice.doc(2));
+      const closure = p.requireClosure({purpose:"compare"}), navigation = p.ensureDocument("doc-2");
+      await new Promise(resolve => setTimeout(resolve,20));
+      release();
+      const [, owner] = await Promise.all([closure,navigation]);
+      assert.equal(p.project.documents.filter(doc => doc.id === "doc-2").length,1);
+      assert.equal(p.project.documents.find(doc => doc.id === "doc-2"),owner,"one owner for doc-2: the first read's");
+    } finally { await p.close(); }
+  }
+  {
+    // Settings edited here while an outside manifest change is read are kept; the change waits for review.
+    const settings = mock();
+    let manifestGate = null;
+    const gatedWorker = () => {
+      const inner = workerFactory();
+      return {run:async (op,m,read) => { if (op === "manifest" && manifestGate) await manifestGate.done; return inner.run(op,m,read); },close() {}};
+    };
+    const p = await C.open(settings.open,{host:settings.host,workerFactory:gatedWorker});
+    try {
+      const root = codec.parse(settings.paths.get(settings.manifest));
+      settings.paths.set(settings.manifest,codec.serialize(codec.create({...root.header,name:"Renamed outside"},[...root.records()])));
+      let release; manifestGate = {done:new Promise(resolve => release = resolve)};
+      const reading = p.synchronize([settings.manifest]);
+      await new Promise(resolve => setTimeout(resolve,20));
+      p.record([{id:p.project.id,kind:"project",settings:{...p.project,documents:undefined,library:undefined,name:"Named here"}}]);
+      p.project.name = "Named here";
+      release(); manifestGate = null;
+      await reading;
+      assert.equal(p.project.name,"Named here","the settings edited during the read stay");
+      assert.equal(p.dirty,true);
+    } finally { await p.close(); }
+  }
+  {
+    // A change made outside Waffle (an MCP write, a git pull) adds a library member, places a part
+    // that uses it and renames the project: one reload installs all three. This suite runs the worker
+    // in its own realm, so it loads the worker's model; the editor has none until something needs it.
+    const outside = mock(), p = await C.open(outside.open,{host:outside.host,workerFactory});
+    const model = globalThis.WaffleFormat2Model;
+    delete globalThis.WaffleFormat2Model;
+    try {
+      const led = {id:"led",kind:"library",path:"libraries/led.wlib"};
+      const root = codec.parse(outside.paths.get(outside.manifest));
+      outside.paths.set(outside.manifest,codec.serialize(codec.create({...root.header,name:"Renamed fixture"},[...root.records(),led])));
+      outside.paths.set(led.path,codec.serialize(make({kind:"library",id:led.id,name:"LED"},[])));
+      const board = codec.parse(outside.paths.get(outside.doc(1)));
+      outside.paths.set(outside.doc(1),codec.serialize(codec.edit(board,{put:[{kind:"part",id:"d1",def:led.id,x:4,y:0}]})));
+      await p.synchronize([outside.manifest,led.path,outside.doc(1)]);
+      assert.equal(p.project.name,"Renamed fixture");
+      assert.ok(p.project.documents[0].items.some(item => item.def === led.id));
+      assert.ok(p.project.library.some(def => def.id === led.id),"the part's new definition is installed with it");
+      assert.equal(p.ownerReady("doc-1"),true);
+    } finally { globalThis.WaffleFormat2Model = model; await p.close(); }
+  }
   {
     const view = mock(), panel = {kind:"document",docKind:"panel",id:"panel",name:"Assembly",path:"Assembly.wpanel"};
     const original = codec.parse(view.paths.get(view.manifest));
@@ -165,7 +306,7 @@ globalThis.__testDone = (async () => {
     assert.equal(await WaffleEditorFiles.open(selection,{},{
       folderUI, folderContext:()=>({}), info(){}
     }),true);
-    assert.deepEqual(acknowledgements,[true],"the native open is acknowledged after the session opens");
+    assert.deepEqual(acknowledgements,[],"the editor's finishedOpening acknowledges the native open, once, not the file reader");
   } finally {delete globalThis.WaffleHost;}
   assert.deepEqual(disk.reads,[disk.manifest,disk.doc(1),"libraries/part.wlib"]);
   assert.equal(p.project.documents.length,1);
@@ -264,16 +405,36 @@ globalThis.__testDone = (async () => {
   const copied = F.bytesOf(copy.plan.find(row => row.path === disk.doc(2)));
   assert.equal(codec.parse(copied).get("part-doc-2").x,32);
   assert.equal(disk.paths.get(disk.doc(2)),earlier,"Save As keeps the original owner untouched");
+  assert.equal(codec.parse(F.bytesOf(copy.plan.find(row => row.path === "Different.waffle"))).header.name,"Fixture");
+  const named = await p.copyTo("Bench copy.waffle",undefined,"Bench copy");
+  assert.equal(codec.parse(F.bytesOf(named.plan.find(row => row.path === "Bench copy.waffle"))).header.name,"Bench copy",
+    "Save As can name the copy after its new folder");
+  assert.equal(p.project.name,"Fixture","naming the copy leaves this project's name alone");
   assert.equal(p.modified(b.id),true);
-  const missing = disk.doc(3), preserved = disk.paths.get(missing);
+  const missing = disk.doc(3), preserved = disk.paths.get(missing), told = [];
+  const untell = p.on((kind,detail) => { if (kind === "outside") told.push(...detail.conflicts.map(conflict => conflict.id)); });
   disk.paths.delete(missing);
   await p.synchronize([missing]);
+  await p.synchronize([missing]);
+  untell();
+  assert.deepEqual(told,["doc-3"],"two reads of the same missing member tell its conflict once");
   assert.ok(p.conflicts.has("doc-3"));
   await assert.rejects(p.restoreMissing("doc-3",earlier),/id|identity/i);
   assert.equal(disk.paths.has(missing),false);
   assert.ok(await p.restoreMissing("doc-3"));
   assert.deepEqual(disk.paths.get(missing),preserved);
   assert.equal(p.conflicts.has("doc-3"),false);
+  // A library member deleted outside gets the same: it stays live, marked missing, and Restore saved copy
+  // writes it back, after which a cold open reads what the live window shows.
+  const library = "libraries/part.wlib", kept = disk.paths.get(library);
+  disk.paths.delete(library);
+  await p.synchronize([library]);
+  assert.equal(p.getDocumentRef("layout-library").missing,true);
+  assert.match(p.conflicts.get("layout-library")?.message ?? "",/^part is missing on disk\./);
+  assert.ok(p.project.library.some(def => def.id === "layout-library"),"the definition stays live");
+  assert.ok(await p.restoreMissing("layout-library"));
+  assert.deepEqual(disk.paths.get(library),kept);
+  assert.equal(p.getDocumentRef("layout-library").missing,undefined);
   const workspace = {activeDocument:b.id,openTabs:[b.id],split:{doc:a.id,orientation:"right",ratio:0.6}};
   await p.setView(workspace);
   await p.close();
@@ -315,4 +476,4 @@ globalThis.__testDone = (async () => {
     assert.deepEqual(WaffleDiagnostics.performanceSnapshot(),stopped,"a Save after recording stops adds no diagnostic sample");
   } finally { await temporary.close(); recording.stop(); }
   console.log("PASS visible-only folder open, six boards, coherent leases, document scope, Undo, concurrent Save, atomic asset and Save All");
-})().catch(error=>{console.error(error);process.exitCode=1;});
+});

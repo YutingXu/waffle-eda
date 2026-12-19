@@ -5,6 +5,8 @@
 // Built strictly from WaffleUIKit (.ui-list, .ui-row, .ui-tree-row, .ui-row-icons, .ui-badge, .ui-count, .ui-dot).
 globalThis.WaffleLibraryRows = (() => {
   const K = () => globalThis.WaffleUIKit;
+  // The full WaffleI18n (WaffleI18nCore, a dependency of this module in lazy.js): the eager shim has no plural.
+  const plural = (n, w) => globalThis.WaffleI18n.plural(n, w);
   const closedNodes = new Set();
   const openFamilies = new WeakMap();
   let branchIds = 0;
@@ -34,7 +36,7 @@ globalThis.WaffleLibraryRows = (() => {
   }
 
   const LIFECYCLE_ORDER = ["draft", "review", "released", "deprecated", "obsolete"];
-  const LIFECYCLE_LABELS = {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+  const LIFECYCLE_LABELS = {draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
   const LIFECYCLE_TONES = {draft: "", review: "info", released: "success", deprecated: "warning", obsolete: "danger"};
   function lifecycleInfo(def) {
     const S = globalThis.WaffleLibraryStore;
@@ -53,10 +55,11 @@ globalThis.WaffleLibraryRows = (() => {
     const k = K(), def = o.def, f = o.facts || {};
     const life = lifecycleInfo(def);
     const title = o.variant?.label || def.name || def.id;
-    const metaText = [f.prefix && f.prefix + "?", f.pkg, f.pins ? f.pins + " pins" : "", !f.pins && f.pads ? f.pads + " pads" : ""].filter(Boolean).join(" · ");
+    const metaText = [f.prefix && f.prefix + "?", f.pkg, f.pins ? plural(f.pins, "pin") : "", !f.pins && f.pads ? plural(f.pads, "pad") : ""].filter(Boolean).join(" · ");
+    // A placed count leads the detail line, which ends in an ellipsis with its full text as the tooltip.
     const detail = o.variant
-      ? (o.variant.description || [f.pins ? f.pins + " pins" : "", f.pads ? f.pads + " pads" : ""].filter(Boolean).join(" · "))
-      : (o.detail ?? (metaText || def.category || ""));
+      ? (o.variant.description || [f.pins ? plural(f.pins, "pin") : "", f.pads ? plural(f.pads, "pad") : ""].filter(Boolean).join(" · "))
+      : [o.used ? o.used + " placed" : "", o.detail ?? (metaText || def.category || "")].filter(Boolean).join(" · ");
     const badges = k.el("span", "ui-row-meta lib-badges");
     if (o.issues) {
       const d = k.dot("warning", {label: o.issues + " issue(s)"});
@@ -71,11 +74,6 @@ globalThis.WaffleLibraryRows = (() => {
       if (o.statusText) b.title = o.statusText;
       badges.append(b);
     }
-    if (o.used) {
-      const c = k.count("×" + o.used, {label: "Placed " + o.used + " time(s)"});
-      c.title = "Placed " + o.used + " time(s)";
-      badges.append(c);
-    }
     if (o.extraBadges) for (const b of o.extraBadges) badges.append(b);
 
     const row = k.row({
@@ -88,6 +86,7 @@ globalThis.WaffleLibraryRows = (() => {
       role: o.role || "treeitem"
     });
     row.classList.add("lib-row");
+    row.dataset.cutTooltipHold = ""; // a hold shows a cut name and package (tooltip.js)
     row.dataset.lifecycle = life.state;
     if (row.getAttribute("role") === "treeitem") treeLevel(row, o.depth);
     if (o.extraClass) row.classList.add(o.extraClass);
@@ -97,7 +96,6 @@ globalThis.WaffleLibraryRows = (() => {
       row.dataset.packageChoice = "";
       row.querySelector(".ui-row-text")?.append(k.el("span", "visually-hidden", o.variant.context));
     }
-    row.title = o.variant ? [title, detail].filter(Boolean).join(" · ") : (def.name || "");
     if (o.onSelect) row.addEventListener("click", () => o.onSelect(def, row));
     if (o.onActivate) row.addEventListener("dblclick", () => o.onActivate(def, row));
     if (o.onPointerDown) row.addEventListener("pointerdown", e => o.onPointerDown(e, def, row));
@@ -185,7 +183,7 @@ globalThis.WaffleLibraryRows = (() => {
     const k = K();
     const row = k.row({
       title,
-      detail: count != null ? String(count) : undefined,
+      meta: count != null ? k.count(count) : undefined,
       depth,
       expanded: !!expanded,
       role: "treeitem"
@@ -341,12 +339,12 @@ globalThis.WaffleLibraryRows = (() => {
   return Object.freeze({presenceIcons, componentRow, groupRow, categoryTree, componentTree, visibleRows, handleTreeKey, startDragPlace, place, revealSource, splitterValue, lifecycleInfo, obsoleteMsg});
 })();
 
-// Shared parameter facet popover for the Library docked tab (Design A) and workspace (Design B).
-// Uses only shared UI library surfaces: .ui-popover, K.section, K.checkbox, K.button, K.empty.
+// Shared parameter facet popover for the Library docked tab (Design A) and workspace (Design B): K.popover, its head the
+// title, Clear and ×; one section per parameter of check rows with their counts, the body scrolling under the head.
 globalThis.WaffleLibraryFacetsUI = (() => {
   const K = () => globalThis.WaffleUIKit;
   const C = () => globalThis.WaffleCatalogue;
-  let active = null; // {popover, trigger, close}
+  let active = null; // {popover, trigger, onDown, onKey}
 
   function captionTop() {
     try { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0; }
@@ -377,12 +375,12 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     trigger?.setAttribute("aria-expanded", "false");
   }
 
+  // The popover's width (340) under its trigger, or over it when there is no room below.
   function position(popover, trigger) {
     const r = trigger.getBoundingClientRect();
     const minTop = captionTop() + 6;
     const vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
-    const w = Math.min(280, Math.max(220, r.width));
-    popover.style.width = w + "px";
+    const w = Math.min(340, vw - 16);
     const left = Math.max(8, Math.min(r.left, vw - w - 8));
     let top = Math.max(minTop, r.bottom + 4);
     popover.style.left = Math.round(left) + "px";
@@ -395,31 +393,17 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     }
   }
 
-  /** Render facet groups into a container (used by the popover and reusable in panels). */
-  function fill(host, key, counts, onChange, {onlyFacet, title} = {}) {
+  /** Fill the popover's body with one section per parameter (or the one facet's rows) and set Clear. */
+  function fill(body, clearBtn, key, counts, onChange, onlyFacet) {
     const k = K(), cat = C();
     if (!cat) return;
     const st = cat.state(key);
-    host.replaceChildren();
-    const nActive = activeCount(key, onlyFacet);
-    const clearBtn = k.button("Clear", {
-      variant: "quiet", size: "sm", disabled: !nActive,
-      title: onlyFacet ? "Clear this filter" : "Clear every parameter filter",
-      run: () => {
-        if (onlyFacet) st.facets[onlyFacet]?.clear();
-        else cat.clearFacets(key);
-        onChange?.();
-      }
-    });
-    clearBtn.dataset.ref = "clear"; // the focus keys of WaffleCatalogue.facetsUI: "clear", "facet|value", "more|facet"
+    clearBtn.disabled = !activeCount(key, onlyFacet);
     const list = onlyFacet ? cat.FACETS.filter(([fk]) => fk === onlyFacet) : cat.FACETS;
-    const headerTitle = title || (onlyFacet ? (list[0]?.[1] || "Filter") : "Filters");
-    const body = k.el("div", "lib-facets-scroll");
-    let shown = 0;
+    const parts = [];
     for (const [fk, label] of list) {
       const m = counts?.[fk];
       if (!m?.size) continue;
-      shown++;
       const sel = st.facets[fk] || (st.facets[fk] = new Map());
       const STATE_ORDER = ["draft", "review", "released", "deprecated", "obsolete"];
       const values = [...m].sort((a, b) =>
@@ -431,18 +415,15 @@ globalThis.WaffleLibraryFacetsUI = (() => {
       values.forEach(([v, c], i) => {
         if (i >= cap && !sel.has(v)) return;
         const row = k.checkbox(c.label, {
-          checked: sel.has(v),
+          checked: sel.has(v), meta: String(c.n),
           onChange: checked => {
             if (checked) sel.set(v, c.label); else sel.delete(v);
             onChange?.();
           }
         });
         row.classList.add("lib-facet-row");
-        const box = row.querySelector("input");
-        if (box) box.dataset.ref = fk + "|" + v;
+        row.querySelector("input").dataset.ref = fk + "|" + v;
         if (!c.n) row.dataset.zero = "";
-        const countEl = k.el("span", "ui-row-meta", String(c.n));
-        row.append(countEl);
         rows.push(row);
       });
       if (values.length > cap) {
@@ -453,15 +434,9 @@ globalThis.WaffleLibraryFacetsUI = (() => {
         more.dataset.ref = "more|" + fk;
         rows.push(more);
       }
-      if (onlyFacet) {
-        body.append(...rows);
-      } else {
-        const badge = sel.size ? [k.count(sel.size, {tone: "accent"})] : [];
-        body.append(k.section(label, {quiet: true, actions: badge}, ...rows));
-      }
+      parts.push(...(onlyFacet ? rows : [k.section(label, {actions: sel.size ? [k.count(sel.size, {tone: "accent"})] : []}, ...rows)]));
     }
-    if (!shown) body.append(k.empty({text: "No parameters available to filter by."}));
-    host.append(k.section(headerTitle, {actions: [clearBtn]}, body));
+    body.replaceChildren(...(parts.length ? parts : [k.empty({text: "No parameters available to filter by."})]));
   }
 
   /** After a refill, focus the control that had it, found by its key (data-ref, as WaffleCatalogue.facetsUI keeps it).
@@ -478,39 +453,47 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     (next || values[0] || controls[0])?.focus({preventScroll: true});
   }
 
-  /** Toggle a shared .ui-popover anchored to `trigger`. Re-renders in place on filter changes. */
+  /** Toggle the popover anchored to `trigger`. Re-renders in place on filter changes. Escape, the × and a press
+   *  outside close it; the first two give the focus back to the trigger. */
   function togglePopover(trigger, {key, getCounts, onChange, onlyFacet, title}) {
     if (active?.trigger === trigger) { close(); return false; }
     close();
-    const k = K(), pop = k.el("div", "ui-popover lib-facets-popover");
-    pop.setAttribute("role", "dialog");
-    pop.setAttribute("aria-label", title || "Parameter filters");
-    const refresh = () => {
-      const focused = document.activeElement, was = pop.contains(focused) ? focused.dataset?.ref || null : null;
-      const scroller = pop.querySelector(".lib-facets-scroll"), scrolled = scroller?.scrollTop || 0;
+    const k = K(), body = k.el("div", "lib-facets-scroll");
+    const clearBtn = k.button("Clear", {
+      variant: "quiet", size: "sm",
+      title: onlyFacet ? "Clear this filter" : "Clear every parameter filter",
+      run: () => {
+        if (onlyFacet) C().state(key).facets[onlyFacet]?.clear();
+        else C().clearFacets(key);
+        refresh();
+      }
+    });
+    clearBtn.dataset.ref = "clear"; // the focus keys of WaffleCatalogue.facetsUI: "clear", "facet|value", "more|facet"
+    const dismiss = () => { close(); trigger.focus(); };
+    const pop = k.popover({title: title || (onlyFacet ? "Filter" : "Filters"), headActions: [clearBtn], body: [body], onClose: dismiss});
+    pop.classList.add("lib-facets-popover");
+    function refresh() {
+      const focused = document.activeElement, was = pop.contains(focused) ? focused.dataset?.ref || null : null, scrolled = body.scrollTop;
       onChange?.();
       if (active?.popover !== pop) return;
-      fill(pop, key, getCounts?.() || {}, refresh, {onlyFacet, title});
-      const again = pop.querySelector(".lib-facets-scroll");
-      if (again) again.scrollTop = scrolled;
+      fill(body, clearBtn, key, getCounts?.() || {}, refresh, onlyFacet);
+      body.scrollTop = scrolled;
       restoreFocus(pop, was);
-    };
-    fill(pop, key, getCounts?.() || {}, refresh, {onlyFacet, title});
+    }
+    fill(body, clearBtn, key, getCounts?.() || {}, refresh, onlyFacet);
     document.body.append(pop);
     position(pop, trigger);
     trigger.setAttribute("aria-expanded", "true");
     const onDown = e => { if (!pop.contains(e.target) && !trigger.contains(e.target)) close(); };
-    const onKey = e => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); trigger.focus(); }
-    };
+    const onKey = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dismiss(); } };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey, true);
-    active = {popover: pop, trigger, close, onDown, onKey};
-    pop.querySelector("input,button")?.focus?.();
+    active = {popover: pop, trigger, onDown, onKey};
+    (body.querySelector("input,button") || clearBtn).focus();
     return true;
   }
 
-  return Object.freeze({activeCount, summaryLabel, fill, togglePopover, close, isOpen: () => !!active});
+  return Object.freeze({activeCount, summaryLabel, togglePopover, close, isOpen: () => !!active});
 })();
 
 // Shared component inspector for the docked Library tab (Design A), Place dialog (transition),
@@ -560,7 +543,7 @@ globalThis.WaffleLibraryInspector = (() => {
     if (!lib && onChangeLifecycle) {
       const S = globalThis.WaffleLibraryStore;
       const states = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];
-      const labels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In Review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
+      const labels = S?.LIFECYCLE_LABELS || {draft: "Draft", review: "In review", released: "Released", deprecated: "Deprecated", obsolete: "Obsolete"};
       const sel = k.select(states.map(s => [s, labels[s] || s]), {
         value: life.state,
         label: "Lifecycle state",
@@ -705,7 +688,7 @@ globalThis.WaffleLibraryInspector = (() => {
     const def = spec.def;
     if (!def) {
       if (spec.beforeEmpty) spec.beforeEmpty(host);
-      host.append(k.empty({text: spec.emptyText || "Select a component. Drag it onto the sheet or board to place it."}));
+      host.append(k.empty({title: spec.emptyTitle, text: spec.emptyText || "Select a component. Drag it onto the sheet or board to place it."}));
       return;
     }
     if (def.stub) {
@@ -1027,7 +1010,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     return {replace, run, LIBRARY, setLifecycle, kindFor, placeEntry, place, editSelected, duplicate, remove, ensureFromSource, placeFromSource, reviewUpdates, listCommands: {edit: editSelected, duplicate, remove}};
   }
 
-  function renderDetailPane(host, {ctx, api, project, kind, lib, libraries, selectedId, getRowDef, detailState, loadGuard, onDetailReady, onRender, setSelected, actions, family, extra, emptySourceText, emptyProjectText, showGroupButton = false}) {
+  function renderDetailPane(host, {ctx, api, project, kind, lib, libraries, selectedId, getRowDef, detailState, loadGuard, onDetailReady, onRender, setSelected, actions, family, extra, emptySourceText, emptyProjectText, emptyTitle, showGroupButton = false}) {
     const k = K(), el = k.el, p = project();
     if (lib) {
       const rowDef = selectedId && getRowDef(selectedId);
@@ -1081,7 +1064,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     }
 
     const def = selectedId && getRowDef(selectedId);
-    if (!def) { INSP().render(host, {def: null, emptyText: emptyProjectText}); return; }
+    if (!def) { INSP().render(host, {def: null, emptyTitle, emptyText: emptyProjectText}); return; }
     const status = api.libraryStatus(def, libraries, p);
     INSP().render(host, {
       def, project: p, facts: api.facts(def), used: api.usage(p, def.id),
@@ -1160,7 +1143,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     noticeSlot.hidden = true;
 
     const searchWrap = k.search({
-      placeholder: "Search families, components, packages…",
+      placeholder: "Search families, components, packages",
       label: "Search the library",
       onInput: () => { cancelIntent(); P.selected = null; render("results"); }
     });
@@ -1502,7 +1485,7 @@ globalThis.WaffleLibraryDockUI = (() => {
         selectedId: P.selected, getRowDef: currentDefinition, detailState: P, loadGuard: guard,
         onDetailReady: renderDetail, onRender: () => render(), setSelected: id => { P.selected = id; },
         actions, family: def => P.members?.get(def.id), showGroupButton: true,
-        emptySourceText: "Select a library component to add it to the project or place it.",
+        emptySourceText: "Select a library component to add it to the project or place it.", emptyTitle: "No component selected",
         extra: {pinsOpen: P.pinsOpen, onTogglePins: () => { P.pinsOpen = !P.pinsOpen; renderDetail(); }}
       });
     }

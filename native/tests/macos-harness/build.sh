@@ -22,10 +22,16 @@ text = file.read_text()
 clipboard = "let clipboard=NSPasteboard.general"
 if clipboard in text:
     text = text.replace(clipboard, "let clipboard=NotebookFixtureClipboard.board")
-show = '        window.makeKeyAndOrderFront(nil)\n        NSApp.activate(ignoringOtherApps: true)'
-background = '        if ProcessInfo.processInfo.environment["HARNESS_BACKGROUND"] == "1" { window.orderBack(nil) } else {\n' + show + '\n        }'
-assert text.count(show) == 1
-text = text.replace(show, background)
+# The window, beeps and the page's occlusion go through HarnessScreen (screen.swift): in the background
+# (the default) the app never activates, raises no window above the user's and makes no sound, and the
+# editor window (HarnessWindow) tells its page when it is key.
+for anchor, harness, count in (
+        ('        window.makeKeyAndOrderFront(nil)\n        NSApp.activate(ignoringOtherApps: true)', '        HarnessScreen.present(window, web: web)', 1),
+        ('NSSound.beep()', 'HarnessScreen.beep()', 2),
+        ('"occluded": !window.occlusionState.contains(.visible)', '"occluded": HarnessScreen.occluded(window, web)', 1),
+        ('        window = NSWindow(contentRect:', '        window = HarnessWindow(contentRect:', 1)):
+    assert text.count(anchor) == count, anchor
+    text = text.replace(anchor, harness)
 new_folder = '        panel.title = "Save Waffle Project Folder"'
 for anchor in (new_folder, '            let panel = NSSavePanel()\n            panel.allowedContentTypes = [contentType]'):
     assert text.count(anchor) == 1
@@ -44,14 +50,24 @@ file.write_text(text)
 PYTHON
 perl -0pi -e 's/(guard let frame = action.targetFrame, let url = action.request.url else \{ decisionHandler\(.cancel\); return \})/$1\n        if ProcessInfo.processInfo.environment["HARNESS_TRACE"] != nil { print("POLICY", frame.isMainFrame, url.absoluteString, page.absoluteString) }/' $OUT/desktop.swift
 cp $H/harness.swift $OUT/main.swift
-xcrun swiftc -swift-version 5 -target arm64-apple-macos12.0 -module-cache-path $OUT/cache \
-  $OUT/desktop.swift $ROOT/native/macos/FolderTransactions.swift $ROOT/native/macos/FolderWatch.swift $ROOT/native/macos/ProjectWrites.swift $ROOT/native/macos/HostState.swift $ROOT/native/macos/ExternalTools.swift $ROOT/native/macos/LanRelay.swift $ROOT/native/macos/NotebookMedia.swift $ROOT/native/macos/NotebookFolderMedia.swift $H/ui-probes.swift $H/notebook-fixture-clipboard.swift $H/energy-probes.swift $H/folder-probes.swift $H/legacy-folder-probes.swift $H/startup-probes.swift $H/native-feel.swift \
+xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $OUT/cache \
+  $OUT/desktop.swift $ROOT/native/macos/FolderTransactions.swift $ROOT/native/macos/FolderWatch.swift $ROOT/native/macos/ProjectWrites.swift $ROOT/native/macos/HostState.swift $ROOT/native/macos/ExternalTools.swift $ROOT/native/macos/LanRelay.swift $ROOT/native/macos/NotebookMedia.swift $ROOT/native/macos/NotebookFolderMedia.swift $H/screen.swift $H/ui-probes.swift $H/notebook-fixture-clipboard.swift $H/energy-probes.swift $H/folder-probes.swift $H/legacy-folder-probes.swift $H/startup-probes.swift $H/native-feel.swift \
   $H/memory-probes.swift $H/gpu-restart.swift $OUT/main.swift -o $OUT/WaffleHarness
 APP=$OUT/WaffleHarness.app/Contents
 mkdir -p $APP/MacOS $APP/Resources/native $APP/Resources/mcp
 bundle_id=org.waffle.editor.harness
 [[ ${HARNESS_GPU_RESTART_BUILD:-0} == 1 ]] && bundle_id+=.gpu-restart
-sed "s|<string>org.waffle.editor</string>|<string>$bundle_id</string>|" $ROOT/native/macos/Info.plist > $APP/Info.plist
+# The test bundle is not Waffle to macOS: it opens no document type or link and has its own name, so
+# Finder never offers it for a project and an access prompt names it (as the benchmark and workspace bundles do).
+python3 -I -B - "$ROOT/native/macos/Info.plist" "$APP/Info.plist" "$bundle_id" <<'PYTHON'
+import plistlib, sys
+info = plistlib.loads(open(sys.argv[1], "rb").read())
+for role in ("CFBundleDocumentTypes", "CFBundleURLTypes"):
+    del info[role]
+assert info["CFBundleIdentifier"] == "org.waffle.editor" and info["CFBundleDisplayName"] == "Waffle EDA"
+info.update(CFBundleIdentifier=sys.argv[3], CFBundleDisplayName="Waffle Harness")
+open(sys.argv[2], "wb").write(plistlib.dumps(info))
+PYTHON
 cp $ROOT/native/bridge.js $APP/Resources/bridge.js
 cp -R $ROOT/app $APP/Resources/app
 python3 -B "$ROOT/scripts/package_payload.py" stage "$APP/Resources"

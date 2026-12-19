@@ -38,7 +38,11 @@ module.exports = function editorFolders(native) {
     return volume.host[method]({...data,grant:volume.grant});
   }
   Object.assign(native,{
-    chooseProjectFolder:async ({name})=>create(name),
+    // As every host: the user creates a folder (here, the suggested one) and the manifest is named after it.
+    chooseProjectFolder:async ({mode,name})=>{
+      assert.equal(mode,"create","the stand-in chooser only creates folders");
+      return create(name.replace(/\.waffle$/i,"").split(/[\\/]/).pop()+".waffle");
+    },
     folderReadLease:async data=>request("folderReadLease",data),folderRead:async data=>request("folderRead",data),
     folderRelease:async data=>request("folderRelease",data),folderAdopt:async data=>request("folderAdopt",data),
     folderClose:async ({grant})=>disks.delete(grant),
@@ -78,10 +82,10 @@ module.exports = function editorFolders(native) {
     const previous=native.importSaveChoice;
     native.importSaveChoice=async ({file,id,sourceKey,labels,signal})=>{
       assert.ok(!signal?.aborted && (file && file===source.sourceFile || id===source.id && sourceKey===source.sourceKey));
-      assert.equal(labels.save,"Save as Waffle Project…");chosen=true;return "waffle";
+      assert.equal(labels.save,"Save as Waffle project…");chosen=true;return "waffle";
     };
     const browserChoice=setInterval(()=>{
-      const choice = [...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent==="Save as Waffle Project…");
+      const choice = [...document.querySelectorAll("dialog[open] button")].find(b=>b.textContent==="Save as Waffle project…");
       if (choice) {chosen=true;choice.click();}
     },5);
     try {

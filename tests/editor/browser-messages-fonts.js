@@ -8,6 +8,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {closeTab} = require("../support/window-panels.cjs");
 
 const APP = path.join(__dirname, "../../app");
 const logs = [
@@ -26,12 +27,12 @@ module.exports = async function messagesFonts(browser) {
   page.setDefaultTimeout(10000);
   try {
     await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
-    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
+    const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the demo", exact:true});
     await demo.waitFor(); await demo.click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.waitForFunction(() => !!globalThis.WaffleNavHost);
     await page.evaluate(() => WaffleLazy.need(["WaffleMessages", "WaffleChecks", "WaffleInsightsUI"]));
-    // The demo board's Problems rows are its Insights hints. Check Design does not run Insights: an idle
+    // The demo board's Problems rows are its Insights hints. Check design does not run Insights: an idle
     // pass publishes them after the board opens, so wait for that pass before reading Problems.
     await page.waitForFunction(() => {
       const d = WaffleNavHost.doc(), insights = WaffleInsightsUI;
@@ -49,13 +50,13 @@ module.exports = async function messagesFonts(browser) {
       for (const [group, source, title] of logs) WaffleMessages.show(ctx, {title, group, messages:rows(source, title)});
     }, logs);
     await page.evaluate(() => WaffleNavHost.act("check-design"));
-    await page.waitForFunction(() => document.getElementById("status")?.textContent.startsWith("Check Design:"));
+    await page.waitForFunction(() => document.getElementById("status")?.textContent.startsWith("Check design:"));
     const messages = page.getByRole("region", {name:"Messages", exact:true});
     await messages.getByRole("tab", {name:"Problems", selected:true}).waitFor();
     const close = page.getByRole("button", {name:"Close Messages",exact:true});
     assert.equal(await close.count(), 1, "docked Messages has one Close control");
     assert.equal(await close.getAttribute("data-dock-close"), "messages");
-    assert.equal(await page.evaluate(() => WaffleMessages.detail()), null, "Check Design opens the shared Problems list");
+    assert.equal(await page.evaluate(() => WaffleMessages.detail()), null, "Check design opens the shared Problems list");
 
     const fontOf = n => { const s = getComputedStyle(n); return [s.fontFamily, s.fontSize, s.fontWeight, s.fontStyle].join(" / "); };
     const sample = () => page.evaluate(fontOf => {
@@ -71,7 +72,7 @@ module.exports = async function messagesFonts(browser) {
         text:f(tr.querySelector(".msg-col-text span") || tr.querySelector(".msg-col-text")),
         details:[...tr.querySelectorAll(".msg-col-document, .msg-col-source")].map(f),
         numbers:[...tr.querySelectorAll(".msg-col-time, .msg-col-no")].map(f)}));
-      const head = [...panel.querySelectorAll(".msg-tab, .msg-filter, .msg-chip")].map(n => ({label:n.textContent.trim(), font:f(n)}));
+      const head = [...panel.querySelectorAll(".msg-tab, .msg-filter, .msg-counter, .msg-chip")].map(n => ({label:n.textContent.trim(), font:f(n)}));
       return {mono, rows, head};
     }, fontOf.toString());
     const logTab = messages.getByRole("tab", {name:"Log", exact:true});
@@ -111,7 +112,7 @@ module.exports = async function messagesFonts(browser) {
     await logTab.click();
     checkLog((await sample()).rows);
     assert.equal(await report.count(), 0, "the general Log does not retain DRC report controls");
-    await close.click();
+    await closeTab(page, "messages");
     await messages.waitFor({state:"hidden"});
     assert.deepEqual(errors, [], "no page errors");
     console.log("messages fonts: ok");

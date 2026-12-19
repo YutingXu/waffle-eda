@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 require("../../app/shell/commands-keymap/command-broker.js");
-for (const name of ["uuid-v7","model","proposal","undo-store","history-panel","history-edits",
+for (const name of ["uuid-v7","model","proposal","undo-store","sch-objects","history-panel","history-edits",
     "visual-history","nav-common","history-session","selection-clipboard","paste-plan","edit-selection",
     "clip-history","butter-visualHistory"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const descriptor = require("../../app/shell/commands-keymap/descriptors/visual-history.json");
@@ -172,4 +172,4 @@ async function crossDocumentPaste() {
   WaffleClipHistory.clear(true);
   console.log("PASS session dependencies and reused journal offsets, explicit clipboard destination permissions and original-byte staging");
 }
-globalThis.__testDone=crossDocumentPaste().catch(e=>{console.error(e);process.exitCode=1;});
+require("../support/async-suite.cjs")(crossDocumentPaste);

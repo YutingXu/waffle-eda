@@ -1,7 +1,7 @@
 "use strict";
 // The native byte model uses physical units. The current editor still uses mm and degrees.
 globalThis.WaffleFormat2Values = (() => {
-  const U = globalThis.WaffleFormat2Units;
+  const U = globalThis.WaffleFormat2Units, TURN = 360 * U.NDEG_PER_DEG;
   const lengths = new Set([
     "x", "y", "z", "w", "h", "r", "grid", "width", "height", "size", "fontWidth", "radius", "diameter", "thickness",
     "drill", "drillX", "drillY", "slot", "slotLength", "pitch", "step", "offset", "spacing", "length",
@@ -94,8 +94,11 @@ globalThis.WaffleFormat2Values = (() => {
       const direction = value.ccw ? 1 : -1;
       const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
       result.start = physical(value.start, "angle", named(path, "start"), onResidual);
-      result.sweep = physical(direction * (delta || 360), "sweep", named(path, "sweep"), onResidual);
-      if (result.sweep === 0) throw Error("Arc sweep rounds to zero.");
+      // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
+      // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
+      // start and end angle)."
+      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+      result.sweep = physical(direction * turn, "sweep", named(path, "sweep"), onResidual);
     }
     return reserved(value) ? {[LITERAL]: result} : result;
   }
@@ -114,7 +117,8 @@ globalThis.WaffleFormat2Values = (() => {
     }
     if (typeof value === "number") {
       if (geometry && lengths.has(key)) return U.mm(value);
-      if (geometry && clockwise.has(key)) return (360 - U.degrees(value)) % 360;
+      // Reverse the direction in exact nanodegrees and convert once, so 123.456 reads back as itself.
+      if (geometry && clockwise.has(key)) return U.degrees((TURN - value) % TURN) || 0;
       if (geometry && (key === "sweep" || key === "bendAngle")) return U.degrees(value);
       return value;
     }
@@ -135,7 +139,7 @@ globalThis.WaffleFormat2Values = (() => {
     }
     if (arc) {
       result.start = U.degrees(value.start);
-      result.end = U.degrees((value.start + value.sweep + 360000000000) % 360000000000);
+      result.end = U.degrees((value.start + value.sweep + TURN) % TURN);
       result.ccw = value.sweep > 0;
     }
     return result;

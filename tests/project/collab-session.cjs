@@ -47,6 +47,10 @@ const host = {
 };
 require("../../app/shell/workbench/nav-common.js");
 Object.assign(globalThis.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
+// Dialogs are the shared builder's (app/shell/ui/dialog.js), built from the UI kit.
+require("../../app/shell/ui/dialog.js");
+require("../../app/shell/ui/kit.js");
+globalThis.WaffleShell = {dialog: globalThis.WaffleUI.dialog};
 const prefs = new Map([["collab.realtime", true]]), stored = new Map();
 globalThis.localStorage = {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)};
 globalThis.WafflePref = {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)};
@@ -76,7 +80,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 const until = async test => { for (let i = 0; i < 100 && !test(); i++) await tick(); return test(); };
 const edit = fn => { fn(project); for (const f of listeners.get("change") || []) f(); Live.flush(); };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   // Join through an invitation naming HOST, and adopt its snapshot.
   const hostReplica = C.create({replica: HOST, project: JSON.parse(JSON.stringify(base))});
   const malReplica = C.create({replica: MAL, project: JSON.parse(JSON.stringify(base))});
@@ -160,11 +164,11 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   const dialogFor = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const cancel = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Cancel");
-  cancel.onclick({stopPropagation() {}});
-  assert.ok(Live.active() && !jumps.length, "Cancel stays in the session");
+  cancel.click();
+  assert.ok(!dialogFor() && Live.active() && !jumps.length, "Cancel stays in the session");
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
-  const confirm = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Leave and Open");
-  confirm.onclick({stopPropagation() {}});
+  const confirm = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Leave and open");
+  confirm.click();
   assert.ok(!Live.active(), "confirming leaves the session first");
   assert.deepEqual(jumps, [[0, "tip-1"]], "then opens the branch privately");
 
@@ -281,8 +285,8 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   say("ops", clone(odd), NEW);
   assert.equal(Live.session().r.hiddenCount(), 1);
   assert.ok(!item("odd"), "not shown here");
-  Live.dialog();
-  const discard = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Discard Them");
+  await Live.dialog();
+  const discard = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Discard them");
   assert.ok(discard && !discard.hidden && /1 object from a newer Waffle/.test(discard.parentElement.textContent));
   sent.length = 0;
   discard.onclick(); assert.ok(!sent.length, "the first press asks again");
@@ -294,8 +298,8 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   Live.leave(true);
   // A private relay's host invitation, pasted into Share › Join: it sets up hosting, starts nothing.
   Live.leave(true);
-  globalThis.WaffleCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
-  const joinButton = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join Session");
+  await globalThis.WaffleCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
+  const joinButton = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session");
   await joinButton.onclick({stopPropagation() {}});
   assert.equal(prefs.get("collab.relay"), "wss://collab.example.org");
   assert.equal(JSON.parse(stored.get("atrium.collab.hostToken")).name, "Alice");
@@ -311,12 +315,13 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.equal(R("atrium-reply.z.AAAA").kind, "reply");
   for (const a of ["192.168.1.20:48765", "ws://10.0.0.5:8765", "alice-mac.local", "[fe80::1]:48765"]) assert.equal(R(a).kind, "address", a);
   assert.equal(R("hello there").kind, null);
-  globalThis.WaffleCollabLive.dialog();
+  await globalThis.WaffleCollabLive.dialog();
   const joinField = [...document.querySelectorAll("dialog[open] textarea")][0];
   joinField.value = "atrium-reply.z.AAAA"; joinField.dispatchEvent(new window.Event("input"));
-  assert.match(document.querySelector("dialog[open] .collab-detected").textContent, /pairing reply/);
-  await [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join Session").onclick({stopPropagation() {}});
-  assert.ok(!Live.active() && /pairing reply/.test(document.querySelector("dialog[open] .collab-field-error").textContent), "a reply pasted into Join is explained, nothing connects");
+  assert.match(document.querySelector("dialog[open] .ui-prop-help[aria-live]").textContent, /pairing reply/);
+  await [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session").onclick({stopPropagation() {}});
+  const refused = document.querySelector("dialog[open] .ui-prop-error");
+  assert.ok(!Live.active() && /pairing reply/.test(refused.textContent) && refused.parentElement === joinField.closest(".ui-prop-row"), "a reply pasted into Join is explained under the field, nothing connects");
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   // Shared on this network: the invitation names the host's best address, not whichever came first
   // (172.17.0.1 is Docker's bridge on Linux): the primary (default-route) address when the host gives
@@ -351,6 +356,11 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.equal(Live.guardObjects([via.id]), false); assert.equal(Live.guardObjects([]), false);
   assert.equal(Live.guardObjects([via.id, joint.id]), true); assert.equal(Live.guardObjects(null), true);
   assert.match(notes.at(-1), /Editor.*moving a junction/);
+  // Numeric fields ask the same question silently: a field is read-only while a peer holds its object.
+  const noteCount = notes.length;
+  assert.equal(globalThis.WaffleCollabLive.objectsBlocked([joint.id]), true);
+  assert.equal(globalThis.WaffleCollabLive.objectsBlocked([via.id]), false);
+  assert.equal(notes.length, noteCount, "the silent test says nothing");
   const signal = () => { for (const f of listeners.get("change") || []) f(); };
   let dragging = null;
   host.drag = () => dragging;
@@ -499,5 +509,4 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.ok(!sent.some(message => message.kind === "ops"));
   Live.leave(true); store.reset(); host.derive = originalDerive;
   console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks)");
-  process.exit(0);
-})().catch(e => { console.error(e); process.exit(1); });
+}, {exit: true});

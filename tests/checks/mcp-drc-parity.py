@@ -42,6 +42,14 @@ class BatchDRC(unittest.TestCase):
         self.assertEqual(result, cold)
         return result
 
+    def refused(self, client, manifest, name, args):
+        """MCP and the CLI refuse the call with the same message."""
+        message = client.check_tool(name, args, denied=True)["message"]
+        cli = subprocess.run([*server(manifest), "--cli", name, "--args", json.dumps(args)],
+                             text=True, capture_output=True, timeout=30)
+        self.assertEqual((cli.returncode, cli.stdout, cli.stderr), (1, "", "waffle: " + message + "\n"))
+        return message
+
     def test_native_antenna_warning_is_available_in_both_tools(self):
         with tempfile.TemporaryDirectory() as out:
             model = fixture("""
@@ -151,15 +159,19 @@ class BatchDRC(unittest.TestCase):
                 selected = drc(rule_set="Shop", rules=["clearance"])
                 self.assertEqual((selected["rules_source"], selected["rule_set"]), ("rule_set", "Shop"))
                 self.assertEqual([row["required"] for row in selected["items"]], [.3, .3])
-                empty = drc(rules=["Unknown"])
-                self.assertEqual((empty["total"], empty["items"], empty["next_offset"]), (0, [], None))
+                # A filter that names no rule would read as a pass: it is refused, also beside a known rule.
+                for rules in (["Unknown"], ["clearance", "Unknown"]):
+                    self.assertEqual(self.refused(client, manifest, "run_drc", {"rules": rules}),
+                                     "rules has no rule type, rule name or rule ID Unknown. "
+                                     "list_rules lists the board's rules with their names, IDs and types.")
                 for offset, next_offset in [(0, 1), (1, None), (2, None)]:
                     page = drc(rules=["clearance"], limit=1, offset=offset)
                     self.assertEqual(page["total"], 2)
                     self.assertEqual(page["next_offset"], next_offset)
                     self.assertEqual(page["items"], filtered["items"][offset:offset + 1])
                 capped = drc(rules=["clearance"], max_per_rule=1)
-                self.assertEqual((capped["total"], capped["items"], capped["rules"]), (1, filtered["items"][:1], clearance_rule))
+                self.assertEqual((capped["total"], capped["matching"], capped["items"], capped["rules"]),
+                                 (2, 2, filtered["items"][:1], [dict(clearance_rule[0], listed=1, capped=True)]))
                 with Stdio(server(manifest, *FLAGS)) as labs:
                     macro = self.tool(labs, manifest, "run_command", {
                         "command": "butter.macros.check-design-rules", "args": {"rules": ["clearance"]}}, flags=FLAGS)
@@ -194,9 +206,41 @@ class BatchDRC(unittest.TestCase):
                 self.assertEqual(waived["rules"], [dict(clearance_rule[0], count=1, waived=1)])
                 self.assertTrue(waived["items"][0]["waived"])
                 self.assertEqual(waived["items"][0]["waiver_note"], "Accepted setting")
+                # The waiver counts whether or not its finding is listed.
+                for cap in (1, 2):
+                    listed = drc(rules=["clearance"], max_per_rule=cap)
+                    self.assertEqual((listed["total"], listed["waived"], listed["rules"][0]["count"]), (1, 1, 1))
                 self.assertEqual(self.tool(client, manifest, "check", POUR_CHECK)["total"], 1)
                 visible = self.tool(client, manifest, "check", dict(POUR_CHECK, include_waived=True))
                 self.assertEqual((visible["total"], visible["waived"]), (2, 1))
+
+    def test_totals_count_every_finding_whatever_max_per_rule_lists(self):
+        with tempfile.TemporaryDirectory() as out:
+            model = fixture("""
+              const track = (net, y, x0 = 2, x1 = 12) => ({id:Waffle.id(), kind:"track", net, layer:"Top", width:.25, points:[[x0, y], [x1, y]]});
+              const pad = (net, x) => ({id:Waffle.id(), kind:"pad", net, x, y:17, w:1, h:1, shape:"rect", layer:"Top"});
+              d.items = [WafflePCBDraw.keepoutItem({type:"fill", a:[15, 2], b:[25, 10]}, {layer:"Top"}), pad("U0", 2), pad("U0", 8), pad("U1", 14), pad("U1", 20)];
+              for (let k = 0; k < 3; k++) d.items.push(track("P" + k, 2 + 2 * k), track("Q" + k, 2.35 + 2 * k), track("K" + k, 3 + 2 * k, 16, 24));
+            """)
+            manifest = write_design(Path(out) / "rules" / "Board.waffle", model)
+            with Stdio(server(manifest)) as client:
+                full = self.tool(client, manifest, "run_drc", {"limit": 200})
+                self.assertEqual((full["total"], full["by_check"]), (8, {"clearance": 6, "unrouted": 2}))
+                self.assertEqual(sum(row.get("what") == "Keep-out" for row in full["items"]), 3)
+                self.assertFalse(any("listed" in r or "capped" in r for r in full["rules"]))
+                for cap in (1, 2):
+                    capped = self.tool(client, manifest, "run_drc", {"limit": 200, "max_per_rule": cap})
+                    self.assertEqual((capped["total"], capped["matching"], capped["by_check"], capped["passed"]), (8, 8, full["by_check"], False))
+                    self.assertEqual([(r["type"], r["count"], r.get("listed"), r.get("capped")) for r in capped["rules"] if r["count"]],
+                                     [("clearance", 6, cap, True), ("unrouted", 2, *((1, True) if cap == 1 else (None, None)))])
+                    self.assertEqual(len(capped["items"]), cap + min(cap, 2))
+
+            many = fixture("""d.items = Array.from({length:2005}, () => ({id:Waffle.id(), kind:"track", net:"W", layer:"Top", width:.1, points:[[1, 1], [2, 1]]}));""")
+            manifest = write_design(Path(out) / "many" / "Board.waffle", many)
+            with Stdio(server(manifest)) as client:
+                self.assertEqual(client.check_tool("run_drc", {"rules": ["width"], "limit": 1})["total"], 2005)
+                checked = client.check_tool("check", {"domains": ["layout"], "checks": ["layout.width"], "hints": False, "merge": False, "limit": 1})
+                self.assertEqual((checked["total"], checked["by_check"]), (2005, {"layout.width": 2005}))
 
     def test_empty_and_incomplete(self):
         with tempfile.TemporaryDirectory() as out:
@@ -222,8 +266,12 @@ class BatchDRC(unittest.TestCase):
                 check = self.tool(client, incomplete, "check", dict(POUR_CHECK, checks=["layout.width"]))
                 self.assertIs(check["complete"], False)
                 self.assertEqual(check["diagnostics"], [dict(issue, document_id=result["document_id"])])
-                for rule in ("clearance", "CLEARANCE", "clearance-1"):
+                # A filter that leaves out the broken width rule is complete, by type or by the rule's ID.
+                clearance = next(r["id"] for r in client.check_tool("list_rules", {})["items"] if r["type"] == "clearance")
+                for rule in ("clearance", "CLEARANCE", clearance):
                     self.assertNotIn("complete", self.tool(client, incomplete, "run_drc", {"rules": [rule]}))
+                # Saving gives authored rules UUIDs (format-2-model.js assignRuleIds): the default ID names nothing here.
+                self.refused(client, incomplete, "run_drc", {"rules": ["clearance-1"]})
                 self.assertNotIn("complete", self.tool(client, incomplete, "check", POUR_CHECK))
 
 

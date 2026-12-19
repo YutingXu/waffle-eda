@@ -77,11 +77,15 @@ globalThis.WaffleODBCard = (() => {
     const table = document.createElement("table");
     table.className = "ui-table";
     const head = table.createTHead().insertRow();
-    for (const name of ["Object kind", "Kept", "Approximated", "Dropped"]) { const th = document.createElement("th"); th.textContent = name; head.append(th); }
+    for (const name of ["Object kind", "Kept", "Approximated", "Dropped"]) {
+      const th = document.createElement("th"); th.scope = "col"; th.textContent = name;
+      if (name !== "Object kind") th.className = "is-number";
+      head.append(th);
+    }
     const body = table.createTBody();
     for (const k of report.kinds ?? []) {
       const tr = body.insertRow();
-      const th = document.createElement("th"); th.scope = "row"; th.textContent = kindName(k.kind); tr.append(th);
+      tr.insertCell().textContent = kindName(k.kind);
       for (const key of ["kept", "approximated", "dropped"]) {
         const td = tr.insertCell(); td.className = "is-number"; td.textContent = String(k[key]);
         if (key !== "kept" && k[key]) td.dataset.state = key === "dropped" ? "error" : "stale";
@@ -95,10 +99,7 @@ globalThis.WaffleODBCard = (() => {
     const sections = [K.section("By object kind", {quiet:true}, table)];
     if (reasons.length) sections.push(K.section("Approximations", {}, ...reasons));
     if (notes.length) sections.push(K.section("Translator notes", {}, ...notes));
-    const d = G.WaffleShell.dialog({title:"Fidelity report", label:"ODB++ fidelity report", className:"odb-report",
-      body:[K.statusLine(label), ...sections], actions:[{label:"Close", primary:true, default:true}]});
-    d.showModal();
-    return d;
+    return G.WaffleShell.dialog({title:"ODB++ fidelity report", labelWidth:160, body:sections, status:label, actions:[{label:"Close", role:"primary"}]});
   }
 
   // After a run: the reason it could not run, or fidelity and receipt.

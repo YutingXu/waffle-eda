@@ -1,6 +1,6 @@
 /* The channel repeater and channel group cards (app/packages/schematic-authoring/channels.js): .ui-popover cards
-   in the canvas stage, built from library sections and property rows. channels.js sets left, top and the
-   block size left below them, so a card that does not fit scrolls its body. */
+   in the canvas stage, built from library sections and property rows. The pane host (WafflePaneHost.placeCard) sets
+   left, top and the block size left below them, so a card that does not fit scrolls its body. */
 .sch-channels-card {
   position:absolute;
   z-index:var(--z-float);
@@ -17,7 +17,7 @@
 @container (width < 290px) {
   .sch-channels-card .ui-prop-row:has(> .ui-segmented) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
 }
-/* The repeater: the body scrolls; its status lines and action row stay below it. */
+/* The repeater (K.popover): the body scrolls; its warnings and footer stay below it. Its nets are two even columns. */
 .sch-channels-card:has(> .sch-channels-body) {display:flex;flex-direction:column;overflow:hidden}
 .sch-channels-body {flex:0 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
-.sch-channels-card > .ui-dialog-actions {flex:none;margin-block-start:var(--s-8)}
+.sch-channels-body .ui-chips {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -32,7 +32,7 @@ globalThis.WaffleNetlistView = (() => {
           for (const item of doc.items) {
             if (netNames.has(item.net)) include(item);
             if (item.kind === "part" && (Object.values(item.pinNets || {}).some(n => netNames.has(n)) ||
-              defs.get(item.def)?.footprint?.pads?.some(p => netNames.has(item.pinNets?.[p.number] ?? p.net)))) include(item);
+              Waffle.placedFootprint(defs, item, doc)?.pads?.some(p => netNames.has(item.pinNets?.[p.number] ?? p.net)))) include(item);
           }
         } else {
           // Keep the physical channel and root net names. The canvas draws the underlying
@@ -191,8 +191,9 @@ globalThis.WaffleNetlistView = (() => {
       }
       const shown=new MutationObserver(()=>{schedule();focusSource();});
       shown.observe(box,{attributes:true,attributeFilter:["hidden"]});
-      const unsub=h.on("change",change), replaced=h.on("replace",()=>V().close(viewId));
-      clean=()=>{cancelAnimationFrame(frame);shown.disconnect();observer?.disconnect();unsub();replaced();};
+      // A replace of another project closes the view (doc-views.js); the same project shown again redraws on its change.
+      const unsub=h.on("change",change);
+      clean=()=>{cancelAnimationFrame(frame);shown.disconnect();observer?.disconnect();unsub();};
       requestAnimationFrame(focusSource);
     }});
   }

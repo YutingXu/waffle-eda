@@ -607,7 +607,7 @@ globalThis.WafflePCBDraw = (() => {
     } else if (i.kind === "pad") {
       out.push(...padFeatures(i, null, doc, defs));
     } else if (i.kind === "part") {
-      const fp = defs?.get?.(i.def)?.footprint;
+      const fp = Waffle.placedFootprint(defs, i, doc);   // the footprint the part draws
       for (const p of fp?.pads || []) for (const f of padFeatures(p, i, doc, defs)) {
         out.push({...f, restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
       }
@@ -620,6 +620,15 @@ globalThis.WafflePCBDraw = (() => {
       else out.push({pts: [[i.x, i.y]], r: (i.size || 1) / 2, layers: [i.layer]});
     }
     return out;
+  }
+  /**
+   * The keep-out kinds (Waffle.keepoutBits) a placed part's footprint holds on any of `layers` (every
+   * layer when omitted): its pads, vias and copper shapes, as keepoutViolations checks them.
+   */
+  function partKeepoutKinds(part, defs, doc, layers) {
+    const kinds = new Set();
+    for (const f of itemFeatures(part, defs, doc)) if (!f.drillOnly && (!layers || layersMeet(f.layers, layers))) kinds.add(f.restriction);
+    return kinds;
   }
   /** Measure Primitives: edge-to-edge clearance between two items. {d, pa, pb, overlap}. */
   function measure(doc, defs, a, b) {
@@ -648,58 +657,120 @@ globalThis.WafflePCBDraw = (() => {
   const layersMeet = (a, b) => a === "all" || b === "all" || a.some(l => (l === "Multi" ? true : b.includes(l)) || b.includes("Multi"));
   const LABEL = {track: "Track", via: "Via", pad: "Pad", graphic: "Copper", polygon: "Polygon"};
   /**
-   * Copper (tracks, vias, pads, copper graphics, component pads) touching a keep-out on a
-   * shared layer. Returns DRC-style rows: {id, otherId, title, what, actual:0, at}.
+   * The keep-outs of a board, as the DRC checks them: the board's own and those drawn in the footprints of `parts`
+   * (every part when omitted), where each part's position, rotation and side put them. Each is {k, f, box, layers}:
+   * the keep-out (one in a footprint carries its part's id), its outline feature and bounds, and the layers it holds
+   * (keepoutLayers).
+   */
+  function boardKeepouts(doc, defs, parts = doc.items) {
+    const out = [];
+    for (const k of doc.items) if (isKeepout(k) && Array.isArray(k.points)) {
+      const [f] = itemFeatures(k, defs);
+      if (f) out.push({k, f, box: featureBox(f), layers: keepoutLayers(k)});
+    }
+    for (const part of parts) if (part.kind === "part") out.push(...footprintKeepouts(part, defs, doc));
+    return out;
+  }
+  /** The keep-outs drawn in a placed part's footprint (boardKeepouts), where the part puts them. */
+  function footprintKeepouts(part, defs, doc) {
+    const shapes = Waffle.placedFootprint(defs, part, doc)?.shapes?.filter(s => isKeepout(s) && s.points?.length);
+    if (!shapes?.length) return [];
+    const frame = WaffleGeometryCurves.artworkFrame(part), out = [];
+    for (const s of shapes) {
+      const k = {...s, kind: "graphic", id: part.id}, layers = keepoutLayers(k), [f] = graphicFeatures(s, layers, frame);
+      if (f) out.push({k, f, box: featureBox(f), layers});
+    }
+    return out;
+  }
+  /**
+   * Whether keep-out `x` ({k, layers}, boardKeepouts) holds a placed part off: it restricts a kind the part's footprint
+   * holds on the keep-out's layers (partKeepoutKinds). `kinds` caches those kinds per layer set; a placer keeps one
+   * per part and side.
+   */
+  function keepoutHoldsPart(x, part, defs, doc, kinds = new Map()) {
+    const key = String(x.layers);
+    if (!kinds.has(key)) kinds.set(key, partKeepoutKinds(part, defs, doc, x.layers));
+    for (const kind of kinds.get(key)) if (A().keepoutBlocks(x.k, kind)) return true;
+    return false;
+  }
+  /**
+   * The copper of a board item that keep-outs restrict, as keepoutViolations checks it: its features on copper layers,
+   * each tagged with its restriction (a Waffle.keepoutBits kind). None for a keep-out, a dimension, artwork off copper,
+   * a cutout or a polygon not poured (a polygon's copper is its pour).
+   */
+  function keepoutCopper(i, defs, doc) {
+    if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) return [];
+    if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") return [];
+    if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
+    const restriction = i.kind === "pad" ? i.drill > 0 ? "throughPad" : "smdPad" : i.kind === "via" || i.kind === "track" ? i.kind : "copper", out = [];
+    for (const f of i.kind === "polygon" ? pourFeatures(doc, i) : itemFeatures(i, defs, doc)) {
+      if (f.drillOnly || f.layers !== "all" && !f.layers.some(l => isCopper(l) || l === "Multi")) continue;
+      f.restriction ??= restriction;
+      out.push(f);
+    }
+    return out;
+  }
+  const boundsOf = f => f.box ??= featureBox(f);
+  const edgesOf = f => f.edges ??= segmentsOf(f);
+  // Whether copper feature `f` touches keep-out `x`: featureGap's answer. A poured region has thousands of edges and
+  // most keep-outs are nowhere near most of them. Only an edge within touching distance of the keep-out can decide a
+  // hit, and when there is a hit the closest pair is among those edges, in the same order.
+  function touching(f, x) {
+    const all = edgesOf(f);
+    if (all.length < 64) return featureGap(f, x.f, edgesOf);
+    const m = (f.r || 0) + 1e-3, near = (f.edgeGrid ??= edgeGrid(all)).query([x.box[0] - m, x.box[1] - m, x.box[2] + m, x.box[3] + m]);
+    if (near.length === all.length) return featureGap(f, x.f, edgesOf);
+    if (near.length) return featureGap(f, x.f, g => g === f ? near : edgesOf(g));
+    const inner = within(x.f.pts[0], f) ? x.f.pts[0] : within(f.pts[0], x.f) ? f.pts[0] : null;
+    return inner && {d: 0, pa: inner, pb: inner, overlap: true};
+  }
+  /**
+   * Where keep-out `x` ({k, f, box, layers}, boardKeepouts) is violated by copper feature `f` (keepoutCopper): it
+   * restricts the feature's kind on a layer they share and they touch. The closest pair {d, pa, pb}, or null.
+   */
+  function keepoutHit(x, f) {
+    if (!A().keepoutBlocks(x.k, f.restriction) || !layersMeet(f.layers, x.layers)) return null;
+    const b = boundsOf(f);
+    if (b[0] > x.box[2] || b[2] < x.box[0] || b[1] > x.box[3] || b[3] < x.box[1]) return null;
+    const g = touching(f, x);
+    return g && g.d <= 1e-6 ? g : null;
+  }
+  /**
+   * The copper a placer must not put a keep-out over, as keepoutViolations decides it (keepoutCopper, keepoutHit): the
+   * board's free copper (every item but footprints, which placers hold as parts, and polygons, whose pour keeps out
+   * of keep-outs when it is poured again) in a spatial index. covers(k, layers, box) is true when keep-out `k` holding
+   * `layers`, with its bounds at `box` (where a placer would put it; placers model keep-outs by their bounds), would
+   * restrict copper it touches.
+   */
+  function keepoutCopperTest(doc, defs) {
+    const fs = [];
+    for (const i of doc.items) if (i.kind !== "part" && i.kind !== "polygon") for (const f of keepoutCopper(i, defs, doc)) { boundsOf(f); fs.push(f); }
+    const index = WaffleSpatial.create(fs, f => f.box);
+    return (k, layers, box) => {
+      const near = index.query(box);
+      if (!near.length) return false;
+      const x = {k, layers, box, f: {pts: [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]], r: 0, filled: true}};
+      return near.some(f => keepoutHit(x, f));
+    };
+  }
+  /**
+   * Copper (tracks, vias, pads, copper graphics, poured copper, component pads) touching a keep-out on a shared layer
+   * (keepoutCopper, keepoutHit). Returns DRC-style rows: {id, otherId, title, what, actual: 0, at}.
    */
   function keepoutViolations(doc, defs, o = {}) {
-    const keeps = doc.items.filter(i => isKeepout(i) && Array.isArray(i.points)).map(k => ({k, f: itemFeatures(k, defs)[0]})).filter(x => x.f);
-    const byFootprint = new Map();
-    for (const part of doc.items) if (part.kind === "part") {
-      const fp = defs?.get?.(part.def)?.footprint;
-      if (!fp) continue;
-      if (!byFootprint.has(fp)) byFootprint.set(fp, (fp.shapes || []).filter(s => isKeepout(s) && s.points?.length));
-      const shapes = byFootprint.get(fp);
-      if (!shapes.length) continue;
-      const frame = WaffleGeometryCurves.artworkFrame(part);
-      for (const s of shapes) {
-        const k = {...s, kind:"graphic", id:part.id};
-        const [f] = graphicFeatures(s, keepoutLayers(k), frame);
-        if (f) keeps.push({k,f});
-      }
-    }
+    const keeps = boardKeepouts(doc, defs);
     if (!keeps.length) return [];
-    for (let order = 0; order < keeps.length; order++) {
-      const x = keeps[order];
-      x.box = featureBox(x.f); x.layers = keepoutLayers(x.k); x.order = order;
-    }
+    keeps.forEach((x, order) => { x.order = order; });
     // Keep the linear scan for sparse boards and bounds the grid cannot safely step through.
     const indexable = b => b[0] <= b[2] && b[1] <= b[3] && b.every(n => Math.abs(n) <= Number.MAX_SAFE_INTEGER);
     const index = keeps.length > 8 && keeps.every(x => indexable(x.box)) &&
       globalThis.WaffleSpatial?.create(keeps, x => x.box);
-    const bounds = f => f.box ??= featureBox(f);
-    const edges = f => f.edges ??= segmentsOf(f);
-    // A poured region has thousands of edges and most keep-outs are nowhere near most of them. Only an
-    // edge within touching distance of the keep-out can decide a hit, and when there is a hit the closest
-    // pair is among those edges, in the same order: the answer is featureGap's for every touching pair.
-    const touching = (f, x) => {
-      const all = edges(f);
-      if (all.length < 64) return featureGap(f, x.f, edges);
-      const m = (f.r || 0) + 1e-3, near = (f.edgeGrid ??= edgeGrid(all)).query([x.box[0] - m, x.box[1] - m, x.box[2] + m, x.box[3] + m]);
-      if (near.length === all.length) return featureGap(f, x.f, edges);
-      if (near.length) return featureGap(f, x.f, g => g === f ? near : edges(g));
-      const inner = within(x.f.pts[0], f) ? x.f.pts[0] : within(f.pts[0], x.f) ? f.pts[0] : null;
-      return inner && {d: 0, pa: inner, pb: inner, overlap: true};
-    };
     const out = [], cap = o.limit ?? 500;
     for (const i of doc.items) {
-      if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) continue;
-      if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") continue;
-      if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) continue;
-      const fs = (i.kind === "polygon" ? pourFeatures(doc, i) : itemFeatures(i, defs, doc)).filter(f =>
-        !f.drillOnly && (f.layers === "all" || f.layers.some(l => isCopper(l) || l === "Multi")));
+      const fs = keepoutCopper(i, defs, doc);
       if (!fs.length) continue;
       let candidates = keeps;
-      if (index && fs.every(f => indexable(bounds(f)))) {
+      if (index && fs.every(f => indexable(boundsOf(f)))) {
         if (fs.length === 1) candidates = index.query(fs[0].box, keeps);
         else {
           const nearby = new Set();
@@ -707,15 +778,9 @@ globalThis.WafflePCBDraw = (() => {
           candidates = [...nearby].sort((a, b) => a.order - b.order);
         }
       }
-      const restriction = i.kind==="pad" ? i.drill>0?"throughPad":"smdPad" : i.kind==="via"||i.kind==="track" ? i.kind : "copper";
       for (const x of candidates) {
         let hit = null;
-        for (const f of fs) {
-          if (!A().keepoutBlocks(x.k,f.restriction || restriction) || !layersMeet(f.layers, x.layers)) continue;
-          const b = bounds(f);
-          if (b[0] > x.box[2] || b[2] < x.box[0] || b[1] > x.box[3] || b[3] < x.box[1]) continue;
-          const g = touching(f, x); if (g && g.d <= 1e-6) { hit = g; break; }
-        }
+        for (const f of fs) if ((hit = keepoutHit(x, f))) break;
         if (!hit) continue;
         const what = i.kind === "part" ? (i.ref || "Component") + " pad" : i.kind === "polygon" ? "Poured copper" : LABEL[i.kind] || i.kind;
         out.push({id: i.id, otherId: x.k.id, title: what + (i.net ? " " + i.net : "") + " in keep-out (" + (x.k.layer === KEEPOUT ? "all layers" : x.k.layer) + ")",
@@ -913,32 +978,32 @@ globalThis.WafflePCBDraw = (() => {
   const CORNERS = ["45", "any", "90"], CORNER_NAMES = {"45": "45° snap", any: "Any angle", "90": "90° snap"};
   // Tool table: kind is the click sequence; group picks the preference set.
   const TOOLS = {
-    "pcb-pad": {kind: "point", group: "pad", title: "Place Pad"},
-    "pcb-fill": {kind: "rect", group: "copper", title: "Place Fill"},
-    "pcb-region": {kind: "poly", group: "copper", title: "Place Solid Region"},
-    "pcb-polygon": {kind: "poly", group: "pour", title: "Place Polygon Pour"},
-    "pcb-pour-cutout": {kind: "poly", group: "cutout", title: "Place Polygon Pour Cutout"},
-    "polygon-slice": {kind: "line", group: "polygon-slice", title: "Slice Polygon Pour"},
-    "pcb-keepout-track": {kind: "line", group: "keepout", shape: "track", title: "Place Keepout Track"},
-    "pcb-keepout-arc": {kind: "arc-center", group: "keepout", shape: "arc", title: "Place Keepout Arc"},
-    "pcb-keepout-fill": {kind: "rect", group: "keepout", shape: "fill", title: "Place Keepout Fill"},
-    "pcb-keepout-region": {kind: "poly", group: "keepout", shape: "region", title: "Place Keepout Region"},
-    "pcb-line": {kind: "line", group: "line", title: "Place Line"},
-    "pcb-arc-center": {kind: "arc-center", group: "line", title: "Place Arc (Center)"},
-    "pcb-arc-edge": {kind: "arc-edge", group: "line", title: "Place Arc (Edge)"},
-    "pcb-arc-3pt": {kind: "arc-3pt", group: "line", title: "Place Arc (3 Points)"},
-    "pcb-dim-linear": {kind: "dim", dim: "linear", group: "dimension", title: "Place Linear Dimension"},
-    "pcb-dim-aligned": {kind: "dim", dim: "aligned", group: "dimension", title: "Place Aligned Dimension"},
-    "pcb-dim-radial": {kind: "dim", dim: "radial", group: "dimension", title: "Place Radial Dimension"},
-    "pcb-dim-angular": {kind: "dim", dim: "angular", group: "dimension", title: "Place Angular Dimension"},
-    "measure-primitives": {kind: "measure", title: "Measure Primitives"},
-    "board-edit-vertices": {kind: "board", title: "Edit Board Shape"},
-    "board-cutout-rect": {kind: "rect", group: "board-cutout", title: "Place Rectangular Board Cutout"},
-    "board-cutout-poly": {kind: "poly", group: "board-cutout", title: "Place Polygonal Board Cutout"},
+    "pcb-pad": {kind: "point", group: "pad", title: "Place pad"},
+    "pcb-fill": {kind: "rect", group: "copper", title: "Place fill"},
+    "pcb-region": {kind: "poly", group: "copper", title: "Place solid region"},
+    "pcb-polygon": {kind: "poly", group: "pour", title: "Place polygon pour"},
+    "pcb-pour-cutout": {kind: "poly", group: "cutout", title: "Place polygon pour cutout"},
+    "polygon-slice": {kind: "line", group: "polygon-slice", title: "Slice polygon pour"},
+    "pcb-keepout-track": {kind: "line", group: "keepout", shape: "track", title: "Place keepout track"},
+    "pcb-keepout-arc": {kind: "arc-center", group: "keepout", shape: "arc", title: "Place keepout arc"},
+    "pcb-keepout-fill": {kind: "rect", group: "keepout", shape: "fill", title: "Place keepout fill"},
+    "pcb-keepout-region": {kind: "poly", group: "keepout", shape: "region", title: "Place keepout region"},
+    "pcb-line": {kind: "line", group: "line", title: "Place line"},
+    "pcb-arc-center": {kind: "arc-center", group: "line", title: "Place arc (centre)"},
+    "pcb-arc-edge": {kind: "arc-edge", group: "line", title: "Place arc (edge)"},
+    "pcb-arc-3pt": {kind: "arc-3pt", group: "line", title: "Place arc (3 points)"},
+    "pcb-dim-linear": {kind: "dim", dim: "linear", group: "dimension", title: "Place linear dimension"},
+    "pcb-dim-aligned": {kind: "dim", dim: "aligned", group: "dimension", title: "Place aligned dimension"},
+    "pcb-dim-radial": {kind: "dim", dim: "radial", group: "dimension", title: "Place radial dimension"},
+    "pcb-dim-angular": {kind: "dim", dim: "angular", group: "dimension", title: "Place angular dimension"},
+    "measure-primitives": {kind: "measure", title: "Measure primitives"},
+    "board-edit-vertices": {kind: "board", title: "Edit board shape"},
+    "board-cutout-rect": {kind: "rect", group: "board-cutout", title: "Place rectangular board cutout"},
+    "board-cutout-poly": {kind: "poly", group: "board-cutout", title: "Place polygonal board cutout"},
     // Rooms (WaffleRooms): drawn like a fill or region, reshaped like the board outline.
-    "room-rect": {kind: "rect", group: "room", title: "Place Rectangular Room"},
-    "room-poly": {kind: "poly", group: "room", title: "Place Polygonal Room"},
-    "room-edit-vertices": {kind: "room", title: "Edit Room Shape"}
+    "room-rect": {kind: "rect", group: "room", title: "Place rectangular room"},
+    "room-poly": {kind: "poly", group: "room", title: "Place polygonal room"},
+    "room-edit-vertices": {kind: "room", title: "Edit room shape"}
   };
   const ACTIONS = [...Object.keys(TOOLS), "measure-selected", "polygon-pour", "polygon-combine", "polygon-subtract"];
 
@@ -1015,7 +1080,7 @@ globalThis.WafflePCBDraw = (() => {
     const def = TOOLS[id];
     if (def.kind === "board" || def.group === "board-cutout") {
       const S = globalThis.WaffleBoardShape;
-      if (!S || !S.current(H.doc())) { H.info("Set the board shape first (Design → Board Shape)."); return; }
+      if (!S || !S.current(H.doc())) { H.info("Set the board shape first (Design → Board shape)."); return; }
     }
     if (def.group === "polygon-slice") {
       const d = H.doc(), sel = H.selection?.() || [];
@@ -1026,7 +1091,7 @@ globalThis.WafflePCBDraw = (() => {
     if (def.group === "room" || def.kind === "room") {
       const R = globalThis.WaffleRooms;
       if (!R) { H.info("Rooms are unavailable in this build."); return; }
-      if (def.kind === "room" && !R.list(H.doc()).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return; }
+      if (def.kind === "room" && !R.list(H.doc()).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return; }
       // The components selected when the tool starts become the new rooms' members.
       if (def.group === "room") { const sel = new Set(H.selection?.() || []); extra = {members: H.doc().items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id), ...extra}; }
     }
@@ -1037,7 +1102,7 @@ globalThis.WafflePCBDraw = (() => {
     H.redraw();
   }
   function stop() { session = null; vdrag = null; hover = null; clearHandleCursor(); dialog?.close?.(); if (H.tool() === "pcb-draw") H.setTool("select"); H.redraw(); }
-  // Polygon Pour by vertices (Place → Polygon Pour with nothing selected).
+  // Polygon Pour by vertices (Place → Polygon pour with nothing selected).
   function drawPour(base) { if (!H) return false; start("pcb-polygon", {pourBase: base}); return !!session; }
 
   // ---------- snapping
@@ -1093,7 +1158,7 @@ globalThis.WafflePCBDraw = (() => {
     const q = worldOf(e), layer = regionLayer(), defs = H.defs();
     if (!isCopper(layer)) return "";
     const parent = it.kind === "part" ? it : null;
-    const pads = parent ? defs.get(it.def)?.footprint?.pads || [] : [it];
+    const pads = parent ? Waffle.placedFootprint(defs, it, H.doc())?.pads || [] : [it];
     for (const p of pads) for (const f of padFeatures(p, parent, H.doc(), defs)) {
       if (!f.drillOnly && layersMeet(f.layers, [layer]) && featureGap(f, {pts:[q], r:0}).d <= 0) return parent?.pinNets?.[p.number] ?? p.net ?? "";
     }
@@ -1159,7 +1224,7 @@ globalThis.WafflePCBDraw = (() => {
   function placeBoardCutout(s, pts) {
     const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing, d = H.doc();
     const shape = S?.current(d);
-    if (!shape || !E?.cutoutProblem) { H.info("Set the board shape first (Design → Board Shape)."); return false; }
+    if (!shape || !E?.cutoutProblem) { H.info("Set the board shape first (Design → Board shape)."); return false; }
     const contour = S.fromPolygon(pts).contour;
     const problem = E.cutoutProblem(shape, contour);
     if (problem) { H.info(problem); return false; }
@@ -1912,12 +1977,12 @@ globalThis.WafflePCBDraw = (() => {
     dl._filled = new WeakRef(T); dl._version = T.version;
   }
   // One field row. f: {label, value, set, type:"length"|"number"|"text"|"select"|"check"|"net", values:[[v,label]]}
-  // In Properties a row is a property row: a check is a switch and a unit sits inside its field. The tool's
-  // properties dialog (.pcbdraw-fields) keeps its own rows.
+  // A row is a property row and a unit sits inside its field. A check is a switch in Properties and a checkbox with
+  // its label in the value column in the tool's properties dialog (.pcbdraw-fields).
   function field(parent, f) {
     const prop = !parent.matches?.(".pcbdraw-fields"), check = f.type === "check";
     if (f.type === "segmented") {
-      const row = el("div", null, prop ? "ui-prop-row" : "field-row");
+      const row = el("div", null, "ui-prop-row");
       const group = el("div", null, "ui-segmented");
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", f.label);
@@ -1946,7 +2011,7 @@ globalThis.WafflePCBDraw = (() => {
       parent.append(row);
       return first;
     }
-    const l = el("label", null, prop ? (check ? "ui-switch-row" : "ui-prop-row") : "field-row" + (check ? " pcbdraw-check" : "")), U = A().units, u = displayUnits();
+    const l = el("label", null, check ? (prop ? "ui-switch-row" : "ui-checkbox-row") : "ui-prop-row"), U = A().units, u = displayUnits();
     let inp;
     if (f.type === "select") { inp = el("select"); for (const [v, t] of f.values) inp.add(new Option(t, v)); inp.value = f.value ?? ""; }
     else if (check) { inp = el("input"); inp.type = "checkbox"; inp.checked = !!f.value; if (prop) inp.setAttribute("role", "switch"); }
@@ -1975,11 +2040,10 @@ globalThis.WafflePCBDraw = (() => {
       if (f.type === "percent") { v = +inp.value; if (!inp.value.trim() || !Number.isFinite(v) || v<0 || v>100) { H.info("Enter a percentage from 0 to 100."); inp.value=f.value; return; } }
       f.value = v; f.set(v); H.redraw();
     };
-    if (!prop) { if (check) l.append(inp, el("span", label)); else l.append(el("span", label), inp); parent.append(l); return inp; }
     // A property row: the caption drops a unit suffix such as "(°)" and the unit shows inside the field.
     const m = / \(([^()]{1,4})\)$/.exec(f.label), unit = f.type === "length" ? u : f.type === "select" ? "" : m?.[1], caption = m ? f.label.slice(0, m.index) : f.label;
-    const name = WaffleNavCommon.elWithAttributes("span", caption, null, {title: caption}); // a narrow dock ellipsizes it
-    if (check) { const row = el("div", null, "ui-prop-row"); l.append(inp); row.append(name, l); parent.append(row); return inp; }
+    const name = WaffleNavCommon.elWithAttributes("span", prop || !check ? caption : "", null, {title: caption}); // a narrow dock ellipsizes it
+    if (check) { const row = el("div", null, "ui-prop-row"); l.append(inp); if (!prop) l.append(el("span", f.label)); row.append(name, l); parent.append(row); return inp; }
     l.append(name, unit ? WaffleNavCommon.measure(inp, unit) : inp);
     parent.append(l);
     return inp;
@@ -2082,9 +2146,7 @@ globalThis.WafflePCBDraw = (() => {
   function openProperties() {
     const s = active(); if (!s || typeof document === "undefined") return;
     dialog?.close?.();
-    const dlg = el("dialog", null, "ui-dialog message-dialog pcbdraw-props"); dlg.setAttribute("aria-label", s.def.title + " properties");
-    dlg.append(el("h2", s.def.title, "ui-dialog-title"));
-    const body = el("div", null, "pcbdraw-fields ui-dialog-body"); dlg.append(body);
+    const body = el("div", null, "pcbdraw-fields");
     const fillBody = () => {
       body.replaceChildren();
       const list = toolFields(s); let first = null;
@@ -2102,11 +2164,12 @@ globalThis.WafflePCBDraw = (() => {
       return first;
     };
     const first = fillBody();
+    // Every edit applies as it is made, so the one way out is Resume (and Escape). Enter in a field commits that
+    // field and leaves the dialog open, as on main.
+    const dlg = dialog = WaffleShell.dialog({title: s.def.title, label: s.def.title + " properties", size: "small", labelWidth: 120, className: "pcbdraw-props",
+      body: [body], initialFocus: first, actions: [{label: "Resume", role: "primary dismiss", default: false}],
+      onClose: () => { if (dialog === dlg) dialog = null; try { H.canvas().focus(); } catch {} H.redraw(); }});
     dlg._refresh = fillBody;
-    const ok = el("button", "Resume", "ui-button"); ok.dataset.variant = "primary"; ok.type = "button"; ok.onclick = () => dlg.close();
-    const row = el("div", null, "pcbdraw-actions ui-dialog-actions"); row.append(ok); dlg.append(row);
-    dlg.addEventListener("close", () => { dlg.remove(); if (dialog === dlg) dialog = null; try { H.canvas().focus(); } catch {} H.redraw(); }, {once: true});
-    document.body.append(dlg); dialog = dlg; globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: first || ok, defaultAction: false}); dlg.showModal(); (first || ok).focus();
   }
   /** Extra Properties rows for a selected board object (editor inspect() hook). */
   function inspectItem(sec, item) {
@@ -2296,10 +2359,10 @@ globalThis.WafflePCBDraw = (() => {
     if (!ensureBoard()) return;
     const R = globalThis.WaffleRooms, d = H.doc();
     if (!R) { H.info("Rooms are unavailable in this build."); return; }
-    if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return; }
+    if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return; }
     let room = R.roomFor(d, {selection: H.selection?.() || []});
     if (!room) {
-      const p = await H.pickPoint("Edit Room Vertices: click inside a room. Escape cancels.");
+      const p = await H.pickPoint("Edit room vertices: click inside a room. Escape cancels.");
       if (!p || H.doc() !== d) return;
       room = R.roomFor(d, {point: H.pointer?.() || p});
       if (!room) { H.info("No room there."); return; }
@@ -2434,8 +2497,13 @@ globalThis.WafflePCBDraw = (() => {
     // board the tally last found without one keeps none through an edit that declares its objects and names
     // no dimension among them: the tally then catches up in the frame (dimensionsBehind). An undo or redo
     // restores a state in which the dimensions stood on their objects already: it is followed in the frame
-    // too. (Its declaration names only what the editor changed after the restore.)
+    // too. (Its declaration names only what the editor changed after the restore.) A project opened (an open,
+    // an import, a new project) has them followed in its own change, as an edit does. One a workspace tab brings
+    // back ({switched}) is shown as it was left: its change follows nothing, dirties nothing, adds no Undo step.
+    let switched = false;
+    host.on("replace", detail => { switched = !!detail?.switched; });
     host.on("change", detail => {
+      if (switched) { switched = false; return; }
       try {
         const d = H.doc();
         if (d.kind !== "pcb") return;
@@ -2478,7 +2546,7 @@ globalThis.WafflePCBDraw = (() => {
     // geometry and plans (DOM-free)
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
-    isKeepout, keepoutLayers, keepoutViolations, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
+    isKeepout, keepoutLayers, boardKeepouts, footprintKeepouts, keepoutHoldsPart, keepoutCopperTest, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit, renderKeepoutRestrictions,
     dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,
