@@ -355,7 +355,7 @@ async function main() {
   // prefetch never throws and loads on idle.
   appended.length = 0; L.prefetch(["WaffleSwap", "WaffleNope"]); assert.equal(appended.length, 0, "nothing before idle");
   for (let i = 0; i < 20 && !appended.length; i++) await new Promise(r => setTimeout(r, 30));
-  assert.deepEqual(appended, ["packages/library/component-swap.js"]);
+  assert.deepEqual(appended, ["packages/pcb-editing/pcb-edit.js"], "what WaffleSwap stands on comes first");
   // Cancel queued preparation even if the host has already taken a stale callback out of its queue.
   const oldIdle = globalThis.WaffleIdle, idleWork = new Map();
   let idleSeq = 0, efficient = false;

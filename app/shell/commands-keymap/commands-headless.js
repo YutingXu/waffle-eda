@@ -169,6 +169,13 @@ globalThis.WaffleCommandsHeadless = (() => {
       return moved(doc, plan);
     };
   }
+  // Rotate or flip board objects through the shared transform (pcb-edit.js), which settles the board.
+  const transformed = (p, doc, ids, op) => { try { return need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").transform(doc, p, ids, op); } catch (e) { fail(e.message); } };
+  const keptOf = plan => plan.kept.length ? {kept: plan.kept.map(k => ({id: k.id, reason: WafflePCBEdit.keptReason(k.why)}))} : {};
+  // What an edit leaves behind on a board: stale teardrops and mirrored definitions.
+  function settleBoard(p, doc) {
+    if (doc?.kind === "pcb" && globalThis.WafflePCBEdit?.settle) try { WafflePCBEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }
+  }
   const itemRow = i => {
     const r = {id: i.id, kind: i.kind};
     for (const k of ["ref", "value", "net", "layer", "text", "name"]) if (typeof i[k] === "string" && i[k]) r[k] = i[k];
@@ -246,7 +253,12 @@ globalThis.WaffleCommandsHeadless = (() => {
     make_array: {run: guided((G, doc, defs, a) => G.array(doc, defs, targets(doc, a, {min: 2}), a.axis, a.pitch, {ref: a.ref || "origin", align: a.align !== false}))},
     rotate: {run(p, a) {
       const doc = docOf(p, a), defs = defsOf(p), ids = new Set(targets(doc, a)), step = a.angle ?? 90;
-      const PE = globalThis.WafflePCBEdit, WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null;
+      if (doc.kind === "pcb") {
+        const free = doc.items.filter(i => ids.has(i.id) && (i.locked !== true || a.include_locked)).map(i => i.id), {plan} = transformed(p, doc, free, {turn: step});
+        const rotated = plan.steps.map(s => s.id), done = new Set(rotated);
+        return {document_id: doc.id, rotated, skipped: [...ids].filter(id => !done.has(id)), ...keptOf(plan), angle: step};
+      }
+      const WE = globalThis.WaffleWireEdit;
       const rotated = [], skipped = [], movedAll = [];
       const candidates = doc.items.filter(i => ids.has(i.id) && i.kind === "part" && (i.locked !== true || a.include_locked));
       const beforePolys = WE?.wireSnapshot?.(doc, defs, candidates) || [];
@@ -259,7 +271,6 @@ globalThis.WaffleCommandsHeadless = (() => {
       }
       // split_wire: a lone two-pin part that lands across a wire cuts it (as place_part); never by default.
       const split = !!a.split_wire && rotated.length === 1, wired = WE?.finish && rotated.length ? WE.finish(doc, defs, movedAll, {allowSplit: split, forceSplit: split, beforePolys}) : [];
-      if (doc.kind === "pcb" && PE?.settle && rotated.length) try { PE.settle(doc, p, defs); } catch { /* teardrops stay for DRC to report */ }
       return {document_id: doc.id, rotated, skipped, angle: step, ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
     }},
     mirror: {run(p, a) {
@@ -268,11 +279,11 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, mirrored: n, axis: a.axis, ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
     }},
     flip_side: {run(p, a) {
-      const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a);
+      const doc = docOf(p, a, "pcb"), ids = targets(doc, a);
       const locked = doc.items.filter(i => ids.includes(i.id) && i.locked === true).map(i => i.id);
-      if (locked.length && !a.include_locked) fail("Locked components would flip: " + locked.join(", ") + ".");
-      const done = PE.flip(doc, p, ids, {});
-      return {document_id: doc.id, flipped: done.map(i => ({id: i.id, ref: i.ref, side: i.layer || "Top"}))};
+      if (locked.length && !a.include_locked) fail("Locked objects would flip: " + locked.join(", ") + ".");
+      const {items, plan} = transformed(p, doc, ids, {mirror: true}), flipped = new Set(plan.steps.map(s => s.id));
+      return {document_id: doc.id, flipped: items.filter(i => flipped.has(i.id)).map(i => ({id: i.id, ...(i.kind === "part" ? {ref: i.ref, side: i.layer || "Top"} : {kind: i.kind, ...(i.layer && {layer: i.layer})})})), ...keptOf(plan)};
     }},
     set_locked: {run(p, a) {
       const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a), plan = PE.lockPlan(doc, targets(doc, a), a.locked);
@@ -468,7 +479,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     edit_components: {run(p, a) {
       if (!Array.isArray(a.changes) || !a.changes.length) fail("Give at least one component change.");
       const scopedDoc = a.document_id != null ? docOf(p, a) : null;
-      const defs = defsOf(p), PE = globalThis.WafflePCBEdit, updated = [], schBatches = new Map();
+      const defs = defsOf(p), updated = [], schBatches = new Map();
       const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt", "designator_height", "show_ref"];
       // Every where is resolved against the design as it was read, before the first change applies (without document_id, the query refuses).
       const selected = a.changes.map(c => {
@@ -512,9 +523,7 @@ globalThis.WaffleCommandsHeadless = (() => {
             if (targetDoc.kind !== "pcb") fail("layer applies to PCB components only.");
             if (c.layer !== "Top" && c.layer !== "Bottom") fail("layer must be Top or Bottom.");
             if ((item.layer || "Top") !== c.layer) {
-              if (PE?.flip) PE.flip(targetDoc, p, [item.id], {});
-              else if (c.layer === "Top") delete item.layer;
-              else item.layer = c.layer;
+              need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").flip(targetDoc, p, [item.id]);
             }
           }
           const pos = {};
@@ -578,8 +587,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         split ||= wired.some(x => x.kind === "wire");
       }
       for (const docId of touchedDocs) {
-        const d = p.documents.find(x => x.id === docId);
-        if (d?.kind === "pcb" && PE?.settle) try { PE.settle(d, p, defs); } catch {}
+        settleBoard(p, p.documents.find(x => x.id === docId));
       }
       A().validate(p, {normalize: false});
       const warnings = [...schBatches].map(([sd, batch]) => { const live = new Set(sd.items); return offGridWarning(sd, [...new Set(batch.moved)].filter(i => live.has(i)), defs); }).filter(Boolean);
@@ -835,6 +843,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const plan = S.planSwap(doc, defsOf(p), targets(doc, a, {min: 2}), {anchor: a.anchor || "centroid", text: !!a.swap_text});
       if (!plan.ok) fail(plan.message);
       S.apply(p, plan);
+      settleBoard(p, doc);
       return {document_id: doc.id, message: plan.message, ops: plan.ops.length};
     }},
     swap_footprint: {run(p, a) {
@@ -846,6 +855,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const plan = S.planVariant(doc, defs, part.id, target, {project: p, ids: same});
       if (!plan.ok) fail(plan.message);
       S.apply(p, plan);
+      for (const d of p.documents) settleBoard(p, d);
       return {document_id: doc.id, message: plan.message, def_id: target, parts: same.length};
     }},
 

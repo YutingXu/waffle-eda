@@ -3877,6 +3877,33 @@ globalThis.WaffleRouter = (() => {
     return {ok:worst >= -TOL, slack:worst, at};
   }
 
+  // Puts a board back to where a drag by `delta` began, for a session that starts again: the dragged
+  // objects (ids) go back by the offset, and each attached track ({item, reversed, layer, pad}) ends on its
+  // pin's present pad, or its free pad or via, while that is still on the track's layer. Otherwise the
+  // track stays where it was (an open the ratsnest shows), never on another pin. Returns the undo of it.
+  function atDragStart(board, defs, ids, [dx, dy], ends) {
+    const PCB = globalThis.WafflePCBAppearance, byId = new Map(board.items.map(i => [i.id, i])), saved = [];
+    const put = (it, k, v) => { saved.push([it, k, it[k]]); it[k] = v; }, back = p => [round6(p[0] - dx), round6(p[1] - dy)];
+    for (const id of ids) {
+      const it = byId.get(id);
+      if (finite(it?.x)) { const [x, y] = back([it.x, it.y]); put(it, "x", x); put(it, "y", y); }
+      if (Array.isArray(it?.points)) put(it, "points", it.points.map(back));
+    }
+    for (const {item, reversed, layer, pad} of ends) {
+      const owner = pad && byId.get(pad.part), part = owner?.kind === "part" ? owner : null;
+      const land = part ? Waffle.placedFootprint(defs, part, board)?.pads?.find(p => String(p.number) === String(pad.number)) : owner;
+      if (!land) continue;
+      const on = PCB.padLayer(part, land), span = PCB.copperSpan(land), at = layerIndex(layer);
+      if (on !== layer && !(on === "Multi" && span && span[0] <= at && at <= span[1])) continue;
+      const it = byId.get(item.id) || item, pts = it.points.map(p => [p[0], p[1]]);
+      pts[reversed ? pts.length - 1 : 0] = part ? Waffle.world([land.x, land.y], part) : [land.x, land.y];
+      put(it, "points", pts);
+    }
+    return () => { for (const [it, k, v] of saved.reverse()) it[k] = v; };
+  }
+  // The tracks (ends, as first held) a restarted session no longer holds: no pad of theirs is on their layer now.
+  const leftBehind = (ends, held) => { const n = (ends || []).filter(e => !held.has(e.item.id)).length; return n ? [n + (n === 1 ? " track" : " tracks") + " left behind"] : []; };
+
   // ---------------------------------------------------------------- drag re-route
   // While parts (or vias, pads, tracks) are dragged, every track that ends on a moving
   // pad is re-routed from the pad's new position to its first fixed anchor (a via, a
@@ -3911,7 +3938,7 @@ globalThis.WaffleRouter = (() => {
           const tr = W.owners[to]; if (!tr || tr.kind !== "track" || tr.net !== rec.net || W.net[f] !== rec.net) continue;
           const pts = tr.item.points; if (!pts || pts.length < 2) continue;
           let t = touched.get(to); if (!t) touched.set(to, t = {owner:to, item:tr.item, ends:[false, false], pads:[null, null]});
-          for (const e of [0, 1]) { const p = pts[e ? pts.length - 1 : 0]; if (!t.ends[e] && fdist(W, f, p[0], p[1], p[0], p[1]) <= tol) { t.ends[e] = true; if (rec.parent && rec.item) t.pads[e] = {part:rec.parent.id, number:rec.item.number}; } }
+          for (const e of [0, 1]) { const p = pts[e ? pts.length - 1 : 0]; if (!t.ends[e] && fdist(W, f, p[0], p[1], p[0], p[1]) <= tol) { t.ends[e] = true; t.pads[e] = {part:(rec.parent || rec).id, number:rec.parent ? rec.item?.number : null}; } }
         }
       }
     }
@@ -4026,8 +4053,9 @@ globalThis.WaffleRouter = (() => {
       if (rigid.length) parts.push(rigid.length + " moved with parts");
       if (locked.length) parts.push(locked.length + " locked");
       if (bad) parts.push(bad + " with violations");
+      parts.push(...left);
       return {preview:[], pushed, hidden, vias:[], status, mode:"drag", modeName:"Drag re-route", statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Partly re-routed" : "Violation",
-        statusText:conns.length || rigid.length ? "Drag re-route · " + parts.join(" · ") + " · " + ms.toFixed(1) + " ms" : "",
+        statusText:conns.length || rigid.length || left.length ? "Drag re-route · " + parts.join(" · ") + " · " + ms.toFixed(1) + " ms" : "",
         routed, rubber, rigid:rigid.length, locked:locked.slice(), connections:conns.length, ms, setupMs,
         plan:{add:[], remove:[], modify}};
     }
@@ -4038,6 +4066,7 @@ globalThis.WaffleRouter = (() => {
       if (!it || origin.has(it.id)) continue;
       origin.set(it.id, finite(it.x) ? [it.x, it.y] : null);
     }
+    const ends = o.ends || conns, left = leftBehind(ends, new Set([...conns.map(c => c.item.id), ...rigid.map(k => W.owners[k].item.id)]));
     const trackFrom = new Map(moving.map(k => W.owners[k]).filter(r => !r.parent && Array.isArray(r.item?.points)).map(r => [r.item.id, r.item.points.map(p => [p[0], p[1]])]));
     const rigidFrom = new Map(rigid.map(k => [k, W.owners[k].item.points.map(p => [p[0], p[1]])]));
     function finish() {
@@ -4056,40 +4085,20 @@ globalThis.WaffleRouter = (() => {
         const out = delta ? api.move(delta) : last ? last.out : api.move([0, 0]);
         finish();
         const plan = out.plan;
-        return {add:plan.add, remove:plan.remove, modify:plan.modify, routed:out.routed, rubber:out.rubber, rigid:out.rigid, status:out.status};
+        return {add:plan.add, remove:plan.remove, modify:plan.modify, routed:out.routed, rubber:out.rubber, rigid:out.rigid, status:out.status, ...(left.length && {message:left[0] + "."})};
       },
       cancel() { finish(); last = null; },
-      // The moved parts changed footprint mid-drag (flipped to the other side): rebuild the
-      // session from the drag start on the new geometry. Each re-routed track keeps its pin:
-      // its pad end goes to the same pin's new pad while that pad is still on the track's
-      // layer; otherwise the track stays where it was (an open the ratsnest shows), never on
-      // another pin. Returns the preview at the current offset.
+      // The dragged objects turned or changed side in the hand: ends this session and returns the one that
+      // continues it, from the drag's start on the new geometry (atDragStart) and at the same offset.
       restart(board2 = board, defs2 = defs) {
         if (!alive) throw Error("This drag session has ended.");
-        const delta = last ? [last.dx, last.dy] : [0, 0], byId = new Map(board2.items.map(i => [i.id, i])), saved = [];
-        const put = (it, k, v) => { saved.push([it, k, it[k]]); it[k] = v; };
-        for (const [id, at] of origin) { const it = byId.get(id); if (it && at) { put(it, "x", at[0]); put(it, "y", at[1]); } }
-        for (const [id, pts] of trackFrom) { const it = byId.get(id); if (it) put(it, "points", pts.map(p => [p[0], p[1]])); }
-        for (const c of conns) {
-          const part = c.pad && byId.get(c.pad.part);
-          const fp = part && Waffle.placedFootprint(defs2, part);
-          const pad = fp?.pads?.find(p => String(p.number) === String(c.pad.number));
-          if (!pad) continue;
-          const layer = globalThis.WafflePCBAppearance?.padLayer ? WafflePCBAppearance.padLayer(part, pad) : (pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top"));
-          if (layer !== "Multi" && layer !== c.layer) continue;
-          const pts = c.item.points.map(p => [p[0], p[1]]);
-          pts[c.reversed ? pts.length - 1 : 0] = globalThis.Waffle.world([pad.x, pad.y], part);
-          put(c.item, "points", pts);
-        }
+        const delta = /** @type {[number, number]} */ (last ? [last.dx, last.dy] : [0, 0]), live = atDragStart(board2, defs2, ids, delta, ends);
         finish(); last = null;
         let next;
-        try { next = dragSession(board2, defs2, [...ids], {...o, world:undefined, revision:undefined, enabled, maxConnections:maxConn}); }
-        finally { for (let k = saved.length - 1; k >= 0; k--) saved[k][0][saved[k][1]] = saved[k][2]; invalidate(board2); }
-        for (const k of ["move", "setEnabled", "setMaxConnections", "commit", "cancel", "restart"]) api[k] = next[k];
-        api.world = next.world;
-        Object.defineProperty(api, "state", {get:() => next.state, configurable:true, enumerable:true});
-        Object.defineProperty(api, "alive", {get:() => next.alive, configurable:true, enumerable:true});
-        return next.move(delta);
+        try { next = dragSession(board2, defs2, [...ids], {...o, ends, world:undefined, revision:undefined, enabled, maxConnections:maxConn}); }
+        finally { live(); invalidate(board2); }
+        next.move(delta);
+        return next;
       },
       get alive() { return alive; },
       world:W
@@ -4660,7 +4669,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {clock, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, copyFeature, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {clock, atDragStart, leftBehind, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, copyFeature, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,

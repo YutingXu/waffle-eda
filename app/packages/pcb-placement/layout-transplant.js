@@ -864,15 +864,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     };
   }
 
-  // ------------------------------------------------------------------ geometry transform helpers (delegating to Waffle.boardTransform / transformItem)
-  function defaultBoardLayer(item) {
-    if (globalThis.WafflePCBAppearance?.boardLayer) return WafflePCBAppearance.boardLayer(item);
-    if (item.layer) return item.layer;
-    if (item.kind === "label") return "Silk";
-    if (item.kind === "pad") return (item.drill || 0) > 0 ? "Multi" : "Top";
-    return item.layer;
-  }
-
+  // ------------------------------------------------------------------ layers of the copied items
   function remapItemLayersPreMirror(item, rawMapping) {
     const mapLayer = l => (l && Object.hasOwn(rawMapping, l)) ? rawMapping[l] : l;
     if (item.layer) item.layer = mapLayer(item.layer);
@@ -902,37 +894,6 @@ globalThis.WaffleLayoutTransplant = (() => {
     for (const s of fp.shapes || []) {
       if (s.layer) s.layer = mapLayer(s.layer);
     }
-  }
-
-  function mirrorPartAnnotations(part) {
-    const flipOff = o => {
-      if (Array.isArray(o) && o.length >= 2) return [-o[0], o[1]];
-      if (o && typeof o === "object" && finite(o.x) && finite(o.y)) return {...o, x: -o.x};
-      return o;
-    };
-    if (part.refAt) part.refAt = flipOff(part.refAt);
-    if (part.valueAt) part.valueAt = flipOff(part.valueAt);
-    if (part.designator && typeof part.designator === "object") {
-      if (finite(part.designator.x)) part.designator.x = -part.designator.x;
-      if (part.designator.mirrored != null) part.designator.mirrored = !part.designator.mirrored;
-    }
-    for (const key of ["boardLabels", "hiddenBoardLabels"]) {
-      if (Array.isArray(part[key])) {
-        part[key] = part[key].map(lbl => {
-          const c = {...lbl};
-          if (finite(c.x)) c.x = -c.x;
-          c.mirrored = !c.mirrored;
-          return c;
-        });
-      }
-    }
-  }
-
-  function transformItemGeometry(item, xform) {
-    const out = A().transformItem(item, xform, defaultBoardLayer);
-    if (xform.mirror && out.kind === "label") out.mirrored = !out.mirrored;
-    if (xform.mirror && out.dimension && finite(out.dimension.offset)) out.dimension = {...out.dimension, offset: -out.dimension.offset};
-    return out;
   }
 
   // ------------------------------------------------------------------ layer mapping
@@ -1716,20 +1677,8 @@ globalThis.WaffleLayoutTransplant = (() => {
       const q = placeFn([src.x, src.y]);
       const srcBottom = src.layer === "Bottom";
       const wantBottom = flipSide ? !srcBottom : srcBottom;
-      const curBottom = targetPart.layer === "Bottom";
-      if (wantBottom !== curBottom && globalThis.WafflePCBEdit?.counterpart) {
-        const curDef = targetDefs.get(targetPart.def);
-        if (curDef?.footprint) {
-          const other = WafflePCBEdit.counterpart(targetProject, curDef, null, {inner: layerInfo.innerCount});
-          targetDefs.set(other.id, other);
-          targetPart.def = other.id;
-        }
-        mirrorPartAnnotations(targetPart);
-      }
-      targetPart.x = q[0];
-      targetPart.y = q[1];
-      targetPart.angle = normAngle((flipSide ? -(src.angle || 0) : (src.angle || 0)) + rotation);
-      if (wantBottom) targetPart.layer = "Bottom"; else delete targetPart.layer;
+      const to = {side: wantBottom ? "Bottom" : "Top", x: q[0], y: q[1], angle: normAngle((flipSide ? -(src.angle || 0) : (src.angle || 0)) + rotation)};
+      WafflePCBEdit.applyTransform(targetDoc, targetProject, WafflePCBEdit.placePlan(targetDoc, targetDefs, [{id: targetPart.id, to}]), targetDefs);
       if (src.unionId != null) targetPart.unionId = regroup(unionIds, src.unionId);
       if (lock) targetPart.locked = true;
       transplantedPartIds.push(targetPart.id);
@@ -1748,11 +1697,8 @@ globalThis.WaffleLayoutTransplant = (() => {
       const srcBottom = src.layer === "Bottom";
       const wantBottom = flipSide ? !srcBottom : srcBottom;
       copy.def = ensureDef(src.def, flipSide);
-      copy = transformItemGeometry(copy, xform);
-      if (flipSide) {
-        mirrorPartAnnotations(copy);
-        if (copy.mirror) delete copy.mirror;
-      }
+      copy = A().transformItem(copy, xform, WafflePCBAppearance.boardLayer);
+      if (flipSide && copy.mirror) delete copy.mirror;
       if (wantBottom) copy.layer = "Bottom"; else delete copy.layer;
       if (copy.groupId != null) copy.groupId = regroup(groupIds, copy.groupId);
       if (copy.unionId != null) copy.unionId = regroup(unionIds, copy.unionId);
@@ -1791,7 +1737,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       const origLayer = copy.layer;
       // First apply source->target copper layer mapping (pre-mirror), then delegate full geometry + mirror transform to Waffle.transformItem.
       remapItemLayersPreMirror(copy, layerInfo.rawMapping);
-      copy = transformItemGeometry(copy, xform);
+      copy = A().transformItem(copy, xform, WafflePCBAppearance.boardLayer);
       if (copy.kind === "via") {
         if (normalizeViaSpan(copy)) counts.collapsed_vias++;
         counts.vias++;

@@ -11,7 +11,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
     label: "Texts", note: "Notes", textframe: "Text frames", frame: "Frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations",
     compilemask: "Compile masks", blanket: "Blankets", directive: "Directives", harnessconnector: "Harness connectors", signalharness: "Signal harnesses"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
-    const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
+    const {isLocked, applyLock, lockPlan, applyTransform, transformPlan, hintOf, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
     const renderKeepoutRestrictions = (parent, items) => WaffleNavCommon.renderKeepoutRestrictions(
       parent, items, (key, on) => ctx.edit(() => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on), undefined, items), {doc: parent.ownerDocument}
@@ -32,11 +32,11 @@ globalThis.WafflePCBSelectionInspector = (() => {
       let side = isBottom(item) ? "Bottom" : "Top", sides = null;
       if (placed) {
         const go = () => {
-          const doc = ctx.doc(); let changed = [], library = [];
+          const doc = ctx.doc(), plan = transformPlan(doc, ctx.defs(), [item.id], {mirror:true}); let changed;
           ctx.edit(() => {
-            const plan = flipPlan(doc, ctx.defs(), [item.id], {about:"each"}), parts = applyFlip(doc, ctx.project(), plan, ctx.defs());
-            changed = parts.concat(ctx.afterFlip?.(parts.map(p => p.id)) || []); library = plan.library;
-          }, undefined, () => [{doc, items:changed, library}]);
+            changed = applyTransform(doc, ctx.project(), plan, ctx.defs());
+            changed.push(...ctx.followDesignators(plan.parts));
+          }, undefined, () => [hintOf(doc, changed, plan)]);
         };
         // Side: a segmented control (docs/ui-library.md › Segmented controls). Changing side moves a placed
         // part: locked parts ask first, as drag and nudge do, and the pressed segment stays until the flip.

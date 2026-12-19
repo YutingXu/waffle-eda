@@ -1,0 +1,219 @@
+"use strict";
+// Space and L turn and flip every kind of board object in every gesture that moves one: a selection, a drag, Move
+// object and a paste, with real keys and pointer. Each result must be the plain gesture's result put through the
+// shared plan (WafflePCBEdit.transformPlan), as one undo step. Then the shared key condition: several selected
+// objects, objects that cannot turn, locked objects, and Space with nothing selected.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+
+const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
+const DEF = {id: "d1", name: "R", prefix: "R", symbol: {pins: [], shapes: []}, footprint: {name: "R", pads: [
+  {number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}],
+  shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2, -1], [2, 1]], width: .15}]}};
+const arc = {c: [20, 20], r: 3, start: 0, end: 90, ccw: true};
+const arcPoints = Array.from({length: 16}, (_, k) => { const a = k * 6 * Math.PI / 180; return [+(20 + 3 * Math.cos(a)).toFixed(6), +(20 - 3 * Math.sin(a)).toFixed(6)]; });
+// kind: [item, the point a drag takes hold of]
+const KINDS = {
+  component: [{kind: "part", def: "d1", ref: "R1", value: "", x: 20, y: 20, angle: 0, showRef: false, pinNets: {}}, [20, 20]],
+  track: [{kind: "track", layer: "Top", width: .4, net: "", points: [[18, 20], [22, 20], [24, 22]]}, [20, 20]],
+  "arc track": [{kind: "track", layer: "Top", width: .4, net: "", points: arcPoints, arc}, [23, 20]],
+  via: [{kind: "via", x: 20, y: 20, diameter: 1.2, drill: .4, net: "", fromLayer: "Top", toLayer: "Inner 1"}, [20, 20]],
+  pad: [{kind: "pad", number: "1", x: 20, y: 20, w: 2, h: 1, angle: 0, shape: "rect", layer: "Top", net: "", drill: 0}, [20, 20]],
+  region: [{kind: "graphic", closed: true, fill: true, width: 0, layer: "Top mask", points: [[18, 18], [22, 18], [22, 21]]}, [21, 19]],
+  line: [{kind: "graphic", layer: "Silk", width: .4, points: [[18, 20], [23, 20]]}, [20, 20]],
+  text: [{kind: "label", x: 20, y: 20, angle: 0, size: 2, text: "AB", layer: "Silk"}, [20.5, 19.5]],
+  dimension: [{kind: "graphic", layer: "Mechanical 2", width: .1, points: [[18, 20], [24, 20]], dimension: {type: "linear", dir: "h", offset: -3, textHeight: 1, units: "mm", export: true}}, [19.5, 17]]
+};
+const KEYS = {Space: {turn: -90}, l: {mirror: true}};
+const FROM = [20, 20], TO = [30, 24];
+
+module.exports = async function run(browser) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.setDefaultTimeout(15000);
+  try {
+    await page.addInitScript(() => {
+      globalThis.ATRIUM_UNDO_VERIFY = "throw";
+      localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never"}}));
+    });
+    await page.goto(URL);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+    await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDraw", "WaffleRouter", "WaffleTeardrops", "WaffleKeymapPresets"]));
+    const frame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
+    const key = async k => { await page.keyboard.press(k); await frame(); };
+    const at = p => page.evaluate(p => { const h = WaffleNavHost, box = h.canvas().getBoundingClientRect(), s = h.view().worldToScreen(p); return [box.left + s[0], box.top + s[1]]; }, p);
+    const move = async (p, o) => { await page.mouse.move(...await at(p), o); await frame(); };
+    const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
+    const state = () => page.evaluate(() => ({items: JSON.parse(JSON.stringify(WaffleNavHost.doc().items)), steps: WaffleNavHost.undoSteps().history.length, status: document.querySelector("#status").textContent}));
+    const select = ids => page.evaluate(ids => { WaffleNavHost.select(ids, ids[0]); WaffleNavHost.canvas().focus(); }, ids);
+    async function open(items, selection = items.map(i => i.id)) {
+      await page.evaluate(async ({items, def}) => {
+        const project = Waffle.project("Turns", [def]), d = project.documents.find(x => x.kind === "pcb");
+        Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items});
+        await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(d.id);
+        const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 14}); WaffleNavHost.redraw();
+      }, {items: JSON.parse(JSON.stringify(items)), def: DEF});
+      await page.waitForFunction(ids => { WaffleNavHost.select(ids, ids[0]); return WaffleNavHost.selection().length === ids.length; }, selection);
+      await frame(); await select(selection);
+    }
+    // Each gesture runs with or without a key pressed in the middle of it, and says where its objects turn (default: their shared centre).
+    const GESTURES = {
+      selection: {async run(grab, k) { if (k === "l") await act("flip-side"); else if (k) await key(k); }},
+      drag: {async run(grab, k) {
+        const to = [grab[0] + TO[0] - FROM[0], grab[1] + TO[1] - FROM[1]];
+        await move(grab); await page.mouse.down(); await move([grab[0] + 2, grab[1] + 1]);
+        if (k) await key(k);
+        await move(to); await page.mouse.up(); await frame();
+      }},
+      "move object": {async run(grab, k) {
+        await act("move-object"); await move(grab); await page.mouse.click(...await at(grab)); await frame();
+        await move([grab[0] + 2, grab[1] + 1]); if (k) await key(k);
+        const to = [grab[0] + TO[0] - FROM[0], grab[1] + TO[1] - FROM[1]]; await move(to); await page.mouse.click(...await at(to)); await frame();
+      }},
+      paste: {about: TO, async run(grab, k) {
+        await act("copy"); await act("paste"); await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
+        await move([25, 22]); if (k) await key(k);
+        await move(TO); await page.mouse.click(...await at(TO)); await frame();
+      }}
+    };
+    // The plain result put through the shared plan.
+    const expected = (items, op) => page.evaluate(({items, op}) => {
+      const doc = {...WaffleNavHost.doc(), items}, project = {...WaffleNavHost.project(), library: JSON.parse(JSON.stringify(WaffleNavHost.project().library))}, defs = new Map(project.library.map(d => [d.id, d]));
+      const plan = WafflePCBEdit.transformPlan(doc, defs, items.map(i => i.id), op);
+      WafflePCBEdit.applyTransform(doc, project, plan, defs);
+      return JSON.parse(JSON.stringify(items));
+    }, {items, op});
+    const plain = items => items.map(({id, ref, def, link, designator, groupId, ...i}) => { if (!i.angle) delete i.angle; if (i.layer === "Top" && i.kind === "part") delete i.layer; return JSON.parse(JSON.stringify(i), (_, v) => typeof v === "number" ? Math.round(v * 1e6) / 1e6 + 0 : v); });
+    const failures = [];
+    const check = async (name, fn) => { try { await fn(); } catch (e) { failures.push(name + ": " + e.message.slice(0, 700)); await page.keyboard.press("Escape"); await page.mouse.up(); } };
+
+    for (const [kind, [item, grab]] of Object.entries(KINDS)) for (const [name, gesture] of Object.entries(GESTURES)) {
+      const result = async k => {
+        await open([{id: "x", ...item}]); const before = await state(); await gesture.run(grab, k);
+        const after = await state(), fresh = name === "paste" ? after.items.slice(1) : after.items;
+        return {before, after, items: fresh};
+      };
+      let base;
+      await check(kind + ", " + name + ", no key", async () => {
+        base = (await result()).items; assert.equal(base.length, 1);
+        if (name !== "selection") assert.notDeepEqual(name === "paste" ? base.length : plain(base), name === "paste" ? 0 : plain([item]), "the gesture moved it");
+      });
+      // A dragged track slides along its neighbours; once turned it moves as it is, like everything else.
+      if (kind === "track" && name === "drag" && base) base = [{...base[0], points: item.points.map(p => [p[0] + TO[0] - FROM[0], p[1] + TO[1] - FROM[1]])}];
+      if (base) for (const [k, op] of Object.entries(KEYS)) await check(kind + ", " + name + ", " + k, async () => {
+        const {before, after, items} = await result(k);
+        assert.deepEqual(plain(items), plain(await expected(base, {...op, ...(gesture.about && {about: gesture.about})})));
+        assert.equal(after.steps, before.steps + 1, "one undo step");
+        await act("undo"); assert.deepEqual((await state()).items, before.items, "undo restores the board");
+        await act("redo"); assert.deepEqual((await state()).items, after.items, "redo brings it back");
+      });
+    }
+
+    const via = (id, x, extra) => ({id, kind: "via", x, y: 20, diameter: 1.2, drill: .4, net: "", ...extra}), two = [via("a", 20), via("b", 26)];
+    const places = async () => (await state()).items.map(i => [i.x, i.y]);
+    await check("several objects turn about their shared centre", async () => { await open(two); await key("Space"); assert.deepEqual(await places(), [[23, 23], [23, 17]]); });
+    await check("four turns while dragging several give the plain drag", async () => {
+      await open(two); await move([20, 20]); await page.mouse.down(); await move([22, 21]);
+      for (let k = 0; k < 4; k++) await key("Space");
+      await move([25, 20]); await page.mouse.up(); await frame(); assert.deepEqual(await places(), [[25, 20], [31, 20]]);
+    });
+    await check("a selection held by Move selection turns before it has moved", async () => {
+      await open(two); await move([20, 20]); await act("move-selection"); await page.waitForFunction(() => /click the reference point/.test(document.querySelector("#status").textContent)); await page.mouse.click(...await at([20, 20])); await page.waitForFunction(() => WaffleNavHost.drag()?.sticky); await key("Space"); await move([21, 20]); await page.mouse.click(...await at([21, 20])); await frame();
+      const [a, b] = await places(); assert.deepEqual([b[0] - a[0], b[1] - a[1]], [0, -6]);
+    });
+    await check("a locked object is refused whole", async () => {
+      await open([via("a", 20, {locked: true}), via("b", 26)]); await key("Space"); await act("flip-side"); const s = await state();
+      assert.deepEqual(s.items.map(i => [i.x, i.y]), [[20, 20], [26, 20]]); assert.equal(s.steps, 0); assert.match(s.status, /lock/i);
+    });
+    await check("a kept dimension is named", async () => {
+      const dim = {...KINDS.dimension[0], id: "d", points: [[20, 20], [26, 20]]}; dim.dimension = {...dim.dimension, refs: [{id: "a", at: [20, 20]}, {id: "b", at: [26, 20]}]};
+      await open([...two, dim], ["a", "d"]); await act("flip-side"); assert.match((await state()).status, /1 object flipped\. 1 dimension kept: it is attached to objects outside the selection\./);
+    });
+    await check("Space pans when nothing would turn", async () => {
+      await open(two); await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.canvas().focus(); }); const before = await state();
+      await page.keyboard.down("Space"); await frame(); const camera = () => page.evaluate(() => WaffleNavHost.view().camera().cx), from = await camera();
+      await move([40, 20]); await page.mouse.down(); await page.mouse.move(...(await at([40, 20])).map(v => v + 60)); await page.mouse.up(); await page.keyboard.up("Space"); await frame();
+      assert.deepEqual((await state()).items, before.items); assert.notEqual(await camera(), from, "the drag panned the view");
+    });
+    await check("the rotate key of every shortcut set turns two vias, and a dragged pair", async () => {
+      for (const [preset, k] of [["altium", "Space"], ["classic", "Space"], ["kicad", "r"], ["allegro", "Control+r"], ["modern", "Meta+r"], ["rts", "Space"]]) {
+        await page.evaluate(p => WaffleKeymap.setPreset(p), preset);
+        await open(two); await key(k); assert.equal((await places())[0][0], 23, preset + " at rest");
+        await open(two); await move([20, 20]); await page.mouse.down(); await move([22, 21]); await key(k); await move([25, 20]); await page.mouse.up(); await frame();
+        const [a, b] = await places(); assert.equal(a[0], b[0], preset + " while dragging");
+        await open(two); await GESTURES.paste.run([0, 0], k); const copies = (await places()).slice(2); assert.equal(copies.length, 2); assert.equal(copies[0][0], copies[1][0], preset + " while pasting");
+      }
+      await page.evaluate(() => WaffleKeymap.setPreset("altium"));
+    });
+    await check("the tracks of a part turned or flipped while dragged end on its pads, or are said to be left", async () => {
+      const part = {...KINDS.component[0], id: "r", pinNets: {1: "A", 2: "B"}}, track = (id, net, points) => ({id, kind: "track", layer: "Top", width: .25, net, points});
+      const tracks = [track("ta", "A", [[8, 20], [19, 20]]), track("tb", "B", [[21.5, 20], [34, 20]])];
+      for (const [keys, follow, angle, side] of [[["Space"], true, 270], [["Space", "Space"], true, 180], [["Space", "Space", "Space"], true, 90], [["l"], false, 0, "Bottom"], [["l", "Space"], false, 270, "Bottom"], [["l", "l"], true, 0]]) {
+        await open([part, ...tracks], ["r"]); await move([20, 20]); await page.mouse.down(); await move([21, 21]);
+        for (const k of keys) await key(k);
+        await move([24, 25]); await page.mouse.up(); await page.waitForFunction(() => !WaffleNavHost.drag());
+        const ends = await page.evaluate(() => {
+          const h = WaffleNavHost, d = h.doc(), part = d.items.find(i => i.id === "r"), def = h.defs().get(part.def), layer = n => WafflePCBAppearance.padLayer(part, def.footprint.pads.find(p => p.number === n));
+          return Waffle.pins(part, def, "pcb").map(p => ({at: p.at, layer: layer(p.number), tracks: d.items.filter(i => i.kind === "track" && i.net === part.pinNets[p.number])}));
+        });
+        const label = keys.join(" "), s = await state(), held = s.items.find(i => i.id === "r");
+        assert.deepEqual([held.x, held.y, held.angle, held.layer], [24, 25, angle, side], label);
+        for (const pad of ends) {
+          const on = pad.tracks.some(t => t.layer === pad.layer && [t.points[0], t.points.at(-1)].some(q => Math.hypot(q[0] - pad.at[0], q[1] - pad.at[1]) < 1e-6));
+          assert.equal(on, follow, label + ": " + JSON.stringify(pad));
+        }
+        if (!follow) { assert.match(s.status, /2 tracks left behind/, label); assert.deepEqual(s.items.filter(i => i.kind === "track"), tracks, label + ": what is left is untouched"); }
+        assert.equal(s.steps, 1, label);
+      }
+    });
+    await check("a layout block on the cursor turns, flips and places; the keys leave the board's own objects alone", async () => {
+      await open([{...KINDS.component[0], id: "r"}, via("v", 24)], ["r"]);
+      await page.evaluate(async () => { const h = WaffleNavHost, B = await WaffleLazy.need("WaffleBlocks"); h.project().layoutBlocks = [{...B.capture(h.doc(), h.defs(), [17, 17], [25, 23], "Cell"), id: "block-1"}]; });
+      const before = (await state()).items;
+      await act("blocks"); const row = page.getByRole("dialog", {name: "Layout blocks"}).locator(".ui-row").first(); await row.hover(); await row.getByRole("button", {name: "Place", exact: true}).click();
+      await page.getByRole("button", {name: "Choose position"}).click(); await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
+      await move([40, 20]); await key("Space"); await key("l"); await key("Delete");
+      assert.deepEqual((await state()).items, before, "nothing on the board changed");
+      await page.mouse.click(...await at([40, 20])); await frame();
+      const s = await state(), [part, dot] = s.items.slice(2); assert.deepEqual(s.items.slice(0, 2), before); assert.equal(s.steps, 1);
+      assert.equal(part.layer, "Bottom"); assert.deepEqual([part.x - 40, part.y - 20, part.angle], [-3, -3, 90]); assert.deepEqual([dot.x - 40, dot.y - 20], [-3, -7]);
+    });
+    await check("a rubber stamp keeps its turn for the next copy", async () => {
+      await open(two); await act("rubber-stamp"); await page.waitForFunction(() => WaffleNavHost.tool() === "paste"); await move([30, 10]); await key("Space");
+      for (const p of [[30, 10], [40, 10]]) { await move(p); await page.mouse.click(...await at(p)); await frame(); }
+      await page.keyboard.press("Escape"); const all = await places(); assert.equal(all.length, 6); assert.equal(all[2][0], all[3][0]); assert.equal(all[4][0], all[5][0]);
+    });
+    await check("panning keeps the turn of what is on the cursor", async () => {
+      await open(two); await act("copy"); await act("paste"); await page.waitForFunction(() => WaffleNavHost.tool() === "paste"); await move([30, 10]); await key("Space");
+      await page.mouse.down({button: "middle"}); await page.mouse.move(700, 500); await page.mouse.up({button: "middle"}); await frame();
+      await move([30, 10]); await page.mouse.click(...await at([30, 10])); await frame(); const all = await places(); assert.equal(all[2][0], all[3][0]);
+    });
+    await check("a copy dragged out by touch turns and flips on the way; the original stays", async () => {
+      await open([{...KINDS.component[0], id: "r"}], ["r"]); const before = (await state()).items;
+      await page.evaluate(() => WaffleLazy.need(["WaffleEditSelection", "WafflePastePlan"]));
+      const touch = async (type, p) => { const [x, y] = await at(p); await page.evaluate(([type, x, y]) => WaffleNavHost.canvas().dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 9, pointerType: "touch", isPrimary: true, ctrlKey: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y})), [type, x, y]); await frame(); };
+      await touch("pointerdown", [20, 20]); await touch("pointermove", [22, 22]); await page.waitForFunction(() => WaffleNavHost.drag()?.copy?.plan);
+      await key("Space"); await key("l"); await touch("pointermove", [30, 25]); await touch("pointerup", [30, 25]); await page.waitForFunction(() => !WaffleNavHost.drag());
+      const s = await state(); assert.deepEqual(s.items.slice(0, 1), before); assert.equal(s.items.length, 2); assert.equal(s.steps, 1);
+      assert.deepEqual([s.items[1].x, s.items[1].y, s.items[1].angle, s.items[1].layer], [30, 25, 90, "Bottom"]);
+    });
+    await check("the 3D view turns and flips two components as the 2D board does, once, and keeps what it refuses", async () => {
+      const r = (id, x, extra) => ({...KINDS.component[0], id, ref: id, x, ...extra}), pair = [r("R1", 20), r("R2", 27)], poses = s => s.items.map(i => [i.x, i.y, i.angle, i.layer, i.def === "d1"]);
+      const open3D = async () => { await act("view-3d"); await page.waitForFunction(() => { const v = [...globalThis.Waffle3D?.viewers.values() || []][0]; return v?.stats && !v.pending(); }, null, {timeout: 60000}); await page.evaluate(() => WaffleLazy.need("WaffleView3DEdit")); await page.locator(".v3d-canvas").focus(); };
+      const results = [];
+      for (const in3D of [false, true]) {
+        await open(pair); if (in3D) await open3D();
+        for (const k of ["Space", "l"]) { if (k === "l" && !in3D) await act("flip-side"); else await key(k); results.push(await state()); }
+        if (in3D) await act("view-2d");
+      }
+      assert.deepEqual(results.slice(2).map(poses), results.slice(0, 2).map(poses)); assert.deepEqual(results.map(r => r.steps), [1, 2, 1, 2]);
+      await open([r("R1", 20, {locked: true})]); await open3D(); await key("Space"); await key("l"); const s = await state(); await act("view-2d");
+      assert.equal(s.steps, 0); assert.equal(s.items[0].angle, 0);
+    });
+    assert.deepEqual(failures, []);
+    assert.deepEqual(errors, []);
+    console.log("ok board transform: " + Object.keys(KINDS).length + " kinds × " + Object.keys(GESTURES).length + " gestures × rotate and flip, shared centre, locks, kept dimensions, pan, shortcut sets, 3D");
+  } finally { await page.close(); }
+};
