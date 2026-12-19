@@ -662,7 +662,7 @@ globalThis.WaffleDRCFixes = (() => {
     const lib = new Map();
     if (fix.lib) { const def = project.library.find(x => x.id === fix.lib); if (def) lib.set(fix.lib, def); }
     const r = fix.run(doc, lib);
-    if (r && !r.changed) throw Error(E().resultText(r));
+    if (r && !r.changed) throw Object.assign(Error(E().resultText(r)), {quiet: true});
   }
 
   // ------------------------------------------------------------------ UI
