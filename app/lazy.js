@@ -965,8 +965,8 @@ globalThis.WaffleLazy = (() => {
     WaffleMultichannel: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
       ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
     WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"]],
-    WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb"],
-      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb"]],
+    WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb", "document"],
+      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb", "document"]],
     WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
       ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"]),
     WafflePCBAnnotate: [["pcb-annotate", "pcb-annotate", "Positional re-annotate PCB…", "Tools", null, "pcb"],
@@ -1022,8 +1022,8 @@ globalThis.WaffleLazy = (() => {
     if (!K?.registerCommand) return;
     for (const [name, list] of Object.entries(COMMANDS)) {
       if (globalThis[name] != null) continue;
-      for (const [id, action, title, category, key, when] of list) {
-        try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
+      for (const [id, action, title, category, key, when, edits] of list) {
+        try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
       }
     }
     for (const [id, title, category, keys, focus, extra] of LIST_COMMANDS) {

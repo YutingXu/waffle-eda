@@ -4558,7 +4558,6 @@
   "status.enter_min_max_preferred_current_or_a_gap": "Enter min, max, preferred, current or a gap.",
   "status.grid": "Grid {value}",
   "status.import_cancelled": "Import cancelled.",
-  "status.layer_changed_click_to_start_a_new_route": "Layer changed. Click to start a new route.",
   "status.layer_controls_are_for_board_layouts": "Layer controls are for board layouts.",
   "status.length_tuning_cancelled": "Length tuning cancelled.",
   "status.loading_3d_view_more": "Loading 3D view…",

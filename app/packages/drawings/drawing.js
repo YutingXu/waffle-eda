@@ -1225,6 +1225,7 @@ globalThis.WaffleDrawing = (() => {
     const t = TOOLS[action];
     if (t[0] === "callout" && !d.drawing.notes.length) { H.info("Add a note first (Properties › Notes)."); return; }
     if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing view…)."); return; }
+    H.settle();
     setTool(t[0], t[1]);
   }
   function pointerSheet(e, d) {

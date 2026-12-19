@@ -10389,6 +10389,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
     const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
     if(!picked.length){host.info?.("Select a polygon pour to repour. Repour all repours every pour.");return;}
+    host.settle?.();
     const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
     let r;
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}

@@ -2448,7 +2448,7 @@ globalThis.WaffleBusRoute = (() => {
     for (const [action, title, key] of KEYS) try { const id = "bus:" + action.slice(4); if (!K.command?.(id)) K.registerCommand({id, title, category: "Routing", action, when, defaultKeys: [{key, when}]}); } catch { /* registered */ }
     for (const [id, action, title, category, key] of [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M"], ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null],
       ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null]])
-      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, when: "pcb", defaultKeys: key ? [key] : []}); } catch { /* registered */ }
+      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits: "document", when: "pcb", defaultKeys: key ? [key] : []}); } catch { /* registered */ }
   }
   registerKeys();
   globalThis.WaffleNavCommon?.ready?.(attach);

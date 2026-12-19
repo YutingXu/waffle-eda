@@ -17,7 +17,7 @@ const BOARD = [part("j1", "J1", 10, 10), part("j2", "J2", 45, 10), ...[3, 4, 5].
 module.exports = async function liveTools(browser) {
   const page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
   const errors = [], failures = []; let checks = 0;
-  page.on("pageerror", e => errors.push(e.message));
+  page.on("pageerror", e => { if (!/document is sandboxed/.test(e.message)) errors.push(e.message); });  // (a script's own frame)
   const only = process.env.LIVE_TOOLS_ONLY && new RegExp(process.env.LIVE_TOOLS_ONLY);
   const check = async (name, run) => {
     if (only && !only.test(name)) return;
@@ -81,6 +81,11 @@ module.exports = async function liveTools(browser) {
     "WaffleKeymapPresets", "WaffleDrawing", "WaffleRooms", "WafflePastePlan", "Waffle3D"].filter(n => WaffleLazy.modules().includes(n))).then(() => WaffleLazy.need("WaffleCommandBar")));
 
   // ------------------------------------------------------------ a live operation, and each way of leaving it
+  const coldLoad = async () => {
+    const a = await page.evaluate(() => ["teardrops", "fanout", "autoroute-all", "annotate-quiet"].find(a => { const n = WaffleLazy.forAction(a, "pcb"); return n && !WaffleLazy.has(n); })); assert.ok(a, "control: a command whose module is not loaded");
+    await act(a, 50); await page.waitForFunction(a => WaffleLazy.has(WaffleLazy.forAction(a, "pcb")), a); await wait(400); const said = await status();
+    await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close())); await key("Escape"); assert.doesNotMatch(said, /Loading/);
+  };
   // start(laid), kept: how many objects leaving adds, says: the message when something was laid.
   const OPS = {
     single:{start:route("route", 10), kept:1, says:/Track placed/},
@@ -100,6 +105,7 @@ module.exports = async function liveTools(browser) {
     arc:{start:draw("pcb-arc-center", L2), kept:0, says:/unfinished shape was discarded|Cancelled/},
     slice:{start:draw("polygon-slice", [[1, 25], [25, 25]], [POUR]), kept:0, says:/unfinished shape was discarded|Cancelled/, rightClick:1}
   };
+  await check("a command that loads its module after ending a route leaves no Loading message", async () => { await OPS.single.start(true); await coldLoad(); });
   const other = name => page.evaluate(() => { const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.id !== h.doc().id).id); });
   const EXITS = {
     Escape:() => key("Escape", 150),
@@ -219,10 +225,73 @@ module.exports = async function liveTools(browser) {
     await OPS.bus.start(false); assert.equal(await page.evaluate(() => WaffleNavHost.selection().length), 0);
   });
   await check("a command that edits finishes a drawing first", async () => {
-    await OPS.region.start(true); const depth = await steps();
-    await page.evaluate(() => { const h = WaffleNavHost, v = h.doc().items.find(i => i.id === "v"); h.edit(() => { v.x = 51; }, undefined, [v]); });
-    assert.equal(await steps(), depth + 2, "the region, then the edit"); assert.equal(await size(), 2);
-    await key("Escape"); await key("Escape"); await undo(); assert.equal(await point("v"), "[50,30]"); assert.equal(await size(), 2);
+    await OPS.region.start(true); const depth = await steps(), kinds = () => page.evaluate(() => WaffleNavHost.doc().items.map(i => i.kind).join());
+    await act("unroute-all", 300);
+    assert.equal(await steps(), depth + 2, "the region, then the command"); assert.equal(await kinds(), "graphic");
+    await undo(); assert.equal(await kinds(), "via,graphic"); await undo(); assert.equal(await kinds(), "via");
+  });
+
+  // ------------------------------------------------------------ edits nobody made at the canvas: the operation goes on
+  // (A refill that lands, a script and MCP all arrive as host.edit; a script and MCP name their scope.)
+  const background = {
+    "a refill or another late edit":() => page.evaluate(() => { const h = WaffleNavHost, v = h.doc().items.find(i => i.id === "v"); h.edit(() => { v.x = 51; }, undefined, [v]); }),
+    "a script's edit":() => page.evaluate(() => { const h = WaffleNavHost, v = h.doc().items.find(i => i.id === "v"); h.edit(() => { v.x = 51; }, "Script", [v], {documents:[h.doc().id]}); }),
+    "an edit of another document":() => page.evaluate(() => { const h = WaffleNavHost, d = h.project().documents.find(d => d.id !== h.doc().id), w = {id:"w9", kind:"wire", points:[[0, 0], [5, 0]]};
+      h.edit(() => { d.items.push(w); }, "Script", [{doc:d, items:[w]}], {documents:[d.id]}); })
+  };
+  const withVia = op => async laid => { BOARD.push({...VIA}); try { await OPS[op].start(laid); } finally { BOARD.pop(); } };
+  for (const [op, start, kept] of [["single", withVia("single"), 1], ["bus", withVia("bus"), 3], ["region", OPS.region.start, 1], ["pour", OPS.pour.start, 1]])
+    for (const [name, edit] of Object.entries(background)) await check(op + ": " + name + " leaves it running", async () => {
+      await start(true); const n = await size(), depth = await steps();
+      await edit(); await wait(60);
+      assert.ok(await live(), "still under way; " + await status()); assert.equal(await steps(), depth + 1, "only the edit");
+      const extra = await size() - n; await act("select"); assert.equal(await size(), n + extra + kept); assert.equal(await steps(), depth + 2);
+    });
+  await check("a script's second edit does not take the route laid between into its step", async () => {
+    await withVia("single")(false); await act("select");
+    const edit = (x, previous) => page.evaluate(([x, previous]) => { const h = WaffleNavHost, v = h.doc().items.find(i => i.id === "v");
+      const r = h.edit(() => { v.x = x; }, "Script", [v], {documents:[h.doc().id], previous:previous ? globalThis.__checkpoint : undefined}); globalThis.__checkpoint = r.checkpoint; return r.amended; }, [x, previous]);
+    await edit(51, false); const n = await size(), depth = await steps();
+    await act("route", 150); await click([10, 10]); await click([20, 10]); await click([24, 16]); await move([30, 16]);
+    await edit(52, true); await act("select"); assert.equal(await size(), n + 1);
+    for (let k = await steps() - depth; k > 0; k--) { const v = await point("v"), had = await size(); await undo(); assert.ok(await size() === had || await point("v") === v, "one undo takes back the route or the script's edit, not both"); }
+  });
+  await check("Properties: an edit the user makes there finishes the route first", async () => {
+    await OPS.single.start(true); const depth = await steps();
+    await page.evaluate(() => { WaffleNavHost.select(["j1"], "j1"); }); await wait(150);
+    const field = page.locator('#inspector [aria-label="Comment"]').first(); await field.fill("NEW"); await field.press("Enter"); await wait(150);
+    assert.equal(await live(), false); assert.equal(await steps(), depth + 2); assert.equal(await size(), BOARD.length + 1);
+  });
+
+  // ------------------------------------------------------------ the project replaced beneath it by another window
+  const refresh = (change, same) => page.evaluate(([change, same]) => { const h = WaffleNavHost, p = JSON.parse(JSON.stringify(h.project())), d = p.documents.find(d => (d.id === h.doc().id) === same);
+    for (const c of change) Object.assign(p.documents.flatMap(d => d.items).find(i => i.id === c.id), c);
+    return h.replaceProject(p, {force:true, dirty:false, workspaceMirror:true, document:d.id}); }, [change || [], same]);
+  for (const op of ["single", "pair", "bus", "region", "line"]) await check(op + ": a refresh that shows another document drops it and says so", async () => {
+    await OPS[op].start(true); const n = await size(), depth = await steps();
+    await refresh(null, false); await wait(150);
+    assert.equal(await size(), n, "nothing is written to either document"); assert.equal(await steps(), depth); assert.equal(await live(), false);
+    assert.match(await status(), /was cancelled: the project changed in another window/);
+  });
+  await check("second window: a command under a route waits for the route to reach the writer", async () => {
+    BOARD.push(track("old", "D1", [[5, 30], [15, 30]])); try { await OPS.single.start(true); } finally { BOARD.pop(); }
+    await page.evaluate(() => {
+      const h = WaffleNavHost, C = globalThis.WaffleProjectWindowClient, copy = p => JSON.parse(JSON.stringify(p)), ids = p => p.documents.find(d => d.kind === "pcb").items.filter(i => i.kind === "track").length;
+      globalThis.__sent = []; globalThis.__client = C;
+      globalThis.WaffleProjectWindowClient = {visibleTabs:t => t, probeHere:() => false, routeProbe:() => false, ...C, isMirror:() => true, copyProject:copy, forward:() => Promise.resolve(true),
+        submit(before, after) { __sent.push([ids(before), ids(after)]); const next = copy(after);
+          setTimeout(() => h.replaceProject(next, {force:true, dirty:false, workspaceMirror:true, document:h.doc().id}), 120); return Promise.resolve(true); }};
+    });
+    try {
+      await act("unroute-all", 900);
+      assert.deepEqual(await page.evaluate(() => __sent), [[4, 5], [5, 0]], "the route, then the command on the refreshed project");
+    } finally { await page.evaluate(() => { globalThis.WaffleProjectWindowClient = __client; }); }
+  });
+  for (const t of ["via", "route"]) await check("the net typed for " + t + " goes with the tool", async () => {
+    await setup([{...VIA, net:""}]); await act(t, 200);
+    const net = page.locator('#inspector [aria-label="Net"]').first(); await net.fill("GND"); await net.press("Enter"); await wait(120);
+    assert.equal(await page.evaluate(() => document.querySelector('#inspector [aria-label="Net"]').value), "GND", "control: it is set");
+    await act("select"); await act("via", 200); await click([20, 20]); assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.at(-1).net || ""), "");
   });
 
   for (const op of ["single", "pair", "bus", "region"]) await check(op + ": the first save of a project keeps what is laid", async () => {
@@ -252,6 +321,41 @@ module.exports = async function liveTools(browser) {
     await key("p"); await key("l", 200); await page.mouse.up(); await wait(60);
     assert.equal(await point("v"), "[50,30]"); assert.doesNotMatch(await status(), /Internal error/); assert.equal(await tool(), "pcb-draw");
     for (const p of L2) await click(p); await key("Escape"); assert.equal(await size(), 2, "the tool draws");
+  });
+  // ------------------------------------------------------------ a pan inside a move: the move is still under way
+  const panInMove = async () => {
+    await setup([...BOARD, VIA], ["v"]); await act("move-selection", 200); await click([50, 30]); await move([40, 25]);
+    const s = await at([40, 25]); await page.mouse.down({button:"middle"}); await page.mouse.move(s[0] + 20, s[1] + 10, {steps:3});
+  };
+  await check("saving during a pan inside a move waits, and Escape takes the move back", async () => {
+    await panInMove();
+    await key("ControlOrMeta+s", 400); assert.match(await status(), /Saving when the move ends/);
+    assert.equal(await page.evaluate(() => { let ran = false; WaffleNavHost.afterWorkspaceGesture(() => { ran = true; }); return ran; }), false, "nothing reads the half-done move");
+    await page.mouse.up({button:"middle"}); await key("Escape", 400); assert.equal(await point("v"), "[50,30]");
+  });
+  await check("a refresh during a pan inside a move keeps what the other window did", async () => {
+    await panInMove(); await refresh([{id:"j2", value:"OTHER"}, {id:"v", x:50, y:30}], true);  // (the other window never saw the half-done move) await wait(150);
+    const now = () => page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "j2").value);
+    assert.equal(await now(), "OTHER"); await page.mouse.up({button:"middle"}); await key("Escape", 150); assert.equal(await now(), "OTHER");
+  });
+  for (const end of ["Escape", "drop"]) await check("a script's edit during a drag waits for the " + end + " and is kept", async () => {
+    await page.evaluate(() => WaffleLazy.need("WaffleExtensions")); await setup([...BOARD, VIA], ["v"]); const depth = await steps();
+    await move([50, 30]); await page.mouse.down(); await move([47, 28]); await move([44, 27]);
+    await page.evaluate(() => { globalThis.__script = WaffleExtensions.runScript('return await api.transaction("Value", tx => { tx.update("j2", {value:"EDITED"}); });').catch(e => ({error:e.message})); }); await wait(500);
+    const value = () => page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "j2").value);
+    assert.equal(await value(), "C", "it waits"); if (end === "Escape") await key("Escape"); await page.mouse.up(); await wait(400);
+    assert.equal(await value(), "EDITED", JSON.stringify(await page.evaluate(() => __script)));
+    assert.equal(await point("v") === "[50,30]", end === "Escape"); assert.equal(await steps(), depth + (end === "drop" ? 2 : 1));
+  });
+
+  // ------------------------------------------------------------ an object on the cursor
+  for (const kind of ["pcb", "schematic"]) await check(kind + ": G while placing keeps the object on the cursor", async () => {
+    await setup(kind === "pcb" ? [VIA] : [part("a", "J1", 20, 20)], [kind === "pcb" ? "v" : "a"], kind); await act("duplicate", 200); await move([25, 25]);
+    await key("g", 200); assert.equal(await tool(), "paste", await status()); await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close())); await key("Escape"); await act("select");
+  });
+  await check("undo after placing two parts in a row takes back the second", async () => {
+    await setup([], [], "schematic"); await page.evaluate(() => { const h = WaffleNavHost; h.placeDef(h.project().library[0], "schematic"); }); await wait(300);
+    await click([15, 15]); await click([25, 15]); assert.equal(await size(), 2, "control: two are placed"); await undo(); assert.equal(await size(), 1);
   });
   const holds = {
     drag:async () => { await move([50, 30]); await page.mouse.down(); await move([52, 32]); await move([54, 33]); },
@@ -391,11 +495,49 @@ module.exports = async function liveTools(browser) {
     await undo(); await undo(); assert.equal(await steps(), n); await click(P[1]); await key("Enter", 120);
     assert.equal(await lines(), 1); assert.equal(await page.evaluate(() => WaffleNavHost.doc().drawing.lines[0].points.length), 2);
   });
-  for (const [name, leave, kept] of [["Select", () => act("select"), 1], ["Escape", () => key("Escape"), 1], ["another document", () => other(), 1]])
-    await check("drawing document: " + name + " places the line and ends the tool", async () => {
+  for (const [name, leave, kept] of [["Select", () => act("select"), 1], ["Linear dimension", () => act("drawing-dim-linear"), 1], ["Line again", () => act("drawing-line"), 1], ["Escape", () => key("Escape"), 1], ["another document", () => other(), 1]])
+    await check("drawing document: " + name + " places the line", async () => {
       const P = await drawing(), n = await size(); for (const p of P.slice(0, 2)) await click(p);
-      await leave(); await wait(60); assert.equal(await size(), n + kept, await status()); assert.equal(await live(), false);
+      await leave(); await wait(60); assert.equal(await size(), n + kept, await status()); if (!/Line|Linear/.test(name)) assert.equal(await live(), false);
     });
+
+  // ------------------------------------------------------------ one grouped change is one change
+  // steps: undo steps; edits and refills: what the editor announced; then one undo puts back all of it and nothing else.
+  const GROUP = [part("j1", "J1", 10, 10), part("j2", "J2", 22, 10), VIA], DRAG = async (from, to) => { await move(from); await page.mouse.down(); await move([from[0] + 2, from[1] + 2]); await move(to); await page.mouse.up(); };
+  const FILLED = {id:"pour", kind:"polygon", layer:"Top", net:"GND", points:[[2, 2], [58, 2], [58, 38], [2, 38]], closed:true, clearance:.2};
+  const TUNED = track("long", "A", [[5, 30], [45, 30]]);
+  const CHANGES = {
+    ...Object.fromEntries(["single", "pair", "bus"].map(op => [op, [BOARD, async () => {
+      if (op === "bus") { await page.evaluate(() => WaffleNavHost.select(["s0", "s1", "s2"], "s0")); await act("route-bus", 150); await page.waitForFunction(() => !!WaffleNavHost.routeSessionNow()); }
+      else { await act(op === "pair" ? "route-diffpair" : "route", 150); await click([10, op === "pair" ? 11.27 : 10]); }
+      const y = {single:10, pair:11.27, bus:15.08}[op]; await click([20, y]); await click([24, y + 6]); await move([30, y + 6]); await key("Escape", 150); }]])),
+    "length tuning":[[TUNED], async () => { await act("length-tune", 300); await click([15, 30]); await key("Tab", 250);
+      const p = page.getByRole("dialog", {name:"Length tuning properties"}); await p.getByLabel("Target length", {exact:true}).fill("44"); await p.getByRole("button", {name:"Apply"}).click(); await wait(100);
+      await move([25, 32]); await move([40, 32]); await click([40, 32]); }],
+    outline:[[VIA], async () => { await act("pcb-region", 150); for (const p of L3) await click(p); await key("Escape", 150); }],
+    "vertex drag":[[REGION, VIA], async () => { await page.evaluate(() => WaffleNavHost.select(["g"], "g")); await wait(80); await DRAG([30, 25], [35, 30]); }],
+    "group drag":[GROUP, async () => { await page.evaluate(() => WaffleNavHost.select(["j1", "j2", "v"], "v")); await wait(60); await DRAG([50, 30], [46, 26]); }],
+    "paste of three":[GROUP, async () => { await page.evaluate(() => WaffleNavHost.select(["j1", "j2", "v"], "v")); await act("duplicate", 250); await move([30, 25]); await click([31, 26]); }]
+  };
+  const content = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project().documents.map(d => [d.items.map(i => { const {pouredAt, copperBasis, ...rest} = i; return rest; }), d.lengthTuning?.meanders?.length || 0])));
+  const quiet = async () => { let last, same = 0; for (let k = 0; k < 100 && same < 6; k++) { await wait(80); const s = await page.evaluate(() => { const h = WaffleNavHost; return JSON.stringify([__announced, h.doc().kind === "pcb" && WafflePolygonPour.stale(h.doc(), h.defs()).length]); }); same = s === last ? same + 1 : 0; last = s; } };
+  const counted = async run => { await page.evaluate(() => { __announced.length = 0; }); await run(); await quiet(); const all = await page.evaluate(() => [...__announced]); return {edits:all.filter(e => e === "edit").length, refills:all.filter(e => e === "pours").length, all}; };
+  await page.evaluate(() => { globalThis.__announced = []; WaffleNavHost.on("change", d => __announced.push(d?.source || "edit")); });
+  for (const [name, [items, run]] of Object.entries(CHANGES)) for (const command of ["single", "pair", "bus", "outline"].includes(name) ? [false, true] : [false]) await check("one change: " + name + (command ? ", ended by a command" : ""), async () => {
+    const from = command ? [...items, track("old", "B", [[5, 35], [15, 35]])] : items;
+    await setup([...from, FILLED]); await act("repour", 500); await quiet();
+    await page.evaluate(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.id === "pour"); h.edit(() => { i.name = "Earlier"; }, undefined, [i]); }); await quiet();
+    const before = await content(), depth = await steps();
+    if (command) {
+      const c = await counted(async () => { const press = page.keyboard.press; page.keyboard.press = k => k === "Escape" ? act("unroute-all", 300) : press.call(page.keyboard, k); try { await run(); } finally { page.keyboard.press = press; } });
+      assert.equal(await steps(), depth + 2, "the operation's step, then the command's"); assert.equal(c.edits, 2, c.all.join());
+      await undo(); await quiet(); const mid = await content(); assert.notEqual(mid, before, "the operation is still there"); await undo(); await quiet(); assert.equal(await content(), before); return;
+    }
+    const c = await counted(run);
+    assert.notEqual(await content(), before, "control: it changed the board; " + await status()); assert.equal(await steps(), depth + 1, "undo steps");
+    assert.equal(c.edits, 1, "announcements " + c.all.join()); assert.ok(c.refills <= 1, "refills " + c.all.join());
+    await undo(); await quiet(); assert.equal(await content(), before, "one undo takes back all of it and nothing else"); assert.equal(await steps(), depth);
+  });
   await check("drawing document: typed coordinates", async () => {
     const P = await drawing(), n = await lines(); await typed(P.slice(0, 2)); await page.evaluate(() => WaffleNavHost.canvas().focus()); await key("Enter", 120); assert.equal(await lines(), n + 1);
   });
