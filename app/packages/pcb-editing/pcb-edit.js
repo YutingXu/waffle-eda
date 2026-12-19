@@ -399,6 +399,8 @@ globalThis.WafflePCBEdit = (() => {
     const Rr = globalThis.WaffleRules;
     if (!Rr?.resolver || !Number.isFinite(value) || !["width", "diameter", "drill"].includes(key)) return out;
     let q; try { q = Rr.resolver(doc, {project}); } catch { return out; }
+    const VS = globalThis.WaffleViaStack, defs = new Map(project.library.map(d => [d.id, d]));
+    const land = via => VS ? VS.minDiameter(via, VS.keysOf(doc, via, defs)) : via.diameter || 0;
     const EPS = 1e-9, flag = (i, what, required, limit, rule, fix) => { out.issues.push({id: i.id, what, actual: value, required, limit, rule}); out.values.set(i.id, fix); };
     for (const i of doc.items) {
       if (!s.has(i.id)) continue;
@@ -411,7 +413,7 @@ globalThis.WafflePCBEdit = (() => {
         const st = q("viaStyle", {net}), ring = q("annularRing", {net})?.min || 0, RING = "Minimum Annular Ring";
         const limits = key === "diameter"
           ? [[st?.diameterMin, "min", "Via diameter", st?.ruleName], [(i.drill || 0) + 2 * ring, "min", "Annular ring", RING], [st?.diameterMax, "max", "Via diameter", st?.ruleName]]
-          : [[st?.holeMin, "min", "Via hole", st?.ruleName], [st?.holeMax, "max", "Via hole", st?.ruleName], [(i.diameter || 0) - 2 * ring, "max", "Annular ring", RING]];
+          : [[st?.holeMin, "min", "Via hole", st?.ruleName], [st?.holeMax, "max", "Via hole", st?.ruleName], [land(i) - 2 * ring, "max", "Annular ring", RING]];
         let fix = value, first = null;
         for (const [lim, kind, what, rule] of limits) {
           if (lim == null || !Number.isFinite(lim) || (kind === "min" ? fix >= lim - EPS : fix <= lim + EPS)) continue;
@@ -435,9 +437,19 @@ globalThis.WafflePCBEdit = (() => {
     for (const o of moved) c.touched?.add(o);
   }
   function viaSize(c, i, key, value) {
-    if (key === "diameter" && !(value > (i.drill || 0))) return "Diameter must exceed drill size.";
-    if (key === "drill" && !(value < i.diameter)) return "Drill size must be smaller than the diameter.";
-    i[key] = value;
+    const VS = i.stackMode ? globalThis.WaffleViaStack : null, keys = VS?.keysOf(c.doc, i, c.defs);
+    if (key === "drill") {
+      if (!(value > 0)) return "A via needs a drill size above 0.";
+      if (!(value < (VS ? VS.minDiameter(i, keys) : i.diameter))) return "Drill size must be smaller than the smallest land.";
+      i.drill = value;
+    } else {
+      if (!(value > (i.drill || 0))) return "Diameter must exceed drill size.";
+      // The largest lands take the new size; a smaller one stays, unless it would be the larger now.
+      for (const row of Object.values(i.padStack || {})) if (!(row.diameter < Math.min(value, i.diameter))) row.diameter = value;
+      i.diameter = value;
+      VS?.sync(i, keys);
+    }
+    delete i.template;
   }
   function padSize(i, change) {
     let next = {...i, ...change};

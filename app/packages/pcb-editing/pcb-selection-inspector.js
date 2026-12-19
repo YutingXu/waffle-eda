@@ -102,11 +102,11 @@ globalThis.WafflePCBSelectionInspector = (() => {
       // The form serves another via that differs in where it is, its net and its lock (Properties in editor.js, showForm).
       rebinds?.({free:["x","y","net","locked"],to(next){item=next;}});
       if(!VS){
-        field(s,unitLabel("Diameter"),item.diameter,v=>{if(v<=item.drill){info("Diameter must exceed drill size.");inspect();return;}edit(()=>item.diameter=v);},{length:true,min:.001,key:"diameter"});
-        field(s,unitLabel("Drill"),item.drill,v=>{if(v>=item.diameter){info("Drill size must be smaller than the diameter.");inspect();return;}edit(()=>item.drill=v);},{length:true,min:.001,key:"drill"});
+        field(s,unitLabel("Diameter"),item.diameter,v=>set("diameter",v),{length:true,min:.001,key:"diameter"});
+        field(s,unitLabel("Drill"),item.drill,v=>set("drill",v),{length:true,min:.001,key:"drill"});
         return;
       }
-      viaStackSection(s,item,VS);
+      viaStackSection(s,item,VS,set);
     }
     // A pad's mask and paste openings and its plating, in place (blank follows the design rules). pad() is the
     // pad shown. Returns which pads the rows serve (those with the same rows) and how they show another.
@@ -135,18 +135,18 @@ globalThis.WafflePCBSelectionInspector = (() => {
     // The via's whole construction in place, as Altium's via Properties: template, span, lands, drill,
     // protection and back-drill. Each change is one undo step and detaches the via from its template, as
     // the Via Stack dialog does; Cross-section… keeps the drawing and the per-layer land shapes.
-    function viaStackSection(itemSection,item,VS){
+    function viaStackSection(itemSection,item,VS,set){
       const {field,row,section}=globalThis.WaffleNavHost.ui,{inspect,info}=ctx;
       const d=ctx.doc(),defs=ctx.defs(),project=ctx.project(),keys=VS.keysOf(d,item,defs),mode=VS.modeOf(item);
       // Its own section after the via's: the fields may be built in a fragment that lands in the via's section.
       const s=section(itemSection,"Via Stack");s.classList.add("pcb-via-stack");
       queueMicrotask(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
       const unitLabel=name=>name+" ("+ctx.unit()+")";
-      const change=fn=>ctx.edit(()=>{fn();delete item.template;if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);
+      const change=fn=>ctx.edit(()=>{delete item.template;fn();if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);
       const check=(label,on,set)=>WaffleNavCommon.appendSwitchRow(s,label,!!on,set);
       // Template.
       const templates=VS.templates(d,project);
-      const tpl=field(s,"Template",item.template&&VS.find(d,item.template,project)?item.template:"",v=>{const t=VS.find(d,v,project);ctx.edit(()=>{if(!t){delete item.template;return;}VS.applyTemplate(item,t);if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);},
+      const tpl=field(s,"Template",item.template&&VS.find(d,item.template,project)?item.template:"",v=>{const t=VS.find(d,v,project);change(()=>{if(t)VS.applyTemplate(item,t);});},
         {values:[["","— None —"],...templates.map(t=>[t.id,t.name+(t.source==="builtin"?" (stock)":"")])]});
       tpl.setAttribute("aria-label","Via template");
       // Span.
@@ -162,7 +162,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       // Long mode names (Altium's), so a select rather than a segmented control.
       field(s,"Pad stack",mode,m=>{if(VS.modeOf(item)!==m)change(()=>VS.setMode(item,m,keys));},{values:VS.MODES});
       if(mode==="simple"){
-        field(s,unitLabel("Diameter"),item.diameter,v=>{if(v<=item.drill){info("Diameter must exceed drill size.");inspect();return;}change(()=>{item.diameter=v;});},{length:true,min:.001,key:"diameter"});
+        field(s,unitLabel("Diameter"),item.diameter,v=>set("diameter",v),{length:true,min:.001,key:"diameter"});
         field(s,"Shape",item.shape||"round",v=>change(()=>{if(v==="round")delete item.shape;else item.shape=v;}),{values:VS.SHAPES});
       }else{
         const span=keys.filter(k=>VS.inSpan(item,k));
@@ -173,7 +173,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
           field(s,unitLabel("Land · "+label),item.padStack?.[k]?.diameter??item.diameter,v=>{if(v<=item.drill){info("A land must exceed the drill size.");inspect();return;}change(()=>{item.padStack[k]={...item.padStack[k],diameter:v};});},{length:true,min:.001});
         }
       }
-      field(s,unitLabel("Drill"),item.drill,v=>{if(v>=VS.minDiameter(item,keys)){info("Drill size must be smaller than the smallest land.");inspect();return;}change(()=>{item.drill=v;});},{length:true,min:.001,key:"drill"});
+      field(s,unitLabel("Drill"),item.drill,v=>set("drill",v),{length:true,min:.001,key:"drill"});
       // Protection (IPC-4761) and the mask on each side.
       const ipc=VS.IPC[item.ipc4761]||VS.IPC.none;
       field(s,"IPC-4761",ipc.id,v=>change(()=>{if(v==="none"){delete item.ipc4761;delete item.ipcSides;}else item.ipc4761=v;}),{values:Object.values(VS.IPC).map(t=>[t.id,t.label])});
