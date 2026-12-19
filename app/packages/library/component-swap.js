@@ -353,6 +353,7 @@ globalThis.WaffleSwap = (() => {
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
     }
+    A().locks.automatic("attached",plan.wires||[]);
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}
     if(touched)for(const [doc,items] of owners)touched.push({doc,items:[...items]});
     return project;

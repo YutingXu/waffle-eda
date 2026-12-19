@@ -207,6 +207,7 @@ globalThis.WafflePCBEdit = (() => {
     const done = [...placed.keys()].map(id => byId.get(id));
     // A dimension that stays keeps hold of the same points of the objects that turned.
     for (const i of doc.items) if (i.dimension?.refs && !placed.has(i.id) && i.dimension.refs.some(r => r && placed.has(r.id))) {
+      A().locks.automatic("attached", [i]);
       i.dimension = {...i.dimension, refs: i.dimension.refs.map(r => r && placed.has(r.id) ? A().transformRef(r, placed.get(r.id)) : r)};
       done.push(i);
     }

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
-  "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals"]) require(appFile(name + ".js"));
+  "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap"]) require(appFile(name + ".js"));
 const A = Waffle, U = WaffleUndoStore, L = A.locks;
 globalThis.ATRIUM_UNDO_VERIFY = "throw";
 let passed = 0;
@@ -134,13 +134,21 @@ test("automatic work still reaches locked objects", () => {
   const part = (p, kind, ref) => p.documents.find(d => d.kind === kind).items.find(i => i.ref === ref);
   const changed = WaffleParts.example(); part(changed, "schematic", "R1").value = "2 kΩ";
   through(changed, p => WaffleECO.update(p), p => part(p, "pcb", "R1").value);
-const unnumbered = WaffleParts.example(); part(unnumbered, "schematic", "R1").ref = "R?";
+  const unnumbered = WaffleParts.example(); part(unnumbered, "schematic", "R1").ref = "R?";
   through(unnumbered, p => WaffleAnnotate.apply(p, WaffleAnnotate.plan(p, {action: "annotate"})), p => p.documents[0].items.map(i => i.ref));
   const sheets = A.project("Sheets"), child = A.sheet("schematic", "Child"), top = sheets.documents.find(d => d.kind === "schematic");
   sheets.documents.push(child);
   child.items.push({...WaffleSchObjects.make("port", [0, 0], {text: "IN", io: "input"}), id: "port"});
   top.items.push({...WaffleSchObjects.make("sheetsymbol", [0, 0], {name: "U", sheet: child.id}), id: "symbol"});
   through(sheets, p => WaffleSchObjects.syncEntries(p.documents.find(d => d.id === top.id).items[0], p.documents.find(d => d.id === child.id)), p => p.documents.find(d => d.id === top.id).items);
+  // Two parts swap places on a sheet; the locked wire on one pin follows it.
+  const pins = [{number: "1", name: "1", x: -5.08, y: 0}, {number: "2", name: "2", x: 5.08, y: 0}], sheet = A.project("Swap", ["r", "c"].map(id => ({...DEF, id, symbol: {pins, shapes: []}}))), s = sheet.documents.find(d => d.kind === "schematic");
+  s.items = [...["r", "c"].map((def, k) => ({id: "p" + k, kind: "part", def, ref: def.toUpperCase() + 1, value: "1k", x: 25.4 + k * 25.4, y: 25.4, angle: 0})), {id: "w", kind: "wire", locked: true, points: [[20.32, 25.4], [20.32, 40.64]]}];
+  const h = WaffleAPI.headless(sheet, {extension: {id: "t", permissions: WaffleAPI.SCRIPT_PERMISSIONS}, info: t => assert.fail(t)}), live = h.project.documents.find(d => d.id === s.id);
+  const plan = WaffleSwap.planSwap(live, new Map(h.project.library.map(d => [d.id, d])), ["p0", "p1"], {anchor: "origin"});
+  assert.deepEqual(plan.wires.map(w => w.id), ["w"], plan.message);
+  assert.notEqual(h.host.edit(() => WaffleSwap.apply(h.project, plan)), false);
+  assert.deepEqual(h.project.documents.find(d => d.id === s.id).items[2].points[0], [45.72, 25.4], "a locked wire follows its pin");
   const {p: poured, d} = board([{id: "y", kind: "polygon", layer: "Top", net: "N", points: [[0, 0], [9, 0], [9, 9]]}]);
   through(poured, p => { p.documents.find(x => x.id === d.id).items[0].copperBasis = {layer: "Top"}; }, p => p.documents.find(x => x.id === d.id).items);
 });

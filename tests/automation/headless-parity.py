@@ -448,11 +448,18 @@ class Smoke(unittest.TestCase):
     def test_edit_commands_keep_locked_objects(self):
         # Every edit command of the smoke table on the sample with every object locked: none changes, and where the same
         # command changes the unlocked sample, the answer says what stopped it.
+        # With every second object locked, the locked ones do not change either.
         design, free = read_design(self.path), self.path
+        ids = {i["id"] for d in design["documents"] for i in d["items"]}
+        for d in design["documents"]:
+            for i in d["items"][1::2]:
+                i["locked"] = True
+        held = {i["id"] for d in design["documents"] for i in d["items"][1::2]}
+        partly = self.dir / "partly" / "Sensor.waffle"
+        write_design(partly, design)
         for d in design["documents"]:
             for i in d["items"]:
                 i["locked"] = True
-        ids = {i["id"] for d in design["documents"] for i in d["items"]}
         locked = self.dir / "locked" / "Sensor.waffle"
         write_design(locked, design)
 
@@ -470,6 +477,7 @@ class Smoke(unittest.TestCase):
             with self.subTest(command=name, args=args):
                 touched, text = changed(locked, name, args)
                 self.assertEqual(touched, set(), "a locked object changed")
+                self.assertEqual(changed(partly, name, args)[0] & held, set(), "a locked object changed beside unlocked ones")
                 if re.search("lock|skipped", text, re.I):
                     reasons += 1
                 else:
