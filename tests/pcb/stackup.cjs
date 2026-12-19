@@ -240,6 +240,10 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   assert.ok(doc.notes.some(n=>/Inner 1 → Inner 2, Inner 2 → Inner 3/.test(n)));
   assert.deepEqual(S.copperLayers(doc),["Top","Inner 1","Inner 2","Inner 3","Inner 4","Bottom"]);
   close(S.thickness(doc),.0127+.01016+(.7*4+1.4*2)*.0254+5*.254,1e-6,"top mask from TOPHEIGHT, bottom mask default");
+  // The plane net the file stores (PLANE<n>NETNAME) names a plane whose own name is generic; "(No Net)" names none.
+  const netted=fields.map(f=>f.replace("LAYER40NAME=PWR","LAYER40NAME=Internal Plane 2")).concat("PLANE1NETNAME=(No Net)|PLANE2NETNAME=VCC");
+  const nd=WafflePCB.read("Netted.PcbDoc",new Map([["board6/data",props(netted.join("|"))]]),null).documents[0];
+  assert.deepEqual(["Inner 1","Inner 4"].map(k=>S.planeNet(nd,new Map(),k)),[S.UNASSIGNED_PLANE,"VCC"]);
   // A board record without stack keys stays as before; a broken chain is ignored.
   const plain=WafflePCB.read("Plain.PcbDoc",new Map([["board6/data",props("VX0=0mil|VY0=0mil")]]),null).documents[0];
   assert.equal(plain.stackup,undefined);
