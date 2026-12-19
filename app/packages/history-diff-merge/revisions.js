@@ -163,19 +163,33 @@ globalThis.WaffleRevisions = (() => {
     while (n > 0) { const r = (n - 1) % ALPHABET.length; s = ALPHABET[r] + s; n = Math.floor((n - 1) / ALPHABET.length); }
     return s;
   }
+  // Every label the project holds: its revisions, the working one and the releases an older Waffle saved with their
+  // own frozen copy (project.releaseDescriptors, format-2-model.js), which this build reads as letters only.
+  const labels = p => [...list(p).map(r => r.letter), working(p)?.letter, ...(Array.isArray(p?.releaseDescriptors) ? p.releaseDescriptors.map(r => r?.letter) : [])]
+    .filter(str).map(l => l.trim().toUpperCase()).filter(Boolean);
+  const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
+  // The next label: the letter after the highest letter (A, B … Y, AA); without letters, the highest number plus one (1, 2, 3
+  // → 4, in any order); without either, the last number of the highest label in a pattern such as 1.1 or A-1 plus one
+  // (1.2 → 1.3, A-1 → A-2, A.9 → A.10). Letters win over the other two, as they always have.
   function nextLetter(p) {
-    let max = -1;
-    for (const l of [...list(p).map(r => r.letter), working(p)?.letter]) if (l) max = Math.max(max, letterIndex(String(l).toUpperCase()));
-    if (max < 0 && (list(p).length || working(p))) {
-      const n = /^(\d+)$/.exec(String(working(p)?.letter || list(p).at(-1)?.letter || ""));
-      if (n) return String(+n[1] + 1);
+    const all = labels(p), have = new Set(all);
+    const max = Math.max(-1, ...all.map(letterIndex));
+    if (max >= 0) return letterAt(max + 1);
+    const numbers = all.filter(l => /^\d+$/.test(l)).map(Number);
+    if (numbers.length) return String(Math.max(...numbers) + 1);
+    const top = all.filter(l => /^.*[^\d]\d+$/.test(l)).sort(natural).at(-1);
+    if (top) {
+      const [, head, n] = /^(.*[^\d])(\d+)$/.exec(top);
+      for (let k = +n + 1; ; k++) if (!have.has(head + k)) return head + k;
     }
-    return letterAt(max + 1);
+    return letterAt(0);
   }
   function checkLetter(p, letter, except) {
     const l = clean(letter).toUpperCase();
     if (!l || l.length > LIMIT.letter || !/^[A-Z0-9][A-Z0-9.\-]*$/.test(l)) fail("A revision is a short label such as A, B or 2 (letters, digits, '.' or '-').");
-    if (list(p).some(r => r.letter.toUpperCase() === l && r !== except)) fail("Rev " + l + " already exists. Revisions are never reused; choose the next one (" + nextLetter(p) + ").");
+    const taken = list(p).some(r => r.letter.toUpperCase() === l && r !== except) ||
+      (Array.isArray(p?.releaseDescriptors) && p.releaseDescriptors.some(r => str(r?.letter) && r.letter.trim().toUpperCase() === l));
+    if (taken) fail("Rev " + l + " already exists. Revisions are never reused; choose the next one (" + nextLetter(p) + ").");
     return l;
   }
 
@@ -356,7 +370,6 @@ globalThis.WaffleRevisions = (() => {
         add(row.ref, clean(r.value), row.footprint, clean(mpn), clean(man));
       }
     } else fail("The bill of materials needs variants.js.");
-    const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
     const out = [...lines.values()].map(l => ({...l, designators: l.designators.sort(natural), quantity: l.designators.length}))
       .sort((a, b) => natural(a.designators[0], b.designators[0]));
     return {variant: v ? {id: v.id, name: v.name} : null, revision: revision ? labelOf(p, revision) : labelOf(p, "working"),

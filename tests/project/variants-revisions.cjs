@@ -46,6 +46,22 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(RV.sha256("Ω µ 😀"), "598b851eaefcf3b4a2c4abc1247b2a15b92bd3a1e6da3e5d5a3ba6bfc0a62010", "multi-byte text hashes as UTF-8");
   assert.equal(RV.sha256("a".repeat(1000)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
   assert.deepEqual([0, 1, 7, 8, 19, 20, 21].map(RV.letterAt), ["A", "B", "H", "J", "Y", "AA", "AB"], "I, O, Q, S, X and Z are skipped");
+  // The next label, whichever revision is the working one: letters, numbers in any order, and patterns such as 1.1 and A-1.
+  {
+    const labelled = (working, frozen, legacy = []) => ({revision: working ? {letter: working, status: "draft"} : undefined,
+      revisions: frozen.map((letter, i) => ({id: "r" + i, letter, status: "released", root: "0".repeat(32)})),
+      ...(legacy.length ? {releaseDescriptors: legacy.map((letter, i) => ({id: "old" + i, letter}))} : {})});
+    for (const [working, frozen, next, legacy] of [
+      [null, [], "A"], ["A", [], "B"], ["B", ["1", "A"], "C"], ["Y", ["W"], "AA"],
+      ["3", ["1", "2"], "4"], ["2", ["1", "3"], "4"], ["1", ["3", "2"], "4"], ["9", ["10"], "11"],
+      ["1.1", [], "1.2"], ["1.2", ["1.10", "1.9"], "1.11"], ["1.9", ["2.1"], "2.2"], ["A-1", [], "A-2"], ["A.9", ["A.8"], "A.10"],
+      ["B", [], "D", ["C"]], [null, [], "2", ["1"]]]) {
+      const q = labelled(working, frozen, legacy);
+      assert.equal(RV.nextLetter(q), next, JSON.stringify({working, frozen, legacy}));
+      assert.equal(RV.start({...q, revision: undefined}, {letter: next}).letter, next, "the next label is free: " + next);
+    }
+    assert.throws(() => RV.start(labelled(null, [], ["C"]), {letter: "c"}), /Rev C already exists.*\(D\)/, "a release saved by an older Waffle keeps its letter");
+  }
 
   // ------------------------------------------------------------ model: start, freeze, store
   // Array chunk boundaries depend on item IDs. Use the archived Sensor board so the
