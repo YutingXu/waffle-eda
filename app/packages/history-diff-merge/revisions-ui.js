@@ -148,8 +148,7 @@ globalThis.WaffleRevisionsUI = (() => {
         return false;
       }};
       letter.oninput = () => { go.button.textContent = "Start Rev " + (letter.value.trim().toUpperCase() || "?"); };
-      return [[notice(), K.el("p", null, "A revision is a named, frozen copy of the board (A, B, C…). Start Rev A, edit as usual, then Release: Waffle runs the DRC and ERC, " +
-        "writes the outputs to " + R.outputsFolder(p, "A") + "/ and freezes the design. Released revisions are read-only; Start a new revision… starts the next one."),
+      return [[notice(), K.el("p", null, "A revision is a named stage of the board (A, B, C…). Start Rev A and edit as usual. Start a new revision… starts the next one."),
         K.propRow("First revision", letter), frozen(K.empty({text: "No revisions yet"}))],
         [{label: "Cancel", role: "dismiss"}, go]];
     }
