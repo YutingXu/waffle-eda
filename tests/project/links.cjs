@@ -108,11 +108,19 @@ assert.equal(run("anchor",{kind:"net",documentId:board.id,ownerId:track.id},"pro
   const parity = () => {
     const full = L.fromProject(project);
     for (const target of probes) {
+      // Backlinks read from the project with no index are the index's (link records and URLs in text alike).
+      assert.deepEqual(L.backlinkPage(project,target),full.backlinkPage(target));
+      assert.deepEqual(L.backlinkPage(project,target,{offset:1,limit:1}),full.backlinkPage(target,{offset:1,limit:1}));
       assert.deepEqual(L.resolve(project,target),L.resolve(project,target,full));
       assert.deepEqual(L.resolve(project,target,undefined,{complete:false}),L.resolve(project,target,full,{complete:false}));
     }
   };
   parity();
+  const linked = L.backlinkPage(project,address).total;
+  duplicateText.text = "See " + url;
+  parity();
+  assert.equal(L.backlinkPage(project,address).total,linked + 1,"a URL in a note is a backlink too");
+  duplicateText.text = "Unrelated";
   assert.equal(L.resolve(project,address).target.label,L.resolve(project,probes.at(-1)).target.label);
   duplicateName.id = part.id;
   parity();

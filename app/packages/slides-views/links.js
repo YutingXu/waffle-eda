@@ -4,7 +4,7 @@ globalThis.WaffleLinks = (() => {
   const G = globalThis;
   const R = G.WaffleLinkRecord;
   const {parse, format, extract, address, validSource, validRecord, validAnchor, authoredRecord, id, shortLabel, fragmentPattern} = R;
-  const list = value => Array.isArray(value) ? value : [];
+  const NONE = Object.freeze([]), list = value => Array.isArray(value) ? value : NONE;
   const entries = value => Object.values(value ?? {});
   const bucket = target => target.projectId + "/" + target.objectId;
   const targetKey = target => bucket(target) + (target.fragment ? "#" + target.fragment : "");
@@ -69,26 +69,29 @@ globalThis.WaffleLinks = (() => {
     return [...ids];
   }
 
+  // A record's references, [[key, {target, field}]]. A record with none of the fields that can hold one (a track,
+  // a via, a pad: nearly every object of a board) costs a few reads and allocates nothing. The references found
+  // so far are kept in `found` for the one call (recordTargets does not run inside itself).
+  let found = null, from = null;
+  function add(value, field) {
+    if (!address(value)) return;
+    const {projectId, objectId, fragment} = value;
+    const target = {projectId, objectId, ...(fragment && {fragment})};
+    (found ??= new Map()).set(targetKey(target), {target, field});
+  }
+  function local(objectId, field) { if (objectId != null) add({projectId:from, objectId}, field); }
+  function text(value, field = "text") { if (typeof value === "string") for (const target of extract(value)) add(target, field); }
+  function binding(value, field) {
+    if (!value) return;
+    const owner = value.projectId ?? from;
+    add({projectId:owner, objectId:value.itemId ?? value.signalId ?? value.docId ?? owner}, field);
+  }
+  function query(value, field) {
+    for (const ref of G.WaffleDesignQueryRecord.references(value, from)) add(ref.target, field);
+  }
+  const SCOPES = ["scope", "scope2", "scopeRecord"];
   function recordTargets(record, projectId, project) {
-    const found = new Map();
-    function add(value, field) {
-      if (!address(value)) return;
-      const {projectId, objectId, fragment} = value;
-      const target = {projectId, objectId, ...(fragment && {fragment})};
-      found.set(targetKey(target), {target, field});
-    }
-    const local = (objectId, field) => add({projectId, objectId}, field);
-    const text = (value, field = "text") => { for (const target of extract(value)) add(target, field); };
-    const binding = (value, field) => {
-      if (!value) return;
-      const owner = value.projectId ?? projectId;
-      const objectId = value.itemId ?? value.signalId ?? value.docId ?? owner;
-      add({projectId:owner, objectId}, field);
-    };
-    const query = (value, field) => {
-      for (const ref of G.WaffleDesignQueryRecord.references(value, projectId)) add(ref.target, field);
-    };
-
+    found = null; from = projectId;
     text(record.text);
     text(record.source);
     text(record.notes);
@@ -97,9 +100,9 @@ globalThis.WaffleLinks = (() => {
       text(run.text);
       binding(run.binding, "field");
     }
-    for (const key of ["scope", "scope2", "scopeRecord"]) if (record[key]?.bindings) query(record[key], key);
+    for (const key of SCOPES) if (record[key]?.bindings) query(record[key], key);
     if (record.query) query(record.scope ? record : record.query, "query");
-    for (const {source, bindings, field} of G.WaffleCalculationRecords.references(record)) {
+    if (G.WaffleCalculationRecords.isBlock(record)) for (const {source, bindings, field} of G.WaffleCalculationRecords.references(record)) {
       text(source, field);
       for (const row of bindings) binding(row.target, field);
     }
@@ -121,7 +124,9 @@ globalThis.WaffleLinks = (() => {
     const filter = record.filter?.scope;
     if (filter?.savedQueryId) local(filter.savedQueryId, "filter");
     else if (filter) query(filter, "filter");
-    return [...found];
+    const out = found ? [...found] : NONE;
+    found = from = null;
+    return out;
   }
 
   // Each authored row owns its outgoing edges. Replacing one source rewrites only
@@ -191,13 +196,8 @@ globalThis.WaffleLinks = (() => {
     }
     function backlinkPage(target, {offset = 0, limit = Infinity, excludeCommits = false} = {}) {
       const rows = [];
-      for (const edge of incoming.get(bucket(target))?.values() ?? []) {
-        if ((!target.fragment || edge.target.fragment === target.fragment) && (!excludeCommits || edge.source.kind !== "commit")) rows.push(edge);
-      }
-      const total = rows.length;
-      if (!limit || offset >= total) return {total, rows:[]};
-      rows.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-      return {total, rows:rows.slice(offset, offset + limit).map(({key, ...edge}) => copy(edge))};
+      for (const edge of incoming.get(bucket(target))?.values() ?? []) if (backlinkOf(target, edge, excludeCommits)) rows.push(edge);
+      return pageOf(rows, offset, limit);
     }
     return Object.freeze({
       projectId, put, remove, clear, clearRelations, relation, external, anchor,
@@ -260,10 +260,13 @@ globalThis.WaffleLinks = (() => {
     if (!matches) index.clear(key);
     for (const record of values(project)) if (!matches || matches(record.id)) addMeta(index, project, key, kind, record);
   }
-  function addMeta(index, project, key, kind, record) {
+  function metaRow(project, key, kind, record) {
     const documentId = record.documentId ?? record.doc ?? record.scope?.documentId ?? record.source?.documentId ??
       project.review?.records?.[record.thread]?.doc;
-    index.put({owner:key, objectId:record.id, kind, label:labelOf(record), documentId, record, point:record.anchor?.at});
+    return {owner:key, objectId:record.id, kind, label:labelOf(record), documentId, record, point:record.anchor?.at};
+  }
+  function addMeta(index, project, key, kind, record) {
+    index.put(metaRow(project, key, kind, record));
   }
   function addTargets(index, project, matches) {
     if (!matches || matches(project.id)) index.put(projectRow(project));
@@ -284,6 +287,42 @@ globalThis.WaffleLinks = (() => {
   // A point lookup scans IDs to detect collisions across owners. It only reads
   // matching locations and their anchors, so it doesn't build an edge graph or
   // hold onto a mutable project's object identities between invocations.
+  // An edge that is a backlink of the target, and a page of such edges in key order.
+  const backlinkOf = (target, edge, excludeCommits) => (!target.fragment || edge.target.fragment === target.fragment) &&
+    (!excludeCommits || edge.source.kind !== "commit");
+  function pageOf(rows, offset, limit) {
+    const total = rows.length;
+    if (!limit || offset >= total) return {total, rows:[]};
+    rows.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    return {total, rows:rows.slice(offset, offset + limit).map(({key, ...edge}) => copy(edge))};
+  }
+  // The backlinks of one target read from the project with no index: what fromProject(project).backlinkPage gives
+  // (link records and the references records hold; imported commits live only in an index). A record with no
+  // field that can hold a reference costs a few reads: nothing is allocated for it (recordTargets).
+  function backlinkPage(project, target, {offset = 0, limit = Infinity, excludeCommits = false} = {}) {
+    if (typeof target === "string") target = parse(target);
+    const want = bucket(target), rows = [];
+    function visit(record, doc, key, kind) {
+      const refs = recordTargets(record, project.id, project);
+      let row, location;
+      for (const [name, ref] of refs) {
+        if (bucket(ref.target) !== want) continue;
+        row ??= doc ? itemRow(doc, record) : metaRow(project, key, kind, record);
+        location ??= locationOf(row);
+        if (!location) return;
+        const edge = {key:row.owner + "/" + row.objectId + "/" + name, source:sourceData(location), target:ref.target, field:ref.field};
+        if (backlinkOf(target, edge, excludeCommits)) rows.push(edge);
+      }
+    }
+    for (const doc of list(project.documents)) for (const item of list(doc.items)) visit(item, doc);
+    for (const [key, kind, values] of projectCollections) for (const record of values(project)) visit(record, null, key, kind);
+    for (const record of entries(project.links)) {
+      if (!validRecord(record) || bucket(record.target) !== want) continue;
+      const edge = {key:"link/" + record.id, source:{...record.source}, target:{...record.target}, label:record.label, recordId:record.id};
+      if (backlinkOf(target, edge, excludeCommits)) rows.push(edge);
+    }
+    return pageOf(rows, offset, limit);
+  }
   function lookup(project, objectIds) {
     const wanted = new Set(objectIds), targets = new Map(), anchors = new Map();
     for (const anchor of entries(project.linkAnchors)) if (wanted.has(anchor?.id) && validAnchor(anchor)) anchors.set(anchor.id, anchor);
@@ -481,5 +520,5 @@ globalThis.WaffleLinks = (() => {
     datasheet:"Datasheet", calculation:"Calculation", note:"Note", comment:"Comment", commit:"Git commit", rule:"Rule", net:"Net", pin:"Pin"}[kind] ??
     (kind ? kind[0].toUpperCase() + kind.slice(1) : "Object"));
   return Object.freeze({parse, format, extract, address, validSource, validRecord, validAnchor, authoredRecord, createIndex, kindName,
-    fromProject, addDocument, addItem, addMetadata, update, resolve, resolveTargets, resolveFromOwner, gitReferences, anchorPlan});
+    fromProject, addDocument, addItem, addMetadata, update, resolve, backlinkPage, resolveTargets, resolveFromOwner, gitReferences, anchorPlan});
 })();
