@@ -7821,6 +7821,10 @@ globalThis.WafflePolygonPour=(()=>{
   // The arc table is the one it had too (the pour's own arcs and the earlier copper's), so each
   // island keeps the true arcs found for it (job.sameArcs) and no table is kept for the comparison.
   // That takes every island's finished record (areaFinished): without one the pour is solved as usual.
+  function standingPour(session,earlier){
+    const L=session?.last;
+    return L&&earlier.length===L.earlier.length&&earlier.every((r,k)=>r===L.earlier[k])&&L.solved.islands.every(isl=>areaFinished.has(isl))?L:null;
+  }
   // The area sessions a live refill keeps (live-pour-worker.js): those of the pours refilled most
   // recently, newest first, while their input shapes (session.cost) add up to at most `shapes`, and
   // always the newest. A dropped pour prepares and solves in full at its next refill, as a pour
@@ -7829,10 +7833,6 @@ globalThis.WafflePolygonPour=(()=>{
   function boundSessions(sessions,shapes){
     let total=0,newest=true;
     for(const [id,s] of [...sessions].reverse()){total+=s?.cost||0;if(total>shapes&&!newest)sessions.delete(id);newest=false;}
-  }
-  function standingPour(session,earlier){
-    const L=session?.last;
-    return L&&earlier.length===L.earlier.length&&earlier.every((r,k)=>r===L.earlier[k])&&L.solved.islands.every(isl=>areaFinished.has(isl))?L:null;
   }
   // While the board holds every region it was finished into (L.regions), those are its copper as
   // they are: no island is looked at.
