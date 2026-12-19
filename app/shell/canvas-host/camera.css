@@ -11,8 +11,13 @@
    beside it (which a wider bar of another editor closes); its slots scroll in the height placeCard leaves it. */
 .selection-memory-card{width:min(362px,100% - 2 * var(--s-8))}
 .selection-memory-card > .ui-list{flex:0 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
-.cam-minimap{position:absolute;right:12px;bottom:12px;z-index:var(--z-float);width:220px;height:150px;
+.editor-panes{--cam-minimap-h:150px}
+.cam-minimap{position:absolute;right:12px;bottom:12px;z-index:var(--z-float);width:220px;height:var(--cam-minimap-h);
   border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:var(--elev-2);overflow:hidden;background:var(--canvas-bg)}
+/* Insert at pointer (touch, nav.css) shares the minimap's bottom-right corner when the minimap is open in the pane that
+   holds that corner, the last one: Insert then sits above the minimap, --s-8 clear, and slides there and back. In
+   right-to-left Insert keeps the bottom-left corner, clear of the minimap. */
+.editor-panes:has(> :nth-last-child(1 of .split-pane) > .cam-minimap:not([hidden])) > .palette-insert-launch:dir(ltr){translate:0 calc(-1 * (var(--cam-minimap-h) + var(--s-8)))}
 .cam-minimap canvas{position:absolute;left:0;top:0;display:block}
 .cam-minimap-view{cursor:crosshair;touch-action:none}
 .cam-minimap-tip{position:absolute;inset-inline-start:var(--s-4);inset-inline-end:auto;inset-block-end:var(--s-4);max-inline-size:calc(100% - var(--s-8));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}

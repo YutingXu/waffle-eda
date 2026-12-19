@@ -145,8 +145,6 @@ function install() {
         const tools = float.matches(".ui-popover") && el.matches(".cam-minimap") && el.parentElement.querySelector(":scope > .ui-canvas-tools");
         return !!tools && el.getBoundingClientRect().top - tools.getBoundingClientRect().bottom - 16 < 96;
       }},
-    {name:"minimap over Insert at pointer", why:"on touch the minimap covers Insert at pointer where both sit in the bottom-right corner (left for the canvas corners owner, #528)",
-      test:(el, float) => el.matches(".palette-insert-launch") && float.matches(".cam-minimap")},
     {name:"floating dock over the Active Bar", why:"a floating dock (ECO) opens over the Active Bar, and on touch its selected tab's × covers a tool: floating docks are not placed clear of the canvas controls (#528)",
       test:(el, float, top) => el.matches("#tools > .tool") && !!top.closest(".dock-in-float")},
   ];

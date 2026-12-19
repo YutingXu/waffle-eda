@@ -147,6 +147,7 @@ This keeps your view continuous; it isn't decoration.
 | Hover cards (ports, nets) | tens/day | spatial | 300 ms intent delay; 150 ms opacity + 2 px, ease-out; placed so they never cover the object |
 | Sections, panels, tree folders | tens/day | bridging | 200 ms height (grid rows) + fade, ease-out; chevron turns with it |
 | Panel tab indicator | tens/day | spatial | Slides 200 ms ease-in-out; content changes instantly |
+| Insert at pointer (touch) as the minimap opens or closes | occasional | spatial | Slides above the minimap and back, 200 ms ease-in-out (`translate`) |
 | Document tabs: open, close, drag to reorder | occasional | spatial | Grow or collapse 150 ms; neighbours slide 180 ms (FLIP) |
 | Lists: insert, remove, reorder | occasional | bridging | FLIP 180 ms ease-out, staggered 30 ms |
 | Dialogs, sheets, settings window | occasional | spatial | 200 ms opacity + scale from 0.97, ease-out; exit 150 ms |
