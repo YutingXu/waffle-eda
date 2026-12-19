@@ -352,7 +352,8 @@ class Smoke(unittest.TestCase):
             ("list_revisions", {}, None, True), ("variant_bom", {"variant": None}, None, True),
             ("compare_revisions", {"before": "A"}, None, False),  # the sample has no frozen revision
             ("new_revision", {}, "plan", True), ("set_revision_status", {"revision": "A", "status": "obsolete"}, "plan", False),
-            ("release_revision", {"notes": "smoke", "overrides": [{"check": c, "reason": "smoke test"} for c in ("drc", "erc", "bom", "variants", "outputs")]}, "plan", True),
+            # A folder project cannot save a frozen revision yet (issue 577): the plan is refused as the write is.
+            ("release_revision", {"notes": "smoke", "overrides": [{"check": c, "reason": "smoke test"} for c in ("drc", "erc", "bom", "variants", "outputs")]}, "plan", False),
             ("variant_edit", {"op": "create", "name": "Lite"}, "plan", True),
             ("board_rule_sets", {"document_id": P, "op": "create", "name": "Fab"}, "plan", True),  # parity-coming-soon
             ("related_components", {"op": "hardware", "document_id": P}, None, True),

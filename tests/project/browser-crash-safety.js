@@ -66,7 +66,7 @@ module.exports = async function crashSafety(browser) {
     await reported;
     const told = await page.evaluate(() => ({infos: window.__infos.filter(m => /Internal error/.test(m)), counts: WaffleDiagnostics.failures()}));
     assert.equal(told.infos.length, 1, "repeated failures are told once: " + JSON.stringify(told.infos));
-    assert.match(told.infos[0], /Internal error\. See Help › Troubleshooting › Crash Diagnostics/);
+    assert.match(told.infos[0], /Internal error\. See Help › Troubleshooting › Crash diagnostics/);
     assert.equal(told.counts.javascriptErrors, 4, "two handled and two uncaught failures count once each");
     assert.ok(!JSON.stringify(told).includes("Secret"), "notice and counters contain no message");
     errors.length = 0; // the two deliberate uncaught errors

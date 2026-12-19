@@ -544,6 +544,60 @@ class HeadlessToolTests(HeadlessFixture):
     def proposals(self):
         return sorted(self.dir.glob("*.waffle-ai"))
 
+    def test_folder_project_refuses_a_frozen_revision_before_any_preview(self):
+        """Issue 577: a folder project's files keep no frozen revision (format-2-model.js stores project.revisions and
+        revisionStore in no file a save writes, and its reader restores neither), so folder-save.js cannot save one. A release is
+        refused in plan, proposal and write alike, with read_only_revision and one message, before any check result; so are a
+        pipeline that releases and a reviewed proposal that holds a release, in plan and write. Nothing is written,
+        list_revisions stays empty, list_commands says so up front, and new_revision still saves its draft."""
+        self.start("--allow-write")
+        listed = lambda: self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]["revisions"]
+        self.assertEqual(listed(), [])
+        overrides = [{"check": c, "reason": "issue 577"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        release = {"command": "release_revision", "args": {"letter": "D", "notes": "Engineering archive", "overrides": overrides}}
+        refusals = []
+
+        def refused(name, args, timeout=60):
+            result = self.request("tools/call", {"name": name, "arguments": args}, timeout)["result"]
+            self.assertTrue(result["isError"], (name, args, result["content"]))
+            self.assertEqual(result["structuredContent"]["error"]["code"], "read_only_revision", result["content"])
+            refusals.append(result["content"][0]["text"])
+
+        refused("run_command", dict(release, mode="plan"))
+        refused("run_command", dict(release, mode="write", source_sha256=self.digest))
+        refused("run_command", release)
+        refused("pipeline", {"steps": [
+            {"tool": "run_command", "args": release},
+            {"tool": "run_command", "args": {"command": "new_revision", "args": {"letter": "E"}}},
+            {"tool": "run_command", "args": {"command": "list_revisions"}},
+            {"tool": "run_command", "args": {"command": "compare_revisions", "args": {"before": "D"}}},
+            {"tool": "pour_polygons", "args": {}}, {"tool": "run_drc", "args": {"limit": 5}}]}, timeout=180)
+        self.assertEqual(self.proposals(), [])
+        # A proposal that holds a release, reviewed and applied: a draft's proposal with a frozen revision added to it.
+        draft = self.tool("run_command", {"command": "new_revision", "args": {"letter": "D"}})
+        path = Path(draft["proposal_file"])
+        proposal = json.loads(path.read_text(encoding="utf-8"))
+        root = "0" * 32
+        proposal["ops"] += [
+            {"op": "set", "target": "project", "path": ["revisions"],
+             "after": [{"id": "rev-d", "letter": "D", "status": "released", "date": "2026-12-19", "root": root}]},
+            {"op": "set", "target": "project", "path": ["revisionStore"], "after": {root: "v{}"}}]
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        refused("apply_proposal", {"file": path.name, "mode": "plan"})
+        refused("apply_proposal", {"file": path.name, "mode": "write", "proposal_sha256": digest, "source_sha256": self.digest})
+        self.assertEqual(len(set(refusals)), 1, refusals)
+        self.assertIn("frozen revision", refusals[0])
+        self.assertEqual(authored_files(self.dir), self.fixture)
+        self.assertEqual(listed(), [])
+        described = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["description"]
+        self.assertIn("a folder project cannot save a frozen revision yet", described)
+        # The control: a new draft revision is saved and reads back.
+        written = self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": self.digest, "args": {"letter": "D"}})
+        self.assertEqual(written["untrusted_design_text"]["working"], "D")
+        self.assertEqual(read_design(self.path)["revision"]["letter"], "D")
+        self.assertEqual(self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]["working"]["status"], "draft")
+
     def test_add_items_accepts_the_items_it_describes(self):
         """Closed beta 0.8.5, B3: the smallest item of every kind, as add_items' own description gives it, is accepted."""
         import commands
@@ -3053,8 +3107,8 @@ class ProposalPublishTests(unittest.TestCase):
             def revision_gate(tool, args):
                 return None
 
-            def js(name, arguments):
-                self.assertEqual((name, arguments["tool"]), ("proposal", "review_v2"))
+            def js(name, arguments, modules=()):
+                self.assertEqual((name, arguments["tool"], modules), ("proposal", "review_v2", ("folder-save-mcp",)))
                 return {"ops": 1, "version": 2, "owners": ["doc-1"], "summary": ["review_v2"]}, body
 
             stub = SimpleNamespace(

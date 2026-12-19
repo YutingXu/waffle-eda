@@ -1,5 +1,4 @@
 /* New component (library-editor.js): only layout the library does not give. */
-#new-library-component {margin-left:auto}
 /* The preview keeps one height in both views, so the table under it does not move. */
 .le-well {block-size:200px}
 .le-well > canvas {block-size:100%}

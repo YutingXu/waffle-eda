@@ -676,6 +676,62 @@ function wellContrast(page, lightCanvas) {
   }, lightCanvas);
 }
 
+// Where a field's text sits (controls.css, --field-text-lift): every single-line field of one height has the select's
+// computed padding and line, and its rendered text is on the select's text and on its caption's. Standard (28 px) and
+// compact (20 px) fields, each in a property row of a builder dialog under a caption of the same text and size, so the
+// ink of the two reads the same glyphs. Returns per field: its padding, line and content box, and how far (CSS px,
+// from a screenshot) its text's ink centre sits from the select's of its height and text size (each against its own
+// box's middle; a compact search field keeps the field's 12 px text) and from its caption's.
+async function fieldText(page) {
+  const rows = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), compact = n => { n.classList.replace("ui-field", "ui-compact-field"); return n; };
+    const combo = K.field({value:"Hint"}); combo.setAttribute("role", "combobox");
+    const search = K.search({value:"Hint", label:"Find"}), small = K.search({value:"Hint", label:"Find"});
+    small.dataset.size = "compact";
+    const specs = [["text", 28, "Hint", K.field({value:"Hint"})], ["number with unit", 28, "14", K.field({type:"number", value:"14", unit:"mm"})],
+      ["stepper", 28, "14", K.stepper({value:"14", unit:"min"})], ["search", 28, "Hint", search], ["combobox", 28, "Hint", combo],
+      ["select", 28, "Hint", K.select(["Hint", "Mint"], {value:"Hint"})],
+      ["compact text", 20, "Hint", compact(K.field({value:"Hint"}))], ["compact number", 20, "14", compact(K.field({type:"number", value:"14"}))],
+      ["compact search", 20, "Hint", small], ["pager", 20, "3", K.pager({index:2, count:12, editable:true})],
+      ["compact select", 20, "Hint", compact(K.select(["Hint", "Mint"], {value:"Hint"}))]];
+    const body = specs.map(([, , text, node]) => K.propRow(text, node));
+    window.fieldTextDialog = WaffleShell.dialog({title:"Field text", body, actions:[]});
+    document.activeElement?.blur(); // a dialog focuses its first field: its caret is not text
+    const canvas = document.createElement("canvas").getContext("2d");
+    return body.map((row, i) => {
+      const [kind, height, text] = specs[i], field = row.querySelector("input:not([type=checkbox]),select"), cs = getComputedStyle(field), caption = row.firstElementChild;
+      caption.style.fontSize = cs.fontSize;
+      const b = field.getBoundingClientRect(), range = document.createRange();
+      canvas.font = [cs.fontStyle, cs.fontWeight, cs.fontSize, cs.fontFamily].join(" ");
+      const w = canvas.measureText(text).width, left = b.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+      const right = b.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+      const x = cs.textAlign === "end" || cs.textAlign === "right" ? right - w : cs.textAlign === "center" ? (left + right - w) / 2 : left;
+      range.selectNodeContents(caption.firstChild);
+      // The used height of the field's line ("normal" computes to a keyword): a run of its font with its line-height.
+      const probe = document.createElement("span");
+      probe.style.cssText = `all:initial;display:inline-block;font:${cs.fontWeight} ${cs.fontSize}/${cs.lineHeight} ${cs.fontFamily}`;
+      probe.textContent = text; document.body.append(probe);
+      const c = range.getBoundingClientRect(), line = probe.getBoundingClientRect().height;
+      probe.remove();
+      // The content box is the line, centred --field-text-lift above the middle of the space inside the border.
+      const lift = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--field-text-lift")) || 11 / 32;
+      const content = b.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (field.closest(".ui-stepper,.ui-field-measure") ? 0 : 2);
+      return {kind, height, size:cs.fontSize, pad:[parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)], line:cs.lineHeight, lineBox:line, content, lift,
+        box:(field.closest(".ui-stepper,.ui-field-measure") || field).getBoundingClientRect().height, middle:(b.top + b.bottom) / 2,
+        text:{x:x - 1, y:b.top + 2, width:w + 2, height:b.height - 4}, caption:{x:c.left - 1, y:c.top, width:c.width + 2, height:c.height}};
+    });
+  });
+  const out = {};
+  for (const row of rows) [row.ink, row.captionInk] = await inkCentres(page, [row.text, row.caption]);
+  for (const row of rows) {
+    const select = rows.find(r => r.height === row.height && r.kind.endsWith("select"));
+    out[row.kind] = {...row, fromSelect:row.size === select.size ? +(row.ink - row.middle - (select.ink - select.middle)).toFixed(3) : 0, fromCaption:+(row.ink - row.captionInk).toFixed(3),
+      sameAsSelect:row.size !== select.size || (row.line === select.line && row.pad.every((p, i) => Math.abs(p - select.pad[i]) < 1 / 64))};
+  }
+  await page.evaluate(() => window.fieldTextDialog.close());
+  return out;
+}
+
 // The alignment and edge probes at device scale 1 and 2, the rendered pixels at scale 2, then as an engine without the
 // cap unit draws it (a box alone in a table cell must still sit on the text's centre), and L2 as an engine without
 // relative colours draws it. Where the engine trims text to its capitals (text-box), a control sits within 0.1 px of
@@ -692,15 +748,25 @@ async function alignmentScales(browser, touch) {
       const limit = () => trims ? .1 : .5;
       for (const [pairing, offset] of Object.entries(await alignment(page)))
         assert.ok(Math.abs(offset) <= limit(pairing), `${pairing} sits ${offset.toFixed(2)} px off the cap-height centre of its text ${where}`);
+      // Field text (desktop: on touch a stepper and a number with its unit grow to 44 px rows).
+      if (!touch) for (const [kind, f] of Object.entries(await fieldText(page))) {
+        assert.equal(f.box, f.height, `${kind}: its box is ${f.box} px, not ${f.height} ${where}`);
+        assert.ok(f.sameAsSelect, `${kind}: padding ${f.pad} and line ${f.line} differ from the select's of its height ${where}`);
+        assert.ok(Math.abs(f.content - f.lineBox) < 1 / 32, `${kind}: its content box (${f.content} px) is not its line (${f.lineBox} px) ${where}`);
+        assert.ok(Math.abs(f.pad[1] - f.pad[0] - 2 * f.lift) < 1 / 32, `${kind}: its line is not centred ${f.lift} px above the middle (${f.pad}) ${where}`);
+        assert.ok(Math.abs(f.fromSelect) <= .25, `${kind}: its text renders ${f.fromSelect} px off the select's beside it ${where}`);
+        assert.ok(Math.abs(f.fromCaption) <= .25, `${kind}: its text renders ${f.fromCaption} px off its caption's ${where}`);
+      }
       for (const frame of ["plain", "banded", "main", "popover", "tool", "side"])
         for (const [check, off] of await edges(page, frame))
           assert.ok(Math.abs(off) <= (check.startsWith("E5") ? limit(check) : .5), `${frame}: ${check} is ${off} px off ${where}`);
-      // As on main, desktop and touch: the capitals rule changes no height.
+      // As on main, desktop and touch: the capitals rule changes no height. A table head and a caption stacked over its
+      // field are whole pixels (their lines are rounded to whole pixels: 19.844 and 48.172 px on main).
       const expected = touch
-        ? {row:28, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
-          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48.172, footer:44, listRow:48, propRow:48, segmented:44, stepper:44}
-        : {row:24, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
-          tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48.172, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
+        ? {row:28, twoLine:35.031, tableHead:20, tableRow:25, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
+          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48, footer:44, listRow:48, propRow:48, segmented:44, stepper:44}
+        : {row:24, twoLine:35.031, tableHead:20, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
+          tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
       for (const [part, height] of Object.entries(await heights(page)))
         assert.ok(Math.abs(height - expected[part]) <= 1 / 64 + .001, `${part} is ${height} px tall, not ${expected[part]} ${where}`);
       // Rendered (scale 2, eight sub-pixel heights): the capitals rule lowers the mean (branch point 0.38, 0.38, 0.38 in
@@ -1328,6 +1394,87 @@ async function toolEdges(browser, touch) {
 // window while the menu fades out; motion.js pauses animations in a hidden document, so the faded, inert menu stayed
 // until the window was shown again, and opening the menu again left two in the document. Also when the exit is
 // cancelled from outside. Returns, per case, whether the exit was running and how many menus are left after it.
+async function menuLeaves(page) {
+  const out = {};
+  const setup = () => page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit");
+    document.documentElement.dataset.motion = "full";
+    window.opened = null;
+    window.leaveButton = K.menuButton("Extensions", [{label:"Install from package…", run() {
+      window.opened = WaffleShell.dialog({title:"Install?", body:[K.el("p", null, "Consent")], actions:[{label:"Cancel", role:"dismiss"}, {label:"Install", role:"primary"}]});
+    }}, {label:"Browse", run() {}}]);
+    window.leaveRow = K.row({title:"Low cost", menu:[{label:"Rename", run() {}}, {label:"Duplicate", run() {}}]});
+    window.leaveHost = K.el("div"); window.leaveHost.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:300px";
+    window.leaveHost.append(K.toolbar([window.leaveButton], {label:"Menu"}), K.list([window.leaveRow], {label:"Variants"}), K.button("Elsewhere"));
+    document.body.append(window.leaveHost);
+  });
+  const teardown = () => page.evaluate(() => { window.opened?.close(); window.leaveHost.remove(); delete document.documentElement.dataset.motion; });
+  const menus = text => page.evaluate(text => [...document.querySelectorAll(".nav-menu")].filter(m => m.textContent.includes(text)).length, text);
+  // 1. An entry that opens a modal: two frames after the dialog is open, the menu has left the document.
+  await setup();
+  await page.locator(".action-menu-button", {hasText:"Extensions"}).click();
+  const install = page.locator(".nav-menu:not([inert]) .nav-menu-item", {hasText:"Install from package…"}); await install.waitFor();
+  await page.waitForTimeout(200); // the entrance has played
+  await install.click();
+  out.modal = await page.evaluate(async () => {
+    await new Promise(r => { const tick = () => window.opened?.open ? r() : requestAnimationFrame(tick); tick(); });
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return {dialog:window.opened.open, menus:document.querySelectorAll(".nav-menu").length};
+  });
+  await teardown();
+  // 2. A context menu that closes while its exit cannot play (its frames held, as while a native chooser has the
+  // window) leaves the document by the exit's own clock. It closes as the focus is taken from it (a dialog's late
+  // focus restore), so a later Escape finds no open menu to close.
+  await setup();
+  await page.locator(".ui-row", {hasText:"Low cost"}).click({button:"right"});
+  await page.locator(".nav-menu-portal").waitFor();
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) { const a = animate.apply(this, args); a.pause(); return a; };
+    window.restoreAnimate = () => { Element.prototype.animate = animate; };
+  });
+  await page.locator("button", {hasText:"Elsewhere"}).focus(); // the menu closes on losing the focus
+  out.held = await page.evaluate(async () => {
+    const t0 = performance.now();
+    while (document.querySelector(".nav-menu-portal") && performance.now() - t0 < 1000) await new Promise(r => setTimeout(r, 20));
+    window.restoreAnimate();
+    return {portal:!!document.querySelector(".nav-menu-portal"), within:performance.now() - t0 < 1000};
+  });
+  await teardown();
+  // 2b. Escape pressed after a right-click but before its menu has loaded (the status bar's menu opens a promise later,
+  // status-bar.js): the menu was dismissed before it appeared, so it does not open afterwards and stay open.
+  out.early = await page.evaluate(async () => {
+    await WaffleLazy.need("WaffleContextMenu");
+    const bar = document.querySelector("#status"), box = bar.getBoundingClientRect();
+    bar.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
+    window.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const left = document.querySelectorAll(".nav-menu-portal").length;
+    // (Removing the portal moves the focus out of its menu, which closes it and removes it too.)
+    for (const n of [...document.querySelectorAll(".nav-menu-portal")]) if (n.isConnected) try { n.remove(); } catch {}
+    await new Promise(r => setTimeout(r, 200));
+    // Without the Escape the same request opens its menu (the check is the dismissal, not the menu).
+    bar.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, button:2, clientX:box.left + 12, clientY:box.top + box.height / 2}));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const opened = document.querySelectorAll(".nav-menu-portal").length;
+    document.querySelector(".nav-menu-portal .nav-menu")?.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+    await new Promise(r => setTimeout(r, 200));
+    return {left, opened};
+  });
+  // 3. Open, close and open again in the same moment: exactly one menu with those entries is in the document.
+  await setup();
+  const button = page.locator(".action-menu-button", {hasText:"Extensions"});
+  await button.click(); await page.locator(".nav-menu-item", {hasText:"Browse"}).waitFor(); await page.waitForTimeout(200);
+  // An outside press closes it, with its exit (the press as the menu reads it: a pointerdown outside it).
+  await page.evaluate(() => document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles:true})));
+  await button.click();
+  out.reopen = {menus:await menus("Install from package…"), live:await page.evaluate(() => document.querySelectorAll(".nav-menu:not([inert])").length)};
+  await page.keyboard.press("Escape");
+  await teardown();
+  return out;
+}
+
 async function menuExits(page) {
   const out = {};
   for (const how of ["hidden", "cancelled"]) {
@@ -1828,6 +1975,8 @@ async function libraryParts(browser, touch) {
       assert.ok(near(edges.body.lead) && near(edges.body.trail) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),
         `E1/E2: a toolbar's quiet ends sit on the title's text edge and the footer's trailing edge (body, section head, manager bar): ${JSON.stringify(edges)}`);
     }
+    assert.deepEqual(await menuLeaves(page), {modal:{dialog:true, menus:0}, held:{portal:false, within:true}, early:{left:0, opened:1}, reopen:{menus:1, live:1}},
+      "a closed menu leaves the document: under a modal its item opened, when its exit is held, when Escape came before it loaded, and when it opens again at once");
     assert.deepEqual(await menuExits(page), {hidden:{running:true, left:0}, cancelled:{running:true, left:0}},
       "F: a closing menu leaves the document when its exit cannot run (the document hidden) or is cancelled");
     const segSteps = {start:{focus:"net", checked:"net", stops:1}, right:{focus:"connection", checked:"connection", stops:1}, end:{focus:"component", checked:"component", stops:1},

@@ -60,5 +60,3 @@
 /* Links in Properties */
 .intel-links .inspector-disclosure-body {display:grid;gap:var(--s-8)}
 .intel-link-address {font-family:var(--mono);font-size:var(--fs-11);overflow-wrap:anywhere}
-.intel-picker {display:grid;gap:var(--s-8);min-inline-size:min(28rem,80vw)}
-.intel-picker > .ui-list {max-block-size:min(18rem,45vh);overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}

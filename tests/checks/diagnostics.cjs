@@ -370,7 +370,7 @@ async function main() {
   assert.equal(D.record("hang", privatePath), true);
   assert.equal(D.record({toString: () => "worker", privatePath}, marker), false);
   assert.equal(infos.length, 1, "a burst of editor failures shows one notice");
-  assert.match(infos[0], /Help › Troubleshooting › Crash Diagnostics/);
+  assert.match(infos[0], /Help › Troubleshooting › Crash diagnostics/);
 
   const expected = {javascriptErrors: 3, unhandledRejections: 1, scriptLoadFailures: 1, autosaveFailures: 1,
     workerFailures: 1, workerTimeouts: 2};
