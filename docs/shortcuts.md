@@ -1329,7 +1329,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | --- | --- | --- |
 | Place component | `P` | Not placing |
 | Route | `R` | Not placing, not moving or placing objects |
-|  | `W` | Not placing, not dragging |
+|  | `W` | Not placing, not moving or placing objects |
 | Start wire at cursor | — | |
 | Place via | `Shift+V` | On boards, not placing |
 | Place label | `N` | On schematics, not placing |

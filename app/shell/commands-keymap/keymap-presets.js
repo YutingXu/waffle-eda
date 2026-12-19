@@ -186,7 +186,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["F","flip-side","pcb && !view3d && (selection || carrying)"],
     ["Shift+H","mirror-x","schematic && (selection || placing || dragging)"],["Shift+V","mirror-y","schematic && (selection || placing || dragging)"],
     // Tools: one letter each, as in Figma (V move, H hand).
-    ["V","select","!routing","Select"],["H","pan","","Hand (pan)"],["R","route","!placing && !carrying","Route"],["W","route","!placing && !dragging","Wire"],
+    ["V","select","!routing","Select"],["H","pan","","Hand (pan)"],["R","route","!placing && !carrying","Route"],["W","route","!placing && !carrying","Wire"],
     ["P","library","!placing","Place part"],["Shift+P","polygon-pour",PCB_IDLE,"Polygon pour"],["Shift+P","sch-power",SCH_IDLE,"Power port"],
     ["N","label",SCH_IDLE,"Net label"],["N","unrouted",PCB_IDLE,"Unrouted connections"],["T","sch-text",SCH_IDLE,"Text"],["T","label",PCB_IDLE,"Text (string)"],
     ["J","junction",SCH_IDLE,"Junction"],["B","sch-bus",SCH_IDLE,"Bus"],["Shift+V","via",PCB_IDLE,"Via"],["D","route-diffpair",PCB_IDLE,"Differential pair"],

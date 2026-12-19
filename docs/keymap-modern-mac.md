@@ -76,7 +76,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `V` | Select tool | Not routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
 | `H` | Pan tool | Always | Figma: H is the hand tool. |
 | `R` | Route | Not placing, not moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
-| `W` | Route | Not placing, not dragging | Wire (both editors run the route tool). While routing, W chooses the track width. |
+| `W` | Route | Not placing, not moving or placing objects | Wire (both editors run the route tool). While routing, W chooses the track width. |
 | `P` | Place component | Not placing | Place a component from the library. |
 | `Shift+P` | Place polygon pour… | On boards, not placing | Boards: polygon pour. Sheets: power port. |
 | `Shift+P` | Place power port… | On schematics, not placing | Boards: polygon pour. Sheets: power port. |
