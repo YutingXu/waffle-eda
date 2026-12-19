@@ -185,7 +185,7 @@ async function projectRecords(page) {
   await show(page, "board");
   await step(page, "starter library", async () => {
     await page.evaluate(() => WaffleLazy.need("WafflePrefs").then(p => p.open("library")));
-    await page.getByRole("button", {name: "Add the starter library to this project"}).click();
+    await page.getByRole("button", {name: "Add starter library", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().library.some(d => /^starter-/.test(d.id)));
     await page.keyboard.press("Escape");
   });

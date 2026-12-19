@@ -188,7 +188,7 @@ module.exports = async function homeProjects(browser) {
     await returning.waitFor();
     assert.deepEqual(await rightClick(returning), [true], "Home: no browser menu");
     const filter=home.getByRole("searchbox",{name:"Filter recent projects",exact:true});
-    const filterIcon = await home.locator(".sp-filter .icon").boundingBox();
+    const filterIcon = await home.locator(".sp-filter > .icon").boundingBox();
     assert.ok(filterIcon, "the recent project filter has a visible search icon");
     await page.mouse.click(filterIcon.x + filterIcon.width / 2, filterIcon.y + filterIcon.height / 2);
     assert.ok(await filter.evaluate(input=>document.activeElement===input),"clicking the search icon focuses the recent project filter");
