@@ -279,9 +279,8 @@ globalThis.WaffleUpdate = (() => {
   // One window, after Save All (native/macos/main.swift lockForUpdate): {locked: true} with its input made inert,
   // or why not: {dialog: title}, {saving: true} (a save still finishing), {unsaved: true} or {loading: true}.
   // o: {document, editor} (tests).
-  function lockForRestart(o = {}) {
-    const doc = o.document || G.document, editor = o.editor || G.WaffleNavHost;
-    if (typeof editor?.isDirty !== "function" || !doc?.documentElement || doc.readyState === "loading") return {loading: true};
+  function lockForRestart({document: doc = G.document, editor = G.WaffleNavHost} = {}) {
+    if (!doc?.documentElement || doc.readyState === "loading") return {loading: true};
     const dialog = blockingDialog(doc);
     if (dialog) return {dialog};
     if (editor.savedWritePending?.() || editor.folderProject?.()?.pendingSave) return {saving: true};

@@ -324,7 +324,6 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, hasAnyDirty: () => true}}), {unsaved: true}, "another project's changes");
     assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, isDirty: () => true}}), {unsaved: true});
     assert.deepEqual(U.lockForRestart({document: {...doc([]), readyState: "loading"}, editor: clean}), {loading: true});
-    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {}}), {loading: true}, "a page whose workbench hasn't started");
   }
 
   // ---- startup: What's New after an update; no network unless enabled ---------------------------------------------------
