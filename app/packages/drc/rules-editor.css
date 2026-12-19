@@ -26,7 +26,7 @@
 /* The tree's rows are library tree rows (rules.js paintTree): 8 px plus 16 px a level, the disclosure, the title and its count. */
 .rules-node.is-muted .rules-node-label { color: var(--muted); text-decoration: line-through; }
 .rules-pane { overflow: auto; padding: 14px 16px 18px; min-width: 0; }
-.rules-editor .rules-help { color: var(--muted); margin: 2px 0 8px; line-height: 1.45; }
+.rules-editor .rules-help { color: var(--muted); margin: 2px 0 8px; line-height: round(1.45em, 1px); }
 .rules-note { display: block; color: var(--muted); font-size: var(--fs-11); grid-column: 2; }
 .rules-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
 .rules-form { display: grid; grid-template-columns: minmax(150px, max-content) minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 6px 0 8px; }
@@ -47,17 +47,19 @@ td .rules-query { display: inline; }
 .rules-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; align-items: center; }
 .rules-checks > .rules-field-label { flex-basis: 100%; }
 .rules-check { display: inline-flex; align-items: center; gap: 6px; }
-.rules-table-wrap { overflow: auto; max-width: 100%; }
-.rules-table { width: 100%; }
-.rules-table td { white-space: normal; }
+.rules-table-wrap { overflow: auto; }
 .rules-table tr.is-muted td { color: var(--muted); }
-.rules-table .rules-name-col { min-width: 104px; max-width: 160px; overflow-wrap: anywhere; }
 .rules-table .rules-col-center { text-align: center; }
-.rules-table .rules-scope-col { min-width: 84px; max-width: 180px; overflow-wrap: anywhere; }
-.rules-table .rules-attr-col { min-width: 140px; }
-/* Attributes run to two lines at most; the cell's tooltip holds the whole text. */
-.rules-attr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.rules-table tr.rules-checks-group > td { font-weight: var(--fw-semibold); color: var(--head-ink); background: var(--rules-head); font-size: var(--fs-11); padding: var(--s-4) var(--s-8); }
+/* The rule list keeps one line a row: name, priority, enabled, type and scope have fixed widths, the attributes take
+   the rest; the attributes' cell holds the whole text as its tooltip. */
+.rules-list { table-layout: fixed; }
+.rules-list .rules-name-col { inline-size: 158px; }
+.rules-list .rules-priority-col { inline-size: 56px; }
+.rules-list .rules-enabled-col { inline-size: 64px; }
+.rules-list .rules-type-col { inline-size: 150px; }
+.rules-list .rules-scope-col { inline-size: 112px; }
+.rules-list .rules-order-col { inline-size: 72px; }
+.rules-table tr.rules-checks-group > td { font-weight: var(--fw-semibold); color: var(--head-ink); background: var(--rules-head); font-size: var(--fs-11); }
 .rules-check-modes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-16); margin: var(--s-4) 0 var(--s-8); }
 .rules-check-notice { margin: var(--s-4) 0 var(--s-8); }
 .rules-check-note { display: block; color: var(--muted); font-size: var(--fs-11); }
@@ -66,7 +68,7 @@ td .rules-query { display: inline; }
 .rules-layer-table .rules-unit { display: none; }
 .rules-layer-box { margin-top: 8px; display: grid; gap: 4px; }
 .rules-layer-box .rules-note { grid-column: auto; }
-.rules-editor .rules-link { border: 0; background: none; padding: 0; min-height: 0; color: inherit; text-align: left; white-space: normal; overflow-wrap: break-word; max-width: 100%; }
+.rules-editor .rules-link { border: 0; background: none; padding: 0; min-height: 0; color: inherit; text-align: left; max-width: 100%; }
 .rules-editor .rules-link:hover:not(:disabled) { background: none; }
 .rules-editor .rules-icon { min-height: 22px; padding: 0 6px; font-size: var(--fs-10); margin-right: 2px; }
 .rules-sources { max-height: none; }

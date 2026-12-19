@@ -11727,9 +11727,10 @@ globalThis.WafflePolygonPour=(()=>{
           for(const [v,t] of [["","Default"],["relief","Relief"],["direct","Direct"],["none","No connect"]])sel.add(new Option(t,v));
           sel.value=overrides[d.key]||"";
           sel.onchange=safe(()=>{if(sel.value)overrides[d.key]=sel.value;else delete overrides[d.key];run(read());});
-          const why=el("td",{class:"pp-why"},el("span",{text:d.reason}));
-          if(d.hint)why.append(el("small",{text:d.hint}));
-          why.append(el("small",{class:"pp-source",text:{auto:"Auto",rule:"Rule",polygon:"Polygon",override:"Override"}[d.source]}));
+          // The reason over its detail line: the hint, if any, and where the style comes from.
+          const detail=el("span",{class:"ui-row-detail"},el("span",{class:"pp-source",text:{auto:"Auto",rule:"Rule",polygon:"Polygon",override:"Override"}[d.source]}));
+          if(d.hint)detail.prepend(d.hint+" · ");
+          const why=el("td",{class:"pp-why"},el("span",{class:"ui-row-text"},el("span",{class:"ui-row-title",text:d.reason}),detail));
           const tr=el("tr",{},el("td",{class:"pp-pad",text:d.label}),el("td",{text:{th:"TH pad",smd:"SMD pad",via:"Via"}[d.kind]}),why,
             el("td",{class:"pp-num",text:d.style==="relief"?d.entries+" × "+fmt(d.spokeWidth)+" "+unit:"—"}),el("td",{},el("label",{class:"ui-field-row"},sel)));
           if(d.source==="override")tr.dataset.override="";
