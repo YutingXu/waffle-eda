@@ -429,6 +429,40 @@ class Smoke(unittest.TestCase):
                                 or name.parts[:2] == (".waffle", "local")
                                 or len(name.parts) == 1 and name.suffix == ".waffle-ai", name)
 
+    # What these commands write on a locked object is not the user's edit of it (Waffle.locks in model.js).
+    LOCKED_ALLOWED = {"set_locked": "unlocks", "annotate": "automatic", "sync_sheet_entries": "automatic", "sheet_cross_refs": "automatic", "repour": "derived"}
+
+    def test_edit_commands_keep_locked_objects(self):
+        # Every edit command of the smoke table on the sample with every object locked: none changes, and where the same
+        # command changes the unlocked sample, the answer says what stopped it.
+        design, free = read_design(self.path), self.path
+        for d in design["documents"]:
+            for i in d["items"]:
+                i["locked"] = True
+        ids = {i["id"] for d in design["documents"] for i in d["items"]}
+        locked = self.dir / "locked" / "Sensor.waffle"
+        write_design(locked, design)
+
+        def changed(path, name, args):
+            self.path = path
+            r = self.cli("run_command", {"command": name, "args": args, "mode": "proposal"})
+            file = json.loads(r.stdout).get("proposal_file") if r.returncode == 0 else None
+            proposal = json.loads(Path(file).read_text()) if file else {}
+            return {c["id"] for c in proposal.get("ops", proposal.get("changes", [])) if c.get("target", "item") == "item" and c.get("id") in ids
+                    and c.get("path", [""])[0] != "copperBasis"}, r.stdout + r.stderr
+        reasons = 0
+        for name, args, mode, _must in self.cases():
+            if mode not in ("plan", "proposal") or name in self.LOCKED_ALLOWED:
+                continue
+            with self.subTest(command=name, args=args):
+                touched, text = changed(locked, name, args)
+                self.assertEqual(touched, set(), "a locked object changed")
+                if re.search("lock|skipped", text, re.I):
+                    reasons += 1
+                else:
+                    self.assertEqual(changed(free, name, args)[0], set(), "no reason given")
+        self.assertGreater(reasons, 12)
+
     def test_plans_change_nothing_and_proposals_apply(self):
         r = self.cli("run_command", {"command": "align", "mode": "plan", "args": {"document_id": self.pcb, "designators": ["R1", "C1", "U1"], "mode": "top"}})
         self.assertEqual(r.returncode, 0, r.stderr)
