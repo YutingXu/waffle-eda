@@ -569,7 +569,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
 {
   const doc = {id: "b", kind: "pcb", items: [{id: "v1", kind: "via", x: 0, y: 0, diameter: .6}, {id: "v2", kind: "via", x: 10, y: 0, diameter: .6}, {id: "v3", kind: "via", x: 50, y: 50, diameter: .6}]};
   let selection = [], info = "", cam = {cx: 0, cy: 0, scale: 5, referenceScale: 5};
-  globalThis.WaffleNavHost = {currentId: () => "b", doc: () => doc, defs: () => new Map(), selection: () => selection.slice(), select: ids => { selection = ids.slice(); }, info: t => { info = t; },
+  globalThis.WaffleNavHost = {currentId: () => "b", doc: () => doc, defs: () => new Map(), selection: () => selection.slice(), selectableItems: () => doc.items, select: ids => { selection = ids.slice(); }, info: t => { info = t; },
     canvas: () => ({clientWidth: 800, clientHeight: 600, focus() {}}), view: () => ({camera: () => cam, restoreCamera: c => { cam = c; }}), redraw() {}};
   const M = WaffleSelectionMemory; M._reset();
   selection = ["v1", "v2"]; M.store(1, false); assert.deepEqual(M.slot("b", 1), ["v1", "v2"]); assert.match(info, /Stored in selection memory 1: 2 objects/);

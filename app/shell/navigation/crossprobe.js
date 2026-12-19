@@ -676,7 +676,7 @@ globalThis.WaffleCrossProbe = (() => {
   }
   function selectionChanged() {
     // A document switch reports its empty selection before the document itself: what was mirrored there waits for it.
-    if (!host || applying || host.currentId() !== shownDoc) return;
+    if (!host || applying || host.currentId() !== (shownDoc ??= host.currentId())) return;
     if (!crossSelect) {if (overrides.size) {overrides.clear(); host.invalidate();} return;}
     const d = host.doc(), ids = host.selection(), want = new Set(ids);
     overrides.clear(); host.invalidate();
@@ -710,7 +710,7 @@ globalThis.WaffleCrossProbe = (() => {
   }
 
   function attach(h) {
-    host = h; shownDoc = h.doc()?.id;
+    host = h;
     host.registerAction("cross-probe", probeSelection);
     host.registerAction("cross-select", () => setCrossSelect(!crossSelect));
     host.registerAction("context-menu", openMenuForSelection);

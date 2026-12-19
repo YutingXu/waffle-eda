@@ -1330,6 +1330,8 @@ globalThis.WafflePalette = (() => {
     }
     if (newQuery || !results.length || isEmptyBrowse) results = next;
     else appendFreshLocal(next);
+    // Browsing starts on a command that can act; typed text keeps its best match, able or not.
+    if (newQuery && !q) active = Math.max(0,results.findIndex(e => !e.disabled));
     render(newQuery);
     if (newQuery && !mode && q) {
       if (query.answer) quickAnswer();

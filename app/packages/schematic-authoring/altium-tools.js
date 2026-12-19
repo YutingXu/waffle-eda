@@ -270,7 +270,6 @@ globalThis.WaffleAltiumTools = (() => {
   async function spacing(axis, sign) {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
-    if (ids.length < 2) {info("Select two or more objects."); return;}
     const gap = currentGap(d, host.defs(), ids, axis); if (gap == null) return;
     const next = Math.max(0, gap + sign * d.grid);
     applyPlan(alignPlan(d, host.defs(), ids, axis === "x" ? {h:"gap", hGap:next} : {v:"gap", vGap:next}), (sign > 0 ? "Increase " : "Decrease ") + (axis === "x" ? "horizontal" : "vertical") + " spacing");
