@@ -2,7 +2,7 @@
 // Editing in the 3D view gives what the 2D board gives (#609), with real keys and pointer: the same edits made in 2D, in
 // 3D and by the MCP command, compared object by object; what 3D refuses changes nothing; and no command of the
 // catalogue starts a tool or moves the 2D view behind the 3D one. Then the 2D view flipped and turned: nudge,
-// keyboard cursor and marquee follow the screen.
+// keyboard cursor and marquee follow the screen. Last, what a 3D drag holds, and that 3D shows the document after it.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -12,6 +12,8 @@ const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const DEF = {id: "d1", name: "R", prefix: "R", symbol: {pins: [], shapes: []}, footprint: {name: "R", pads: [
   {number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}],
   shapes: [{kind: "path", layer: "Silk", points: [[-2, -1], [2, -1], [2, 1]], width: .15}]}};
+// The same with a body that can be raised, a little off the middle of its pads' origin.
+const BODY = {...DEF, footprint: {...DEF.footprint, bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "b", identifier: "Body", minZ: 0, maxZ: 2, rings: [[[-1.5, -.8], [2, -.8], [2, .8], [-1.5, .8]]]}]}};
 const part = (id, x, y, extra) => ({id, kind: "part", def: "d1", ref: id, value: "", x, y, angle: 0, showRef: false, pinNets: {1: "A", 2: "B"}, ...extra});
 const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", width: .25, net, points});
 const via = (id, x, y) => ({id, kind: "via", x, y, diameter: .8, drill: .4, net: ""});
@@ -53,15 +55,15 @@ async function session(browser, efficiency, body, init = () => {}) {
     const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
     const state = () => page.evaluate(() => ({items: JSON.parse(JSON.stringify(WaffleNavHost.doc().items)), steps: WaffleNavHost.undoSteps().history.length, status: document.querySelector("#status").textContent,
       selection: [...WaffleNavHost.selection()], tool: WaffleNavHost.tool(), camera: (({cx, cy, scale, flipped}) => [cx, cy, scale, flipped])(WaffleNavHost.view().camera())}));
-    async function open(items, selection = [], def = DEF) {
-      await page.evaluate(async ({items, selection, def}) => {
+    async function open(items, selection = [], defs = [DEF]) {
+      await page.evaluate(async ({items, selection, defs}) => {
         globalThis.Waffle3D?.close();
-        const project = Waffle.project("3D", [def]), d = project.documents.find(x => x.kind === "pcb");
+        const project = Waffle.project("3D", defs), d = project.documents.find(x => x.kind === "pcb");
         Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items});
         await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(d.id);
         const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 14, rotation: 0, flipped: false}); WaffleNavHost.redraw();
         WaffleNavHost.select(selection, selection[0]); WaffleNavHost.canvas().focus();
-      }, {items: JSON.parse(JSON.stringify(items)), selection, def});
+      }, {items: JSON.parse(JSON.stringify(items)), selection, defs});
       await frame();
     }
     const open3D = async () => {
@@ -86,12 +88,22 @@ async function session(browser, efficiency, body, init = () => {}) {
       if (end) await end(); else { await page.mouse.up(); await settled(); }
       await frame();
     }
+    const turnView = async (yaw, pitch) => { await page.evaluate(c => { [...Waffle3D.viewers.values()][0].camera(c); }, {yaw, pitch}); await frame(); await frame(); };
+    const pixel = q => page.evaluate(q => { const v = [...Waffle3D.viewers.values()][0], r = v.canvas.getBoundingClientRect(), s = Waffle3D.math.project(v.lastMatrices.vp, q, v.canvas.clientWidth, v.canvas.clientHeight); return [r.left + s[0], r.top + s[1]]; }, q);
+    // Raises the selection by 1 mm, with the part a in hand.
+    const lift = async (end, height = 1) => {
+      await turnView(-90, 20); await act("view3d-move"); await key("z");
+      const top = await page.evaluate(() => { const b = [...Waffle3D.viewers.values()][0].scene().parts.find(i => i.id === "a").box; return [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]]; });
+      await page.mouse.move(...await pixel(top)); await page.mouse.down(); await page.mouse.move(...await pixel([top[0], top[1], top[2] + .6])); await page.mouse.move(...await pixel([top[0], top[1], top[2] + height])); await frame();
+      if (end) await end(); else await page.mouse.up();
+      await settled(); await frame();
+    };
     const round = v => JSON.parse(JSON.stringify(v), (_, x) => typeof x === "number" ? Math.round(x * 1e6) / 1e6 + 0 : x);
     const plain = items => round(items).map(({link, ...i}) => i).sort((a, b) => a.id < b.id ? -1 : 1);
     const check = async (name, fn) => { try { await fn(); } catch (e) { failures.push(name + ": " + e.message.slice(0, 900)); await page.keyboard.press("Escape"); await page.mouse.up(); } };
 
     const loosePads = () => page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); return d.items.filter(i => i.kind === "part").flatMap(part => Waffle.pins(part, h.defs().get(part.def), "pcb").filter(p => part.pinNets[p.number] && !d.items.some(t => t.kind === "track" && t.layer === (part.layer || "Top") && [t.points[0], t.points.at(-1)].some(q => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) < 1e-6))).map(p => part.id + "." + p.number)); });
-    await body({page, frame, key, act, state, open, open3D, at2, at3, settled, drag, plain, check, loosePads});
+    await body({page, errors, frame, key, act, state, open, open3D, at2, at3, settled, drag, turnView, pixel, lift, plain, check, loosePads});
     assert.deepEqual(failures, []);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
@@ -260,6 +272,92 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
   });
 }
 
+// What a drag takes hold of, and that the picture then shows the document.
+async function asDrawn({page, errors, frame, key, act, state, open, open3D, at3, settled, drag, turnView, pixel, lift, plain, check}) {
+  const PLAIN = {...DEF, id: "plain"}, raised = part("a", 20, 20), boxed = part("g", 40, 20, {def: "plain"});
+  const openBoth = async selected => { await open([raised, boxed], selected, [BODY, PLAIN]); await open3D(); };
+  // The box each component is drawn in, once the view has caught up.
+  const drawn = async () => {
+    await page.waitForTimeout(400); await page.waitForFunction(() => ![...Waffle3D.viewers.values()][0].pending());
+    return page.evaluate(() => Object.fromEntries([...Waffle3D.viewers.values()][0].scene().parts.map(i => [i.id, [...i.box].map(v => +v.toFixed(3) + 0)])));
+  };
+  const up = box => box.map((v, k) => k % 3 === 2 ? +(v + 1).toFixed(3) : v);
+
+  const TRACKS = {
+    "square": [track("ta", "A", [8, 20], [19, 20]), track("tb", "B", [21.5, 20], [40, 20])],
+    "angled": [track("tb", "B", [21.5, 20], [33, 24])],
+    "bent by hand": [track("tb", "B", [21.5, 20], [21.5, 14], [30, 14], [30, 20], [40, 20])],
+    "angled between two others": [track("tb", "B", [21.5, 20], [33, 24]), track("w1", "X", [22.5, 20.95], [32, 24.25]), track("w2", "Y", [22.6, 19.8], [33, 23.35])],
+    "curved": [track("tb", "B", [21.5, 20], [24, 20.5], [26.2, 21.8], [28.2, 23.6], [30, 26])],
+    "to another part": [part("b", 33, 24, {pinNets: {1: "B", 2: "C"}}), track("tb", "B", [21.5, 20], [32, 24])]
+  };
+  for (const [name, others] of Object.entries(TRACKS)) await check("a standoff drag changes the height alone, tracks " + name, async () => {
+    await open([raised, ...others], ["a"], [BODY]); await open3D(); await lift();
+    const s = await state(), rest = list => plain(list).filter(i => i.id !== "a"), a = s.items.find(i => i.id === "a");
+    assert.deepEqual(rest(s.items), plain(others)); assert.deepEqual([a.x, a.y, a.angle, a.bodies3d[0].minZ, a.bodies3d[0].maxZ, s.steps], [20, 20, 0, 1, 3, 1]); assert.match(s.status, /^Moved 1 component \(ΔZ \+1\.000 mm\)$/);
+    await act("undo"); assert.deepEqual(plain((await state()).items), plain([raised, ...others]));
+  });
+  await check("a standoff drag let go at the height it began changes nothing", async () => {
+    const items = [raised, ...TRACKS.angled]; await open(items, ["a"], [BODY]); await open3D(); await lift(undefined, 0);
+    const s = await state(); assert.deepEqual(plain(s.items), plain(items)); assert.equal(s.steps, 0);
+  });
+  await check("a part turned while it is raised keeps both, in one step", async () => {
+    await open([raised], ["a"], [BODY]); await open3D(); await lift(async () => { await key("Space"); await page.mouse.up(); });
+    const s = await state(), [a] = s.items; assert.deepEqual([a.x, a.y, a.bodies3d[0].minZ, s.steps], [20, 20, 1, 1]); assert.notEqual(a.angle, 0);
+  });
+
+  const copper = [track("t2", "C", [10, 8], [30, 8], [30, 12]), via("v", 50, 10), {id: "p", kind: "polygon", layer: "Top", net: "G", points: [[44, 14], [56, 14], [56, 24], [44, 24]], clearance: .2}];
+  for (const id of ["t2", "v", "p", "a"]) await check("in Move mode a press on bare board drags nothing, with " + id + " selected", async () => {
+    const items = [raised, ...copper]; await open(items, [id]); await open3D(); await drag(true, [15, 30], [6, 3]);
+    const s = await state(); assert.deepEqual(s.items, items); assert.deepEqual([s.steps, s.selection], [0, [id]]);
+  });
+  await check("a press on a selected part takes the selected copper along, and the view says so", async () => {
+    await open([raised, ...copper], ["a", "v"]); await open3D(); let said;
+    await drag(true, [20, 20], MOVE, [], async () => { said = await page.evaluate(() => [...Waffle3D.viewers.values()][0].edit().hudText()); await page.mouse.up(); await settled(); });
+    const {items} = await state(), at = id => { const i = items.find(i => i.id === id); return [i.x, i.y]; };
+    assert.deepEqual([at("a"), at("v")], [[28, 23], [58, 13]]); assert.match(said, /^Move 2 objects:/);
+  });
+
+  await check("a part without a 3D model stays on the board in a standoff drag, after it and after undo", async () => {
+    await openBoth(["a", "g"]); const start = await drawn(), lifted = {a: up(start.a), g: start.g}; let held;
+    await lift(async () => { held = await page.evaluate(() => Object.fromEntries([...Waffle3D.viewers.values()][0].scene().parts.map(i => [i.id, [...i.box].map(v => +v.toFixed(3) + 0)]))); await page.mouse.up(); });
+    assert.deepEqual(held, lifted, "while it is held"); assert.deepEqual(await drawn(), lifted, "dropped");
+    await act("view-2d"); await open3D(); assert.deepEqual(await drawn(), lifted, "closed and opened");
+    await act("undo"); assert.deepEqual(await drawn(), start, "undone");
+    await lift(async () => { await key("Escape"); await page.mouse.up(); }); assert.deepEqual(await drawn(), start, "cancelled");
+  });
+  await check("undo at once after a drop returns the picture too", async () => {
+    await openBoth(["a", "g"]); const start = await drawn();
+    for (const end of [() => page.evaluate(() => WaffleNavHost.act("undo")), () => key("Escape")]) {
+      await drag(true, [20, 20], MOVE, ["Space"], async () => { await page.mouse.up(); await settled(); await end(); });
+      if (end.toString().includes("Escape")) await act("undo");
+      assert.deepEqual(await drawn(), start);
+    }
+  });
+  await check("Snap face reads the heights of the document after a standoff drag is undone", async () => {
+    await openBoth(["a", "g"]); const start = await drawn(); await lift(); await drawn(); await act("undo"); await drawn();
+    await turnView(0, 90); await act("view3d-snap-face");
+    for (const id of ["a", "g"]) { const b = start[id]; await page.mouse.click(...await pixel([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]])); await frame(); }
+    const a = (await state()).items.find(i => i.id === "a"); assert.ok(Math.abs(a.bodies3d[0].maxZ - 2 - (start.g[5] - start.a[5])) < 1e-3, JSON.stringify([a.bodies3d[0], start]));
+  });
+
+  for (const [whose, own] of [["its footprint's", {}], ["its own", {bodies3d: BODY.footprint.bodies3d}]]) for (const angle of [0, 30]) await check("a flipped part keeps " + whose + " body over its pads, at " + angle + "°", async () => {
+    const item = part("a", 20, 20, {angle, ...own}), defs = [own.bodies3d ? DEF : BODY];
+    const middle = async () => { const {a} = await drawn(), pads = await page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return Waffle.pins(i, WaffleNavHost.defs().get(i.def), "pcb").map(p => p.at); }); return [(a[0] + a[3]) / 2 - (pads[0][0] + pads[1][0]) / 2, -(a[1] + a[4]) / 2 - (pads[0][1] + pads[1][1]) / 2, a[5]].map(v => +v.toFixed(2) + 0); };
+    await open([item], ["a"], defs); await open3D(); const [x, y] = await middle(); assert.ok(Math.abs(x) < .02 && Math.abs(y) < .02, "the fixture's body is over its pads");
+    for (const flip of [() => act("flip-side"), () => drag(true, [20, 20], MOVE, ["l"])]) {
+      await open([item], ["a"], defs); await open3D(); await flip(); const [x, y, top] = await middle();
+      assert.ok(Math.abs(x) < .02 && Math.abs(y) < .02 && top <= .05, [x, y, top].join());
+    }
+  });
+
+  await check("Clear DRC markers while a net is checked ends the check quietly", async () => {
+    await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WaffleDRCView", "WaffleRules"]));
+    await open([raised, track("ta", "A", [8, 20], [19, 20]), copper[2]], ["ta"]); await page.evaluate(() => { WaffleNavHost.act("drc-check-net"); WaffleNavHost.act("drc-clear"); });
+    await page.waitForTimeout(600); assert.deepEqual(errors, []);
+  });
+}
+
 // A change to several objects is one change: one undo step, one announcement, one DRC pass (and one more when the
 // pours it moved are published), and one undo brings everything back.
 const COUNT = () => {
@@ -270,8 +368,7 @@ const COUNT = () => {
     checks = Object.create(x, {scheduler: {value: Object.create(S, {client: {value: client}})}});
   }});
 };
-async function oneChange({page, frame, key, act, state, open, open3D, drag, at3, check, loosePads}) {
-  const BODY = {...DEF, footprint: {...DEF.footprint, bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "b", identifier: "Body", minZ: 0, maxZ: 2, rings: [[[-1.5, -.8], [2, -.8], [2, .8], [-1.5, .8]]]}]}};
+async function oneChange({page, frame, key, act, state, open, open3D, drag, turnView, pixel, lift, check, loosePads}) {
   const items = [part("a", 20, 20), part("b", 32, 28, {pinNets: {2: "B"}}), track("tb", "B", [21.5, 20], [26, 20], [26, 24], [33.5, 24], [33.5, 28]), track("ta", "A", [8, 20], [19, 20]), via("v", 24, 27)];
   const pour = {id: "p", kind: "polygon", layer: "Top", net: "GND", points: [[2, 2], [58, 2], [58, 38], [2, 38]], clearance: .2};
   await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WaffleDRCView", "WaffleRules", "WaffleRouter"]));
@@ -279,13 +376,6 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, at3,
   const quiet = async () => { let last = "", same = 0; for (let k = 0; k < 150 && same < 6; k++) { await page.waitForTimeout(100); const s = await page.evaluate(() => JSON.stringify(__count) + WaffleChecks.scheduler.running()); same = s === last ? same + 1 : 0; last = s; } };
   const reset = () => page.evaluate(() => { __count.runs = {}; __count.events = []; });
   const board = () => page.evaluate(() => JSON.parse(JSON.stringify({items: WaffleNavHost.doc().items.map(({pouredAt, copperBasis, ...i}) => i), models: WaffleNavHost.doc().bodyModels, library: WaffleNavHost.project().library})));
-  const turnView = async (yaw, pitch) => { await page.evaluate(c => { [...Waffle3D.viewers.values()][0].camera(c); }, {yaw, pitch}); await frame(); await frame(); };
-  const pixel = q => page.evaluate(q => { const v = [...Waffle3D.viewers.values()][0], r = v.canvas.getBoundingClientRect(), s = Waffle3D.math.project(v.lastMatrices.vp, q, v.canvas.clientWidth, v.canvas.clientHeight); return [r.left + s[0], r.top + s[1]]; }, q);
-  const lift = async () => {
-    await turnView(-90, 20); await act("view3d-move"); await key("z");
-    const top = await page.evaluate(() => { const b = [...Waffle3D.viewers.values()][0].scene().parts.find(i => i.id === "a").box; return [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]]; });
-    await page.mouse.move(...await pixel(top)); await page.mouse.down(); await page.mouse.move(...await pixel([top[0], top[1], top[2] + .6])); await page.mouse.move(...await pixel([top[0], top[1], top[2] + 1])); await frame(); await page.mouse.up();
-  };
   // Puts a's right-hand face level with b's, by clicking the two.
   const snap = async () => {
     await act("view3d-snap-face"); await key("Tab"); await key("Tab");
@@ -299,11 +389,11 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, at3,
   const all = ["a", "b", "v"], nudge = () => page.evaluate(() => { const c = WaffleKeymap.command("nudge-right"); WaffleNavHost.executeKey(c.action, c.param); });
   const CASES = {
     "drag": [true, () => drag(true, [20, 20], MOVE)], "drag and Space": [true, () => drag(true, [20, 20], MOVE, ["Space"])], "drag and L": [true, () => drag(true, [20, 20], MOVE, ["l"])],
-    "rotate": [true, () => act("rotate-cw")], "flip": [true, () => act("flip-side")], "standoff": [true, lift], "snap face": [true, snap], "nudge in 2D": [false, nudge], "nudge in 3D": [true, nudge, true]
+    "rotate": [true, () => act("rotate-cw")], "flip": [true, () => act("flip-side")], "standoff": [true, () => lift()], "snap face": [true, snap], "nudge in 2D": [false, nudge], "nudge in 3D": [true, nudge, true]
   };
   let published = 0;
   for (const poured of [false, true]) for (const [name, [in3D, run, refused]] of Object.entries(CASES)) await check(name + " is one change" + (poured ? ", with a pour" : ""), async () => {
-    await open(poured ? [...items, pour] : items, all, BODY);
+    await open(poured ? [...items, pour] : items, all, [BODY]);
     await page.evaluate(() => WaffleDRCView.run({})); if (poured) await act("repour"); if (in3D) await open3D(); await quiet();
     const before = await board(), steps = (await state()).steps; await reset();
     await run(); await page.waitForFunction(() => !WaffleNavHost.drag()); await quiet();
@@ -321,7 +411,8 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, at3,
 }
 
 module.exports = async function run(browser) {
-  if (!process.argv.includes("--view3d-one-change")) await session(browser, "always", sameAs2D);
-  if (!process.argv.includes("--view3d-table")) await session(browser, "never", oneChange, COUNT);
-  console.log("ok 3D editing: " + Object.keys(BOARDS).length + " boards × " + Object.keys(EDITS).length + " edits in 2D and 3D, refusals, the command sweep, selection, hints, turned views, one change per edit");
+  const halves = {"--view3d-table": ["always", sameAs2D], "--view3d-drawn": ["always", asDrawn], "--view3d-one-change": ["never", oneChange, COUNT]};
+  const only = Object.keys(halves).filter(flag => process.argv.includes(flag));
+  for (const [flag, [efficiency, body, init]] of Object.entries(halves)) if (!only.length || only.includes(flag)) await session(browser, efficiency, body, init);
+  console.log("ok 3D editing: " + Object.keys(BOARDS).length + " boards × " + Object.keys(EDITS).length + " edits in 2D and 3D, refusals, the command sweep, selection, hints, turned views, what is held and drawn, one change per edit");
 };

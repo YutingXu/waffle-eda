@@ -995,7 +995,7 @@ void main(){
         pickAt, rayAt, visibleInst, clipObj: () => { const c = clipPlane(); return c ? {n: c.slice(0, 3), d: c[3]} : null; },
         isFolded: () => fold.t > 0, isPreview: () => !!preview, displayUnit,
         geometryView: () => built.mesh?.geometryView || null, seatingZOf,
-        recolor: () => { colorsDirty = true; invalidate(); }, invalidate, refresh, hudText,
+        recolor: () => { colorsDirty = true; invalidate(); }, invalidate, refresh, upToDate, hudText,
         onModeChange: m => {
           if (m && measure) toggleMeasure(false);
           moveBtn.setAttribute("aria-pressed", String(m === "move"));
@@ -2026,8 +2026,10 @@ void main(){
       if (BLOCKED.test(a)) return ctx.only2D();
       return false;
     }
-    function refresh() {
+    // moved: a drag left its own matrices in the scene, so the next build draws it anew even from the same mesh.
+    function refresh({moved = false} = {}) {
       if (v.closed) return;
+      if (moved) sceneDirty = true;
       if (!alive(v)) { close(); return; }
       if (rendererPending && visible()) onRestored();
       rebuild();
@@ -2065,6 +2067,7 @@ void main(){
       if (built.doc) dropLater(built.doc, retain);
       if (wasFocused) coveredCanvas?.focus({preventScroll: true});
     }
+    function upToDate() { return !sceneDirty && built.revision === ctx.revision?.(); }
     function stats() {
       return {webgl: R.version, samples: R.samples, gpuBytes: R.bytes(), buffers: R.live(), triangles: scene?.triangles || 0, batches: scene?.batches.length || 0,
         instances: scene ? scene.batches.reduce((n, b) => n + b.instances.length, 0) : 0, parts: scene?.parts.length || 0,

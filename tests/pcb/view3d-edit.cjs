@@ -95,6 +95,9 @@ function makeBoardFixture() {
   return {project, doc, ctx};
 }
 
+// Rotate and Flip in the 3D view are the board's own (pcb-edit.js); here, what the bodies then do.
+const turn = (ctx, ids, op) => ctx.edit(() => WafflePCBEdit.transform(ctx.doc, ctx.project, ids, op));
+
 function buildWorldScene(project, doc) {
   const model = S.model(project, doc, {copper: false, silk: false});
   const meshed = S.mesh(model, {tolerance: 0.02, modelMesh: (assetOrText, text) => SI.ensure(typeof assetOrText === "string" ? assetOrText : text)});
@@ -112,8 +115,7 @@ function buildWorldScene(project, doc) {
   const rawD = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
   const l = Math.hypot(...rawD);
   const d = rawD.map(v => v / l);
-  const plane = E.boardPlane("Top", 1.6);
-  const hit = E.rayPlaneIntersect(eye, d, plane.origin, plane.normal);
+  const hit = E.rayPlaneIntersect(eye, d, [0, 0, 1.6], [0, 0, 1]);
   assert.ok(hit, "oblique ray hits top board plane");
   vnear(hit.point, target, 1e-6, "exact intersection point");
 
@@ -143,14 +145,13 @@ function buildWorldScene(project, doc) {
     lift() { calls.push(["lift"]); if (locked) hooks.ended(); return !locked; },
     move(p, free) { calls.push(["move", ...p.map(v => +v.toFixed(6)), free]); point = p; const was = JSON.parse(start); put(doc.items.map((i, k) => ({...i, x: was[k].x + p[0], y: was[k].y + p[1]}))); },
     turn(op) { calls.push(["turn", op]); PE.applyTransform(doc, project, PE.transformPlan(doc, ctx.defsOf(), [...sel], op), ctx.defsOf()); put(doc.items); },
-    change(run) { const {items} = run(); calls.push(["change", items.length]); put(doc.items); },
     end(cancel, done) { calls.push(["end", cancel]); if (done) said.push(done); if (cancel) doc.items = JSON.parse(start); hooks.ended(); }
   };
   let at = [0, 0], hit = null, upright = false;
   const canvas = {classList: {toggle() {}, remove() {}}, ownerDocument: {createElement: () => ({})}, focus() {}};
   const ray = () => upright ? {o: [0, -50, 3.1], d: [0, 1, 0]} : {o: [at[0], at[1], 50], d: [0, 0, -1]};
   const ctrl = E.attach({ctx, canvas, scene: () => built.scene, camera: () => ({target: [0, 0, 0], dist: 50, yaw: -90, pitch: 0, fov: 30}), selected: () => sel, select: ids => { sel = new Set(ids); },
-    pickAt: () => ({inst: hit, point: hit && [at[0], at[1], 1.6], ray: ray()}), rayAt: ray, recolor() {}, invalidate() {}, hudText() {}, refresh() { refreshed++; }});
+    pickAt: () => ({inst: hit, point: hit && [at[0], at[1], 1.6], ray: ray()}), rayAt: ray, recolor() {}, invalidate() {}, hudText() {}, refresh() { refreshed++; }, upToDate: () => true});
   const ev = (type, o) => ({type, button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {}, ...o});
   const press = () => { hit = built.scene.parts.find(i => i.id === r1.id); at = [0, 0]; return ctrl.onPointerDown(ev("pointerdown"), [0, 0]); };
   const pull = (x, y, o) => { at = [x, y]; ctrl.onPointerMove(ev("pointermove", o), [x * 10, y * 10]); };
@@ -196,7 +197,7 @@ function buildWorldScene(project, doc) {
   locked = true; press(); pull(5, 5);
   assert.equal(ctrl.isDragging(), false); assert.equal(calls.at(-1)[0], "lift");
   locked = false;
-  // A standoff joins the drag's step, and a generated box has none to give.
+  // A standoff puts the objects back and records the height, and a generated box has none to give.
   ctrl.onKeyDown(ev("keydown", {key: "z"}));
   const def = ctx.defsOf().get(r1.def);
   for (const model of [null, {stepText: boxStep(-1, -1, 0, 1, 1, 1)}]) {
@@ -209,7 +210,7 @@ function buildWorldScene(project, doc) {
     upright = false;
     ctrl.onPointerUp(ev("pointerup"));
     if (model) {
-      assert.deepEqual(calls.slice(-2), [["change", 1], ["end", false]]);
+      assert.deepEqual(calls.at(-1), ["end", true]);
       assert.match(said.at(-1), /ΔZ \+1\.5/);
       near(doc.items.find(i => i.id === r1.id).model3d.offset[2], 1.5, 1e-6);
     } else { assert.deepEqual(calls.at(-1), ["end", true]); assert.match(said.at(-1), /3D model or STEP body/); }
@@ -225,7 +226,7 @@ function buildWorldScene(project, doc) {
   const a0 = r1.angle || 0;
 
   // 90° CCW (-90)
-  assert.equal(E.rotateParts(ctx, [r1.id], -90).ok, true);
+  turn(ctx, [r1.id], {turn: -90});
   near(r1.angle, ((a0 - 90) % 360 + 360) % 360, 1e-4, "Space rotates 90 CCW");
 
   // Verify 3D matrix matches rotated angle (theta = -angle * D2R)
@@ -236,7 +237,7 @@ function buildWorldScene(project, doc) {
   near(inst1.matrix[1], Math.sin(theta), 1e-5, "3D matrix sin(theta)");
 
   // Arbitrary custom angle (+37.5°)
-  assert.equal(E.rotateParts(ctx, [r1.id], 37.5).ok, true);
+  turn(ctx, [r1.id], {turn: 37.5});
   near(r1.angle, ((a0 - 90 + 37.5) % 360 + 360) % 360, 1e-4, "arbitrary angle rotation");
 
   // Undo twice returns to original angle
@@ -247,7 +248,7 @@ function buildWorldScene(project, doc) {
   // Multi-part rotation about selection centroid: 4 x 90° restores exact original positions
   const p0 = [[r1.x, r1.y, r1.angle || 0], [c1.x, c1.y, c1.angle || 0]];
   for (let k = 0; k < 4; k++) {
-    assert.equal(E.rotateParts(ctx, [r1.id, c1.id], 90, {}).ok, true);
+    turn(ctx, [r1.id, c1.id], {turn: 90});
   }
   near(r1.x, p0[0][0], 1e-5, "4x90 group rotate restored R1.x");
   near(r1.y, p0[0][1], 1e-5, "4x90 group rotate restored R1.y");
@@ -268,8 +269,7 @@ function buildWorldScene(project, doc) {
   assert.ok(u1Top.box[2] >= beforeScene.scene.thickness - 0.01, "Top part sits on top board surface");
 
   // Flip to Bottom
-  const flipRes = E.flipParts(ctx, [u1.id]);
-  assert.equal(flipRes.ok, true);
+  turn(ctx, [u1.id], {mirror: true});
   assert.equal(u1.layer, "Bottom");
   assert.notEqual(u1.def, origDef, "mirrored counterpart footprint definition assigned");
   const flippedDef = ctx.defsOf().get(u1.def);
@@ -282,7 +282,7 @@ function buildWorldScene(project, doc) {
   assert.ok(u1Bot.box[5] <= 0.01 && u1Bot.box[2] < 0, "Bottom part hangs below z = 0");
 
   // Flipping back restores Top side and original definition
-  assert.equal(E.flipParts(ctx, [u1.id]).ok, true);
+  turn(ctx, [u1.id], {mirror: true});
   assert.equal(u1.layer, undefined, "Top side omits layer");
   assert.equal(u1.def, origDef, "double flip restores original definition");
   near(u1.angle || 0, origAngle, 1e-4, "double flip restores original angle");
@@ -379,7 +379,7 @@ function buildWorldScene(project, doc) {
   assert.equal(snapPlan.kind, "z-standoff");
   near(snapPlan.deltaZ, tgtTop.centroid[2] - srcBot.centroid[2], 1e-4);
 
-  const applied = E.applyFaceSnap(ctx, snapPlan);
+  const applied = E.applyFaceSnap(ctx, snapPlan, {moved() {}, ended() {}});
   assert.equal(applied.ok, true);
 
   // Rebuild 3D scene and verify component bottom face now sits FLUSH on board top face!
@@ -392,7 +392,7 @@ function buildWorldScene(project, doc) {
   const gapPlan = E.computeFaceSnapTransform(srcBotAfter, tgtTop, {
     doc, project, defs: ctx.defsOf(), item: u1, def: ctx.defsOf().get(u1.def), thickness: built1.scene.thickness, seatingZ
   }, {mode: "mate", gap: 0.25});
-  assert.equal(E.applyFaceSnap(ctx, gapPlan).ok, true);
+  assert.equal(E.applyFaceSnap(ctx, gapPlan, {moved() {}, ended() {}}).ok, true);
   const builtGap = buildWorldScene(project, doc);
   const botGap = E.extractPlanarFaces(builtGap.scene.parts.find(p => p.id === u1.id)).find(f => f.normal[2] < -0.999);
   near(botGap.centroid[2], tgtTop.centroid[2] + 0.25, 1e-4, "component seated with 0.25 mm standoff gap");
@@ -439,7 +439,7 @@ function buildWorldScene(project, doc) {
     }, {mode: "mate", gap: 0.5});
     assert.equal(matePlan.ok, true);
     assert.equal(matePlan.kind, "board-plane");
-    assert.equal(E.applyFaceSnap(ctx, matePlan).ok, true);
+    assert.equal(E.applyFaceSnap(ctx, matePlan, {moved() {}, ended() {}}).ok, true);
 
     // Rebuild 3D scene and verify connector end face is now facing +X (antiparallel to -X wall) at x = 29.5 (0.5 mm clear!)
     const builtMated = buildWorldScene(project, doc);
@@ -458,7 +458,7 @@ function buildWorldScene(project, doc) {
     }, {mode: "flush", gap: 0});
     assert.equal(flushPlan.ok, true);
     assert.equal(flushPlan.mode, "flush");
-    assert.equal(E.applyFaceSnap(ctx, flushPlan).ok, true);
+    assert.equal(E.applyFaceSnap(ctx, flushPlan, {moved() {}, ended() {}}).ok, true);
 
     const builtFlushed = buildWorldScene(project, doc);
     const flushedEnd = E.extractPlanarFaces(builtFlushed.scene.parts.find(p => p.id === r1.id)).find(f => f.normal[0] > 0.999);
@@ -496,7 +496,7 @@ function buildWorldScene(project, doc) {
   assert.equal(tiltPlan.kind, "3d-mate");
   assert.ok(tiltPlan.model3d, "produced 3D model rotation and offset");
 
-  assert.equal(E.applyFaceSnap(ctx, tiltPlan).ok, true);
+  assert.equal(E.applyFaceSnap(ctx, tiltPlan, {moved() {}, ended() {}}).ok, true);
 
   // Rebuild 3D scene through WaffleSTEP.model + WaffleSTEP.mesh and verify the mated face now sits flat on the board top!
   const built1 = buildWorldScene(project, doc);
@@ -507,7 +507,7 @@ function buildWorldScene(project, doc) {
   near(seatedFace.centroid[2], boardTop.centroid[2], 1e-3, "tilted STEP model now sits flush on board top");
 
   // Repeat on Bottom side!
-  assert.equal(E.flipParts(ctx, [u1.id]).ok, true);
+  turn(ctx, [u1.id], {mirror: true});
   u1.model3d = {stepText: stepPart, offset: [0, 0, 0.7], rotation: [0, 90, 0]};
   const builtBot0 = buildWorldScene(project, doc);
   const botInst0 = builtBot0.scene.parts.find(p => p.id === u1.id);
@@ -520,7 +520,7 @@ function buildWorldScene(project, doc) {
     doc, project, defs: ctx.defsOf(), item: u1, def: ctx.defsOf().get(u1.def), thickness: builtBot0.scene.thickness, seatingZ: botSeatingZ
   }, {mode: "mate", gap: 0});
   assert.equal(botPlan.ok, true);
-  assert.equal(E.applyFaceSnap(ctx, botPlan).ok, true);
+  assert.equal(E.applyFaceSnap(ctx, botPlan, {moved() {}, ended() {}}).ok, true);
 
   const builtBot1 = buildWorldScene(project, doc);
   const botSeated = E.extractPlanarFaces(builtBot1.scene.parts.find(p => p.id === u1.id))
@@ -546,6 +546,7 @@ function buildWorldScene(project, doc) {
     setPointerCapture: () => {},
     focus: () => {}
   };
+  ctx.drag = {turn: op => turn(ctx, [...sel], op)};
   const ctrl = E.attach({
     ctx,
     canvas: mockCanvas,
@@ -559,7 +560,7 @@ function buildWorldScene(project, doc) {
     clipObj: () => null,
     recolor: () => {},
     invalidate: () => {},
-    refresh: () => {},
+    refresh: () => {}, upToDate: () => true,
     hudText: () => {},
     onModeChange: m => { modeObserved = m; }
   });
@@ -640,7 +641,7 @@ function buildWorldScene(project, doc) {
       clipObj: () => null,
       recolor: () => {},
       invalidate: () => {},
-      refresh: () => {},
+      refresh: () => {}, upToDate: () => true,
       hudText: () => {},
       onModeChange: () => {}
     });
@@ -690,6 +691,7 @@ function buildWorldScene(project, doc) {
     setPointerCapture: () => {},
     focus: () => {}
   };
+  ctx.drag = {turn: op => turn(ctx, [...sel], op)};
   const ctrl = E.attach({
     ctx,
     canvas: mockCanvas,
@@ -705,7 +707,7 @@ function buildWorldScene(project, doc) {
     isPreview: () => previewing,
     recolor: () => {},
     invalidate: () => {},
-    refresh: () => {},
+    refresh: () => {}, upToDate: () => true,
     hudText: () => {},
     onModeChange: () => {}
   });
@@ -764,7 +766,7 @@ function buildWorldScene(project, doc) {
   });
   assert.equal(snapPlan.ok, false, "Z-snap on generated box rejected");
   assert.match(snapPlan.message, /3D model|STEP body/i);
-  assert.equal(E.applyFaceSnap(ctx, snapPlan).ok, false);
+  assert.equal(E.applyFaceSnap(ctx, snapPlan, {moved() {}, ended() {}}).ok, false);
   assert.equal(ctx.history.length, histBefore, "no no-op undo entry from generated-box Z-snap");
 }
 
@@ -813,7 +815,7 @@ function buildWorldScene(project, doc) {
   assert.equal(plan.ok, true, "bodies3d Case 3 snap succeeded");
   assert.equal(plan.kind, "3d-mate");
   assert.ok(Array.isArray(plan.bodies3d?.[0]?.at), "bodies3d Case 3 computes updated b.at");
-  assert.equal(E.applyFaceSnap(ctx, plan).ok, true);
+  assert.equal(E.applyFaceSnap(ctx, plan, {moved() {}, ended() {}}).ok, true);
 
   // Rebuild through WaffleSTEP.model + mesh and verify face sits flush on board top!
   const built1 = buildWorldScene(project, doc);

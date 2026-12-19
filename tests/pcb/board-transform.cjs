@@ -9,7 +9,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 globalThis.performance ||= {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "net-intent", "signals", "geometry", "connectivity",
   "pcb-draw", "component-classes", "query", "rules", "more-rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pcb-text", "bom", "zip",
-  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "commands-headless", "view3d-edit", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
+  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "commands-headless", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
 const A = Waffle, E = WafflePCBEdit, D = WafflePCBDraw, S = WaffleBoardShape;
 const clone = v => JSON.parse(JSON.stringify(v)), GRID = .5;
 let passed = 0;
@@ -204,14 +204,12 @@ test("a dimension moved together with its objects keeps its offset", () => {
   D.syncDimensions(b.doc); for (const i of b.doc.items) A.moveItem(i, 3, 5); D.syncDimensions(b.doc);
   assert.equal(d.dimension.offset, -4); assert.deepEqual(d.points, [[13, 15], [23, 17]]);
 });
-test("the board, the 3D view and the headless command turn two components alike", () => {
-  const items = [...KINDS.component, ...KINDS["turned component"]], sides = [board(items), board(items), board(items)], pose = b => b.doc.items.map(i => [i.x, i.y, i.angle, i.layer]);
+test("the board and the headless command turn two components alike", () => {
+  const items = [...KINDS.component, ...KINDS["turned component"]], sides = [board(items), board(items)], pose = b => b.doc.items.map(i => [i.x, i.y, i.angle, i.layer]);
   for (const op of [{turn: 90}, {mirror: true}]) {
     run(sides[0], op);
-    const v = sides[1], ctx = {doc: v.doc, project: v.project, defsOf: v.defs, edit: fn => { fn(); return true; }, guardLocked: () => true};
-    assert.equal((op.mirror ? WaffleView3DEdit.flipParts(ctx, ids(v.doc)) : WaffleView3DEdit.rotateParts(ctx, ids(v.doc), op.turn)).ok, true);
-    WaffleCommandsHeadless.run(sides[2].project, op.mirror ? "flip_side" : "rotate", {document_id: sides[2].doc.id, ids: ids(sides[2].doc), ...(op.turn && {angle: op.turn})});
-    assert.deepEqual(pose(sides[1]), pose(sides[0]), "3D"); assert.deepEqual(pose(sides[2]), pose(sides[0]), "headless");
+    WaffleCommandsHeadless.run(sides[1].project, op.mirror ? "flip_side" : "rotate", {document_id: sides[1].doc.id, ids: ids(sides[1].doc), ...(op.turn && {angle: op.turn})});
+    assert.deepEqual(pose(sides[1]), pose(sides[0]));
   }
 });
 test("the headless flip takes every kind, names what it kept and leaves no stale teardrop", () => {
