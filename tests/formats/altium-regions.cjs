@@ -167,6 +167,19 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   const fab=WaffleFabOutputs.analyse(p,d.id);
   const [face]=fab.layers.get("Silk").filter(f=>f.t==="region");
   assert.equal(face.holes.length,1);
+  // Solid polygons on solder mask and paste layers (an exposed-copper logo is a netless pour on copper
+  // plus the same outline on the mask) are artwork too: their stored faces become mask and paste openings.
+  const film=(name,layer)=>props("POLYGONTYPE=Polygon|LAYER="+name+"|HATCHSTYLE=Solid|SHELVED=FALSE|POUROVER=FALSE|POUROVERSTYLE=2|"+boardFields);
+  const masked=read([raw(outline,[opening],{polygon:0,layer:37}),raw(outline,[],{polygon:1,layer:38}),raw(outline,[],{polygon:2,layer:35})],[],
+    [["polygons6/data",Buffer.concat([film("TOPSOLDER"),film("BOTTOMSOLDER"),film("TOPPASTE")])]]);
+  const md=project(masked).documents[0],faces=md.items.filter(item=>item.kind==="graphic"&&item.fill);
+  assert.deepEqual(faces.map(f=>f.layer).sort(),["Bottom mask","Top mask","Top paste"]);
+  assert.equal(md.items.filter(item=>item.kind==="polygon").length,0,"no electrical pour on a mask or paste layer");
+  assert(masked.notes.includes("3 stored polygon region(s) on non-copper layers imported as artwork (Top mask 1, Bottom mask 1, Top paste 1)."),masked.notes.join(" | "));
+  assert(!masked.notes.some(n=>/unsupported polygon record|polygon-owned regions omitted/i.test(n)),masked.notes.join(" | "));
+  const openings=WaffleFabOutputs.analyse(project(masked),md.id).layers;
+  assert.equal(openings.get("Top mask").filter(f=>f.t==="region")[0].holes.length,1,"the mask opening keeps its hole");
+  assert.equal(openings.get("Top paste").filter(f=>f.t==="region").length,1);
 }
 {
   // Native ASCII uses explicit owner IDs and different coordinate fields for

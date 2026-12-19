@@ -67,6 +67,10 @@
 /* The existing canvas tool remains reachable without a hardware keyboard. */
 .palette-insert-launch {position:absolute;inset-inline-end:var(--s-12);inset-block-end:var(--s-12);z-index:2;min-width:var(--ctl-h-touch);min-height:var(--ctl-h-touch);display:none;place-items:center;padding:0;border-radius:var(--r-pill);font-size:var(--fs-20);box-shadow:var(--elev-1)}
 @media (any-pointer:coarse) {.palette-insert-launch {display:grid}}
+/* It slides above the minimap and back (camera.css) as a control moving on screen does; at once under Reduced motion.
+   The rest is the library button's own transition. */
+.palette-insert-launch {transition:translate calc(var(--motion-base) * var(--motion-move)) var(--ease-standard),
+  background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear}
 .palette-insert-launch[hidden] {display:none}
 /* A library editor's launcher (library-panel.js) follows its canvas in the editor's flex flow. Its negative start
    margins make it take no room, so it sits on the canvas's bottom-end corner, clear of the editor's footer, and

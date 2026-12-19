@@ -54,6 +54,31 @@ globalThis.WaffleMultichannel = (() => {
     return out;
   }
 
+  // The inline channel groups an edit made outside the editor leaves out of step. The editor keeps a
+  // group's linked channels in step with its Master as part of every edit (channels.js, settle). The MCP
+  // server, scripts and merges do not run that step, and a later edit in the editor compares with the design
+  // as it then is, so it never copies the change over. changes: [{document, id, value?}], the items an edit
+  // set or removed by id, and the items it added (value: the new item).
+  // -> [{document, sheet, master, channels: [linked labels], edited: [labels of the channels changed]}]
+  function unsettled(project, changes) {
+    const out = [], at = i => Array.isArray(i?.points) ? i.points[0] : [i?.x, i?.y];
+    for (const doc of project?.documents || []) {
+      if (doc.kind !== "schematic" || !Array.isArray(doc.channelGroups) || !doc.channelGroups.length) continue;
+      const mine = changes.filter(c => c.document === doc.id);
+      if (!mine.length) continue;
+      const byId = new Map(doc.items.map(i => [i.id, i])), ids = new Set(mine.map(c => c.id));
+      const inside = (frame, p) => !!frame && p?.[0] >= frame.x && p[0] <= frame.x + frame.w && p[1] >= frame.y && p[1] <= frame.y + frame.h;
+      for (const group of doc.channelGroups) {
+        const tied = (group.channels || []).filter(c => c.role === "master" || c.role === "linked"), master = tied.find(c => c.role === "master");
+        if (!master || tied.length < 2) continue;
+        const edited = tied.filter(c => c.frameId && ids.has(c.frameId) || Object.values(c.members || {}).some(id => ids.has(id)) ||
+          mine.some(m => m.value && inside(byId.get(c.frameId), at(m.value))));
+        if (edited.length) out.push({document:doc.id, sheet:doc.name, master:master.label, channels:tied.filter(c => c !== master).map(c => c.label), edited:edited.map(c => c.label)});
+      }
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------------ settings
   const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   function cleanOverrides(raw) {
@@ -995,6 +1020,6 @@ globalThis.WaffleMultichannel = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
-  return {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
+  return {NAMING, settings, validate, store, designator, formulaDesignator, overrideKey, overrideOf, setOverride, clearOverrides, overrideRows, decorate, instances, channels, inlineChannels, unsettled, staleRooms, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, detectTurn, replicatePlan, applyReplicate, replicateSummary, replicateIssues, install};
 })();

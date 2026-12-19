@@ -1607,7 +1607,8 @@ class Automation:
             except ValueError:
                 return default
         base = env("ATRIUM_MCP_TIMEOUT_S", 60, 600)
-        return min(600, max(base, self.SLOW_OPS.get(op, 0))), int(env("ATRIUM_MCP_MEMORY_MB", 2048, 16384)) << 20
+        from board_runner import MEMORY_MB_MAX, MemoryLimit
+        return min(600, max(base, self.SLOW_OPS.get(op, 0))), MemoryLimit(int(env("ATRIUM_MCP_MEMORY_MB", 2048, MEMORY_MB_MAX)) << 20)
 
     def js(self, op, args=None, body=None, modules=()):
         timeout, memory = self.limits(op)
@@ -1862,7 +1863,13 @@ class Automation:
         if self.pipeline is not None:
             self.pipeline.append(tool)
             return result
-        return dict(result, **self.finish(tool, args, result))
+        done = self.finish(tool, args, result)
+        # A tool's own warnings stay beside the ones the edit as a whole earned.
+        both = list(result.get("warnings") or []) + list(done.get("warnings") or [])
+        out = dict(result, **done)
+        if both:
+            out["warnings"] = both
+        return out
 
     # Board revisions (app/packages/history-diff-merge/revisions.js): a released or obsolete working revision is read-only. Only
     # the revision operations and the active-variant switch may change it.
@@ -1902,7 +1909,7 @@ class Automation:
         path = publish_proposal(self.server.path.parent, prefix, data)
         return {"changes": head["ops"], "proposal_file": str(path), "proposal_version": head["version"], "bytes": len(data),
                 "sha256": _hash(data), "source_sha256": self.loaded[0], "edits": head["summary"],
-                "review": "In Waffle, open Project → AI integration → Review proposal."}
+                "review": "In Waffle, open Project → AI integration → Review proposal.", **({"warnings": head["warnings"]} if head.get("warnings") else {})}
 
     def write_project(self, tool, summary):
         if not self.allow_write:
@@ -1952,7 +1959,7 @@ class Automation:
                             folder.remove_if_same(pending.name, staged)
                     raise
                 self.loaded = None
-                warnings = []
+                warnings = list(head.get("warnings") or [])
                 backup = pending.with_name("backup-" + pending.name.removeprefix(".pending-"))
                 try:
                     folder.install_new(pending.name, backup.name)
