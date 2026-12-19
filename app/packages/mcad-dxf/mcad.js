@@ -501,6 +501,8 @@ globalThis.WaffleMCAD = (() => {
     const p = find(doc, id);
     if (!p) throw Error("No MCAD proposal " + id + ".");
     if (p.status !== "pending") throw Error("This proposal was already " + p.status + ".");
+    const locked = doc.items.find(i => i.id === String(p.key).split("/")[0] && Waffle.locks.is(i));
+    if (locked) throw Error(Waffle.locks.message([locked]));
     const r = apply(project, doc, p);
     p.status = "accepted";
     settleBaseline(project, doc, p);

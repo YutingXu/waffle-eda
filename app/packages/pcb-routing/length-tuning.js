@@ -1501,7 +1501,9 @@ globalThis.WaffleLength = (() => {
     }
     return best;
   }
-  // Straight segments that carry the measured path, longest first.
+  // Whether tuning must leave this track as it is. kept (a Set, optional) gathers the ids of the locked tracks met.
+  function keepsLocked(track, kept) { const locked = Waffle.locks.is(track); if (locked) kept?.add(track.id); return locked; }
+  // Straight segments that carry the measured path and may change, longest first.
   function candidateSegments(board, defs, net, opts = {}) {
     const s = ensure(board, defs, opts), g = graphOf(s, net), r = lookup(s, net, opts);
     if (!g) return [];
@@ -1509,6 +1511,7 @@ globalThis.WaffleLength = (() => {
     for (const seg of r.segments.length ? r.segments : g.st.map((_, i) => i)) {
       const t = g.tracks[g.st[seg]], k = g.sk[seg], key = t.id + ":" + k;
       if (seen.has(key)) continue; seen.add(key);
+      if (keepsLocked(t, opts.kept)) continue;
       const a = t.points[k], b = t.points[k + 1];
       out.push({track: t, k, length: Math.hypot(b[0] - a[0], b[1] - a[1])});
     }
@@ -2099,11 +2102,11 @@ globalThis.WaffleLength = (() => {
       shortfall: Math.max(0, need - progress), ms: (now()) - t0, style: last?.style};
   }
 
-  // Straight segments of `mine` running beside a segment of `theirs` on the same layer,
+  // Straight segments of `mine` that may change, running beside a segment of `theirs` on the same layer,
   // longest overlap first: {track, k, other, ok, len, side (+1: partner on the left), gap}.
-  function coupledSegments(board, mine, theirs, layer) {
+  function coupledSegments(board, mine, theirs, layer, kept) {
     const items = board.items || [], out = [];
-    const own = items.filter(i => i.kind === "track" && i.net === mine && (!layer || i.layer === layer) && i.points?.length > 1);
+    const own = items.filter(i => i.kind === "track" && i.net === mine && (!layer || i.layer === layer) && i.points?.length > 1 && !keepsLocked(i, kept));
     const byLayer = new Map();
     for (const i of items) if (i.kind === "track" && i.net === theirs && i.points?.length > 1) { if (!byLayer.has(i.layer)) byLayer.set(i.layer, []); byLayer.get(i.layer).push(i); }
     for (const t of own) {
@@ -2139,7 +2142,8 @@ globalThis.WaffleLength = (() => {
   }
   // Lengthen both nets of a pair together on their longest coupled run.
   function tunePairNets(board, defs, index, P, N, need, opts = {}) {
-    for (const c of coupledSegments(board, P, N)) {
+    for (const c of coupledSegments(board, P, N, undefined, opts.kept)) {
+      if (keepsLocked(c.other, opts.kept)) continue;
       if (c.len < 4 * ((c.track.width || 0.15) * 2 + c.gap + (opts.gap || 0.3))) continue;
       const check = pairChecker(board, index, c, P, N, opts.gap, true);
       const extra = typeof need === "function" ? need(c.track, c.other) : need;
@@ -2161,7 +2165,7 @@ globalThis.WaffleLength = (() => {
   }
   // Intra-pair skew: bumps on the shorter net, away from its partner.
   function skewNets(board, defs, index, shortNet, longNet, need, opts = {}) {
-    for (const c of coupledSegments(board, shortNet, longNet)) {
+    for (const c of coupledSegments(board, shortNet, longNet, undefined, opts.kept)) {
       const check = pairChecker(board, index, c, shortNet, longNet, opts.gap, false);
       const extra = typeof need === "function" ? need(c.track) : need;
       const a = c.track.points[c.k].slice(), b = c.track.points[c.k + 1].slice();
@@ -2290,7 +2294,7 @@ globalThis.WaffleLength = (() => {
           const chain = lagP ? run.pc : run.nc, other = lagP ? run.nc : run.pc, src = lagP ? site.srcP : site.srcN;
           const probe = [src[0] + site.u[0] * 1e-3, src[1] + site.u[1] * 1e-3], hit = nearestOn(chain.pts, probe), hitO = nearestOn(other.pts, probe);
           const mine = chain.segs[hit.i], theirs = other.segs[hitO.i];
-          if (!mine || !theirs) { report.unfixed++; break; }
+          if (!mine || !theirs || keepsLocked(mine.track, o.kept)) { report.unfixed++; break; }
           const t = mine.track, k = mine.k, seg = segmentOf(t, k), L = Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]);
           // Local position of the source along the track segment, and a window after it.
           const along = mine.rev ? L - hit.t * L : hit.t * L, D = Math.min(distance, mine.rev ? along : L - along);
@@ -3253,8 +3257,10 @@ globalThis.WaffleLength = (() => {
       else trackers.modify.set(m.id, m);
       const t = byId.get(m.id); if (t) t.points = m.set.points;
     };
-    const done = new Set(), rev = {};
-    o = {...o, revision: rev};
+    const done = new Set(), rev = {}, kept = new Set();
+    o = {...o, revision: rev, kept};
+    // The meanders tuning may take apart: not those with a locked track.
+    const free = meanders(board).filter(m => !meanderItems(board, m).some(i => Waffle.locks.is(i)));
     const evaluated = evaluate(board, defs, {...o, revision: undefined});
     // A generated pair class also lists pairs from explicitly timed groups.
     // Satisfy those time constraints before marking their nets done.
@@ -3274,8 +3280,8 @@ globalThis.WaffleLength = (() => {
         let vp = startP, vn = startN, added = 0;
         const want = byDelay ? g.targetDelay : clampRule(board, p.positive, g.target);
         const pr = pairRule(board, p.name);
-        const existingPair = meanders(board).filter(m => m.kind === "pair" && ((m.net === p.positive && m.partner === p.negative) || (m.net === p.negative && m.partner === p.positive)));
-        const existingSkew = meanders(board).filter(m => m.kind === "skew" && (m.net === p.positive || m.net === p.negative));
+        const existingPair = free.filter(m => m.kind === "pair" && ((m.net === p.positive && m.partner === p.negative) || (m.net === p.negative && m.partner === p.positive)));
+        const existingSkew = free.filter(m => m.kind === "skew" && (m.net === p.positive || m.net === p.negative));
         const pairNeedsRetune = (existingPair.length || existingSkew.length) &&
           (Math.min(vp, vn) < want - groupTol || Math.max(vp, vn) > want + groupTol || Math.abs(vp - vn) > ptol || o.retune);
         let pairSnap = null;
@@ -3317,7 +3323,7 @@ globalThis.WaffleLength = (() => {
         if (o.phase) {
           // Static phase matching: compensate skew near each bend that creates it.
           const po = typeof o.phase === "object" ? o.phase : {};
-          const ph = phaseNets(shadow, defs, index, p.positive, p.negative, {...po, tolerance: po.tolerance ?? Math.min(g.pairTolerance / 2, 0.025), maxUncoupled: pr?.maxUncoupled, rounding: o.rounding});
+          const ph = phaseNets(shadow, defs, index, p.positive, p.negative, {...po, kept, tolerance: po.tolerance ?? Math.min(g.pairTolerance / 2, 0.025), maxUncoupled: pr?.maxUncoupled, rounding: o.rounding});
           for (const m of ph.modify) mergeMod(m);
           if (byDelay) {
             vp = netLength(shadow, defs, p.positive).delay;
@@ -3358,7 +3364,7 @@ globalThis.WaffleLength = (() => {
         if (m.kind === "xsignal" && m.nets.some(n => done.has(n))) continue;
         const net = m.kind === "xsignal" ? longestNet(shadow, defs, m.nets) : m.nets[0];
         if (!net || done.has(net)) continue;
-        const existingSingle = meanders(board).filter(d => d.kind === "single" && d.net === net);
+        const existingSingle = free.filter(d => d.kind === "single" && d.net === net);
         if ((m.status === "long" || m.status === "length" && m.delta > 0) && !existingSingle.length) {
           failed.push({group: g.name, name: m.name, reason: "Longer than the target; reroute it or raise the target."}); continue;
         }
@@ -3439,7 +3445,7 @@ globalThis.WaffleLength = (() => {
     }
     const set = finalizeMeanderSigs(shadow, defs, [...trackers.meanderSet.values()]);
     return {plan: {add: [...trackers.add.values()], remove: [...trackers.remove], modify: [...trackers.modify.values()],
-      meanders: {set, remove: [...trackers.meanderRemove]}}, fixed, failed, phase, ms: (now()) - t0};
+      meanders: {set, remove: [...trackers.meanderRemove]}}, fixed, failed, phase, locked: [...kept], ms: (now()) - t0};
   }
   // A group target moved inside the member's own Length rule window.
   function clampRule(board, net, target) {
@@ -3708,7 +3714,7 @@ globalThis.WaffleLength = (() => {
       if (hasPlanChanges(res.plan) && ctx.edit(() => applyPlan(board, res.plan, touched), "Tune matched group", planHint(board, touched)) === false) return;
       invalidate(board);
       clearEvalCache();
-      const result = keys && res.failed.length ? "Group unchanged." : "Tuned " + netCount + " net" + (netCount === 1 ? "" : "s") + " in " + res.ms.toFixed(0) + " ms.";
+      const result = keys && res.failed.length ? "Group unchanged" + Waffle.locks.kept(res.locked.length) + "." : "Tuned " + netCount + " net" + (netCount === 1 ? "" : "s") + Waffle.locks.kept(res.locked.length) + " in " + res.ms.toFixed(0) + " ms.";
       say(result + (res.failed.length ? " " + res.failed.length + " could not be fixed:" : ""), res.failed.map(f => f.group + " · " + f.name + ": " + f.reason));
       paint();
     }
@@ -3736,7 +3742,7 @@ globalThis.WaffleLength = (() => {
     const bad = result.phase.filter(pair => !pair.ok).length;
     info(result.phase.length ? "Static phase matching: " + bumps + " compensation" + (bumps === 1 ? "" : "s") +
       " on " + result.phase.length + " pair" + (result.phase.length === 1 ? "" : "s") +
-      (bad ? " · " + bad + " still out of phase" : "") : "No differential pairs in matched-length groups.");
+      (bad ? " · " + bad + " still out of phase" : "") + Waffle.locks.kept(result.locked.length) : "No differential pairs in matched-length groups.");
   }
 
   function inspector(panel, ctx) {

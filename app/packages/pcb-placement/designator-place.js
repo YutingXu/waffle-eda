@@ -107,7 +107,7 @@ globalThis.WaffleDesignators = (() => {
     return null;
   }
   /**
-   * plan(doc, defs, opts) -> {moves:[{id, ref, designator:{x,y,angle,height}}], unplaced:[ref], shrunk:[ref], issues, stats}
+   * plan(doc, defs, opts) -> {moves:[{id, ref, designator:{x,y,angle,height}}], unplaced:[ref], locked (locked parts asked for, left as they are), shrunk:[ref], issues, stats}
    *  opts.ids            parts to place (default: every part with a visible designator)
    *  opts.height         cap height, mm (a part's own height, else 0.8)   opts.minHeight  retry height for leftovers (0.6; 0 disables)
    *                      Neither goes below the fab preset's textFloor(); a part's own height is never shrunk.
@@ -144,7 +144,7 @@ globalThis.WaffleDesignators = (() => {
       (result.unplaced.length > 8 ? "…" : "") + ": hide them or keep them on the assembly drawing." : "";
     const count = result.moves.length;
     info(count + " designator" + (count === 1 ? "" : "s") + " placed" +
-      (result.shrunk.length ? " (" + result.shrunk.length + " at reduced height)" : "") + " in " + result.stats.ms + " ms." + missing);
+      (result.shrunk.length ? " (" + result.shrunk.length + " at reduced height)" : "") + A.locks.kept(result.locked) + " in " + result.stats.ms + " ms." + missing);
   }
 
   return {plan, relayout, apply, placeSelection, label, labelLayer, textShape, paint, readable, metrics, isBottom, textFloor, defaults: DEFAULTS};

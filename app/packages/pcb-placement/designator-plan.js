@@ -412,8 +412,9 @@ globalThis.WaffleDesignatorPlan = (() => {
     if (doc.kind !== "pcb") return {moves: [], unplaced: [], issues: [], stats: {parts: 0, ms: 0, note: "Designator placement works on board layouts."}};
     const E = engine(doc, defs, o);
     const wanted = relayoutIds ? new Set(relayoutIds) : options.ids ? new Set(options.ids) : null;
-    const eligible = r => r.item.showRef !== false && !!r.item.ref;
-    for (const r of E.parts) r.target = eligible(r) && (!wanted || wanted.has(r.item.id));
+    const eligible = r => r.item.showRef !== false && !!r.item.ref && !A.locks.is(r.item);
+    const asked = r => !wanted || wanted.has(r.item.id);
+    for (const r of E.parts) r.target = eligible(r) && asked(r);
     // Fixed labels of every other part are obstacles.
     const fixedBox = new Map();
     for (const r of E.parts) {
@@ -521,7 +522,7 @@ globalThis.WaffleDesignatorPlan = (() => {
       suggestion: "Hide the designator (showRef off) or show it only on the assembly drawing layer."}));
     const stats = {parts: E.parts.length, targets: targets.length, placed: targets.length - left.length, kept, unplaced: left.length, shrunk: shrunk.length,
       rounds, evaluated: E.evaluated, obstacles: E.type.length, setupMs: Math.round(E.setupMs * 100) / 100, ms: Math.round((now() - t0) * 100) / 100};
-    return {moves, unplaced: left.map(u => u.item.ref), shrunk, issues, stats};
+    return {moves, unplaced: left.map(u => u.item.ref), locked: E.parts.filter(r => A.locks.is(r.item) && asked(r)).length, shrunk, issues, stats};
   }
 
   return {run};
