@@ -574,7 +574,7 @@ globalThis.WaffleThermal = (() => {
     if (n * nl > S.maxNodes * 2.5) throw Error("The grid needs " + n * nl + " nodes; raise the pitch.");
     // Copper of every net.
     const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver;
-    const pourLayer = new Set(), own = new Set();   // own: layers that carry copper objects of their own
+    const pourLayer = new Set(), own = new Set();   // own: layers with a poured region
     const {poured, missingReader} = P?.readPourRings?.(
       doc,
       r => index.has(r.layer),
@@ -611,19 +611,23 @@ globalThis.WaffleThermal = (() => {
       const l = index.get(i.layer || "Top");
       if (l == null || i.keepout || i.cutout || i.shelved) continue;
       if (i.kind === "polygon") {
-        own.add(l);
         if (poured.has(i.id) || pourLayer.has(i.layer) || !Array.isArray(i.points) || i.points.length < 3) continue;
         L[l].shapes.push([flat(i.points)]); assumed++;
       } else if ((i.kind === "track" || i.kind === "graphic") && Array.isArray(i.points)) {
-        if (i.fill && i.closed !== false && i.points.length >= 3) { L[l].shapes.push([flat(i.points)]); own.add(l); }
-        else if (i.kind === "track" && i.points.length >= 2 && +i.width > 0) { L[l].tracks.push({pts: flat(i.points), w: +i.width}); own.add(l); }
+        if (i.fill && i.closed !== false && i.points.length >= 3) L[l].shapes.push([flat(i.points)]);
+        else if (i.kind === "track" && i.points.length >= 2 && +i.width > 0) L[l].tracks.push({pts: flat(i.points), w: +i.width});
       }
     }
     if (assumed) notes.push(assumed + " unpoured polygon" + (assumed === 1 ? " is" : "s are") + " assumed solid.");
-    // A Plane layer without copper objects is a solid plane, as the return-path and PDN checks read it.
-    const outline = [flat(outer), ...holes.map(flat)];
-    for (const [l, layer] of L.entries()) if (layer.type === "Plane" && !own.has(l)) {
-      layer.shapes.push(outline);
+    // A Plane layer without copper objects (no poured region and no netted polygon or filled shape, as
+    // the return-path check judges it in si.js) is a solid plane less the cutouts drawn on it.
+    const outline = [flat(outer), ...holes.map(flat)], St = globalThis.WaffleStackup;
+    for (const [l, layer] of L.entries()) {
+      if (layer.type !== "Plane" || own.has(l)) continue;
+      const on = (doc.items || []).filter(i => i.layer === layer.key);
+      if (on.some(i => i.net && St.copperFill(i))) continue;
+      const cutouts = on.filter(i => i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
+      layer.shapes.push([...outline, ...cutouts.map(i => flat(i.points))]);
       notes.push(layer.key + " is a Plane layer without copper objects: assumed a solid plane.");
     }
     // Heat.

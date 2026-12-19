@@ -301,6 +301,25 @@ test("a via's rows read again after the copper under its track changed read the 
   s.ed.edit(() => { g1.points = all; }, s.on([g1])); s.check("the plane put back");
   s.ed.edit(() => { s1.x = 20.2; }, s.on([s1])); s.check("the stitching via moved once more");
 });
+test("a via reads past an escape stub inside its antipad, and again when the track that carries on from the stub changes", () => {
+  // CLK1 changes from Top to Bottom at v1. On Bottom a 0.5 mm stub ends inside the clearance cut in the
+  // plane above it (Inner 4), and a separate track carries on from the stub's end: the via's reference
+  // on that side is read from that track, which does not touch the via.
+  const hole = layer => ({id: "cut" + layer, kind: "polygon", cutout: true, layer, points: rect(19.3, 9.3, 20.7, 10.7)});
+  const s = session(() => plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"},
+    track("t2", "CLK1", "Bottom", [[20, 10], [20.5, 10]]), track("t3", "CLK1", "Bottom", [[20.5, 10], [40, 10]]), hole("Inner 1"), hole("Inner 4")]));
+  let res = s.check("open");
+  const rows = () => res.insights.filter(x => x.check === "returnPlane" && x.objects.includes("v1")).map(x => x.message).join();
+  const open = rows(), item = id => s.doc.items.find(i => i.id === id);
+  s.ed.edit(() => { item("t1").width = .21; }, s.on([item("t1")])); res = s.check("the Top track widened");
+  assert.equal(rows(), open, "the via still reads past the stub");
+  s.ed.edit(() => { item("t3").points = [[22, 10], [40, 10]]; }, s.on([item("t3")])); res = s.check("the track no longer carries on from the stub");
+  s.ed.go(-1); res = s.check("undo"); assert.equal(rows(), open);
+  const t3 = item("t3");
+  s.ed.edit(() => { s.doc.items.splice(s.doc.items.indexOf(t3), 1); }, s.on([t3])); s.check("the track removed");
+  s.ed.go(-1); res = s.check("undo"); assert.equal(rows(), open);
+  s.ed.edit(() => { item("t2").points = [[20, 10], [20.5, 10], [40, 12]]; }, s.on([item("t2")])); s.check("the stub's own track carries on");
+});
 test("copper changed under one track of a net reads the net's other tracks on its layer again (a local pour is a reference by the whole run)", () => {
   // Two CLK1 tracks on Top, 10 mm each, the first over a GND fill on Bottom: half the run, so the fill is the
   // run's reference and the second track is over a void. The fill cut back leaves the run with no reference.

@@ -296,9 +296,13 @@ globalThis.WaffleFormat2Model = (() => {
     return undefined;
   }
   // A model's file is stored by name: a path names a disk the next reader does not have. A reference through
-  // a variable, as KiCad writes ${KICAD8_3DMODEL_DIR}/Lib.3dshapes/R.step, names no disk and is kept whole.
-  const VARIABLE_FILE = /^\$\{[A-Za-z][A-Za-z0-9_]*\}(?:\/(?!\.)[^\\/<>:"|?*$\u0000-\u001f\u007f]+)+$/;
-  const modelFile = file => VARIABLE_FILE.test(file) ? file : file.split(/[\\/]/).at(-1);
+  // KiCad's model folder variable (${KICAD8_3DMODEL_DIR}/Lib.3dshapes/R.step) names no disk and is the only
+  // way to find the model again, so it is kept whole, with forward slashes.
+  const VARIABLE_FILE = /^\$\{KICAD[0-9]*_3DMODEL_DIR\}(?:\/(?!\.)[^/<>:"|?*$\u0000-\u001f\u007f]+)+$/i;
+  const modelFile = file => {
+    const whole = file.length <= 2100 ? file.replace(/\\/g, "/") : "";
+    return VARIABLE_FILE.test(whole) ? whole : file.split(/[\\/]/).at(-1);
+  };
   function modelLink(value, state, blobs) {
     const data = fields(value, new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]));
     const model = modelFor(value, state, blobs);

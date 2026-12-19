@@ -120,9 +120,16 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
   assert.deepEqual(notes.map(n => n.split(" is ")[0]), ["Inner 1", "Inner 2"], "each bare plane is noted");
   assert.ok(!drawn.result.meta.notes.some(n => /Plane layer without copper objects/.test(n)), "a drawn plane is read as drawn");
   near(bare.report.summary.maxRise, drawn.report.summary.maxRise, .02, "a bare plane spreads heat as a drawn one");
-  // One track on the layer makes it a routed layer: the board owner drew its copper.
-  const routed = run([{id: "t", kind: "track", net: "A", layer: "Inner 1", width: .2, points: [[5, 5], [35, 5]]}]);
-  assert.deepEqual(routed.result.meta.notes.filter(n => /Plane layer without copper objects/.test(n)).map(n => n.split(" is ")[0]), ["Inner 2"]);
+  // What counts as copper of its own is what the return-path check counts: a netted polygon or filled shape.
+  // A track, or a polygon without a net, leaves the layer a plane.
+  const noted = items => run(items).result.meta.notes.filter(n => /Plane layer without copper objects/.test(n)).map(n => n.split(" is ")[0]);
+  assert.deepEqual(noted([{id: "t", kind: "track", net: "A", layer: "Inner 1", width: .2, points: [[5, 5], [35, 5]]}]), ["Inner 1", "Inner 2"]);
+  assert.deepEqual(noted([{...planes[0], net: ""}]), ["Inner 1", "Inner 2"]);
+  assert.deepEqual(noted([planes[0]]), ["Inner 2"]);
+  // A cutout drawn on a bare plane is a hole in it: under the part, the board runs hotter.
+  const hole = layer => ({id: "cut" + layer, kind: "polygon", cutout: true, layer, points: [[12, 12], [28, 12], [28, 28], [12, 28]]});
+  const holed = run([hole("Inner 1"), hole("Inner 2")]);
+  assert.ok(holed.report.summary.maxRise > bare.report.summary.maxRise * 1.2, "cutouts under the part: " + holed.report.summary.maxRise + " °C against " + bare.report.summary.maxRise);
   log("bare Plane layers: assumed solid, peak rise " + bare.report.summary.maxRise + " °C against " + drawn.report.summary.maxRise + " °C drawn");
 }
 // ---- 6. MCP op and speed on a 100 × 160 mm four-layer board
