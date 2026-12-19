@@ -391,7 +391,7 @@ globalThis.WaffleInspectorHost = (() => {
       pcbEdit?.filterBar(panel);
       if (pcb && G.WafflePCBDraw?.inspectTool(panel)) return;
       const fieldSel = h.fieldSel();
-      if (fieldSel && d.kind === "schematic" && h.SF()?.inspect(panel, {doc: h.doc, defs: h.defs, edit: (fn, touched) => h.edit(fn, undefined, touched), field, section, row, select: id => { h.choose(id); inspect(); h.syncTools(); h.draw(); }}, fieldSel)) return;
+      if (fieldSel && d.kind === "schematic" && h.SF()?.inspect(panel, {doc: h.doc, defs: h.defs, edit: (fn, touched) => h.edit(fn, undefined, touched), set: (part, key, v) => navHost.setField([part], key, v, {doc: d}), field, section, row, select: id => { h.choose(id); inspect(); h.syncTools(); h.draw(); }}, fieldSel)) return;
       if (d.kind === "schematic" && selectedIds.size === 1 && G.WaffleReviewNotes?.inspect(panel, item, navHost)) return;
       const availableCopper = () => h.currentLayers();
       if (selectedIds.size > 1) {
@@ -512,7 +512,7 @@ globalThis.WaffleInspectorHost = (() => {
             bound(() => G.WaffleSchObjects.partParameters(panel, item, def, {...h.schCtx(editItem), linked: () => linkedParts, place: node => group("Web links", node), displace: () => { delete at["Web links"]; }}));
           } else if (!pcb) G.WaffleSchObjects.inspector(s, item, h.schCtx(editItem));
         } else if (board && formBuilding) formBuilding.ok = false;
-        if (item.kind === "label" && pcb && G.WafflePCBText) bound(() => G.WafflePCBText.inspector(s, item, fn => editItem(() => fn(item)), h.unit(), {info: h.info}));
+        if (item.kind === "label" && pcb && G.WafflePCBText) bound(() => G.WafflePCBText.inspector(s, item, fn => editItem(() => fn(item)), h.unit(), {info: h.info, setField: (text, key, v) => navHost.setField([text], key, v, {doc: d})}));
         else if (item.kind === "label" || item.kind === "netlabel") { if (formBuilding) formBuilding.ok = false; field(s, "Text", item.text, v => set("text", v)); }
         if (!pcb) G.WaffleSchObjects?.directives?.(s, item, h.schCtx(editItem));
         if ("x" in item) {
