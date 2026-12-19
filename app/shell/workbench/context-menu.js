@@ -64,7 +64,8 @@ globalThis.WaffleContextMenu = (() => {
   const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
   // On a sheet, what can't turn is greyed out: a text frame, an embedded image, a lone junction.
   const turns = ctx => ctx.kind !== "schematic" || WaffleSchObjects.turnable(ctx.doc.items.filter(i => ctx.sel.includes(i.id) || i === ctx.item));
-  const TURN = [["Rotate selection", "rotate", {enabled:turns}], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
+  const SHEET_TURN = [["Rotate selection", "rotate", {enabled:turns}], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
+  const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Filter panel (query.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -105,7 +106,6 @@ globalThis.WaffleContextMenu = (() => {
       SEP,
       ["Lock", "lock", {kind:"pcb", when:ctx => !ctx.item.locked}],
       ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item.locked}],
-      ["Flip to other side", "flip-side", {kind:"pcb"}],
       ...TURN,
       sub("Swap", [["Swap components", "swap-components"], ["Next footprint size", "swap-variant", {kind:"pcb"}], ["Change footprint…", "swap-variant-pick"],
         ["Replace component…", "swap-library"], ["Pin swap", "pin-swap", {when:hasAction}], ["Gate swap", "gate-swap", {when:hasAction}]]),
@@ -134,6 +134,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Timing vision", "timing-vision", {kind:"pcb", check:checked}],
       ["Fence selected…", "fence-selected", {kind:"pcb"}],
       ["Teardrops…", "teardrops", {kind:"pcb"}],
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     via: [
@@ -147,6 +148,7 @@ globalThis.WaffleContextMenu = (() => {
       FILTER,
       ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
       ["Fence selected…", "fence-selected", {kind:"pcb"}],
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     pour: [
@@ -163,6 +165,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
       ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
       FILTER,
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     frame: [
@@ -176,7 +179,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}],
       ["Find similar objects…", "find-similar", {kind:"schematic"}],
       FILTER,
-      ...TURN.map(([label, action, options]) => [label, action, {...options, kind:"schematic"}]),
+      ...SHEET_TURN.map(([label, action, options]) => [label, action, {...options, kind:"schematic"}]),
       ["Cross probe", "cross-probe", {label:() => "Show on board", run:ctx => XP()?.probe(ctx.target), enabled:ctx => !!ctx.target}],
       ...EDIT, ...TAIL
     ],

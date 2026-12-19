@@ -6,7 +6,8 @@ globalThis.WaffleTranslatorAdapters = (() => {
   const P = () => globalThis.WaffleTranslatorProvenance;
   const fileName = f => f.path || f.name;
   function original(f) {
-    const bytes = new Uint8Array(f.bytes);
+    // The selected bytes themselves: no reader writes into them, and a copy would hold the source twice.
+    const bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes);
     return {name:f.name, ...(f.path ? {path:f.path} : {}), sha256:WaffleSourceFile.sha256(bytes), bytes, documents:[], library:[]};
   }
   // The import holds what its native file will hold (format-2-model.js quantize). The exact values the

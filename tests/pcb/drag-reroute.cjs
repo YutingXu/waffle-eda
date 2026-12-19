@@ -536,15 +536,21 @@ test("restart() mid-drag after footprint flip preserves same-layer connections a
     {id:"ta", kind:"track", points:[[-1, 0], [-6, 0]], width:.2, layer:"Top", net:"A"},
     {id:"tb", kind:"track", points:[[1, 0], [6, 0]], width:.2, layer:"Top", net:"B"}
   ], outline:[[-15, -10], [15, -10], [15, 10], [-15, 10]]};
-  const s = D.dragSession(board, fdefs, ["U1"], {});
+  let s = D.dragSession(board, fdefs, ["U1"], {});
   s.move([0, 2]); s.flush();
   // Simulate live drag position + mid-drag flip (mirror:true swaps x of pins 1 and 2).
   const u1 = board.items[0];
   u1.y = 2; u1.mirror = true;
-  const pv = s.restart(board, fdefs);
+  s = s.restart(board, fdefs); const pv = s.preview();
   assert.equal(u1.y, 2, "live part y restored after restart()");
   assert.equal(s.state.connections, 2, "both through-hole connections kept after flip");
   assert.ok(pv.pushed.length >= 2);
+  // Again and again: each restart continues the last, and the tracks first held come back when a pad does.
+  const pad = fdefs.get("f2").footprint.pads[0];
+  Object.assign(pad, {layer:"Bottom", drill:0}); s = s.restart(board, fdefs);
+  assert.equal(s.state.connections, 1); assert.match(s.preview().statusText, /1 track left behind/);
+  Object.assign(pad, {layer:"Multi", drill:.3}); s = s.restart(board, fdefs);
+  assert.equal(s.state.connections, 2); assert.doesNotMatch(s.preview().statusText, /left behind/);
   s.cancel();
 });
 
