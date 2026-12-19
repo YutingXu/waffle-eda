@@ -7,7 +7,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
   const contexts = new WeakMap(), noDefinitions = new Map(), noAliases = Object.freeze([]);
   const finitePoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
   const finiteBox = b => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[0] <= b[2] && b[1] <= b[3];
-  const isFeature = f => finiteBox(f?.box) && f?.core?.length > 0 && f?.edges?.length > 0 && Number.isFinite(f?.radius);
+  const isFeature = f => finiteBox(f?.box) && f?.core?.length > 0 && Number.isFinite(f?.radius);
   const ownerId = ref => ref?.ownerId ?? ref?.objectId ?? ref?.itemId ?? ref?.part?.id ?? ref?.parent?.id ?? ref?.id;
   const documentId = ref => ref?.documentId ?? ref?.docId;
   const instanceId = ref => ref?.occurrenceId ?? ref?.instanceId;

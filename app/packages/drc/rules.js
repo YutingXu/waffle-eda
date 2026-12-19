@@ -1515,6 +1515,11 @@ globalThis.WaffleRules = (() => {
     if(core.length<=2)return [[core[0],core[core.length-1]]];
     return core.map((p,n)=>[p,core[(n+1)%core.length]]);
   }
+  // A feature's sides k = 0 .. sideCount(f)-1, from sideA(f,k) to sideB(f,k), read from its core as edges(core)
+  // lists them (a closed ring; a core of one or two points is one segment): a feature keeps no list of them.
+  const sideCount=f=>f.core.length<=2?1:f.core.length;
+  const sideA=(f,k)=>f.core[f.core.length<=2?0:k];
+  const sideB=(f,k)=>{const c=f.core,n=c.length;return n<=2?c[n-1]:c[(k+1)%n];};
   const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
   // Copper wholly inside a drill is measured to the hole wall: bore is the drill radius around
   // boreAxis (the drill centre, or a slot's two centres as A.drillCore gives them; connectivity.js inBore).
@@ -1542,9 +1547,10 @@ globalThis.WaffleRules = (() => {
     if(containsConvex(a.core[0],b.core))return {d:0,at:a.core[0]};
     if(containsConvex(b.core[0],a.core))return {d:0,at:b.core[0]};
     let best=null;const touch=a.radius+b.radius;
-    outer:for(const [p,q] of a.edges)for(const [r,s] of b.edges){
-      const c=closestSegments(p,q,r,s);if(!best||c.d<best.d){best=c;if(c.d<=touch)break outer;}
-    }
+    const na=sideCount(a),nb=sideCount(b);
+    outer:for(let i=0;i<na;i++){const p=sideA(a,i),q=sideB(a,i);for(let j=0;j<nb;j++){
+      const c=closestSegments(p,q,sideA(b,j),sideB(b,j));if(!best||c.d<best.d){best=c;if(c.d<=touch)break outer;}
+    }}
     return {d:Math.max(0,best.d-touch),at:mid(best.pa,best.pb)};
   }
   function compound(base,parts){
@@ -1596,7 +1602,7 @@ globalThis.WaffleRules = (() => {
   }
   function feature(base,core,radius){
     const b=A.bounds(core);
-    return {...base,core,edges:edges(core),radius,box:[b[0]-radius,b[1]-radius,b[2]+radius,b[3]+radius]};
+    return {...base,core,radius,box:[b[0]-radius,b[1]-radius,b[2]+radius,b[3]+radius]};
   }
   function padCore(p,center,angle,expansion=0,mirror=false){
     const L=WaffleResolvedLand, nominal=L.geometry(p);
@@ -4806,7 +4812,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
