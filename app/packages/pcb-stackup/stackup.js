@@ -474,7 +474,8 @@ globalThis.WaffleStackup = (() => {
   }
   // Net assigned to a negative Plane layer: matched from its stackup/board label against
   // existing board nets, or from single-net poured regions on the layer, or the net the source
-  // file assigned the plane (rec.planeNet: Altium's PLANE<n>NETNAME); else UNASSIGNED_PLANE.
+  // file assigned the plane (rec.planeNet: Altium's PLANE<n>NETNAME) while the board still has
+  // that net; else UNASSIGNED_PLANE. The name comes first: it is how a plane is assigned in Waffle.
   function planeNet(doc, defs, key, layerRec, extra) {
     const rec = layerRec ?? get(doc, defs).layers.find(l => l.key === key);
     const getBoardNets = extra?.getBoardNets ?? (() => boardNets(doc));
@@ -491,7 +492,8 @@ globalThis.WaffleStackup = (() => {
       const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
       if (pourNets.length === 1) return pourNets[0];
     }
-    return String(rec?.planeNet || "").trim() || UNASSIGNED_PLANE;
+    const stored = String(rec?.planeNet || "").trim();
+    return stored && getBoardNets().has(stored) ? stored : UNASSIGNED_PLANE;
   }
 
   // ---- Reading a document ----

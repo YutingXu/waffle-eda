@@ -131,6 +131,20 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
   plan = PS.build(other, into, clip, defsFor(other), {designators:"increment", count:2, dx:40});
   assert.deepEqual(pasted(plan), ["U2/1", "U2/2", "U3/1", "U3/2"], "a definition new to the project");
   plan.commit([0, 0]); A.validate(A.clone(other));
+  // A gate keeps its own value and parameters when it joins its package.
+  ({p, sch, clip} = gates());
+  sch.items[1].value = "LM324B"; sch.items[1].parameters = {Gate:"B only"};
+  clip = ES.capture(sch, defsFor(p), new Set(sch.items.map(i => i.id)));
+  plan = ES.prepare(p, sch, clip, defsFor(p));
+  assert.deepEqual(plan.items.filter(i => i.kind === "part").map(i => [i.ref, i.value, i.parameters?.Gate]), [["U2", "LM324", undefined], ["U2", "LM324B", "B only"]]);
+  // Unannotated gates are not one package: each takes its own designator and keeps what it is.
+  ({p, sch} = gates());
+  Object.assign(sch.items[0], {ref:"U?", link:A.id(), value:"TL072"}); Object.assign(sch.items[1], {ref:"U?", link:A.id(), value:"LM358"});
+  clip = ES.capture(sch, defsFor(p), new Set(sch.items.map(i => i.id)));
+  plan = ES.prepare(p, sch, clip, defsFor(p));
+  const loose = plan.items.filter(i => i.kind === "part");
+  assert.notEqual(loose[0].ref, loose[1].ref, "two unannotated gates stay two parts");
+  assert.deepEqual(loose.map(i => i.value), ["TL072", "LM358"]); assert.notEqual(loose[0].link, loose[1].link);
 }
 
 console.log("PASS paste-special: designator modes, labels, arrays, keep-net-names and image markups");

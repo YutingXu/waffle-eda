@@ -243,6 +243,9 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   // The plane net the file stores (PLANE<n>NETNAME) names a plane whose own name is generic; "(No Net)" names none.
   const netted=fields.map(f=>f.replace("LAYER40NAME=PWR","LAYER40NAME=Internal Plane 2")).concat("PLANE1NETNAME=(No Net)|PLANE2NETNAME=VCC");
   const nd=WafflePCB.read("Netted.PcbDoc",new Map([["board6/data",props(netted.join("|"))]]),null).documents[0];
+  // The stored net counts only while the board has it: a net renamed or removed since the import names nothing.
+  assert.equal(S.planeNet(nd,new Map(),"Inner 4"),S.UNASSIGNED_PLANE);
+  nd.items.push({id:"vcc-pad",kind:"pad",layer:"Top",net:"VCC",x:1,y:1,w:1,h:1,shape:"round"});
   assert.deepEqual(["Inner 1","Inner 4"].map(k=>S.planeNet(nd,new Map(),k)),[S.UNASSIGNED_PLANE,"VCC"]);
   // A board record without stack keys stays as before; a broken chain is ignored.
   const plain=WafflePCB.read("Plain.PcbDoc",new Map([["board6/data",props("VX0=0mil|VY0=0mil")]]),null).documents[0];

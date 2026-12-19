@@ -5,6 +5,7 @@
 // Built strictly from WaffleUIKit (.ui-list, .ui-row, .ui-tree-row, .ui-row-icons, .ui-badge, .ui-count, .ui-dot).
 globalThis.WaffleLibraryRows = (() => {
   const K = () => globalThis.WaffleUIKit;
+  // The full WaffleI18n (WaffleI18nCore, a dependency of this module in lazy.js): the eager shim has no plural.
   const plural = (n, w) => globalThis.WaffleI18n.plural(n, w);
   const closedNodes = new Set();
   const openFamilies = new WeakMap();

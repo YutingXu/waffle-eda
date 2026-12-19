@@ -1056,16 +1056,17 @@ globalThis.Waffle = (() => {
     if(Object.keys(merged).length)item.parameters=merged;else delete item.parameters;
     return item;
   }
-  // Designators for pasted parts: the gates of one copied package (one source designator and multi-gate
-  // definition, distinct units) keep one new designator and join its first gate, as Altium keeps the gates
-  // of a pasted multi-part component together. allocate() gives a package's designator. Paste, Duplicate
-  // and Paste Special (paste-plan.js, paste-special.js) designate here.
+  // Designators for pasted parts: the gates of one copied package (one annotated source designator and
+  // multi-gate definition, distinct units) keep one new designator and join its first gate, as Altium keeps
+  // the gates of a pasted multi-part component together; each gate keeps its own value and parameters.
+  // allocate() gives a package's designator. Paste, Duplicate and Paste Special (paste-plan.js,
+  // paste-special.js) designate here.
   function packageRefs(defs) {
     const packages = new Map();
     return (item, sourceRef, allocate) => {
-      const key = sourceRef && (unitCount(defs.get(item.def)) || 1) > 1 ? upper(sourceRef) + "\n" + item.def : null;
+      const key = sourceRef && !/[?*]/.test(sourceRef) && (unitCount(defs.get(item.def)) || 1) > 1 ? upper(sourceRef) + "\n" + item.def : null;
       const pkg = key && packages.get(key), unit = unitOf(item) || 1;
-      if (pkg && !pkg.units.has(unit)) { pkg.units.add(unit); item.ref = pkg.first.ref; joinGate(item, pkg.first); return; }
+      if (pkg && !pkg.units.has(unit)) { pkg.units.add(unit); item.ref = pkg.first.ref; joinGate(item, pkg.first, {value:item.value, parameters:item.parameters}); return; }
       item.ref = allocate();
       if (key) packages.set(key, {first:item, units:new Set([unit])});
     };
