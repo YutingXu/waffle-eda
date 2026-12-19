@@ -2,7 +2,7 @@
 // Signal Integrity extension (extensions/si): the IBIS reader, the circuit solver against analytic
 // transmission-line cases (matched, open, lattice diagram, RC edge, lossy line, weakly coupled
 // crosstalk), IBIS behavioural buffers against their own V-t data, channel extraction on a routed
-// 6-layer board (field-solver cross-sections, vias, back-drill, series parts), the API additions
+// 6-layer board (field-solver cross-sections, vias, back-drill, series parts, resistor networks), the API additions
 // (simulation.*, files.pickText) and the whole extension in the extension host in a separate realm.
 // node tests/analysis/si-sim.cjs, or scripts/test-jsc.sh si-sim
 const assert = require("node:assert/strict");
@@ -319,6 +319,142 @@ const done = (async () => {
   assert.deepEqual(rc.crosstalk.map(x => x.victim).sort(), ["DQ0", "DQ0_R"]);
   const sweep = EN.drain(EN.sweep(clk, solved, {kind: "series", sim: opts}));
   ok(sweep.best > 0 && sweep.rows.length === 14 && sweep.theory > 5, "CLK series sweep " + JSON.stringify([sweep.best, sweep.theory]));
+
+  // ---------------------------------------------------------------- resistor networks
+  // A four-line bus U4.k → B(k-1) → RN1 (four isolated 33 Ω, pin k across pin 9-k) → B(k-1)_R → U5.k, with a
+  // bussed pull-up array RN2 (pin 1 common to +3V3) on the B lines. o.twoPin puts four two-pin resistors on
+  // RN1's pads instead; o.seriesPins pairs RN1 pin k with pin k+4 through the SeriesPins parameter.
+  function bus(o = {}) {
+    const pp = BOARD.project(), pd = pp.documents.find(x => x.kind === "pcb"), y = k => 20 + 1.27 * k;
+    const far = k => o.seriesPins ? k + 5 : 8 - k; // RN1's pin across from pin k + 1, on B(k)_R
+    pp.library.push({id: "rn8", name: "4 × R array", prefix: "RN", footprint: {shapes: [], pads: Array.from({length: 8}, (_, i) => ({number: String(i < 4 ? i + 1 : far(i - 4)), x: i < 4 ? -0.5 : 0.5, y: 1.27 * (i % 4), w: 0.5, h: 0.6, shape: "rect"}))}},
+      {id: "rn5", name: "4 × R bussed SIP", prefix: "RN", footprint: {shapes: [], pads: Array.from({length: 5}, (_, i) => ({number: String(i + 1), x: 0, y: 1.27 * (i - 1), w: 0.5, h: 0.6, shape: "rect"}))}});
+    const rn = {}, uA = {}, uB = {}, pull = {"1": "+3V3"};
+    for (let k = 0; k < 4; k++) { rn[k + 1] = "B" + k; rn[far(k)] = "B" + k + "_R"; uA[k + 1] = "B" + k; uB[k + 1] = "B" + k + "_R"; pull[k + 2] = "B" + k; }
+    const part = (id, def, value, x, pinNets, extra = {}) => ({id, kind: "part", def, ref: id, value, x, y: 20, angle: 0, pinNets, ...extra});
+    pd.items.push(part("U4", "si-ic8", "", 5, uA), part("U5", "si-ic8", "", 35, uB));
+    if (o.twoPin) for (let k = 0; k < 4; k++) pd.items.push({...part("R1" + k, "si-r0402", "33R", 20, {"1": "B" + k, "2": "B" + k + "_R"}), y: y(k)});
+    else pd.items.push(part("RN1", "rn8", "33R", 20, rn, o.seriesPins ? {parameters: {SeriesPins: "1-5, 2-6, 3-7, 4-8"}} : {}));
+    if (o.pullup !== false) pd.items.push(part("RN2", "rn5", "10k", 10, pull));
+    // o.term: an isolated 39 Ω array from the B lines (pins 1 to 4) to VTT (pins 5 to 8).
+    if (o.term) pd.items.push(part("RN3", "rn8", "39R", 15.5, {"1": "B0", "2": "B1", "3": "B2", "4": "B3", "5": o.term, "6": o.term, "7": o.term, "8": o.term}));
+    for (let k = 0; k < 4; k++) pd.items.push({id: "tb" + k, kind: "track", net: "B" + k, layer: "Top", width: 0.2, points: [[5, y(k)], [10, y(k)], ...(o.term ? [[15, y(k)]] : []), [19.5, y(k)]]},
+      {id: "tbr" + k, kind: "track", net: "B" + k + "_R", layer: "Top", width: 0.2, points: [[20.5, y(k)], [35, y(k)]]});
+    return Waffle.validate(pp);
+  }
+  const apiOf = pp => WaffleAPI.headless(pp, {extension: {id: "t", permissions: {"read:project": true}}});
+  const busAssign = {U4: {model: "k", component: "ATRIUM_DEMO"}, U5: {model: "k", component: "ATRIUM_DEMO"}};
+  // Line k (generic buffers; o.ibis: DQ_IO, IBIS pin 1, at both ends of line 0).
+  const busLine = async (hb, k, o = {}) => {
+    const recs = [await hb.call("simulation.channel", ["B" + k, {neighbours: o.neighbours || 0}], false)];
+    for (const n of EN.seriesNets(recs[0], ["B" + k])) recs.push(await hb.call("simulation.channel", [n, {}], false));
+    return {recs, plan: EN.plan({nets: recs, ...(o.ibis ? {library: () => ibis, assign: busAssign} : {}), driver: "U4." + (k + 1)})};
+  };
+  {
+    const hb = apiOf(bus());
+    const b0 = await hb.call("simulation.channel", ["B0", {}], false), byRef = Object.fromEntries(b0.parts.map(p => [p.ref, p]));
+    assert.deepEqual(byRef.RN1.series, [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]], "an isolated array pairs pin i with pin n+1-i");
+    assert.deepEqual(byRef.RN2.series, [], "a bussed array has no series pairs");
+    assert.deepEqual(byRef.U4.series, [], "an IC has no series pairs");
+    assert.deepEqual(ch.parts.find(p => p.ref === "R1").series, [["1", "2"]], "a two-pin resistor is one pair");
+    for (let k = 0; k < 4; k++) {
+      const {recs, plan: pb} = await busLine(hb, k);
+      assert.deepEqual(recs.map(r => r.net), ["B" + k, "B" + k + "_R"], "line " + k + " reaches its far net through RN1");
+      assert.equal(pb.series.length, 1, "line " + k + ": one series element");
+      const s = pb.series[0], pads = new Map(pb.graph.pads.map(x => [x.ref + "." + x.pin, x.nodeId]));
+      assert.deepEqual(s.pins, [String(k + 1), String(8 - k)]);
+      assert.equal(s.part.ref, "RN1"); assert.equal(s.kind, "R"); assert.equal(s.value, 33);
+      assert.deepEqual([s.a, s.b], [pads.get("RN1." + (k + 1)), pads.get("RN1." + (8 - k))], "line " + k + ": the element sits on its own pads");
+      assert.deepEqual(pb.endpoints.map(e => e.ref + "." + e.pin), ["U4." + (k + 1), "U5." + (k + 1)], "line " + k + ": no endpoint on RN1 or RN2");
+      assert.deepEqual(pb.shunts, [], "the bussed array is left out, not stamped");
+      ok(pb.warnings.includes("RN2 has no pin pairs (it reads as a bussed network; a SeriesPins parameter can name its pairs); it is left out."), JSON.stringify(pb.warnings));
+    }
+    // An element whose far net is not simulated is reported by its pins, as a two-pin part is by its reference.
+    const near0 = EN.plan({nets: [b0], driver: "U4.1"});
+    assert.deepEqual(near0.endpoints.map(e => e.ref + "." + e.pin), ["U4.1"]);
+    ok(near0.warnings.includes("RN1 (1-8) connects B0 to B0_R, which is not simulated; it is left out."), JSON.stringify(near0.warnings));
+    // One line through an RN1 element gives the waveforms of the same line through a two-pin 33 Ω resistor.
+    const line0 = async (pp, neighbours) => (await busLine(apiOf(pp), 0, {ibis: true, neighbours})).plan;
+    const o1 = {corners: ["typ"], loss: true};
+    const viaRn = await line0(bus()), viaR = await line0(bus({twoPin: true}));
+    const solvedBus = new Map();
+    for (const j of EN.solveList(viaRn, o1)) solvedBus.set(j.key, await h.call("simulation.fieldSolve", [j.geometry, {fGHz: j.fGHz, quality: j.quality}], false));
+    const rRn = EN.simulate(viaRn, solvedBus, o1), rR = EN.simulate(viaR, solvedBus, o1);
+    assert.deepEqual(rRn.channel.series, [{ref: "RN1", pins: ["1", "8"], kind: "R", value: 33}], "the report names the element with its pins");
+    assert.deepEqual(rR.channel.series, [{ref: "R10", kind: "R", value: 33}], "a two-pin part is reported as before");
+    for (const key of ["vhigh", "vlow", "max", "min", "overshoot", "tVinh", "delay", "settle"]) {
+      const a = rRn.metrics.find(m => m.role === "receiver")[key], b = rR.metrics.find(m => m.role === "receiver")[key];
+      ok(a === b || Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b)), "RN1 element vs two-pin resistor: " + key + " " + a + " vs " + b);
+    }
+    // Crosstalk re-plans the channel around each victim: the element keeps its own pads there.
+    const ox = {corners: ["typ"], loss: true, crosstalk: {maxGap: 1.2}}, xRn = await line0(bus(), 1.3), xR = await line0(bus({twoPin: true}), 1.3);
+    for (const j of EN.solveList(xRn, ox)) if (!solvedBus.has(j.key)) solvedBus.set(j.key, await h.call("simulation.fieldSolve", [j.geometry, {fGHz: j.fGHz, quality: j.quality}], false));
+    EN.solveList(xR, ox);
+    const cRn = EN.simulate(xRn, solvedBus, ox).crosstalk, cR = EN.simulate(xR, solvedBus, ox).crosstalk;
+    ok(cRn.length > 0 && cRn.length === cR.length, "crosstalk victims " + cRn.length + " / " + cR.length);
+    cRn.forEach((x, i) => { assert.equal(x.victim, cR[i].victim); ok(Math.abs(x.next - cR[i].next) <= 1e-12 + 1e-9 * Math.abs(cR[i].next), "NEXT into " + x.victim + ": " + x.next + " vs " + cR[i].next); });
+    // The MCP tool drives the same engine through the same API: the same element, the same receiver.
+    require("../../mcp/headless.js");
+    const pp = bus();
+    pp.simulation = {models: {k: {name: "atrium-demo.ibs", kind: "ibis", text: FIXTURE}}, assign: busAssign};
+    const mcp = (op, args, payload) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), payload));
+    mcp("load", {digest: "si-rn"}, JSON.stringify(pp));
+    const viaMcp = mcp("si_simulate", {net: "B0", driver: "U4.1", corners: ["typ"], crosstalk: false}), mine = EN.summary(rRn);
+    assert.deepEqual(viaMcp.nets, ["B0", "B0_R"]); assert.deepEqual(viaMcp.channel.series, mine.channel.series);
+    assert.deepEqual(viaMcp.receivers.map(e => e.ref + "." + e.pin), ["U5.1"]); assert.deepEqual(viaMcp.warnings, mine.warnings);
+    for (const key of ["vhigh", "overshoot", "tVinh", "delay"]) near("MCP si_simulate through RN1: receiver " + key, viaMcp.metrics.find(m => m.role === "receiver")[key], mine.metrics.find(m => m.role === "receiver")[key], 1e-3);
+  }
+  {
+    // SeriesPins pairs pin k with pin k+4; the designator rule (k with 9-k) would cross B0 into B3_R.
+    const hb = apiOf(bus({seriesPins: true, pullup: false}));
+    const rn = (await hb.call("simulation.channel", ["B0", {}], false)).parts.find(p => p.ref === "RN1");
+    assert.deepEqual(rn.series, [["1", "5"], ["2", "6"], ["3", "7"], ["4", "8"]], "the SeriesPins parameter is honoured");
+    const {recs, plan: pb} = await busLine(hb, 0);
+    assert.deepEqual(recs.map(r => r.net), ["B0", "B0_R"]);
+    assert.deepEqual(pb.series.map(s => s.pins), [["1", "5"]]); assert.deepEqual(pb.warnings, []);
+    // A pin the pairs leave out is no endpoint either.
+    const one = bus({pullup: false});
+    one.documents.find(x => x.kind === "pcb").items.find(i => i.id === "RN1").parameters = {SeriesPins: "1-8"};
+    const {recs: r1, plan: p1} = await busLine(apiOf(one), 1);
+    assert.deepEqual(r1.map(r => r.net), ["B1"]); assert.deepEqual(p1.endpoints.map(e => e.ref + "." + e.pin), ["U4.2"]);
+    assert.deepEqual(p1.warnings, ["RN1.2 (B1) is in no series pin pair of RN1; it is left out."]);
+    // An isolated array that terminates the lines to a rail: one shunt per line, no endpoint, no warning, and
+    // the rail is not followed, whatever it is called (the host says which end is the rail).
+    for (const rail of ["VTT", "DDR_VTT", "GND_DDR", "VEE"]) {
+      const term = apiOf(bus({pullup: false, term: rail}));
+      const rn3 = (await term.call("simulation.channel", ["B0", {}], false)).parts.find(p => p.ref === "RN3");
+      assert.deepEqual([rn3.series, rn3.rails.map(r => [r.signal, r.rail])], [[], [["1", "8"], ["2", "7"], ["3", "6"], ["4", "5"]]]);
+      assert.equal(rn3.rails[0].volts, rail === "GND_DDR" ? 0 : null, rail + ": the host gives a ground as 0 V");
+      const {recs: rt, plan: pt} = await busLine(term, 1);
+      assert.deepEqual(rt.map(r => r.net), ["B1", "B1_R"], rail + " is not followed");
+      assert.deepEqual(pt.shunts.map(s => [s.part.ref, s.pins, s.rail, s.kind, s.value]), [["RN3", ["2", "7"], rail, "R", 39]]);
+      assert.deepEqual(pt.endpoints.map(e => e.ref + "." + e.pin), ["U4.2", "U5.2"]);
+      if (rail === "GND_DDR") assert.equal(pt.shunts[0].v, 0, "a pull-down array pulls to 0 V, not to the supply");
+      assert.deepEqual(pt.warnings, rail === "VEE" ? ["VEE is a rail of unknown voltage; RN3 is taken to pull to the driver's supply."] : []);
+    }
+    // Pairs that name no pin of a part that is not a network leave its pins as endpoints.
+    const named = await hb.call("simulation.channel", ["B0", {}], false);
+    named.parts.find(p => p.ref === "U4").series = [["IN", "OUT"]];
+    assert.deepEqual(EN.plan({nets: [named], driver: "U4.1"}).endpoints.map(e => e.ref + "." + e.pin), ["U4.1"]);
+    // CN1 is as often a connector as a capacitor array: with no pairs it stays an endpoint, as before.
+    const conn = bus({pullup: false}), u5 = conn.documents.find(x => x.kind === "pcb").items.find(i => i.id === "U5");
+    u5.id = u5.ref = "CN1";
+    const {plan: pc} = await busLine(apiOf(conn), 0);
+    assert.deepEqual(pc.endpoints.map(e => e.ref + "." + e.pin), ["CN1.1", "U4.1"]); assert.deepEqual(pc.warnings, []);
+  }
+  {
+    // An older host sends no `series`: the engine behaves as before (a network's pins are endpoints, its far side unreached).
+    const hb = apiOf(bus({pullup: false})), rec = await hb.call("simulation.channel", ["B0", {}], false);
+    const old = {...rec, parts: rec.parts.map(({series, ...p}) => p)};
+    assert.deepEqual(EN.seriesNets(old, ["B0"]), []);
+    assert.deepEqual(EN.plan({nets: [old], library: () => ibis, assign: busAssign, driver: "U4.1"}).endpoints.map(e => e.ref + "." + e.pin), ["RN1.1", "U4.1"]);
+    // A two-pin part plans the same with or without the field.
+    const plain = recs.map(r => ({...r, parts: r.parts.map(({series, ...p}) => p)}));
+    const a = EN.plan({nets: recs, library: () => ibis, assign}), b = EN.plan({nets: plain, library: () => ibis, assign});
+    assert.deepEqual(EN.seriesNets(plain[0], ["DQ0"]), ["DQ0_R"]);
+    assert.deepEqual(a.series.map(s => [s.part.ref, s.pins, s.a, s.b, s.value]), b.series.map(s => [s.part.ref, s.pins, s.a, s.b, s.value]));
+    assert.deepEqual(a.endpoints.map(e => e.ref + "." + e.pin), b.endpoints.map(e => e.ref + "." + e.pin)); assert.deepEqual(a.warnings, b.warnings);
+  }
 
   // ---------------------------------------------------------------- the extension in the host
   const E = WaffleExtensions;
