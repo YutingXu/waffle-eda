@@ -1,6 +1,7 @@
 "use strict";
 // Place > Waffle icon: the submenu arms an ordinary placement on the board editor only, one click places the
 // mark as one undoable group, and the exposed-copper version passes DRC beside a pour and reaches the Gerbers.
+// The logo creator, which shares the placement, names what is being placed.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -55,6 +56,14 @@ module.exports = async function run(browser) {
       return Object.values(groups).map(g => ({layers: g.layers, at: [g.x, g.y].map(v => (Math.min(...v) + Math.max(...v)) / 2)}));
     });
 
+    // The logo creator arms the same placement with its own message, also on the session's first paste, which loads the paste module.
+    await page.evaluate(() => WaffleNavHost.act("logo"));
+    const dialog = page.locator("dialog[open]").filter({hasText: "Logo creator"});
+    await dialog.locator('input[type="file"]').setInputFiles(path.join(__dirname, "../../app/brand/waffle-mark-butter.svg"));
+    await dialog.getByRole("button", {name: "Place", exact: true}).click();
+    await page.waitForFunction(() => /Click to place the logo \(\d+ regions/.test(document.body.textContent));
+    await page.keyboard.press("Escape");
+
     await place("Icon", [10, 10]);
     await place("Typemark", [30, 10]);
     await place("Icon and typemark", [30, 30]);
@@ -89,13 +98,23 @@ module.exports = async function run(browser) {
     await page.evaluate(() => { for (let i = 0; i < 5; i++) WaffleNavHost.act("undo"); });
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().items), []);
 
+    // The 3D view has nowhere to place them.
+    await page.evaluate(() => WaffleNavHost.act("view-3d"));
+    await page.waitForFunction(() => document.querySelector(".v3d-canvas"));
+    for (const action of ["waffle-icon", "waffle-icon-copper", "logo"]) {
+      await page.evaluate(a => { document.querySelector("#status").textContent = ""; WaffleNavHost.act(a); }, action);
+      await page.waitForFunction(() => /Press 2 to return to the 2D layout/.test(document.body.textContent));
+      assert.notEqual(await page.evaluate(() => WaffleNavHost.tool()), "paste", action + " stays unarmed in 3D");
+    }
+    await page.evaluate(() => WaffleNavHost.act("view-2d"));
+
     // The schematic editor's Place menu does not offer it.
     await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === "schematic").id));
     await page.locator('.work-menu[data-menu="place"] > summary').click();
     await page.locator("#sub-place-generic").waitFor({state: "visible"});
     assert.equal(await page.locator("#sub-place-waffle-icon").isVisible(), false);
     assert.deepEqual(errors, []);
-    console.log("PASS browser-waffle-icon: four marks placed from the menu, pour clearance, DRC, Gerbers, undo");
+    console.log("PASS browser-waffle-icon: four marks placed from the menu, pour clearance, DRC, Gerbers, undo, 3D refusal, logo message");
   } finally {
     await page.close();
   }
