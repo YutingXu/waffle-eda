@@ -521,8 +521,9 @@ globalThis.WaffleQuery = (() => {
           continue;
         }
         const pk = D.placedKind(doc, item);
-        // A free pad is a pad object of its own; a part's pads and pins come from its terminals.
-        const matchParent = pk === planKind || (isPartKind && pk === "part");
+        // A free pad is a pad object of its own; a part's pads and pins come from its terminals. A note
+        // may be a text frame (the plan's acceptsKind tests Waffle.isNoteTextFrame).
+        const matchParent = pk === planKind || (isPartKind && pk === "part") || planKind === "note" && pk === "textframe";
         const matchSub = withSubs && pk === "part";
         if (matchParent || matchSub) yield* D.projectOwner(doc, item, c, {parent:matchParent, terminals:matchSub});
       }
