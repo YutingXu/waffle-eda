@@ -117,7 +117,10 @@ globalThis.WaffleForeignDrafts = (() => {
       await serialized(record,()=>checkpoint(record,pending,model,entries,undefined,()=>true,id,signal));
       // Capture the original projection before installing the editable project. Later
       // captures and first Save retain this proof even if a track or its copper changes.
-      source.residuals = record.bindings.get(id).metadata.residuals || [];
+      const {residuals = [], omitted} = record.bindings.get(id).metadata;
+      source.residuals = residuals;
+      // A record that left its exact values out keeps saying so in every later checkpoint and save.
+      if (omitted) source.omitted = omitted;
       // A binding too large to keep leaves its exact values out (import-sidecars.js prepareSteps): the report says so.
       if (record.notes.length) {
         source.report.notes = [...(source.report.notes || []),...record.notes];
