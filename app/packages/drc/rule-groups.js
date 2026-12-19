@@ -199,63 +199,77 @@ globalThis.WaffleRuleGroups = (() => {
 
   // ---------------------------------------------------------------- dialog section
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function formatConstraint(text) {
-    const raw = String(text || "").trim();
-    if (!raw || raw === "No attributes") return el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type");
+  // A rule's constraints in the rule sets' tables: R().constraintLabel's "key value · key value" with the sets' short
+  // words (Min, Max, Pref, Disallowed), two lines at most with the whole text as the tooltip (rule-sets.css).
+  function formatConstraint(r) {
+    const raw = R().constraintLabel(r, "mm");
+    if (raw === "No attributes") return el("span", "All nets routed", "rset-type");
     const clean = raw
-      .replace(/\bMinimum\s+\w+\s*=\s*/gi, "Min ")
-      .replace(/\bMaximum\s+\w+\s*=\s*/gi, "Max ")
-      .replace(/\bPreferred\s+\w+\s*=\s*/gi, "Pref ")
-      .replace(/\bAllow short circuit=No\b/gi, "Disallowed")
-      .replace(/\bAllow short circuit=Yes\b/gi, "Allowed")
-      .replace(/\bTopology=/gi, "")
-      .replace(/=/g, ": ");
+      .replace(/\bMinimum\s+\w+\s+(?=[\d.-])/gi, "Min ")
+      .replace(/\bMaximum\s+\w+\s+(?=[\d.-])/gi, "Max ")
+      .replace(/\bPreferred\s+\w+\s+(?=[\d.-])/gi, "Pref ")
+      .replace(/\bAllow short circuit No\b/gi, "Disallowed")
+      .replace(/\bAllow short circuit Yes\b/gi, "Allowed")
+      .replace(/\bTopology /gi, "");
     return el("span", clean, "rset-constraint", {title: clean});
   }
-  // o: {ctx, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step.
+  // o: {ctx, kit, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step;
+  // kit is WaffleUIKit, which the dialog loaded.
   function section(o) {
-    const root = el("section", null, "rgrp", {"aria-label": "Rule sets on this board"});
-    const split = el("div", null, "ui-split-manager");
+    // The manager's side list (Variant management's shape): its heading with + (a new set named in place) and the ⋯
+    // menu; each set's row has its enabled box, its count and its commands in its context menu.
+    const K = o.kit;
+    // The split is the section itself, so the dialog's body takes it edge to edge.
+    const root = el("section", null, "ui-split-manager rgrp", {"aria-label": "Rule sets on this board"}), split = root;
     const side = el("div", null, "ui-manager-side");
-    const sideHd = el("div", null, "rset-side-hd");
-    const sideActs = el("div", null, "rset-side-acts");
-    const moreBtn = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Board set actions", title: "More actions", "data-menu-indicator": "custom"});
-    moreBtn.append(WaffleNavCommon.icon("more"));
-    sideActs.append(moreBtn);
-    sideHd.append(el("span", "Sets on board"), sideActs);
-    const items = el("div", null, "ui-list ui-manager-side-list", {role: "listbox", "aria-label": "Board rule sets"});
-    const nameIn = el("input", null, "ui-field", {type: "text", maxlength: "128", placeholder: "New set name…", "aria-label": "Rule set name"});
-    const newBtn = el("button", "New", "ui-button", {type: "button", "data-variant": "secondary", title: "Create an empty set with the typed name"});
-    const sideFoot = el("div", null, "ui-manager-side-foot");
-    sideFoot.append(nameIn, newBtn);
-    side.append(sideHd, items, sideFoot);
+    const moreBtn = K.iconButton("more", "Board set actions", {size: "sm"});
+    moreBtn.dataset.menuIndicator = "custom";
+    const items = K.list([], {label: "Board rule sets"});
+    const addBtn = K.iconButton("plus", "New rule set", {size: "sm", run: () => addSet()});
+    side.append(K.section("Sets on board", {quiet: true, actions: [addBtn, moreBtn]}, items));
 
     const detail = el("div", null, "ui-manager-main");
     split.append(side, detail);
-    root.append(split);
 
     let selected = null, filterQuery = "";
     const rules = () => R().effective(o.board(), o.project());
     const run = (fn, done) => { try { let out; o.ctx.edit(() => { out = edit(o.board(), o.project(), fn); }, undefined, globalThis.WaffleProjectRules.touched(o.project())); if (done) o.say(done(out)); paint(); o.onChange?.(); } catch (e) { o.say(e.message); } };
-    const typed = () => nameIn.value.trim();
-
-    newBtn.onclick = () => {
-      const n = typed();
-      if (!n) { o.say("Type a name for the new set."); nameIn.focus(); return; }
-      run(r => create(r, n).name, x => { selected = x; nameIn.value = ""; return "Created rule set " + x + "."; });
+    // A name for a new or renamed set: why it is refused, or nothing (rule-groups' own checks, as create and rename make).
+    const refused = (name, except) => {
+      if (!validName(name)) return "A rule set needs a name of up to 128 characters without leading or trailing spaces.";
+      if (lower(name) !== lower(except || "") && (find(rules(), name) || lower(name) === lower(DEFAULT))) return "A rule set named " + name + " already exists.";
+      return null;
     };
-    nameIn.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); newBtn.click(); } };
+    const rowOf = name => [...items.children].find(r => r.dataset.set === name);
+    async function addSet() {
+      const sets = list(rules());
+      if ((rules().ruleSets?.length || 1) >= MAX) { o.say("A board holds at most " + MAX + " rule sets."); return; }
+      let n = sets.length + 1; while (sets.some(x => lower(x.name) === lower("Set " + n))) n++;
+      const row = K.row({title: "Set " + n}); items.append(row);
+      const name = await K.nameRow(row, {label: "Rule set name", validate: refused});
+      row.remove();
+      if (name == null) { addBtn.focus(); return; }
+      run(r => create(r, name).name, x => { selected = x; return "Created rule set " + x + "."; });
+      rowOf(selected)?.focus();
+    }
+    async function renameSet(s) {
+      const row = rowOf(s.name); if (!row || s.isDefault) return;
+      const name = await K.nameRow(row, {label: "Rule set name", validate: n => refused(n, s.name)});
+      if (name == null || name === s.name) return;
+      run(r => rename(r, s.name, name).name, x => { selected = x; return "Renamed to " + x + "."; });
+      rowOf(selected)?.focus();
+    }
+    const duplicateSet = s => run(r => duplicate(r, s.name).name, x => { selected = x; return "Duplicated as " + x + " (disabled; enable it to use it)."; });
+    const deleteSet = s => {
+      if (s.isDefault) { o.say("The Default set cannot be deleted. Disable it instead."); return; }
+      run(r => remove(r, s.name, {keepRules: true}), x => { selected = DEFAULT; return "Deleted " + x.removed + "; its " + x.rules + " rule" + (x.rules === 1 ? "" : "s") + " moved to Default."; });
+    };
 
     WaffleNavCommon.actionMenu(moreBtn, () => {
       const s = list(rules()).find(x => lower(x.name) === lower(selected));
       return [
-        {label: "Duplicate", enabled: !!s, run: () => s && run(r => duplicate(r, s.name, typed() || undefined).name, x => { selected = x; nameIn.value = ""; return "Duplicated as " + x + " (disabled; enable it to use it)."; })},
-        {label: "Rename…", enabled: !!s && !s.isDefault, run: () => {
-          if (!s || s.isDefault) return;
-          const n = typed() || globalThis.prompt?.("Rename rule set", s.name)?.trim();
-          if (!n || n === s.name) return;
-          run(r => rename(r, s.name, n).name, x => { selected = x; nameIn.value = ""; return "Renamed to " + x + "."; });
-        }},
+        {label: "Duplicate", enabled: !!s, run: () => s && duplicateSet(s)},
+        {label: "Rename…", enabled: !!s && !s.isDefault, run: () => s && renameSet(s)},
         "-",
         {label: "Import…", run: async () => {
           try {
@@ -270,10 +284,7 @@ globalThis.WaffleRuleGroups = (() => {
           try { await o.ctx.exportFile?.(s.name.replace(/[\\/:*?"<>|]/g, "-") + ".waffle-rules.json", exportText(rules(), [s.name])); } catch (e) { o.say(e.message); }
         }},
         "-",
-        {label: "Delete", enabled: !!s && !s.isDefault, run: () => {
-          if (!s || s.isDefault) { o.say("The Default set cannot be deleted. Disable it instead."); return; }
-          run(r => remove(r, s.name, {keepRules: true}), x => { selected = DEFAULT; return "Deleted " + x.removed + "; its " + x.rules + " rule" + (x.rules === 1 ? "" : "s") + " moved to Default."; });
-        }}
+        {label: "Delete", enabled: !!s && !s.isDefault, run: () => s && deleteSet(s)}
       ];
     });
 
@@ -282,22 +293,22 @@ globalThis.WaffleRuleGroups = (() => {
       o.onCount?.(sets.length);
       if (!sets.some(s => lower(s.name) === lower(selected))) selected = sets[0]?.name || null;
       const refocus = items.contains(document.activeElement);
-      items.replaceChildren();
-      for (const s of sets) {
-        const row = el("div", null, "ui-row rgrp-row", {role: "option", tabindex: s.name === selected ? "0" : "-1", "aria-selected": String(s.name === selected)});
+      items.replaceChildren(...sets.map(s => {
         const on = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": (s.enabled ? "Disable " : "Enable ") + s.name});
         on.checked = s.enabled;
         on.onclick = e => e.stopPropagation();
         on.onchange = () => run(x => setEnabled(x, s.name, on.checked).name, n => n + (on.checked ? " enabled." : " disabled: its rules are not checked or used for routing."));
-        row.dataset.enabled = String(s.enabled);
-        const text = el("span", null, "ui-row-text"); text.append(el("span", s.name, "ui-row-title rgrp-label"));
-        row.append(on, text, el("span", String(s.count), "ui-row-meta", {title: s.count + " rule" + (s.count === 1 ? "" : "s")}));
+        const meta = el("span", String(s.count), "ui-row-meta", {title: s.count + " rule" + (s.count === 1 ? "" : "s")});
+        const row = K.row({title: s.name, lead: on, meta, selected: s.name === selected, menu: () => [
+          {label: "Rename…", enabled: !s.isDefault, run: () => renameSet(s)}, {label: "Duplicate", run: () => duplicateSet(s)}, "-",
+          {label: "Delete", enabled: !s.isDefault, run: () => deleteSet(s)}]});
+        row.classList.add("rgrp-row"); row.dataset.set = s.name; row.dataset.enabled = String(s.enabled);
+        row.querySelector(".ui-row-title").classList.add("rgrp-label");
         row.onclick = () => { selected = s.name; paint(); };
-        row.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = s.name; paint(); } };
-        items.append(row);
-      }
+        return row;
+      }));
       const cur = items.querySelector('[aria-selected="true"]');
-      if (refocus) cur?.focus();
+      if (refocus) queueMicrotask(() => cur?.focus());
 
       detail.replaceChildren();
       const s = sets.find(x => x.name === selected);
@@ -310,7 +321,7 @@ globalThis.WaffleRuleGroups = (() => {
       left.append(el("h3", s.name, "rset-detail-title"), el("span", mine.length + " rule" + (mine.length === 1 ? "" : "s"), "ui-badge"), stateBadge);
 
       const right = el("div", null, "rset-detail-right");
-      const searchIn = el("input", null, "ui-field", {type: "search", placeholder: "Filter rules…", "aria-label": "Filter rules"});
+      const searchIn = el("input", null, "ui-field", {type: "search", placeholder: "Filter rules", "aria-label": "Filter rules"});
       searchIn.value = filterQuery;
       const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(searchIn) : (() => { const w = el("label", null, "ui-search"); w.append(WaffleNavCommon.icon("search"), searchIn); return w; })();
       globalThis.WaffleUIKit?.adoptSearch?.(searchIn);
@@ -330,7 +341,7 @@ globalThis.WaffleRuleGroups = (() => {
         wrap.replaceChildren();
         picks.length = 0;
         const q = filterQuery.trim().toLowerCase();
-        const shown = q ? mine.filter(x => (x.name + " " + (R().types[x.type]?.title || x.type) + " " + R().constraintText(x, "mm")).toLowerCase().includes(q)) : mine;
+        const shown = q ? mine.filter(x => (x.name + " " + (R().types[x.type]?.title || x.type) + " " + R().constraintLabel(x, "mm")).toLowerCase().includes(q)) : mine;
         if (!shown.length) {
           const emp = el("div", null, "ui-empty", {"data-centred": ""});
           emp.append(el("p", mine.length ? "No rules match \"" + filterQuery + "\"" : "No rules in this set yet", "ui-empty-title"),
@@ -348,8 +359,8 @@ globalThis.WaffleRuleGroups = (() => {
           const tr = el("tr", null, x.enabled ? "" : "is-muted"), c = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select " + x.name});
           picks.push([c, x.id]);
           const td = el("td"); td.append(c);
-          const cTd = el("td"); cTd.append(formatConstraint(R().constraintText(x, "mm")));
-          tr.append(td, el("td", x.name), el("td", R().types[x.type]?.title || x.type, "rset-type"), el("td", String(x.priority), "rset-num is-number"), cTd);
+          const cTd = el("td"); cTd.append(formatConstraint(x));
+          tr.append(td, el("td", x.name), el("td", R().sentence(R().types[x.type]?.title || x.type), "rset-type"), el("td", String(x.priority), "rset-num is-number"), cTd);
           tbody.append(tr);
         }
         allCb.onchange = () => { for (const [c] of picks) c.checked = allCb.checked; };
@@ -370,5 +381,5 @@ globalThis.WaffleRuleGroups = (() => {
     return root;
   }
 
-  return Object.freeze({DEFAULT, list, create, duplicate, setEnabled, rename, remove, assign, addSet, importText, exportText, exportSet, edit, headless, section, setOf});
+  return Object.freeze({DEFAULT, list, create, duplicate, setEnabled, rename, remove, assign, addSet, importText, exportText, exportSet, edit, headless, section, setOf, formatConstraint});
 })();

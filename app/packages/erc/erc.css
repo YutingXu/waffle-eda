@@ -15,9 +15,11 @@
 .msg-grip {height:4px;flex:none;cursor:ns-resize;margin-top:-2px}
 .msg-context {color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:24ch}
 .msg-filters {display:flex;gap:1px;margin-left:6px}
+/* The severity counters are library chips (a status dot, or Fatal's octagon, and the count), 4 px apart. */
+.msg-filters:has(> .ui-chip) {gap:var(--s-4)}
 .msg-filter {display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--r-sm);color:var(--muted);font:var(--fs-11) var(--font-ui);font-variant-numeric:tabular-nums}
 .msg-filter[aria-pressed=true] {background:var(--soft);color:var(--ink)}
-.msg-filter[aria-pressed=false] .msg-icon {opacity:.35}
+.msg-counter[aria-pressed=false] .msg-icon {opacity:.35}
 .msg-search {flex:none;width:150px;min-width:80px}
 .msg-extra {display:flex;align-items:center;gap:6px}
 .msg-extra:empty {display:none}
@@ -52,10 +54,7 @@
 .msg-grid tbody tr:hover td {background:var(--hover)}
 .msg-grid tbody tr[aria-selected=true] td {background:var(--selection);color:var(--selection-ink)}
 .msg-grid tr.msg-empty td {height:auto;color:var(--muted);padding:8px 8px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;cursor:default;background:none}
-.msg-fatal .msg-col-class span,.msg-error .msg-col-class span {color:var(--msg-error)}
-.msg-warning .msg-col-class span {color:var(--msg-warning)}
-.msg-info .msg-col-class span {color:var(--msg-info)}
-.msg-grid tr[aria-selected=true] .msg-col-class span {color:inherit}
+/* The severity word is plain text (its mark carries the colour), so it never reads as a link. */
 .msg-icon {width:12px;height:12px;flex:none;overflow:visible}
 .msg-icon .msg-glyph {fill:none;stroke:var(--app);stroke-width:1.5;stroke-linecap:round}
 .msg-icon-fatal .msg-shape {fill:var(--msg-fatal)}
@@ -68,60 +67,23 @@
 .msg-col-grip {position:absolute;z-index:1;top:0;bottom:0;right:0;width:6px;cursor:col-resize;touch-action:none}
 .msg-col-grip[hidden] {display:none}
 
-/* Project Options dialog: two-pane sidebar over shared .ui-settings-group / .ui-settings-row. */
-.work-dialog.erc-options {
-  --erc-content:color-mix(in srgb,var(--panel) 70%,var(--app));
-  --ui-settings-gap:32px;
-  --ui-settings-title-size:var(--fs-16);
-  box-sizing:border-box;
-  container-type:inline-size;
-  inline-size:min(880px,var(--dialog-avail-w));
-  block-size:min(620px,var(--dialog-avail-h));
-  max-inline-size:var(--dialog-avail-w);
-  max-block-size:var(--dialog-avail-h);
-  padding:0;
-  overflow:hidden;
-  flex-direction:column;
-}
-:root[data-theme=dark] .work-dialog.erc-options {--erc-content:var(--app)}
-.erc-options[open] {display:flex}
-.erc-body {display:flex;flex:1;min-block-size:0;overflow:hidden}
-.erc-nav {
-  flex:none;inline-size:220px;box-sizing:border-box;
-  display:flex;flex-direction:column;overflow:hidden;padding:0 10px 12px;
-  background:var(--chrome);border-inline-end:1px solid var(--line);
-}
-.erc-window-head {display:flex;flex-direction:column;justify-content:center;gap:2px;flex:none;min-block-size:52px;padding:8px 8px 6px}
-.work-dialog.erc-options .erc-title {margin:0;font:600 var(--fs-13)/18px var(--font-ui);color:var(--ink)}
-.erc-project-name {font:var(--fs-11)/14px var(--font-ui);color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* Project options (erc.js options): a builder dialog whose body is the library's split manager. The side holds the
+   search, the narrow page picker and the pages; the page keeps its settings rows (each with its Reset). */
+/* Each inset below stands for a library gap (LIBRARY-GAPS-2), measured at 1440 × 900 without it:
+   - .erc-nav: the side has no place for a field above its list; without it the search box touches the side's edges
+     (0.00 px; with it 8.00 px, the side list's own inset).
+   - .erc-nav-label: side-list group heads; without it the head sits 8.00 px left of its rows' icons.
+   - .erc-page: a manager's main pane is inset only after a .ui-manager-bar; without it the sections start on the pane's
+     edge (0.00 px; with it 16.00 px, the bar's edge). */
+.erc-nav {gap:var(--s-8);padding:var(--s-8)}
 .erc-search-box {flex:none}
 .erc-page-picker {display:none}
 .erc-page-groups {overflow:auto;min-block-size:0}
 .erc-nav ul {list-style:none;margin:0;padding:0}
-.erc-nav-label {padding:14px 8px 4px;color:var(--muted);font:600 var(--fs-11)/14px var(--font-ui)}
-.work-dialog .erc-nav .erc-nav-item {
-  --ui-control-focus:var(--focus);--ui-button-hover:var(--ui-button-fill);
-  display:flex;gap:8px;inline-size:100%;min-block-size:28px;padding:0 8px;
-  border:0;text-align:start;font-size:var(--fs-13);transition:none;
-}
-.erc-nav-item .icon {flex:none;inline-size:16px;block-size:16px;color:var(--muted)}
-/* Same as the Preferences nav: the library trims button labels to cap height, so the ellipsis label needs room for descenders. */
-.erc-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-block:calc((1lh - 1cap) / 2)}
-.erc-nav-item[aria-selected=true] .icon {color:inherit}
-
-.erc-page {flex:1;min-inline-size:0;overflow:auto;background:var(--erc-content);padding:28px 32px 32px}
-.erc-page-body {max-inline-size:600px;margin-inline:auto;display:grid;grid-template-columns:minmax(0,1fr)}
-.erc-page-body[data-wide] {max-inline-size:none}
-.erc-page-body > :not(:first-child) {margin-block-start:var(--ui-settings-gap)}
-.erc-page-body > .erc-content-head + * {margin-block-start:var(--s-24)}
-.erc-content-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12)}
-.erc-options .erc-page-title {margin:0;font:600 calc(var(--fs-20) * 1.1)/28px var(--font-ui);letter-spacing:-.01em;color:var(--ink)}
-.work-dialog .erc-page-reset {color:var(--accent-text);flex:none}
-.erc-calc-host {display:grid;grid-template-columns:minmax(0,1fr)}
-.erc-calc-host > :not(:first-child) {margin-block-start:var(--ui-settings-gap)}
-@media (hover:hover) and (pointer:fine) {
-  .work-dialog .erc-nav .erc-nav-item:not([aria-selected=true]) {--ui-button-hover:var(--hover)}
-}
+.erc-nav-label {padding:var(--s-8) var(--s-8) var(--s-4);color:var(--muted);font:var(--fw-semibold) var(--fs-11)/14px var(--font-ui)}
+.erc-page {overflow:auto;padding:var(--s-12) var(--s-16) var(--s-16)}
+.erc-page-body {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-12)}
+.erc-calc-host {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-12)}
 
 .erc-matrix-wrap {max-inline-size:100%;overflow-x:auto;margin:0 0 var(--s-16)}
 .erc-matrix {inline-size:auto;border-collapse:separate;border-spacing:2px;margin:0}
@@ -143,27 +105,11 @@
 .erc-calc-table td:last-child {inline-size:1%;white-space:nowrap}
 .erc-predicate {font:var(--fs-11)/1.4 var(--mono);color:var(--ink)}
 
-.work-dialog.erc-options > .erc-footer {
-  flex:none;display:flex;align-items:center;gap:var(--s-8);
-  margin:0;padding:var(--s-12) var(--s-16);
-  border-top:1px solid var(--line);background:var(--surface);
-  position:static;box-shadow:none;
-}
-.erc-footer-lead {display:flex;align-items:center;margin-inline-end:auto;min-inline-size:0}
-.work-dialog .erc-footer .erc-reset {color:var(--accent-text)}
-
-@container (max-width:680px) {
-  .erc-nav {inline-size:180px}
-  .erc-page {padding-inline:18px}
-}
 @container (max-width:560px) {
   .erc-body {flex-direction:column}
-  .erc-nav {inline-size:auto;padding:8px 12px;border-inline-end:0;border-block-end:1px solid var(--line)}
-  .erc-window-head {min-block-size:32px;padding:0 0 4px}
   .erc-nav .erc-page-groups {display:none}
-  .erc-page-picker {display:grid;margin-block-start:6px}
+  .erc-page-picker {display:grid}
   .erc-page-select {inline-size:100%}
-  .erc-page {padding:16px 12px}
   .erc-options .ui-settings-row {grid-template-columns:minmax(0,1fr)}
   .erc-options .ui-settings-row:has(> .ui-settings-reset:not([hidden])) {grid-template-columns:minmax(0,1fr) auto}
   .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-control {grid-row:3}
@@ -172,13 +118,12 @@
   .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-reset {grid-row:1 / span 2}
 }
 @media (any-pointer:coarse) {
-  .work-dialog .erc-nav .erc-nav-item {min-block-size:var(--ctl-h-touch)}
+  .erc-nav .erc-nav-item {min-block-size:var(--ctl-h-touch)}
 }
 
 /* Messages › Problems and Log (messages.js): the view tabs and the hint tier (a quiet violet, as Design Insights). */
 /* One face for the whole panel: the view tabs, the counters, the chips and every row use --font-ui (no mono). */
 .msg-chips {margin-left:4px;gap:var(--s-4)}
-.msg-grid tr[data-sev=hint] .msg-col-class {color:var(--insight-ink, var(--insight))}
 .msg-grid tr[data-sev=hint] .msg-icon .msg-shape {fill:var(--insight)}
 
 /* Narrow docks (messages.js fit()). msg-compact: the header no longer fits on one line, so it wraps into
@@ -190,10 +135,11 @@
 .msg-compact .msg-head > * {margin-block:calc((var(--chrome-tab-height) - var(--ctl-h)) / 2)}
 .msg-compact .msg-head > :is(.msg-context,.ui-toolbar-spacer,button:not(.msg-more,.msg-close),.msg-extra,.msg-export) {display:none}
 .msg-compact .msg-head > .msg-filters {margin-left:0}
-.msg-compact .msg-filters:not(.msg-tabs,.msg-chips) .msg-filter {gap:var(--s-2);padding:0 var(--s-4)}
 .msg-compact .msg-more {display:inline-flex;margin-left:auto;padding:0;width:var(--ctl-h);height:var(--ctl-h)}
-.msg-compact .msg-head > .msg-chips {order:1;flex-wrap:wrap}
-.msg-compact .msg-head > .msg-search {order:2;flex:1 1 100%;width:auto;min-width:0}
+/* One toolbar that wraps: the views and ⋯, then the severity counters, the domain chips and the filter. */
+.msg-compact .msg-head > .msg-filters:not(.msg-tabs,.msg-chips) {order:1;flex:1 1 100%}
+.msg-compact .msg-head > .msg-chips {order:2;flex-wrap:wrap}
+.msg-compact .msg-head > .msg-search {order:3;flex:1 1 100%;width:auto;min-width:0}
 .msg-compact .msg-hint {display:none}
 .msg-compact .msg-foot > span:first-child {min-width:0;overflow:hidden;text-overflow:ellipsis}
 
@@ -203,13 +149,13 @@
 .msg-list .msg-grid tbody > tr {display:block}
 .msg-list .msg-grid tbody > tr > td {display:block;height:auto;border:0}
 .msg-list .msg-grid tbody > tr[data-no] {display:grid;grid-template-columns:12px minmax(0,max-content) minmax(0,max-content) minmax(0,1fr);
-  grid-template-rows:24px 16px;column-gap:var(--s-6);align-items:center;padding:0 var(--s-8) var(--s-2);border-bottom:1px solid var(--soft)}
+  grid-template-rows:minmax(24px,auto) 16px;column-gap:var(--s-6);align-items:center;padding:0 var(--s-8) var(--s-2);border-bottom:1px solid var(--soft)}
 .msg-list .msg-grid tbody > tr[data-no] > td {width:auto;padding:0;min-width:0;background:none}
 .msg-list .msg-grid tbody > tr[data-no] > td.msg-col-class {display:contents}
 .msg-list .msg-grid td.msg-col-class > .msg-icon {grid-area:1/1}
 .msg-list .msg-grid td.msg-col-class > span {grid-area:2/2;font-size:var(--fs-11);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* contain: the message's width does not stretch the second line's columns. */
-.msg-list .msg-grid td.msg-col-text {grid-area:1/2/2/-1;contain:inline-size}
+.msg-list .msg-grid td.msg-col-text {grid-area:1/2/2/-1;contain:inline-size;white-space:normal;overflow:visible;overflow-wrap:anywhere;padding-block:var(--s-4)}
 .msg-list .msg-grid td.msg-col-document {grid-area:2/3;font-size:var(--fs-11)}
 .msg-list .msg-grid td.msg-col-source {grid-area:2/4;font-size:var(--fs-11)}
 .msg-list .msg-grid td:is(.msg-col-document,.msg-col-source):not(:empty)::before {content:"· "}

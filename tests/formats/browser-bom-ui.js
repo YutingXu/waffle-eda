@@ -295,7 +295,8 @@ async function gridLayout(browser, url = appUrl, evidence) {
         for (const feature of order) {
           await page.evaluate(feature => WaffleNavHost.act(feature), feature);
           const prefix = feature === "bom" ? "bom" : "cm";
-          const dialog = page.locator("dialog." + prefix + "-dialog[open]");
+          // The BOM is a dialog; the Constraint manager a tool in the bottom dock.
+          const dialog = page.locator(prefix === "bom" ? "dialog.bom-dialog[open]" : ".cm-tool");
           await dialog.locator(".ui-sheet-sort").first().waitFor();
           if (feature === "bom") await page.locator("dialog.bom-dialog[open][data-hint-ms]").waitFor();
           grids[feature] = await dialog.evaluate((d, prefix) => {

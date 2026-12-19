@@ -24,7 +24,7 @@ TOP_SURFACES = {".dock-ghost", ".vsk-switch", ".window-controls", ".window-resiz
 ALERT_SURFACES = {".recover-warning", ":is(.ui-fullwindow)", ".prf-dialog", ".prefs-sheet"}
 # Resize cursors that are not panel or column handles: the window edge, the compare swipe handle (it draws
 # its own grip) and the constraint grip (a drawn bar).
-RESIZE_EXEMPT = {".window-resize-edge", ".dv-handle", ".cm-grip"}
+RESIZE_EXEMPT = {".window-resize-edge", ".dv-handle"}
 # Element-owned decorations: the module, the class it creates and the variable that holds the node.
 DECORATIONS = [("packages/insights/naming.js", "nm-ghost", "ghost"), ("packages/pcb-editing/pin-swap.js", "ui-popover pin-swap-hint", "chip"),
                ("packages/pcb-routing/timing-vision.js", "timing-hud", "hud"), ("packages/schematic-authoring/connection-preview.js", "sheet-connection-flash", "node"),

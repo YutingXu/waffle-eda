@@ -339,7 +339,7 @@ module.exports = async function tooltips(browser) {
     assert.equal(await holdSite(libraryRow, false), false, "a hold on a Library row that fits shows nothing");
     await site.locator("#held-library").evaluate(n => n.remove());
     await site.evaluate(() => WaffleNavHost.act("constraints"));
-    const manager = site.locator("dialog[open]:has(.cm-search)");
+    const manager = site.locator(".cm-tool:has(.cm-search)");
     await manager.waitFor();
     // The grid repaints its rows, so the cell is found again by row key and column after the column narrows.
     const at = await manager.evaluate(d => {
@@ -360,7 +360,8 @@ module.exports = async function tooltips(browser) {
     assert.deepEqual({cut: cell.cut, under: cell.under}, {cut: true, under: true}, "the Constraint Manager cell is cut and under the finger " + JSON.stringify(cell));
     await siteHold.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:cell.x,y:cell.y}]});
     await siteTip.waitFor({state:"visible"});
-    assert.equal(await siteTip.textContent(), cell.text, "a hold on a cut Constraint Manager cell shows it in full");
+    // The tooltip writes the cell's non-breaking space before its unit as a space.
+    assert.equal(await siteTip.textContent(), cell.text.replace(/\u00a0/g, " "), "a hold on a cut Constraint manager cell shows it in full");
     await siteHold.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     await site.close();
   } finally { await context.close(); }

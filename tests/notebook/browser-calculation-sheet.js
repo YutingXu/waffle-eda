@@ -125,10 +125,11 @@ async function run() {
       assert.equal(await target(),"r5");
       await page.getByRole("button",{name:"Edit calculation"}).click();
       const broken=page.getByRole("dialog",{name:"Edit calculation",exact:true});
-      const reference=broken.locator(".calculation-references details").filter({has:page.locator("summary",{hasText:"R5"})});
-      await reference.locator("summary").click();
-      await reference.getByRole("searchbox").fill("R5.Value");
-      await reference.getByRole("button",{name:/R5\.Value/i}).first().click();
+      const reference=broken.getByRole("button",{name:/^R5 · /});
+      await reference.click(); assert.equal(await reference.getAttribute("aria-expanded"),"true");
+      await broken.getByRole("searchbox",{name:"Find replacement for R5"}).fill("R5.Value");
+      await broken.locator(".calculation-references .calculation-inputs").getByRole("button",{name:/R5\.Value/i}).first().click();
+      assert.equal(await reference.getAttribute("aria-expanded"),"false");
       await broken.getByRole("button",{name:"Save calculation"}).click();
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.calculation).calculation.bindings.find(b=>b.name==="R5").target.itemId==="new-r5");
       await page.waitForFunction(()=>document.querySelector(".calculation-inspector output")?.textContent==="79.58 kHz");

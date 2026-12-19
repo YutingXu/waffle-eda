@@ -610,7 +610,7 @@ async function run(browser) {
     await messages.getByRole("searchbox").fill("");
     assert.ok(await page.evaluate(() => WaffleMessages.messages().some(m => m.group === "DRC" && m.source === "Rule summary" && /: passed$/.test(m.text))));
     await page.evaluate(() => WaffleNavHost.act("rules"));
-    const apply = page.getByRole("button", {name:"Apply & run DRC", exact:true});
+    const apply = page.getByRole("button", {name:"Save and run DRC", exact:true});
     await apply.click();
     await messages.locator("button").filter({hasText:/^Report…$/}).waitFor({state:"attached"});
     assert.equal(await page.locator("dialog.drc-panel").count(), 0);

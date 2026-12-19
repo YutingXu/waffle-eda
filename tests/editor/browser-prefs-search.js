@@ -33,7 +33,7 @@ async function opened(browser, init) {
     P.open("general");
   });
   // The late page modules have registered and rendered (open's refresh).
-  await dialog.getByRole("button", {name: "Design Insights", exact: true}).waitFor();
+  await dialog.getByRole("button", {name: "Design insights", exact: true}).waitFor();
   await page.waitForFunction(() => document.querySelectorAll(".prf-nav-item").length >= 15);
   await page.waitForTimeout(300);
   const search = dialog.locator("input.prf-search"); // its name follows the language
@@ -163,7 +163,7 @@ module.exports = async function prefsSearch(browser) {
     assert.equal((await state()).empty, "No preferences match “check the schematic”.", "the English rows are gone with the language");
     await search.fill("çĥéçķ ţĥé");
     s = await state();
-    assert.equal(s.nav, "Design checks|Design Insights", "the language's rows are found");
+    assert.equal(s.nav, "Design checks|Design insights", "the language's rows are found");
     assert.ok(s.rows.length > 0, "and the shown page shows them");
     assert.deepEqual(errors, []);
     await page.close();

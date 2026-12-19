@@ -225,11 +225,9 @@ globalThis.WaffleTestpointManager = (() => {
     const defs = () => host?.defs?.() || ctx.defs, el = (tag, text, cls) => G.WaffleNavCommon.el(tag, text, cls);
     const state = {kind: "fab", side: "Bottom", filter: "all", query: "", selected: new Set()};
 
-    const d = el("dialog", null, "ui-dialog work-dialog tpm-dialog");
-    d.setAttribute("aria-label", "Testpoint Manager");
-    const title = el("h2", "Testpoint Manager", "ui-dialog-title");
-    const summary = el("span", "", "ui-dialog-status tpm-summary");
-    summary.setAttribute("role", "status");
+    let d = null;
+    const summary = G.WaffleUI.statusLine(""), summaryText = summary.querySelector(".ui-status-text");
+    summary.classList.add("tpm-summary");
 
     const kindSeg = el("div", null, "ui-segmented");
     kindSeg.setAttribute("role", "radiogroup"); kindSeg.setAttribute("aria-label", "Testpoint type");
@@ -247,7 +245,7 @@ globalThis.WaffleTestpointManager = (() => {
       s.value = val; s.onchange = () => onChange(s.value);
       return s;
     };
-    const sideSel = makeSelect([["Bottom", "Prefer Bottom"], ["Top", "Prefer Top"]], "Preferred probe side", state.side, v => { state.side = v; });
+    const sideSel = makeSelect([["Bottom", "Prefer bottom"], ["Top", "Prefer top"]], "Preferred probe side", state.side, v => { state.side = v; });
     const filterSel = makeSelect([["all", "All nets"], ["missing", "Uncovered"], ["covered", "Covered"], ["fail", "Violations"]], "Filter coverage", state.filter, v => { state.filter = v; paint(); });
 
     const searchInput = el("input", null, "ui-field");
@@ -262,17 +260,16 @@ globalThis.WaffleTestpointManager = (() => {
     const searchWrap = G.WaffleUI?.searchField ? G.WaffleUI.searchField(searchInput, {cls: "tpm-search"}) : searchInput;
     const disposeQF = G.WaffleLazy?.queryFilter?.(searchInput, {domain: "nets", project, doc: board, onReady: () => paint(), onAccept: () => { state.query = searchInput.value; paint(); }});
 
-    const toolbar = el("div", null, "ui-toolbar tpm-toolbar"); toolbar.setAttribute("data-wrap", "");
-    toolbar.append(kindSeg, sideSel, filterSel, searchWrap);
-
-    const wrap = el("div", null, "ui-manager-table-wrap tpm-table-wrap"), table = el("table", null, "ui-table tpm-table");
+    // The table is the banded body's whole content, flush; a row's Assign or Clear ends it, always shown.
+    const table = el("table", null, "ui-table tpm-table");
     const thead = el("thead"), tbody = el("tbody"), hr = el("tr");
-    for (const [h, num] of [["Net"], ["Status"], ["Assigned"], ["Side"], ["Candidates", true], ["Action"]]) {
+    for (const [h, num] of [["Net"], ["Status"], ["Assigned"], ["Side"], ["Candidates", true], [""]]) {
       const th = el("th", h, num ? "is-number" : null); th.scope = "col"; hr.append(th);
     }
-    thead.append(hr); table.append(thead, tbody); wrap.append(table);
+    hr.lastChild.setAttribute("aria-label", "Action");
+    thead.append(hr); table.append(thead, tbody);
 
-    const setStatus = (msg, tone) => { summary.textContent = msg; if (tone) summary.dataset.tone = tone; else delete summary.dataset.tone; };
+    const setStatus = (msg, tone) => { summaryText.textContent = summary.title = msg; if (tone) summary.dataset.tone = tone; else delete summary.dataset.tone; };
     let paintedDuringEdit = false;
     const runEdit = (label, fn) => {
       try {
@@ -287,25 +284,27 @@ globalThis.WaffleTestpointManager = (() => {
       } catch (e) { setStatus(e.message, "danger"); }
     };
 
-    const btn = (label, fn, variant = "secondary") => { const b = el("button", label, "ui-button"); b.type = "button"; b.dataset.variant = variant; b.onclick = fn; return b; };
-    const autoBtn = btn("Auto-Assign", () => runEdit("Auto-assign testpoints", doc => {
+    const btn = (label, fn, variant = "secondary", size) => G.WaffleUI.nativeButton(label, null, null, null, {variant, size, run: fn});
+    const autoRun = () => runEdit("Auto-assign testpoints", doc => {
       const res = autoAssign(doc, defs(), R().effective(doc, project()), {project: project(), kind: state.kind, side: state.side, nets: state.selected.size ? [...state.selected] : undefined});
       return {touched: res.touched, msg: "Assigned " + res.assigned + " " + (state.kind === "assy" ? "assembly" : "fabrication") + " testpoint" + (res.assigned === 1 ? "" : "s") + (res.skipped.length ? " (" + res.skipped.length + " skipped)." : ".")};
-    }), "primary");
-    const clearBtn = btn("Clear All", () => runEdit("Clear testpoints", doc => {
+    });
+    // Export CSV… and Clear all are the footer's utilities, after the table in tab order (as main's footer had them), so
+    // Tab from the filter reaches a row's own Assign or Clear first; Export CSV… comes before Clear all.
+    const clearAll = {label: "Clear all", role: "utility", run: () => { runEdit("Clear testpoints", doc => {
       const res = clear(doc, {kind: state.kind, nets: state.selected.size ? [...state.selected] : undefined});
       return {touched: res.touched, msg: "Cleared " + res.cleared + " testpoint assignment" + (res.cleared === 1 ? "" : "s") + "."};
-    }));
-    const csvBtn = btn("Export CSV", async () => {
+    }); return false; }};
+    const exportCsv = {label: "Export CSV…", role: "utility", run: async () => {
       try {
         const doc = board(), name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";
         await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()})));
         setStatus("Exported " + name);
       } catch (e) { setStatus(e.message, "danger"); }
-    });
-    const footer = el("div", null, "ui-dialog-actions tpm-footer");
-    footer.append(summary, csvBtn, clearBtn, btn("Close", () => d.close()), autoBtn);
-    d.append(title, toolbar, wrap, footer);
+      return false;
+    }};
+    // Enter in the filter keeps to the filter, as on main: Auto-assign is no default action.
+    const auto = {label: "Auto-assign", role: "primary", default: false, run: () => { autoRun(); return false; }};
 
     let cachedRep = null, cachedDoc = null, cachedRev = null, cachedLen = -1;
     function getReport(doc) {
@@ -319,13 +318,13 @@ globalThis.WaffleTestpointManager = (() => {
       paintedDuringEdit = true;
       fabBtn.setAttribute("aria-checked", String(state.kind === "fab")); fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
       assyBtn.setAttribute("aria-checked", String(state.kind === "assy")); assyBtn.tabIndex = state.kind === "assy" ? 0 : -1;
-      autoBtn.textContent = state.selected.size ? "Auto-Assign Selected" : "Auto-Assign";
-      clearBtn.textContent = state.selected.size ? "Clear Selected" : "Clear All";
+      auto.button.textContent = state.selected.size ? "Auto-assign selected" : "Auto-assign";
+      clearAll.button.textContent = state.selected.size ? "Clear selected" : "Clear all";
 
       const doc = board(), rep = getReport(doc);
       const cov = state.kind === "assy" ? rep.summary.assyCovered : rep.summary.fabCovered;
       const pct = state.kind === "assy" ? rep.summary.assyPercent : rep.summary.fabPercent;
-      setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
+      setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "\u00a0%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
 
       const rawQ = String(state.query || "").trim(), q = rawQ.toLowerCase();
       const qf = rawQ ? G.WaffleQueryFilter?.compile?.(rawQ, project(), doc, {defs: defs(), domain: "nets"}) : null;
@@ -345,16 +344,17 @@ globalThis.WaffleTestpointManager = (() => {
         if (row.issues.length) badge.title = row.issues.join("; ");
         tdStatus.append(badge);
 
-        const tdAct = el("td"), actBtn = btn(list.length ? "Clear" : "Assign", ev => {
+        const tdAct = el("td"), acts = el("span", null, "ui-row-actions"), actBtn = btn(list.length ? "Clear" : "Assign", ev => {
           ev.stopPropagation();
           runEdit((list.length ? "Clear" : "Assign") + " testpoint on " + row.net, doc2 => {
             if (list.length) return {touched: clear(doc2, {kind: state.kind, nets: [row.net]}).touched, msg: "Cleared testpoint on " + row.net + "."};
             const res = autoAssign(doc2, defs(), R().effective(doc2, project()), {project: project(), kind: state.kind, side: state.side, nets: [row.net]});
             return {touched: res.touched, msg: res.assigned ? "Assigned testpoint on " + row.net + "." : "No eligible candidate on " + row.net + "."};
           });
-        }, "quiet");
-        actBtn.dataset.size = "sm"; actBtn.disabled = !list.length && !row.candidateCount;
-        tdAct.append(actBtn);
+        }, "secondary", "sm");
+        actBtn.disabled = !list.length && !row.candidateCount;
+        actBtn.setAttribute("aria-label", list.length ? "Clear testpoint on " + row.net : "Assign testpoint to " + row.net);
+        acts.append(actBtn); tdAct.append(acts);
 
         tr.append(
           el("td", row.net), tdStatus,
@@ -381,12 +381,13 @@ globalThis.WaffleTestpointManager = (() => {
 
     // The same project shown again (a workspace window's refresh) keeps the manager on its board; another project, or
     // an edit that removes the board, closes it.
-    const offs = [host?.on?.("change", () => { if (!d.isConnected) return; if (project().documents.some(x => x.id === boardId)) paint(); else d.close(); }),
-      host?.on?.("replace", detail => { if (d.isConnected && !detail?.sameProject) d.close(); })];
-    d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; d.remove(); });
-    document.body.append(d); openDialog = d;
-    if (G.WaffleShell?.openDialog) G.WaffleShell.openDialog(d, {actions: footer, initialFocus: searchInput, defaultAction: false});
-    else { G.WaffleShell?.adoptDialog?.(d, {actions: footer, initialFocus: searchInput}); d.showModal(); }
+    const offs = [host?.on?.("change", () => { if (!d?.isConnected) return; if (project().documents.some(x => x.id === boardId)) paint(); else d.close(); }),
+      host?.on?.("replace", detail => { if (d?.isConnected && !detail?.sameProject) d.close(); })];
+    d = G.WaffleShell.dialog({title: "Testpoint manager", className: "tpm-dialog", size: "large", initialFocus: searchInput,
+      toolbar: [kindSeg, sideSel, filterSel, searchWrap], body: [table], status: summary,
+      actions: [exportCsv, clearAll, {label: "Close", role: "dismiss"}, auto]});
+    d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; });
+    openDialog = d;
     paint();
     return d;
   }
