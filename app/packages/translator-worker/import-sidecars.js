@@ -17,6 +17,18 @@ globalThis.WaffleImportSidecars = (() => {
     throw Error("Source verification is unavailable.");
   };
   const check = (ok, message) => { if (!ok) throw Error(message); };
+  // Command-line and worker readers use the same English notes without the editor language UI.
+  const WaffleI18n = G.WaffleI18n || {define:table => (id,args) => table[id].replace(/\{(\w+)\}/g,(token,key)=>args?.[key] ?? token)};
+  const t = WaffleI18n.define({
+    "import_bindings.exactOmitted": "{file}: its {count} exact source values are more than a project can keep ({reason}) and were left out. The project opens and edits normally. Saving back to the source format uses values rounded to 1 nm.",
+    "import_bindings.recordOmitted": "{file}: its import record is more than a project can keep ({reason}) and was left out, with its copy of the original. The project opens and edits normally. Saving back to the source format uses values rounded to 1 nm and cannot copy the original.",
+    "import_bindings.tooLarge": "The import record {path} is larger than Waffle reads ({reason}). The project opens without it and keeps the record and its original file: its import report and exact source values are unavailable, and saving back to the source format uses values rounded to 1 nm.",
+    "import_bindings.unreadable": "The import record {path} could not be read: {reason}. The project opens without it and keeps the record and its original file unchanged.",
+    "import_bindings.exportOmitted": "{file}: {count} exact source values were left out when it was imported. This output uses them rounded to 1 nm.",
+    "import_bindings.exportUnreadable": "The import record {path} could not be read. This output has none of its exact source values and uses values rounded to 1 nm.",
+  });
+  // A bound of the reader: a record past it reads as too large, not as damaged.
+  const LIMIT = "import-record-limit", limited = (ok, message) => { if (!ok) throw Object.assign(Error(message), {code:LIMIT}); };
   function compareBytes(x,y) {
     const length = Math.min(x.length,y.length);
     for (let i=0; i<length; i++) if (x[i] !== y[i]) return x[i]-y[i];
@@ -72,6 +84,7 @@ globalThis.WaffleImportSidecars = (() => {
   // are shared across the report and its precision bindings. Integer index columns use
   // standard unsigned base-128 integers, optionally delta-coded and run-length coded.
   const MAX_CELLS=4000000, MAX_SAFE_STEP=Math.floor(Number.MAX_SAFE_INTEGER/2);
+  const rowLimit=cells=>"Import binding table exceeds its row limit: "+cells+" cells, at most "+MAX_CELLS+".";
   const {encode: to64, decode: decode64} = G.WaffleBase64;
   function from64(s){
     if(typeof s!=="string"||s.length>MAX_INDEX)throw Error("Invalid binding column.");
@@ -186,10 +199,49 @@ globalThis.WaffleImportSidecars = (() => {
     }
     return {version:1,strings:words(dict,false),values:pack(value)};
   }
+  // The cells readTable decodes, counted from the table without decoding it: the bound a writer keeps
+  // and the reader checks before it builds anything. A malformed table is left to readTable's own checks.
+  function tableCells(table) {
+    let cells=0;
+    const ints=v=>!Array.isArray(v)?0:v[0]==="a"?v.length-1:v[0]==="i"&&Number.isSafeInteger(v[1])?v[1]:0;
+    function walk(v) {
+      if(!Array.isArray(v)){if(plain(v))for(const x of Object.values(v))walk(x);return;}
+      const [tag,a,b,c]=v;
+      switch(tag){
+      case "a": cells+=v.length-1;for(let i=1;i<v.length;i++)walk(v[i]);return;
+      case "i": cells+=ints(v);return;
+      case "w": case "f": cells+=ints(a);return;
+      case "l": case "m": walk(a);cells+=ints(b);return;
+      case "d": walk(a);return;
+      case "p": cells+=ints(c);return;
+      case "t": if(Number.isSafeInteger(a))cells+=a;
+        if(Array.isArray(b))for(const group of b)if(Array.isArray(group?.[2]))group[2].forEach(walk);
+      }
+    }
+    walk(table?.strings);walk(table?.values);
+    return cells;
+  }
+  // The size a decoded binding expands to, counted as the reader bounds it; Infinity once past the limit.
+  function logicalSize(value) {
+    let logical=0;
+    const queue=[value];
+    while(queue.length){
+      const node=queue.pop();
+      if(typeof node==="string")logical+=node.length+2;
+      else if(node&&typeof node==="object"){
+        const entries=Object.entries(node);logical+=entries.length+2;
+        for(const [key,child] of entries){if(!Array.isArray(node))logical+=key.length+3;queue.push(child);}
+      }else logical+=8;
+      if(logical>MAX_INDEX)return Infinity;
+    }
+    return logical;
+  }
   function readTable(table) {
     check(table?.version===1,"Unsupported import binding table.");
+    const total=tableCells(table);
+    limited(total<=MAX_CELLS,rowLimit(total));
     let dict=[],cells=0;
-    const use=n=>{cells+=n;check(Number.isSafeInteger(n)&&n>=0&&cells<=MAX_CELLS,"Import binding table exceeds its row limit.");};
+    const use=n=>{cells+=n;check(Number.isSafeInteger(n)&&n>=0,"Invalid binding table.");limited(cells<=MAX_CELLS,rowLimit(cells));};
     const at=(a,i)=>{check(Number.isSafeInteger(i)&&i>=0&&i<a.length,"Invalid binding table index.");return a[i];};
     function decode(v,depth=0){
       check(depth<=100,"Import binding table exceeds its nesting limit.");
@@ -240,9 +292,10 @@ globalThis.WaffleImportSidecars = (() => {
   function fingerprint({owner,id,property,nativeValue},write){
     return G.WaffleSourceFile.sha256(enc.encode(write({owner,id,property,value:nativeValue})));
   }
+  // A projection the reader accepts, or the bound it would trip.
   function storedProjection(meta,write,compare){
     const text=write(meta);
-    if(text.length<8192)return meta;
+    if(text.length<8192)return {projection:meta};
     const {kind,id,names,documents,residuals,...other}=meta;
     const packed={...other};
     if(residuals?.length){
@@ -253,24 +306,18 @@ globalThis.WaffleImportSidecars = (() => {
       else packed.residuals=residuals;
     }
     const result={kind,id,names,documents,table:projectionTable(packed,compare)};
-    return write(result).length<text.length?result:meta;
+    if(write(result).length>=text.length)return {projection:meta};
+    const cells=tableCells(result.table);
+    if(cells>MAX_CELLS)return {overflow:cells+" table cells, at most "+MAX_CELLS};
+    if(logicalSize(packed)>MAX_INDEX)return {overflow:"more than "+(MAX_INDEX>>20)+" MiB once read"};
+    return {projection:result};
   }
   function decodedProjection(meta,write){
     if(!meta?.table)return meta;
     const {table,...header}=meta,value=readTable(table),{precision,...payload}=value;
     // Bound the logical size as well as the physical bytes and decoded cell counts. Repeated
     // references to one large string occupy one dictionary entry but can expand many times.
-    let logical=0;
-    const queue=[value];
-    while(queue.length){
-      const node=queue.pop();
-      if(typeof node==="string")logical+=node.length+2;
-      else if(node&&typeof node==="object"){
-        const entries=Object.entries(node);logical+=entries.length+2;
-        for(const [key,child] of entries){if(!Array.isArray(node))logical+=key.length+3;queue.push(child);}
-      }else logical+=8;
-      check(logical<=MAX_INDEX,"Expanded import binding exceeds its size limit.");
-    }
+    limited(logicalSize(value)<=MAX_INDEX,"Expanded import binding exceeds its size limit.");
     if(precision){
       check(Array.isArray(precision)&&precision.every(r=>Number.isSafeInteger(r.nativeValue)),"Invalid precision binding.");
       payload.residuals=precision.map(r=>({...r,fingerprint:fingerprint(r,write)}));
@@ -301,9 +348,12 @@ globalThis.WaffleImportSidecars = (() => {
   function retainCopy(file, bytes) { file.bytes=bytes; portableCopies.add(file); }
   function grant(file, token) { if (file && token) grants.set(file,token); }
   const refFor = (id, files) => ({kind:"importIndex",id,path:indexPath(files[0].sha256,id)});
-  function parse(value, expected) {
+  // probe: every check but decoding the projection, whose table is only counted: whether a project can use the
+  // record, at a fraction of the cost of reading it.
+  function parse(value, expected, {probe = false} = {}) {
     const data = raw(value);
-    check(data.byteLength && data.byteLength <= MAX_INDEX, "Invalid retained import index size.");
+    check(data.byteLength, "Invalid retained import index size.");
+    limited(data.byteLength <= MAX_INDEX, "The retained import index exceeds its limit.");
     const physical = dec.decode(data);
     check(!physical.includes("\r") || !/[\r\n]/.test(physical.replace(/\r\n/g,"")), "Mixed line endings in retained import index.");
     const text = physical.replace(/\r\n/g,"\n");
@@ -316,7 +366,15 @@ globalThis.WaffleImportSidecars = (() => {
     const [header,...records] = rows;
     check(header.kind === HEADER_KIND && header.formatVersion === FORMAT && typeof header.id === "string" && ID.test(header.id) &&
       Object.keys(header).length === 3, "Unsupported retained import index.");
-    const inputs = records.slice(0,-1).map(input), metadata = decodedProjection(records.at(-1),write);
+    const inputs = records.slice(0,-1).map(input);
+    if (probe) {
+      const table = records.at(-1)?.table;
+      if (table) { const cells = tableCells(table); limited(cells <= MAX_CELLS, rowLimit(cells)); }
+      const ref = refFor(header.id,inputs);
+      check(!expected || expected.id === ref.id && expected.path === ref.path, "Retained binding does not match its manifest reference.");
+      return null;
+    }
+    const metadata = decodedProjection(records.at(-1),write);
     check(inputs.length > 0 && inputs.length <= MAX_FILES && inputs.every((r,i)=>r.id === "input-"+String(i).padStart(6,"0")) &&
       metadata?.kind === "projection" && metadata.id === "projection" && Array.isArray(metadata.documents) && Array.isArray(metadata.names) &&
       metadata.report && typeof metadata.report.translator === "string" && Array.isArray(metadata.report.kinds) &&
@@ -334,7 +392,7 @@ globalThis.WaffleImportSidecars = (() => {
     return raw(bytes);
   }
   function* prepareSteps(entries, {locate,signal} = {}) {
-    const refs=[], files=new Map(), originals=new Map();
+    const refs=[], files=new Map(), originals=new Map(), notes=[], kept=new Set();
     for (const e of entries) {
       signal?.throwIfAborted();
       if (e.adopted === false) continue;
@@ -344,7 +402,7 @@ globalThis.WaffleImportSidecars = (() => {
       check(provided.length <= MAX_FILES,"Too many files in retained import.");
       const id = e.scopeId || e.index?.ref.id || entryRefs.get(e) || G.WaffleUUID.next();
       check(ID.test(id),"Invalid import scope identifier."); entryRefs.set(e,id);
-      const inputs=[];
+      const inputs=[], sources=[];
       for (const [order, f] of provided.entries()) {
         signal?.throwIfAborted();
         const {name,path,sha256,bytes,byteLength, ...metadata} = f;
@@ -360,18 +418,45 @@ globalThis.WaffleImportSidecars = (() => {
             "Missing or corrupt retained original " + row.name + " (" + row.sha256 + ").");
           if (!row.git || portableCopies.has(f)) files.set(logical(row.sha256),data);
           originals.set(logical(row.sha256),data);
+          sources.push(logical(row.sha256));
         } else check(old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
       }
       const meta = {kind:"projection",id:"projection",documents:e.documents,names:e.names,report:e.report,provenance,
         ...(e.binding ? {binding:e.binding} : {}), ...(e.residuals?.length || quantized?.rows.length ? {residuals:e.residuals?.length ? e.residuals : quantized.rows} : {}),
-        ...(e.ruleRows?.length ? {ruleRows:e.ruleRows} : {})};
+        ...(e.ruleRows?.length ? {ruleRows:e.ruleRows} : {}), ...(e.omitted ? {omitted:e.omitted} : {})};
       const compare = cachedCompare(), write = canonicalWriter(compare);
-      const projection = storedProjection(meta,write,compare), ref = refFor(id,inputs);
-      const index = enc.encode([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection].map(write).join("\n")+"\n");
-      check(index.length <= MAX_INDEX,"The retained import index exceeds its limit.");
+      // The reader's bounds are kept here, so a project never holds an index it cannot read back.
+      const attempt = value => {
+        const {projection, overflow} = storedProjection(value,write,compare);
+        if (overflow) return {overflow};
+        const index = enc.encode([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection].map(write).join("\n")+"\n");
+        return index.length <= MAX_INDEX ? {index} : {overflow:"more than "+(MAX_INDEX>>20)+" MiB"};
+      };
+      const file = inputs[0].name;
+      // Rows of a few key sets pack as row tables: at least a cell per row and per field (projectionTable series
+      // "t"), so their count alone can rule the table out before it is packed.
+      const shapes = new Map();
+      for (const row of meta.residuals || []) { const keys = Object.keys(row); shapes.set(keys.sort().join(), keys.length); }
+      const least = shapes.size * 3 < (meta.residuals?.length ?? 0) ? meta.residuals.length * [...shapes.values()].reduce((a,b) => Math.min(a,b)) : 0;
+      let {index, overflow} = least > MAX_CELLS ? {overflow:least+" table cells or more, at most "+MAX_CELLS} : attempt(meta);
+      if (overflow && meta.residuals) {
+        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm.
+        const note = t("import_bindings.exactOmitted",{file,count:String(meta.residuals.length),reason:overflow});
+        const {residuals, ...rest} = meta;
+        // The record says so too (omitted), and later outputs from the project repeat it (exportNotes).
+        ({index, overflow} = attempt({...rest,omitted:{exactValues:residuals.length},report:{...rest.report,notes:[...(rest.report?.notes || []),note]}}));
+        if (!overflow) notes.push(note);
+      }
+      if (overflow) {
+        notes.push(t("import_bindings.recordOmitted",{file,reason:overflow}));
+        for (const path of sources) if (!kept.has(path)) { files.delete(path); originals.delete(path); }
+        continue;
+      }
+      for (const path of sources) kept.add(path);
+      const ref = refFor(id,inputs);
       refs.push(ref); files.set(ref.path,index);
     }
-    return {refs,files,originals};
+    return {refs,files,originals,notes};
   }
   async function prepare(entries, options = {}) {
     const cursor = prepareSteps(entries, options);
@@ -395,7 +480,7 @@ globalThis.WaffleImportSidecars = (() => {
     const {ref,metadata:m,inputs} = binding;
     const files = inputs.map(r => ({...r.metadata,name:r.name,...(r.path ? {path:r.path} : {}),sha256:r.sha256,byteLength:r.byteLength}));
     return {id:"import-report-"+ref.id,scopeId:ref.id,index:binding,adopted:true,documents:m.documents,names:m.names,
-      report:m.report,provenance:{...m.provenance,files},...(m.binding ? {binding:m.binding} : {}),...(m.residuals ? {residuals:m.residuals} : {}),...(m.ruleRows ? {ruleRows:m.ruleRows} : {})};
+      report:m.report,provenance:{...m.provenance,files},...(m.binding ? {binding:m.binding} : {}),...(m.residuals ? {residuals:m.residuals} : {}),...(m.ruleRows ? {ruleRows:m.ruleRows} : {}),...(m.omitted ? {omitted:m.omitted} : {})};
   }
   function exportProvenance(entry) {
     // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
@@ -448,5 +533,34 @@ globalThis.WaffleImportSidecars = (() => {
     const keep = new Set(next.flatMap(b=>[b.ref.path,...dependencies(b).map(i=>i.path)]));
     return [...new Set(prior.flatMap(b=>[b.ref.path,...dependencies(b).map(i=>i.path)]))].filter(p=>!keep.has(p));
   }
-  return Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
+  // A record this reader cannot use (parse threw): its own input rows, read without its projection, keep its originals
+  // in every copy of the project; a record whose header is unreadable too keeps the original its path names.
+  function unreadable(value, ref, error) {
+    let inputs = [];
+    try {
+      const lines = dec.decode(raw(value)).split("\n").map(line => line.replace(/\r$/,"")), header = JSON.parse(lines[0]);
+      if (header?.kind === HEADER_KIND && header.id === ref.id)
+        for (const line of lines.slice(1)) { if (!line.startsWith('{"kind":"input"')) break; inputs.push(input(JSON.parse(line))); }
+    } catch { inputs = []; } // silent: probe (the path's digest below)
+    const digest = /^\.waffle\/imports\/([0-9a-f]{64})\/bindings-/.exec(ref.path)?.[1];
+    if (!inputs.length && digest) inputs = [{kind:"input", id:"input-000000", sha256:digest}];
+    return {path:ref.path, id:ref.id, reason:String(error?.message || error).replace(/\.$/,""), limit:error?.code === LIMIT, inputs,
+      documents:inputs.flatMap(r => r.metadata?.documents || [])};
+  }
+  // A record the project cannot use, or null (parse probe).
+  function probe(value, ref) {
+    try { return parse(value, ref, {probe:true}); }
+    catch (error) { return unreadable(value, ref, error); } // silent: probe (the description is the answer)
+  }
+  // What the user is told of it: a size limit as information, any other failure as a warning naming the error.
+  const unreadableNote = u => ({level:u.limit ? "info" : "warning",
+    text:t(u.limit ? "import_bindings.tooLarge" : "import_bindings.unreadable",{path:u.path,reason:u.reason})});
+  // What an output says about exact values it lacks: left out at import (the record's omitted count) or unreadable.
+  function exportNotes(entries, unreadables, documents) {
+    const concerns = ids => !documents || !ids.length || ids.some(id => documents.has(id));
+    return [...entries.filter(e => e.omitted?.exactValues && concerns(e.documents || [])).map(e =>
+      t("import_bindings.exportOmitted",{file:e.names?.[0] ?? e.scopeId,count:String(e.omitted.exactValues)})),
+      ...unreadables.filter(u => concerns(u.documents)).map(u => t("import_bindings.exportUnreadable",{path:u.path}))];
+  }
+  return Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,probe,unreadable,unreadableNote,exportNotes,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
 })();
