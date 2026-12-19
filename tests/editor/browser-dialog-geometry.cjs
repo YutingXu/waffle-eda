@@ -640,7 +640,7 @@ async function auditDialogs(page, session, report, action, context, original) {
       const fieldText = await G.measureFieldText(page, session, locator);
       const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
       const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...sections, ...await G.keyListGeometry(locator), ...await G.viewportGeometry(locator)];
-      measurements.push(...await G.sectionHeads(locator));
+      measurements.push(...await G.sectionHeads(locator), ...await G.tableGeometry(locator));
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
         fieldText, census, measurements, failures:G.failures(measurements)});

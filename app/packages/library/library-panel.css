@@ -131,7 +131,7 @@
 .ld-svg .ld-was {fill:none;stroke:var(--warn-ink);stroke-dasharray:3 2}
 .ld-svg line.ld-add,.ld-svg line.ld-del,.ld-svg line.ld-mod,.ld-svg line.ld-same {stroke-width:2px}
 .ld-svg .ld-num {fill:var(--ink);stroke:none;text-anchor:middle;dominant-baseline:central;font-family:var(--mono)}
-.ld-legend {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4) var(--s-12);margin:var(--s-6) 0;color:var(--muted);font-size:var(--fs-11)}
+.ld-legend {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4) var(--s-12);margin:var(--s-6) 0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
 .ld-key-label {display:inline-flex;align-items:center;gap:var(--s-4);white-space:nowrap}
 .ld-key {width:var(--s-12);border-top:3px solid}
 .ld-key.ld-add {color:var(--success)}

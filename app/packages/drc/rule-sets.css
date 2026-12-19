@@ -6,9 +6,8 @@
 .rset-detail-right > .ui-search {width:176px}
 .rset-detail-desc {margin:0;padding:var(--s-8) var(--s-16) 0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh)}
 .rset-table tr.is-muted td {opacity:.55}
-.rset-type {color:var(--muted);white-space:nowrap}
-/* A rule's constraints run to two lines at most; the whole text is the cell's tooltip. */
-.rset-constraint {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-variant-numeric:tabular-nums}
-.rset-table td:last-child {white-space:normal}
+.rset-type {color:var(--muted)}
+/* A rule's constraints take the rest of the row; the whole text is the cell's tooltip. */
+.rset-table td:last-child {inline-size:100%;max-inline-size:0}
 /* The approximate notice stands under the manager bar on its 16 px edges, as on main. */
 .rset-dialog .ui-manager-main > .ui-notice {margin:var(--s-8) var(--s-16) 0}
