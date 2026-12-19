@@ -112,7 +112,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await shown(page), released, "a fresh window shows the board revisions the window showed");
     assert.equal(await page.evaluate(() => "revisionStore" in WaffleNavHost.project()), false, "opening reads no pack");
     await act(page, "revisions");
-    await revisions(page).getByRole("button", {name: "Compare Rev A with the working design", exact: true}).click();
+    // Compare on a row picks what to compare with: here the working design.
+    await revisions(page).locator("tbody tr").filter({has: page.locator('[aria-label="Compare Rev A with another revision or the open draft"]')}).hover();
+    await revisions(page).getByRole("button", {name: "Compare Rev A with another revision or the open draft", exact: true}).click();
+    await page.getByRole("dialog", {name: "Compare with a revision", exact: true}).getByText("Rev A (working, released)").click();
     await page.waitForFunction(() => document.querySelector(".dv-empty, .ui-empty.dv-empty")?.textContent?.includes("No changes"), null, {timeout: 60000})
       .catch(async () => { throw Error("Compare with Rev A: " + await page.evaluate(() => document.getElementById("status")?.textContent)); });
     assert.equal(await page.evaluate(() => Object.keys(WaffleNavHost.project().revisionStore || {}).length > 0), true, "Compare read the pack");
@@ -200,7 +203,7 @@ require("../support/async-suite.cjs")(async () => {
     await act(page, "revisions");
     await revisions(page).getByText(/^Rev B is unavailable: its frozen copy \(assets\/[0-9a-f]{12}…\) is missing\. Restore the project's assets folder/).waitFor({timeout: 60000});
     await shot(page, "unavailable-revision");
-    assert.ok(!(await revisions(page).locator('[aria-label="Compare Rev B with the working design"]').count()), "no Compare on an unavailable revision");
+    assert.ok(!(await revisions(page).locator('[aria-label="Compare Rev B with another revision or the open draft"]').count()), "no Compare on an unavailable revision");
     await revisions(page).getByRole("button", {name: "Release Rev D…", exact: true}).click();
     await revisions(page).getByRole("button", {name: "Run checks", exact: true}).click();
     await release(page, "D");

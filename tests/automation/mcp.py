@@ -619,7 +619,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(write("delete_revision", revision="C")["untrusted_design_text"], {"deleted": "C"})
         self.assertEqual(drafts(), ("A", [("B", "released")]), "the open draft stays open")
         self.assertTrue(self.tool("run_command", {"command": "compare_revisions", "args": {"before": "B"}}, timeout=120)["identical"] is not None)
-        self.assertEqual(self.path.read_text(encoding="utf-8").count('"key":"boardRevision.'), 2, "B released and A, the open draft, has no setting")
+        self.assertEqual(self.path.read_text(encoding="utf-8").count('"key":"boardRevision.'), 1, "B released; A, the open draft, has no setting and C is deleted")
         self.assertNotIn("unavailable", listed())
     def test_folder_project_released_revisions_are_immutable(self):
         """Review of #577, P1: after a real release, a reviewed proposal that deletes the released revision, or rewrites
