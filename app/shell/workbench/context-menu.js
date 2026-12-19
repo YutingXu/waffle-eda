@@ -170,11 +170,6 @@ globalThis.WaffleContextMenu = (() => {
       ["Convert frame to sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}],
       ...EDIT, ...TAIL
     ],
-    room: [
-      ["Move room", "room-move", {kind:"pcb"}], ["Fit rooms to components", "rooms-fit", {kind:"pcb"}], ["Lock / unlock rooms", "rooms-lock", {kind:"pcb"}],
-      ["Copy room formats…", "room-replicate", {kind:"pcb"}], ["Component classes…", "component-classes", {kind:"pcb"}],
-      ...EDIT, ...TAIL
-    ],
     wire: [
       ...NET,
       ["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}],
@@ -362,7 +357,6 @@ globalThis.WaffleContextMenu = (() => {
     if (k === "via" || k === "pad") return "via";
     if (k === "polygon") return "pour";
     if (k === "region" || k === "fill" || k === "keepout") return "region";
-    if (k === "room") return "room";
     if (k === "wire" || k === "bus" || globalThis.Waffle.isNetTag(item)) return "wire";
     return "object";
   }
@@ -380,7 +374,7 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon pour cutout" : "Polygon pour", region:"Region", room:"Room", wire:globalThis.Waffle.isNetTag(i) ? globalThis.WaffleSchObjects.kindLabel(i.kind, "title") : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
+    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon pour cutout" : "Polygon pour", region:"Region", wire:globalThis.Waffle.isNetTag(i) ? globalThis.WaffleSchObjects.kindLabel(i.kind, "title") : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
     return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
   }
 
