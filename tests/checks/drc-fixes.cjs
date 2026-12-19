@@ -58,7 +58,7 @@ test("dangling contacts follow the placed land through preview, commit and Undo"
   ]}};
   const p={format:"atrium",version:1,name:"Antennae",documents:[d],library:[def]}, lib=new Map([[def.id,def]]);
   const placed={...F4.part,angle:-F4.part.angle,id:"placed",kind:"part",def:def.id,ref:"U1",pinNets:{"1":"A"}};
-  d.items=[placed]; WafflePCBEdit.applyFlip(d,p,WafflePCBEdit.flipPlan(d,lib,[placed.id]),lib);
+  d.items=[placed]; WafflePCBEdit.applyTransform(d,p,WafflePCBEdit.transformPlan(d,lib,[placed.id], {mirror: true}),lib);
   const empty=mirroredLandPoint(F5.witness,row), occupied=mirroredLandPoint([.5,.1],row);
   const endpoint=[-8,-2], target=pad("target","A",...endpoint);
   const feeder=track("feeder","A",[occupied,endpoint],.12);

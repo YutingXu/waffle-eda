@@ -20,9 +20,9 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   const j = d.items.find(i => i.kind === "part" && defs.get(i.def).footprint.pads.some(p => p.drill > 0));
   u1.angle = 90; u1.refAt = [1, -2];
   const before = padWorld(u1, defs), origDef = u1.def, libSize = proj.library.length;
-  const plan = E.flipPlan(d, defs, [u1.id]);
-  assert.equal(plan.about, "each"); assert.equal(plan.parts[0].to.side, "Bottom"); assert.equal(plan.parts[0].to.angle, 270);
-  E.applyFlip(d, proj, plan);
+  const plan = E.transformPlan(d, defs, [u1.id], {mirror: true});
+  assert.deepEqual(plan.parts, [u1.id]); assert.deepEqual(plan.kept, []); assert.equal(plan.problem, null);
+  E.applyTransform(d, proj, plan);
   const defs2 = defsOf(proj), after = padWorld(u1, defs2);
   assert.equal(u1.layer, "Bottom"); assert.equal(proj.library.length, libSize + 1);
   assert.equal(defs2.get(u1.def).mirrorOf, origDef);
@@ -469,11 +469,11 @@ const tdBoard = (R, w) => {
   assert.equal(r1.def, mirrorId, "the bottom part keeps its definition id");
   assert.equal(defsOf(proj).get(r1.def).footprint.pads[0].w, w0 + .5, "bottom pads follow the original");
   // Flipping a sibling when nothing is stale rewrites no other part.
-  const plan = E.flipPlan(d, defsOf(proj), [r2.id]); E.applyFlip(d, proj, plan, defsOf(proj));
+  const plan = E.transformPlan(d, defsOf(proj), [r2.id], {mirror: true}); E.applyTransform(d, proj, plan, defsOf(proj));
   assert.deepEqual(plan.refreshed, [], "no silent rewrite of other bottom parts");
   E.flip(d, proj, [r2.id]);
   orig.footprint.pads[0].w = w0;
-  const plan2 = E.flipPlan(d, defsOf(proj), [r2.id]); E.applyFlip(d, proj, plan2, defsOf(proj));
+  const plan2 = E.transformPlan(d, defsOf(proj), [r2.id], {mirror: true}); E.applyTransform(d, proj, plan2, defsOf(proj));
   assert.equal(plan2.refreshed.length, 1, "a stale mirror refreshed by a flip is reported");
   assert.equal(defsOf(proj).get(r1.def).footprint.pads[0].w, w0);
   // Fab output sees the current pads.
@@ -498,12 +498,12 @@ const tdBoard = (R, w) => {
   const dragFlip = (make, delta, flip) => {
     const {proj, d, ref} = make(); let defs = defsOf(proj);
     const u = d.items.find(i => i.ref === ref);
-    if (flip === "static") { u.x += delta[0]; u.y += delta[1]; E.applyFlip(d, proj, E.flipPlan(d, defs, [u.id], {about: "each"}), defs); }
+    if (flip === "static") { u.x += delta[0]; u.y += delta[1]; E.applyTransform(d, proj, E.transformPlan(d, defs, [u.id], {mirror: true, about: "each"}), defs); }
     else {
-      const sess = R.dragSession(d, defs, [u.id], {project: proj, revision: 1}), tr = S.translation(d, defs, [u], () => []);
+      let sess = R.dragSession(d, defs, [u.id], {project: proj, revision: 1}), tr = S.translation(d, defs, [u], () => []);
       tr.apply(delta[0] / 2, delta[1] / 2); sess.move([delta[0] / 2, delta[1] / 2]);
-      E.applyFlip(d, proj, E.flipPlan(d, defs, [u.id], {about: "each"}), defs); defs = defsOf(proj);
-      sess.restart(d, defs);
+      E.applyTransform(d, proj, E.transformPlan(d, defs, [u.id], {mirror: true, about: "each"}), defs); defs = defsOf(proj);
+      sess = sess.restart(d, defs);
       tr.apply(...delta); sess.move(delta); R.apply(d, sess.commit());
     }
     const all = defsOf(proj), c = WaffleConnectivity.inspect(d, all);
@@ -687,7 +687,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 {
   assert.equal(E.mirrorLayer("Inner 2", 4), "Inner 3"); assert.equal(E.mirrorLayer("Inner 1", 4), "Inner 4"); assert.equal(E.mirrorLayer("Inner 2"), "Inner 2", "unknown stack: unchanged");
   const m = E.mirrorFootprint({pads: [{number: "1", x: 1, y: 0, w: .3, h: .3, layer: "Inner 2"}, {number: "v", kind: "via", x: 0, y: 0, diameter: .3, drill: .1, fromLayer: "Top", toLayer: "Inner 1"}], shapes: []}, 4);
-  assert.equal(m.pads[0].layer, "Inner 3"); assert.deepEqual([m.pads[1].fromLayer, m.pads[1].toLayer], ["Bottom", "Inner 4"], "a Top→Inner 1 microvia becomes Bottom→Inner 4");
+  assert.equal(m.pads[0].layer, "Inner 3"); assert.deepEqual([m.pads[1].fromLayer, m.pads[1].toLayer], ["Inner 4", "Bottom"], "a Top→Inner 1 microvia becomes Inner 4→Bottom");
   const d = A.sheet("pcb", "i"); d.items.push({id: "x", kind: "via", x: 0, y: 0, fromLayer: "Top", toLayer: "Inner 4"});
   assert.equal(E.innerCount(d, new Map()), 4);
   const proj = WaffleParts.example(), b = board(proj), snap = JSON.stringify(proj);
@@ -1207,8 +1207,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   }
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 }
-// The flip ghost of a part on an alternate footprint previews that footprint mirrored, the same pads the flip
-// then stores; flipping back previews the original alternate.
+// A part on an alternate footprint flips to that footprint mirrored, and back to the original alternate.
 {
   const pad = (number, x, y) => ({number, x, y, w: .8, h: .5, shape: "rect", layer: "Top"});
   const base = {name: "BASE", pads: [pad("1", -1, 0), pad("2", 1, 0)], shapes: []};
@@ -1219,13 +1218,10 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   proj.documents = [doc];
   const defs = () => new Map(proj.library.map(d => [d.id, d]));
   const pads = (fp, part) => fp.pads.map(q => [q.number, ...A.world([q.x, q.y], part).map(n => +n.toFixed(6)), q.layer]);
-  const preview = E.previewDef(defs().get("two")), ghost = {...doc.items[0], def: preview.id, layer: "Bottom"};
-  const previewed = pads(A.placedFootprint(new Map([[preview.id, preview]]), ghost), ghost);
-  assert.deepEqual(previewed.map(r => r[1]), [12.5, 7.5], "the ghost shows the alternate's pads, mirrored");
   E.flip(doc, proj, ["u1"]);
-  const part = doc.items[0], flipped = pads(A.placedFootprint(defs(), part, doc), part);
-  assert.deepEqual(flipped, previewed, "the flip stores the footprint its ghost previewed");
-  const back = {...part, def: defs().get(part.def).mirrorOf, layer: "Top"};
-  assert.deepEqual(A.placedFootprint(defs(), back, doc).name, "ALT", "flipping back previews the original alternate");
+  const part = doc.items[0];
+  assert.deepEqual(pads(A.placedFootprint(defs(), part, doc), part).map(r => r[1]), [12.5, 7.5], "the alternate's pads, mirrored");
+  E.flip(doc, proj, ["u1"]);
+  assert.deepEqual(A.placedFootprint(defs(), part, doc).name, "ALT", "flipping back restores the original alternate");
 }
 console.log("PASS pcb-edit");

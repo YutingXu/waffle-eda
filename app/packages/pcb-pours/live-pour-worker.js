@@ -191,6 +191,13 @@
   // components between refills (polygon-pour.js stickySolveSource). Without nested workers (or with
   // too few cores) the pours are solved here one after another.
   const SOLVERS = 6;
+  // The input shapes whose area sessions the mirror keeps between refills (polygon-pour.js
+  // boundSessions). A session holds its pour's prepared shapes and solutions, about 1.2 MiB of heap
+  // and buffers per thousand shapes. On the AMC FMC carrier (71,760 objects, 139 pours, 522,000 shapes
+  // in all) unbounded sessions reached 420 MiB of heap and 370 MiB of buffers after a whole-board
+  // refill. Its two largest pours have 108,000 and 101,000 shapes and one edit often refills both:
+  // the bound keeps them and the smaller pours an edit near them refills.
+  const SESSION_SHAPES = 300000;
   let solvers = null, solverStats = null;
   function solverPool(P) {
     if (solvers !== null) return solvers || null;
@@ -481,6 +488,7 @@
     const windowed = {};
     const value = await driveSteps(id, doc, P, g, pool, components, windowed, forget);
     if (!value) return;
+    P._internal.boundSessions(area.sessions, SESSION_SHAPES);
     if (components.size || solvers) {
       // Components of pours the board no longer has.
       const pours = new Set();

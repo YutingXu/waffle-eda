@@ -26,15 +26,32 @@
   const DEFAULT_LIMITS = Object.freeze({overshootPct: 15, undershootPct: 15, ringbackV: 0, crosstalkPct: 5, settleNs: null});
 
   const isPassive = p => /^(R|C|L|FB|RN|RP|CN|LN)\d/i.test(p.ref || "") && p.pins.length === 2;
+  // A resistor network by its reference (the prefixes the host's pairing rule reads as one). Only these are left
+  // out when they have no pairs: CN1 is as often a connector, and a choke or a three-pad part keeps its pins as
+  // endpoints, as before.
+  const NETWORK = /^(RN|RA|RP|RR)\d/i;
   const kindOf = p => { const k = String(p.ref || "").match(/^[A-Za-z]+/)?.[0].toUpperCase() || ""; return k === "FB" ? "L" : k[0]; };
+  // A part's elements as pin pairs: a two-pin passive is one; a part with more pins has one per pair in the
+  // host's `series` and `rails` (none for a bussed resistor network). A `rails` pair is [signal pin, rail pin] and
+  // carries rail: true and the rail's volts: the host says which end is the rail and what it is at, whatever the
+  // net is called. null: not such a part, or an older host that sends no `series`.
+  function elementsOf(p) {
+    if (isPassive(p)) return [p.pins];
+    if (p.pins.length <= 2 || !Array.isArray(p.series)) return null;
+    const pin = n => p.pins.find(x => x.pin === String(n)), network = NETWORK.test(p.ref || "");
+    const list = l => (Array.isArray(l) ? l : []);
+    const pairs = [...list(p.series).map(([a, b]) => [pin(a), pin(b)]), ...list(p.rails).map(r => Object.assign([pin(r.signal), pin(r.rail)], {rail: true, volts: r.volts}))].filter(([a, b]) => a && b);
+    return pairs.length || network ? pairs : null; // pairs that name no pin of the part: its pins stay endpoints
+  }
+  // The pins of a network element in reports, so that the elements of RN1 can be told apart.
+  const elementPins = s => (s.part.pins.length > 2 ? {pins: s.pins} : {});
 
-  // Nets reached through two-pin series parts (to fetch before planning).
+  // Nets reached through series parts (to fetch before planning).
   function seriesNets(rec, have = []) {
     const out = [];
-    for (const p of rec.parts || []) {
-      if (!isPassive(p)) continue;
-      const on = p.pins.filter(x => x.net === rec.net), other = p.pins.find(x => x.net !== rec.net);
-      if (on.length === 1 && other?.net && !CH.isRail(other.net) && !have.includes(other.net) && !out.includes(other.net)) out.push(other.net);
+    for (const p of rec.parts || []) for (const pair of elementsOf(p) || []) {
+      const on = pair.filter(x => x.net === rec.net), other = pair.find(x => x.net !== rec.net);
+      if (on.length === 1 && !pair.rail && other?.net && !CH.isRail(other.net) && !have.includes(other.net) && !out.includes(other.net)) out.push(other.net);
     }
     return out;
   }
@@ -105,16 +122,24 @@
     for (const p of parts.values()) {
       const pins = p.pins.filter(x => names.has(x.net) && padNode.has(p.id + "/" + x.pin));
       if (!pins.length) continue;
-      if (isPassive(p)) {
-        const kind = kindOf(p), val = CH.value(p.value);
-        const other = p.pins.find(x => !pins.includes(x));
-        if (pins.length === 2) {
-          if (!(val > 0) && !(kind === "R" && val === 0)) { warnings.push(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is treated as a short."); }
-          series.push({part: p, kind, value: val, a: padNode.get(p.id + "/" + pins[0].pin), b: padNode.get(p.id + "/" + pins[1].pin)});
-        } else if (other && CH.isRail(other.net)) {
-          if (!(val > 0)) warnings.push(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is left out.");
-          shunts.push({part: p, kind, value: val, node: padNode.get(p.id + "/" + pins[0].pin), rail: other.net, v: CH.railVoltage(other.net)});
-        } else warnings.push(p.ref + " connects " + pins[0].net + " to " + (other?.net || "nothing") + ", which is not simulated; it is left out.");
+      const elements = elementsOf(p);
+      if (elements) {
+        if (!elements.length) { warnings.push(p.ref + " has no pin pairs (it reads as a bussed network; a SeriesPins parameter can name its pairs); it is left out."); continue; }
+        const kind = kindOf(p), val = CH.value(p.value), warn = w => { if (!warnings.includes(w)) warnings.push(w); };
+        for (const pair of elements) {
+          const on = pair.filter(x => pins.includes(x)), other = pair.find(x => !on.includes(x));
+          if (!on.length) continue;
+          if (on.length === 2) {
+            if (!(val > 0) && !(kind === "R" && val === 0)) warn(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is treated as a short.");
+            series.push({part: p, pins: on.map(x => x.pin), kind, value: val, a: padNode.get(p.id + "/" + on[0].pin), b: padNode.get(p.id + "/" + on[1].pin)});
+          } else if (pair.rail ? other === pair[1] : CH.isRail(other.net)) {
+            if (!(val > 0)) warn(p.ref + " (" + (p.value || "no value") + ") has no usable value; it is left out.");
+            const v = pair.rail && Number.isFinite(pair.volts) ? pair.volts : CH.railVoltage(other.net);
+            if (pair.rail && v == null && !CH.isRail(other.net) && !/VTT|VREF/i.test(other.net)) warn(other.net + " is a rail of unknown voltage; " + p.ref + " is taken to pull to the driver's supply.");
+            shunts.push({part: p, pins: [on[0].pin, other.pin], kind, value: val, node: padNode.get(p.id + "/" + on[0].pin), rail: other.net, v});
+          } else warnings.push(p.ref + (isPassive(p) ? "" : " (" + pair[0].pin + "-" + pair[1].pin + ")") + " connects " + on[0].net + " to " + (other.net || "nothing") + ", which is not simulated; it is left out.");
+        }
+        for (const x of pins) if (!elements.some(pair => pair.includes(x))) warnings.push(p.ref + "." + x.pin + " (" + x.net + ") is in no series pin pair of " + p.ref + "; it is left out.");
         continue;
       }
       for (const pin of pins) endpoints.push({part: p, ref: p.ref, pin: pin.pin, name: pin.name, net: pin.net, node: padNode.get(p.id + "/" + pin.pin), x: pin.x, y: pin.y});
@@ -565,7 +590,7 @@
       for (const b of bufs.values()) for (const w of b.warnings) if (!warnings.includes(w)) warnings.push(w);
       const B = build(p, {corner, buffers: bufs, dt, stim, solved, loss, seriesR: opts.seriesR, parallel: opts.parallel, thevenin: opts.thevenin, acTerm: opts.acTerm});
       if (!out.channel) out.channel = {lines: B.info.lines, vias: B.info.vias, lumped: B.info.lumped, sections: B.info.sections,
-        series: p.series.map(s => ({ref: s.part.ref, kind: s.kind, value: s.value})), shunts: p.shunts.map(s => ({ref: s.part.ref, kind: s.kind, value: s.value, rail: s.rail}))};
+        series: p.series.map(s => ({ref: s.part.ref, ...elementPins(s), kind: s.kind, value: s.value})), shunts: p.shunts.map(s => ({ref: s.part.ref, ...elementPins(s), kind: s.kind, value: s.value, rail: s.rail}))};
       const nodes = probeList.map(e => B.probes.get(e)?.pad ?? -1);
       const gen = S.run(B.c, {dt, tstop, probes: nodes, chunk: 1500});
       let r;
@@ -622,8 +647,8 @@
         pg.endpoints = p.endpoints.map(e => ({...e, node: pads.get(e.part.id + "/" + e.pin)}));
         const remap = e => pg.endpoints[p.endpoints.indexOf(e)];
         pg.driver = remap(p.driver); pg.receivers = p.receivers.map(remap);
-        pg.series = p.series.map(s => ({...s, a: pads.get(s.part.id + "/" + s.part.pins[0].pin), b: pads.get(s.part.id + "/" + s.part.pins[1].pin)}));
-        pg.shunts = p.shunts.map(s => ({...s, node: pads.get(s.part.id + "/" + s.part.pins.find(x => pg.nets.includes(x.net)).pin)}));
+        pg.series = p.series.map(s => ({...s, a: pads.get(s.part.id + "/" + s.pins[0]), b: pads.get(s.part.id + "/" + s.pins[1])}));
+        pg.shunts = p.shunts.map(s => ({...s, node: pads.get(s.part.id + "/" + s.pins[0])}));
         const bmap = new Map(); for (const [e, b] of bufs) bmap.set(remap(e), b);
         const B = build(pg, {corner, buffers: bmap, dt, stim: p.ideal ? opts.xstim || stimX : stimX, solved, loss, couple: v, victimTermination: opts.crosstalk?.termination});
         if (!B.info.victim) { warnings.push("The coupled run with " + v.net + " is too short to simulate with this time step."); continue; }
@@ -1395,7 +1420,7 @@
     return out;
   }
 
-  const api = {version: "1.1.0", CORNERS, DEFAULT_LIMITS, defIbisModel, seriesNets, plan, planDiff, planPreLayout, preparePlan, solveList, solveListDiff, lineParams, build, run, simulate, simulateDiffRun, simulateDiff,
+  const api = {version: "1.1.1", CORNERS, DEFAULT_LIMITS, defIbisModel, seriesNets, plan, planDiff, planPreLayout, preparePlan, solveList, solveListDiff, lineParams, build, run, simulate, simulateDiffRun, simulateDiff,
     prbsBits, analyzeEye, computeEye, sparameters, exportTouchstone, tdr, adviseRun, adviseTermination, sweep, drain, summary, summaryDiff, stimulus, fmt, outputResistance};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIEngine = api;

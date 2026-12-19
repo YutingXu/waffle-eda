@@ -212,6 +212,16 @@ check("text moved off the Keep-Out Layer is plotted", () => {
     assert.match(fab(s, file), /D01\*|G36/, layer);
   }
 });
+// The fields place a part as Rotate, Flip and a drag do: a dimension attached to it keeps hold of the same point.
+check("a part's X, Rotation and Side go through the shared placement", () => {
+  for (const [key, value, at] of [["x", 15, [17, 10]], ["angle", 90, [10, 12]], ["side", "Bottom", [8, 10]]]) {
+    const s = alone("part"), touched = new Set();
+    s.d.items.push({id: "dim", kind: "graphic", layer: "Mechanical", width: .1, points: [[12, 10], [30, 10]], dimension: {type: "aligned", offset: 2, refs: [{id: "own", local: [2, 0], at: [12, 10]}, null]}});
+    E.applyField(s.d, s.p, ["own"], key, value, s.defs, {touched});
+    assert.deepEqual(s.d.items.find(i => i.id === "dim").dimension.refs[0].at, at, key);
+    assert.ok([...touched].some(i => i.id === "dim"), key + ": the undo step holds the dimension");
+  }
+});
 // Without a stored stack-up the board's layers are derived from all its objects: once per edit, not once per via.
 check("the layers are read once for any number of vias", () => {
   const reads = (n, name, edit) => {

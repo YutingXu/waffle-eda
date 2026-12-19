@@ -506,11 +506,12 @@ exports.activate = function (api, context) {
           rows: sw.rows.map(x => ({r: x.value === 0 ? "none" : x.value + " Ω", os: pct(x.overshootPct), us: pct(x.undershootPct), rb: Number.isFinite(x.ringback) ? fmt(x.ringback, "V") : "—", st: Number.isFinite(x.settle) ? fmt(x.settle, "s") : "—", dl: fmt(x.delay, "s"), ok: x.score < 1000 ? (x.value === sw.best ? "best" : "yes") : "no"}))});
       }
       view.push({type: "heading", text: "Channel"});
+      const part = s => s.ref + (s.pins ? " (" + s.pins.join("-") + ")" : ""); // a network element with its pins
       view.push({type: "table", columns: [{key: "k", title: "Element"}, {key: "l", title: "Layer / span"}, {key: "len", title: "Length", align: "right"}, {key: "z", title: "Z0 / L", align: "right"}, {key: "d", title: "Delay / C", align: "right"}],
         rows: [...r.channel.lines.map(l => ({k: "Line " + l.width.toFixed(3) + " mm" + (l.fallback ? " (no plane)" : ""), l: l.layer, len: l.length.toFixed(2) + " mm", z: l.z.toFixed(1) + " Ω", d: l.delayPs.toFixed(1) + " ps"})),
           ...r.channel.vias.map(v => ({k: v.kind === "stub" ? "Via stub" : "Via", l: v.kind === "stub" ? v.side : v.from + " → " + v.to, len: v.length.toFixed(3) + " mm", z: fmt(v.L, "H"), d: fmt(v.C, "F")})),
-          ...r.channel.series.map(s => ({k: "Series " + s.ref, l: s.kind, len: "", z: s.kind === "R" ? s.value + " Ω" : fmt(s.value, s.kind === "C" ? "F" : "H"), d: ""})),
-          ...r.channel.shunts.map(s => ({k: "Shunt " + s.ref, l: s.kind + " to " + s.rail, len: "", z: s.kind === "R" ? s.value + " Ω" : fmt(s.value, "F"), d: ""}))].slice(0, 300)});
+          ...r.channel.series.map(s => ({k: "Series " + part(s), l: s.kind, len: "", z: s.kind === "R" ? s.value + " Ω" : fmt(s.value, s.kind === "C" ? "F" : "H"), d: ""})),
+          ...r.channel.shunts.map(s => ({k: "Shunt " + part(s), l: s.kind + " to " + s.rail, len: "", z: s.kind === "R" ? s.value + " Ω" : fmt(s.value, "F"), d: ""}))].slice(0, 300)});
     }
     // Models on the net and in the project.
     if (st.plan) {

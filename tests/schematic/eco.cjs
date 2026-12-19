@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
 const {load,defsOf}=require("./support/helpers.cjs");
-load(["model","parts","sch-objects","hierarchy","altium-rules","net-intent","signals","rules","pcb-appearance","pcb-edit","eco","sch-author","eco-findings"]);
+load(["model","parts","sch-objects","hierarchy","altium-rules","net-intent","signals","rules","pcb-appearance","board-shape","pcb-edit","eco","sch-author","eco-findings"]);
 const A=Waffle,E=WaffleECO;
 const dualDef=(extraPins=[],padCount=4,fpName="D")=>{
   const g=s=>[[-2,0],[2,0]].map(([x,y],k)=>({number:String(s*2+k-1),name:"P"+(s*2+k-1),x:x*1.27,y,part:s}));
@@ -370,7 +370,9 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // L7. A new outline does not silently drop board-shape cutouts.
 {
-  const {p,pcb}=scratch();pcb.boardShape={version:1,contour:[],cutouts:[[]]};
+  const {p,pcb}=scratch();pcb.outline=[[0,0],[40,0],[40,40],[0,40]];
+  const ring=q=>q.map((a,i)=>({kind:"line",a,b:q[(i+1)%q.length]}));
+  pcb.boardShape={version:1,contour:ring(pcb.outline),cutouts:[ring([[5,5],[10,5],[10,10]])],sig:WaffleBoardShape.signature(pcb.outline)};
   assert.throws(()=>W.setBoardOutline(p,{rect:[0,0,10,10]}),/cutout/);
   assert.equal(W.setBoardOutline(p,{rect:[0,0,10,10],replaceCutouts:true}).replaced.cutouts,1);
   load(["paste-plan","edit-selection","pcb-edit"]);
