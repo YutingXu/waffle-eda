@@ -11227,6 +11227,66 @@
    "status": "interactive"
   },
   {
+   "action": "waffle-icon",
+   "commands": [],
+   "labels": [
+    "Icon"
+   ],
+   "menus": [
+    "place"
+   ],
+   "reason": "places Waffle's own artwork at the cursor; it is graphics, so add_items covers the result.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "waffle-icon-copper",
+   "commands": [],
+   "labels": [
+    "Icon in exposed copper"
+   ],
+   "menus": [
+    "place"
+   ],
+   "reason": "places Waffle's own artwork at the cursor; it is graphics, so add_items covers the result.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "waffle-lockup",
+   "commands": [],
+   "labels": [
+    "Icon and typemark"
+   ],
+   "menus": [
+    "place"
+   ],
+   "reason": "places Waffle's own artwork at the cursor; it is graphics, so add_items covers the result.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "waffle-typemark",
+   "commands": [],
+   "labels": [
+    "Typemark"
+   ],
+   "menus": [
+    "place"
+   ],
+   "reason": "places Waffle's own artwork at the cursor; it is graphics, so add_items covers the result.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "whats-new",
    "commands": [
     "whats-new"
@@ -11449,9 +11509,9 @@
  "summary": {
   "command": 138,
   "headless": 317,
-  "interactive": 342,
+  "interactive": 346,
   "missing": 0,
   "tool": 179,
-  "total": 659
+  "total": 663
  }
 }

@@ -1451,7 +1451,7 @@
     if(document.activeElement!==canvas)canvas.focus();
     syncTools();if(refreshProperties)inspect();drawPointer();
   }
-  async function beginPaste(clip){
+  async function beginPaste(clip,message){
     if(!clip)return;
     try{
       const target=doc(), pending=WaffleEditSelection.demand(clip);
@@ -1459,7 +1459,7 @@
       const plan=WaffleEditSelection.prepare(project,target,clip,defs);
       placePlan(plan);
       const count=plan.items.filter(i=>!A.isImplicitWire?.(i)).length||plan.items.length;
-      info("Click to place "+count+(count===1?" object.":" objects."));
+      info(message||"Click to place "+count+(count===1?" object.":" objects."));
     }catch(error){info(error.message);}
   }
   function currentLayers(){return layerCache??=WaffleCanvas.routingLayers(doc(),defs,{project});}
@@ -2002,7 +2002,7 @@
       select:locateDocumentItem,selection:()=>[...selectedIds],currentProject:()=>project,
       showCatalogue:k=>{swapFootprint=null;showLibrary(k);},exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
       units:unit(),documentKind:()=>doc().kind,placeDef:(def,k)=>{placeDefinition(def,k,true);},
-      place:items=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]}),fit,pickPoint};
+      place:(items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message),fit,pickPoint};
   }
   // What via fences need from the editor, for their commands and for a selected fence's Properties.
   function fenceCtx(){
@@ -2142,7 +2142,7 @@
     case "scripting-console":globalThis.WaffleScripting?.toggle();break;
     case "print":case "export-pdf":if(!printTarget(a))workflow(a);break;
     case "board-shape":case "board-dimensions":case "board-cutouts":case "board-wizard":case "import-dxf":case "export-dxf":
-    case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "annotate-quiet":case "annotate-force":case "annotate-reset":case "pcb-annotate":case "board-channel-overrides":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
+    case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "annotate-quiet":case "annotate-force":case "annotate-reset":case "pcb-annotate":case "board-channel-overrides":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "waffle-icon":case "waffle-typemark":case "waffle-lockup":case "waffle-icon-copper":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
     case "phase-tune-static":
       if(!globalThis.WaffleLength||!pcb()){info("Open a board layout to match pair phase.");break;}
       WaffleLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;

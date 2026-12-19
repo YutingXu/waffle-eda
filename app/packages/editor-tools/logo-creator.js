@@ -90,11 +90,13 @@ globalThis.WaffleLogo = (() => {
   // Board items centred on the origin (or o.at). `o.layer` is a target key; in
   // colour mode o.layers maps a palette index to a target key or "" to skip.
   const round = v => Math.round(v * 1e4) / 1e4 + 0;
+  const newId = () => A()?.id ? A().id() : Math.random().toString(36).slice(2);
+  // One filled ring on each layer of its target.
+  const regions = (ring, t, groupId) => t.layers.map(layer => ({id: newId(), kind: "graphic", points: ring.map(p => p.slice()), closed: true, fill: true, width: 0, layer, groupId}));
   function build(result, o = {}) {
     const {trace, scale, bounds} = result;
     const cx = (bounds[0] + bounds[2]) / 2, cy = (bounds[1] + bounds[3]) / 2, at = o.at || [0, 0];
-    const groupId = o.groupId || "logo-" + (A()?.id ? A().id() : Math.random().toString(36).slice(2));
-    const id = () => A()?.id ? A().id() : "g" + Math.random().toString(36).slice(2);
+    const groupId = o.groupId || "logo-" + newId();
     const items = [];
     const groups = trace.layers ? trace.layers.map((l, i) => ({polygons: l.polygons, key: o.layers?.[i] ?? (l.background ? "" : o.layer)})) : [{polygons: trace.polygons, key: o.layer}];
     let vertices = 0;
@@ -107,7 +109,7 @@ globalThis.WaffleLogo = (() => {
         ring = ring.filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
         if (ring.length < 3) continue;
         vertices += ring.length;
-        for (const layer of t.layers) items.push({id: id(), kind: "graphic", points: ring.map(p => p.slice()), closed: true, fill: true, width: 0, layer, groupId});
+        items.push(...regions(ring, t, groupId));
       }
     }
     return {items, groupId, vertices};
@@ -364,7 +366,7 @@ globalThis.WaffleLogo = (() => {
       const t = target(state.layer);
       const out = build(result, {layer: state.layer, layers: keys, mirror: result.trace.layers ? undefined : state.mirror});
       if (!out.items.length) { say("Nothing to place: assign at least one colour to a layer."); return false; }
-      if (ctx.place) { ctx.place(out.items); ctx.info?.("Click to place the logo (" + out.items.length + " regions, " + out.vertices.toLocaleString() + " vertices)."); return; }
+      if (ctx.place) { ctx.place(out.items, "Click to place the logo (" + out.items.length + " regions, " + out.vertices.toLocaleString() + " vertices)."); return; }
       // Fallback: drop the group at the board centre.
       const b = A().bounds(doc.outline) || [0, 0, 0, 0], cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
       ctx.edit(() => { for (const i of out.items) { i.points = i.points.map(p => [round(p[0] + cx), round(p[1] + cy)]); doc.items.push(i); } }, undefined, [{doc, items: out.items}]);
@@ -375,5 +377,23 @@ globalThis.WaffleLogo = (() => {
     return {dialog: d, load};
   }
 
-  return {open, process, build, loadImage, TARGETS};
+  // ---------------------------------------------------------------------------
+  // Place > Waffle icon: Waffle's own marks, already traced at silkscreen size (board-marks.js).
+  const MARKS = {
+    "waffle-icon": {mark: "icon", layer: "Silk"},
+    "waffle-typemark": {mark: "typemark", layer: "Silk"},
+    "waffle-lockup": {mark: "lockup", layer: "Silk"},
+    "waffle-icon-copper": {mark: "icon", layer: "Top+mask", scale: 1.6}
+  };
+  function markItems(action) {
+    const {mark, layer, scale = 1} = MARKS[action], groupId = "logo-" + newId();
+    return globalThis.WaffleBoardMarks[mark].flatMap(flat => {
+      const ring = [];
+      for (let i = 0; i < flat.length; i += 2) ring.push([round(flat[i] * scale / 1000), round(flat[i + 1] * scale / 1000)]);
+      return regions(ring, target(layer), groupId);
+    });
+  }
+  const workflows = Object.fromEntries(Object.keys(MARKS).map(action => [action, {open: ctx => ctx.place(markItems(action), "Click to place the mark.")}]));
+
+  return {open, process, build, loadImage, workflows, TARGETS};
 })();

@@ -915,6 +915,7 @@ async function main(){
     await require("./pcb/browser-polygon-actions.cjs")(browser);
     await require("./pcb/browser-board-cutouts.cjs")(browser);
     await require("./pcb/browser-pour-cutout.cjs")(browser);
+    await require("./pcb/browser-waffle-icon.cjs")(browser);
     await require("./pcb/browser-keepout-restrictions.cjs")(browser);
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
     await require("./pcb/browser-pcb-tool-dialogs.cjs")(browser);

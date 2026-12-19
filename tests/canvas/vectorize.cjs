@@ -2,7 +2,7 @@
 // Vectoriser: marching-squares tracing, holes, simplification, colour layers,
 // feature checks, rasterisers, keyhole bridging and a 2000 x 2000 benchmark.
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/shared/geometry-graphics/vectorize.js");require("../../app/packages/editor-tools/logo-creator.js");
+require("../../app/kernel/model/model.js");require("../../app/shared/geometry-graphics/vectorize.js");require("../../app/packages/editor-tools/board-marks.js");require("../../app/packages/editor-tools/logo-creator.js");
 const V=WaffleVectorize,L=WaffleLogo;
 const now=()=>typeof performance!=="undefined"?performance.now():Date.now();
 
@@ -168,6 +168,32 @@ const near=(a,b,rel,msg)=>assert.ok(Math.abs(a-b)<=rel*Math.abs(b),msg+": "+a+" 
   assert.equal(clean.trace.polygons.length,1);
   // Model validation accepts the grouped graphics.
   const p=Waffle.project("Logo",[]),pcb=p.documents.find(d=>d.kind==="pcb");pcb.items.push(...top.items);Waffle.validate(p);
+}
+
+// ---- Place > Waffle icon: the bundled marks ----------------------------------
+{
+  const extent=items=>[0,1].map(k=>{const v=items.flatMap(i=>i.points.map(p=>p[k]));return [Math.min(...v),Math.max(...v)];});
+  const placed=action=>{let out;L.workflows[action].open({place:items=>{out=items;}});return out;};
+  for(const [action,layers,w,h] of [["waffle-icon",["Silk"],5.7,5],["waffle-typemark",["Silk"],13.2,3],["waffle-lockup",["Silk"],24,5],["waffle-icon-copper",["Top","Top mask"],9.1,8]]){
+    const items=placed(action),[x,y]=extent(items);
+    assert.deepEqual([...new Set(items.map(i=>i.layer))],layers,action+" layers");
+    near(x[1]-x[0],w,.01,action+" width");near(y[1]-y[0],h,.01,action+" height");
+    assert.ok(Math.abs(x[0]+x[1])<.02&&Math.abs(y[0]+y[1])<.02,action+" is centred on the cursor");
+    assert.equal(new Set(items.map(i=>i.groupId)).size,1,action+" moves as one");
+    assert.notEqual(placed(action)[0].groupId,items[0].groupId,"each placement is its own group");
+    // Every stroke survives a 0.15 mm pen, and only corner slivers of the gaps fill in.
+    const px=50,W=Math.ceil(w*px)+20,H=Math.ceil(h*px)+20,mask=new Uint8Array(W*H);
+    for(const {points} of items.filter(i=>i.layer===layers[0]))for(let r=0;r<H;r++){
+      const yy=(r+.5-H/2)/px,hits=[];
+      points.forEach((a,i)=>{const b=points[(i+1)%points.length];if(a[1]<=yy!==b[1]<=yy)hits.push(a[0]+(yy-a[1])*(b[0]-a[0])/(b[1]-a[1]));});
+      hits.sort((a,b)=>a-b);
+      for(let i=0;i+1<hits.length;i+=2)for(let c=Math.ceil(hits[i]*px+W/2-.5);c<=hits[i+1]*px+W/2-.5;c++)mask[r*W+c]=1;
+    }
+    const ink=mask.reduce((s,v)=>s+v,0),f=V.features(mask,W,H,.15*px/2-.5);
+    assert.ok(ink>0&&f.thinCount<.005*ink,action+" ink too thin for silkscreen: "+f.thinCount+" of "+ink);
+    assert.ok(f.gapCount<.01*ink,action+" gaps too narrow for silkscreen: "+f.gapCount+" of "+ink);
+    const p=Waffle.project("Marks",[]),pcb=p.documents.find(d=>d.kind==="pcb");pcb.items.push(...items);Waffle.validate(p);
+  }
 }
 
 // ---- Benchmark: 2000 x 2000 --------------------------------------------------

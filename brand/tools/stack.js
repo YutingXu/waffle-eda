@@ -53,6 +53,8 @@ const SMALL = {
   pockets: { n: 2, m: 175, g: 170, r: 70, depth: 40 },
   via: null, chunky: true, knock: 60,
 };
+// Board artwork: the small mark with the hairline under its top face opened up, so silkscreen ink can't fill it.
+const BOARD = { ...SMALL, sep: 54 };
 // Menu-bar template / symbolic icon: bigger holes and gaps so it survives 16 pt.
 const TEMPLATE = {
   P: 1400, R: 210, ox: 512, oy: 96,
@@ -194,7 +196,7 @@ function bounds(G) {
   return { x0: first.xmin, x1: first.xmax, y0: G.oy, y1: front[1] };
 }
 
-module.exports = { TEMPLATE, FULL, SMALL, build, bounds, COL, projector, rrSegs, circSegs, toPath };
+module.exports = { TEMPLATE, FULL, SMALL, BOARD, build, bounds, COL, projector, rrSegs, circSegs, toPath };
 
 // Shift a parameter set so its silhouette is centred on the 1024 canvas.
 function centred(G, cy = 512) {
