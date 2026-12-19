@@ -198,6 +198,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const overrideChanges = backOn ? (result.backAnnotation?.channelOverrides || []) : [];
 
     function execute(touched = null) {
+      A().locks.automatic("annotate");
       const preRefDocs = AN()?.captureRefDocs?.(project), docTouched = new Map(), mentionRenames = [], syncedBoardIds = new Set();
       const mark = (doc, item) => { if (!doc || !item) return; let s = docTouched.get(doc); if (!s) docTouched.set(doc, s = new Set()); s.add(item); };
       for (const c of result.changes) {

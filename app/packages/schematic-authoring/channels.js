@@ -1150,6 +1150,7 @@ globalThis.WaffleSchChannels = (() => {
     if (!mItem || !cItem) return false;
     const copies = group.channels.map(ch => ch.role === "linked" && doc.items.find(i => i.id === ch.members?.[masterId])).filter(Boolean);
     const before = wiresBefore(doc, defs, [mItem, ...copies]);
+    A().locks.automatic("synced", copies);
     if (field === "pos") {
       writeField(mItem, "pos", [(cItem.x ?? 0) - channel.dx, (cItem.y ?? 0) - channel.dy]);
     } else if (field === "points") {
@@ -1206,6 +1207,7 @@ globalThis.WaffleSchChannels = (() => {
     ch.role = "linked";
     delete ch.overrides;
     const own = Object.values(ch.members || {}).map(id => itemById.get(id)).filter(Boolean), before = wiresBefore(doc, defs, own);
+    A().locks.automatic("synced", own);
     const nextMembers = {}, missing = [];
     for (const [mId, masterItemId] of Object.entries(master.members || {})) {
       const mItem = itemById.get(masterItemId);

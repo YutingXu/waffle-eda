@@ -1308,6 +1308,7 @@ globalThis.WaffleECO = (() => {
     const check=validateChanges(project,ecoPlan,select);
     if(check.error)throw Error(check.error);
     if(ecoPlan.review?.sources.length&&check.failed)throw Error(check.rows.find(r=>r.state==="failed")?.message||"Validate the reviewed changes before executing.");
+    A.locks.automatic("synced");
     const r=run(project,ecoPlan,select),board=project.documents.find(d=>d.id===ecoPlan.board);
     if(r.applied){rebase(project,ecoPlan.board);recordClusters(project,ecoPlan,r);}
     if(board&&!keepScope&&storeScope(board,ecoPlan.scope))r.scopeChanged=true;

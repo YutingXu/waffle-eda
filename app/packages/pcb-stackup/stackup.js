@@ -834,6 +834,7 @@ globalThis.WaffleStackup = (() => {
     };
     if (map.size) {
       for (const item of doc.items) if (remap(item)) items.push(item);
+      globalThis.Waffle.locks.automatic("layers", items);
       for (const def of footprints(doc, defs)) {
         let hit = false;
         for (const o of [...(def.footprint.pads || []), ...(def.footprint.shapes || [])]) if (remap(o)) hit = true;

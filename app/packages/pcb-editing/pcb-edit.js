@@ -165,7 +165,7 @@ globalThis.WafflePCBEdit = (() => {
   }
 
   // ------------------------------------------------------------------ lock and unions
-  const isLocked = i => i?.locked === true;
+  const isLocked = Waffle.locks.is;
   function lockedIn(doc, ids) { const s = ids instanceof Set ? ids : new Set(ids); return doc.items.filter(i => s.has(i.id) && isLocked(i)); }
   function lockPlan(doc, ids, value) {
     const s = ids instanceof Set ? ids : new Set(ids);
@@ -907,13 +907,6 @@ globalThis.WafflePCBEdit = (() => {
     function pointerDown(p) { origin = p; }
 
     // ---------- locks
-    function lockedItemLabel(item) {
-      if (!item) return "Object";
-      if (item.ref) return item.ref;
-      if (item.kind === "via") return item.net ? item.net + " via" : "Via";
-      const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
-      return item.net ? k + " (" + item.net + ")" : k;
-    }
     function lockedAnchor(item) {
       if (!item) return null;
       if (Number.isFinite(item.x) && Number.isFinite(item.y)) return [item.x, item.y];
@@ -963,10 +956,7 @@ globalThis.WafflePCBEdit = (() => {
       const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
       if (!locked.length) return true;
       showLockCue(locked);
-      const msg = locked.length === 1 ?
-        lockedItemLabel(locked[0]) + " is locked — unlock in Inspector" :
-        plural(locked.length, "object") + " are locked — unlock in Inspector";
-      ctx.info(msg);
+      ctx.info(Waffle.locks.message(locked));
       return false;
     }
 
@@ -1160,7 +1150,7 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());
-          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
+          if (plan.set.length) { if (ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)) === false) return true; if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
           ctx.info(plan.message); return true;
         }
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;

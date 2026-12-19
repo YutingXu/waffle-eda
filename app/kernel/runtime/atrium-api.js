@@ -1580,12 +1580,21 @@ globalThis.WaffleAPI = (() => {
     let p = A.validate(typeof project === "string" ? JSON.parse(project) : project), rev = 0, selection = [...(options.selection || [])];
     let current = options.documentId && p.documents.some(d => d.id === options.documentId) ? options.documentId : (p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
+    // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object.
+    function step(fn, done) {
+      const before = JSON.stringify(p), held = A.locks.held(p);
+      A.locks.begin();
+      try { fn(); } catch (e) { p = JSON.parse(before); throw e; }
+      const locked = A.locks.refused(A.locks.changes(held, p));
+      if (locked.length) { p = JSON.parse(before); host.info(A.locks.message(locked)); return false; }
+      rev++; done();
+    }
     const host = {
       project: () => p, documentId: () => current, revision: () => rev, selection: () => selection,
       select: ids => { selection = [...ids]; },
       activate: id => { current = id; },
-      edit(fn, label = "Edit") { const before = JSON.stringify(p); try { fn(); } catch (e) { p = JSON.parse(before); throw e; } rev++; steps.push(label); },
-      amend(fn, label = "Edit") { const before = JSON.stringify(p); try { fn(); } catch (e) { p = JSON.parse(before); throw e; } rev++; steps[steps.length - 1] += " + " + label; },
+      edit: (fn, label = "Edit") => step(fn, () => steps.push(label)),
+      amend: (fn, label = "Edit") => step(fn, () => { steps[steps.length - 1] += " + " + label; }),
       info: options.info || (() => {}),
       units: () => p.units
     };

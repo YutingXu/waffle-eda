@@ -752,6 +752,7 @@ globalThis.WaffleLibrary = (() => {
   // or an older copy changed, and the component families when a removed copy leaves one.
   function updateParts(project, def, o = {}) {
     const report = {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], lostNets: [], joinedNets: []};
+    A.locks.automatic("definitions");
     // The definitions by id, made when a document's connections or an older copy are read.
     let indexed = null;
     const defsById = () => indexed ??= new Map(project.library.map(d => [d.id, d]));

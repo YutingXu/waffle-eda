@@ -195,13 +195,13 @@ globalThis.WaffleDocTabs = (() => {
         const live = new Set(was), then = new Set(now);
         told.push({doc: d, items: [...now.filter(x => !live.has(x)), ...was.filter(x => !then.has(x))], fields: true});
       }
-      host.edit(() => {
+      host.edit(Waffle.locks.declared("restored", () => {
         for (const [id, s] of saved) {
           const d = host.docById(id), copy = {...s};
           for (const k of Object.keys(d)) delete d[k];
           Object.assign(d, copy);
         }
-      }, "Don’t Save", told);
+      }), "Don’t Save", told);
     }
     return none;
   }
