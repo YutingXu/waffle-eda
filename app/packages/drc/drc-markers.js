@@ -335,7 +335,9 @@ globalThis.WaffleDRCMarkers = (() => {
   const NONE = Object.freeze([]);
   function markerPlan(doc, defs, list, o, frame) {
     if (o.host) o = {...o, ...context(o.host, doc, defs, frame)};
-    const v = globalThis.WaffleUndoStore?.documentVersions?.(doc);
+    // A board opened from a folder and not yet edited has no journal yet: its clean folder's verified versions
+    // keep the plan (as drc-view.js reads them), or every frame would make the rows of every finding again.
+    const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc) ?? U?.verifiedDocumentVersions?.(doc, o.host?.project?.());
     // The painter and the pointer must describe the same board with the same key: a board with no
     // waived findings has no waived list, whichever way a caller spells that.
     const pKey = o.previewKey ?? (o.pushed?.length ? o.pushed : o.preview instanceof Set ? o.preview : null);
