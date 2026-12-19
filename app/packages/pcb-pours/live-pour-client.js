@@ -448,13 +448,20 @@ globalThis.WaffleLivePourClient = (() => {
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",...options});
-    return {refill, check, accept, cancel, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions};
+    return {refill, check, accept, cancel, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
-    if (!globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
+    if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
-    const client = session?.worker ?? create(() => WaffleWorkerPool.blobWorker(
-      '"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + WaffleDRCWorkerSource),copy,keep);
+    // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
+    // first, or one after a crash) loads it again above.
+    const client = session?.worker ?? create(() => {
+      const source = globalThis.WaffleDRCWorkerSource;
+      if (source == null) return null;
+      const worker = WaffleWorkerPool.blobWorker('"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + source);
+      if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
+      return worker;
+    },copy,keep);
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
       [key,globalThis.WafflePref?.get?.(key,false) === true]));
