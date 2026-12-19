@@ -540,7 +540,8 @@ async function run() {
       assert.equal(H.project().library.find(d => d.id === obs.id).state, "released", "Redo re-applies Part Inspector lifecycle state change");
     } else {
       withMiniDOM(({doc}) => {
-        for (const m of ["nav-common", "dialog", "kit", "library-ui", "part-inspector"]) require(appFile(m));
+        // library-ui counts through the full WaffleI18n (its plural), which lazy.js loads before it in the app.
+        for (const m of ["i18n-core", "nav-common", "dialog", "kit", "library-ui", "part-inspector"]) require(appFile(m));
         const p = A.project("ShimUI", []);
         const obs = makeGoodDef({id: "ui-obs", name: "UI Obsolete Part", state: "obsolete"});
         const dep = makeGoodDef({id: "ui-dep", name: "UI Deprecated Part", state: "deprecated"});
