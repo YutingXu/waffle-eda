@@ -4431,7 +4431,8 @@ globalThis.WaffleRules = (() => {
       openEditor=null;
       if(tabbed)V.close("rules");
     },{once:true});
-    if(tabbed)V.open("rules",{title:"Rules and constraints",icon:"book",mount:box=>box.append(d),canClose,onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
+    // unsaved: what a project switch's or Install update's question reads (leave-project.js, through doc-views.js).
+    if(tabbed)V.open("rules",{title:"Rules and constraints",icon:"book",mount:box=>box.append(d),canClose,unsaved,onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
     else if(ctx.section==="checks")sel={kind:"checks"};
     globalThis.WaffleShell?.adoptDialog?.(d,{defaultAction:false});

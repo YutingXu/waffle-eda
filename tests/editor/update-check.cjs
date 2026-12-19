@@ -7,6 +7,7 @@
 // Run: scripts/test-jsc.sh update-check   (or node tests/editor/update-check.cjs)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 require("../../app/kernel/format2/format-2-codec.js"); require("../../app/shell/workbench/update-check.js");
+require("../../app/shell/project-io-staging/leave-project.js");
 const U = WaffleUpdate, REL = path.join(__dirname, "../fixtures/compat/release");
 const bytes = name => new Uint8Array(fs.readFileSync(path.join(REL, name)));
 const FEED = "https://github.com/example/waffle/releases/latest/download/waffle-release.json";
@@ -14,9 +15,19 @@ const enc = s => new TextEncoder().encode(s), hexOf = b => Array.from(b, x => x.
 const unhex = s => Uint8Array.from(s.match(/../g) || [], b => parseInt(b, 16));
 const TEST_KEY = fs.readFileSync(path.join(REL, "test-public-key.txt"), "utf8").trim().split("\n").pop();
 if (!globalThis.atob) globalThis.atob = s => Buffer.from(s, "base64").toString("binary");
-// A body reads once, as with fetch().
-const response = (status, body) => { let read = false; return {ok: status >= 200 && status < 300, status, arrayBuffer: async () => {
-  assert.equal(read, false, "a response body is read once"); read = true; return (typeof body === "string" ? enc(body) : body).buffer.slice(0); }}; };
+// A body reads once, in chunks, as with fetch(); stated: a Content-Length header; read: how many chunks were taken.
+const response = (status, body, {stated = null, chunk = 4096} = {}) => {
+  let reading = false;
+  const bytes = typeof body === "string" ? enc(body) : body, r = {ok: status >= 200 && status < 300, status, read: 0, cancelled: false,
+    headers: {get: name => (name === "content-length" && stated != null ? String(stated) : null)},
+    body: {getReader() {
+      assert.equal(reading, false, "a response body is read once"); reading = true;
+      let at = 0;
+      return {read: async () => { if (at >= bytes.length) return {done: true}; r.read++; const value = bytes.slice(at, at += chunk); return {done: false, value}; },
+        cancel: async () => { r.cancelled = true; }};
+    }}};
+  return r;
+};
 
 async function checkManifestBuilder() {
   const {spawnSync} = require("node:child_process");
@@ -191,6 +202,12 @@ require("../support/async-suite.cjs")(async () => {
   await assert.rejects(U.check({fetch: server({...files, "waffle-release.json": tampered}), publicKey: TEST_KEY, url: FEED}), /signature is not valid/);
   await assert.rejects(U.check({fetch: server({...files, "waffle-release.json.sig": enc("not base64 !!")}), publicKey: TEST_KEY, url: FEED}), /signature is not valid/);
   await assert.rejects(U.check({fetch: server({}), publicKey: TEST_KEY, url: FEED}), /could not be downloaded \(404\)/);
+  const huge = response(200, new Uint8Array(600 * 1024), {chunk: 65536});
+  await assert.rejects(U.check({fetch: async url => url.endsWith(".sig") ? response(200, bytes("atrium-release.json.sig")) : huge, publicKey: TEST_KEY, url: FEED}), /too large/);
+  assert.ok(huge.cancelled && huge.read <= 9, "a manifest over 512 KiB stops being read");
+  await assert.rejects(U.check({fetch: async url => url.endsWith(".sig") ? response(200, enc("A".repeat(2000)), {stated: 2000}) : response(200, manifest), publicKey: TEST_KEY, url: FEED}),
+    /signature is not valid/, "a .sig over 1 KiB is refused unread");
+  await assert.rejects(U.check({fetch: async url => url.endsWith(".sig") ? response(200, bytes("atrium-release.json.sig")) : response(200, manifest, {stated: 600 * 1024}), publicKey: TEST_KEY, url: FEED}), /too large/);
 
   // ---- manifest validation ------------------------------------------------------------------------------------------
   const good = JSON.parse(new TextDecoder().decode(manifest));
@@ -208,6 +225,13 @@ require("../support/async-suite.cjs")(async () => {
   const evil = bytes("Atrium-macOS.zip").slice(); evil[0] ^= 1;
   await assert.rejects(U.download(asset, {fetch: async () => response(200, evil), save: async () => assert.fail("must not save"), noSubtle: true}), /does not match the signed checksum/);
   await assert.rejects(U.download(asset, {fetch: async () => response(200, enc("short")), save: async () => assert.fail("must not save"), noSubtle: true}), /wrong size/);
+  // Bodies are read as they arrive and refused past their limit: a stated length first, then the bytes counted.
+  const big = new Uint8Array(asset.size + 50000), longer = response(200, big, {chunk: 1024});
+  await assert.rejects(U.download(asset, {fetch: async () => longer, save: async () => assert.fail("must not save"), noSubtle: true}), /wrong size/);
+  assert.ok(longer.cancelled && longer.read <= Math.ceil(asset.size / 1024) + 1, "a longer package stops being read at its signed size");
+  const stated = response(200, bytes("Atrium-macOS.zip"), {stated: asset.size + 1});
+  await assert.rejects(U.download(asset, {fetch: async () => stated, save: async () => assert.fail("must not save"), noSubtle: true}), /wrong size/);
+  assert.equal(stated.read, 0, "a stated length over the signed size is refused before reading");
   // ---- Install Update: only through a host that installs, with the exact signed bytes ---------------------------------------
   assert.equal(await U.installer("0.5.0", {host: {capabilities: {toolWindows: true}}}), null, "macOS and browsers have no installer");
   assert.equal(await U.installer("0.5.0", {host: {capabilities: {installUpdate: true}, updateCapability: async () => { throw Error("gone"); }}}), null);
@@ -295,6 +319,12 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(said(blocking.status), "Close “Polygon pour”, then click Install update again.");
     assert.equal(blocking.asked.length, 0, "the host is not asked while a modal holds edits");
     globalThis.document = {};
+    const holding = await offer({...can, platform: "macos", asset: "Atrium-macOS.zip"});
+    const leave = globalThis.WaffleLeaveProject;
+    globalThis.WaffleLeaveProject = {holding: (host, o) => (assert.equal(o.reason, "close"), "R_0603")};
+    try { await holding.install.onclick(); } finally { globalThis.WaffleLeaveProject = leave; }
+    assert.equal(said(holding.status), "Save or close “R_0603”, then click Install update again.");
+    assert.equal(holding.asked.length, 0, "the host is not asked while an editor tab holds unsaved work");
     const cancelled = await opened({outcome: "cancelled"});
     assert.equal(said(cancelled.status), "Install cancelled.");
     assert.equal(cancelled.install.disabled, false, "a cancelled install can be tried again");
@@ -303,27 +333,80 @@ require("../support/async-suite.cjs")(async () => {
     Object.assign(globalThis, {WaffleNavCommon: globals.common, WaffleShell: globals.shell, document: globals.document, WaffleLazy: globals.lazy});
   }
 
-  // ---- the restart lock: only a modal or unsaved state stops it --------------------------------------------------------
+  // ---- the restart lock: only a modal or unsaved work stops it ----------------------------------------------------------
   {
     const clean = {isDirty: () => false, hasAnyDirty: () => false, savedWritePending: () => false, folderProject: () => null};
-    const element = surface;
+    const element = surface, none = {holding: () => null};
     // Help › Check for updates… over Home, with a dock tool, a document tab and a stage card open: it locks.
     const open = doc([element("work-dialog sp-dialog", {modal: true}), element("work-dialog shell-dialog update-dialog", {modal: true}),
       element("ui-dialog work-dialog rules-editor rules-window", {label: "Rules and constraints"}), element("ui-panel lib-editor-surface"),
       element("shell-dialog constraint-manager", {title: "Constraint manager"}), element("stage-card")]);
-    assert.deepEqual(U.lockForRestart({document: open, editor: clean}), {locked: true});
+    assert.deepEqual(U.lockForRestart({document: open, editor: clean, leave: none}), {locked: true});
     assert.equal(open.documentElement.inert, true, "a locked window takes no input");
     assert.equal(U.blockingDialog(doc([element("sp-dialog", {modal: true}), element("update-dialog", {modal: true})])), null, "Home alone over the update dialog");
     const modal = doc([element("update-dialog", {modal: true}), element("ui-dialog polygon-pour-dialog", {modal: true, label: "Polygon pour"})]);
-    assert.deepEqual(U.lockForRestart({document: modal, editor: clean}), {dialog: "Polygon pour"});
+    assert.deepEqual(U.lockForRestart({document: modal, editor: clean, leave: none}), {dialog: "Polygon pour"});
     assert.equal(modal.documentElement.inert, false);
-    assert.deepEqual(U.lockForRestart({document: doc([element("work-dialog", {modal: true, title: "Layer stack manager"})]), editor: clean}), {dialog: "Layer stack manager"});
-    assert.deepEqual(U.lockForRestart({document: doc([element("work-dialog", {modal: true})]), editor: clean}), {dialog: "the open dialog"});
-    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, savedWritePending: () => true}}), {saving: true});
-    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, folderProject: () => ({pendingSave: true})}}), {saving: true});
-    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, hasAnyDirty: () => true}}), {unsaved: true}, "another project's changes");
-    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, isDirty: () => true}}), {unsaved: true});
-    assert.deepEqual(U.lockForRestart({document: {...doc([]), readyState: "loading"}, editor: clean}), {loading: true});
+    assert.deepEqual(U.lockForRestart({document: doc([element("work-dialog", {modal: true, title: "Layer stack manager"})]), editor: clean, leave: none}), {dialog: "Layer stack manager"});
+    assert.deepEqual(U.lockForRestart({document: doc([element("work-dialog", {modal: true})]), editor: clean, leave: none}), {dialog: "the open dialog"});
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, savedWritePending: () => true}, leave: none}), {saving: true});
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, folderProject: () => ({pendingSave: true})}, leave: none}), {saving: true});
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, hasAnyDirty: () => true}, leave: none}), {unsaved: true}, "another project's changes");
+    assert.deepEqual(U.lockForRestart({document: doc([]), editor: {...clean, isDirty: () => true}, leave: none}), {unsaved: true});
+    assert.deepEqual(U.lockForRestart({document: {...doc([]), readyState: "loading"}, editor: clean, leave: none}), {loading: true});
+    // A field being edited is committed before the unsaved test: its blur makes the project dirty, so it is counted.
+    let typed = false;
+    const editing = {...doc([]), activeElement: {blur() { typed = true; }}};
+    assert.deepEqual(U.lockForRestart({document: editing, editor: {...clean, isDirty: () => typed}, leave: none}), {unsaved: true});
+    assert.equal(editing.documentElement.inert, false);
+    // Torn-off tool windows are the window's documents too: blurred, searched for modals and locked with it.
+    const tool = doc([]), toolModal = doc([element("work-dialog", {modal: true, label: "Coordinate entry"})]);
+    let toolBlurred = false;
+    tool.activeElement = {blur() { toolBlurred = true; }};
+    const saved = {document: globalThis.document, docs: globalThis.WaffleHostDocuments};
+    try {
+      const main = doc([]);
+      globalThis.document = main;
+      globalThis.WaffleHostDocuments = {list: () => [main, tool]};
+      assert.deepEqual(U.lockForRestart({editor: clean, leave: none}), {locked: true});
+      assert.ok(toolBlurred && tool.documentElement.inert && main.documentElement.inert, "every document is blurred and locked");
+      U.unlockRestart();
+      assert.ok(!tool.documentElement.inert && !main.documentElement.inert, "and unlocked again");
+      globalThis.WaffleHostDocuments = {list: () => [main, toolModal]};
+      assert.deepEqual(U.lockForRestart({editor: clean, leave: none}), {dialog: "Coordinate entry"});
+    } finally { Object.assign(globalThis, {document: saved.document, WaffleHostDocuments: saved.docs}); }
+
+    // Unsaved work Save All does not save: the Symbol and Footprint editor tabs (createHistory), the Rules and
+    // constraints tab (a document view with unsaved), through the real leave-project participants.
+    if (process.versions.node) {
+      const {parseHTML} = require("linkedom"), page = parseHTML("<!doctype html><html><body></body></html>");
+      const before = {document: globalThis.document, window: globalThis.window, common: globalThis.WaffleNavCommon};
+      try {
+        Object.assign(globalThis, {document: page.document, window: page.window, WaffleNavCommon: {
+          elementIn: (d, tag, text, cls) => { const n = d.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; },
+          icon: () => page.document.createElement("i")}});
+        require("../../app/shell/navigation/doc-views.js"); require("../../app/packages/library/footprint-editor.js");
+        const tab = (name, snapshot) => ({open: true, isConnected: true, addEventListener() {}, name, snapshot});
+        let symbol = "s", footprint = "f", rules = false;
+        const H = WaffleFootprintEditor._shared.createHistory;
+        H({snapshot: () => symbol, restore() {}, refresh() {}, dlg: tab(), name: () => "R_0603", save() {}, reveal() {}});
+        H({snapshot: () => footprint, restore() {}, refresh() {}, dlg: tab(), name: () => "SOT-23", save() {}, reveal() {}});
+        WaffleDocViews.open("rules", {title: "Rules and constraints", mount() {}, unsaved: () => rules});
+        const host = {...clean};
+        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {locked: true}, "clean editor tabs install");
+        symbol = "s2";
+        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“R_0603”"}, "an unsaved Symbol editor tab refuses");
+        symbol = "s"; footprint = "f2";
+        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“SOT-23”"}, "an unsaved Footprint editor tab refuses");
+        footprint = "f"; rules = true;
+        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“Rules and constraints”"}, "an unsaved Rules tab refuses");
+        assert.equal(U.holder(host), "“Rules and constraints”");
+        rules = false;
+        assert.equal(U.holder(host), null);
+        const source = fs.readFileSync(path.join(__dirname, "../../app/packages/drc/rules.js"), "utf8");
+        assert.match(source, /V\.open\("rules",\{[^}]*\bunsaved\b/, "the Rules tab tells the switch and the update what it holds");
+      } finally { Object.assign(globalThis, {document: before.document, window: before.window, WaffleNavCommon: before.common}); }
+    }
   }
 
   // ---- startup: What's New after an update; no network unless enabled ---------------------------------------------------

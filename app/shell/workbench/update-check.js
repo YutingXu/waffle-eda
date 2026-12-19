@@ -53,7 +53,8 @@ globalThis.WaffleUpdate = (() => {
     "update.saved": "Checked and saved. {how}",
     "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}.",
     "update.installs_on_click": "Waffle installs an update only when you click Install update. To go back to this version later, see {where}.",
-    "update.close_first": "Close “{title}”, then click Install update again."
+    "update.close_first": "Close “{title}”, then click Install update again.",
+    "update.save_first": "Save or close {title}, then click Install update again."
   });
 
   // ---- versions --------------------------------------------------------------------------------------
@@ -188,7 +189,26 @@ globalThis.WaffleUpdate = (() => {
     try { text = utf8(bytes); } catch { throw Error("The release manifest is not valid JSON."); }
     return parseManifest(text);
   }
-  const bytesOf = async res => new Uint8Array(await res.arrayBuffer());
+  const MAX_SIGNATURE = 1024;
+  // A body read as it arrives, refused past max bytes (a stated Content-Length first), so a huge or endless body never
+  // fills the page's memory. -> the bytes, or null when the body is longer than max.
+  async function bytesOf(res, max) {
+    const stated = Number(res.headers?.get?.("content-length"));
+    if (stated > max) return null;
+    const reader = res.body.getReader(), parts = [];
+    let total = 0;
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > max) { reader.cancel().catch(() => { /* silent: best-effort-cleanup */ }); return null; }
+      parts.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  }
   const request = {credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "follow"};
   // {status: "unavailable" | "up-to-date" | "available", manifest?, notes}. Throws on network or signature problems.
   // o: {fetch, publicKey, url, current} (tests); the app passes nothing.
@@ -200,9 +220,10 @@ globalThis.WaffleUpdate = (() => {
     const [doc, sig] = await Promise.all([get(url, request), get(url + ".sig", request)]);
     if (!doc.ok) throw Error("The release manifest could not be downloaded (" + doc.status + ").");
     if (!sig.ok) throw Error("The release manifest is not signed, so it was ignored.");
-    const body = await bytesOf(doc);
+    const body = await bytesOf(doc, MAX_MANIFEST);
+    if (!body) throw Error("The release manifest is too large.");
     let text = null;
-    try { text = signatureText(utf8(await bytesOf(sig))); } catch {} // silent: probe (unreadable text is refused below)
+    try { text = signatureText(utf8(await bytesOf(sig, MAX_SIGNATURE))); } catch {} // silent: probe (unreadable or long text is refused below)
     if (!text || !verify(body, b64(text), key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
     const manifest = readManifest(body);
     // signed: the exact bytes and signature, for a host that checks them itself before installing.
@@ -240,8 +261,8 @@ globalThis.WaffleUpdate = (() => {
     const get = o.fetch || G.fetch?.bind(G);
     const res = await get(asset.url, request);
     if (!res.ok) throw Error(asset.name + " could not be downloaded (" + res.status + ").");
-    const bytes = await bytesOf(res);
-    if (bytes.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
+    const bytes = await bytesOf(res, asset.size);
+    if (bytes?.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
     const digest = G.crypto?.subtle && !o.noSubtle ? Array.from(new Uint8Array(await G.crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("") : sha256(bytes);
     if (digest !== asset.sha256) throw Error(asset.name + " does not match the signed checksum, so it was discarded.");
     return bytes;
@@ -269,26 +290,41 @@ globalThis.WaffleUpdate = (() => {
 
   // ---- before the host restarts into an update ----------------------------------------------------------------------
   // An open modal other than this dialog and Home may hold edits not yet applied, so it is closed first. Modeless
-  // surfaces (dock and floating tools, document tabs, stage cards, the Library editors) are open <dialog>s too; they
-  // are judged by the project's own unsaved state, as a quit judges them. -> the modal's title, or null.
+  // surfaces (dock and floating tools, document tabs, stage cards) are open <dialog>s too; they hold nothing of their
+  // own, or say so as a project switch's participant (the Symbol, Footprint and Rules editor tabs, a table entry):
+  // holder() asks those. -> the modal's title, or null.
   const RESTART_OK = ".update-dialog, .sp-dialog";
   function blockingDialog(doc = G.document) {
     const d = [...(doc?.querySelectorAll?.("dialog[open]") || [])].find(n => n.matches(":modal") && !n.matches(RESTART_OK));
     return d ? (d.getAttribute("aria-label") || d.querySelector(".ui-dialog-title, h2")?.textContent?.trim() || "the open dialog") : null;
   }
-  // One window, after Save All (native/macos/main.swift lockForUpdate): {locked: true} with its input made inert,
-  // or why not: {dialog: title}, {saving: true} (a save still finishing), {unsaved: true} or {loading: true}.
-  // o: {document, editor} (tests).
-  function lockForRestart({document: doc = G.document, editor = G.WaffleNavHost} = {}) {
+  // Unsaved work outside the project's own changes, which Save All does not save: its name for the user ("“R_0603”",
+  // "Rules and constraints"), or null.
+  const quoted = label => /^the /.test(label) ? label : "“" + label + "”";
+  function holder(editor = G.WaffleNavHost, leave = G.WaffleLeaveProject) {
+    const held = leave.holding(editor, {reason: "close"});
+    return held ? quoted(held) : null;
+  }
+  // The page's documents: the editor and its torn-off tool windows.
+  const documentsOf = doc => doc === G.document ? G.WaffleHostDocuments.list() : [doc];
+  // One window, after Save All (native/macos/main.swift lockForUpdate): {locked: true} with the input of every one
+  // of its documents made inert, or why not: {dialog: title}, {saving: true} (a save still finishing), {unsaved:
+  // holder} (unsaved work Save All doesn't save), {unsaved: true} or {loading: true}. Fields being edited are
+  // committed first (their blur), so what they held is counted. o: {document, editor, leave} (tests).
+  function lockForRestart({document: doc = G.document, editor = G.WaffleNavHost, leave = G.WaffleLeaveProject} = {}) {
     if (!doc?.documentElement || doc.readyState === "loading") return {loading: true};
-    const dialog = blockingDialog(doc);
-    if (dialog) return {dialog};
+    const docs = documentsOf(doc);
+    for (const d of docs) d.activeElement?.blur?.();
+    for (const d of docs) { const dialog = blockingDialog(d); if (dialog) return {dialog}; }
     if (editor.savedWritePending?.() || editor.folderProject?.()?.pendingSave) return {saving: true};
+    const held = holder(editor, leave);
+    if (held) return {unsaved: held};
     if (editor.hasAnyDirty?.() || editor.isDirty()) return {unsaved: true};
-    doc.activeElement?.blur?.();
-    doc.documentElement.inert = true;
+    for (const d of docs) d.documentElement.inert = true;
     return {locked: true};
   }
+  // The lock ends (a refusal, a cancel): every document takes input again.
+  function unlockRestart(doc = G.document) { for (const d of documentsOf(doc)) d.documentElement.inert = false; }
 
   // ---- state ------------------------------------------------------------------------------------------------------
   const storage = o => { if (o?.storage) return o.storage; try { return G.localStorage || null; } catch { return null; } };
@@ -411,8 +447,10 @@ globalThis.WaffleUpdate = (() => {
         if (named.length === 1) {
           const a = named[0], b = K.button(t("update.install", {size: mb(a)}));
           b.onclick = async () => {
-            const blocked = blockingDialog();
+            // What Save All can't settle, named before the host is asked (the Windows and Linux hosts run no lock).
+            const blocked = blockingDialog(), held = !blocked && holder();
             if (blocked) { say(t("update.close_first", {title: blocked}), true); return; }
+            if (held) { say(t("update.save_first", {title: held}), true); return; }
             b.disabled = true; say(t("update.downloading", {file: a.name}));
             try {
               const done = await install(a, r.signed, o);
@@ -453,5 +491,5 @@ globalThis.WaffleUpdate = (() => {
   }
   G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
   return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, readManifest, signatureText, check, notes, download,
-    installer, install, blockingDialog, lockForRestart, platform, startup, open});
+    installer, install, blockingDialog, holder, lockForRestart, unlockRestart, platform, startup, open});
 })();
