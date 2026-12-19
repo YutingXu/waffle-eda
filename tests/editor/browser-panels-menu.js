@@ -315,29 +315,69 @@ module.exports = async function panelsMenu(browser) {
     for (const id of ["nets", "pcb-list"]) if (!await open(page, id)) await windowPanel(page, id);
     await settle();
     // A hidden × takes no pointer: at rest every tab's centre is the tab, and on touch (where only the selected tab
-    // shows its ×) every other tab's centre is too, so the first tap selects it. On hover a tab 50 px wide or more
-    // keeps its centre clear of its ×. Still wrong, left with the tab minimum width (#528): on a tab under 50 px
-    // (PCB List) hover shows the × over the centre, so a mouse click there closes the tab, and on touch the selected
-    // short tab's × covers its centre.
+    // shows its ×) every other tab's centre is too, so the first tap selects it. A tight tab is one whose ×, where it
+    // is drawn, would cover the tab's centre or leave its label less room than the × itself (PCB List's "List",
+    // #528); dock.js marks it data-tight. It shows no × unless it is the selected tab under a pointer, so a click
+    // anywhere on it selects it, and on touch it never shows one: Window › Panels or Delete closes it there.
     const centres = () => page.evaluate(() => [...document.querySelectorAll('[data-dock-group^="right:"] .dock-tab')].filter(t => t.getClientRects().length).map(t => {
       const r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
-      return {id:t.dataset.dockTab, width:Math.round(r.width), selected:t.getAttribute("aria-selected") === "true", x, y, hit:hit === t || t.contains(hit) ? "tab" : hit?.className};
+      const w = t.parentElement, close = w.querySelector(".dock-tab-close"), c = close.getBoundingClientRect(), l = t.querySelector(".dock-tab-label").getBoundingClientRect();
+      return {id:t.dataset.dockTab, width:Math.round(r.width), selected:t.getAttribute("aria-selected") === "true", x, y, hit:hit === t || t.contains(hit) ? "tab" : hit?.className,
+        tight:c.left <= x || c.left - l.left < c.width, marked:w.hasAttribute("data-tight"),
+        close:getComputedStyle(close).visibility === "visible" && getComputedStyle(close).opacity === "1"};
     }));
     const notTab = list => list.filter(t => t.hit !== "tab");
+    const tab = (list, id) => list.find(t => t.id === id);
     const roomy = await page.evaluate(() => WaffleDock.current().sizes.right ?? null); // room for every tab
     await page.evaluate(() => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right:560}}, {quiet:true}));
     await page.evaluate(() => WaffleDock.reveal("nets")); await settle();
     const tabs = await centres();
-    const short = tabs.find(t => t.id === PCB_LIST_MODULE);
-    assert.ok(short && short.width < 50 && !short.selected, "PCB List's tab shows, under 50 px wide, behind Nets: " + JSON.stringify(tabs));
+    const short = tab(tabs, PCB_LIST_MODULE);
+    assert.ok(short && short.tight && !short.selected, "PCB List's tab shows, tight, behind Nets: " + JSON.stringify(tabs));
+    assert.ok(tabs.some(t => !t.tight), "the strip has tabs of ordinary width too: " + JSON.stringify(tabs));
+    assert.deepEqual(tabs.filter(t => t.tight !== t.marked).map(t => t.id), [], "data-tight marks exactly the tight tabs: " + JSON.stringify(tabs));
     assert.deepEqual(notTab(tabs), [], "at rest, every tab's centre is the tab");
-    for (const t of tabs.filter(t => t.width >= 50)) {
+    for (const t of tabs.filter(t => !(t.tight && t.selected))) {
       await page.mouse.move(t.x, t.y);
-      assert.deepEqual(notTab((await centres()).filter(c => c.id === t.id)), [], "on hover, " + t.id + "'s centre is the tab");
+      const now = tab(await centres(), t.id);
+      assert.equal(now.hit, "tab", "on hover, " + t.id + "'s centre is the tab");
+      assert.equal(now.close, !t.tight, "on hover, " + t.id + (t.tight ? " (tight, not selected) shows no ×" : " shows its ×"));
     }
-    await page.mouse.move(600, 500);
+    // A click on the centre of the tight tab selects it, straight away or after a rest on it; it never closes it.
+    for (const rest of [0, 300]) {
+      await page.mouse.move(600, 500);
+      await page.evaluate(() => WaffleDock.reveal("nets")); await settle();
+      const t = tab(await centres(), PCB_LIST_MODULE);
+      await page.mouse.move(t.x, t.y); await page.waitForTimeout(rest);
+      await page.mouse.down(); await page.mouse.up(); await settle();
+      const after = tab(await centres(), PCB_LIST_MODULE);
+      assert.ok(await open(page, PCB_LIST_MODULE) && after?.selected, "a click on the tight tab's centre" + (rest ? " after a hover" : "") + " selects it: " + JSON.stringify(after));
+    }
+    // Selected, the tight tab shows its × on hover, and that × closes it.
+    let selectedShort = tab(await centres(), PCB_LIST_MODULE);
+    assert.ok(selectedShort.close, "hover shows the selected tight tab's ×");
+    await page.locator('[data-dock-close="' + PCB_LIST_MODULE + '"]').click();
+    await page.waitForFunction(id => !globalThis.WaffleDock.panels().find(p => p.id === id)?.open, PCB_LIST_MODULE);
+    const reopenShort = async () => {
+      await windowPanel(page, PCB_LIST_MODULE);
+      await page.waitForFunction(id => !!globalThis.WaffleDock.panels().find(p => p.id === id)?.open, PCB_LIST_MODULE);
+      await page.mouse.move(600, 500); await settle();
+    };
+    await reopenShort();
+    // From the keyboard, Delete on the focused tight tab closes it.
+    await page.locator('[data-dock-tab="' + PCB_LIST_MODULE + '"]').focus(); await page.keyboard.press("Delete");
+    await page.waitForFunction(id => !globalThis.WaffleDock.panels().find(p => p.id === id)?.open, PCB_LIST_MODULE);
+    await reopenShort();
+    // On touch the tight tab shows no ×, selected or not: a second tap on its centre is for the tab. A tab of
+    // ordinary width still shows its × when selected.
     await page.evaluate(() => { document.documentElement.dataset.pointer = "touch"; });
-    assert.deepEqual(notTab((await centres()).filter(t => !t.selected)), [], "on touch, every tab but the selected one has its centre free");
+    selectedShort = tab(await centres(), PCB_LIST_MODULE);
+    assert.ok(selectedShort.selected && !selectedShort.close && selectedShort.hit === "tab", "on touch, the selected tight tab shows no × and its centre is the tab: " + JSON.stringify(selectedShort));
+    await page.evaluate(() => WaffleDock.reveal("nets")); await settle();
+    assert.deepEqual(notTab((await centres()).filter(t => !t.selected || t.tight)), [], "on touch, every tab but a selected ordinary one has its centre free");
+    const roomyTab = (await centres()).find(t => !t.tight);
+    await page.evaluate(id => WaffleDock.reveal(id), roomyTab.id); await settle();
+    assert.ok(tab(await centres(), roomyTab.id).close, "on touch, a selected tab of ordinary width shows its ×");
     await page.evaluate(() => { delete document.documentElement.dataset.pointer; });
     await page.evaluate(right => {const L = WaffleDock.current(); if (right == null) delete L.sizes.right; else L.sizes.right = right; delete L.open; WaffleDock.apply(L, {quiet:true});}, roomy);
     for (const id of ["messages", "library", "scripting"]) if (!await open(page, id)) await windowPanel(page, id);

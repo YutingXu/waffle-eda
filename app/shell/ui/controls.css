@@ -525,22 +525,30 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    reaches it from its tab), the selected tab too, so every label reads at rest; the label's end
    fades out under it. At rest the close is transparent, not gone: it stays in the accessibility tree and in the tab
    order (Tab from a tab reaches it and shows it), but takes no pointer, so a press on a tab at rest selects it. Touch, with no hover, shows the selected tab's close. --ui-tab-close-cover is how much of the
-   label's end the close covers. The close sits on the label's centre line (the wrap's, as the tab fills it). */
+   label's end the close covers. The close sits on the label's centre line (the wrap's, as the tab fills it).
+   A tight tab (data-tight, set by the tab's owner: its close, where it is drawn, would cover the tab's centre or leave
+   its label less room than the close itself, approved 2026-12-19) shows its close only when it is the selected tab
+   under a pointer, never on touch, so a press anywhere on it is for the tab; Delete on the tab still closes it. */
 :where(.ui-tab-wrap) {--ui-tab-close-cover:var(--s-12)}
 :where(.ui-tab-wrap) > .ui-tab-close {position:absolute;inset-block:0;inset-inline-end:var(--s-4);margin-block:auto;opacity:0;pointer-events:none;
   display:inline-flex;align-items:center;justify-content:center;inline-size:calc(var(--s-16) + var(--s-4));block-size:calc(var(--s-16) + var(--s-4));padding:0;font-size:0;line-height:0}
-:where(.ui-tab-wrap):is(:hover,:has(> :focus-visible)) > .ui-tab-close,
-:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap):focus-within > .ui-tab-close,
-:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):has(> .ui-tab[aria-selected=true]) > .ui-tab-close {opacity:1;pointer-events:auto}
-/* Touch has no hover: a tab that is not selected has no close to tap by accident. */
-:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):not(:has(> .ui-tab[aria-selected=true])) > .ui-tab-close {visibility:hidden}
-:where(.ui-tab-wrap):is(:hover,:has(> :focus-visible)) > .ui-tab > .ui-tab-label,
-:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap):focus-within > .ui-tab > .ui-tab-label,
-:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):has(> .ui-tab[aria-selected=true]) > .ui-tab > .ui-tab-label {
+:where(.ui-tab-wrap:not([data-tight])):is(:hover,:has(> :focus-visible)) > .ui-tab-close,
+:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap:not([data-tight])):focus-within > .ui-tab-close,
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap:not([data-tight])):has(> .ui-tab[aria-selected=true]) > .ui-tab-close,
+:where(.ui-tab-wrap[data-tight]:hover:has(> .ui-tab[aria-selected=true])) > .ui-tab-close {opacity:1;pointer-events:auto}
+/* Touch has no hover: a tab that is not selected has no close to tap by accident, and a tight tab has none at all. */
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):not(:has(> .ui-tab[aria-selected=true])) > .ui-tab-close,
+:where(.ui-tab-wrap[data-tight]:not(:hover:has(> .ui-tab[aria-selected=true]))) > .ui-tab-close,
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap[data-tight]) > .ui-tab-close {visibility:hidden}
+:where(.ui-tab-wrap:not([data-tight])):is(:hover,:has(> :focus-visible)) > .ui-tab > .ui-tab-label,
+:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap:not([data-tight])):focus-within > .ui-tab > .ui-tab-label,
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap:not([data-tight])):has(> .ui-tab[aria-selected=true]) > .ui-tab > .ui-tab-label,
+:where(:root:not([data-pointer=touch],.touch-controls)) :where(.ui-tab-wrap[data-tight]:hover:has(> .ui-tab[aria-selected=true])) > .ui-tab > .ui-tab-label {
   mask-image:linear-gradient(to left,transparent var(--ui-tab-close-cover),currentColor calc(var(--ui-tab-close-cover) + var(--s-8)))}
-:where(.ui-tab-wrap):dir(rtl):is(:hover,:has(> :focus-visible)) > .ui-tab > .ui-tab-label,
-:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap):dir(rtl):focus-within > .ui-tab > .ui-tab-label,
-:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):dir(rtl):has(> .ui-tab[aria-selected=true]) > .ui-tab > .ui-tab-label {
+:where(.ui-tab-wrap:not([data-tight])):dir(rtl):is(:hover,:has(> :focus-visible)) > .ui-tab > .ui-tab-label,
+:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap:not([data-tight])):dir(rtl):focus-within > .ui-tab > .ui-tab-label,
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap:not([data-tight])):dir(rtl):has(> .ui-tab[aria-selected=true]) > .ui-tab > .ui-tab-label,
+:where(:root:not([data-pointer=touch],.touch-controls)) :where(.ui-tab-wrap[data-tight]:hover:has(> .ui-tab[aria-selected=true])):dir(rtl) > .ui-tab > .ui-tab-label {
   mask-image:linear-gradient(to right,transparent var(--ui-tab-close-cover),currentColor calc(var(--ui-tab-close-cover) + var(--s-8)))}
 :where(.ui-tab-label) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editor-chrome-tab::after {inset-inline:var(--s-8);animation:none}

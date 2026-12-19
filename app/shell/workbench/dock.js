@@ -401,6 +401,20 @@ globalThis.WaffleDock = (() => {
       }
       shrinkTo(keep.map(i => tabs[i]), keep.map(i => natural[i]), keep.map(i => mins[i]), budget);
     }
+    markTight(tabs);
+  }
+  // A tight tab: its ×, where it is drawn, would cover the tab's centre or leave its label less room than the × itself,
+  // so a press meant for the tab could land on it. controls.css then shows that × only on the selected tab under a
+  // pointer, never on touch. Read once the widths are set; the × takes no room, so marking a tab changes no width.
+  function markTight(tabs) {
+    const rtl = tabs[0] && getComputedStyle(tabs[0]).direction === "rtl";
+    const tight = tabs.map(w => {
+      const r = w.getBoundingClientRect(), c = w.querySelector(":scope > .dock-tab-close")?.getBoundingClientRect(), l = w.querySelector(".dock-tab-label")?.getBoundingClientRect();
+      if (!r.width || !c?.width || !l) return false;
+      const start = rtl ? r.right - c.right : c.left - r.left, room = rtl ? l.right - c.right : c.left - l.left;
+      return start <= r.width / 2 || room < c.width;
+    });
+    tabs.forEach((w, i) => w.toggleAttribute("data-tight", tight[i]));
   }
   // The tabs the strip has no room for, in strip order.
   function hiddenTabs(strip) {
