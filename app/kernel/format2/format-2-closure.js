@@ -104,6 +104,8 @@ globalThis.WaffleFormat2Closure = (() => {
       const ahead = readAhead && ref.kind !== "source" ?
         pending.slice(index + 1, index + readAhead).filter(next => next.kind !== "source") : [];
       const input = yield {ref, ahead};
+      // The original an unreadable import record's path names may be absent: then it is no member.
+      if (input == null && ref.optional) continue;
       const proof = modelProofs.get(input);
       const raw = proof ? null : bytes(input,ref.path);
       cancel(signal);
@@ -136,7 +138,7 @@ globalThis.WaffleFormat2Closure = (() => {
         for (const required of I.dependencies({inputs})) {
           const input = inputs.find(input => input.sha256 === required.sha256);
           if (!input?.id) fail("invalid-member", "The import binding lacks the input " + required.path + ".");
-          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id});
+          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id, ...(input.guessed && {optional: true})});
         }
       } else {
         const archived = ref.kind === "archived", opaque = ref.kind === "opaque";
@@ -192,9 +194,12 @@ globalThis.WaffleFormat2Closure = (() => {
             prefetched.set(item.path,proveModels && item.kind === "model" ? modelReceipt(item,value) : value);
           }
         }
-        let value = prefetched.has(ref.path) ? prefetched.get(ref.path) : await read(ref.path, ref, signal);
+        let value;
+        if (prefetched.has(ref.path)) value = prefetched.get(ref.path);
+        else if (ref.optional) value = await read(ref.path, ref, signal).catch(() => null); // silent: probe (an absent optional member)
+        else value = await read(ref.path, ref, signal);
         prefetched.delete(ref.path);
-        if (sha && !modelProofs.has(value)) {
+        if (sha && value != null && !modelProofs.has(value)) {
           cancel(signal);
           const data = bytes(value, ref.path);
           // Web Crypto takes its own copy. Only one member is hashed at a time,

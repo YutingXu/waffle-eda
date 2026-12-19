@@ -545,7 +545,8 @@ globalThis.WaffleImportSidecars = (() => {
         for (const line of lines.slice(1)) { if (!line.startsWith('{"kind":"input"')) break; inputs.push(input(JSON.parse(line))); }
     } catch { inputs = []; } // silent: probe (the path's digest below)
     const digest = /^\.waffle\/imports\/([0-9a-f]{64})\/bindings-/.exec(ref.path)?.[1];
-    if (!inputs.length && digest) inputs = [{kind:"input", id:"input-000000", sha256:digest}];
+    // Only a guess: the closure treats that original as optional (format-2-closure.js).
+    if (!inputs.length && digest) inputs = [{kind:"input", id:"input-000000", sha256:digest, guessed:true}];
     return {path:ref.path, id:ref.id, reason:String(error?.message || error).replace(/\.$/,""), limit:error?.code === LIMIT, inputs,
       documents:inputs.flatMap(r => r.metadata?.documents || [])};
   }

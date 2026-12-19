@@ -244,7 +244,12 @@ class FolderProject:
                 digest, material, encoding = verified_model(raw, models)
                 part = self.run("feed", material, path=ref["path"], model=digest, modelEncoding=encoding)[0]
             else:
-                raw = read(ref)
+                try:
+                    raw = read(ref)
+                except FolderError:
+                    if not ref.get("optional"):  # The guessed original of an unreadable import record (format-2-closure.js).
+                        raise
+                    raw = None
                 part = self.run("feed", raw)[0]
         head, body = self.run("project")
         return head, body.encode("utf-8")

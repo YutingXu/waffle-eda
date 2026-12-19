@@ -87,7 +87,7 @@ assert.equal(damaged.limit, false);
 assert.equal(S.unreadableNote(damaged).level, "warning");
 assert.match(S.unreadableNote(damaged).text, /could not be read: Incomplete retained import index\. The project opens without it and keeps the record and its original file unchanged\.$/);
 assert.deepEqual(damaged.inputs.map(r => r.sha256), [sha256]);
-assert.deepEqual(S.unreadable(enc.encode("not json"), overRef, Error("bad")).inputs, [{kind:"input", id:"input-000000", sha256}],
+assert.deepEqual(S.unreadable(enc.encode("not json"), overRef, Error("bad")).inputs, [{kind:"input", id:"input-000000", sha256, guessed:true}],
   "a record with no readable header keeps the original its path names");
 
 async function main() {
@@ -107,6 +107,13 @@ async function main() {
   const zip = await Z.archive({...opened, read:async p => p === S.IGNORE ? enc.encode(S.ignoreText) : opened.files.get(p)});
   const names = Buffer.from(zip.bytes).toString("latin1");
   assert.ok(names.includes("Instrument/" + overRef.path) && names.includes("Instrument/" + S.logical(sha256)), "the ZIP keeps the record and its original");
+  // A record with an unreadable first line and no original on disk still opens: the original its path names is optional.
+  const gone = {kind:"importIndex", id:"scope-9", path:".waffle/imports/" + "a".repeat(64) + "/bindings-scope-9.json"};
+  const garbled = F.serialize(F.edit(M.parse(disk(name)), {put:[gone]}));
+  const missing = await Z.verifyClosure({manifestPath:name, read:async p => p === name ? garbled : p === gone.path ? enc.encode("garbled\n") :
+    p === S.IGNORE ? enc.encode(S.ignoreText) : p.startsWith(".waffle/imports/aaaa") ? null : disk(p)});
+  assert.deepEqual(missing.unreadable.map(u => [u.path, u.limit]), [[gone.path, false]]);
+  assert.equal(missing.members.some(m => m.path === S.logical("a".repeat(64))), false, "an absent guessed original is no member");
   // A save (and a save-as) keeps both, even when a readable re-import of the same original is discarded.
   const notes = [], again = S.prepareSync([{...entry({residuals:rows(10)}), scopeId:"scope-2"}]);
   for (const [p, data] of again.files) folder.set(p, data);
