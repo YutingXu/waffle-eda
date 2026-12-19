@@ -140,7 +140,11 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   optical centre of the caption's text, halfway between its cap line and its
   baseline, lies on the centre of the field's border box within 0.5 CSS px. A
   caption that wraps is centred as one block, from its first line's cap line to
-  its last line's baseline. The field centres its own value text, and a unit
+  its last line's baseline. Every single-line field of one height (text,
+  number, search, combobox, select, a stepper's value) has one padding and one
+  line, the font's own, centred `--field-text-lift` (11/32 px) above the box's
+  middle, so their text shares one baseline with each other and with a
+  cap-centred caption in WebKit and Chromium. A unit
   beside the value (`.ui-field-unit`, `.prf-unit`) shares the value's
   alphabetic baseline within 0.5 CSS px. Beside a multiline field (a textarea
   or a list box) the caption's first line is centred on the field's first text

@@ -3378,6 +3378,7 @@
   "plural.output": "{count, plural, one {# output} other {# outputs}}",
   "plural.override": "{count, plural, one {# override} other {# overrides}}",
   "plural.package": "{count, plural, one {# package} other {# packages}}",
+  "plural.pad": "{count, plural, one {# pad} other {# pads}}",
   "plural.part": "{count, plural, one {# part} other {# parts}}",
   "plural.part_entry": "{count, plural, one {# part entry} other {# part entries}}",
   "plural.pending_proposal": "{count, plural, one {# pending proposal} other {# pending proposals}}",

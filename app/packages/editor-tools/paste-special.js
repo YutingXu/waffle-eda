@@ -34,13 +34,14 @@ globalThis.WafflePasteSpecial = (() => {
     for (const d of project.documents) for (const i of d.items) if (i.kind === "part" && i.ref && !(doc.kind === "pcb" && d.kind !== "pcb")) used.add(i.ref.toUpperCase());
     const items = [];
     copies.forEach((sub, k) => {
+      const packageRef = A.packageRefs(k ? new Map([...sub.defs, ...first.defs]) : sub.defs);
       sub.items.forEach((item, j) => {
         const src = sourceItems[j];
         if (k && item.kind === "part" && !defs.has(item.def)) {const id = firstNew.get(sig(sub.defs.get(item.def))); if (id) item.def = id;}
         if (item.kind === "part" && src?.ref) {
           if (mode === "keep") item.ref = src.ref;
-          else if (mode === "increment") item.ref = nextFree(step(src.ref, (k + 1) * inc), used, inc);
-          else item.ref = nextFree((/^(.*?)\d+$/.exec(src.ref)?.[1] ?? src.ref.replace(/\?$/, "")) + "1", used);
+          else if (mode === "increment") packageRef(item, src.ref, () => nextFree(step(src.ref, (k + 1) * inc), used, inc));
+          else packageRef(item, src.ref, () => nextFree((/^(.*?)\d+$/.exec(src.ref)?.[1] ?? src.ref.replace(/\?$/, "")) + "1", used));
           used.add(item.ref.toUpperCase());
         }
         if (o.labels === "increment" && LABEL_KINDS.has(item.kind) && typeof item.text === "string") item.text = step(src?.text ?? item.text, (k + 1) * inc);

@@ -468,6 +468,10 @@ async function run() {
       const rowObs = WaffleLibraryRows.componentRow({def: obs, facts: L.facts(obs)});
       const badgeObs = rowObs.querySelector(".ui-badge");
       assert.ok(badgeObs && badgeObs.textContent.trim() === "Obsolete" && badgeObs.dataset.tone === "danger", "row renders lifecycle badge");
+      for (const [facts, text] of [[{pins: 1}, "1 pin"], [{pins: 2}, "2 pins"], [{pads: 1}, "1 pad"]]) {
+        const row = WaffleLibraryRows.componentRow({def: {id: "tp", name: "Test point"}, facts});
+        assert.match(row.textContent, new RegExp("point" + text + "(?![a-z])"), "row counts " + text);
+      }
 
       const inspHost = doc.createElement("div");
       let changedTo = null;

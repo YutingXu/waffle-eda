@@ -1157,6 +1157,9 @@ globalThis.WaffleSI = (() => {
     if (cap) return {status: "ok", kind: "capacitor", d: cap.d, by: cap.ref, byAt: cap.at};
     return {status: "fail", kind: "net-change"};
   }
+  // How far from a via its layer change reads its net's segments (mm): the segment that meets the via, and
+  // along the track from there to the first piece clear of the antipad.
+  const RETURN_REACH = 2.5;
   // only: the ids of the vias (a chain's first) whose layer changes are read (all when left out).
   function returnPaths(ctx, net, results, only = null) {
     const o = ctx.opts, out = [], segs = ctx.byNet.get(net) || [], chains = hdiChains(ctx, net, segs);
@@ -1171,13 +1174,28 @@ globalThis.WaffleSI = (() => {
         if (Math.min(da, db) <= m.r + s.w / 2 + 1e-3) { const e = da <= db ? 0 : 1; if (!touching.has(s.layer)) touching.set(s.layer, {s, e, m}); }
       }
       if (touching.size < 2) continue;
+      // The references of the first piece clear of the antipad, within RETURN_REACH of the via. A segment that
+      // ends inside the antipad (a short escape stub) hands over to the segment that carries on from its end.
       const refsAt = ({s, e, m = v}) => {
-        const pieces = results.get(s) || [], list = e === 0 ? pieces : [...pieces].reverse(), set = [];
-        for (const p of list) {
-          if (dist(e === 0 ? p.a : p.b, m.at) > 2.5) break;
-          if (p.antipad) continue;
-          [p.up, p.down].forEach((x, j) => { if (x.layer && p.checks[j] && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net}); });
-          if (set.length) break;
+        const set = [], walked = new Set();
+        while (s && !walked.has(s)) {
+          walked.add(s);
+          const pieces = results.get(s) || [], list = e === 0 ? pieces : [...pieces].reverse();
+          for (const p of list) {
+            if (dist(e === 0 ? p.a : p.b, m.at) > RETURN_REACH) return set;
+            if (p.antipad) continue;
+            [p.up, p.down].forEach((x, j) => { if (x.layer && p.checks[j] && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net}); });
+            if (set.length) return set;
+          }
+          const end = e === 0 ? s.b : s.a, from = s;
+          if (dist(end, m.at) > RETURN_REACH) return set;
+          // (the end that takes over lies within the reach too: the kept analysis feeds a via those segments)
+          s = segs.find(t => {
+            if (walked.has(t) || t.layer !== from.layer) return false;
+            const da = dist(t.a, end), db = dist(t.b, end);
+            return Math.min(da, db) <= Math.min(t.w, from.w) / 2 + 1e-3 && dist(da <= db ? t.a : t.b, m.at) <= RETURN_REACH;
+          });
+          if (s) e = dist(s.a, end) <= dist(s.b, end) ? 0 : 1;
         }
         return set;
       };
@@ -1541,8 +1559,10 @@ globalThis.WaffleSI = (() => {
   const growBox = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
   const segBox = s => [Math.min(s.a[0], s.b[0]), Math.min(s.a[1], s.b[1]), Math.max(s.a[0], s.b[0]), Math.max(s.a[1], s.b[1])];
   const pointsBox = pts => { let b = null; for (const p of pts) b = b ? [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])] : [p[0], p[1], p[0], p[1]]; return b; };
-  // Whether a via's end meets a segment's (a layer change through it, returnPaths).
-  const touching = (v, s) => { const r = v.r + s.w / 2 + 1e-3; return dist(s.a, v.at) <= r || dist(s.b, v.at) <= r; };
+  // Whether a via's layer change reads a segment (returnPaths): one that meets the via, or that the walk
+  // from it can reach, so one with an end within RETURN_REACH of the via.
+  const viaReach = (r, w) => Math.max(RETURN_REACH, r + w / 2) + 1e-3;
+  const touching = (v, s) => { const r = viaReach(v.r, s.w); return dist(s.a, v.at) <= r || dist(s.b, v.at) <= r; };
   function kept(doc, defs, options = {}) {
     const facts = boardFacts(doc, defs, {project: options.project, pure: true}), {order, keys, typeOf, pairOf} = facts, last = keys.length - 1;
     const opts = {...DEFAULTS, ...clean(options)}, copper = options.copper instanceof Map ? options.copper : new Map(), trust = new Set();
@@ -2041,7 +2061,7 @@ globalThis.WaffleSI = (() => {
       function mark(d) {
         if (d.segs) {
           // The vias of the net it touches (their layer changes read it).
-          for (const v of view.itemsIn(d.segs.map(t => growBox(segBox(t), viaR + t.w / 2 + 1e-3)), v => isVia(v) && (v.net || "") === d.net, VIAS)) if (d.segs.some(t => touching(viaHole(v), t))) viaTouched(v);
+          for (const v of view.itemsIn(d.segs.map(t => growBox(segBox(t), viaReach(viaR, t.w))), v => isVia(v) && (v.net || "") === d.net, VIAS)) if (d.segs.some(t => touching(viaHole(v), t))) viaTouched(v);
           // The partner's segments whose coupling search meets it and that read it (read from the
           // partner's objects).
           const mate = pairOf.get(d.net)?.mate;
@@ -2290,9 +2310,9 @@ globalThis.WaffleSI = (() => {
       // The segments whose pieces the vias read.
       const feed = new Map();
       if (mine.via.size) {
-        // (a segment that touches a via has an end within the via's radius and its own half width of it)
+        // (a segment a via reads has an end within viaReach of it)
         const hs = [...mine.via].map(holeOf);
-        for (const t of view.itemsIn(hs.map(h => around(h.at, h.r + wide / 2 + 2e-3)), i => analysed(i, order) && i.net === net, TRACKS)) for (const s of segsOfTrack(t)) if (hs.some(h => touching(h, s))) push(feed, t, s);
+        for (const t of view.itemsIn(hs.map(h => around(h.at, viaReach(h.r, wide) + 1e-3)), i => analysed(i, order) && i.net === net, TRACKS)) for (const s of segsOfTrack(t)) if (hs.some(h => touching(h, s))) push(feed, t, s);
       }
       const theirSegs = new Map();
       if (their) for (const [t, ks] of their.seg) theirSegs.set(t, segsOfTrack(t).filter(s => !ks || ks.has(s.k)));

@@ -676,6 +676,62 @@ function wellContrast(page, lightCanvas) {
   }, lightCanvas);
 }
 
+// Where a field's text sits (controls.css, --field-text-lift): every single-line field of one height has the select's
+// computed padding and line, and its rendered text is on the select's text and on its caption's. Standard (28 px) and
+// compact (20 px) fields, each in a property row of a builder dialog under a caption of the same text and size, so the
+// ink of the two reads the same glyphs. Returns per field: its padding, line and content box, and how far (CSS px,
+// from a screenshot) its text's ink centre sits from the select's of its height and text size (each against its own
+// box's middle; a compact search field keeps the field's 12 px text) and from its caption's.
+async function fieldText(page) {
+  const rows = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), compact = n => { n.classList.replace("ui-field", "ui-compact-field"); return n; };
+    const combo = K.field({value:"Hint"}); combo.setAttribute("role", "combobox");
+    const search = K.search({value:"Hint", label:"Find"}), small = K.search({value:"Hint", label:"Find"});
+    small.dataset.size = "compact";
+    const specs = [["text", 28, "Hint", K.field({value:"Hint"})], ["number with unit", 28, "14", K.field({type:"number", value:"14", unit:"mm"})],
+      ["stepper", 28, "14", K.stepper({value:"14", unit:"min"})], ["search", 28, "Hint", search], ["combobox", 28, "Hint", combo],
+      ["select", 28, "Hint", K.select(["Hint", "Mint"], {value:"Hint"})],
+      ["compact text", 20, "Hint", compact(K.field({value:"Hint"}))], ["compact number", 20, "14", compact(K.field({type:"number", value:"14"}))],
+      ["compact search", 20, "Hint", small], ["pager", 20, "3", K.pager({index:2, count:12, editable:true})],
+      ["compact select", 20, "Hint", compact(K.select(["Hint", "Mint"], {value:"Hint"}))]];
+    const body = specs.map(([, , text, node]) => K.propRow(text, node));
+    window.fieldTextDialog = WaffleShell.dialog({title:"Field text", body, actions:[]});
+    document.activeElement?.blur(); // a dialog focuses its first field: its caret is not text
+    const canvas = document.createElement("canvas").getContext("2d");
+    return body.map((row, i) => {
+      const [kind, height, text] = specs[i], field = row.querySelector("input:not([type=checkbox]),select"), cs = getComputedStyle(field), caption = row.firstElementChild;
+      caption.style.fontSize = cs.fontSize;
+      const b = field.getBoundingClientRect(), range = document.createRange();
+      canvas.font = [cs.fontStyle, cs.fontWeight, cs.fontSize, cs.fontFamily].join(" ");
+      const w = canvas.measureText(text).width, left = b.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+      const right = b.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+      const x = cs.textAlign === "end" || cs.textAlign === "right" ? right - w : cs.textAlign === "center" ? (left + right - w) / 2 : left;
+      range.selectNodeContents(caption.firstChild);
+      // The used height of the field's line ("normal" computes to a keyword): a run of its font with its line-height.
+      const probe = document.createElement("span");
+      probe.style.cssText = `all:initial;display:inline-block;font:${cs.fontWeight} ${cs.fontSize}/${cs.lineHeight} ${cs.fontFamily}`;
+      probe.textContent = text; document.body.append(probe);
+      const c = range.getBoundingClientRect(), line = probe.getBoundingClientRect().height;
+      probe.remove();
+      // The content box is the line, centred --field-text-lift above the middle of the space inside the border.
+      const lift = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--field-text-lift")) || 11 / 32;
+      const content = b.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (field.closest(".ui-stepper,.ui-field-measure") ? 0 : 2);
+      return {kind, height, size:cs.fontSize, pad:[parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)], line:cs.lineHeight, lineBox:line, content, lift,
+        box:(field.closest(".ui-stepper,.ui-field-measure") || field).getBoundingClientRect().height, middle:(b.top + b.bottom) / 2,
+        text:{x:x - 1, y:b.top + 2, width:w + 2, height:b.height - 4}, caption:{x:c.left - 1, y:c.top, width:c.width + 2, height:c.height}};
+    });
+  });
+  const out = {};
+  for (const row of rows) [row.ink, row.captionInk] = await inkCentres(page, [row.text, row.caption]);
+  for (const row of rows) {
+    const select = rows.find(r => r.height === row.height && r.kind.endsWith("select"));
+    out[row.kind] = {...row, fromSelect:row.size === select.size ? +(row.ink - row.middle - (select.ink - select.middle)).toFixed(3) : 0, fromCaption:+(row.ink - row.captionInk).toFixed(3),
+      sameAsSelect:row.size !== select.size || (row.line === select.line && row.pad.every((p, i) => Math.abs(p - select.pad[i]) < 1 / 64))};
+  }
+  await page.evaluate(() => window.fieldTextDialog.close());
+  return out;
+}
+
 // The alignment and edge probes at device scale 1 and 2, the rendered pixels at scale 2, then as an engine without the
 // cap unit draws it (a box alone in a table cell must still sit on the text's centre), and L2 as an engine without
 // relative colours draws it. Where the engine trims text to its capitals (text-box), a control sits within 0.1 px of
@@ -692,15 +748,25 @@ async function alignmentScales(browser, touch) {
       const limit = () => trims ? .1 : .5;
       for (const [pairing, offset] of Object.entries(await alignment(page)))
         assert.ok(Math.abs(offset) <= limit(pairing), `${pairing} sits ${offset.toFixed(2)} px off the cap-height centre of its text ${where}`);
+      // Field text (desktop: on touch a stepper and a number with its unit grow to 44 px rows).
+      if (!touch) for (const [kind, f] of Object.entries(await fieldText(page))) {
+        assert.equal(f.box, f.height, `${kind}: its box is ${f.box} px, not ${f.height} ${where}`);
+        assert.ok(f.sameAsSelect, `${kind}: padding ${f.pad} and line ${f.line} differ from the select's of its height ${where}`);
+        assert.ok(Math.abs(f.content - f.lineBox) < 1 / 32, `${kind}: its content box (${f.content} px) is not its line (${f.lineBox} px) ${where}`);
+        assert.ok(Math.abs(f.pad[1] - f.pad[0] - 2 * f.lift) < 1 / 32, `${kind}: its line is not centred ${f.lift} px above the middle (${f.pad}) ${where}`);
+        assert.ok(Math.abs(f.fromSelect) <= .25, `${kind}: its text renders ${f.fromSelect} px off the select's beside it ${where}`);
+        assert.ok(Math.abs(f.fromCaption) <= .25, `${kind}: its text renders ${f.fromCaption} px off its caption's ${where}`);
+      }
       for (const frame of ["plain", "banded", "main", "popover", "tool", "side"])
         for (const [check, off] of await edges(page, frame))
           assert.ok(Math.abs(off) <= (check.startsWith("E5") ? limit(check) : .5), `${frame}: ${check} is ${off} px off ${where}`);
-      // As on main, desktop and touch: the capitals rule changes no height.
+      // As on main, desktop and touch: the capitals rule changes no height. A table head and a caption stacked over its
+      // field are whole pixels (their lines are rounded to whole pixels: 19.844 and 48.172 px on main).
       const expected = touch
-        ? {row:28, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
-          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48.172, footer:44, listRow:48, propRow:48, segmented:44, stepper:44}
-        : {row:24, twoLine:35.031, tableHead:19.844, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
-          tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48.172, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
+        ? {row:28, twoLine:35.031, tableHead:20, tableRow:25, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
+          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48, footer:44, listRow:48, propRow:48, segmented:44, stepper:44}
+        : {row:24, twoLine:35.031, tableHead:20, tableRow:25, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
+          tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
       for (const [part, height] of Object.entries(await heights(page)))
         assert.ok(Math.abs(height - expected[part]) <= 1 / 64 + .001, `${part} is ${height} px tall, not ${expected[part]} ${where}`);
       // Rendered (scale 2, eight sub-pixel heights): the capitals rule lowers the mean (branch point 0.38, 0.38, 0.38 in
