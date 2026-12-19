@@ -1599,7 +1599,8 @@ class Automation:
             except ValueError:
                 return default
         base = env("ATRIUM_MCP_TIMEOUT_S", 60, 600)
-        return min(600, max(base, self.SLOW_OPS.get(op, 0))), int(env("ATRIUM_MCP_MEMORY_MB", 2048, 16384)) << 20
+        from board_runner import MEMORY_MB_MAX, MemoryLimit
+        return min(600, max(base, self.SLOW_OPS.get(op, 0))), MemoryLimit(int(env("ATRIUM_MCP_MEMORY_MB", 2048, MEMORY_MB_MAX)) << 20)
 
     def js(self, op, args=None, body=None, modules=()):
         timeout, memory = self.limits(op)
