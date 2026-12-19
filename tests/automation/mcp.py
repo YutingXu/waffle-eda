@@ -3107,8 +3107,8 @@ class ProposalPublishTests(unittest.TestCase):
             def revision_gate(tool, args):
                 return None
 
-            def js(name, arguments):
-                self.assertEqual((name, arguments["tool"]), ("proposal", "review_v2"))
+            def js(name, arguments, modules=()):
+                self.assertEqual((name, arguments["tool"], modules), ("proposal", "review_v2", ("folder-save-mcp",)))
                 return {"ops": 1, "version": 2, "owners": ["doc-1"], "summary": ["review_v2"]}, body
 
             stub = SimpleNamespace(
