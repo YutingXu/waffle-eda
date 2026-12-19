@@ -2121,8 +2121,9 @@
     navEmit("move-intent",drag);
     return true;
   }
-  // Turns or flips what a drag holds on a board: change(touched) runs on the objects where the drag began, then they are
-  // moved along again, with a new translation and their tracks re-routed from where they now stand. The drag
+  // Turns or flips what a drag holds on a board: change(touched,riders) runs on the objects, and the tracks between
+  // them (riders: ids), where the drag began. Then they are moved along again, with a new translation and their
+  // other tracks re-routed from where they now stand. The drag
   // records it all as its one step (touched: what it has changed so far). Returns what to tell of tracks that cannot follow.
   function turnDrag(change){
     const d=drag;if(!d.before&&!liftDrag())return "";
@@ -2130,7 +2131,7 @@
     for(const item of d.translation.affected)touched.add(item);
     d.translation.apply(0,0);d.translation.finish();
     if(d.slide){d.reroute?.cancel();d.reroute=null;d.slide=false;d.slideRefused="A turned track moves as it is";}
-    change(touched);
+    change(touched,d.reroute?.carried||[]);
     d.translation=makeTranslation(d.frameOnly,d.detach);
     d.translation.apply(...delta);
     let left="";
@@ -3271,9 +3272,9 @@
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),
     mode:()=>!carrying()?"select":drag?.kind==="move"?"drag":"hand",
     inHand,followDesignators,
-    // run() changes the objects and returns the undo journal's hint for it.
-    turnDrag:run=>turnDrag(touched=>{
-      const d=drag,{items,library,fields}=run();
+    // run(riders) changes the objects and returns the undo journal's hint for it.
+    turnDrag:run=>turnDrag((touched,riders)=>{
+      const d=drag,{items,library,fields}=run(riders);
       for(const item of items)touched.add(item);
       if(library){(d.flipLibrary??=[]).push(...library);refreshDefs(true);}
       d.flipFields=[...new Set([...(d.flipFields||[]),...(fields||[])])];

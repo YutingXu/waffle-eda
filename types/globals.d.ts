@@ -195,6 +195,7 @@ interface WaffleModelAPI {
     pad<T extends object>(pad: T, inner?: number, legacy?: boolean): T;
     padArtwork<T extends object>(pad: T, inner: number): T;
     rotatedSlot(pad: {drill?: number; slotLength?: number; slotAngle?: number}): boolean;
+    namesSide(pad: object): boolean;
     shape<T extends object>(shape: T, inner?: number): T;
     footprint<T>(footprint: T, inner?: number, legacy?: boolean): T;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
@@ -261,6 +262,7 @@ interface WaffleModelAPI {
   transformItem<T extends object>(item: T, transform: WaffleBoardTransform, boardLayer?: (item: any) => string | null | undefined): T;
   /** A dimension's reference to an object that the transform placed. */
   transformRef<R extends object>(ref: R, transform: WaffleBoardTransform): R;
+  alongAxis(dimension: any, points: Point[]): boolean;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
   readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
@@ -412,6 +414,7 @@ interface WaffleModelAPI {
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
+  transformMeanders(board: any, placed: Map<string, WaffleBoardTransform>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];
 }

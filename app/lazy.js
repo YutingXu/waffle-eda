@@ -131,7 +131,7 @@ globalThis.WaffleLazy = (() => {
     // (validatorsFor), with the outputs that plot text, and on such a text's first draw.
     WaffleVectorize: {scripts: ["shared/geometry-graphics/vectorize.js"]},
     WafflePCBTextRich: {scripts: ["packages/pcb-editing/pcb-text-rich.js"], deps: ["WaffleVectorize", "WafflePCBText"]},
-    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"]},
+    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleStackup"]},
     WaffleFindSimilarDialog: {scripts: ["packages/editor-tools/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["packages/pcb-editing/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
     WafflePCBPours: {scripts: ["packages/pcb-pours/pcb-pours.js"], deps: ["WaffleBase64"]},
@@ -672,8 +672,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleSymbols"], "symbols");
   on(["WafflePCBEdit", "WaffleTeardrops"], "teardrops");
   on({pcb: ["WafflePCBEdit"]}, "rotate-cw", "rotate-ccw");
-  on(["WafflePCBEdit", "WaffleStackup"], "flip-side");   // the stack says which layers a flip swaps
-  on(["WafflePCBEdit"], "flip-board", "lock", "unlock", "union-create", "union-break", "union-add", "snap-object", "snap-options", "hud");
+  on(["WafflePCBEdit"], "flip-side", "flip-board", "lock", "unlock", "union-create", "union-break", "union-add", "snap-object", "snap-options", "hud");
   on({pcb: ["WafflePCBLayerBar"]}, "layer-controls");
   on({pcb: ["WafflePCBLayerBar", "WaffleViewConfig"]}, "view-config");
   register("WaffleRouteSuggest", {scripts: ["packages/pcb-routing/route-suggest-engine.js", "packages/pcb-routing/route-habits.js", "packages/pcb-routing/route-suggest.js"], css: ["packages/pcb-routing/route-suggest.css"], deps: ["WaffleRouter", "WaffleWorkerPool"]}, ["accept", "next", "prev", "word", "dismiss", "toggle"].map(a => "route-suggest-" + a).concat("route-habits")); // route suggestions

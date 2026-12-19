@@ -171,7 +171,7 @@ globalThis.WaffleCommandsHeadless = (() => {
   }
   // Rotate or flip board objects through the shared transform (pcb-edit.js), which settles the board.
   const transformed = (p, doc, ids, op) => { try { return need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").transform(doc, p, ids, op); } catch (e) { fail(e.message); } };
-  const keptOf = plan => plan.kept.length ? {kept: plan.kept.map(k => ({id: k.id, reason: WafflePCBEdit.keptReason(k.why)}))} : {};
+  const keptOf = plan => ({...(plan.kept.length && {kept: plan.kept.map(k => ({id: k.id, reason: WafflePCBEdit.keptReason(k.why)}))}), ...(plan.dropped && {meander_records_dropped: plan.dropped})});
   // What an edit leaves behind on a board: stale teardrops and mirrored definitions.
   function settleBoard(p, doc) {
     if (doc?.kind === "pcb" && globalThis.WafflePCBEdit?.settle) try { WafflePCBEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }

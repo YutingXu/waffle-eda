@@ -1598,9 +1598,8 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     // 3. Prepare library definitions for created parts (reusing matching defs when identical).
     const defIdMap = new Map();
-    const ensureDef = (srcDefId, wantMirror) => {
-      const key = srcDefId + "|" + (wantMirror ? "M" : "N");
-      if (defIdMap.has(key)) return defIdMap.get(key);
+    const ensureDef = srcDefId => {
+      if (defIdMap.has(srcDefId)) return defIdMap.get(srcDefId);
       const raw = srcDefs.get(srcDefId);
       if (!raw) fail("Missing library definition " + srcDefId + " in block.");
       const clean = A().clone(raw);
@@ -1608,12 +1607,6 @@ globalThis.WaffleLayoutTransplant = (() => {
       if (clean.footprint) remapFootprintInnerLayers(clean.footprint, layerInfo.rawMapping);
       if (Array.isArray(clean.footprints)) {
         for (const fp of clean.footprints) remapFootprintInnerLayers(fp, layerInfo.rawMapping);
-      }
-      if (wantMirror) {
-        if (clean.footprint) clean.footprint = A().pcbMirror.footprint(clean.footprint, layerInfo.innerCount);
-        if (Array.isArray(clean.footprints)) {
-          clean.footprints = clean.footprints.map(fp => A().pcbMirror.footprint(fp, layerInfo.innerCount));
-        }
       }
       const hit = P().matchingDefinition(targetProject.library, clean);
       let id;
@@ -1625,7 +1618,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         targetDefs.set(clean.id, clean);
         id = clean.id;
       }
-      defIdMap.set(key, id);
+      defIdMap.set(srcDefId, id);
       return id;
     };
 
@@ -1671,14 +1664,12 @@ globalThis.WaffleLayoutTransplant = (() => {
     const partLinks = new Map(); // source ref -> part.link (for schematic linking)
     const counts = {parts_bound: 0, parts_created: 0, tracks: 0, vias: 0, collapsed_vias: 0, polygons: 0, keepouts: 0, pads: 0, graphics: 0, labels: 0, rules_added: 0, schematic_parts: 0, schematic_wires: 0};
 
-    // 5. Move & orient bound ECO parts.
+    // 5. Bound ECO parts.
+    const placing = [];   // steps 5 and 6: where each part goes
+    const placeAs = (id, src) => placing.push({id, to: {side: (src.layer === "Bottom") !== flipSide ? "Bottom" : "Top", ...A().transformItem({x: src.x, y: src.y, angle: src.angle || 0}, xform)}});
     for (const {src, targetPart} of bound) {
       itemIdMap.set(src.id, targetPart.id);
-      const q = placeFn([src.x, src.y]);
-      const srcBottom = src.layer === "Bottom";
-      const wantBottom = flipSide ? !srcBottom : srcBottom;
-      const to = {side: wantBottom ? "Bottom" : "Top", x: q[0], y: q[1], angle: normAngle((flipSide ? -(src.angle || 0) : (src.angle || 0)) + rotation)};
-      WafflePCBEdit.applyTransform(targetDoc, targetProject, WafflePCBEdit.placePlan(targetDoc, targetDefs, [{id: targetPart.id, to}]), targetDefs);
+      placeAs(targetPart.id, src);
       if (src.unionId != null) targetPart.unionId = regroup(unionIds, src.unionId);
       if (lock) targetPart.locked = true;
       transplantedPartIds.push(targetPart.id);
@@ -1690,16 +1681,12 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     // 6. Create new parts.
     for (const {src, targetRef} of toCreate) {
-      let copy = A().clone(src);
+      const copy = A().clone(src);
       P().newInstance(copy);
       itemIdMap.set(src.id, copy.id);
       copy.ref = targetRef;
-      const srcBottom = src.layer === "Bottom";
-      const wantBottom = flipSide ? !srcBottom : srcBottom;
-      copy.def = ensureDef(src.def, flipSide);
-      copy = A().transformItem(copy, xform, WafflePCBAppearance.boardLayer);
-      if (flipSide && copy.mirror) delete copy.mirror;
-      if (wantBottom) copy.layer = "Bottom"; else delete copy.layer;
+      copy.def = ensureDef(src.def);
+      placeAs(copy.id, src);
       if (copy.groupId != null) copy.groupId = regroup(groupIds, copy.groupId);
       if (copy.unionId != null) copy.unionId = regroup(unionIds, copy.unionId);
       if (copy.pinNets) {
@@ -1718,6 +1705,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       partLinks.set(src.ref, copy.link);
       counts.parts_created++;
     }
+    WafflePCBEdit.applyTransform(targetDoc, targetProject, WafflePCBEdit.placePlan(targetDoc, targetDefs, placing), targetDefs);
 
     // 7. Create copper, vias, polygons, cutouts, keepouts, pads, graphics, labels.
     const createdNonParts = [];

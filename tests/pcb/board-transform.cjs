@@ -8,8 +8,8 @@ const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 globalThis.performance ||= {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "net-intent", "signals", "geometry", "connectivity",
-  "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pcb-text", "bom", "zip",
-  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "commands-headless", "view3d-edit", "board-marks", "logo-creator"]) require(appFile(n + ".js"));
+  "pcb-draw", "component-classes", "query", "rules", "more-rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pcb-text", "bom", "zip",
+  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "commands-headless", "view3d-edit", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
 const A = Waffle, E = WafflePCBEdit, D = WafflePCBDraw, S = WaffleBoardShape;
 const clone = v => JSON.parse(JSON.stringify(v)), GRID = .5;
 let passed = 0;
@@ -119,7 +119,7 @@ test("layers of a flip", () => {
   const at = id => b.doc.items.find(i => i.id === id);
   assert.deepEqual(["t", "it", "icon1", "icon2", "g", "x", "cx", "m", "fp", "p"].map(id => at(id).layer),
     ["Bottom", "Inner 4", "Bottom", "Bottom mask", "Bottom silk", "Bottom silk", "Top", "Mechanical 1", "Bottom", "Bottom"]);
-  assert.deepEqual([at("bv").fromLayer, at("bv").toLayer].sort(), ["Bottom", "Inner 4"]);
+  assert.deepEqual([at("bv").fromLayer, at("bv").toLayer], ["Inner 4", "Bottom"], "a span is stored from the top down");
   assert.equal(at("v").fromLayer, undefined, "a through via stays through");
   assert.equal(at("bd").backdrill.from, "bottom"); assert.equal(at("bd").backdrill.toLayer, "Inner 3");
   assert.deepEqual(at("v").tent, {bottom: true});
@@ -145,6 +145,64 @@ test("a board that cannot take the mirror refuses the flip whole", () => {
   b.doc.stackup.layers.find(l => l.key === "Inner 4").type = "Signal";
   assert.throws(() => E.transform(b.doc, b.project, ids(b.doc), {mirror: true}), /This board cannot take the flip: the layer stack is not symmetric/);
   assert.deepEqual(b.doc.items, before);
+});
+test("without the layer stack a flip of copper fails instead of passing unchecked", () => {
+  const b = board(KINDS["inner track"]), stack = globalThis.WaffleStackup; delete globalThis.WaffleStackup;
+  try { assert.throws(() => E.transformPlan(b.doc, b.defs(), ["it"], {mirror: true}), /WaffleStackup/); } finally { globalThis.WaffleStackup = stack; }
+});
+test("mask cover, IPC sides and testpoints change side on a footprint's pads as on free ones", () => {
+  const marks = {tent: {top: true}, ipcSides: "top", fabTestpoint: "Top", assyTestpoint: "Both"}, land = {x: 2, y: 0, w: 1, h: 1, drill: .5, angle: 0, shape: "round", layer: "Multi", ...marks};
+  const b = board([{...land, id: "free", kind: "pad", net: "A"}, {...KINDS.component[0], def: "tented"}]);
+  b.project.library.push({...part("tented"), footprint: {name: "T", pads: [{...land, number: "1"}], shapes: []}});
+  const start = clone(b.doc.items), want = {tent: {bottom: true}, ipcSides: "bottom", fabTestpoint: "Bottom", assyTestpoint: "Both"}, named = p => Object.fromEntries(Object.keys(want).map(k => [k, p[k]]));
+  const placed = () => A.placedFootprint(b.defs(), b.doc.items[1], b.doc).pads[0];
+  run(b, {mirror: true});
+  assert.deepEqual(named(b.doc.items[0]), want); assert.deepEqual(named(placed()), want);
+  const mirrored = b.defs().get(b.doc.items[1].def); assert.match(mirrored.mirrorSig, /^p4:/);
+  // A mirrored definition stored before its pads changed side is made again.
+  mirrored.footprint.pads[0].tent = {top: true}; mirrored.mirrorSig = mirrored.mirrorSig.replace("p4:", "");
+  assert.equal(E.refreshMirrors(b.project, {inner: 4}).length, 1); assert.deepEqual(named(placed()), want);
+  run(b, {mirror: true}); assert.deepEqual(clone(b.doc.items), start);
+});
+test("the testpoint marks a component keeps for its pads change side with it", () => {
+  const b = board([{...KINDS.component[0], padFabTestpoints: {1: "Top", 2: "Both"}, padAssyTestpoints: {1: "Bottom"}}]), item = b.doc.items[0], start = clone(item);
+  run(b, {mirror: true}); assert.deepEqual([b.doc.items[0].padFabTestpoints, b.doc.items[0].padAssyTestpoints], [{1: "Bottom", 2: "Both"}, {1: "Top"}]);
+  run(b, {mirror: true}); assert.deepEqual(clone(b.doc.items[0]), start);
+});
+test("a meander's record goes along with its tracks; without some of them it is dropped and said", () => {
+  const L = WaffleLength, tuned = () => {
+    const b = board([{id: "t", kind: "track", layer: "Top", width: .2, net: "SIG", points: [[10, 20], [40, 20]]}]);
+    L.applyPlan(b.doc, L.tuneNet(b.doc, b.defs(), "SIG", {target: 36, style: "accordion", amplitude: 1, gap: .3}).plan);
+    return b;
+  };
+  for (const op of [{mirror: true}, {turn: 90}, {turn: 30}]) {
+    const b = tuned(), old = clone(b.doc.lengthTuning.meanders[0]), plan = run(b, op), [m] = b.doc.lengthTuning.meanders, T = plan.steps[0].T;
+    assert.deepEqual(plan.fields, ["lengthTuning"], "for Undo"); assert.equal(m.layer, op.mirror ? "Bottom" : "Top");
+    assert.deepEqual([m.source.a, m.source.b], [old.source.a, old.source.b].map(T.at));
+    const removed = L.removeMeanderPlan(b.doc, null, {defs: b.defs()}); L.applyPlan(b.doc, removed);
+    const ends = b.doc.items.filter(i => i.kind === "track").flatMap(i => [i.points[0], i.points.at(-1)]);
+    for (const p of [[10, 20], [40, 20]].map(T.at)) assert.ok(ends.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6), "removing it puts the straight track back where it stands now");
+    assert.ok(b.doc.items.every(i => i.layer === m.layer), "and on its layer");
+  }
+  const b = board([{id: "m1", kind: "track", layer: "Top", width: .2, net: "B", points: [[10, 10], [14, 10], [14, 12]]}, {id: "m2", kind: "track", layer: "Top", width: .2, net: "B", points: [[14, 12], [30, 12]]}]);
+  b.doc.lengthTuning = {meanders: [{id: "am", kind: "single", net: "B", layer: "Top", width: .2, source: {origin: "altium", itemIds: ["m1", "m2"], a: [10, 10], b: [30, 12]}, params: {}}]};
+  const plan = run(b, {mirror: true}, ["m1"]);
+  assert.equal(b.doc.lengthTuning?.meanders, undefined);
+  assert.match(E.transformText(b.doc, plan), /1 meander can no longer be retuned: some of its tracks stayed\.$/);
+});
+test("a linear dimension turned off the axes keeps its value, or stays and says why", () => {
+  const straight = dim("d", "linear", [[10, 10], [20, 10]], {dir: "h", offset: -4}), slanted = dim("s", "linear", [[10, 20], [20, 22]], {dir: "h", offset: -4}), value = i => D.dimensionGeometry(i, {units: "mm"}).label;
+  const b = board([straight, slanted]), before = value(b.doc.items[0]), far = b.doc.items[0], plan = run(b, {turn: 30});
+  assert.equal(value(far), before); assert.equal(far.dimension.type, "aligned");
+  const lines = D.dimensionGeometry(straight, {units: "mm"}).lines.flat().map(plan.steps[0].T.at);
+  for (const p of D.dimensionGeometry(far, {units: "mm"}).lines.flat()) assert.ok(lines.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3), "the same lines, turned");
+  assert.deepEqual(b.doc.items[1], slanted); assert.match(E.transformText(b.doc, plan), /1 dimension kept: it measures along one axis only\.$/);
+});
+test("a dimension moved together with its objects keeps its offset", () => {
+  const b = board([{id: "v1", kind: "via", x: 10, y: 10, diameter: .6, drill: .3, net: ""}, {id: "v2", kind: "via", x: 20, y: 12, diameter: .6, drill: .3, net: ""},
+    dim("d", "linear", [[10, 10], [20, 12]], {dir: "h", offset: -4, refs: [{id: "v1"}, {id: "v2"}]})]), d = b.doc.items[2];
+  D.syncDimensions(b.doc); for (const i of b.doc.items) A.moveItem(i, 3, 5); D.syncDimensions(b.doc);
+  assert.equal(d.dimension.offset, -4); assert.deepEqual(d.points, [[13, 15], [23, 17]]);
 });
 test("the board, the 3D view and the headless command turn two components alike", () => {
   const items = [...KINDS.component, ...KINDS["turned component"]], sides = [board(items), board(items), board(items)], pose = b => b.doc.items.map(i => [i.x, i.y, i.angle, i.layer]);
@@ -192,6 +250,16 @@ test("a new footprint or library part on a Bottom component stays on Bottom copp
     padsOnSide(b, "U2", "Bottom"); assert.equal(b.defs().get(b.doc.items[1].def).mirrorOf, "d2");
   }
   const b = twoSided(); WaffleCommandsHeadless.run(b.project, "swap_footprint", {document_id: b.doc.id, ids: ["q"], def_id: "d2"}); padsOnSide(b, "U2", "Bottom");
+});
+test("a replacement through-hole part with a mark on the bottom silk still faces the side it is put on", () => {
+  const hole = (number, x) => ({number, x, y: 0, w: 1.7, h: 1.7, drill: 1, shape: "round", layer: "Multi"}), line = (layer, y) => ({kind: "path", layer, points: [[-1, y], [4, y]], width: .15});
+  for (const plan of ["planVariant", "planLibrary"]) for (const side of ["Top", "Bottom"]) {
+    const b = board(KINDS.component); b.project.library.push({...part("th"), footprint: {name: "TH", pads: [hole("1", 0), hole("2", 2.54)], shapes: [line("Silk", -1), line("Bottom silk", 1)]}});
+    if (side === "Bottom") run(b, {mirror: true, about: "each"});
+    const p = WaffleSwap[plan](b.doc, b.defs(), "p", "th", {project: b.project}); assert.equal(p.ok, true, p.message); WaffleSwap.apply(b.project, p);
+    const fp = A.placedFootprint(b.defs(), b.doc.items[0], b.doc);
+    assert.equal(fp.pads[1].x, side === "Top" ? 2.54 : -2.54, side); assert.deepEqual(fp.shapes.map(s => s.layer), side === "Top" ? ["Silk", "Bottom silk"] : ["Bottom silk", "Silk"]);
+  }
 });
 
 // ---------------------------------------------------------------- the exposed-copper mark of issue 600

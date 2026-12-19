@@ -814,12 +814,13 @@ globalThis.WaffleKeymap = (() => {
   // ---------------------------------------------------------------- queries
   const IDLE={};
   for(const kind of ["pcb","schematic","drawing","panel"])IDLE[kind]={kind,tool:"select",interactive:false,selected:true,selectionCount:2,rotatable:false,canvas:true,cursorAt:false,canProperties:false,documentId:"d",suggestion:false,suggestTab:false};
-  // A menu action may be implemented by a command with its own (namespaced) id.
-  function hintKey(action,kind="schematic"){
+  // A menu action may be implemented by a command with its own (namespaced) id. state: what differs from an idle
+  // editor with a selection, for a key that is bound only then.
+  function hintKey(action,kind="schematic",state){
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
-    const idle=IDLE[kind]||IDLE.schematic,s=idle.kind==="pcb"&&host()?.in3D()?{...idle,view3d:true}:idle;
+    const idle=IDLE[kind]||IDLE.schematic,s={...idle,view3d:idle.kind==="pcb"&&!!host()?.in3D(),...state};
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){
@@ -837,7 +838,7 @@ globalThis.WaffleKeymap = (() => {
     }
     return "";
   }
-  const hintFor=(action,kind)=>display(hintKey(action,kind));
+  const hintFor=(action,kind,state)=>display(hintKey(action,kind,state));
   // Parameterized menu entries and menu-only commands can have their own bindings.
   function menuHintKey(button,kind){
     const {action,powerNet}=button.dataset;

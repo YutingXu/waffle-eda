@@ -4066,7 +4066,7 @@ globalThis.WaffleRouter = (() => {
       if (!it || origin.has(it.id)) continue;
       origin.set(it.id, finite(it.x) ? [it.x, it.y] : null);
     }
-    const ends = o.ends || conns, left = leftBehind(ends, new Set([...conns.map(c => c.item.id), ...rigid.map(k => W.owners[k].item.id)]));
+    const carried = rigid.map(k => W.owners[k].item), ends = o.ends || [...conns, ...carried.map(item => ({item}))], left = leftBehind(ends, new Set([...conns.map(c => c.item.id), ...carried.map(i => i.id)]));
     const trackFrom = new Map(moving.map(k => W.owners[k]).filter(r => !r.parent && Array.isArray(r.item?.points)).map(r => [r.item.id, r.item.points.map(p => [p[0], p[1]])]));
     const rigidFrom = new Map(rigid.map(k => [k, W.owners[k].item.points.map(p => [p[0], p[1]])]));
     function finish() {
@@ -4101,6 +4101,8 @@ globalThis.WaffleRouter = (() => {
         return next;
       },
       get alive() { return alive; },
+      // The tracks between the dragged objects, which move with them.
+      carried:carried.map(i => i.id),
       world:W
     };
     return api;

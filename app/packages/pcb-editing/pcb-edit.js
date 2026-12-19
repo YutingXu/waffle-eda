@@ -25,6 +25,8 @@
 // as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
 // mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
 // top-view X in both. Assemblers must be told which one a file uses.
+// @ts-ignore Node loads the layer stack, which says what a flip swaps, with this module.
+if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
@@ -35,14 +37,7 @@ globalThis.WafflePCBEdit = (() => {
   const INNER = /^Inner \d+$/;
   const usesInner = fp => [...(fp?.pads || []), ...(fp?.shapes || [])].some(p => INNER.test(p.layer || "") ||
     INNER.test(p.fromLayer || "") || INNER.test(p.toLayer || "") || Object.keys(p.padStack||{}).some(k=>INNER.test(k)));
-  // Inner copper layers of a board: its stackup, else the inner layers it uses.
-  function innerCount(doc, defs) {
-    try { const l = globalThis.WaffleStackup?.copperLayers?.(doc, defs); if (Array.isArray(l) && l.length >= 2) return l.filter(k => INNER.test(typeof k === "string" ? k : k?.name || k?.key || "")).length; } catch {}
-    let n = 0;
-    const note = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) n = Math.max(n, +m[1]); };
-    for (const i of doc?.items || []) { note(i.layer); note(i.fromLayer); note(i.toLayer); }
-    return n;
-  }
+  const innerCount = (doc, defs) => WaffleStackup.copperLayers(doc, defs).filter(l => INNER.test(l)).length;
   const nm = v => { const r = Math.round(v * 1e6) / 1e6; return Math.abs(r - v) < 1e-9 ? r + 0 : v; };
   const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
   const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
@@ -55,7 +50,7 @@ globalThis.WafflePCBEdit = (() => {
     const pads=rest.footprint?.pads||[];
     const allFps=Array.isArray(rest.footprints)?rest.footprints:[];
     const hasInner=usesInner(def?.footprint)||allFps.some(usesInner);
-    const version=pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
+    const version=[rest.footprint,...allFps].some(fp=>fp?.pads?.some(A().pcbMirror.namesSide))?"p4:":pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
     return version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
   }
   const sigInner = sig => { const m = /\/i(\d+)$/.exec(sig || ""); return m ? +m[1] : null; };
@@ -93,7 +88,7 @@ globalThis.WafflePCBEdit = (() => {
   // what the library gained or changed.
   function definitionOn(doc, project, def, side, library = []) {
     const pads = def.footprint?.pads || [], marks = (pads.some(p => /^(Top|Bottom)$/.test(p.layer || "")) ? pads : def.footprint?.shapes || []).map(p => p.layer || "");
-    const faces = marks.some(l => /^Bottom/.test(l)) && !marks.some(l => /^Top/.test(l)) ? "Bottom" : "Top";
+    const faces = marks.some(l => /^Bottom/.test(l)) && !marks.some(l => /^(Top|Silk)/.test(l)) ? "Bottom" : "Top";
     return faces === side ? def : counterpart(project, def, null, {inner: innerCount(doc, new Map(project.library.map(d => [d.id, d]))), library});
   }
   /**
@@ -137,7 +132,8 @@ globalThis.WafflePCBEdit = (() => {
   }
   const standsOn = d => [...(d.refs || []), d.circle].filter(Boolean).map(r => r.id);
   // Why an object of the selection cannot be transformed with it, or null.
-  function keptFor(doc, defs, item, set, mirror) {
+  function keptFor(doc, defs, item, set, mirror, turn) {
+    if (item.dimension?.type === "linear" && turn % 90 && !A().alongAxis(item.dimension, item.points)) return "axis";
     if (item.dimension && standsOn(item.dimension).some(id => !set.has(id) && doc.items.some(i => i.id === id))) return "attached";
     return mirror && item.kind === "part" && !A().placedFootprint(defs, item, doc) ? "footprint" : null;
   }
@@ -146,13 +142,14 @@ globalThis.WafflePCBEdit = (() => {
    * of the objects among `ids`, or both, the flip first. opts.about: a point, "each" (every object about its
    * own origin), or by default one shared centre (turnCentre; a flip's line runs through the middle of the
    * anchors). Returns {steps: [{id, T}], parts: [ids of the components], kept: [{id, kind, why}],
-   * problem: why this board cannot take the flip, or null, turn, mirror}.
+   * problem: why this board cannot take the flip, or null, turn, mirror}. riders: tracks between the objects, which
+   * go along without a say in the centre or in problem; plan.riders has those that can.
    */
-  function transformPlan(doc, defs, ids, {turn = 0, mirror = false, about} = /** @type {{turn?: number, mirror?: boolean, about?: Point | "each"}} */ ({})) {
+  function transformPlan(doc, defs, ids, {turn = 0, mirror = false, about, riders = []} = /** @type {{turn?: number, mirror?: boolean, about?: Point | "each", riders?: string[]}} */ ({})) {
     const set = ids instanceof Set ? ids : new Set(ids || []), items = [], kept = [];
     for (const i of doc.items) {
       if (!set.has(i.id)) continue;
-      const why = keptFor(doc, defs, i, set, mirror);
+      const why = keptFor(doc, defs, i, set, mirror, turn);
       if (why) kept.push({id: i.id, kind: i.dimension ? "dimension" : i.kind, why}); else items.push(i);
     }
     const inner = mirror && items.length ? innerCount(doc, defs) : 0, groups = items.map(anchorsOf);
@@ -163,8 +160,9 @@ globalThis.WafflePCBEdit = (() => {
     };
     const place = at => A().boardTransform(at, at, turn, mirror, inner);
     const shared = about === "each" || !items.length ? null : place(Array.isArray(about) ? about : centre(groups));
-    return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), parts: items.filter(i => i.kind === "part").map(i => i.id),
-      kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror};
+    const along = !shared ? [] : doc.items.filter(i => riders.includes(i.id)), rides = !mirror || !mirrorProblem(doc, defs, along);
+    return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [], parts: items.filter(i => i.kind === "part").map(i => i.id),
+      kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror, dropped: 0};
   }
   // A plan that puts components on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}].
   function placePlan(doc, defs, moves) {
@@ -179,19 +177,20 @@ globalThis.WafflePCBEdit = (() => {
   function mirrorProblem(doc, defs, items) {
     const copper = items.filter(i => i.kind !== "part" && /^(Top|Bottom|Inner \d+)$/.test(i.layer || "") || i.fromLayer || i.backdrill), vias = copper.filter(i => i.kind === "via");
     if (!copper.length) return null;
-    return globalThis.WaffleStackup?.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
-      spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)}) ?? null;
+    return WaffleStackup.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
+      spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)});
   }
   /**
    * Apply a plan in place (call inside the editor's edit()). Returns the objects changed: those of the plan and
    * the dimensions attached to them. plan.refreshed lists stale mirrored definitions regenerated on the way (other
    * parts on those definitions change with them: report it); plan.library every library definition the flip changed
-   * (added, restamped, or regenerated: old and new) and plan.fields the board's fields, for the undo journal.
+   * (added, restamped, or regenerated: old and new) and plan.fields the board's fields, for the undo journal;
+   * plan.dropped counts the meander records that lost some of their tracks.
    */
   function applyTransform(doc, project, plan, defs) {
     const lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = new Map(doc.items.map(i => [i.id, i]));
     const refreshed = [], library = [], fields = new Set(), placed = new Map();
-    for (const {id, T} of plan.steps) {
+    for (const {id, T} of [...plan.steps, ...plan.riders || []]) {
       const item = byId.get(id), out = item && A().transformItem(item, T, globalThis.WafflePCBAppearance.boardLayer);
       if (!item) continue;
       if (T.mirror && item.kind === "part") {
@@ -212,7 +211,9 @@ globalThis.WafflePCBEdit = (() => {
       done.push(i);
     }
     for (const d of refreshed) lookup.set?.(d.id, d);
-    Object.assign(plan, {refreshed, library, fields: [...fields]});
+    const tuned = A().transformMeanders(doc, placed);
+    if (tuned) fields.add("lengthTuning");
+    Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
     return done;
   }
   /** One call without the editor: plan, refuse what the board cannot take, apply, and settle as an edit does. */
@@ -226,21 +227,23 @@ globalThis.WafflePCBEdit = (() => {
   const flip = (doc, project, ids, op) => transform(doc, project, ids, {...op, mirror: true}).items;
   // What an applied plan changed, for the undo journal.
   const hintOf = (doc, items, plan) => ({doc, items, library: plan.library.length ? plan.library : false, ...(plan.fields.length && {fields: plan.fields})});
-  const KEPT = {attached: ["it is attached to objects outside the selection", "they are attached to objects outside the selection"], footprint: ["it has no footprint", "they have no footprint"]};
+  const KEPT = {attached: ["it is attached to objects outside the selection", "they are attached to objects outside the selection"], footprint: ["it has no footprint", "they have no footprint"],
+    axis: ["it measures along one axis only", "they measure along one axis only"]};
   // "1 dimension kept: it is attached to objects outside the selection."
   function keptText(kept) {
     return Object.entries(KEPT).map(([why, text]) => {
       const n = kept.filter(k => k.why === why).length;
-      return n ? plural(n, why === "attached" ? "dimension" : "component") + " kept: " + text[n === 1 ? 0 : 1] + "." : "";
+      return n ? plural(n, why === "footprint" ? "component" : "dimension") + " kept: " + text[n === 1 ? 0 : 1] + "." : "";
     }).filter(Boolean).join(" ");
   }
+  const droppedText = ({dropped: n}) => n ? plural(n, "meander") + " can no longer be retuned: some of " + (n === 1 ? "its" : "their") + " tracks stayed." : "";
   // What a plan did, or why it does nothing, for the status bar.
   function transformText(doc, plan) {
     if (plan.problem) return "This board cannot take the flip: " + plan.problem;
     if (!plan.steps.length) return keptText(plan.kept) || (plan.mirror ? "Select objects to flip." : "Select objects to rotate.");
     const n = plan.steps.length, all = plan.parts.length === n, side = all && n && isBottom(doc.items.find(i => i.id === plan.parts[0])) ? "bottom" : "top";
     return [n ? plural(n, all ? "component" : "object") + (!plan.mirror ? " rotated" + (plan.turn % 90 ? " by " + plan.turn + "°." : ".") : all ? " flipped to the " + side + " side." : " flipped.") : "",
-      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept)].filter(Boolean).join(" ");
+      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), droppedText(plan)].filter(Boolean).join(" ");
   }
 
   // ------------------------------------------------------------------ lock and unions
@@ -1049,12 +1052,18 @@ globalThis.WafflePCBEdit = (() => {
       const d = ctx.doc(), mode = ctx.mode(), ids = ctx.selection(), drag = ctx.drag();
       if (mode === "hand") { hold(op); return; }
       if (mode === "select" && drag) return;   // another gesture holds the pointer
+      // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it.
+      if (mode === "drag" && drag.reroutePending) {
+        ctx.info("Loading…");
+        drag.rerouteLoad.then(() => { if (ctx.drag() === drag && !drag.finishing) transformSelection(op); });
+        return;
+      }
       let plan = transformPlan(d, ctx.defs(), ids, op);
       if (plan.problem || !plan.steps.length) { ctx.info(transformText(d, plan)); return; }
       if (!guardLocked(ids)) return;
       let left = "";
-      if (mode === "drag") left = ctx.turnDrag(() => {
-        plan = transformPlan(d, ctx.defs(), ids, op);   // from where the drag began
+      if (mode === "drag") left = ctx.turnDrag(riders => {
+        plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
         return hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
       });
       else {
@@ -1075,8 +1084,12 @@ globalThis.WafflePCBEdit = (() => {
       if (!held.turn && !held.mirror) held = null;
       const {plan} = pose();
       if (plan && (plan.problem || !plan.steps.length)) { held = was; ctx.info(transformText(ctx.doc(), plan)); return; }
-      if (op.mirror || plan?.kept.length) ctx.info([op.mirror ? held?.mirror ? "Flipped. " + (globalThis.WaffleKeymap?.hintFor("flip-side", "pcb") || "Flip") + " flips back." : "Flipped back." : "", plan ? keptText(plan.kept) : ""].filter(Boolean).join(" "));
+      if (op.mirror || plan?.kept.length) ctx.info([op.mirror ? held?.mirror ? flippedText() : "Flipped back." : "", plan ? keptText(plan.kept) : ""].filter(Boolean).join(" "));
       ctx.draw();
+    }
+    function flippedText() {
+      const key = globalThis.WaffleKeymap?.hintFor("flip-side", "pcb", {carrying: true});
+      return "Flipped to the other side." + (key ? " Press " + key + " to flip it back." : "");
     }
     // The objects in the hand as they would land: {items, defs, bounds}.
     function pose() {
@@ -1093,7 +1106,9 @@ globalThis.WafflePCBEdit = (() => {
     function commitHeld(ids, about) {
       if (!held) return [];
       const d = ctx.doc(), plan = transformPlan(d, ctx.defs(), ids, {...held, about});
-      return [hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan)];
+      const hint = hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
+      if (plan.dropped) ctx.info(droppedText(plan));
+      return [hint];
     }
     // Whether R would turn anything: of what is in the hand, else of the selection.
     function turns() {
