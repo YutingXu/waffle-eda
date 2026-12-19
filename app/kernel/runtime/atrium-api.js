@@ -1021,7 +1021,7 @@ globalThis.WaffleAPI = (() => {
     // One net's routed copper with what a channel model needs. Modules load on first use.
     function simulationChannel(name, o = {}) {
       if (typeof name !== "string" || !name) throw Error("simulation.channel expects a net name.");
-      const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules", "WaffleNetIntent"].filter(g => !globalThis[g]);
+      const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules", "WaffleNetIntent", "WaffleSignals"].filter(g => !globalThis[g]);
       const go = () => channelOf(d, name, o);
       const L = globalThis.WaffleLazy, wantStubs = !globalThis.WaffleViaStubs && L?.modules?.().includes("WaffleViaStubs");
       if (L?.need && (need.length || wantStubs)) {
@@ -1098,14 +1098,18 @@ globalThis.WaffleAPI = (() => {
           }
         } catch {}
       }
+      const SG = globalThis.WaffleSignals;
+      if (!SG) throw Error("simulation.channel needs the signal model (signals.js) for the pin pairs of series parts.");
       const pads = [];
       for (const i of items) {
         if (i.kind !== "part") continue;
         const pn = i.pinNets ? Object.values(i.pinNets) : [];
         if (!pn.includes(name)) continue;
         const def = D.get(i.def), pins = partPins(i.id);
+        // series: the pin pairs a signal passes through, by the rule length tuning and xSignals follow (not `through`, a per-xSignal choice).
         parts.push({id: i.id, ref: i.ref, value: i.value || "", def: i.def, defName: def?.name || "", parameters: plain(i.parameters) ? toPlain(i.parameters) : {},
-          pins: pins.map(p => ({pin: String(p.number), name: p.name || "", net: p.net || "", x: p.x, y: p.y, layer: p.layer || "Top", w: p.w, h: p.h}))});
+          pins: pins.map(p => ({pin: String(p.number), name: p.name || "", net: p.net || "", x: p.x, y: p.y, layer: p.layer || "Top", w: p.w, h: p.h})),
+          series: SG.seriesPairs(i, A.placedDefinition(D, i, d), project().signals).map(([a, b]) => [String(a), String(b)])});
         for (const p of pins) if (p.net === name) pads.push({part: i.id, ref: i.ref, pin: String(p.number), name: p.name || "", x: p.x, y: p.y, w: p.w, h: p.h, layer: p.layer || "Top", shape: p.shape});
       }
       const neighbours = [];

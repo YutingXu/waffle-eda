@@ -110,7 +110,7 @@ import the part vendors' IBIS files and assign them:
 | Package | `[Pin]` R_pin/L_pin/C_pin when given, else `[Package]` R_pkg/L_pkg/C_pkg: series R and L, C at the pin |
 | Track segments | Lossless lines by the method of characteristics (Bergeron), with Z0 and delay from the field solver per (layer, width). Reference planes come from the stack-up. Lossy lines are split into up to 6 sections with lumped R and G. A segment shorter than one time step becomes a lumped π section. Collinear segments with one cross-section merge. |
 | Vias | Barrel L = 0.2·h·(ln(4h/d)+1) nH and C = 1.41·εr·T·D1/(D2−D1) pF (Johnson and Graham), between the layers the via connects. Stubs beyond them come from the via-stub report, after back-drilling. |
-| Series parts | Two-pin R, L, C and ferrite parts between two nets; the channel continues into the next net (up to 4 nets) |
+| Series parts | Two-pin R, L, C and ferrite parts between two nets, and each element of a network by the pin pairs length tuning uses (an isolated RN, RA, RP or RR array pairs pin i with pin n+1−i; any part can list its pairs in a SeriesPins parameter); the channel continues into the next net (up to 4 nets). A bussed network, or a network pin in no pair, is left out with a warning |
 | Shunt parts | R to a rail (the voltage from the net name: GND, +3V3, 1V8, VTT → Vcc/2) and C to ground |
 | Crosstalk | Symmetric coupled pair, even and odd modes from the field solver's coupled solve |
 
