@@ -7589,6 +7589,16 @@ globalThis.WafflePolygonPour=(()=>{
     for(const [id,ref] of REUSE.book){const e=ref.deref();if(e)yield e;else REUSE.book.delete(id);}
   }
   function clearReuse(){REUSE.book.clear();REUSE.byDocument=new WeakMap();}
+  // A board whose live pours refill on the live pour worker keeps its reuse state there (its area
+  // sessions): here the book would only hold a second copy of every pour's preparation and stage-1
+  // copper until the next Repour All on this thread. apply() lets go of the board's entries once a
+  // run on this thread commits. Where this thread refills the live pours (no worker), the book is
+  // their reuse state and stays.
+  function releaseReuse(doc){
+    const H=live.host;
+    if(H?.doc?.()!==doc||!liveEnabled()||!canMirrorBoard(doc,H.project?.()))return;
+    for(const id of [...REUSE.byDocument.get(doc)?.keys()||[]])dropReuseEntry(id);
+  }
   const journalOf=()=>REUSE.journal||globalThis.WaffleUndoStore||null;
   function reuseRun(doc,defs,options,connect){
     if(!REUSE.on||options.reuse===false||options.keyed||options.items||typeof options.clearanceFor==="function")return null;
@@ -8845,7 +8855,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // options.detached (outputCopper): a copy for outputs; the document's regions keep their canvas caches.
     if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
-    if(!options.detached){globalThis.WafflePCBPours?.release?.(previous,all);globalThis.WaffleCanvasFast?.releasePours?.(previous,all);}
+    if(!options.detached){globalThis.WafflePCBPours?.release?.(previous,all);globalThis.WaffleCanvasFast?.releasePours?.(previous,all);releaseReuse(doc);}
     return result;
   }
   // What apply(doc, defs, {...options, result}) will store, computed without touching the
