@@ -193,7 +193,7 @@ globalThis.WaffleAltiumTools = (() => {
     try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.");}
     finally {c.removeEventListener("pointermove", move); linePick = null; host.redraw();}
     if (!b) return;
-    const ok = new Set(host.selectableItems()), ids = touching(host.doc(), host.defs(), a, b, {tol:tolerance(), filter:i => ok.has(i)});
+    const hits = new Set(touching(host.doc(), host.defs(), a, b, {tol:tolerance()})), ids = host.picked(host.doc().items.filter(i => hits.has(i.id)));
     host.select(ids); info(plural(ids.length, "object") + " touching the line selected.");
   }
   async function selectConnection(physical) {

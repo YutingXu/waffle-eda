@@ -182,7 +182,7 @@ globalThis.WafflePCBEdit = (() => {
   const isUnion = g => typeof g === "string" ? g.startsWith("union:") : !!unionOf(g);
   const unionOf = i => i?.unionId || (typeof i?.groupId === "string" && i.groupId.startsWith("union:") ? i.groupId : null);
   /**
-   * Everything clicking `item` selects: its group and union, and transitively the groups and
+   * Everything picking these objects selects: their groups and unions, and transitively the groups and
    * unions of those members (a union holding one via of a fence selects the whole fence).
    */
   function closure(doc, seeds) {
@@ -196,7 +196,7 @@ globalThis.WafflePCBEdit = (() => {
     }
     return out;
   }
-  const mates = (doc, item) => closure(doc, [item]);
+  const mates = (doc, items) => closure(doc, [].concat(items));
   /** op "create" | "break" | "add". Returns {set:[[id, unionId|null]], unionId, groupId (same), message}. */
   function unionPlan(doc, ids, op, primary) {
     const s = ids instanceof Set ? ids : new Set(ids), chosen = doc.items.filter(i => s.has(i.id));

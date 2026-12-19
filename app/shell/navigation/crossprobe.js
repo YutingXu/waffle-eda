@@ -134,6 +134,9 @@ globalThis.WaffleCrossProbe = (() => {
     return highlight ? {kind:"net", net:highlight, docId:doc.id} : null;
   }
 
+  // Every net the selected objects are on (a component names none).
+  const netsOf = (doc, defs, ids) => [...new Set(doc.items.filter(i => i.kind !== "part" && ids.includes(i.id)).map(i => netOf(doc, defs, i)).filter(Boolean))];
+
   // ------------------------------------------------------------------ resolve
   function counterparts(project, from) {
     const kind = from.kind === "pcb" ? "schematic" : "pcb";
@@ -208,7 +211,7 @@ globalThis.WaffleCrossProbe = (() => {
     };
     if (doc.kind === "pcb") {
       for (const i of doc.items) {
-        if (i.kind === "track" || i.kind === "via" || i.kind === "pad" || i.kind === "polygon") {
+        if (["track", "via", "pad", "polygon", "graphic"].includes(i.kind)) {
           const row = forNet(i.net); if (row) addItem(row,i);
         } else if (!idsOnly && i.kind === "part" && i.pinNets)
           addPartPins(i,[pin=>i.pinNets?.[pin.number] ?? pin.net],pin=>Math.max(pin.w || 0,pin.h || 0,.4)/2);
@@ -478,7 +481,7 @@ globalThis.WaffleCrossProbe = (() => {
   }
 
   // ------------------------------------------------------------------ UI
-  let host = null, crossSelect = false, applying = false;
+  let host = null, crossSelect = false, applying = false, shownDoc = null;
   const overrides = new Map();   // docId → ids to show (inactive pane) and apply when it activates
   const requests = {};           // kind → the newest request waiting for the design worker
   crossSelect = C.crossSelectEnabled();
@@ -602,6 +605,10 @@ globalThis.WaffleCrossProbe = (() => {
         host.info(what + " has no match in the " + otherLabel(from?.kind) + ".");
         return false;
       }
+      if (probeTarget.parts) { // several parts: every one that is in that document
+        const to = p.documents.find(d => d.id === res.docId), ids = mirror(p, host.defs(), fromId, probeTarget.parts, res.docId, hierarchy), found = new Set(ids);
+        Object.assign(res, {ids, label:ids.length + " components", box:to.items.filter(i => found.has(i.id)).reduce((box, i) => C.union(box, C.itemBox(to, host.defs(), i)), null)});
+      }
       return go(res, keyboard, compiledHighlightScope(p, host.defs(), res.net, hierarchy));
     };
     // A part matches by link or designator. A pin or net reads the compiled project; board to sheet by net, the design
@@ -617,8 +624,9 @@ globalThis.WaffleCrossProbe = (() => {
     }, probeTarget.kind !== "part");
   }
   function probeSelection() {
-    const d = host.doc();
-    return probe(targetForSelection(d, host.defs(), host.selection(), host.highlight()));
+    const d = host.doc(), sel = host.selection(), parts = d.items.filter(i => i.kind === "part" && sel.includes(i.id)).map(i => i.id);
+    const target = targetForSelection(d, host.defs(), sel, host.highlight());
+    return probe(parts.length > 1 ? {...target, parts} : target);
   }
   function doubleClick(hit) {
     const item = hit?.item;
@@ -667,7 +675,8 @@ globalThis.WaffleCrossProbe = (() => {
     host?.info(crossSelect ? "Cross select mode on: selections mirror between schematic and board." : "Cross select mode off.");
   }
   function selectionChanged() {
-    if (!host || applying) return;
+    // A document switch reports its empty selection before the document itself: what was mirrored there waits for it.
+    if (!host || applying || host.currentId() !== shownDoc) return;
     if (!crossSelect) {if (overrides.size) {overrides.clear(); host.invalidate();} return;}
     const d = host.doc(), ids = host.selection(), want = new Set(ids);
     overrides.clear(); host.invalidate();
@@ -681,77 +690,16 @@ globalThis.WaffleCrossProbe = (() => {
     }, d.items.some(i => want.has(i.id) && i.kind !== "part"));
   }
   function documentChanged() {
-    const id = host.currentId(), ids = overrides.get(id);
-    if (!ids) return;
+    const id = shownDoc = host.currentId(), ids = overrides.get(id);
     overrides.delete(id);
     applying = true;
-    try {host.select(ids);} finally {applying = false;}
+    try {if (ids) host.select(ids);} finally {applying = false;}
     if (crossSelect) selectionChanged();
   }
 
   // ---- context menu (right-click on the canvas, Shift+F10 or the Menu key)
-  let menu = null, menuReturn = null;
-  function closeMenu(refocus = true) {
-    globalThis.WaffleContextMenu?.close?.(refocus); // integ-ctx
-    if (!menu) return;
-    const m = menu; menu = null; m.remove();
-    if (refocus) (menuReturn || host?.canvas())?.focus?.();
-    menuReturn = null;
-  }
   function openMenu(x, y, opts = {}) {
-    closeMenu(false);
-    if (!host) return null;
-    // Per-object menus (context-menu.js, lazy): loaded on the first right-click.
-    const CM = globalThis.WaffleContextMenu, L = globalThis.WaffleLazy;
-    if (CM) return CM.open(host, x, y, opts);
-    if (!opts.fallback && L?.modules?.().includes("WaffleContextMenu")) {L.need("WaffleContextMenu").then(() => openMenu(x, y, opts), () => openMenu(x, y, {...opts, fallback:true})); return null;}
-    const d = host.doc(), defs = host.defs(), sel = host.selection(), target = opts.target || targetForSelection(d, defs, sel, "");
-    const net = target?.net || (target?.kind === "net" ? target.net : "") || "";
-    const entries = [];
-    const add = (label, run, {hint = "", disabled = false} = {}) => entries.push({label, run, hint, disabled});
-    const sep = () => entries.push(null);
-    const K = globalThis.WaffleKeymap, hint = id => K?.hintKey(id, d.kind) || "";
-    add(d.kind === "pcb" ? "Show in schematic" : "Show on board", () => probe(target), {hint:hint("cross-probe"), disabled:!target});
-    if (net) {
-      add("Highlight net " + net, () => host.setHighlight(net));
-      if (globalThis.WaffleNetsPanel) add("Show net in nets panel", () => WaffleNetsPanel.reveal(net));
-    }
-    if (host.highlight()) add("Clear net highlight", () => host.setHighlight(""));
-    add(d.kind === "pcb" ? "Show in PCB list" : "Show in SCH list", () => globalThis.WafflePCBList ? WafflePCBList.open({scope:"selection"}) : host.act("pcb-list"), {hint:hint("pcb-list"), disabled:!sel.length});
-    sep();
-    for (const [id, label] of [["copy", "Copy"], ["cut", "Cut"], ["duplicate", "Duplicate"], ["rotate", "Rotate"], ["delete", "Delete"]])
-      add(label, () => host.act(id), {hint:hint(id), disabled:!sel.length});
-    sep();
-    add("Cross select mode", () => setCrossSelect(!crossSelect), {hint:crossSelect ? "On" : "Off"});
-    add("Properties", () => {globalThis.WaffleWorkbench?.revealPanel?.("properties");}, {hint:hint("toggle-right")});
-    menu = C.el("div", null, "nav-menu"); globalThis.WaffleWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Object actions");
-    const items = [];
-    for (const e of entries) {
-      if (!e) {if (menu.lastChild && menu.lastChild.tagName !== "HR") menu.append(C.el("hr")); continue;}
-      const b = C.el("button", null, "nav-menu-item"); b.type = "button"; b.setAttribute("role", "menuitem"); b.disabled = e.disabled;
-      b.append(C.el("span", e.label));
-      if (e.hint) b.append(e.hint === "On" || e.hint === "Off" ? C.el("span", e.hint) : WaffleShortcut.render(e.hint, {variant:"inline"}));
-      b.onclick = () => {closeMenu(); e.run();};
-      menu.append(b); items.push(b);
-    }
-    menu.addEventListener("keydown", ev => {
-      const live = items.filter(b => !b.disabled), at = live.indexOf(document.activeElement);
-      const k = ev.key;
-      if (k === "Escape" || k === "Tab") {ev.preventDefault(); ev.stopPropagation(); closeMenu(); return;}
-      const step = {ArrowDown:1, ArrowUp:-1}[k];
-      if (step) {ev.preventDefault(); ev.stopPropagation(); live[(at + step + live.length) % live.length]?.focus(); return;}
-      if (k === "Home" || k === "End") {ev.preventDefault(); ev.stopPropagation(); (k === "Home" ? live[0] : live.at(-1))?.focus(); return;}
-      ev.stopPropagation();
-    });
-    menu.addEventListener("focusout", ev => {if (menu && !menu.contains(ev.relatedTarget)) closeMenu(false);});
-    menu.addEventListener("mousedown", ev => ev.preventDefault());
-    document.body.append(menu);
-    const r = menu.getBoundingClientRect(), W = innerWidth, H = innerHeight;
-    menu.style.left = Math.max(4, Math.min(x, W - r.width - 4)) + "px";
-    menu.style.top = Math.max(4 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(y, H - r.height - 4)) + "px"; // below the title bar
-    menuReturn = opts.returnFocus || host.canvas();
-    items.find(b => !b.disabled)?.focus();
-    return menu;
+    globalThis.WaffleLazy.need("WaffleContextMenu").then(menu => menu.open(host, x, y, opts), error => host.info(error.message));
   }
   function openMenuForSelection() {
     const c = host.canvas(), b = c.getBoundingClientRect(), d = host.doc(), sel = host.selection();
@@ -762,7 +710,7 @@ globalThis.WaffleCrossProbe = (() => {
   }
 
   function attach(h) {
-    host = h;
+    host = h; shownDoc = h.doc()?.id;
     host.registerAction("cross-probe", probeSelection);
     host.registerAction("cross-select", () => setCrossSelect(!crossSelect));
     host.registerAction("context-menu", openMenuForSelection);
@@ -778,9 +726,8 @@ globalThis.WaffleCrossProbe = (() => {
   }
   C?.ready(attach);
 
-  return {targetAt, targetForSelection, resolve, resolveLocal, compiledNetMembers, compiledHighlightScope, baseLink, terminal, mirror, netOf, pinNet, netObjects, netObjectsBatch, schematicNets,
+  return {targetAt, targetForSelection, resolve, resolveLocal, compiledNetMembers, compiledHighlightScope, baseLink, terminal, mirror, netOf, netsOf, pinNet, netObjects, netObjectsBatch, schematicNets,
     netCandidates, withHierarchy,
     go, probe, probeSelection, doubleClick, highlightHit,
-    highlightAt: (canvas, x, y) => highlightHit(host.hit(canvas, x, y)), setCrossSelect, crossSelect:() => crossSelect, openMenu, closeMenu, attach,
-    closeMenuIfOutside(target) { if (menu && !menu.contains(target)) closeMenu(false); }};
+    highlightAt: (canvas, x, y) => highlightHit(host.hit(canvas, x, y)), setCrossSelect, crossSelect:() => crossSelect, openMenu, attach};
 })();

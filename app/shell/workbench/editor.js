@@ -1399,6 +1399,13 @@
     const items=selectedItems();
     let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
+  // What picking these objects selects: each with its whole union and group, less what the filter or a hidden layer
+  // keeps out. Every route that picks by place asks it; navHost.select takes the ids as given.
+  function picked(items){
+    const opts=lineOpts(),hits=[].concat(items??[]).filter(i=>selectable(i,opts));
+    if(!pcbEdit||!hits.some(i=>i.groupId||i.unionId))return hits.map(i=>i.id);
+    return pcbEdit.mates(doc(),hits).filter(i=>selectable(i,opts)).map(i=>i.id);
+  }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
   // cannot place them all.
@@ -2408,7 +2415,7 @@
       drag={kind:"text",id:e.pointerId,t,item:t.item,start:s,origin:p,before:null};return;
     }
     // A finger that starts on any selected object under it moves the selection (docs/design-system.md, Touch).
-    let hit=onGrip?selectedWire:e.pointerType==="touch"&&selectedIds.size?(l=>l.find(i=>selectedIds.has(i.id))||l[0])(hitList(view,doc(),p,lineOpts())):view.hit(doc(),defs,p,lineOpts());if(hit&&pcbEdit&&!pcbEdit.selectable(hit))hit=null;
+    let hit=onGrip?selectedWire:e.pointerType==="touch"&&selectedIds.size?(l=>l.find(i=>selectedIds.has(i.id))||l[0])(hitList(view,doc(),p,lineOpts())):view.hit(doc(),defs,p,lineOpts());const ids=onGrip?[hit.id]:picked(hit);if(!ids.length)hit=null;
     if(!hit){
       if(!e.shiftKey&&clearHighlight())info("Net highlight cleared.");
       const previous=new Set(selectedIds);
@@ -2422,13 +2429,13 @@
     const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.WaffleSchObjects?.resizeAt?.(hit,p,7/view.scale(),doc(),defs);
     if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null,beforePolys:schSnapshot(doc(),[hit])};setCursor("editor-gesture",gripCursor(resize.grip),{layer:"gesture"});info("Drag to size. Escape cancels.");return;}
     if(e.shiftKey){
-      const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
-      assignSelection(ids,hit.id);chromeLater("selection");draw();return;
+      const next=new Set(selectedIds),drop=next.has(hit.id);for(const id of ids)drop?next.delete(id):next.add(id);
+      assignSelection(next,hit.id);chromeLater("selection");draw();return;
     }
     const clickedMeander=pcb()&&hit.kind==="track"&&doc().lengthTuning?.meanders?.length?globalThis.WaffleLength?.meanderOfItem?.(doc(),hit,p,true):null;
     if(!selectedIds.has(hit.id)){
       activeMeanderId=clickedMeander;
-      if(hit.groupId||hit.unionId){assignSelection((pcbEdit?.mates?pcbEdit.mates(doc(),hit):doc().items.filter(i=>i.groupId===hit.groupId)).filter(i=>selectable(i)).map(i=>i.id),hit.id);chromeLater("selection");draw();}
+      if(ids.length>1){assignSelection(ids,hit.id);chromeLater("selection");draw();}
       else choose(hit.id);
     }
     else {selected=hit.id;if(clickedMeander&&clickedMeander!==activeMeanderId){activeMeanderId=clickedMeander;chromeLater("selection");}else{chromeTools=true;viewsLater();}if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
@@ -2689,8 +2696,7 @@
       navEmit("move-end");syncTools();inspect();draw();return;
     }
     if(d?.kind==="box" && d.moved && !cancel && pointer){
-      const ids=view.enclosed(doc(),defs,boxOf(d.origin,pointer),lineOpts()).filter(i=>!pcbEdit||pcbEdit.selectable(i)).map(i=>i.id);
-      assignSelection([...d.previous,...ids]);inspect();
+      assignSelection([...d.previous,...picked(view.enclosed(doc(),defs,boxOf(d.origin,pointer),lineOpts()))]);inspect();
     }
     if(d?.before){
       if(cancel){
@@ -2938,7 +2944,7 @@
         if(routeSession){finishRoute();info("Click to start another route, or Escape to select.");return;}
         if(tool==="route"&&chain.length){commitRoute();if(tool==="route")info(pcb()?"Click to start another route, or Escape to select.":"Click a pin to start another wire, or Escape to select.");return;}
         if(tool==="sch-place"&&globalThis.WaffleSchObjects?.finish()){info("Placed. Click to start another, or Escape to select.");return;}
-        endDrag(true);setTool("select");choose(null);return;
+        {const held=!!drag;endDrag(true);setTool("select");if(!held)choose(null);return;}
       case "deselect":setTool("select");choose(null);return;
       case "fit-document":case "fit-objects":{
         const scope=action==="fit-document"?"document":pcb()?"board":"objects";
@@ -3034,7 +3040,7 @@
       case "nudge":nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid);return;
       case "place-at-pointer":{
         pointer=param??pointerHere();clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));return;}
-      case "select-at-pointer":choose(view.hit(doc(),defs,pointerHere(),lineOpts())?.id||null);return;
+      case "select-at-pointer":assignSelection(picked(view.hit(doc(),defs,pointerHere(),lineOpts())));chromeLater("selection");draw();return;
       case "tool-properties":{
         if(!pcb()&&globalThis.WaffleSchPlace?.popover(placeCtx()))return;
         globalThis.WaffleWorkbench?.revealPanel?.("properties");syncTools();
@@ -3332,7 +3338,7 @@
     isStarter:()=>starter,setPref(k,v){if(k==="pcb.trackWidth"){if(!routeWidthSet&&v>0)routeWidth=+v;return true;}v=!!v;if(k==="routing.liveReturnPath"){globalThis.WaffleNavCommon?.setChecked?.("return-path-live",v);if(v&&routeSession&&!globalThis.WaffleReturnPath)WaffleLazy.need("WaffleReturnPath").then(()=>draw(),()=>{});else draw();return true;}if(k==="schematic.hopOvers"){const d=doc();if(d?.kind==="schematic"&&!!d.hopOvers!==v)edit(()=>{if(v)d.hopOvers=true;else delete d.hopOvers;},undefined,[{doc:d,items:[],fields:["hopOvers"]}]);return true;}if(k==="pcb.rerouteOnDrag")dragPrefs.enabled=v;else if(k==="pcb.smartGuides")smartGuides=v;else if(k==="pcb.designatorsFollow")designatorFollow=v;else if(k==="pcb.showRatsnest"){if(showUnrouted!==v){showUnrouted=v;inspect();draw();navEmit("unrouted");}}else if(k==="pcb.hud"){if(pcbEdit?.state&&!!pcbEdit.state.hud!==v)pcbEdit.act("hud");}else return false;syncTools();return true;},
     highlight:()=>highlight,highlightMembers:schematicHighlight,highlightSelected:()=>!!highlight&&highlightSelectionVersion===selectionVersion,setHighlight,clearHighlight:()=>clearHighlight(),
     // altium-keys.js: point picks, hit tests in world coordinates and the live router's presets.
-    pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()).filter(i=>selectable(i)),
+    pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()),picked,
     selectableItems:()=>doc().items.filter(i=>selectable(i)),beginStickyMove,drag:()=>drag,dragPreview:()=>dragPreview,setLayer:v=>setActiveLayer(v),
     routeTool:()=>routeSession?{presets:()=>routeSession?.presets?.()||null,state:()=>routeSession?.state||{},
       refresh(){routePointer=null;draw();},
