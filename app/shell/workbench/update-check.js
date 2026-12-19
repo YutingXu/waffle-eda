@@ -201,7 +201,7 @@ globalThis.WaffleUpdate = (() => {
     if (!sig.ok) throw Error("The release manifest is not signed, so it was ignored.");
     const body = await bytesOf(doc);
     let text = null;
-    try { text = signatureText(utf8(await bytesOf(sig))); } catch {}
+    try { text = signatureText(utf8(await bytesOf(sig))); } catch {} // silent: probe (unreadable text is refused below)
     if (!text || !verify(body, b64(text), key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
     const manifest = readManifest(body);
     // signed: the exact bytes and signature, for a host that checks them itself before installing.
@@ -257,7 +257,7 @@ globalThis.WaffleUpdate = (() => {
   async function installer(version, o = {}) {
     const h = o.host || G.WaffleHost;
     if (!h?.capabilities?.installUpdate) return null;
-    try { return await h.updateCapability(version); } catch { return null; }
+    try { return await h.updateCapability(version); } catch { return null; } // silent: probe (no answer offers Download)
   }
   // Only on click of a version the user was shown: the host checks the signed manifest and the bytes
   // again, asks to restart (Save All first), and answers {outcome: "restarting" | "cancelled" | "download", reason?}.
