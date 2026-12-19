@@ -188,8 +188,9 @@ globalThis.WaffleDragReroute = (() => {
       conns.push({id:it.id, owner:t.owner, items:ch.items, pts, ends:ch.ends, cum:ch.cum, fixed:ch.fixed, li:C.layerIndex(it.layer), layer:it.layer, width:it.width || 0, hw:(it.width || 0) / 2,
         net:rec.net, netName:it.net || "", corner, base, arcR, pad:t.pads[t.ends[0] ? 0 : 1], ctx:null, res:null, prio:0, unit:null, live:false, cut:null, start:null});
     }
-    const ends = o.ends || conns.map(c => ({item:c.items[0].item, reversed:c.items[0].rev, layer:c.layer, pad:c.pad}));
-    const left = C.leftBehind(ends, new Set([...conns, ...rigidChains].flatMap(c => c.items.map(x => x.item.id))));
+    const carried = rigidChains.flatMap(c => c.items.map(x => x.item));
+    const ends = o.ends || [...conns.map(c => ({item:c.items[0].item, reversed:c.items[0].rev, layer:c.layer, pad:c.pad})), ...carried.map(item => ({item}))];
+    const left = C.leftBehind(ends, new Set([...conns.flatMap(c => c.items.map(x => x.item.id)), ...carried.map(i => i.id)]));
     // Kill the copper that moves or is replaced; it is re-added, shifted or re-routed, on each plan.
     const killed = [];
     const kill = k => { const r = W.owners[k]; for (let f = r.first, e = f + r.count; f < e; f++) if (!(W.dead[f] & 5)) { W.dead[f] |= 4; killed.push(f); } };
@@ -803,6 +804,7 @@ globalThis.WaffleDragReroute = (() => {
       },
       lengthLabels:() => lengthLabels(false),
       get alive() { return alive; },
+      carried:carried.map(i => i.id),   // the tracks between the dragged objects, which move with them
       world:W
     };
     current = api;

@@ -342,7 +342,7 @@
   "packages/pcb-editing/layer-sets.js|dependency": 2,
   "packages/pcb-editing/pcb-appearance.js|catch": 6,
   "packages/pcb-editing/pcb-draw.js|catch": 20,
-  "packages/pcb-editing/pcb-edit.js|catch": 9,
+  "packages/pcb-editing/pcb-edit.js|catch": 8,
   "packages/pcb-editing/pcb-layer-bar.js|dependency": 5,
   "packages/pcb-editing/pcb-list.js|dependency": 9,
   "packages/pcb-editing/pcb-selection-inspector.js|dependency": 3,

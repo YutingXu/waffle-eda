@@ -48,13 +48,14 @@ module.exports = async function run(browser) {
     const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
     const state = () => page.evaluate(() => ({items: JSON.parse(JSON.stringify(WaffleNavHost.doc().items)), steps: WaffleNavHost.undoSteps().history.length, status: document.querySelector("#status").textContent}));
     const select = ids => page.evaluate(ids => { WaffleNavHost.select(ids, ids[0]); WaffleNavHost.canvas().focus(); }, ids);
-    async function open(items, selection = items.map(i => i.id)) {
-      await page.evaluate(async ({items, def}) => {
+    async function open(items, selection = items.map(i => i.id), plane = "") {
+      await page.evaluate(async ({items, def, plane}) => {
         const project = Waffle.project("Turns", [def]), d = project.documents.find(x => x.kind === "pcb");
         Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items});
+        for (const l of d.stackup.layers) if (/^Inner/.test(l.key || "") && plane) l.type = l.key === plane ? "Plane" : "Signal";
         await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(d.id);
         const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 14}); WaffleNavHost.redraw();
-      }, {items: JSON.parse(JSON.stringify(items)), def: DEF});
+      }, {items: JSON.parse(JSON.stringify(items)), def: DEF, plane});
       await page.waitForFunction(ids => { WaffleNavHost.select(ids, ids[0]); return WaffleNavHost.selection().length === ids.length; }, selection);
       await frame(); await select(selection);
     }
@@ -167,6 +168,45 @@ module.exports = async function run(browser) {
         if (!follow) { assert.match(s.status, /2 tracks left behind/, label); assert.deepEqual(s.items.filter(i => i.kind === "track"), tracks, label + ": what is left is untouched"); }
         assert.equal(s.steps, 1, label);
       }
+    });
+    await check("two joined parts turned or flipped while dragged keep the track between them", async () => {
+      const part = (id, x, y, pinNets) => ({...KINDS.component[0], id, ref: id.toUpperCase(), x, y, pinNets}), track = (id, net, points) => ({id, kind: "track", layer: "Top", width: .2, net, points});
+      const items = [part("r1", 20, 15, {1: "A", 2: "M"}), part("r2", 27, 18, {1: "M", 2: "B"}), track("m", "M", [[21.5, 15], [24, 15], [26, 18]]), track("a", "A", [[19, 15], [10, 15]]), track("b", "B", [[28.5, 18], [40, 18]])];
+      const joined = () => page.evaluate(() => {
+        const h = WaffleNavHost, d = h.doc(), out = {};
+        for (const part of d.items.filter(i => i.kind === "part")) { const def = h.defs().get(part.def);
+          for (const pin of Waffle.pins(part, def, "pcb")) { const layer = WafflePCBAppearance.padLayer(part, def.footprint.pads.find(p => p.number === pin.number)), net = part.pinNets[pin.number];
+            (out[net] ||= []).push(d.items.some(t => t.kind === "track" && t.net === net && t.layer === layer && [t.points[0], t.points.at(-1)].some(q => Math.hypot(q[0] - pin.at[0], q[1] - pin.at[1]) < 1e-6))); } }
+        return out;
+      });
+      for (const keys of [[], ["Space"], ["Space", "Space"], ["l"], ["l", "Space"], ["l", "l"]]) {
+        const label = keys.join(" ") || "no key", flipped = keys.filter(k => k === "l").length % 2 === 1;
+        await open(items, ["r1", "r2"]); const before = (await state()).items; await move([20, 15]); await page.mouse.down(); await move([21, 16]);
+        for (const k of keys) await key(k);
+        await move([24, 20]); await page.mouse.up(); await page.waitForFunction(() => !WaffleNavHost.drag());
+        const s = await state(); assert.deepEqual(await joined(), {A: [!flipped], M: [true, true], B: [!flipped]}, label);
+        if (flipped) assert.match(s.status, /2 tracks left behind/, label);
+        assert.equal(s.steps, 1, label); await act("undo"); assert.deepEqual((await state()).items, before, label + ": undo");
+      }
+    });
+    await check("a track between dragged vias that cannot change layer is counted as left", async () => {
+      const track = {id: "m", kind: "track", layer: "Inner 1", width: .2, net: "A", points: [[20, 15], [27, 18]]};
+      await open([via("a", 20, {y: 15, net: "A"}), via("b", 27, {y: 18, net: "A"}), track], ["a", "b"], "Inner 2");
+      await move([20, 15]); await page.mouse.down(); await move([21, 16]); await key("l"); await move([24, 20]); await page.mouse.up(); await page.waitForFunction(() => !WaffleNavHost.drag());
+      const s = await state(); assert.match(s.status, /1 track left behind/); assert.deepEqual(s.items.find(i => i.id === "m"), track);
+    });
+    await check("a flip on the cursor says so, with the key that is bound", async () => {
+      const held = async run => { await open(two); await act("copy"); await act("paste"); await page.waitForFunction(() => WaffleNavHost.tool() === "paste"); await move([30, 10]); await run(); const {status} = await state(); await page.keyboard.press("Escape"); return status; };
+      assert.equal(await held(() => key("l")), "Flipped to the other side. Press L to flip it back.");
+      await page.evaluate(() => WaffleKeymap.setBindings("flip-side", []));
+      assert.equal(await held(() => act("flip-side")), "Flipped to the other side.");
+      await page.evaluate(() => WaffleKeymap.resetCommand("flip-side"));
+    });
+    await check("W in the modern shortcut set leaves a selection held by Move selection in the hand", async () => {
+      await page.evaluate(() => WaffleKeymap.setPreset("modern")); await open(two); await move([20, 20]); await act("move-selection");
+      await page.waitForFunction(() => /click the reference point/.test(document.querySelector("#status").textContent)); await page.mouse.click(...await at([20, 20])); await page.waitForFunction(() => WaffleNavHost.drag()?.sticky); await key("w");
+      const held = await page.evaluate(() => [WaffleNavHost.tool(), !!WaffleNavHost.drag()?.sticky]); await page.keyboard.press("Escape"); await page.evaluate(() => WaffleKeymap.setPreset("altium"));
+      assert.deepEqual(held, ["select", true]);
     });
     await check("a layout block on the cursor turns, flips and places; the keys leave the board's own objects alone", async () => {
       await open([{...KINDS.component[0], id: "r"}, via("v", 24)], ["r"]);

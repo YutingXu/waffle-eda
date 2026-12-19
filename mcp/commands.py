@@ -161,7 +161,7 @@ COMMANDS = {
                   dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)], group="move and align"),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
                   dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)], group="move and align"),
-    "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("pcb-edit", "teardrops", "stackup"), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
+    "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("pcb-edit", "teardrops"), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
     "set_locked": cmd("Lock or unlock objects.", "edit", ("pcb-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)], group="move and align"),
     "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("pcb-edit",),
                  dict(SEL, op={"enum": ["create", "add", "break"]}, primary=S()), ["op", needs(*TARGETS)], group="move and align"),

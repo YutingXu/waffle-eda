@@ -679,7 +679,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 {
   assert.equal(E.mirrorLayer("Inner 2", 4), "Inner 3"); assert.equal(E.mirrorLayer("Inner 1", 4), "Inner 4"); assert.equal(E.mirrorLayer("Inner 2"), "Inner 2", "unknown stack: unchanged");
   const m = E.mirrorFootprint({pads: [{number: "1", x: 1, y: 0, w: .3, h: .3, layer: "Inner 2"}, {number: "v", kind: "via", x: 0, y: 0, diameter: .3, drill: .1, fromLayer: "Top", toLayer: "Inner 1"}], shapes: []}, 4);
-  assert.equal(m.pads[0].layer, "Inner 3"); assert.deepEqual([m.pads[1].fromLayer, m.pads[1].toLayer], ["Bottom", "Inner 4"], "a Top→Inner 1 microvia becomes Bottom→Inner 4");
+  assert.equal(m.pads[0].layer, "Inner 3"); assert.deepEqual([m.pads[1].fromLayer, m.pads[1].toLayer], ["Inner 4", "Bottom"], "a Top→Inner 1 microvia becomes Inner 4→Bottom");
   const d = A.sheet("pcb", "i"); d.items.push({id: "x", kind: "via", x: 0, y: 0, fromLayer: "Top", toLayer: "Inner 4"});
   assert.equal(E.innerCount(d, new Map()), 4);
   const proj = WaffleParts.example(), b = board(proj), snap = JSON.stringify(proj);
