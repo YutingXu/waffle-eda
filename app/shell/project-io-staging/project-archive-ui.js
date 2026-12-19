@@ -261,7 +261,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     check(host.fileSession()===session,"The project changed. Review its import data again.");
     if(!R.discard(row.scopeId))return false;
     host.folderProject?.()?.markSidecarsDirty?.();
-    host.info("Import data discarded. Save All to update the project folder.");return true;
+    host.info("Import data discarded. Save all to update the project folder.");return true;
   }
   async function readProjectZIP(file,{signal,install=false,reference=false}={}) {
     check(file.size<=Z.bounds.totalBytes,"The selected ZIP exceeds the project archive size limit.");

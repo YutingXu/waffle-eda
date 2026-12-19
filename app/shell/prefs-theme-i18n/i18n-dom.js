@@ -39,7 +39,7 @@ globalThis.WaffleI18nDOM = (() => {
     {selector: ".msg-panel", namespaces: ["messages", "dfm", "status"]},
     {selector: "#inspector", namespaces: ["props", "status"]},
     {selector: ".statusbar", namespaces: ["status", "shell"]},
-    {selector: ".appbar, .pane-heading, .active-bar, .layer-bar, .editor-tabbar, .tree-folder > summary, .ui-toast, #library-dialog", namespaces: ["shell", "status"]},
+    {selector: ".appbar, .pane-heading, .active-bar, .layer-bar, .editor-tabbar, .tree-folder > summary, .ui-toast", namespaces: ["shell", "status"]},
     // Tool surfaces (WaffleShell.openTool) took over from dialogs: their own chrome is "shell" text
     // and their bodies keep the common words (Apply, Close…) the dialog scope gave them.
     {selector: ".ui-tool-surface", namespaces: ["shell"]},

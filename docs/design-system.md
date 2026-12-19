@@ -7,11 +7,11 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
 **Components.** The [UI library](ui-library.md) documents every control and pattern built from these tokens. It covers when to use each one, its markup or builder, its states and a composition guide. Its [living gallery](ui-library.md#using-the-library) renders each one. Build UI from the library, and do not add your own controls (`tests/maintenance/ui-library-lint.py`).
 
 - **Colour tokens.** `app/theme.js` (`WaffleTheme.PRESETS`) is the source of truth. Dark
-  is the `:root` block in `app/style.css`; Light, High Contrast and Classic are the blocks
+  is the `:root` block in `app/style.css`; Light, High contrast and Classic are the blocks
   in `app/shell/prefs-theme-i18n/theme.css`. `tests/editor/theme.cjs` checks that the three files agree.
   `app/vscode-theme.js` maps VS Code workbench colours onto the same tokens (its `MAP`,
   `derived()` and `TEXT` tables). The other built-in themes (Ember, Fjord, Obsidian,
-  Clearview, Soldermask, Haze, Vellum, High Contrast Light), user themes and extension
+  Clearview, Soldermask, Haze, Vellum, High contrast light), user themes and extension
   themes are `atrium-theme` documents in `app/theme-library.js`. They are applied as inline
   custom properties over the nearest CSS block; see `docs/themes.md`. A new token must
   also get a rule in `WaffleThemes.derive()`.
@@ -25,7 +25,7 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
 
 ### Semantic colours
 
-Each semantic colour has a Dark, Light, High Contrast and Classic value, and a derived or
+Each semantic colour has a Dark, Light, High contrast and Classic value, and a derived or
 explicit value in every library theme. Text colours reach WCAG AA (4.5:1) on `--panel`,
 `--chrome`, `--field` and `--menu-bg`. `tests/maintenance/css-tokens.py` checks every pair, in every
 built-in theme.

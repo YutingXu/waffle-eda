@@ -633,7 +633,7 @@ globalThis.WaffleLazy = (() => {
     "reopen-document", "focus-projects", "rename-object", "shortcuts", "cheatsheet"]);
   // Closing document tabs (doc-tabs.js): the tab menu's Close commands and the unsaved-changes prompt; idle-prefetched
   // (editor-demand.js) so each document's saved state is known.
-  register("WaffleDocTabs", {scripts: ["shell/navigation/doc-tabs.js"], css: ["shell/navigation/doc-tabs.css"], deps: ["WaffleVSKeys", "WaffleSpatialMotion"]});
+  register("WaffleDocTabs", {scripts: ["shell/navigation/doc-tabs.js"], deps: ["WaffleVSKeys", "WaffleSpatialMotion"]});
   on(["WafflePinSwap"], "pin-swap", "gate-swap", "swap-optimise");
   on(["WafflePanel"], "panelize");
   on(["WaffleAI"], "mcp");

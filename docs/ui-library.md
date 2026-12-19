@@ -731,16 +731,15 @@ These sites still draw their own face. They differ from the settled face, so mov
 
 | Family | Sites | Difference from the library |
 | --- | --- | --- |
-| Chips | `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
+| Chips | `.thp-chip` (a colour swatch, not a chip) and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
 | Avatars and overlay labels | The collaboration roster and toolbar faces (`.collab-face`, `#collab-more`, 24 px with a `currentColor` border) and Clipboard History's kind label (`.clip-kind`, over the thumbnail) | Same families as `.ui-avatar` and `.ui-overlay-label`, but not named in the 2026-11-23 decisions (proposal). |
 | Icon buttons | `.dv-tool`, `.fe-tool` | Their own sizes and radii; `.ui-icon-button` is 24 px with a 6 px radius. |
 | Empty states | 14 module `*-empty` classes listed in `polish.css`, plus about 20 more (`inventory`) with their own margins | Margins and font sizes (11 or 12 px) differ. New code uses `.ui-empty`. |
-| Search fields | `.sheet-overview-search`, `.symbol-search`; the Board Revisions change search (`.rev-controls`, placed by `workflows.css`) | Without the library field: no clear button or match count. |
+| Search fields | `.sheet-overview-search` | Without the library field: no clear button or match count. |
 | Progress | `.tut-meter` | Radius and track colour differ from `.ui-progress`. |
 | Section headers | 55 `*-head`/`*-heading` classes | Sizes and weights vary. Some sit in bordered boxes. |
 | List rows | 67 `*-row`/`*-item` classes. The Projects tree (`style.css`) and Library rows (`.lib-row`) are settled. | Heights (22–28 px), selection fills and hover rules vary. |
 | Data swatches | Datasheet display and worker sources | The lint checks the authored `.mjs` inputs and verifies the generated, ignored `datasheet-worker-source.js` bundle. PDF.js annotation colours stay in the pinned vendor source. |
-| Notices | `.lib-notice`, `.fab-alert` | Inline notices with borders and different paddings. (`.about-notice` is the About dialog's legal disclaimer paragraph, not a state notice, so it stays text.) |
 | Editable grids | `.cm-cell`, `.cm-editor`, `.rules-matrix input.is-set`, `.erc-matrix` buttons, `.erc-level` selects | Cell editors and the ERC matrix. `shell/ui/spreadsheet.css` does not cover them yet. The ERC severity colours are theme tokens (`--erc-*`), not data, so they stay in CSS rather than `--swatch`. |
 
 ## Settled faces
