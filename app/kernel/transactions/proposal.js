@@ -444,9 +444,22 @@ globalThis.WaffleProposal = (() => {
   // options.touch(owner, items, fields) is told what each operation writes: objects of a document
   // (changed, added or removed), fields of a document or of the project (owner is p), or library
   // definitions (owner null; items: the definitions changed, added or removed).
+  // A proposal keeps the board revisions' rule (revisions.js checkHistory): no frozen revision is deleted or changed
+  // except its status, and a chunk it adds is named by its content. Judged on a copy, before anything is written.
+  function checkRevisions(p, proposal, chosen) {
+    const R = globalThis.WaffleRevisions, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && o?.op === "set" && o.target === "project" &&
+      (o.path?.[0] === "revisions" || o.path?.[0] === "revisionStore"));
+    if (!ops.length) return;
+    if (!R) fail("The proposal changes the board revisions, which needs the revisions model.");
+    const copy = {revisions: clone(p.revisions), revisionStore: {}};
+    for (const o of ops) write(copy, o.path, o);
+    R.checkHistory(p.revisions, copy.revisions);
+    R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h]) => !Object.hasOwn(p.revisionStore || {}, h))));
+  }
   function apply(p, proposal, options = {}) {
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
+    checkRevisions(p, proposal, chosen);
     const {docs, items, lib} = lookup;
     const after = (list, id, value) => {
       const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1;

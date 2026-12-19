@@ -114,9 +114,9 @@ async function sharedDocumentSettings() {
     assert.throws(malformed.cli,/extension value requires/);
     await assert.rejects(malformed.plan(),/extension value requires/);
     assert.equal(savedFiles.get(path).header.sheet.size,"A4","a refused edit keeps the owned bytes");
-    // Issue 577: a folder save keeps a frozen revision. The MCP planner writes one chunk pack before the manifest, whose
-    // revisionEntries and revisionPacks settings list the revision and the pack; a revision whose chunks the session
-    // never read is refused, and so is a changed project identity (folder-save.js unsaved).
+    // Issue 577: a folder save keeps a frozen revision. The MCP planner writes the chunk pack before the manifest, whose
+    // boardRevision.<id> setting names the revision and its pack; a revision whose chunks the session never read is
+    // refused, and so is a changed project identity (folder-save.js unsaved). Every writer keeps the history rule.
     if (!useCRLF) {
       const R = WaffleRevisions, before=project(rollback.doc);
       for (const [after,wanted] of [[{...before,id:"another-project"},/id, format/],[{...before,formatVersion:"9.9"},/id, format/]]) {
@@ -135,10 +135,21 @@ async function sharedDocumentSettings() {
       const pack=Buffer.from(plan[0].data,"base64"), text=splice(F.serialize(manifest),plan[1].edits);
       const read=M.manifest(M.parse(utf8.encode(text)));
       assert.deepEqual(read.project.revisions,released.revisions);
-      assert.deepEqual(Object.keys(M.revisionPackChunks(pack,read.revisionPacks[0])),Object.keys(released.revisionStore));
+      assert.deepEqual(Object.keys(M.revisionPackChunks(pack,read.revisionPacks[0])).sort(),Object.keys(released.revisionStore).sort());
+      assert.deepEqual(read.revisionPacksOf,{[released.revisions[0].id]:read.revisionPacks});
       // A session that holds a revision whose chunks it never read cannot save it.
       const unread={...released}; delete unread.revisionStore;
-      assert.throws(()=>S.plan(saved,before,unread,manifestPath,P.diff(before,unread)),/Read the frozen revisions/);
+      assert.throws(()=>S.plan(saved,before,unread,manifestPath,P.diff(before,unread)),/has no saved frozen copy/);
+      // Saved, Rev D is never deleted or rewritten by a later save, and a root no pack holds is never written.
+      const nextRoot=M.parse(utf8.encode(text)), next={...saved,root:nextRoot,manifest:M.manifest(nextRoot)};
+      for (const edit of [q=>{q.revisions=[];},q=>{q.revisions[0].letter="Q";},q=>{q.revisions[0].notes="rewritten";}]) {
+        const after=JSON.parse(JSON.stringify(released)); edit(after);
+        assert.throws(()=>S.plan(next,released,after,manifestPath,P.diff(released,after)),/never deleted|frozen: only its status/);
+      }
+      {
+        const after=JSON.parse(JSON.stringify(released)); delete after.revisionStore; after.revisions.push({...after.revisions[0],id:"forged",letter:"F",root:"f".repeat(32)});
+        assert.throws(()=>S.plan(next,released,after,manifestPath,P.diff(released,after)),/has no saved frozen copy/);
+      }
       const draft={...before,revision:{letter:"E",status:"draft",date:"2026-12-19"}}, draftOps=P.diff(before,draft);
       assert.equal(S.unsaved(draftOps),null);
       assert.deepEqual(S.plan(saved,before,draft,manifestPath,draftOps).map(entry=>entry.path),[manifestPath]);

@@ -173,20 +173,26 @@ require("../support/async-suite.cjs")(async () => {
   // What a save writes: the chunks no kept pack holds; a pack less than half live is dropped and its live chunks rewritten.
   {
     const line = (q, h) => h.length + q.revisionStore[h].length + 2;
-    const packOf = (q, hashes) => ({ref: {sha256: RV.sha256(hashes.join()), mediaType: "application/vnd.waffle.revision-chunks",
+    const packOf = (q, hashes) => ({ref: {sha256: RV.sha256(hashes.join()), mediaType: "application/vnd.waffle.revision-chunks+gzip",
       byteLength: hashes.reduce((n, h) => n + line(q, h), 0)}, hashes});
+    const kept = plan => ({chunks: plan.chunks, keep: plan.keep, drop: plan.drop});
     const first = RV.packPlan(p);
     const live = new Set(); for (const r of RV.list(p)) RV.reach(p.revisionStore, r.root, live);
     assert.deepEqual(first.chunks.map(([h]) => h), [...live].sort());
     assert.deepEqual([first.keep, first.drop], [[], []]);
     const saved = packOf(p, first.chunks.map(([h]) => h));
-    assert.deepEqual(RV.packPlan(p, [saved]), {chunks: [], keep: [saved.ref], drop: []}, "nothing new: the pack stays and nothing is written");
+    assert.deepEqual(kept(RV.packPlan(p, [saved])), {chunks: [], keep: [saved.ref], drop: []}, "nothing new: the pack stays and nothing is written");
+    // Each revision is told the packs it reads.
+    assert.deepEqual(Object.values(RV.packPlan(p, [saved]).entries), RV.list(p).map(() => ({keep: [saved.ref.sha256], fresh: false})));
+    assert.deepEqual(Object.values(first.entries), RV.list(p).map(() => ({keep: [], fresh: true})));
     // Rev B goes (its chunks die): the saved pack keeps more than half its bytes live, so it stays.
     const q = A.clone(p); q.revisions.pop(); RV.gc(q);
-    assert.deepEqual(RV.packPlan(q, [saved]), {chunks: [], keep: [saved.ref], drop: []});
+    assert.deepEqual(kept(RV.packPlan(q, [saved])), {chunks: [], keep: [saved.ref], drop: []});
     // A pack that is mostly dead goes, and its live chunks move into the save's new pack.
-    const extra = Object.keys(p.revisionStore).slice(0, 3), mostlyDead = {...packOf(p, extra), ref: {...packOf(p, extra).ref, byteLength: 10 ** 7}};
-    const plan = RV.packPlan(p, [mostlyDead]);
+    const extra = Object.keys(p.revisionStore).slice(0, 3), withDead = A.clone(p), dead = [];
+    for (let i = 0; i < 40; i++) { const t = "v" + JSON.stringify("dead " + i + " ".repeat(2000)); const h = RV.chunkHash(t); withDead.revisionStore[h] = t; dead.push(h); }
+    const mostlyDead = packOf(withDead, [...extra, ...dead]);
+    const plan = RV.packPlan(withDead, [mostlyDead]);
     assert.deepEqual([plan.keep, plan.drop], [[], [mostlyDead.ref]]);
     assert.deepEqual(plan.chunks.map(([h]) => h), [...live].sort(), "every live chunk is in the new pack");
     // A chunk a revision reaches but the store lacks: nothing is planned, so no manifest names a revision no pack holds.
@@ -266,6 +272,75 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([rel.revision, rel.status, RV.working(q).letter], ["5", "released", "6"],
       "a parked draft is released where it is and the open one stays open; a deleted draft's label, never released, is free again");
     save();
+    // A parked draft's chunks gone (its pack missing): it is unavailable; it can still be deleted, not opened.
+    RV.headless("new_revision", q, {});
+    const parked = RV.list(q).find(r => r.status === "draft");
+    q.revisionsUnavailable = [{id: parked.id, letter: parked.letter, reason: "its frozen copy is missing."}];
+    assert.throws(() => RV.switchTo(q, parked.letter), /unavailable: its frozen copy is missing/);
+    assert.throws(() => RV.newFrom(q, parked.letter), /unavailable/);
+    RV.remove(q, parked.letter); delete q.revisionsUnavailable; save();
+    // The history rule holds for drafts too: a draft may go or change, a released revision may not.
+    RV.checkHistory([{...parked}], []);
+    assert.throws(() => RV.checkHistory(RV.list(q).filter(r => r.status === "released"), []), /never deleted/);
+  }
+
+  // ------------------------------------------------------------ the rule every writer keeps (review P1)
+  {
+    const before = A.clone(p.revisions), change = fn => { const after = A.clone(before); fn(after); return () => RV.checkHistory(before, after); };
+    assert.throws(change(x => x.splice(0)), /never deleted/, "a released revision cannot be removed");
+    assert.throws(change(x => { x[0].letter = "Q"; }), /frozen: only its status/);
+    assert.throws(change(x => { x[0].notes = "rewritten"; }), /frozen: only its status/);
+    assert.throws(change(x => { x[0].root = "f".repeat(32); }), /frozen: only its status/);
+    assert.throws(change(x => { x[0].status = "draft"; }), /frozen: only its status/);
+    change(x => { x[0].status = "obsolete"; })();
+    change(x => { x.push({id: "new", letter: "Z", status: "released", root: "0".repeat(32)}); })();
+    assert.throws(() => RV.checkChunks({["0".repeat(32)]: "v1"}), /not named by its content/);
+    RV.checkChunks({[RV.chunkHash("v1")]: "v1"});
+    // A proposal that deletes or rewrites one is refused before anything is written.
+    require(require("../support/app-source-paths.cjs").appFile("proposal.js")); const P = globalThis.WaffleProposal;
+    for (const edit of [q => { q.revisions = []; }, q => { q.revisions[0].letter = "Q"; }, q => { q.revisions[0].root = "f".repeat(32); }]) {
+      const q = A.clone(p), after = A.clone(p); edit(after);
+      const ops = P.diff(q, after);
+      assert.ok(ops.length, "the proposal has an edit");
+      assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops}), /never deleted|frozen: only its status/);
+      assert.equal(RV.canon(q.revisions), RV.canon(p.revisions), "nothing was written");
+    }
+    // ...even with the chunks not read yet (a folder project).
+    {
+      const q = A.clone(p); delete q.revisionStore;
+      const after = A.clone(q); after.revisions[0].root = "f".repeat(32);
+      assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /frozen: only its status/);
+    }
+    // Obsolete through a proposal is allowed.
+    {
+      const q = A.clone(p), after = A.clone(p); after.revisions[0].status = "obsolete";
+      P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)});
+      assert.equal(q.revisions[0].status, "obsolete");
+    }
+  }
+  // A label longer than eight characters says so.
+  assert.throws(() => RV.newFrom(A.clone(p), null, {letter: "REVISION9", replaceDraft: true}), /longer than 8 characters/);
+  // Revisions this build cannot read: listed with the reason, their letters taken, never shown as a design.
+  {
+    const q = A.clone(p);
+    q.revisionsUnavailable = [{id: q.revisions[0].id, letter: "A", reason: "its frozen copy is missing."}, {letter: "K", reason: "Made by a newer Waffle (waffle-revision-9)."}];
+    assert.throws(() => RV.designOf(q, "A"), /Rev A is unavailable: its frozen copy is missing/);
+    assert.deepEqual(RV.summary(q).unavailable.map(x => x.letter), ["A", "K"]);
+    assert.throws(() => RV.newFrom(q, null, {letter: "K", replaceDraft: true}), /already exists/);
+    const plan = RV.packPlan(q, []);
+    assert.ok(!(q.revisions[0].id in plan.entries), "an unavailable revision keeps its saved packs");
+  }
+  // Recovery: the folder's frozen revisions stay as saved (a status change survives), one only the draft names whose
+  // chunks are gone is left out, and the rest is recovered.
+  {
+    const saved = A.clone(p.revisions), q = A.clone(p);
+    q.revisions[0].status = "obsolete"; q.revisions[0].notes = "tampered";
+    q.revisions.push({id: "lost", letter: "Z", status: "released", root: "e".repeat(32), date: "2026-12-01"});
+    assert.deepEqual(RV.recover(q, saved), ["Z"]);
+    assert.deepEqual(q.revisions.map(r => [r.letter, r.status, r.notes ?? null]), saved.map((r, i) => [r.letter, i ? r.status : "obsolete", r.notes ?? null]));
+    const r = A.clone(p); r.revisions.shift();
+    assert.deepEqual(RV.recover(r, saved), []);
+    assert.equal(r.revisions.length, saved.length, "a revision saved after the draft was written comes back");
   }
 
   // ------------------------------------------------------------ validation

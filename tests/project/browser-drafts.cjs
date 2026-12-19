@@ -19,8 +19,9 @@ const {folderHost} = require("../support/browser-folder-host.cjs");
 
 const repo = path.resolve(__dirname, "../..");
 const LIVE = "Leave the live session to start, open or delete a draft: it would change the design of everyone in the session.";
+const GZIP = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]);
 const packsOf = dir => fs.existsSync(path.join(dir, "assets")) ?
-  fs.readdirSync(path.join(dir, "assets")).filter(name => fs.readFileSync(path.join(dir, "assets", name)).subarray(32, 33).toString() === " ") : [];
+  fs.readdirSync(path.join(dir, "assets")).filter(name => fs.readFileSync(path.join(dir, "assets", name)).subarray(0, 10).equals(GZIP)) : [];
 
 require("../support/async-suite.cjs")(async () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "waffle-drafts-")));
@@ -163,8 +164,10 @@ require("../support/async-suite.cjs")(async () => {
 
     // Save all, and a fresh window: two parked drafts, each opening with its own design.
     await saveAll(page);
-    const packs = packsOf(dir).length;
-    assert.ok(packs >= 1, "the drafts are saved as chunk packs");
+    assert.ok(packsOf(dir).length >= 1, "the drafts are saved as chunk packs");
+    const settings = fs.readFileSync(manifest, "utf8").split("\n").filter(Boolean).map(JSON.parse).filter(r => r.key?.startsWith("boardRevision."));
+    assert.deepEqual(settings.map(r => r.value.entry.letter + " " + r.value.entry.status), ["A draft", "B released", "C draft"], "one setting per revision, parked drafts too");
+    assert.ok(settings.every(r => r.value.packs.every(ref => packsOf(dir).includes(ref.sha256))), "every pack a revision names is there");
     page = await open();
     assert.deepEqual(await state(page), {open: "D draft", list: ["A draft", "B released", "C draft"]});
     await act(page, "revisions");

@@ -6866,7 +6866,7 @@
                 ],
                 "properties": {
                   "key": {
-                    "const": "revisionEntries"
+                    "pattern": "^boardRevision\\."
                   }
                 }
               },
@@ -6874,147 +6874,159 @@
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "id",
-                        "letter",
-                        "status",
-                        "root"
-                      ],
-                      "properties": {
-                        "id": {
-                          "$ref": "#/$defs/id"
-                        },
-                        "letter": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "status": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "date": {
-                          "type": "string"
-                        },
-                        "released": {
-                          "type": "string"
-                        },
-                        "notes": {
-                          "type": "string"
-                        },
-                        "from": {
-                          "type": "string"
-                        },
-                        "root": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{32}$"
-                        },
-                        "stored": {
-                          "type": "object",
+                    "type": "object",
+                    "required": [
+                      "format"
+                    ],
+                    "properties": {
+                      "format": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "order": {
+                        "type": "string"
+                      }
+                    },
+                    "allOf": [
+                      {
+                        "if": {
+                          "required": [
+                            "format"
+                          ],
                           "properties": {
-                            "chunks": {
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 9007199254740991
+                            "format": {
+                              "const": "waffle-revision-1"
+                            }
+                          }
+                        },
+                        "then": {
+                          "type": "object",
+                          "required": [
+                            "order",
+                            "entry",
+                            "packs"
+                          ],
+                          "properties": {
+                            "order": {
+                              "type": "string"
                             },
-                            "bytes": {
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 9007199254740991
-                            }
-                          }
-                        },
-                        "checks": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "required": [
-                              "id",
-                              "status"
-                            ],
-                            "properties": {
-                              "id": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "status": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "summary": {
-                                "type": "string"
+                            "entry": {
+                              "type": "object",
+                              "required": [
+                                "id",
+                                "letter",
+                                "status",
+                                "root"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "$ref": "#/$defs/id"
+                                },
+                                "letter": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "date": {
+                                  "type": "string"
+                                },
+                                "released": {
+                                  "type": "string"
+                                },
+                                "notes": {
+                                  "type": "string"
+                                },
+                                "from": {
+                                  "type": "string"
+                                },
+                                "root": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-f]{32}$"
+                                },
+                                "stored": {
+                                  "type": "object",
+                                  "properties": {
+                                    "chunks": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "bytes": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  }
+                                },
+                                "checks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "status"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "summary": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "overrides": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "required": [
+                                      "check",
+                                      "reason"
+                                    ],
+                                    "properties": {
+                                      "check": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "reason": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "outputs": {
+                                  "type": "string"
+                                },
+                                "release": {
+                                  "type": "string"
+                                }
                               }
-                            }
-                          }
-                        },
-                        "overrides": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "required": [
-                              "check",
-                              "reason"
-                            ],
-                            "properties": {
-                              "check": {
-                                "type": "string",
-                                "minLength": 1
+                            },
+                            "packs": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/$defs/assetRef"
                               },
-                              "reason": {
-                                "type": "string"
-                              }
+                              "uniqueItems": true,
+                              "maxItems": 64,
+                              "description": "The chunk packs this revision reads. A pack of media type application/vnd.waffle.revision-chunks+gzip is the deterministic gzip of one line per chunk: a 32-hex hash, a space and the chunk text, sorted by hash."
                             }
                           }
-                        },
-                        "outputs": {
-                          "type": "string"
-                        },
-                        "release": {
-                          "type": "string"
                         }
                       }
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "key"
-                ],
-                "properties": {
-                  "key": {
-                    "const": "revisionPacks"
-                  }
-                }
-              },
-              "then": {
-                "type": "object",
-                "properties": {
-                  "value": {
-                    "type": "array",
-                    "items": {
-                      "allOf": [
-                        {
-                          "$ref": "#/$defs/assetRef"
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "mediaType": {
-                              "const": "application/vnd.waffle.revision-chunks"
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    "uniqueItems": true
+                    ]
                   }
                 },
-                "description": "Immutable chunk packs, each an asset: one line per chunk, a 32-hex hash, a space and the chunk text."
+                "description": "A board revision: its record and the chunk packs it reads."
               }
             }
           ]

@@ -87,9 +87,9 @@ treats the junction as manual. [Physical project](../tests/fixtures/format-2/aut
 
 ## Board revisions
 
-Board revisions are two project settings, `revisionEntries` and `revisionPacks`, and the chunk packs they list ([Board revisions](format-2.md#board-revisions)). They need no new record kind and leave the manifest at 2.0, so every released reader and native host writes the project. Releases 0.8.0 to 0.8.7 keep both settings as they are through their own edits and carry the packs in a ZIP; they show no frozen revision. A release those versions saved is a `release` row with a snapshot asset: readers keep it byte for byte, read its letter only, never convert it, and no new revision takes its letter.
+Each board revision is one project setting, `boardRevision.<id>`, tagged `waffle-revision-1`, which names the deterministic-gzip chunk packs it reads ([Board revisions](format-2.md#board-revisions)). No 0.8.x reader is keyed to these names. They need no new record kind and leave the manifest at 2.0, so every released reader and native host writes the project. Releases 0.8.0 to 0.8.7 keep the settings as they are through their own edits and carry the packs in a ZIP; they show no frozen revision. A later Waffle that changes a revision's shape uses a new tag: this one then shows that revision as unavailable, keeps its letter and its setting, and opens the project. A release those versions saved is a `release` row with a snapshot asset: readers keep it byte for byte, read its letter only, never convert it, and no new revision takes its letter.
 
-The immutable `revisions` project has Rev A and Rev B released, each with its own chunk pack (B's holds only the chunks A's lacks), and Rev C as the working draft. The independent reader rebuilds both designs from the packs. [Physical project](../tests/fixtures/format-2/revisions)
+The immutable `revisions` project has Rev A and Rev B released, with Rev A in one pack and Rev B reading that pack and its own (which holds only the chunks A's lacks), and Rev C as the working draft. The independent reader rebuilds both designs from the packs. [Physical project](../tests/fixtures/format-2/revisions)
 
 ## Butter optional project metadata
 

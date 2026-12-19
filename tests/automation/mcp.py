@@ -546,7 +546,7 @@ class HeadlessToolTests(HeadlessFixture):
 
     def test_folder_project_keeps_a_released_revision(self):
         """Issue 577: a released revision survives the save. Release in plan mode previews it; in write mode the manifest
-        gains the revisionEntries and revisionPacks settings, and one chunk pack is written under assets/. Reading it again
+        gains its boardRevision.<id> setting, and one chunk pack is written under assets/. Reading it again
         lists Rev D, and a second release writes a second pack with the chunks the first lacks only. compare_revisions
         reads the packs on demand. A pipeline that releases and a reviewed proposal that holds a release plan and apply."""
         self.start("--allow-write")
@@ -554,7 +554,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(listed()["revisions"], [])
         overrides = [{"check": c, "reason": "issue 577"} for c in ("drc", "erc", "bom", "variants", "outputs")]
         release = lambda letter: {"command": "release_revision", "args": {"letter": letter, "notes": "Engineering archive", "overrides": overrides}}
-        packs = lambda: sorted(p.name for p in (self.dir / "assets").glob("*") if p.read_bytes()[:33].decode("ascii", "replace")[32:33] == " ")
+        packs = lambda: sorted(p.name for p in (self.dir / "assets").glob("*") if p.read_bytes()[:10] == bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255]))
         planned = self.tool("run_command", dict(release("D"), mode="plan"), timeout=120)
         self.assertGreater(planned["changes"], 0)
         self.assertEqual(authored_files(self.dir), self.fixture, "a plan writes nothing")
@@ -563,8 +563,8 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(written["untrusted_design_text"]["revision"], "D")
         manifest = self.path.read_text(encoding="utf-8")
         self.assertTrue(manifest.startswith('{"kind":"project","formatVersion":"2.0"'), "the manifest stays 2.0")
-        self.assertIn('"key":"revisionEntries"', manifest)
-        self.assertIn('"key":"revisionPacks"', manifest)
+        self.assertIn('"key":"boardRevision.', manifest)
+        self.assertIn('"format":"waffle-revision-1"', manifest)
         first = packs()
         self.assertEqual(len(first), 1, "one chunk pack")
         state = listed()
@@ -579,6 +579,10 @@ class HeadlessToolTests(HeadlessFixture):
         second = packs()
         self.assertEqual(len(second), 2, second)
         self.assertTrue(set(first) <= set(second), "the first pack is kept as it is")
+        [added] = set(second) - set(first)
+        self.assertLess((self.dir / "assets" / added).stat().st_size, (self.dir / "assets" / first[0]).stat().st_size * 0.8,
+                        "the second pack holds only what changed")
+        self.assertNotIn("unavailable", listed(), "every pack reads")
         self.assertEqual([r["letter"] for r in listed()["revisions"]], ["D", "E"])
         self.assertIn("identical", self.tool("run_command", {"command": "compare_revisions", "args": {"before": "D", "after": "E"}}, timeout=120))
         # A pipeline that releases, and a reviewed proposal that holds a release, plan and apply.
@@ -615,7 +619,66 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(write("delete_revision", revision="C")["untrusted_design_text"], {"deleted": "C"})
         self.assertEqual(drafts(), ("A", [("B", "released")]), "the open draft stays open")
         self.assertTrue(self.tool("run_command", {"command": "compare_revisions", "args": {"before": "B"}}, timeout=120)["identical"] is not None)
-        self.assertIn('"key":"revisionEntries"', self.path.read_text(encoding="utf-8"))
+        self.assertEqual(self.path.read_text(encoding="utf-8").count('"key":"boardRevision.'), 2, "B released and A, the open draft, has no setting")
+        self.assertNotIn("unavailable", listed())
+    def test_folder_project_released_revisions_are_immutable(self):
+        """Review of #577, P1: after a real release, a reviewed proposal that deletes the released revision, or rewrites
+        its label, notes or root, is refused in write mode and the folder keeps it as released."""
+        self.start("--allow-write")
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        saved = self.path.read_bytes()
+        entries = read_design(self.path)["revisions"]
+        for after in ([], [dict(entries[0], letter="Q")], [dict(entries[0], notes="rewritten")], [dict(entries[0], root="f" * 32)]):
+            prop = self.tool("run_command", {"command": "set_revision_status", "args": {"revision": "D", "status": "obsolete"}})
+            path = Path(prop["proposal_file"])
+            proposal = json.loads(path.read_text())
+            proposal["ops"] = [{"op": "set", "target": "project", "path": ["revisions"], "before": entries, "after": after}]
+            path.write_text(json.dumps(proposal))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            refused = self.request("tools/call", {"name": "apply_proposal", "arguments": {"file": path.name, "mode": "write",
+                                   "proposal_sha256": digest, "source_sha256": revision(self.path)}}, 180)["result"]
+            self.assertTrue(refused.get("isError"), after)
+            self.assertRegex(refused["content"][0]["text"], "never deleted|frozen: only its status")
+            self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
+        # Obsolete stays the way to retire it.
+        self.tool("run_command", {"command": "set_revision_status", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"revision": "D", "status": "obsolete"}}, timeout=120)
+        self.assertEqual([(r["letter"], r["status"]) for r in read_design(self.path)["revisions"]], [("D", "obsolete")])
+
+    def test_folder_project_damaged_revision_pack(self):
+        """Review of #577, P3: a missing or damaged chunk pack leaves that revision unavailable; every other tool works,
+        list_revisions says why, and the next release still saves."""
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        header = bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255])
+        for damage in ("missing", "damaged"):
+            with self.subTest(damage):
+                self.setUp()
+                self.start("--allow-write")
+                self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                          "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+                self.stop_server()
+                [pack] = [p for p in (self.dir / "assets").glob("*") if p.read_bytes()[:10] == header]
+                if damage == "missing":
+                    pack.unlink()
+                else:
+                    raw = bytearray(pack.read_bytes()); raw[40] ^= 1; pack.write_bytes(bytes(raw))
+                self.start("--allow-write")
+                self.assertGreater(len(self.tool("list_documents", {})["documents"]), 0, "the project opens")
+                listed = self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]
+                self.assertEqual([r["letter"] for r in listed["revisions"]], ["D"])
+                self.assertEqual(listed.get("unavailable", []), [], "unavailable is known once a command reads the packs")
+                compared = self.request("tools/call", {"name": "run_command", "arguments": {"command": "compare_revisions", "args": {"before": "D"}}}, 120)["result"]
+                self.assertTrue(compared.get("isError"))
+                self.assertIn("Rev D is unavailable: its frozen copy", compared["content"][0]["text"])
+                listed = self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]
+                self.assertIn(damage, listed["unavailable"][0]["reason"])
+                self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"letter": "E"}}, timeout=60)
+                self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                          "args": {"letter": "E", "overrides": overrides}}, timeout=120)
+                self.assertEqual([r["letter"] for r in read_design(self.path)["revisions"]], ["D", "E"], "D is kept, E saved")
+                self.stop_server()
 
     def test_add_items_accepts_the_items_it_describes(self):
         """Closed beta 0.8.5, B3: the smallest item of every kind, as add_items' own description gives it, is accepted."""

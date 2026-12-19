@@ -1503,9 +1503,13 @@ globalThis.WaffleHeadless = (() => {
   function adoptRevisionStore(a) {
     const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
     if (!S.base || folder?.version !== S.digest || a.digest !== S.digest) fail("The folder snapshot differs from the current edit base.");
-    const read = folder.revisionStore || {};
+    const read = folder.revisionStore || {}, away = folder.unavailable || [];
     folder.revisionStore = null;
-    for (const p of [S.base, S.work]) if (p) p.revisionStore = Object.fromEntries(Object.entries({...read, ...p.revisionStore}).sort(([x], [y]) => x < y ? -1 : 1));
+    for (const p of [S.base, S.work]) if (p) {
+      p.revisionStore = {...read, ...p.revisionStore};
+      const kept = (p.revisionsUnavailable || []).filter(x => !x.id);
+      if (kept.length || away.length) p.revisionsUnavailable = [...kept, ...away];
+    }
     S.baseCache.clear(); touched();
     return {chunks: Object.keys(S.base.revisionStore).length};
   }

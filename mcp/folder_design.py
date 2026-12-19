@@ -189,12 +189,23 @@ class FolderProject:
         return body, head["source_sha256"]
 
     def revision_store(self, packs):
-        """Feed the verified version's frozen revision chunk packs to the engine, each as it was when the version was read."""
+        """Feed the verified version's frozen revision chunk packs to the engine. Opening reads none of them (each is named
+        by its content, so the manifest read with the version fixes them). A pack that is missing or fails its digest
+        leaves the revisions that read it unavailable, not the project (folder-project.js revisionPack)."""
+        manifest = self.files.path.name
         with self.files.snapshot() as (read, seen):
+            read(manifest)
+            if seen[manifest] != self.last["read_set"].get(manifest):
+                raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [manifest])
             for ref in packs:
-                raw = read(ref["path"])
-                if seen[ref["path"]] != self.last["read_set"].get(ref["path"]):
-                    raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [ref["path"]])
+                try:
+                    raw = read(ref["path"])
+                except FolderError as error:
+                    # A host refuses an asset whose bytes are not the ones its name gives (a conflict on that path).
+                    if error.state == "conflict" and list(error.paths) != [ref["path"]]:
+                        raise
+                    self.run("revision_pack", sha256=ref["sha256"], missing="damaged" if error.state == "conflict" else "missing")
+                    continue
                 self.run("revision_pack", raw, sha256=ref["sha256"])
         self.revisions_read = True
 
