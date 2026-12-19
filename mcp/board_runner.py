@@ -426,6 +426,10 @@ def load_jsc():
         names = ["/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore"]
     elif sys.platform.startswith("linux"):
         names = [ctypes.util.find_library("javascriptcoregtk-" + version) for version in ("6.0", "4.1", "4.0")]
+    # The execution time limit must reach compiled code. JavaScriptCore's default, a signal sent to the
+    # running thread, never arrives in some host processes (python.org's hardened build on macOS 27), so an
+    # endless loop ran for ever. Polled traps are checked by the code itself and work in every host.
+    os.environ.setdefault("JSC_usePollingTraps", "1")
     for name in filter(None, names):
         try:
             return c.CDLL(name)
