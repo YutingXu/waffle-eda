@@ -392,10 +392,8 @@ globalThis.WaffleFolderProjectUI = (() => {
       ctx.info(session.initialDiagnostic || (session.readOnly ? "This Waffle folder is read-only." : "Opened " + session.project.name));
       // Say now, not when the import reports first load, if the project opens without one of its import records.
       if (session.hasImportIndexes()) (async () => {
-        const archive = await WaffleLazy.need("WaffleProjectArchiveUI");
-        const lease = await session.readLease({purpose:"import records"});
-        try { await archive.checkSidecars({host:ctx.host(),refs:session.importIndexes(),lease}); }
-        finally { await lease.release(); }
+        const lost = await session.probeImportRecords();
+        if (lost.length && ctx.session() === session) await (await WaffleLazy.need("WaffleProjectArchiveUI")).announceUnreadable(ctx.host(),lost);
       })().catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
       outcome = "completed";
       return true;

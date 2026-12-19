@@ -512,6 +512,11 @@ globalThis.WaffleFolderProject = (() => {
         return {project:result.project,version:result.sha256,manifestPath,members:[...logical.values()]};
       });
     }
+    // The import records this project opens without, told at open (folder-project-ui.js), probed in the worker.
+    const probeImportRecords = ({signal} = {}) => savedJob({purpose:"import records",signal},async (reader,job) => {
+      const refs = retainedImportIndexes(), files = await reader.read(refs.map(ref => ref.path),{signal,purpose:"import records"});
+      return job.run("probeRecords",{records:refs.map((ref,i) => ({ref,file:files[i]}))});
+    });
     const verifySavedVersion = ({purpose = "project verification",signal,localSources} = {}) => savedClosure({purpose,signal,localSources,verifyOnly:true});
     // A browser project's saved closure, verified and packed in the folder worker: {name, bytes, snapshotId}.
     async function archiveSaved({signal,snapshotId} = {}) {
@@ -1486,7 +1491,7 @@ globalThis.WaffleFolderProject = (() => {
       await host.folderClose?.({grant});
     }
     const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,
-      importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
+      importIndexes,probeImportRecords,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,
       flushDrafts:({required = false} = {}) => required ? drafts?.checkpoint() ??

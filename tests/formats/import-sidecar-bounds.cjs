@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const name of ["model","source-file","sexpr","revisions","zip","shared/encoding-crypto/vendor/zipjs-deflate",
   "format-2-codec","format-2-units","format-2-values","format-2-model","format-2-models","format-2-closure",
-  "import-sidecars","project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "import-sidecars","project-archive","folder-project-engine"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const installed = [];
 globalThis.WaffleImportReports = {capture:() => null, retained:() => [], installRetained:(session, entries, lost) => installed.push({entries, lost})};
 require(require("../support/app-source-paths.cjs").appFile("project-archive-ui.js"));
@@ -110,6 +110,10 @@ async function main() {
   const zip = await Z.archive({...opened, read:async p => p === S.IGNORE ? enc.encode(S.ignoreText) : opened.files.get(p)});
   const names = Buffer.from(zip.bytes).toString("latin1");
   assert.ok(names.includes("Instrument/" + overRef.path) && names.includes("Instrument/" + S.logical(sha256)), "the ZIP keeps the record and its original");
+  // The folder worker probes a project's records at open, off the editor's thread.
+  const probed = await WaffleFolderProjectEngine.create().run({op:"probeRecords", records:[{ref:overRef, file:{path:overRef.path, bytes:over}},
+    {ref:small.refs[0], file:{path:small.refs[0].path, bytes:small.files.get(small.refs[0].path)}}]});
+  assert.deepEqual(probed.map(u => [u.path, u.limit]), [[overRef.path, true]]);
   // A record with an unreadable first line and no original on disk still opens: the original its path names is optional.
   const gone = {kind:"importIndex", id:"scope-9", path:".waffle/imports/" + "a".repeat(64) + "/bindings-scope-9.json"};
   const garbled = F.serialize(F.edit(M.parse(disk(name)), {put:[gone]}));

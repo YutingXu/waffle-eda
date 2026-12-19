@@ -99,13 +99,9 @@ globalThis.WaffleProjectArchiveUI = (() => {
   }
   // At open (folder-project-ui.js): the records a project opens without, told once (restoreSidecars tells the rest).
   const announced=new Set();
-  async function checkSidecars({host,refs,lease,signal}) {
-    const lost=[];
-    for(const ref of refs){
-      const [f]=await lease.read([ref.path],{signal,purpose:"import records"}),found=S.probe(unpack(f),ref);
-      if(found){lost.push(found);announced.add(found.path);}
-    }
-    await announce(host,lost);
+  function announceUnreadable(host,lost) {
+    for(const found of lost)announced.add(found.path);
+    return announce(host,lost);
   }
   async function originalFiles(binding,{host=G.WaffleNavHost,signal,lease:inLease}={}) {
     const lease=inLease||await folderOf(host).readLease({signal,purpose:"retained original"});
@@ -387,5 +383,5 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
     return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
   }
-  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,checkSidecars,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
+  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();
