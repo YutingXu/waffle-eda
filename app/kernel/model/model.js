@@ -2525,7 +2525,16 @@ globalThis.Waffle = (() => {
     const headlessMessage = items => named(items) + ". Unlock with set_locked first. Nothing was changed.";
     // What a command over many objects adds to its report of the locked ones it left alone.
     const kept = n => n ? " (" + n + " locked kept)" : "";
-    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept});
+    // What an edit of several objects together (a drag, nudge, align, rotation or deletion) changes: the unlocked ones,
+    // and what it adds to its report. refusal: why it changes nothing, when all are locked or when a union or group, which stays
+    // together, has a locked object among the others.
+    function group(items) {
+      const held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId;
+      const unions = new Set(free.map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
+      const refusal = tied.length ? "Grouped objects stay together. " + message(tied) : held.length && !free.length ? message(held) : null;
+      return {items: refusal ? [] : free, held, kept: kept(held.length), refusal};
+    }
+    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, group});
   })();
   /** host.edit for a panel that reports its own result. edit() returns false when the change was refused (a locked
    *  object, a read-only document, a collaborator's hold) and the status bar says why; this throws that reason

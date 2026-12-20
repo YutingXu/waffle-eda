@@ -533,7 +533,7 @@ globalThis.WaffleSchPlace = (() => {
   }
 
   const ACTIONS = {"rotate-cw":90, "rotate-ccw":-90, "mirror-x":"x", "mirror-y":"y"};
-  function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, selection, ghostAngle, setGhostAngle, liftDrag, guardLocked, query,
+  function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, selection, ghostAngle, setGhostAngle, liftDrag, unlocked, query,
     edit, invalidateViews, draw, info}) {
     const by = ACTIONS[action], turn = typeof by === "number", done = report({items:[], kept:new Set()}, by).replace(/^.* is /, "").replace(".", "");
     const say = changed => {info(changed ? sentence(done) : "This object looks the same mirrored."); draw();};
@@ -566,10 +566,10 @@ globalThis.WaffleSchPlace = (() => {
       info(report({items:items.filter(i => differs(before.get(i), i)), kept}, by)); draw();
       return;
     }
-    if (!guardLocked(selection)) return;
-    const result = transformItems(doc(), defs(), selection, by, undefined, undefined, {trial:true, query});
+    const free = unlocked(); if (!free) return;
+    const result = transformItems(doc(), defs(), free.items.map(i => i.id), by, undefined, undefined, {trial:true, query});
     if (result.items.length) {const touched = new Set(); edit(() => result.apply(touched), undefined, touched);}
-    info(report(result, by));
+    info(report(result, by) + free.kept);
   }
 
   return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate,

@@ -5,7 +5,7 @@
 // take the change when it is only to open fields, as a designator's. Where it changes something, it runs
 // again with every second object locked: it changes nothing, or the unlocked ones in one undo step. Then gestures,
 // history and the refused edit itself, which starts no check and no pour refill. tests/core/object-locks.cjs has the rule; tests/automation/headless-parity.py the MCP commands.
-const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
+const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url"), {isDeepStrictEqual} = require("node:util");
 const {actions} = require("../../docs/headless-parity.json");
 
 const ACTIONS = actions.filter(a => !/^view state only|^navigation between|^per-user editor/.test(a.reason || "") && !a.menus.includes("file")
@@ -13,10 +13,12 @@ const ACTIONS = actions.filter(a => !/^view state only|^navigation between|^per-
 // Locked objects are skipped, and the dialog or the status does not name the lock as the reason.
 const UNSAID = new Set(["autoplace-proposal", "diffpair-retrace", "route-retrace"]);
 // With some of the selection locked, these change the rest (polygon-subtract works on one of it, here an unlocked one). Every other action changes nothing.
-const SKIPS = {pcb: new Set(["arrange-board", "autoplace-proposal", "delete-net-copper", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
-  "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-grid", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more"])};
+const SKIPS = {pcb: new Set(["align-bottom", "align-grid", "align-hcenter", "align-left", "align-right", "align-top", "align-vcenter", "delete", "distribute-h", "distribute-v",
+  "flip-side", "make-column", "make-row", "rotate", "rotate-ccw", "rotate-cw", "arrange-board", "autoplace-proposal", "delete-net-copper", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
+  "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-bottom", "align-hcenter", "align-left", "align-right", "align-top", "align-vcenter", "delete", "distribute-h", "distribute-v",
+  "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw", "align-grid", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more"])};
 // The locked wire on the pin of a part that these move follows it (Waffle.locks.AUTOMATIC, attached).
-const FOLLOWS = {"spacing-h-more": ["w1"], "spacing-h-less": ["w1"]};
+const FOLLOWS = Object.fromEntries(["spacing-h-more", "spacing-h-less", "align-bottom", "align-hcenter", "align-left", "align-right", "align-vcenter", "distribute-h", "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw"].map(a => [a, ["w1"]]));
 
 // These change only open fields (Waffle.locks.OPEN), and so locked objects too.
 const OPEN = {pcb: ["union-create"], schematic: ["annotate-reset", "union-create"]};
@@ -270,10 +272,44 @@ async function journeys(browser) {
     const held = [part("a", "R1", 10, 10), {id: "dim", kind: "graphic", layer: "Mechanical", width: .15, points: [[9, 10], [30, 10]], dimension: {type: "linear", offset: 4, refs: [{id: "a", at: [9, 10]}, null]}}];
     await page.evaluate(a => lockTest.open(...a), ["pcb", held, ["dim"], ["a"]]);
     await act("rotate-cw"); assert.equal((await item("a")).angle, 90, "a part with a locked dimension on it turns");
-    // Part of the selection locked: the drag is refused whole.
+    // Several objects at once, p1 locked: the others change as one undo step, and the status counts the locked one.
+    const X = {p1: ITEMS.pcb[0], p2: ITEMS.pcb[1], p3: ITEMS.pcb[2]};
+    const several = {drag: () => drag([20, 11.3], [25, 16]), nudge: () => page.evaluate(() => WaffleNavHost.executeKey("nudge", [1, 0])), "align-left": () => act("align-left"), rotate: () => act("rotate-cw"), delete: () => act("delete")};
+    for (const [name, run] of Object.entries(several)) {
+      await start("pcb", ["p1"], ["p1", "p2", "p3"]); await page.evaluate(() => WaffleNavHost.canvas().focus());
+      const before = await state(); await run(); await page.waitForTimeout(150);
+      const after = await state(), now = id => after.items.find(i => i.id === id), where = i => i && [i.x, i.y, i.angle];
+      assert.deepEqual(now("p1"), before.items.find(i => i.id === "p1"), name + ": the locked part stays");
+      for (const id of ["p2", "p3"]) assert.notDeepEqual(where(now(id)), where(X[id]), name + ": " + id + " changes");
+      assert.equal(after.steps, before.steps + 1, name + ": one undo step");
+      assert.match(await page.evaluate(() => lockTest.status()), /\(1 locked kept\)/, name);
+      await act("undo"); assert.deepEqual((await state()).items, before.items, name + ": undo");
+      // All locked, and a union with a locked part in it: nothing changes, and the status says why.
+      for (const union of [false, true]) {
+        await start("pcb", union ? ["p1"] : ["p1", "p2", "p3"], ["p1", "p2", "p3"]);
+        if (union) await page.evaluate(() => { WaffleNavHost.edit(() => { for (const id of ["p1", "p2"]) lockTest.item(id).unionId = "union:1"; }); });
+        await page.evaluate(() => { WaffleNavHost.select(["p1", "p2", "p3"], "p2"); WaffleNavHost.canvas().focus(); });
+        const was = await state(); await run(); await page.waitForTimeout(150);
+        assert.deepEqual([(await state()).items, (await state()).steps], [was.items, was.steps], name + (union ? " of a union" : " of locked parts"));
+        assert.match(await page.evaluate(() => lockTest.status()), union ? /^Grouped objects stay together\. R1 is locked/ : name === "drag" ? /^R2 is locked/ : /^3 objects are locked/, name);
+      }
+    }
+    // The same on a sheet, s3 locked.
+    const sheet = [part("s1", "R1", 20.32, 20.32), part("s2", "R2", 50.8, 30.48), part("s3", "R3", 81.28, 40.64)];
+    const onSheet = {drag: () => drag([20.32, 19.32], [25.4, 24.4]), nudge: several.nudge, "align-left": several["align-left"], rotate: () => act("rotate"), "mirror-x": () => act("mirror-x"), delete: several.delete};
+    for (const [name, run] of Object.entries(onSheet)) for (const union of [undefined, "union:1"]) {
+      await page.evaluate(a => lockTest.open(...a), ["schematic", sheet.map(i => ({...i, unionId: union})), ["s3"], ["s1", "s2", "s3"]]);
+      await page.evaluate(() => WaffleNavHost.canvas().focus());
+      const was = await state(), label = name + " on a sheet" + (union ? ", a union" : ""); await run(); await page.waitForTimeout(150);
+      const now = await state(), same = now.items.filter(i => was.items.some(w => isDeepStrictEqual(w, i))).map(i => i.id);
+      // (The first part is already at the left edge.)
+      assert.deepEqual(same, union ? ["s1", "s2", "s3"] : name === "align-left" ? ["s1", "s3"] : ["s3"], label);
+      assert.equal(now.steps - was.steps, union ? 0 : 1, label);
+      assert.match(await page.evaluate(() => lockTest.status()), union ? /^Grouped objects stay together\. R3 is locked/ : /\(1 locked kept\)/, label);
+    }
     await start("pcb", ["p1"], ["p1", "p2"]);
-    const still = await state(); await drag([20, 11.3], [25, 16]);
-    assert.deepEqual([(await state()).items, (await state()).steps], [still.items, still.steps], "a drag of a partly locked selection");
+    const still = await state(); await drag([10, 10], [15, 14]);
+    assert.deepEqual([(await state()).items, (await state()).steps], [still.items, still.steps], "a drag by a locked part");
   } finally { await page.close(); }
 }
 

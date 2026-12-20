@@ -1163,20 +1163,31 @@ globalThis.WafflePCBEdit = (() => {
       lockCue = cue;
       lockCueTimer = setTimeout(() => { if (lockCue === cue) lockCue = null; cue.remove(); lockCueTimer = 0; }, 1100);
     }
-    function guardLocked(ids) {
+    /** @returns {any[]} */
+    function itemsOf(ids) {
       // The journal's index of the document finds the selection without reading the item list
       // (it is withheld while an edit is unrecorded).
-      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.());
-      const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
+      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.()), want = new Set(ids);
+      return view ? [...want].map(id => view.byId.get(id)).filter(Boolean) : d.items.filter(i => want.has(i.id));
+    }
+    function guardLocked(ids) {
+      const locked = itemsOf(ids).filter(isLocked);
       if (!locked.length) return true;
       showLockCue(locked);
       ctx.info(Waffle.locks.message(locked));
       return false;
     }
+    // The objects of `ids` that an edit of them together changes ({items, kept}: Waffle.locks.group), or null, said why.
+    function unlocked(ids) {
+      const g = Waffle.locks.group(itemsOf(ids));
+      if (g.held.length) showLockCue(g.held);
+      if (g.refusal) { ctx.info(g.refusal); return null; }
+      return g;
+    }
 
     // ---------- rotate and flip
     function transformSelection(op) {
-      const d = ctx.doc(), mode = ctx.mode(), ids = ctx.selection(), drag = ctx.drag();
+      const d = ctx.doc(), mode = ctx.mode(), drag = ctx.drag();
       if (mode === "hand") { hold(op); return; }
       if (mode === "select" && drag) return;   // another gesture holds the pointer
       // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it.
@@ -1185,9 +1196,10 @@ globalThis.WafflePCBEdit = (() => {
         drag.rerouteLoad.then(() => { if (ctx.drag() === drag) transformSelection(op); });
         return;
       }
+      const free = unlocked(ctx.selection()); if (!free) return;
+      const ids = free.items.map(i => i.id);
       let plan = transformPlan(d, ctx.defs(), ids, op);
       if (plan.problem || !plan.steps.length) { ctx.info(transformText(d, plan)); return; }
-      if (!guardLocked(ids)) return;
       let left = "";
       if (mode === "drag") left = ctx.turnDrag(riders => {
         plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
@@ -1200,7 +1212,7 @@ globalThis.WafflePCBEdit = (() => {
           changed.push(...ctx.followDesignators(plan.parts));
         }, undefined, () => [hintOf(d, changed, plan)]);
       }
-      ctx.info(transformText(d, plan) + left);
+      ctx.info(transformText(d, plan) + free.kept + left);
     }
     // The objects on the cursor are untouched until the click. What R and L did to them is kept as one transform
     // {turn, mirror}, the flip first: shown by pose, applied where they land by commitHeld.
@@ -1397,7 +1409,7 @@ globalThis.WafflePCBEdit = (() => {
     };
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, snap, pointerMove, pointerDown, guardLocked, setField: (items, key, value, o) => setField(ctx, items, key, value, o), pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
+    return {act, snap, pointerMove, pointerDown, guardLocked, unlocked, setField: (items, key, value, o) => setField(ctx, items, key, value, o), pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;

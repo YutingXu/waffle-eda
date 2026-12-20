@@ -1571,19 +1571,23 @@
     return WaffleEditSelection.translation(doc(),defs,items,
       {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
   }
-  // The meanders of tracks moved as they are go along (moves: Waffle.moveMeanders). Whether there were any.
+  // The meanders of tracks moved as they are go along (moves: Waffle.moveMeanders). Null when there are none, else with the number that lost its tuning.
   function carryMeanders(moves){
     const r=pcb()?A.moveMeanders(doc(),moves):null;
     if(r?.dropped)info(A.lostMeanders(r.dropped));
-    return !!r;
+    return r;
   }
+  // What a move of several objects says when locked ones stayed (kept: Waffle.locks.group).
+  const movedText=(n,kept,meanders)=>[n+(n===1?" object moved":" objects moved")+kept+".",A.lostMeanders(meanders?.dropped)].filter(Boolean).join(" ");
   // What a wire finish that set a part into a wire says: it returns the part with the wires it cut.
   const insertedText=changed=>{const part=changed.find(i=>i.kind==="part");return part?(part.ref||"The part")+" inserted into the wire.":"";};
+  // The selected objects an edit of them together changes, with what it says of the locked ones it leaves. Null, said why, when it changes none.
+  const unlockedSelection=()=>pcbEdit?pcbEdit.unlocked(selectedIds):{items:selectedItems(),kept:""};
   // onward: on a sheet, a step that would land on another net goes on to the next free grid point.
   const NUDGE_ONWARD=8;
   function nudgeSelection(dx,dy,onward=false){
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy,onward)))return;
-    const d=doc(),t=makeTranslation(),beforePolys=schSnapshot(d,t.affected),ahead=[dx,dy].map(v=>Math.sign(v)*d.grid);
+    const free=unlockedSelection();if(!free)return;
+    const d=doc(),t=makeTranslation(false,false,free.items),beforePolys=schSnapshot(d,t.affected),ahead=[dx,dy].map(v=>Math.sign(v)*d.grid);
     // A loose two-pin part that reaches a wire in line is inserted, as by a drop. One already connected would join nets.
     const WE=globalThis.WaffleWireEdit,loose=onward&&t.affected.length===1&&!!WE?.loose(d,defs,t.affected[0]);
     let on=0,insert=false,why="";
@@ -1596,16 +1600,17 @@
     }
     t.restore();
     if(why){info("Not moved: "+near+". Edit › Move without wires leaves the wires behind.");return;}
-    let moved=[],inserted="";
-    edit(()=>{t.settle();t.finish();carryMeanders(t.affected.map(i=>[i.id,dx,dy]));const schAuto=schWireFinish(d,t.affected,insert,beforePolys);inserted=insertedText(schAuto);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
-    if(inserted)info(inserted);
-    if(on)info("Moved on "+on+(on===1?" grid point":" grid points")+" to the next free place: before it, "+near+".");
+    let moved=[],inserted="",meanders;
+    edit(()=>{t.settle();t.finish();meanders=carryMeanders(t.affected.map(i=>[i.id,dx,dy]));const schAuto=schWireFinish(d,t.affected,insert,beforePolys);inserted=insertedText(schAuto);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    if(free.kept)info(movedText(free.items.length,free.kept,meanders));
+    if(inserted)info(inserted+free.kept);
+    if(on)info("Moved on "+on+(on===1?" grid point":" grid points")+" to the next free place: before it, "+near+"."+free.kept);
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
   // cannot place them all.
   function guideSources(){
-    const d=doc(),items=selectedItems(),at=new Map();
+    const d=doc(),items=drag.items.slice(),at=new Map();
     for(const i of items){const k=UNDO?.placeOf?.(d,i)??-1;if(k<0)return {};at.set(i,k);}
     return {moving:items.sort((a,b)=>at.get(a)-at.get(b)),query:b=>view.query(d,defs,b)};
   }
@@ -1618,27 +1623,31 @@
     const guides=globalThis.WaffleGuides;
     if(!guides){info("This feature is unavailable in this build.");return;}
     guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
-      guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),query:b=>view.query(doc(),defs,b),followDesignators});
+      unlocked:ids=>pcbEdit?pcbEdit.unlocked(ids):{items:ids.map(id=>({id})),kept:""},query:b=>view.query(doc(),defs,b),followDesignators});
   }
-  // Whether the selection may go: a lock or a linked channel that stops it says so.
+  // Whether the selection may be cut, which takes it whole: a lock or a linked channel that stops it says so.
   const deletable=()=>selectedIds.size>0&&!(pcbEdit&&!pcbEdit.guardLocked(selectedIds))&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems()));
-  // Returns whether the objects went: a lock, a linked channel or a read-only document keeps them.
+  // Returns whether objects went: a lock, a linked channel or a read-only document keeps them.
   function deleteSelection(){
-    if(!deletable())return false;
-    const d=doc(),targets=selectedItems();
+    if(!selectedIds.size)return false;
+    const free=unlockedSelection();if(!free)return false;
+    const d=doc(),targets=free.items;
+    if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(d,targets))return false;
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     let touched;
-    return edit(()=>{
+    const gone=edit(()=>{
       ({touched}=WaffleEditSelection.remove(project,d,defs,targets,{query:b=>view.query(d,defs,b),invalidate:xs=>invalidateViews(d,xs)}));
       assignSelection(left);
     },undefined,()=>touched)!==false;
+    if(gone&&free.kept)info(targets.length+(targets.length===1?" object deleted":" objects deleted")+free.kept);
+    return gone;
   }
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
     if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
-    if(cut && !deleteSelection())return;
+    if(cut && !(deletable() && deleteSelection()))return;
     clipboard=copy;syncTools();
     info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));
     return copy;
@@ -2317,7 +2326,7 @@
       invalidateViews(doc());inspect();draw();
     });
     S.transformCommand(a,{doc,defs:()=>defs,tool,pending,paste,drag,field,selection:selectedIds,ghostAngle,setGhostAngle:angle=>{ghostAngle=angle;},
-      liftDrag:()=>liftDrag(),guardLocked,query:b=>view.query(doc(),defs,b),edit,invalidateViews,draw,info});
+      liftDrag:()=>liftDrag(),unlocked:unlockedSelection,query:b=>view.query(doc(),defs,b),edit,invalidateViews,draw,info});
     if(drag?.before)(drag.turns??=[]).push(()=>transformSheet(a));
   }
   // Whether rotate would turn what is held on a sheet, or else what is selected.
@@ -2331,7 +2340,10 @@
   }
   // Takes hold of what a drag moves, at its first movement or turn. False when it cannot: locked, or no router to slide with.
   function liftDrag(e={}){
-    if(pcbEdit&&!pcbEdit.guardLocked(drag.segment?[drag.item.id]:selectedIds,"Move")){drag=null;return false;}
+    // A locked object is not a handle to drag the others by.
+    if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
+    const free=drag.segment?{items:[drag.item],kept:""}:unlockedSelection();if(!free){drag=null;return false;}
+    drag.items=free.items;drag.kept=free.kept;
     if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());
     drag.before=snapshot();
     if(drag.segment)drag.originalPoints=drag.item.points;
@@ -2340,7 +2352,7 @@
       drag.reroute=null;dragPreview=null;
       const detach=drag.detach ?? (!pcb() && (e.ctrlKey||e.metaKey) && !globalThis.WaffleSchObjects?.isFrame(drag.item));
       drag.detach=detach;
-      drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey),detach);drag.alt=!!e.altKey;
+      drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey),detach,drag.items);drag.alt=!!e.altKey;
       drag.beforePolys=schSnapshot(doc(),drag.translation.affected);
       attachReroute(drag,true);
       // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
@@ -2361,7 +2373,7 @@
     d.translation.apply(0,0);d.translation.finish();
     if(d.slide){d.reroute?.cancel();d.reroute=null;d.slide=false;d.slideRefused="A turned track moves as it is";}
     change(touched,d.reroute?.carried||[]);
-    d.translation=makeTranslation(d.frameOnly,d.detach);
+    d.translation=makeTranslation(d.frameOnly,d.detach,d.items);
     d.translation.apply(...delta);
     let left="";
     if(d.reroute)try{d.reroute=d.reroute.restart(doc(),defs);}catch(error){d.reroute.cancel();d.reroute=null;left=" The tracks are left where they were.";info(error.message);}
@@ -2370,7 +2382,7 @@
     return left;
   }
   function beginGuides(){
-    guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight])),...guideSources()}):null;
+    guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,new Set(drag.items.map(i=>i.id)),{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight])),...guideSources()}):null;
   }
   const prefOut=(k,v)=>{if(k)globalThis.WafflePref?.set(k,v);}; // menu toggles -> Preferences
   function syncChecks(){try{
@@ -2616,7 +2628,7 @@
       };
       if(firstMove)options.world=WaffleRouter.takeDragWorld(board,defs,options);
       const rf=slide&&globalThis.WaffleRouteFeel?.routeOptions(routePrefs.corner,routePrefs.mode)||{};
-      d.reroute=slide?R.slideSession(board,defs,{...options,mode:rf.mode||routePrefs.mode,pushVias:rf.pushVias,glossEffort:rf.glossEffort,id:d.item.id,at:d.origin}):R.dragSession(board,defs,[...selectedIds],options);
+      d.reroute=slide?R.slideSession(board,defs,{...options,mode:rf.mode||routePrefs.mode,pushVias:rf.pushVias,glossEffort:rf.glossEffort,id:d.item.id,at:d.origin}):R.dragSession(board,defs,d.items.map(i=>i.id),options);
       // A slide the router refuses (arc, pair, meander) is today's rigid move for the rest of this drag.
       if(slide&&d.reroute?.refused){d.slideRefused=d.reroute.refused;d.reroute=null;}
       d.slide=slide&&!!d.reroute;
@@ -3022,7 +3034,7 @@
           if(schAuto.length)invalidateViews(sd);
         }else if(!d.segment&&d.translation){
           if(d.translation.finish())invalidateViews(doc());
-          if(carryMeanders([...d.translation.affected.map(i=>i.id),...routed&&d.reroute?.carried||[]].map(id=>[id,...d.lastDelta||[0,0]])))d.flipFields=[...d.flipFields||[],"lengthTuning"];
+          if(d.meanders=carryMeanders([...d.translation.affected.map(i=>i.id),...routed&&d.reroute?.carried||[]].map(id=>[id,...d.lastDelta||[0,0]])))d.flipFields=[...d.flipFields||[],"lengthTuning"];
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
         const moved=[...follow,...schAuto];
@@ -3041,6 +3053,7 @@
             // (The move is done: an edit that follows from it is one of its own and does not put it back.)
             const was=clearing;clearing=true;
             try{checkpoint(d.before);change({undoRecorded,touched:hint});}finally{clearing=was;}
+            if(d.kept)d.says=[movedText(d.items.length,d.kept,d.meanders),d.says].filter(Boolean).join(" ");
           }
         }
       }

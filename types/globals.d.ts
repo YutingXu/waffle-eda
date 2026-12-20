@@ -286,6 +286,7 @@ interface WaffleModelAPI {
     message(items: readonly object[]): string;
     headlessMessage(items: readonly object[]): string;
     kept(count: number): string;
+    group<T extends object>(items: readonly T[]): {items: readonly T[]; held: T[]; kept: string; refusal: string | null};
   };
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;

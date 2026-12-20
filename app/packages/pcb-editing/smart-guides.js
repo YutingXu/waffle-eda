@@ -480,18 +480,20 @@ globalThis.WaffleGuides = (() => {
     return moved + (moved === 1 ? " object moved" : " objects moved") + (stay ? ", " + stay + " left in place: " + why + "." : "") + (dropped ? (stay ? " " : ". ") + A.lostMeanders(dropped) : "");
   }
 
-  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,guard,query,followDesignators}) {
+  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,unlocked,query,followDesignators}) {
     const ids = doc().items.filter(item => selection.has(item.id) && !excluded?.(item)).map(item => item.id);
     const grid = action === "align-grid", units = A.units;
     const run = plan => {
-      if (plan.locked?.length && !guard(plan.locked, () => run(plan))) return;
+      // (The plan also moves the other members of a chosen union.)
+      const free = unlocked([...ids, ...plan.moves.map(move => move.id)]); if (!free) return;
+      const may = new Set(free.items.map(item => item.id)); plan = {...plan, moves: plan.moves.filter(move => may.has(move.id))};
       if (!plan.moves.length) {info("Nothing to move."); return;}
       const result = applyPlan(doc(), defs(), plan, null, {query, trial: true}), touched = new Set();
       if (result.moves.length) edit(() => {
         result.apply(touched);
         for (const obj of followDesignators(result.moves.map(move => move.id))) touched.add(obj);
       }, undefined, touched);
-      info(outcome(doc(), result));
+      info(outcome(doc(), result) + free.kept);
     };
     if (ids.length < (grid ? 1 : 2)) {
       info(grid ? "Select the objects to align to the grid." : "Select two or more objects.");
