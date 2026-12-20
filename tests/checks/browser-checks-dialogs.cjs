@@ -58,6 +58,19 @@ async function walks(page, open, measure, most, name, {forward = 4, back: backwa
   }
 }
 
+async function confirmBulk(page, owner, label, title, read) {
+  const action = owner.getByRole("button", {name: label, exact: true});
+  const ask = page.getByRole("dialog", {name: title, exact: true});
+  const before = await read();
+  await action.click();
+  await ask.getByRole("button", {name: "Cancel"}).click();
+  await ask.waitFor({state: "detached"});
+  assert.deepEqual(await read(), before, label + " leaves the board unchanged on Cancel");
+  await action.click();
+  await ask.getByRole("button", {name: label, exact: true}).click();
+  await ask.waitFor({state: "detached"});
+}
+
 async function fixes(browser) {
   const page = await openDemo(browser);
   try {
@@ -132,7 +145,7 @@ async function waiving(browser) {
     await list.waitFor({state: "detached"});
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await manage();
-    await list.getByRole("button", {name: "Remove all", exact: true}).click();
+    await confirmBulk(page, list, "Remove all", "Remove all DRC waivers?", () => waivers(page));
     await list.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), [], "Remove all removes every waiver");
     await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -189,7 +202,7 @@ async function testpoints(browser) {
     const lines = csv.text.split("\r\n");
     assert.equal(lines[0], "Net,Type,Object,Side,X (mm),Y (mm),Diameter (mm),Drill (mm)", "the CSV header");
     assert.ok(lines.length > 2 && lines.slice(1, -1).every(l => /^[^,]+,(Fabrication|Assembly),/.test(l)), "one comma-separated line per testpoint");
-    await tpm.getByRole("button", {name: "Clear all", exact: true}).click();
+    await confirmBulk(page, tpm, "Clear all", "Clear all fabrication testpoints?", () => page.evaluate(() => WaffleNavHost.doc().items));
     assert.match(await summary.textContent(), /^Cleared [1-9]\d* testpoint assignment/, "Clear all clears them");
     assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "and the board is as it was");
     await tpm.getByRole("button", {name: "Close", exact: true}).click();

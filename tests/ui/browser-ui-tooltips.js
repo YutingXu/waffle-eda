@@ -247,6 +247,29 @@ module.exports = async function tooltips(browser) {
     await gallery.waitForFunction(() => { const t = document.getElementById("waffle-tooltip"); return !t.hidden && t.textContent === "Counting matches in every sheet"; });
     await status.evaluate(n => { n.querySelector(".ui-status-text").textContent = "OK"; });
     await tip.waitFor({state:"hidden"});
+
+    await gallery.goto(url);
+    await gallery.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    // Finish opening the workbench before aiming at a cell. Its layout scroll dismisses a pending tooltip.
+    await gallery.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
+    await gallery.evaluate(() => WaffleNavHost.act("licenses"));
+    const licence = gallery.locator(".about-third-party tr", {hasText:"DejaVu Sans"}).locator("td").last();
+    await licence.waitFor();
+    await gallery.waitForFunction(() => !WaffleMotion.active());
+    await shows(licence, await licence.textContent() + "\napp/shared/pdf-fonts/vendor/DEJAVU-LICENSE", "the full licence and its source file are both readable");
+    await licence.evaluate(n => n.closest("dialog").close());
+    await licence.waitFor({state:"detached"});
+
+    const keys = ["F7", "F8", "F9"];
+    await gallery.evaluate(keys => {
+      WaffleKeymap.setBindings("save", keys.map(key => ({key, when:"pcb && !placing && !routing && selection"})));
+      WaffleNavHost.act("keyboard-shortcuts");
+    }, keys);
+    const save = gallery.locator('.km-table [data-command="save"]'), contextButton = save.locator(".km-ctx");
+    const text = await save.locator(".ui-shortcut-edit").first().evaluate(n => WaffleTooltip.text(n));
+    for (const key of keys) assert.ok(text.includes(key), "the tooltip includes " + key);
+    assert.ok(await contextButton.evaluate(n => n.scrollWidth > n.clientWidth));
+    assert.equal(await contextButton.evaluate(n => WaffleTooltip.text(n)), await contextButton.textContent() + "\n" + await contextButton.getAttribute("aria-label"), "a cut context shows its wording and expression");
   } finally { await gallery.close(); }
 
   const context = await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:480,height:800}});

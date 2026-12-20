@@ -164,7 +164,11 @@ globalThis.WaffleDRCWaivers = (() => {
       return {body:[K.section("Waivers", {}, list)],
         status:rows.length + " waiver" + (rows.length === 1 ? "" : "s") + (staleRows.length ? " · " + staleRows.length + " to review" : ""),
         actions:[...(staleRows.length ? [{label:"Remove stale (" + staleRows.length + ")", role:"utility", run:() => {removeAll(staleRows.map(w => w.id)); host.info("Stale waivers removed.");}}] : []),
-          {label:"Remove all", role:"utility", run:() => {removeAll(rows.map(w => w.id)); host.info("All DRC waivers removed.");}}, close]};
+          {label:"Remove all", role:"utility", run:async () => {
+            if (!await S.confirm("All waived violations on this board will be checked again.",
+              {title:"Remove all DRC waivers?", confirmLabel:"Remove all", danger:true}) || !d.open) return false;
+            removeAll(rows.map(w => w.id)); host.info("All DRC waivers removed.");
+          }}, close]};
     };
     const render = focusAt => { const v = view(focusAt); d.update(v); if (!rows.length) d.querySelector(".ui-split-foot button")?.focus(); };
     const first = view();
