@@ -416,6 +416,10 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
     assert.deepEqual(["top", "raised", "hand"].map(mcad), [[1, "pin1.step"], [2, "pin1.step"], [1, "pin1.step"]]);
     flip(c, "lib-top"); assert.ok(by(c.doc, "lib-top").model3d); assert.deepEqual(mcad("lib-top"), [1, "pin1.step"]);
     for (const d of c.project.library) d.footprint.model3d.rotation = [90, 0, 0]; const lying = c.doc.items.find(i => i.ref === "twice"); lying.model3d = {offset: [0, 0, 1.25]}; assert.equal(mcad("twice")[0], 1.75); }
+  // 0.8.7 copied the model's text onto a raised part; an opened footprint has a reference until the text is needed.
+  { const {project, doc} = open(saved), part = by(doc, "raised"), {stepText, ...base} = project.library.find(d => d.id === part.def).footprint.model3d;
+    assert.ok(stepText && part.model3d.stepText && base.model); assert.equal(A.pcbMirror.modelPlaced(part, base), false);
+    assert.equal(A.pcbMirror.modelPlaced({model3d: {...part.model3d, file: "other.step"}}, base), true); }
   // A layout block has the definition cut loose, and its raised part as it stood.
   { const c = open(saved), raised = by(c.doc, "raised"), was = seen(c, "raised"), block = WaffleLayoutTransplant.extract(c.project, {document_id: c.doc.id, region: [raised.x - 4, raised.y - 4, raised.x + 4, raised.y + 4], include_rules: false});
     const part = block.items.find(i => i.ref === "raised"); c.project.library.push(block.library.find(d => d.id === part.def)); c.doc.items = [{...part, x: 20, y: 20}]; follows(c, "raised", was, "in a layout block"); }

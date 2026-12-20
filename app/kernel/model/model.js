@@ -983,11 +983,11 @@ globalThis.Waffle = (() => {
     // The object that holds the model's file: the part's own, or base, its footprint's.
     const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
     // Whether the part's model was placed by hand. A standoff stores the whole pose with only the height changed, which
-    // places nothing. A placed pose that comes to equal the definition's says so itself (placed: a flip, Snap face).
+    // places nothing; it may hold the text of a model the definition only refers to. A placed pose that comes to equal the definition's says so itself (placed: a flip, Snap face).
     function modelPlaced(part,base){
       const own=part?.model3d,differs=(key,k,turn)=>!!own[key]&&Math.round(((own[key][k]||0)-(base[key]?.[k]||0))*1e6)%turn!==0;
       if(!own)return false;
-      return !base||own.placed===true||["file","stepText","sha256","model"].some(k=>own[k]&&!sameGeometry(own[k],base[k]))||
+      return !base||own.placed===true||["file","stepText","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
         [0,1].some(k=>differs("offset",k,Infinity))||[0,1,2].some(k=>differs("rotation",k,360e6));
     }
     const turnedAtRead=(def,m,defs)=>madeOver(def,defs)&&!keepsOldPose(def,m,defs);
