@@ -489,7 +489,7 @@ globalThis.WafflePCBAppearance = (() => {
   const textAnchors=Object.freeze(["top-left","top-center","top-right","middle-left","center","middle-right","bottom-left","bottom-center","bottom-right"]);
   const textJustification=item=>textAnchors.includes(item.justify)?item.justify:
     item.align==="center"?"bottom-center":item.align==="right"?"bottom-right":"bottom-left";
-  const textMirrored=(item,layer)=>typeof item.mirrored==="boolean"?item.mirrored:/^Bottom/.test(layer ?? item.layer ?? "");
+  const textMirrored=(item,layer)=>Waffle.pcbMirror.lettering(item,layer ?? item.layer);
   function textPose(item,angle,layer){
     const anchor=textJustification(item);
     // Invert the effective anchor together with the half-turn so the ink stays on its side.

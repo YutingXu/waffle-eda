@@ -217,11 +217,12 @@ KM.setPreset("altium");
 // ------------------------------------------------------------ Altium-faithful default preset
 {
   const P={kind:"pcb",tool:"select",canvas:true},S={kind:"schematic",tool:"select",canvas:true},sel={selected:true,selectionCount:2};
-  const routing={...P,tool:"route",interactive:true,canProperties:true},placing={...P,tool:"place",interactive:true,rotatable:true};
+  const routing={...P,tool:"route",interactive:true,canProperties:true},placing={...P,tool:"place",interactive:true,rotatable:true,carrying:true};
   const want=[
     // R is the Reports prefix; rotation stays on Space.
     ["R",P,"prefix"],["R",S,"prefix"],["R M",P,"measure"],["R M",S,"measure"],["R P",P,"measure-primitives"],["R S",P,"measure-selected"],["R B",S,"bom"],["R P",S,null],
     ["Space",{...P,rotatable:true},"rotate-ccw"],["Shift+Space",placing,"rotate-cw"],["Space",{...P,tool:"move-object",interactive:true,rotatable:true},"rotate-ccw"],
+    ["Space",{...P,...sel,rotatable:true,carrying:true,dragging:true},"rotate-ccw"],["L",{...P,...sel,carrying:true},"flip-side"],["L",{...P,tool:"paste",interactive:true,carrying:true},"flip-side"],
     // Layers: + / − / * on boards (numpad and plain); schematics still zoom with + / −; PgUp/PgDn zoom.
     ["+",P,"layer-next"],["-",P,"layer-prev"],["*",P,"layer-signal-next"],["+",routing,"layer-next"],["*",routing,"layer-signal-next"],
     ["+",S,"zoom-in"],["-",S,"zoom-out"],["PageUp",P,"zoom-in-pointer"],["PageDown",P,"zoom-out-pointer"],
@@ -273,7 +274,7 @@ KM.setPreset("altium");
 
 // Shared groups: Classic projects one Altium ordering for both editors and a live route. Ctrl+M stays preset-owned.
 {
-  const sch={kind:"schematic",tool:"select",canvas:true},pcb={kind:"pcb",tool:"select",canvas:true},route={...pcb,tool:"route",interactive:true},schRoute={...sch,tool:"route",interactive:true},rot={...pcb,tool:"place",interactive:true,rotatable:true};
+  const sch={kind:"schematic",tool:"select",canvas:true},pcb={kind:"pcb",tool:"select",canvas:true},route={...pcb,tool:"route",interactive:true},schRoute={...sch,tool:"route",interactive:true},rot={...pcb,tool:"place",interactive:true,rotatable:true,carrying:true};
   const rows=[["P W",sch,"route"],["P T",pcb,"route"],["P T",sch,"sch-text"],["V D",sch,"fit-document"],["Mod+PageDown",pcb,"fit-document"],["Mod+PageDown",sch,"fit-objects"],["T R",pcb,"length-tune"],["T D",sch,"drc"],["Space",route,"route-bend"],["Space",rot,"rotate-ccw"],["Space",pcb,"pan-hold"],["4",route,"route-via-size"],["Backspace",route,"route-back"],["Delete",{...pcb,selected:true,selectionCount:1},"delete"],["PageUp",sch,"zoom-in-pointer"],["Shift+F1",sch,"shortcuts"]];
   const G=KM.sharedGroups;assert.deepEqual([G.placementPrefix,G.schematicView,G.tunePourSwap,G.toolsDesign,G.fitSplit,G.swapHelp,G.escapeToolTune,G.liveRoute,G.deleteZoom].map(g=>g.length),[25,22,7,7,4,5,18,3,10]);
   for(const preset of ["altium","classic"]){KM.setPreset(preset);for(const [k,s,id] of rows)assert.equal(KM.resolve(k,s),id,preset+" "+k);}
@@ -366,8 +367,8 @@ KM.setPreset("altium");
 // ------------------------------------------------------------ Allegro-like and Modern (Mac) presets
 {
   const KP=globalThis.WaffleKeymapPresets,P={kind:"pcb",tool:"select",canvas:true},S={kind:"schematic",tool:"select",canvas:true};
-  const routing={...P,tool:"route",interactive:true,canProperties:true},placing={...P,tool:"place",interactive:true,rotatable:true};
-  const sel={...P,selected:true,selectionCount:1},schPlacing={...S,tool:"place",interactive:true,rotatable:true};
+  const routing={...P,tool:"route",interactive:true,canProperties:true},placing={...P,tool:"place",interactive:true,rotatable:true,carrying:true};
+  const sel={...P,selected:true,selectionCount:1},schPlacing={...S,tool:"place",interactive:true,rotatable:true,carrying:true};
   // Zero conflicts on PC and Mac; every binding parses; every bound action exists.
   for(const id of ["allegro","modern"]){
     KM.setPreset(id);assert.equal(KM.preset(),id);
@@ -386,7 +387,7 @@ KM.setPreset("altium");
     ["F8",routing,"escape-cancel"],["F9",routing,"escape-cancel"],["F8",placing,"escape-cancel"],["F9",S,"escape-cancel"],
     ["F10",P,"grid"],["F11",P,"zoom-in"],["F12",S,"zoom-out"],["Mod+F4",P,"close-document"],
     ["X",P,"command-bar"],["X",routing,"command-bar"],["X",placing,"command-bar"],["X",S,"command-bar"],["X",schPlacing,"mirror-x"],["X A",P,null],
-    ["Ctrl+R",placing,"rotate-ccw"],["Ctrl+R",P,"rubber-stamp"],["Meta+R",P,"rubber-stamp"],["Mod+Shift+A",P,"deselect"],
+    ["Ctrl+R",placing,"rotate-ccw"],["Ctrl+R",{...P,selected:true,selectionCount:2,rotatable:true},"rotate-ccw"],["Ctrl+R",{...P,tool:"paste",interactive:true,rotatable:true,carrying:true},"rotate-ccw"],["Ctrl+R",P,"rubber-stamp"],["Meta+R",P,"rubber-stamp"],["Mod+Shift+A",P,"deselect"],
     // The Altium-style default underneath stays.
     ["P T",P,"route"],["T D",P,"drc"],["Backspace",routing,"route-back"],["Escape",routing,"escape"],["Mod+K Mod+T",P,"theme-picker"]])
     assert.equal(KM.resolve(k,s),id,"Allegro preset: "+k+" on "+s.kind+(s.tool!=="select"?" ("+s.tool+")":""));
@@ -395,7 +396,7 @@ KM.setPreset("altium");
   for(const f of ["F2","F3","F4","F5","F6","F7","F8, F9","F10","F11, F12"])assert.ok(D.some(r=>r[0]===f),"Allegro "+f+" is documented");
   // Modern (Mac): macOS conventions, Figma tool letters, ⌘K palette with ⌘K chords, no Altium sequences.
   KM.setPreset("modern");
-  const tuning={...P,tool:"length-tune",interactive:true,tuning:true},dragging={...P,dragging:true,selected:true,selectionCount:1};
+  const tuning={...P,tool:"length-tune",interactive:true,tuning:true},dragging={...P,dragging:true,carrying:true,selected:true,selectionCount:1};
   for(const [k,s,id] of [["Mod+S",P,"save"],["Mod+Shift+S",P,"save-as"],["Mod+Z",S,"undo"],["Mod+Shift+Z",P,"redo"],["Mod+C",P,"copy"],["Mod+X",P,"cut"],["Mod+V",P,"paste"],
     ["Mod+A",P,"select-all"],["Mod+F",S,"find"],["Mod+F",P,"find"],["Mod+G",sel,"union-create"],["Mod+W",P,"close-document"],["Mod+W",placing,"close-document"],["Mod+W",routing,"close-document"],["Mod+W",sel,"close-document"],["Mod+W",dragging,"close-document"],["Mod+N",P,"new"],["Mod+O",P,"open"],
     ["Mod+P",P,"print"],["Mod+K",P,"prefix"],["Mod+K Mod+T",P,"theme-picker"],["Mod+K Mod+S",S,"keyboard-shortcuts"],["Mod+Shift+P",P,"command-palette"],
