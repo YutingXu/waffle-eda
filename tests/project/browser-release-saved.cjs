@@ -219,6 +219,34 @@ require("../support/async-suite.cjs")(async () => {
     await close(page);
     await saveAll(page);
 
+    // #655: the review of a release needs the earlier packs it shares. Apply selected must keep
+    // the working status and frozen copy together.
+    const proposal = await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleProposal");
+      const h = WaffleNavHost, project = h.project(), after = Waffle.clone(project);
+      WaffleRevisions.freeze(after, {files: await h.designFiles()});
+      const {proposal} = WaffleProposal.build(project, after, {source_sha256: await h.folderProject().verifySavedVersion()});
+      return {...proposal, format2_base: {project_id: project.id}};
+    });
+    page = await open();
+    await page.evaluate(async proposal => {
+      const h = WaffleNavHost, AI = await WaffleLazy.need("WaffleAI");
+      AI.open({project: h.project(), currentProject: h.project, folderProject: h.folderProject(), edit: h.edit,
+        pickFile: () => new File([JSON.stringify(proposal)], "release.waffle-ai")});
+    }, proposal);
+    await page.getByRole("button", {name: "Review proposal…"}).click();
+    const review = page.getByRole("dialog", {name: "Review proposed edits"}), unchanged = await shown(page);
+    for (const [name, reason] of [[/^Project · revisions /, /Rev D needs its frozen copy/], [/^Project · revision\.status /, /Rev D is still a draft/]]) {
+      const box = review.getByRole("checkbox", {name});
+      await box.uncheck();
+      await review.getByRole("button", {name: "Apply selected"}).click();
+      await review.getByText(reason).waitFor();
+      assert.deepEqual(await shown(page), unchanged);
+      assert.equal(await page.evaluate(() => WaffleNavHost.folderProject().dirty), false);
+      await box.check();
+    }
+    await review.getByRole("button", {name: "Close"}).click();
+
     // A missing chunk pack: the project opens and works; that revision is unavailable, with the reason.
     const lostPack = revisionsOf(manifest).find(v => v.entry.letter === "B").packs.find(r => !revisionsOf(manifest)[0].packs.some(a => a.sha256 === r.sha256));
     fs.renameSync(path.join(dir, "assets", lostPack.sha256), path.join(tmp, "lost-pack"));

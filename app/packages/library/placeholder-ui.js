@@ -134,7 +134,7 @@ globalThis.WafflePlaceholderUI = (() => {
     const ph = project().library.find(d => d.id === part?.def);
     if (!PH().isPlaceholder(ph)) { host.info?.("Select a placeholder part on the schematic."); return null; }
     const kind = PH().FAMILIES[ph.generic.family]?.label(ph.generic.params) || "placeholder";
-    const side = el("div", null, "ui-manager-side"), view = el("div", null, "ui-manager-main ph-view"), split = el("div", null, "ui-split-manager");
+    const side = el("div", null, "ui-manager-side"), view = el("div", null, "ui-manager-main ui-manager-detail"), split = el("div", null, "ui-split-manager");
     split.append(side, view);
     const all = PH().candidates(project(), part, {complete: false}), plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
     let chosen = null, manual = {}, d = null;

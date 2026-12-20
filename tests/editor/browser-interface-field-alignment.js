@@ -141,9 +141,17 @@ async function surfaces(page, sample, profile) {
   await closeTab(page,"library",{touch:profile.touch});
   await library.waitFor({state:"hidden"});
 
+  // The class picker appears only on a classified board. Comfortable density raises its compact field to 24 px.
+  await page.evaluate(async () => {
+    const rules = await WaffleLazy.need("WaffleRules"), host = WaffleNavHost, board = rules.create();
+    board.netClasses = {Power:["GND"]};
+    rules.store(host.doc(),host.project(),board);
+    WaffleTheme.set({density:"comfortable"});
+  });
   await windowPanel(page,"nets",{touch:profile.touch});
   const nets = page.locator(".panel-nets:visible");
-  await sample("Dock · Nets",nets,[{control:/Filter|Search/,mode:"standalone"}],"nets");
+  await sample("Dock · Nets",nets,[{control:/Filter|Search/,mode:"standalone"},"Net class"],"nets");
+  await page.evaluate(() => WaffleTheme.set({density:"default"}));
   await closeTab(page,"nets",{touch:profile.touch});
   await openAction(page,"signals-panel");
   const signals = page.locator(".panel-signals:visible");

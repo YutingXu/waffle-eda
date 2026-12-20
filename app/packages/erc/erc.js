@@ -1157,8 +1157,8 @@ globalThis.WaffleERC = (() => {
     searchInput.placeholder = "Search project options";
     searchInput.setAttribute("aria-label", "Search project options");
     const searchBox = globalThis.WaffleUI?.searchField
-      ? WaffleUI.searchField(searchInput, {cls: "erc-search-box"})
-      : (() => { const w = el("div", null, "ui-search erc-search-box"); w.append(navIcon("search"), searchInput); return w; })();
+      ? WaffleUI.searchField(searchInput)
+      : (() => { const w = el("div", null, "ui-search"); w.append(navIcon("search"), searchInput); return w; })();
     let searchCount = searchBox.querySelector(".ui-search-count");
     if (!searchCount) { searchCount = el("span", null, "ui-search-count"); searchBox.append(searchCount); }
     const setSearchCount = text => {
@@ -1175,7 +1175,7 @@ globalThis.WaffleERC = (() => {
     picker.onchange = () => show(picker.value);
     pickerWrap.append(picker);
 
-    const navScroll = el("div", null, "erc-page-groups");
+    const navScroll = el("div", null, "ui-manager-side-list erc-page-groups");
     navScroll.setAttribute("role", "tablist");
     navScroll.setAttribute("aria-orientation", "vertical");
     navScroll.setAttribute("aria-label", "Project options sections");
@@ -1220,7 +1220,7 @@ globalThis.WaffleERC = (() => {
     });
     sidebar.append(searchBox, pickerWrap, navScroll);
 
-    const pane = el("div", null, "ui-manager-main erc-page");
+    const pane = el("div", null, "ui-manager-main ui-manager-detail erc-page");
     pane.id = "erc-panel";
     pane.setAttribute("role", "tabpanel");
     const pageBody = el("div", null, "erc-page-body");

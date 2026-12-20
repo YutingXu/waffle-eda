@@ -15,7 +15,6 @@
   "dialog | app/packages/schematic-authoring/multichannel.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/sch-object-forms.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/canvas-host/input-diagnostics.js |  | hand-built <dialog>": 1,
-  "dialog | app/shell/extension-host/extension-dev.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/extension-host/extensions.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/prefs-theme-i18n/prefs.js |  | hand-built <dialog>": 1,
   "dialog | app/shell/prefs-theme-i18n/theme-picker.js |  | hand-built <dialog>": 1,

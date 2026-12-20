@@ -181,18 +181,9 @@ new key, so a rollback still finds its data.
 ## Updates
 
 `app/shell/workbench/update-check.js` (lazy `WaffleUpdate`, prefetched when idle) shows What’s new after an update
-and runs the opt-in update check (docs/upgrading.md). Release side:
-
-```sh
-# once, outside the repository; put the printed key in PUBLIC_KEY (64 lower-case hex digits)
-scripts/release-manifest.py keygen ~/waffle-release-signing.pem
-# each release: scripts/release-preview.sh --repository OWNER/REPO builds the manifest (docs/ci.md)
-WAFFLE_UPDATE_KEY=~/waffle-release-signing.pem scripts/release-manifest.py sign waffle-release.json
-scripts/release-manifest.py verify waffle-release.json
-```
-
-Keep the private key out of the repository and its backups; `*.pem` is ignored so it is never
-committed by accident. `PUBLIC_KEY` is committed. The macOS, Windows and Linux hosts read it from
+and runs the opt-in update check (docs/upgrading.md). Follow the [release signing instructions](ci.md#release-files-for-install-update)
+for key custody, signing and rotation. Only the public pin `PUBLIC_KEY` is committed.
+The macOS, Windows and Linux hosts read it from
 that one line to check Install update, and `scripts/compat-guard.py` checks its format and that it
 is a canonical key of prime order.
 

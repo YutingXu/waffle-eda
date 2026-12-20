@@ -344,6 +344,56 @@ require("../support/async-suite.cjs")(async () => {
       const after = A.clone(q); after.revisions[0].root = "f".repeat(32);
       assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /frozen: only its status/);
     }
+    // #655: accepting just the status of a release must never lock a draft without its frozen copy.
+    {
+      const draft = A.clone(p), released = A.clone(p);
+      RV.freeze(released, {date});
+      const {proposal} = P.build(draft, released);
+      const status = proposal.ops.findIndex(o => o.path?.join(".") === "revision.status");
+      assert.ok(status >= 0);
+      const only = {...proposal, ops: [proposal.ops[status]]};
+      assert.throws(() => P.inspect(only, draft), /frozen copy/);
+      assert.throws(() => P.prepare(draft, only, A.validate), /frozen copy/);
+      assert.throws(() => P.applyChecked(draft, proposal, {select: [status], validate: A.validate}), /frozen copy/);
+      const fields = proposal.ops.flatMap((op, i) => op.path[0] === "revisionStore" ? [] : [i]);
+      assert.throws(() => P.apply(draft, proposal, {select: fields}), /missing a chunk/);
+      assert.throws(() => P.apply(draft, proposal, {select: fields.filter(i => i !== status)}), /missing a chunk/);
+      // A file chunk is reachable and has a valid hash, but it isn't a snapshot.
+      const wrong = A.clone(released);
+      wrong.revisions.at(-1).root = Object.keys(wrong.revisionStore).find(h => wrong.revisionStore[h][0] === "f");
+      assert.throws(() => P.applyChecked(draft, P.build(draft, wrong).proposal, {validate: A.validate}), /frozen copy/);
+      // A valid manifest and every reachable chunk still don't prove its board file is present.
+      const incomplete = A.clone(p), files = WaffleFormat2Model.revisionFiles(RV.frozenDesign(incomplete, date));
+      files.files = files.files.filter(file => !file.path.endsWith(".wpcb"));
+      const entry = RV.freeze(incomplete, {date, files});
+      assert.equal(RV.snapshotReadable(incomplete.revisionStore, entry.root), null);
+      const missing = P.build(draft, incomplete).proposal;
+      assert.throws(() => P.inspect(missing, draft), /\.wpcb is missing/);
+      assert.throws(() => P.applyChecked(draft, missing, {validate: A.validate}), /\.wpcb is missing/);
+      // Omitting just the status would leave a draft that can never be released under its own letter.
+      const select = proposal.ops.map((_, i) => i).filter(i => i !== status);
+      assert.throws(() => P.applyChecked(draft, proposal, {select, validate: A.validate}), /still a draft/);
+      const clash = A.clone(released);
+      clash.revision = {...draft.revision, letter: draft.revision.letter.toLowerCase()};
+      assert.throws(() => P.prepare(draft, P.build(draft, clash).proposal, A.validate), /still a draft/);
+      assert.deepEqual(draft, p);
+      // A proposal can release one revision and start the next draft.
+      const next = A.clone(released), other = A.clone(draft);
+      RV.newFrom(next, null, {date});
+      P.applyChecked(other, P.build(other, next).proposal, {validate: A.validate});
+      assert.deepEqual(other.revision, next.revision);
+      assert.ok(same(RV.designOf(other, released.revision.letter), released));
+      P.applyChecked(draft, proposal, {validate: A.validate});
+      assert.ok(same(RV.designOf(draft, draft.revision.letter), released));
+    }
+    // Deleting just the snapshot of a release would leave the same unreadable, locked project.
+    {
+      const draft = A.clone(p), broken = A.clone(p);
+      delete broken.revisionStore[broken.revisions[0].root];
+      const {proposal} = P.build(draft, broken);
+      assert.throws(() => P.applyChecked(draft, proposal, {validate: A.validate}), /missing a chunk/);
+      assert.deepEqual(draft, p);
+    }
     // Obsolete through a proposal is allowed.
     {
       const q = A.clone(p), after = A.clone(p); after.revisions[0].status = "obsolete";

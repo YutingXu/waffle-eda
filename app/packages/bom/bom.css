@@ -110,6 +110,7 @@
 .bom-hint-text p.bom-hint-caveat {padding-left:8px;border-left:2px solid var(--warn-mark);color:var(--warn-ink)}
 .bom-hint-text p.bom-hint-guarantee {font-size:var(--fs-11);color:var(--ok-ink)}
 .bom-hint-actions {display:flex;align-items:center;gap:6px;flex:none}
+.bom-dialog :is(.bom-hint-actions button,.bom-hint-close,.bom-hint-detail,.bom-link) {--ui-touch-room:0px}
 .work-dialog.bom-dialog .bom-hint-actions button {min-height:24px}
 .bom-hint-foot {display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .work-dialog.bom-dialog .bom-hint-close {min-height:20px;width:22px;padding:0;background:transparent;border-color:transparent;color:var(--muted);line-height:1}

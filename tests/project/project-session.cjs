@@ -174,6 +174,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(t.current(), true, "promoting target session to active must not mark transaction stale");
     assert.equal(await t.ready(), true);
     assert.equal(prompted.length, 2, "live revision bump after promotion prompts again");
+    // Saving to a new folder reopens the same project under a new object. The next
+    // temporary activation must compare against that refreshed object.
+    s2.project = {...s2.project};
+    for (const fn of listeners) fn({sameProject: true});
+    active = s1;
+    for (const fn of listeners) fn({switched: true});
+    assert.equal(t.current(), true, "returning after a first save keeps the close transaction current");
     // Replacing s2's project object in-place DOES mark t stale.
     s2.project = {name: "Replaced"};
     for (const fn of listeners) fn({switched: true});

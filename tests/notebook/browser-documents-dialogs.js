@@ -116,10 +116,7 @@ module.exports = async function documentsDialogs(browser) {
       try { await run(); } catch (error) { error.message = name + ": " + error.message; throw error; }
       finally { await closeAll(); await page.waitForTimeout(100); }
     };
-    // Main's Place text was a <form> with a submit button, so Enter on Bold placed the text. The builder's form option
-    // (PR 562) ties the fields to a form that has no submit button, and Chrome submits such a form on Enter only from a
-    // text field, never from a checkbox: a library gap, reported. This check is skipped, and says so, until it is fixed.
-    if (process.env.DOCUMENTS_CHECKBOX_SUBMIT) await check("Place text: Enter on Bold places the text", async () => {
+    await check("Place text: Enter on Bold places the text", async () => {
       await select("Probe drawing");
       const texts = async () => (await drawing()).texts.length, before = await texts();
       // Aim inside the first of the drawing's sheets (they sit side by side), fitted in the view.
@@ -137,7 +134,7 @@ module.exports = async function documentsDialogs(browser) {
       await place.waitFor({state: "detached", timeout: 2000});
       assert.equal(await texts(), before + 1);
     });
-    else console.log("SKIP Place text: Enter on Bold places the text (library gap: the builder's form has no submit button)");
+
 
     // Edit image: Cancel and Escape drop an edit, Save image keeps it; the preview has its height.
     await openNotebook(page);

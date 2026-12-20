@@ -1281,6 +1281,7 @@ globalThis.WaffleConstraints = (() => {
       state.tab = k; state.sel.clear(); state.anchor = null; clearCellSel(); closeEditor();
       for (const b of tabs.children) {
         const selected = b.dataset.tab === k;
+        if (selected) WaffleUI.labelBy(b, table);
         b.setAttribute("aria-selected", String(selected));
         b.tabIndex = selected ? 0 : -1;
       }
@@ -1650,6 +1651,7 @@ globalThis.WaffleConstraints = (() => {
       const Mo = getModel();
       if (state.tab === "spacing") {
         const sp = Mo.spacing(), t = el("table", null, "cm-mtx");
+        t.setAttribute("aria-label", "Class-to-class clearance");
         const hr = el("tr"); hr.append(el("th", "Clearance (" + unit() + ")"));
         for (const n of sp.names) hr.append(el("th", n));
         t.append(hr);
@@ -1696,6 +1698,7 @@ globalThis.WaffleConstraints = (() => {
         addBar.append(selType, selA, selB, gapInp, addBtn);
 
         const rt = el("table", null, "cm-dfa-list"), rh = el("tr");
+        WaffleUI.labelBy(secHead.firstElementChild, rt);
         for (const h of ["Rule", "Kind", "Scope 1", "Scope 2", "Gap (" + unit() + ")", ""]) rh.append(el("th", h));
         rt.append(rh);
         for (const row of sp.rows) {
@@ -1758,6 +1761,7 @@ globalThis.WaffleConstraints = (() => {
         head2.append(allBtn);
       }
       const t = el("table", null, "cm-mtx");
+      t.setAttribute("aria-label", "Package-pair gaps");
       const hr = el("tr"); hr.append(el("th", "Gap (" + unit() + ")"));
       for (const k of types) { const th = el("th", D.label(k)); th.title = counts.get(k) ? counts.get(k) + " on this board" : ""; hr.append(th); }
       t.append(hr);
@@ -1779,6 +1783,7 @@ globalThis.WaffleConstraints = (() => {
       }
       const res = D.check(doc, defs(), r, {limit: 1000});
       const vt = el("table", null, "cm-dfa-list"), vh = el("tr");
+      vt.setAttribute("aria-label", "DFA violations");
       for (const h of ["Components", "Packages", "Gap", "Required"]) vh.append(el("th", h));
       vt.append(vh);
       for (const v of res.violations.slice(0, 300)) {

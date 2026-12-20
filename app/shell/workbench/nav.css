@@ -117,7 +117,7 @@ dialog [hidden] + .palette-insert-launch {display:none}
 .nets-close {margin-left:auto}
 .nets-tools {display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .nets-search {--ui-search-height:calc(20px + var(--d-row));flex:1 1 140px}
-.nets-tools select {flex:1 1 auto;min-width:0;height:20px}
+.nets-tools select {flex:1 1 auto;min-width:0}
 .nets-tools select[hidden],.nets-tools button[hidden] {display:none}
 .nets-small {white-space:nowrap}
 .nets-table:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-2px}

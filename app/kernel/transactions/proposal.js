@@ -402,6 +402,7 @@ globalThis.WaffleProposal = (() => {
       if (show) rows.push({index: n, op: o, label: "Remove " + what + " " + (v.name || v.id), detail: ""});
     });
     if (designators) checkDesignators(p, final);
+    checkRevisions(p, proposal, chosen);
     return rows;
   }
   // Every operation is checked. Only the requested preview rows are formatted.
@@ -441,19 +442,13 @@ globalThis.WaffleProposal = (() => {
     return {documents: [...documents], items: unknownItems ? null : [...items], project, library};
   }
 
-  // Apply a version 2 proposal, or the operations whose indexes are in
-  // `options.select`. Structural and chosen field guards are checked before any write.
-  // options.touch(owner, items, fields) is told what each operation writes: objects of a document
-  // (changed, added or removed), fields of a document or of the project (owner is p), or library
-  // definitions (owner null; items: the definitions changed, added or removed).
-  // A proposal keeps the board revisions' rule (revisions.js checkHistory): no frozen revision is deleted or changed
-  // except its status, and a chunk it adds is named by its content. Judged on a copy, before anything is written.
+  // Judge the selected operations together, before preview, staged edits or direct application.
+  const revisionEdit = o => o?.op === "set" && o.target === "project" && ["revision", "revisions", "revisionStore"].includes(o.path?.[0]);
   function revisionsAfter(p, proposal, chosen) {
-    const R = globalThis.WaffleRevisions, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && o?.op === "set" && o.target === "project" &&
-      (o.path?.[0] === "revisions" || o.path?.[0] === "revisionStore"));
+    const R = globalThis.WaffleRevisions, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
     if (!ops.length) return null;
     if (!R) fail("The proposal changes the board revisions, which needs the revisions model.");
-    const copy = {revisions: clone(p.revisions), revisionStore: {}};
+    const copy = {revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
     for (const o of ops) write(copy, o.path, o);
     return {R, copy};
   }
@@ -468,12 +463,37 @@ globalThis.WaffleProposal = (() => {
     if (!after) return;
     const {R, copy} = after;
     R.checkHistory(p.revisions, copy.revisions);
-    R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h]) => !Object.hasOwn(p.revisionStore || {}, h))));
+    R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h, text]) => p.revisionStore?.[h] !== text)));
+    // A release may share chunks with earlier revisions, but a status alone must never lock a draft (#655).
+    const w = R.working(copy), before = R.working(p), entries = R.list(copy), locked = R.locked(copy);
+    const added = new Set(R.releasesAdded(p.revisions, entries));
+    if (locked && (w.letter !== before?.letter || w.status !== before?.status)) {
+      const flip = R.locked(p) && before.letter === w.letter;
+      if ((!flip && !added.has(w.letter)) || !entries.some(r => r.letter === w.letter && r.status === w.status))
+        fail("Rev " + w.letter + " needs its frozen copy. Apply the complete release or use Release revision.");
+    }
+    // A new release must open, including every member named in its manifest. For earlier
+    // revisions only pruning chunks could make a previously readable snapshot incomplete.
+    const pruned = Object.keys(p.revisionStore || {}).some(h => !Object.hasOwn(copy.revisionStore || {}, h));
+    const reached = new Set();
+    for (const r of entries) {
+      if (added.has(r.letter)) {
+        try { R.readSnapshot(copy.revisionStore, r.root); }
+        catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
+        if (w && !locked && R.normalizeLetter(w.letter) === R.normalizeLetter(r.letter))
+          fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
+      } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);
+    }
   }
+
+  // Apply a version 2 proposal, or the operations whose indexes are in
+  // `options.select`. Structural and chosen field guards are checked before any write.
+  // options.touch(owner, items, fields) is told what each operation writes: objects of a document
+  // (changed, added or removed), fields of a document or of the project (owner is p), or library
+  // definitions (owner null; items: the definitions changed, added or removed).
   function apply(p, proposal, options = {}) {
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
-    checkRevisions(p, proposal, chosen);
     const {docs, items, lib} = lookup;
     const after = (list, id, value) => {
       const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1;
@@ -726,5 +746,5 @@ globalThis.WaffleProposal = (() => {
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

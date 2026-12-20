@@ -5,7 +5,6 @@
 .pdn-loads th:nth-child(3) {inline-size:96px}
 .pdn-loads th:nth-child(4) {inline-size:86px}
 .pdn-loads td :is(select,input) {inline-size:100%;min-inline-size:0}
-.pdn-loads-amt {grid-template-columns:minmax(0,1fr);min-block-size:0;padding-block:0}
 .pdn-note {margin:var(--s-8) 0 0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
 .pdn-stage-ctl {display:inline-flex;align-items:center;gap:var(--s-6)}
 .pdn-canvas {display:block;inline-size:100%;block-size:204px}

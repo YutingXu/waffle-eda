@@ -169,7 +169,8 @@ harness() {
   native/tests/macos-harness/run.sh $scratch/harness | tee $scratch/harness.log
   local rc=${pipestatus[1]}
   (( rc == 0 )) && grep -q '^RESULT ok' $scratch/harness.log && ! grep -q '^FAIL' $scratch/harness.log || return 1
-  HARNESS_REUSE_APP=1 HARNESS_SUITE=field-text native/tests/macos-harness/run.sh $scratch/field-text
+  HARNESS_REUSE_APP=1 HARNESS_SUITE=field-text native/tests/macos-harness/run.sh $scratch/field-text || return 1
+  HARNESS_REUSE_APP=1 HARNESS_SUITE=legacy-folder native/tests/macos-harness/run.sh $scratch/legacy-folder
 }
 windows_build() {
   local dotnet=${DOTNET:-}
