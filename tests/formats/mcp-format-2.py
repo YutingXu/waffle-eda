@@ -169,6 +169,8 @@ class FolderTests(unittest.TestCase):
         # the revisions model: a command that names no revision (butter.links.rebind above) saved without it.
         sys.path.insert(0, str(ROOT / "mcp"))
         import board_runner
+        import commands  # (the server imports it: it registers the command modules, revisions among them)
+        assert commands
         self.assertIn("revisions", [name for name, _ in board_runner.resolve(["folder-save-mcp"])])
 
     def test_durable_fabrication_preset_rule_read_and_export(self):
