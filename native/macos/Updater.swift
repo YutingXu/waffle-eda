@@ -696,6 +696,8 @@ enum UpdateRestart {
 
     /// --waffle-update-worker <folder> <version> <device> <inode> <editor pid>. Returns the exit status.
     @MainActor static func complete(_ args: [String], bundle: Bundle, quitTimeout: TimeInterval = readyTimeout,
+                                    slowQuitTimeout: TimeInterval = slowQuitTimeout,
+                                    running: (URL, Int32) -> Bool = otherInstance,
                                     reportFailure: ((String) -> Void)? = nil) -> Int32 {
         let location = UpdateLocation(app: bundle.bundleURL)
         guard args.count == 7, let directory = StagedUpdate.directory(named: args[2], beside: location.app),
@@ -703,11 +705,13 @@ enum UpdateRestart {
               let lock = UpdateLock(directory) else { return 1 }
         return withExtendedLifetime(lock) {
             work(StagedUpdate(directory: directory, original: UpdateStamp(device: device, inode: inode), version: args[3]),
-                 location: location, editor: editor, quitTimeout: quitTimeout, reportFailure: reportFailure)
+                 location: location, editor: editor, quitTimeout: quitTimeout, slowQuitTimeout: slowQuitTimeout,
+                 running: running, reportFailure: reportFailure)
         }
     }
 
     @MainActor private static func work(_ staged: StagedUpdate, location: UpdateLocation, editor: Int32, quitTimeout: TimeInterval,
+                                         slowQuitTimeout: TimeInterval, running: (URL, Int32) -> Bool,
                                          reportFailure: ((String) -> Void)?) -> Int32 {
         let directory = staged.directory
         // The editor quits only once it sees this acknowledgement.
@@ -722,7 +726,7 @@ enum UpdateRestart {
             let detail = "Waffle took too long to quit, so the update was not installed. Check for updates again to install it."
             let limit = ProcessInfo.processInfo.systemUptime + slowQuitTimeout
             while kill(editor, 0) == 0 && ProcessInfo.processInfo.systemUptime < limit { Thread.sleep(forTimeInterval: 0.2) }
-            if kill(editor, 0) != 0, errno == ESRCH, !otherInstance(location.app, besides: editor),
+            if kill(editor, 0) != 0, errno == ESRCH, !running(location.app, editor),
                (try? launch(location.app, arguments: ["--waffle-update-failed", detail])) != nil { return 1 }
             if let reportFailure { reportFailure(detail) } else { presentFailure(detail) }
             return 1
@@ -747,11 +751,11 @@ enum UpdateRestart {
             }
             // Checked last before the swap (the verification above takes seconds) and again after it: a copy opened
             // from the Dock meanwhile would run from a bundle that moves away and is deleted.
-            guard !otherInstance(location.app, besides: editor) else { throw opened }
+            guard !running(location.app, editor) else { throw opened }
             try staged.swap(location.app)
             swapped = true
             do {
-                guard !otherInstance(location.app, besides: editor) else { throw opened }
+                guard !running(location.app, editor) else { throw opened }
                 let process = try launch(location.app, arguments: ["--waffle-update-ready", directory.lastPathComponent])
                 try awaitReady(process, at: staged.readyFile)
             } catch {
@@ -767,7 +771,7 @@ enum UpdateRestart {
         } catch {
             var detail = error.localizedDescription
             if swapped { detail += " The previous version is at \(keepPrevious(staged, beside: location.app).path)." } else { staged.discard() }
-            if !swapped, !otherInstance(location.app, besides: editor),
+            if !swapped, !running(location.app, editor),
                (try? launch(location.app, arguments: ["--waffle-update-failed", detail])) != nil { return 1 }
             if let reportFailure { reportFailure(detail) } else { presentFailure(detail) }
             return 1

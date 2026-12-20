@@ -55,6 +55,20 @@ Stop on any failure. Check the printed public key against the installed release'
 
 Upload to the release tagged `v<version>` in that repository: the disk image and its `.sha256`, the macOS ZIP, the Windows ZIP, the Debian package, `Release-Notes.md` and `SHA256SUMS`, then `waffle-release.json` and `waffle-release.json.sig` last, so the feed never names a file that isn't there yet.
 
+### Rehearse Install update
+
+Before shipping the first build with Install update, keep a record of one install and one rollback on each supported platform. Use two signed preview versions in a test feed with a disposable pin and test projects. Both builds must include the installer. Keep the test feed and signing material separate from production. Record the OS, package hashes, versions before and after, and any refusal or recovery message.
+
+1. In the older preview, open a saved project and rename a Symbol tab without saving it. Try the update from another window. Check that the refusal names the edited tab, the tab is intact and the project is still clean. Save or close the tab, cancel the restart once and confirm the installed version is unchanged.
+2. Install from the Start screen. Check the new version in About, open the saved project and compare its files. On macOS and Windows also test a replacement that fails to report ready, and confirm the previous version reopens. On Linux use the package manager to [restore the previous package](upgrading.md#rolling-back).
+3. Check the platform cases below in a disposable environment. Record any skipped step with its reason.
+
+| Platform | Automated coverage | Check on the release platform |
+| --- | --- | --- |
+| macOS | `sh native/tests/updater/run.sh` exercises worker swaps with short waits. Add `--host` in a logged-in session for the signed WebKit install, rollback and restart lock. | Try a translocated copy and an Applications folder the account cannot write. Both should offer Download. Leave a test editor running through the initial quit timeout and the worker's additional ten minutes. Check the alert and unchanged installation. |
+| Windows portable ZIP | `dotnet run --project native/windows/tests -c Release` exercises the shared core. | Run the packaged application on Windows with Smart App Control enabled. Record any prompt or block and check recovery, retained settings and WebView2 data. |
+| Linux Debian package | `python3 -B native/tests/self_update.py` on Linux with dpkg checks the sealed package and a private package database. | Use a desktop session with polkit. Dismiss the prompt once, then authorise the install. Check the installed version with `dpkg-query -W waffle-eda` after install and rollback. |
+
 ### Protect the update key
 
 Use a passphrase-encrypted Ed25519 file on a dedicated signing account. Keep the signer off CI. Before provisioning and before each release, check repository and organisation runner registrations and local services, including launch agents. No runner should use the signing account, share its files or run on the signing machine. Keep PR code, builds, workflows, Actions secrets and shared backups away from the key. [GitHub warns that untrusted jobs can persist on self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). `keygen` and `sign` refuse nonempty `CI` or `GITHUB_ACTIONS` to catch accidental use. A job with account access can bypass that check.

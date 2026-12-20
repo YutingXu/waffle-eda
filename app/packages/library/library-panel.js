@@ -1662,10 +1662,8 @@ globalThis.WaffleLibrary = (() => {
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
-      // A project switch asks first (WaffleDocViews.mayDiscard: the tab is shown, then the editor asks about
-      // unsaved changes; keep() forgets the answer when the switch stops), then closes the tab on "replace", so a
-      // later Save cannot write into the next project. A save that reopens the project keeps the tab.
-      // The view's onClose closes the dialog; its close event then finds the view gone.
+      // createHistory registers the editor for a project switch or restart, with its live name.
+      // Registering the same draft here would hide that name behind the tab's opening title.
       surface.addEventListener("close", () => { surface.remove(); V.close(id); }, {once: true});
       V.open(id, {
         title,
@@ -1673,9 +1671,6 @@ globalThis.WaffleLibrary = (() => {
         mount: box => { box.replaceChildren(surface); },
         // The tab's ×, middle click and Delete ask the editor, which closes itself unless unsaved changes are kept.
         canClose: () => { if (!Object.hasOwn(surface, "requestClose")) return true; surface.requestClose(); return false; },
-        unsaved: () => !!surface.unsaved?.(),
-        mayDiscard: () => { if (!surface.unsaved?.()) return true; V.show(id); return surface.mayDiscard(); },
-        keep: () => surface.keepDraft?.(),
         onClose: () => { if (surface.open) surface.close(); }
       });
       if (!surface.open) surface.show();

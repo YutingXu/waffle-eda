@@ -4,6 +4,8 @@
 # HOME in the scratch folder, so the keychain never joins the user's search list.
 #
 #   sh native/tests/updater/run.sh
+#   sh native/tests/updater/run.sh --host [universal-harness.app]
+# The latter runs the WebKit install and rollback in a logged-in GUI session. Without a bundle it builds its own.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/waffle-updater-test.XXXXXX")
@@ -100,6 +102,56 @@ sign() { HOME="$home" codesign --force --sign "$1" --keychain "$keychain" --time
 openssl genpkey -algorithm ed25519 -outform DER -out "$work/update-key.der"
 tail -c 32 "$work/update-key.der" > "$work/update-seed"
 public=$(openssl pkey -inform DER -in "$work/update-key.der" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
+
+if [ "${1:-}" = --host ]; then
+    # Both the installed app and its replacement have the harness id, no document roles, private
+    # preferences and ephemeral WebKit data. The stage is a sibling of the installed app, never /Applications.
+    work=$(cd "$work" && pwd -P)
+    export HARNESS_SUITE=update HARNESS_BACKGROUND=1 HARNESS_EPHEMERAL=1 HARNESS_WORK="$work/profile"
+    export HARNESS_INSTALL="$work/installed" HARNESS_OUT="$work/build"
+    installed="$HARNESS_INSTALL/WaffleHarness.app"
+    if [ -n "${2:-}" ]; then
+        # CI already built the universal harness. Only sign and swap our private copy.
+        test "$(plutil -extract CFBundleIdentifier raw "$2/Contents/Info.plist")" = org.waffle.editor.harness
+        ditto "$2" "$installed"
+    else
+        HARNESS_UPDATE_BUILD=1 "$root/native/tests/macos-harness/build.sh"
+    fi
+    candidate="$work/Waffle.app"
+    feed="$work/waffle-release.json"
+    archive="$work/Waffle-1.2.0-macOS.zip"
+    sed -i '' "s/^  const PUBLIC_KEY = .*/  const PUBLIC_KEY = \"$public\";/" "$installed/Contents/Resources/app/shell/workbench/update-check.js"
+    printf '%s\n' "$leaf" > "$installed/Contents/Resources/signing-leaf.txt"
+    host_sign() {
+        plutil -replace CFBundleShortVersionString -string "$2" "$1/Contents/Info.plist"
+        HOME="$home" codesign --force --sign "Waffle Updater Test" --keychain "$keychain" --timestamp=none "$1"
+    }
+    host_sign "$installed" 1.1.0
+    for scenario in rollback install; do
+        ditto "$installed" "$candidate"
+        if [ "$scenario" = rollback ]; then
+            # An incomplete launch: the start dialog appears without a workbench. The real
+            # updateReady failure in Desktop should make the worker restore and reopen 1.1.0.
+            echo '<!doctype html><dialog open class="sp-dialog">Failed workbench</dialog>' > "$candidate/Contents/Resources/app/index.html"
+        fi
+        host_sign "$candidate" 1.2.0
+        ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$candidate" "$archive"
+        python3 -B "$root/scripts/release-manifest.py" build --version 1.2.0 --out "$feed" \
+            --url-base https://github.com/example/fixture/releases/download/v1.2.0 "$archive"
+        # Sign with the disposable DER fixture above. The release signer stays off CI.
+        openssl pkeyutl -sign -inkey "$work/update-key.der" -keyform DER -rawin -in "$feed" -out "$work/fixture.sig"
+        openssl base64 -A -in "$work/fixture.sig" -out "$feed.sig"
+        python3 -B "$root/scripts/release-manifest.py" verify --public "$public" "$feed"
+        rm -f "$work/result"
+        HARNESS_UPDATE="$scenario" timeout 150 "$installed/Contents/MacOS/Waffle"
+        for i in $(seq 1 150); do [ ! -f "$work/result" ] || break; sleep 1; done
+        cat "$work/result"
+        grep -qx "PASS  $scenario" "$work/result"
+        codesign --verify --strict --deep "$installed"
+        rm -rf "$candidate" "$archive"
+    done
+    exit 0
+fi
 
 bundle New.app 1.2.0
 bundle Ready.app 1.2.0 "$work/ready.c"

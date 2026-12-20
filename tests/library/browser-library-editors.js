@@ -85,7 +85,13 @@ module.exports = async function libraryEditors(browser) {
     for (const [editorName, asTab] of forms) {
       await open(editorName, asTab);
       assert.equal(await saveLabel(), "Save", `${editorName}${asTab ? " tab" : ""}: clean shows no mark`);
-      await touch();
+      if (asTab && editorName === "Symbol editor") {
+        const field = page.locator(".se-dialog").getByRole("textbox", {name: "Name", exact: true});
+        await field.fill("Renamed symbol");
+        await field.blur();
+        assert.deepEqual(await page.evaluate(async () => (await WaffleLazy.need("WaffleUpdate")).lockForRestart()),
+          {unsaved: "“Renamed symbol”"}, "Install update names the edited symbol");
+      } else await touch();
       assert.equal(await saveLabel(), "Save •", `${editorName}${asTab ? " tab" : ""}: unsaved changes show the mark`);
       await page.evaluate(() => ed.dialog.close());
     }

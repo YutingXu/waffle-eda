@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Installing an update from the Debian package (native/linux/self_update.py), without GTK, root or dpkg.
+"""Installing an update from the Debian package (native/linux/self_update.py), without GTK or root.
 
 The host's own checks: the manifest's Ed25519 signature against the installed key (the vectors and
 manifest rules in tests/fixtures/compat/release/ that update-check.js and the Windows host share),
 the version, the .deb asset, the size and SHA-256, the package's control fields, and the sealed
 in-memory copy dpkg reads. The flow: Cancel, Save All cancelled, the polkit prompt dismissed, dpkg
-failing, any exception on the way, and success with the relaunch. The sealed copy needs Linux;
-elsewhere it is skipped.
+failing, any exception on the way, and success with the relaunch. The sealed copy needs Linux.
+Where dpkg is installed it also reads the sealed copy into a private, temporary package database.
 """
 import base64
 import hashlib
@@ -72,7 +72,8 @@ def signed(m, seed=RELEASE):
 
 def deb(version, package="waffle-eda", depends="python3, gir1.2-webkit2-4.1", compress="gz"):
     """A minimal .deb: ar with debian-binary, control.tar.{gz,xz} and an empty data.tar."""
-    control = f"Package: {package}\nVersion: {version}\nArchitecture: all\nDepends: {depends}\nDescription: Waffle\n multi-line\n".encode()
+    control = (f"Package: {package}\nVersion: {version}\nArchitecture: all\nMaintainer: Waffle tests <test@localhost>\n"
+               f"Depends: {depends}\nDescription: Waffle\n multi-line\n").encode()
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:" + compress) as tar:
         info = tarfile.TarInfo("./control")
@@ -277,6 +278,40 @@ def test_sealed_copy():
     raises(lambda: su.sealed_copy(data[:-1] + b"x", offer), "signed checksum", "the copy is checked again")
 
 
+def test_dpkg():
+    """Exercise the actual /proc handoff. Only the package manager may roll back to an older build."""
+    if not su.SEALING or not all(os.access(tool, os.X_OK) for tool in (su.DPKG, su.DPKG_QUERY)):
+        print("self_update: package transaction skipped (needs Linux and dpkg)")
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        # Neither pkexec nor the system package database is used, even when CI runs as root.
+        install = [su.DPKG, "--root=" + folder, "--force-not-root", "--install"]
+
+        def version():
+            output = subprocess.check_output([su.DPKG_QUERY, "--admindir=" + folder + "/var/lib/dpkg", "-W",
+                                              "-f", "${db:Status-Abbrev} ${Version}", su.PACKAGE], text=True)
+            status, installed = output.split()
+            assert status == "ii", output
+            return installed
+
+        old = Path(folder) / "previous.deb"
+        old.write_bytes(deb("0.8.7", depends=""))
+        subprocess.run([*install, old], check=True, capture_output=True)
+        before = version()
+        assert before == "0.8.7"
+        data = deb("0.9.0", depends="")
+        m = manifest("0.9.0", asset("linux", su.package_name("0.9.0"), data))
+        offer = su.verify_offer(m, signed(m), KEY, before)
+        fd = su.sealed_copy(data, offer)
+        try:
+            assert su.install(fd, lambda cmd, **kw: subprocess.run([*install, cmd[-1]], **kw)) == "installed"
+        finally:
+            os.close(fd)
+        assert version() == offer["version"]
+        subprocess.run([*install, old], check=True, capture_output=True)
+        assert version() == before
+
+
 def test_install_codes():
     ran = []
     def run(code, stderr=""):
@@ -447,6 +482,7 @@ def test_relaunch():
         assert marker.read_text().strip() == "started", "the relaunch starts the new version once the old process is gone"
 
 
-for test in (test_ed25519, test_offer, test_committed_key, test_control_and_plan, test_sealed_copy, test_install_codes, test_installer, test_question, test_relaunch):
+for test in (test_ed25519, test_offer, test_committed_key, test_control_and_plan, test_sealed_copy, test_dpkg,
+             test_install_codes, test_installer, test_question, test_relaunch):
     test()
 print("self_update: ok")
