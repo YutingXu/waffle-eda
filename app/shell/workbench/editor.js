@@ -3400,7 +3400,11 @@
     return WaffleLazy.need(modules).then(install);
   }
   const navHost={
-    setField:(...a)=>{installPCBEdit();return pcbEdit.setField(...a);},
+    setField(items,key,value,o){
+      // A sheet that has just opened may still be loading its transform.
+      if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror"].includes(key)&&!globalThis.WaffleSchPlace)return WaffleLazy.need("WaffleSchPlace").then(()=>navHost.setField(items,key,value,o));
+      installPCBEdit();return pcbEdit.setField(items,key,value,o);
+    },
     placing:()=>tool==="place"&&!!pending,
     // The active design canvas under a client point. An inactive split pane counts only when asked to
     // activate it, so a library drag that merely crosses a pane leaves it alone; the release activates it.

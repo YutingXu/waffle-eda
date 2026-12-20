@@ -946,6 +946,9 @@ globalThis.WaffleAPI = (() => {
         if (o?.op === "add" || o?.op === "document") named.add(o.doc || docOf().id);
         else if (o?.id) ids.add(o.id);
       }
+      // The sheet transform comes with a sheet, or with the first script that changes objects of one.
+      if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id))))
+        return WaffleLazy.need("WaffleSchPlace").then(() => commit(label, ops, select, mode));
       const work = {...live, library: [...live.library], documents: live.documents.map(d => {
         const target = named.has(d.id) || ids.size && d.items.some(i => ids.has(i.id));
         if (!target) return d;

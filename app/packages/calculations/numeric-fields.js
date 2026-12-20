@@ -123,7 +123,10 @@ globalThis.WaffleNumericFields = (() => {
   const padFields=new Set(["w","h","drill","slotLength","slotAngle"]),poseFields=new Set(["x","y","angle"]),boardFields=new Set([...padFields,"diameter",...poseFields]);
   // The place of an object, and on a board its size, belong to the property writer (WafflePCBEdit.applyField).
   const isWritten=at=>at.owner===at.object && (at.doc.kind==="pcb" ? boardFields : at.doc.kind==="schematic" ? poseFields : null)?.has(at.field);
-  const prepareWriter=at=>isWritten(at) && !(G.WafflePCBEdit && G.WaffleViaStack) ? G.WaffleLazy?.need(["WafflePCBEdit","WaffleViaStack"]) : undefined;
+  const prepareWriter=at=>{
+    const names=isWritten(at) ? ["WafflePCBEdit",at.doc.kind==="schematic" ? "WaffleSchPlace" : "WaffleViaStack"] : [];
+    return names.every(name=>G[name]) ? undefined : G.WaffleLazy?.need(names);
+  };
   function namedField(at,target) {
     if(target.path[0]==="parameters")return at.field==="value" ? at.object.name ?? target.path.at(-2) : at.field;
     return at.field;
