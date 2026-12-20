@@ -276,4 +276,82 @@ test("a flipped exposed-copper mark is in the bottom Gerbers and clears a pour",
   assert.ok(verify().some(id => mark.some(i => i.id === id)), "the old fill runs under the flipped mark, and the check sees it");
   refill(); assert.deepEqual(verify(), [], "the refilled pour clears it");
 });
+// ---------------------------------------------------------------- plain moves (issue 621)
+for (const n of ["rooms", "smart-guides", "drag-reroute", "proposal", "atrium-api"]) require(appFile(n + ".js"));
+const STEP = [3.5, -1.25];
+const near = (a, b, what) => assert.deepEqual(JSON.parse(JSON.stringify(a, (_, v) => typeof v === "number" ? +v.toFixed(5) + 0 : v)), JSON.parse(JSON.stringify(b, (_, v) => typeof v === "number" ? +v.toFixed(5) + 0 : v)), what);
+test("a move gives every kind the fields the shared transform gives it", () => {
+  const T = A.boardTransform([0, 0], STEP);
+  for (const [kind, items] of Object.entries(KINDS)) for (const item of clone(items)) {
+    const want = A.transformItem(item, T, WafflePCBAppearance.boardLayer), from = clone(item);
+    A.moveItem(item, ...STEP); near(item, want, kind);
+    const held = clone(from); A.moveItem(held, ...STEP, from); near(held, want, kind + ", from its mark");
+  }
+});
+// A net with a meander, tuned by this editor (its own track) or read from Altium (two tracks of a union), and a via away from it.
+const other = {id: "o", kind: "via", x: 50, y: 5, diameter: .6, drill: .3, net: "B"};
+function tunedBoard() {
+  const b = board([{id: "t", kind: "track", layer: "Top", width: .2, net: "SIG", points: [[10, 20], [40, 20]]}, other]);
+  WaffleLength.applyPlan(b.doc, WaffleLength.tuneNet(b.doc, b.defs(), "SIG", {target: 36, style: "accordion", amplitude: 1, gap: .3}).plan);
+  return b;
+}
+function pairBoard() {
+  const b = board([{id: "m1", kind: "track", layer: "Top", width: .2, net: "B", points: [[10, 10], [14, 10], [14, 12]]}, {id: "m2", kind: "track", layer: "Top", width: .2, net: "B", points: [[14, 12], [30, 12]]}, other]);
+  b.doc.lengthTuning = {meanders: [{id: "am", kind: "single", net: "B", layer: "Top", width: .2, source: {origin: "altium", itemIds: ["m1", "m2"], a: [10, 10], b: [30, 12]}, params: {}}]};
+  return b;
+}
+const tracksOf = b => b.doc.items.filter(i => i.kind === "track").map(i => i.id), recordOf = b => b.doc.lengthTuning?.meanders?.[0];
+const script = b => WaffleAPI.headless(b.project, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+// way: moves these tracks of the board by STEP, and returns the board as it is then.
+const WAYS = {
+  room: (b, ids) => {
+    const room = {id: "room", name: "R", layer: "Top", points: [[0, 0], [45, 0], [45, 30], [0, 30]]};
+    b.doc.rooms = [room];
+    WaffleRooms.applyMove(b.doc, {room: "room", dx: STEP[0], dy: STEP[1], parts: [], copper: ids, skipped: []}, b.defs()); return b.doc;
+  },
+  align: (b, ids) => { WaffleGuides.applyPlan(b.doc, b.defs(), {moves: ids.map(id => ({id, dx: STEP[0], dy: STEP[1]}))}); return b.doc; },
+  "script, small": (b, ids) => { const h = script(b); h.api.transaction("Move", tx => { for (const id of ids) tx.move(id, ...STEP); }); assert.equal(h.steps.length, 1); return h.project.documents.find(d => d.id === b.doc.id); },
+  "script, in two steps with another edit": (b, ids) => { const h = script(b); h.api.transaction("Move", tx => { tx.update("o", {drill: .2}); for (const id of ids) { tx.move(id, STEP[0], 0); tx.move(id, 0, STEP[1]); } }); assert.equal(h.steps.length, 1); return h.project.documents.find(d => d.id === b.doc.id); },
+  "assistant proposal": (b, ids) => { WaffleAPI.applyOps(b.project, ids.map(id => ({op: "move", id, dx: STEP[0], dy: STEP[1]})), b.doc.id); return b.doc; }
+};
+for (const [way, go] of Object.entries(WAYS)) test("a meander's record moves with its tracks: " + way, () => {
+  for (const make of [tunedBoard, pairBoard]) {
+    const b = make(), was = clone(recordOf(b)), doc = go(b, tracksOf(b)), at = p => [p[0] + STEP[0], p[1] + STEP[1]], now = doc.lengthTuning.meanders[0];
+    near([now.source.a, now.source.b], [was.source.a, was.source.b].map(at));
+    if (make === pairBoard) continue;
+    const ends = [[10, 20], [40, 20]].map(at);
+    WaffleLength.applyPlan(doc, WaffleLength.removeMeanderPlan(doc, null, {defs: b.defs()}));
+    const left = doc.items.filter(i => i.kind === "track").flatMap(i => [i.points[0], i.points.at(-1)]);
+    for (const p of ends) assert.ok(left.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6), "removing it puts the straight track where it stands now");
+  }
+  const b = pairBoard(), elsewhere = clone(recordOf(b));
+  assert.deepEqual(go(b, ["o"]).lengthTuning.meanders, [elsewhere], "a move of something else leaves it");
+  const c = pairBoard(); assert.equal(go(c, ["m1"]).lengthTuning?.meanders, undefined, "without one of its tracks it no longer describes its copper");
+});
+test("a script's move that is declined leaves the record of the open project alone", () => {
+  const b = pairBoard(), before = clone(b.project);
+  WaffleAPI.headless(b.project, {extension: {id: "script", permissions: {"read:project": true, "propose:edits": true}}, approve: () => false}).api.transaction("Move", tx => { for (const id of ["m1", "m2"]) tx.move(id, ...STEP); });
+  assert.deepEqual(clone(b.project), before);
+});
+test("tracks between two dragged parts move whole: an arc with its centre, a meander with its shape", () => {
+  const bend = {kind: "arc", c: [20, 18], r: 2, start: 0, end: 90, ccw: true};
+  const pads = [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], def = {id: "one", name: "ONE", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {pads, shapes: []}};
+  const points = nm(A.arcProjection(bend)), [from, to] = [points[0], points.at(-1)], at = (id, p) => ({id, kind: "part", def: "one", ref: id, value: "", x: p[0], y: p[1], angle: 0, pinNets: {1: "N"}});
+  for (const R of [WaffleRouter, WaffleDragReroute]) {
+    const b = board([at("U1", from), at("U2", to), {id: "arc", kind: "track", layer: "Top", width: .2, net: "N", points, arc: bend}]); b.project.library.push(def);
+    const s = R.dragSession(b.doc, b.defs(), ["U1", "U2"], {}); assert.deepEqual([...s.carried], ["arc"]);
+    s.move(STEP); WaffleRouter.apply(b.doc, s.commit());
+    const track = b.doc.items.find(i => i.id === "arc"); near(track.arc.c, [23.5, 16.75]); assert.ok(A.pathArc(track), "still a true arc");
+    const alone = board([{...b.doc.items.find(i => i.id === "arc"), points, arc: bend}]), t = R.dragSession(alone.doc, alone.defs(), ["arc"], {});
+    t.move(STEP); WaffleRouter.apply(alone.doc, t.commit()); near(alone.doc.items[0].arc.c, [23.5, 16.75], "the dragged arc track itself");
+  }
+  // Other copper where the meander lands: a walk around it would lose the tuned length.
+  const b = tunedBoard(); b.project.library.push(def);
+  b.doc.items.push(at("U1", [10, 20]), at("U2", [40, 20]), {id: "x", kind: "via", x: 25, y: 14, diameter: 1, drill: .4, net: "Z"});
+  for (const i of b.doc.items) if (i.kind === "part") i.pinNets = {1: "SIG"};
+  const was = new Map(b.doc.items.filter(i => i.kind === "track").map(i => [i.id, clone(i.points)])), s = WaffleDragReroute.dragSession(b.doc, b.defs(), ["U1", "U2"], {});
+  s.move([0, -6]); const plan = s.commit(); WaffleRouter.apply(b.doc, plan);
+  for (const [id, points] of was) near(b.doc.items.find(i => i.id === id).points, points.map(p => [p[0], p[1] - 6]));
+  assert.equal(plan.status, "violation", "and the clash is said");
+});
 console.log("board-transform: " + passed + " checks passed");

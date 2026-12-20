@@ -236,14 +236,13 @@ globalThis.WafflePCBEdit = (() => {
       return n ? plural(n, why === "footprint" ? "component" : "dimension") + " kept: " + text[n === 1 ? 0 : 1] + "." : "";
     }).filter(Boolean).join(" ");
   }
-  const droppedText = ({dropped: n}) => n ? plural(n, "meander") + " can no longer be retuned: some of " + (n === 1 ? "its" : "their") + " tracks stayed." : "";
   // What a plan did, or why it does nothing, for the status bar.
   function transformText(doc, plan) {
     if (plan.problem) return "This board cannot take the flip: " + plan.problem;
     if (!plan.steps.length) return keptText(plan.kept) || (plan.mirror ? "Select objects to flip." : "Select objects to rotate.");
     const n = plan.steps.length, all = plan.parts.length === n, side = all && n && isBottom(doc.items.find(i => i.id === plan.parts[0])) ? "bottom" : "top";
     return [n ? plural(n, all ? "component" : "object") + (!plan.mirror ? " rotated" + (plan.turn % 90 ? " by " + plan.turn + "°." : ".") : all ? " flipped to the " + side + " side." : " flipped.") : "",
-      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), droppedText(plan)].filter(Boolean).join(" ");
+      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), A().lostMeanders(plan.dropped)].filter(Boolean).join(" ");
   }
 
   // ------------------------------------------------------------------ lock and unions
@@ -1107,7 +1106,7 @@ globalThis.WafflePCBEdit = (() => {
       if (!held) return [];
       const d = ctx.doc(), plan = transformPlan(d, ctx.defs(), ids, {...held, about});
       const hint = hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
-      if (plan.dropped) ctx.info(droppedText(plan));
+      if (plan.dropped) ctx.info(A().lostMeanders(plan.dropped));
       return [hint];
     }
     // Whether R would turn anything: of what is in the hand, else of the selection.

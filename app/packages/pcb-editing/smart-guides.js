@@ -438,6 +438,7 @@ globalThis.WaffleGuides = (() => {
       doneIds.add(m.id);
       changed.push(item);
     }
+    A.moveMeanders(doc, p.moves.map(m => [m.id, m.dx, m.dy]));
     if (WE?.finish && (affected.size || beforePolys.length)) {
       const wired = WE.finish(doc, defs, affected, {allowSplit: p.moves.length === 1, beforePolys});
       for (const obj of wired) touched?.add(obj);

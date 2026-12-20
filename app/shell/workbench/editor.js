@@ -1127,7 +1127,7 @@
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
-    const before=snapshot(),d0=doc(),blocked={};let settle,prunedMeanderDocs=null;const chExtra=[],chNotes=[];
+    const before=snapshot(),d0=doc(),blocked={},tuning=d=>d.kind==="pcb"?d.lengthTuning?.meanders:undefined,tuned=new Map(project.documents.map(d=>[d,tuning(d)])),retuned=[];let settle;const chExtra=[],chNotes=[];
     // Every sheet with channel groups settles, whichever document is current: an edit can reach a Master from anywhere.
     const CH=globalThis.WaffleSchChannels,chDocs=()=>CH?project.documents.filter(d=>d.channelGroups?.length):[];
     for(const d of chDocs())CH.prepareSettle(d);
@@ -1137,10 +1137,10 @@
       globalThis.WaffleNumericFields?.capture(project);
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
-        const hadMeanders=d.kind==="pcb"?d.lengthTuning?.meanders?.length||0:0;
         const r=pcbEdit?.settle?.(d,d===d0||scope?touched:undefined),changedDefs=[];globalThis.WaffleDynamicSymbol?.settle?.(project,d,changedDefs);
-        if(d.kind==="pcb"&&d.lengthTuning?.meanders?.length)A.pruneOrphanMeanders(d);
-        if(hadMeanders&&(d.lengthTuning?.meanders?.length||0)<hadMeanders)(prunedMeanderDocs??=[]).push(d);
+        if(tuning(d)?.length)A.pruneOrphanMeanders(d);
+        // The meanders that went along with moved tracks, or lost theirs.
+        if(tuning(d)!==tuned.get(d))retuned.push(d);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
         if(touched){
           const s=settled(r,changedDefs);
@@ -1156,7 +1156,7 @@
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
-    change({touched:hintOf(touched,d0,settle,prunedMeanderDocs,chExtra)});
+    change({touched:hintOf(touched,d0,settle,retuned,chExtra)});
     chNote(chNotes.join(" "));
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
@@ -1165,17 +1165,17 @@
   function settled(r,defs){return pcbEdit&&!r?null:{library:[...(r?.library||[]),...defs]};}
   // What an edit declares, for the undo journal (undo-store.js), with the definitions settling changed. An
   // empty list says only that no item's content changed; the journal then compares everything else.
-  function hintOf(t,d,s,prunedDocs,extra){
+  function hintOf(t,d,s,retuned,extra){
     if(typeof t==="function")t=t();
     if(!t||!s)return;
     const library=s.library.length?s.library:false;
     const scopes=Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true||Array.isArray(h.library)||h.fields));
-    const pruned=prunedDocs?.length&&(!Array.isArray(t)||t.length)?prunedDocs.map(x=>({doc:x,items:[],fields:["lengthTuning"]})):null;
-    if(scopes)return [...t,...(extra||[]),...(pruned||[]),...(library?[{library}]:[])];
+    const records=retuned?.length&&(!Array.isArray(t)||t.length)?retuned.map(x=>({doc:x,items:[],fields:["lengthTuning"]})):null;
+    if(scopes)return [...t,...(extra||[]),...(records||[]),...(library?[{library}]:[])];
     // Settling that changed a sheet's own fields (its channel groups) keeps them in its own entry.
     const items=extra?.length?[...t,...extra.flatMap(e=>e.doc===d&&!e.fields?e.items:[])]:t;
     const otherDocs=(extra||[]).filter(e=>e.doc!==d||e.fields);
-    if(pruned||otherDocs.length)return [{doc:d,items},...otherDocs,...(pruned||[]),...(library?[{library}]:[])];
+    if(records||otherDocs.length)return [{doc:d,items},...otherDocs,...(records||[]),...(library?[{library}]:[])];
     return {doc:d,items,library};
   }
   function schWireFinish(d,items,allowSplit=false,beforePolys=[]){
@@ -1473,11 +1473,17 @@
     return WaffleEditSelection.translation(doc(),defs,items,
       {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
   }
+  // The meanders of tracks moved as they are go along (moves: Waffle.moveMeanders). Whether there were any.
+  function carryMeanders(moves){
+    const r=pcb()?A.moveMeanders(doc(),moves):null;
+    if(r?.dropped)info(A.lostMeanders(r.dropped));
+    return !!r;
+  }
   function nudgeSelection(dx,dy){
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
     const items=selectedItems();
-    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();carryMeanders(t.affected.map(i=>[i.id,dx,dy]));const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -1672,7 +1678,7 @@
       }
       const item=movingObject.item,delta=p.map((n,i)=>n-movingObject.anchor[i]);
       if(delta.some(n=>n!==0) || (pcb()?pcbEdit?.state.held:item.kind==="part"&&ghostAngle!==(item.angle||0))){
-        if(pcb()){let held;edit(()=>{held=pcbEdit?.commitHeld([item.id]);A.moveItem(item,...delta);},undefined,()=>[{doc:doc(),items:[item]},...held||[]]);}
+        if(pcb()){let held;edit(()=>{held=pcbEdit?.commitHeld([item.id]);A.moveItem(item,...delta);carryMeanders([[item.id,...delta]]);},undefined,()=>[{doc:doc(),items:[item]},...held||[]]);}
         else if(item.kind==="part")editTransform(item,{x:item.x+delta[0],y:item.y+delta[1],angle:ghostAngle});
         else if(globalThis.WaffleSchObjects?.isFrame(item)){let moved=[];edit(()=>{const d=doc(),move=makeTranslation(clickCtrl),bp=schSnapshot(d,move.affected);move.apply(...delta);move.finish();moved=[...move.affected,...schWireFinish(d,move.affected,false,bp)];},undefined,()=>moved);}
         else {let moved=[item];edit(()=>{const d=doc(),bp=schSnapshot(d,[item]);A.moveItem(item,...delta);moved=[item,...schWireFinish(d,[item],false,bp)];},undefined,()=>moved);}
@@ -2841,6 +2847,7 @@
           if(schAuto.length)invalidateViews(sd);
         }else if(!d.segment&&d.translation){
           if(d.translation.finish())invalidateViews(doc());
+          if(carryMeanders([...d.translation.affected.map(i=>i.id),...routed&&d.reroute?.carried||[]].map(id=>[id,...d.lastDelta||[0,0]])))d.flipFields=[...d.flipFields||[],"lengthTuning"];
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
         const moved=[...follow,...schAuto];
