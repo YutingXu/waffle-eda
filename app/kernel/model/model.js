@@ -2572,14 +2572,15 @@ globalThis.Waffle = (() => {
     const named = items => (items.length === 1 ? label(items[0]) + " is" : items.length + " objects are") + " locked";
     const message = items => named(items) + " — unlock in Inspector";
     const headlessMessage = items => named(items) + ". Unlock with set_locked first. Nothing was changed.";
-    // What a command over many objects adds to its report of the locked ones it left alone.
-    const kept = n => n ? " (" + n + " locked kept)" : "";
-    // What an edit of several objects together (a drag, nudge, align, rotation or deletion) changes: the unlocked ones,
-    // and what it adds to its report. refusal: why it changes nothing, when all are locked or when a union or group, which stays
-    // together, has a locked object among the others.
-    function group(items) {
+    // What a command over many objects adds to its report of the locked ones it left alone, and of the routed
+    // connections to them that it opened.
+    const kept = (n, opened = 0) => n ? " (" + n + " locked kept" + (opened ? ", " + opened + (opened === 1 ? " connection" : " connections") + " opened" : "") + ")" : "";
+    // What an edit of several objects changes: the unlocked ones, and what it adds to its report (kept). Every such edit by
+    // a person asks here. refusal: why it changes nothing, when all are locked or when a union or group, which moves and
+    // goes together (inPlace: the edit does neither), has a locked object among the others.
+    function group(items, {inPlace = false} = {}) {
       const held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId;
-      const unions = new Set(free.map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
+      const unions = new Set(inPlace ? [] : free.map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
       const refusal = tied.length ? "Grouped objects stay together. " + message(tied) : held.length && !free.length ? message(held) : null;
       return {items: refusal ? [] : free, held, kept: kept(held.length), refusal};
     }

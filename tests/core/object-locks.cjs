@@ -38,6 +38,17 @@ test("a lock holds every field of an object but the open ones", () => {
   assert.equal(L.message([{kind: "via", net: "N"}, {kind: "track"}]), "2 objects are locked — unlock in Inspector");
 });
 
+test("an edit of several objects takes the unlocked ones and counts the rest", () => {
+  const free = via("a", 1), held = via("b", 2, {locked: true}), tied = o => [{...free, unionId: "u"}, {...held, unionId: "u"}, ...o];
+  const says = (items, o) => { const {items: taken, kept, refusal} = L.group(items, o); return [ids(taken), kept, refusal]; };
+  assert.deepEqual(says([free]), [["a"], "", null]);
+  assert.deepEqual(says([free, held]), [["a"], " (1 locked kept)", null]);
+  assert.deepEqual(says([held]), [[], " (1 locked kept)", "N via is locked — unlock in Inspector"]);
+  assert.deepEqual(says(tied([via("c", 3)])), [[], " (1 locked kept)", "Grouped objects stay together. N via is locked — unlock in Inspector"]);
+  assert.deepEqual(says(tied([]), {inPlace: true}), [["a"], " (1 locked kept)", null], "an edit that moves nothing may part a union");
+  assert.deepEqual([L.kept(0, 2), L.kept(2, 1), L.kept(2, 3)], ["", " (2 locked kept, 1 connection opened)", " (2 locked kept, 3 connections opened)"]);
+});
+
 test("automatic work is declared for the edit in progress, whole or by object, with a reason from the list", () => {
   const change = id => ({before: via(id, 1, {locked: true}), after: via(id, 2, {locked: true})}), both = [change("a"), change("b")];
   L.begin(); L.automatic("attached", [{id: "a"}]);

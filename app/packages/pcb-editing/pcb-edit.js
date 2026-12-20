@@ -1218,11 +1218,28 @@ globalThis.WafflePCBEdit = (() => {
       return false;
     }
     // The objects of `ids` that an edit of them together changes ({items, kept}: Waffle.locks.group), or null, said why.
+    // kept, read after the edit, counts the connections it opened to the locked ones.
     function unlocked(ids) {
       const g = Waffle.locks.group(itemsOf(ids));
       if (g.held.length) showLockCue(g.held);
       if (g.refusal) { ctx.info(g.refusal); return null; }
-      return g;
+      const opened = connections(g);
+      return {...g, get kept() { return Waffle.locks.kept(g.held.length, opened()); }};
+    }
+    // Counts, when called, how many of the routed connections there are now between `items` and `held` have opened.
+    function connections({items, held}) {
+      const d = ctx.doc(), defs = ctx.defs(), C = globalThis.WaffleConnectivity;
+      if (!ctx.pcb() || !held.length || !C) return () => 0;
+      const around = new Set(held.flatMap(i => ctx.view().query(d, defs, A().bounds(A().itemPoints(i, defs.get(i.def), "pcb")))));
+      const near = items.filter(i => around.has(i)), free = new Set(near.map(i => i.id));
+      if (!near.length) return () => 0;
+      const islands = () => C.islands({...d, items: [...held, ...near]}, ctx.defs(), {project: ctx.project(), pours: false});
+      const joined = islands().filter(g => g.some(e => free.has(e.id)) && g.some(e => !free.has(e.id))).map(g => g.map(e => e.key));
+      return () => {
+        if (!joined.length) return 0;
+        const at = new Map(islands().flatMap((g, n) => g.map(e => [e.key, n])));
+        return joined.reduce((sum, keys) => sum + new Set(keys.map(k => at.get(k))).size - 1, 0);
+      };
     }
 
     // ---------- rotate and flip

@@ -1580,15 +1580,15 @@
     return r;
   }
   // What a move of several objects says when locked ones stayed (kept: Waffle.locks.group).
-  const movedText=(n,kept,meanders)=>[n+(n===1?" object moved":" objects moved")+kept+".",A.lostMeanders(meanders?.dropped)].filter(Boolean).join(" ");
+  const movedText=(n,kept,meanders,done)=>[(done||n+(n===1?" object moved":" objects moved"))+kept+".",A.lostMeanders(meanders?.dropped)].filter(Boolean).join(" ");
   // What a wire finish that set a part into a wire says: it returns the part with the wires it cut.
   const insertedText=changed=>{const part=changed.find(i=>i.kind==="part");return part?(part.ref||"The part")+" inserted into the wire.":"";};
-  // The selected objects an edit of them together changes, with what it says of the locked ones it leaves. Null, said why, when it changes none.
-  const unlockedSelection=()=>pcbEdit?pcbEdit.unlocked(selectedIds):{items:selectedItems(),kept:""};
+  // The objects (the selected ones) an edit of them together changes, with what it says of the locked ones it leaves. Null, said why, when it changes none.
+  const unlocked=(ids=selectedIds)=>pcbEdit?pcbEdit.unlocked(ids):{items:ids===selectedIds?selectedItems():ids.map(id=>({id})),kept:""};
   // onward: on a sheet, a step that would land on another net goes on to the next free grid point.
   const NUDGE_ONWARD=8;
   function nudgeSelection(dx,dy,onward=false){
-    const free=unlockedSelection();if(!free)return;
+    const free=unlocked();if(!free)return;
     const d=doc(),t=makeTranslation(false,false,free.items),beforePolys=schSnapshot(d,t.affected),ahead=[dx,dy].map(v=>Math.sign(v)*d.grid);
     // A loose two-pin part that reaches a wire in line is inserted, as by a drop. One already connected would join nets.
     const WE=globalThis.WaffleWireEdit,loose=onward&&t.affected.length===1&&!!WE?.loose(d,defs,t.affected[0]);
@@ -1625,16 +1625,17 @@
     const guides=globalThis.WaffleGuides;
     if(!guides){info("This feature is unavailable in this build.");return;}
     guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
-      unlocked:ids=>pcbEdit?pcbEdit.unlocked(ids):{items:ids.map(id=>({id})),kept:""},query:b=>view.query(doc(),defs,b),followDesignators});
+      unlocked,query:b=>view.query(doc(),defs,b),followDesignators});
   }
-  // Whether the selection may be cut, which takes it whole: a lock or a linked channel that stops it says so.
-  const deletable=()=>selectedIds.size>0&&!(pcbEdit&&!pcbEdit.guardLocked(selectedIds))&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems()));
+  // What a deletion or a cut takes ({items, kept}), or null when a lock or a linked channel stops it, which says so.
+  function deletable(how){
+    const free=selectedIds.size>0&&unlocked();
+    return free&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),free.items,how))?free:null;
+  }
   // Returns whether objects went: a lock, a linked channel or a read-only document keeps them.
   function deleteSelection(){
-    if(!selectedIds.size)return false;
-    const free=unlockedSelection();if(!free)return false;
+    const free=deletable();if(!free)return false;
     const d=doc(),targets=free.items;
-    if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(d,targets))return false;
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     let touched;
     const gone=edit(()=>{
@@ -1647,11 +1648,12 @@
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
-    if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
+    const free=cut?A.locks.group(selectedItems()):null,taken=new Set(free?.items.map(i=>i.id));
+    if(cut && (copy.doc!==current || taken.size!==explicit.length || explicit.some(item=>!taken.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
-    if(cut && !(deletable() && deleteSelection()))return;
+    if(cut && !deleteSelection())return;
     clipboard=copy;syncTools();
-    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));
+    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut"+free.kept:" copied"));
     return copy;
   }
   function placePlan(plan){
@@ -2330,7 +2332,7 @@
       invalidateViews(doc());inspect();draw();
     });
     S.transformCommand(a,{doc,defs:()=>defs,tool,pending,paste,drag,field,selection:selectedIds,ghostAngle,setGhostAngle:angle=>{ghostAngle=angle;},
-      liftDrag:()=>liftDrag(),unlocked:unlockedSelection,query:b=>view.query(doc(),defs,b),edit,invalidateViews,draw,info});
+      liftDrag:()=>liftDrag(),unlocked:()=>unlocked(),query:b=>view.query(doc(),defs,b),edit,invalidateViews,draw,info});
     if(drag?.before)(drag.turns??=[]).push(()=>transformSheet(a));
   }
   // Whether rotate would turn what is held on a sheet, or else what is selected.
@@ -2346,8 +2348,8 @@
   function liftDrag(e={}){
     // A locked object is not a handle to drag the others by.
     if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
-    const free=drag.segment?{items:[drag.item],kept:""}:unlockedSelection();if(!free){drag=null;return false;}
-    drag.items=free.items;drag.kept=free.kept;
+    const free=drag.segment?{items:[drag.item],kept:""}:unlocked();if(!free){drag=null;return false;}
+    drag.items=free.items;drag.free=free;
     if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());
     drag.before=snapshot();
     if(drag.segment)drag.originalPoints=drag.item.points;
@@ -2507,10 +2509,7 @@
     case "library-panel":case "library-sources":case "footprint-wizard":case "footprint-editor":case "symbol-editor":case "edit-footprint":case "edit-symbol":case "symbol-wizard":workflow(a);break;
     case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog?.close();swapFootprint=null;break;
     case "copy":designClipboard.copy(false);break;
-    case "cut":
-      if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems(),{cut:true}))break;
-      designClipboard.copy(true);
-      break;
+    case "cut":designClipboard.copy(true);break;
     case "paste":designClipboard.paste();break;
     case "measure":setTool("measure");break;
     case "split-region":case "add-bend-line":
@@ -2844,7 +2843,8 @@
       drag3DEnded=()=>{drag3DEnded=null;for(const off of offs)off();ended();};
       beginMoveDrag({kind:"move",id:"3d",item,start:p,origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment:null,before:null,shift:false});
     },
-    lift(){if(liftDrag())return true;drag3DEnded?.();return false;},
+    // The ids of what it moves; null when it moves nothing.
+    lift(){if(liftDrag())return drag.items.map(i=>i.id);drag3DEnded?.();return null;},
     move:(p,free)=>shiftDrag(drag,gridDelta(drag,p,free?0:moveStep())),
     turn(op){installPCBEdit();pcbEdit.transform(op);},
     change:run=>pcbEditContext.turnDrag(run),
@@ -3081,7 +3081,8 @@
             // (The move is done: an edit that follows from it is one of its own and does not put it back.)
             const was=clearing;clearing=true;
             try{checkpoint(d.before);change({undoRecorded,touched:hint});}finally{clearing=was;}
-            if(d.kept)d.says=[movedText(d.items.length,d.kept,d.meanders),d.says].filter(Boolean).join(" ");
+            const kept=d.free.kept;
+            if(kept)d.says=[movedText(d.items.length,kept,d.meanders,d.done),d.says].filter(Boolean).join(" ");
           }
         }
       }
@@ -3394,7 +3395,12 @@
       .catch(e=>{if(!scope.signal.aborted)info(e.message);}).finally(scope.close);
     return true;
   }
-  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>cut&&(refused("cut")||!ready("cut")||!deletable())?null:WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
+  const designClipboard=WaffleSelectionClipboard.install({
+    // A cut holds what it takes off the document, so that a paste puts back just that.
+    capture(cut){
+      const free=!cut?{}:!refused("cut")&&ready("cut")&&deletable({cut:true});
+      return free&&WaffleEditSelection.capture(doc(),defs,free.items?new Set(free.items.map(i=>i.id)):selectedIds,cut,project.blobs,project);
+    },
     store:storeSelection,local:()=>clipboard,attachment:file=>placeAttachment(file,pointer,"paste"),memberFiles:rows=>globalThis.__waffleCopyNativeDocuments(rows),
     place:clip=>beginPaste(clip),report:info,context:()=>doc(),revision:()=>revision});
   const shortcuts=WaffleEditorKeys.create(executeKey,text=>{
@@ -3587,7 +3593,7 @@
     return WaffleLazy.need(modules).then(install);
   }
   const navHost={
-    in3D:covered3D,cursorTo,
+    in3D:covered3D,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
       if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror"].includes(key)&&!globalThis.WaffleSchPlace)return WaffleLazy.need("WaffleSchPlace").then(()=>navHost.setField(items,key,value,o));

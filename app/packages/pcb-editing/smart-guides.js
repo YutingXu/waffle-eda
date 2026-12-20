@@ -360,8 +360,8 @@ globalThis.WaffleGuides = (() => {
   }
   // One object's moves; the members of a union or group name it, as they move together or not at all.
   const together = (s, dx, dy) => s.ids.map(id => ({id, dx, dy, ...(s.ids.length > 1 && {unit: s.item.id})}));
-  // plan.locked: ids of locked objects the plan moves. The editor asks before applying
-  // (WafflePCBEdit guardLocked), as it does for drag, nudge and delete. plan.labels: only net labels were chosen.
+  // plan.locked: ids of locked objects the plan moves. The editor leaves them in place (command), and a program
+  // that named them is refused (commands-headless.js). plan.labels: only net labels were chosen.
   const listed = (list, doc) => {
     const moves = list.filter(m => Math.abs(m.dx) > 1e-12 || Math.abs(m.dy) > 1e-12), ids = new Set(moves.map(m => m.id));
     const chosen = new Set(list.map(m => m.id)), items = doc.items.filter(i => chosen.has(i.id));

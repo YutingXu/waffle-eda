@@ -304,8 +304,8 @@ interface WaffleModelAPI {
     named(items: readonly object[]): string;
     message(items: readonly object[]): string;
     headlessMessage(items: readonly object[]): string;
-    kept(count: number): string;
-    group<T extends object>(items: readonly T[]): {items: readonly T[]; held: T[]; kept: string; refusal: string | null};
+    kept(count: number, opened?: number): string;
+    group<T extends object>(items: readonly T[], options?: {inPlace?: boolean}): {items: readonly T[]; held: T[]; kept: string; refusal: string | null};
   };
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
@@ -539,7 +539,7 @@ interface WaffleConnectivityAPI {
   /** The whole pass without the per-document cache (the reference for inspect; tests). */
   inspectFull(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The copper islands as the full pass joins them (pads, contacts, the stored pours' links unless pours is false; net ties not resolved). */
-  islands(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {project?: Project; rules?: unknown; pours?: boolean}): {id: string; net: string; kind: string; anchors: {at: Point}[]}[][];
+  islands(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {project?: Project; rules?: unknown; pours?: boolean}): {id: string; key: string; net: string; kind: string; anchors: {at: Point}[]}[][];
   /** A fill outline split into convex pieces, or null when it is degenerate. */
   fillPieces(points: Point[]): Point[][] | null;
   /** Inclusive copper layer indices for a track, via or pad, or null when it has no copper span. */

@@ -366,13 +366,15 @@ globalThis.WaffleSwap = (() => {
   function setOptions(next){prefs={...prefs,...next};try{globalThis.localStorage?.setItem(PREFS,JSON.stringify(prefs));}catch{}return {...prefs};}
   // ctx: {project(), doc(), defs(), selection(), edit(fn), info(text)}
   function run(action,ctx){
-    const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection();
-    const parts=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
+    const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection(),chosen=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
+    // Two parts that trade places are both needed; a new footprint or library part goes to the unlocked ones.
+    const {items:parts,kept,refusal}=/^swap-components/.test(action)?{items:chosen,kept:""}:A().locks.group(chosen,{inPlace:true});
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
-      ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched);ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":""));return true;};
+      ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched);ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+kept);return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
     const part=parts[0],same=parts.map(p=>p.id);
+    if(refusal){ctx.info(refusal);return false;}
     if(action==="swap-variant"||action==="swap-variant-back"){
       const next=nextVariant(doc,defs,part.id,action==="swap-variant-back"?-1:1);
       if(!next){ctx.info("No other sizes of "+fpName(defs.get(part.def))+" for "+part.ref+". Use Change footprint… for other footprints.");return false;}

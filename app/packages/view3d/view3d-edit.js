@@ -270,16 +270,18 @@ globalThis.WaffleView3DEdit = (() => {
 
   function setPartStandoff(ctx, ids, standoffZ, opts = {}) {
     const doc = docOf(ctx), defs = defsOf(ctx);
-    const parts = selectedParts(doc, ids);
-    if (!parts.length) return {ok: false, changed: [], message: "Select a component with a 3D model."};
+    const chosen = selectedParts(doc, ids);
+    if (!chosen.length) return {ok: false, changed: [], message: "Select a component with a 3D model."};
+    const {items: parts, kept, refusal} = G.Waffle.locks.group(chosen);
+    if (refusal) return {ok: false, changed: [], message: refusal};
     if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
       return {ok: false, updated: 0, changed: [], message: NO_STANDOFF};
     }
     let done;
-    const ok = runEdit(ctx, () => { done = applyStandoff(doc, defs, ids, +standoffZ || 0, opts.absolute !== false); },
+    const ok = runEdit(ctx, () => { done = applyStandoff(doc, defs, parts.map(p => p.id), +standoffZ || 0, opts.absolute !== false); },
       opts.label || "Adjust 3D standoff", () => [{doc, ...done, library: false}]);
     const changed = ok && done?.items || [];
-    return {ok: changed.length > 0, updated: changed.length, changed};
+    return {ok: changed.length > 0, updated: changed.length, changed, kept};
   }
 
   // ------------------------------------------------------------------ STEP planar face extraction
@@ -1194,7 +1196,7 @@ globalThis.WaffleView3DEdit = (() => {
       const targetIds = ids?.length ? ids : selectedIds();
       const r = setPartStandoff(ctx, targetIds, standoffMm, opts);
       if (r.ok) {
-        ctx.info?.("Set 3D standoff to " + fmtLen(standoffMm, displayUnit() === "mil" ? 1 : 3));
+        ctx.info?.("Set 3D standoff to " + fmtLen(standoffMm, displayUnit() === "mil" ? 1 : 3) + r.kept);
         viewer.refresh?.();
       } else if (r.message) {
         ctx.info?.(r.message);
@@ -1281,13 +1283,18 @@ globalThis.WaffleView3DEdit = (() => {
     }
     // Notes what a drag takes hold of; returns what ctx.drag.begin calls back.
     function hold(ids, at) {
-      dragState = {ids, lifted: false, dropped: false, delta: [0, 0], dz: 0, drawn: collectDragged(viewer.scene(), ids), stop: null, ...at};
+      dragState = {ids, pressed: ids, lifted: false, dropped: false, delta: [0, 0], dz: 0, drawn: collectDragged(viewer.scene(), ids), stop: null, ...at};
       return {moved: d => { dragState.delta = d.lastDelta || [0, 0]; showDragged(); }, ended: dragEnded};
     }
-    // False when the editor will not move them; the drag is then over (dragEnded).
+    // False when the editor will not move them; the drag is then over (dragEnded). It may leave some where they are.
     function liftHeld() {
       const ds = dragState;
-      return ds.lifted || (ds.lifted = ctx.drag.lift());
+      if (ds.lifted) return true;
+      const ids = ctx.drag.lift();
+      if (!ids) return false;
+      ds.ids = ids;
+      ds.drawn = ds.drawn.filter(d => ids.includes(d.inst.id));
+      return ds.lifted = true;
     }
     function dragEnded() {
       const ds = dragState;
@@ -1393,8 +1400,8 @@ globalThis.WaffleView3DEdit = (() => {
         return;
       }
       ctx.drag.end(true);
-      const r = setPartStandoff(ctx, ds.ids, ds.dz, {absolute: false});
-      if (r.ok) ctx.info?.(done(r.updated));
+      const r = setPartStandoff(ctx, ds.pressed, ds.dz, {absolute: false});
+      if (r.ok) ctx.info?.(done(r.updated) + r.kept);
     }
 
     function scheduleSnapHover(x, y) {
