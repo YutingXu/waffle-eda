@@ -1,0 +1,311 @@
+"use strict";
+// Switching drafts, second review of issue 586. Real app in Chromium, with the folder grants on disk
+// (tests/support/browser-folder-host.cjs), on a saved folder project:
+//  - a draft with a sheet the other draft lacks, that sheet the current tab, in a split view and under an open
+//    dialog: opening the other draft, Undo and Redo leave every view on documents that exist, with no page error;
+//  - the release flow's checks belong to one draft and one design: Release… on another draft starts it again, and
+//    an edit after the checks clears them, so a release never records another draft's checks or stale ones;
+//  - an edit landing while New draft plans the parked files is in the parked draft;
+//  - a refused label is the dialog's message, never a failure; Enter in Label commits it and the chip follows;
+//  - after Open and Delete the focus is on the table; long notes end in an ellipsis inside the dialog;
+//  - another window opening another draft: this window follows it, keeps its unsaved edits as a new parked draft and
+//    says so; nothing is mixed, Undo stops there, and its save keeps the kept draft;
+//  - the label series goes on past a deleted draft, and a draft from a deleted draft says so.
+// SCREENS=<folder> saves the dialog in each state there, in the light and dark themes and on a touch screen.
+// Run: node tests/project/browser-drafts-switch.cjs
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {chromium} = require("../support/playwright.cjs");
+const {createStaticServer} = require("../support/browser-app-server.cjs");
+const {folderHost} = require("../support/browser-folder-host.cjs");
+
+const repo = path.resolve(__dirname, "../..");
+
+require("../support/async-suite.cjs")(async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "waffle-drafts-switch-")));
+  const server = createStaticServer({root: path.join(repo, "app"), decode: true, requireFile: true});
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})});
+  const host = folderHost(browser, {url: "http://127.0.0.1:" + server.address().port + "/index.html"});
+  const sessions = [];
+  const project = name => {
+    const dir = path.join(tmp, name), manifest = path.join(dir, "Sensor.waffle");
+    fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), dir, {recursive: true});
+    fs.renameSync(path.join(dir, "Board.waffle"), manifest);
+    return {dir, manifest};
+  };
+  const open = async (manifest, options) => {
+    host.pick(manifest);
+    const s = await host.session(options);
+    sessions.push(s);
+    await s.page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
+    await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
+    await s.page.evaluate(async () => { await WaffleNavHost.requireProjectClosure({purpose: "release"}); await WaffleLazy.need("WaffleRevisionsUI"); });
+    return s;
+  };
+  const act = (page, action) => page.evaluate(async action => {
+    const deps = WaffleLazy.forAction(action, WaffleNavHost.doc()?.kind);
+    if (deps) await WaffleLazy.need(deps);
+    WaffleNavHost.act(action);
+  }, action);
+  const saveAll = async page => {
+    await act(page, "save-all");
+    await page.waitForFunction(() => { const f = WaffleNavHost.folderProject(); return !f.dirty && !f.pendingSave; }, null, {timeout: 60000});
+  };
+  const revisions = page => page.locator("dialog.revisions-dialog[open]");
+  const close = async page => { await page.keyboard.press("Escape"); await revisions(page).waitFor({state: "detached"}); };
+  const rowAction = async (page, label) => {
+    await revisions(page).locator("tbody tr").filter({has: page.locator(`[aria-label="${label}"]`)}).hover();
+    await revisions(page).getByRole("button", {name: label, exact: true}).click();
+  };
+  const status = page => page.evaluate(() => document.getElementById("status")?.textContent || "");
+  const open_ = page => page.evaluate(() => WaffleRevisions.working(WaffleNavHost.project()).letter);
+  const partX = page => page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => i.kind === "part").x);
+  const move = (page, x) => page.evaluate(x => {
+    const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb"), part = board.items.find(i => i.kind === "part");
+    h.edit(() => { part.x = x; }, "Move", [{doc: board, items: [part]}]);
+  }, x);
+  const screens = process.env.SCREENS;
+  const shot = async (page, name) => {
+    if (!screens) return;
+    await page.waitForTimeout(250);
+    await page.screenshot({path: path.join(screens, name + ".png")});
+  };
+  // Every view's document exists: the current one, the tabs, the split view's other pane.
+  const views = page => page.evaluate(() => {
+    const h = WaffleNavHost, ids = new Set(h.project().documents.map(d => d.id)), f = h.folderProject();
+    return {current: ids.has(h.currentId()), active: !f.activeId || ids.has(f.activeId) || f.documentWindow(Infinity, null).some(d => d.id === f.activeId),
+      tabs: f.documents().every(d => ids.has(d.id) || !!f.getDocumentRef(d.id))};
+  });
+  const failures = page => page.evaluate(() => globalThis.__failed || 0);
+  const spyFailures = page => page.evaluate(() => {
+    const D = globalThis.WaffleDiagnostics;
+    if (!D || D.__spied) return;
+    const failed = D.failed.bind(D);
+    D.failed = (...a) => { globalThis.__failed = (globalThis.__failed || 0) + 1; return failed(...a); };
+    D.__spied = true;
+  });
+
+  try {
+    // ------------------------------------------------- one window: switching, release state, labels, focus, notes
+    {
+      const {manifest} = project("one");
+      const {page, errors} = await open(manifest);
+      await spyFailures(page);
+      await act(page, "revisions");
+      await revisions(page).getByRole("button", {name: "Start Rev A", exact: true}).click();
+      await page.waitForFunction(() => WaffleNavHost.project().revision?.status === "draft");
+      await close(page);
+      await saveAll(page);
+      await page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      assert.equal(await open_(page), "B");
+
+      // A sheet only Rev B has, the current tab, shown in the split view's other pane too, and under a rename dialog.
+      const extra = await page.evaluate(() => {
+        const h = WaffleNavHost, sheet = Waffle.sheet("schematic", "Bench notes");
+        h.edit(() => { h.project().documents.push(sheet); }, "Add schematic sheet", [{doc: sheet, items: [], fields: true}]);
+        h.selectDocument(sheet.id);
+        return sheet.id;
+      });
+      const board = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "pcb").id);
+      await page.evaluate(id => WaffleNavHost.openSplit("right", id), board);
+      await page.evaluate(id => WaffleNavHost.selectDocument(id), extra);
+      assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), extra);
+      await act(page, "rename-document");
+      const rename = page.getByRole("dialog", {name: "Rename document", exact: true});
+      await rename.waitFor();
+      // Rev A opens (from the menu's command, with the rename dialog still open).
+      await page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "A"));
+      assert.equal(await open_(page), "A");
+      assert.deepEqual(await views(page), {current: true, active: true, tabs: true}, "after Open, every view shows a document of Rev A");
+      await rename.getByRole("textbox").fill("Renamed");
+      await rename.getByRole("button", {name: "Rename", exact: true}).click();
+      assert.ok(await page.evaluate(() => !WaffleNavHost.project().documents.some(d => d.name === "Renamed")), "the rename of a document that left does nothing");
+      const sheet = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "schematic").id);
+      await page.evaluate(id => WaffleNavHost.selectDocument(id), sheet);
+      await page.evaluate(id => WaffleNavHost.selectDocument(id), board);
+      await act(page, "undo");
+      await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "B");
+      await page.evaluate(id => WaffleNavHost.selectDocument(id), extra);
+      await act(page, "redo");
+      await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "A");
+      assert.deepEqual(await views(page), {current: true, active: true, tabs: true}, "after Undo and Redo too");
+      assert.deepEqual(errors, [], "no page error");
+      await page.evaluate(() => WaffleNavHost.closeSplit?.());
+
+      // The release flow's checks belong to the draft they ran on.
+      await act(page, "revisions");
+      await revisions(page).getByRole("button", {name: "Release Rev A…", exact: true}).click();
+      await revisions(page).getByRole("button", {name: "Run checks", exact: true}).click();
+      await revisions(page).getByRole("button", {name: "Run checks again"}).waitFor({timeout: 180000});
+      for (const why of await revisions(page).getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Typed for Rev A");
+      await revisions(page).getByRole("button", {name: "Back", exact: true}).click();
+      await rowAction(page, "Open Rev B and release it");
+      await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "B");
+      await revisions(page).getByText("Not run yet.").waitFor();
+      assert.equal(await revisions(page).getByRole("button", {name: "Release Rev B", exact: true}).isDisabled(), true, "Rev B's release waits for its own checks");
+      await shot(page, "light-1-release-another-draft");
+      await revisions(page).getByRole("button", {name: "Run checks", exact: true}).click();
+      await revisions(page).getByRole("button", {name: "Run checks again"}).waitFor({timeout: 180000});
+      for (const why of await revisions(page).getByRole("textbox", {name: /^Reason to release despite/}).all())
+        assert.equal(await why.inputValue(), "", "Rev A's reasons stay with Rev A");
+      // An edit after the checks: they no longer describe the design.
+      await move(page, (await partX(page)) + 2.54);
+      for (const why of await revisions(page).getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
+      await revisions(page).locator("#rev-outputs").uncheck();
+      await revisions(page).getByRole("button", {name: "Release Rev B", exact: true}).click();
+      await page.waitForFunction(() => /changed after the checks ran/.test(document.querySelector("dialog.revisions-dialog[open] .ui-dialog-status, dialog.revisions-dialog[open] [role=status]")?.textContent || ""), null, {timeout: 10000});
+      assert.equal(await page.evaluate(() => WaffleRevisions.working(WaffleNavHost.project()).status), "draft", "nothing was released");
+      await shot(page, "light-2-checks-stale");
+      await revisions(page).getByRole("button", {name: "Back", exact: true}).click();
+
+      // A refused label is the dialog's message; Enter commits the label and the chip follows.
+      const label = revisions(page).getByRole("textbox", {name: "Label", exact: true});
+      await label.fill("no good!");
+      await label.press("Enter");
+      await revisions(page).waitFor();
+      assert.equal(await failures(page), 0, "a refused label is not a failure");
+      assert.doesNotMatch(await status(page), /Internal error/);
+      await label.fill("D");
+      await label.press("Enter");
+      await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "D");
+      assert.ok(await revisions(page).isVisible(), "Enter in Label leaves the dialog open");
+      assert.match(await page.evaluate(() => document.querySelector(".revision-chip")?.textContent || ""), /Rev D/, "the status chip follows");
+      await shot(page, "light-3-label-enter");
+
+      // Long notes end in an ellipsis inside the dialog; Open and Delete leave the focus on the table.
+      const notes = revisions(page).getByRole("textbox", {name: "Revision notes", exact: true});
+      await notes.fill("Bench rework: " + "moved the regulator away from the sensor input and rerouted the analogue ground. ".repeat(6));
+      await notes.blur();
+      await revisions(page).getByRole("button", {name: "New draft", exact: true}).click();
+      await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "E")
+        .catch(async e => { throw Error("New draft: " + await status(page) + " / open " + await open_(page) + " / " + e.message); });
+      const fits = await page.evaluate(() => {
+        const d = document.querySelector("dialog.revisions-dialog[open]"), t = d.querySelector("tbody").closest("table"), cell = t.querySelector("td.revisions-notes");
+        return {table: Math.round(t.getBoundingClientRect().right), dialog: Math.round(d.getBoundingClientRect().right), cut: cell.scrollWidth > cell.clientWidth,
+          style: getComputedStyle(cell).maxInlineSize + " " + getComputedStyle(cell).textOverflow, layout: getComputedStyle(t).tableLayout};
+      });
+      assert.ok(fits.table <= fits.dialog && fits.cut, "the table fits the dialog and the note is cut: " + JSON.stringify(fits));
+      await shot(page, "light-4-long-notes");
+      await rowAction(page, "Open Rev D: Rev E is parked with its edits");
+      await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "D");
+      await page.waitForFunction(() => !!document.activeElement?.closest("dialog.revisions-dialog tbody tr"));
+      await rowAction(page, "Delete the draft Rev E");
+      await page.getByRole("dialog", {name: "Delete draft", exact: true}).getByRole("button", {name: "Delete", exact: true}).click();
+      await page.waitForFunction(() => !WaffleRevisions.find(WaffleNavHost.project(), "E"));
+      await page.waitForFunction(() => !!document.activeElement?.closest("dialog.revisions-dialog tbody tr"));
+      assert.match(await status(page), /Undo brings it back/);
+      // The label series goes on past the deleted Rev E.
+      assert.equal(await page.evaluate(() => WaffleRevisions.nextLetter(WaffleNavHost.project())), "F");
+      await close(page);
+
+      // An edit landing while New draft plans the parked files is in the parked draft.
+      const x = (await partX(page)) + 5.08;
+      await page.evaluate(x => {
+        const h = WaffleNavHost, plan = h.designFiles;
+        let once = true;
+        h.designFiles = async (...a) => {
+          const files = await plan(...a);
+          if (once) {
+            once = false;
+            const board = h.project().documents.find(d => d.kind === "pcb"), part = board.items.find(i => i.kind === "part");
+            h.edit(() => { part.x = x; }, "Move", [{doc: board, items: [part]}]);
+          }
+          return files;
+        };
+      }, x);
+      await page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      const parked = await page.evaluate(async () => {
+        const p = WaffleNavHost.project(), q = WaffleRevisions.find(p, "D");
+        return WaffleRevisions.designOf(p, q.id).documents.find(d => d.kind === "pcb").items.find(i => i.kind === "part").x;
+      });
+      assert.ok(Math.abs(parked - x) < 1e-6, "the edit made during the wait is in the parked draft");
+      assert.deepEqual(errors, [], "no page error");
+    }
+
+    // ------------------------------------------------- two windows on one folder: an outside switch
+    {
+      const {dir, manifest} = project("two");
+      const one = await open(manifest);
+      await act(one.page, "revisions");
+      await revisions(one.page).getByRole("button", {name: "Start Rev A", exact: true}).click();
+      await one.page.waitForFunction(() => WaffleNavHost.project().revision?.status === "draft");
+      await close(one.page);
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "A"));
+      await saveAll(one.page); // A open, B parked, saved
+      const two = await open(manifest);
+      // Window 2 edits Rev A's schematic and does not save.
+      // (A schematic part moved to a place no draft has it: "the note" this window must not lose or mix.)
+      const NOTE = 123.19;
+      const note = await two.page.evaluate(x => {
+        const h = WaffleNavHost, sheet = h.project().documents.find(d => d.kind === "schematic"), part = sheet.items.find(i => i.kind === "part");
+        h.edit(() => { part.x = x; }, "Move", [{doc: sheet, items: [part]}]);
+        return part.id;
+      }, NOTE);
+      const undoBefore = await two.page.evaluate(() => WaffleNavHost.undoSteps().history.length);
+      assert.ok(undoBefore > 0);
+      // Window 1 opens Rev B and saves.
+      const before = fs.readdirSync(dir, {recursive: true}).map(String);
+      await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "B"));
+      await saveAll(one.page);
+      const changed = fs.readdirSync(dir, {recursive: true}).map(String).filter(f => !f.startsWith(".")).concat(before).filter(f => /\.(waffle|wsch|wpcb)$/.test(f));
+      await host.deliver(two, [...new Set(changed)]);
+      await two.page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "B", null, {timeout: 30000})
+        .catch(async e => { throw Error("window 2: " + await status(two.page) + " / " + two.errors.join(" | ") + " / " + e.message); });
+      const after = await two.page.evaluate(note => {
+        const h = WaffleNavHost, p = h.project(), R = WaffleRevisions;
+        const moved = design => design.documents.some(d => d.items.some(i => i.id === note && Math.abs(i.x - 123.19) < 1e-6));
+        return {list: R.list(p).map(r => r.letter + " " + r.status), noteHere: moved(p),
+          kept: R.list(p).filter(r => r.status === "draft" && r.letter !== "A").map(r => ({letter: r.letter, from: R.fromLabel(p, r), note: moved(R.designOf(p, r.id))})),
+          undo: h.undoSteps().history.length, status: document.getElementById("status")?.textContent || ""};
+      }, note);
+      assert.equal(after.noteHere, false, "window 2 shows Rev B's documents, not its own edit: " + JSON.stringify(after));
+      assert.deepEqual(after.kept, [{letter: "C", from: "Rev A", note: true}], "its edit to Rev A is kept as the draft Rev C");
+      assert.match(after.status, /Rev B was opened in another window\. Your unsaved edits to Rev A are kept as the draft Rev C\./);
+      assert.equal(after.undo, 0, "Undo stops at the outside switch");
+      assert.equal(await two.page.evaluate(() => document.querySelectorAll("dialog[open]").length), 0, "no conflict to choose from");
+      await act(two.page, "revisions");
+      await shot(two.page, "light-5-outside-switch");
+      await close(two.page);
+      await saveAll(two.page);
+      // Window 1 sees the kept draft once window 2's save reaches it.
+      await host.deliver(one, ["Sensor.waffle"]);
+      await one.page.waitForFunction(() => !!WaffleRevisions.find(WaffleNavHost.project(), "C"), null, {timeout: 30000});
+      assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
+    }
+
+    // ------------------------------------------------- screenshots in the dark theme and on a touch screen
+    if (screens) for (const [name, options] of [["dark", {theme: "dark"}], ["touch", {touch: true}]]) {
+      const {manifest} = project(name);
+      const {page} = await open(manifest, options);
+      await act(page, "revisions");
+      await revisions(page).getByRole("button", {name: "Start Rev A", exact: true}).click();
+      await page.waitForFunction(() => WaffleNavHost.project().revision?.status === "draft");
+      const notes = revisions(page).getByRole("textbox", {name: "Revision notes", exact: true});
+      await notes.fill("Bench rework: " + "moved the regulator away from the sensor input and rerouted the analogue ground. ".repeat(6));
+      await notes.blur();
+      await revisions(page).getByRole("button", {name: "New draft", exact: true}).click();
+      await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "B");
+      await shot(page, name + "-4-long-notes");
+      await rowAction(page, "Open Rev A and release it");
+      await revisions(page).getByText("Not run yet.").waitFor();
+      await shot(page, name + "-1-release-another-draft");
+      await revisions(page).getByRole("button", {name: "Back", exact: true}).click();
+      const label = revisions(page).getByRole("textbox", {name: "Label", exact: true});
+      await label.fill("no good!");
+      await label.press("Enter");
+      await shot(page, name + "-3-label-refused");
+      await close(page);
+    }
+    console.log("browser-drafts-switch: ok");
+  } finally {
+    for (const x of sessions) await x.close().catch(() => {});
+    await browser.close();
+    server.close();
+    fs.rmSync(tmp, {recursive: true, force: true});
+  }
+}, {exit: true});

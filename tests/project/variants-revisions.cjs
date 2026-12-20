@@ -279,8 +279,31 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(RV.headless("delete_revision", q, {revision: "6"}), {deleted: "6"});
     RV.headless("new_revision", q, {});
     const rel = RV.headless("release_revision", q, {revision: "5", overrides: []});
-    assert.deepEqual([rel.revision, rel.status, RV.working(q).letter], ["5", "released", "6"],
-      "a parked draft is released where it is and the open one stays open; a deleted draft's label, never released, is free again");
+    assert.deepEqual([rel.revision, rel.status, RV.working(q).letter], ["5", "released", "7"],
+      "a parked draft is released where it is and the open one stays open; a deleted draft leaves a gap: the series goes on past its label");
+    // Second review of the drafts (P2, P3): a refusal is quiet (a user's input, never a crash); the open draft named
+    // is said to be open, and release_revision names it to release it; a refused label parks nothing; the label mark
+    // goes back with Undo of a new draft; a draft from a deleted draft says so.
+    {
+      const k = A.clone(q), open = RV.working(k).letter;
+      const refusal = (() => { try { RV.relabel(k, "working", "no good!"); } catch (error) { return error; } })();
+      assert.equal(refusal.quiet, true, "a refused label is a quiet error");
+      assert.throws(() => RV.switchTo(k, open), new RegExp("Rev " + open + " is the open draft"));
+      assert.throws(() => RV.headless("switch_revision", k, {revision: open}), /is the open draft/);
+      const before = JSON.stringify(k.revisions);
+      assert.throws(() => RV.newFrom(k, null, {letter: "5"}), /already exists/);
+      assert.equal(JSON.stringify(k.revisions), before, "a refused label parks nothing");
+      const prior = A.clone(k.revision), made = RV.newFrom(k, open, {});
+      assert.equal(made.from, open, "new_revision from the open draft starts from its design");
+      assert.equal(made.fromId, prior.id);
+      RV.remove(k, prior.id);
+      assert.equal(RV.fromLabel(k, RV.working(k)), "a deleted draft", "its origin is gone");
+      const next = RV.nextLetter(k);
+      k.revision = prior; // Undo of the new draft brings back the record it replaced, and with it the mark it had
+      assert.notEqual(RV.nextLetter(k), next);
+      const named = RV.headless("release_revision", A.clone(q), {revision: open, overrides: []});
+      assert.equal(named.revision, open, "release_revision naming the open draft releases it");
+    }
     save();
     // A parked draft's chunks gone (its pack missing): it is unavailable; it can still be deleted, not opened.
     RV.headless("new_revision", q, {});

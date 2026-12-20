@@ -1201,7 +1201,20 @@
       if(follow)moved.push(...followDesignators([item.id]));
     },undefined,()=>[{doc:d,items:moved,library:false}]);
   }
-  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
+  // After any whole-design change (a draft opened, Undo or Redo of one, a history restore, a merge, a reload from disk)
+  // the current document may be gone. The other pane's document is shown if it is still there, else the first; tools,
+  // the selection, the document's view and the folder session's active document follow, as when a tab is chosen.
+  function ensureCurrent(){
+    // (A folder project's document that is listed and not loaded yet is still there: it is shown once it is read.)
+    if(docById(current)||!project.documents.length||folder()?.documentWindow?.(Infinity,null).some(d=>d.id===current))return;
+    // (The folder session's active document first: activating a pane paints the tabs and the Projects tree from it.)
+    const other=otherPane();
+    if(other&&docById(other.docId)){folder()?.focus(other.docId);activatePane(other);validatePanes();if(docById(current))return;}
+    const next=project.documents[0].id;
+    folder()?.focus(next);resetTools();current=next;single(null);restoreDocumentView();
+    globalThis.WaffleExtensions?.notify("activeDocumentChanged");navEmit("document");
+  }
+  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();ensureCurrent();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
     if(structure)renderExplorer();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
     // The project's name, in the header and the window title at once (showDirty says nothing when nothing changed).

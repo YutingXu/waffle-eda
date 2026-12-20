@@ -1068,6 +1068,10 @@ globalThis.WaffleFolderProject = (() => {
     function save({documentId = activeDoc, all = false, only, editorMs = 0, started = stamp()} = {}) {
       const selecting = stamp();
       const diagnostics = globalThis.WaffleDiagnostics?.performance;
+      if (switchedAway) {
+        diagnostics?.begin("save","save")?.end("failed");
+        return Promise.reject(Error("Rev " + switchedAway.letter + " was opened in another window. Save a copy to keep this window's edits."));
+      }
       if (readOnly) {
         diagnostics?.begin("save","save")?.end("failed");
         return Promise.reject(Error(formatDiagnostic || "This project is read-only. Save a copy to edit it."));
@@ -1429,11 +1433,62 @@ globalThis.WaffleFolderProject = (() => {
       const outcome = {removed:[], edited:[], conflicts:[]};
       try { await reloadInto(outcome, paths, uncertain); } finally { tell(outcome); }
     }
+    // The open draft a saved manifest names (its revision setting), read here: another window may have opened another
+    // draft of this project and saved.
+    function savedOpenDraft(record) {
+      const bytes = record?.bytes ?? (typeof record?.data === "string" ? globalThis.WaffleBase64.decode(record.data) : null);
+      if (!bytes) return null;
+      const text = new TextDecoder().decode(bytes);
+      for (const line of text.split("\n")) {
+        if (!line.includes('"key":"revision"')) continue;
+        try { const row = JSON.parse(line); if (row.kind === "projectSetting" && row.key === "revision") return row.value; } catch { /* silent: probe (a damaged row is the manifest read's to report) */ }
+      }
+      return null;
+    }
+    const openDraftOf = p => p?.revision && typeof p.revision === "object" && p.revision.status === "draft" && p.revision.id ? p.revision : null;
+    // An outside switch: another window opened a parked draft of this project and saved, so the folder's open draft is
+    // no longer this window's. This window follows it: the documents become the opened draft's, and its own unsaved edits
+    // (to the draft it had open) are kept as a new parked draft, so nothing is lost and no document of one draft is
+    // mixed into another; Undo stops there. A window that cannot plan its edits (a document not read yet) keeps its
+    // draft instead, and will not save over the other window's (switchedAway): Save a copy keeps the edits.
+    let switchedAway = null;
+    async function followSwitch(record) {
+      const here = openDraftOf(project), there = savedOpenDraft(record);
+      if (!here || !there?.id || there.id === here.id || !savedRevisions.some(r => r.id === there.id)) {
+        if (switchedAway && there?.id === here?.id) switchedAway = null;
+        return null;
+      }
+      const edited = dirty.size > 0 || !!sharedEdit;
+      let files = null;
+      if (edited) {
+        try { files = await designFiles(); }
+        catch { /* silent: probe (a document not read yet: this window keeps its draft instead, said below) */ }
+        if (!files) {
+          switchedAway = {letter: there.letter};
+          notify("diagnostic",{path:manifestPath,message:"Rev " + there.letter + " was opened in another window. This window keeps Rev " + here.letter +
+            " with your unsaved edits and will not save over Rev " + there.letter + ": save a copy to keep them."});
+          return {held: true};
+        }
+        // Back to the saved documents, which the folder's then replace: the edits are in the kept draft.
+        for (const id of [...dirty.keys()]) {
+          if (!saved.has(id)) { await drop([id]); continue; }
+          const result = await worker.run("savedOwner",{id});
+          dirty.delete(id);
+          if (result) { install(result,true); notify("loaded",{id,kind:result.kind,purpose:"disk"}); }
+        }
+        sharedEdit = null;
+      }
+      switchedAway = null;
+      return {from: {...here}, to: there, files};
+    }
     async function reloadInto(outcome, paths, uncertain) {
       const wanted = new Set(paths), manifestChanged = uncertain || wanted.has(manifestPath);
+      let switched = null;
       await withLease({purpose:"disk"}, async reader => {
         if (manifestChanged) {
           const [record] = await reader.read([manifestPath]);
+          if (record.sha256 !== manifestHash) switched = await followSwitch(record);
+          if (switched?.held) return;
           if (record.sha256 !== manifestHash) {
             // Settings edited here, before or while the manifest is read, are kept: the disk's wait for a review.
             const settingsEdited = () => {
@@ -1467,7 +1522,8 @@ globalThis.WaffleFolderProject = (() => {
             // hand edit) leaves the window too, with a note; one made here and not saved yet stays. The records this build
             // cannot read are the folder's alone.
             const folderRevisions = next.project.revisions || [], had = new Set(savedRevisions.map(r => r.id)), now = new Set(folderRevisions.map(r => r.id));
-            const gone = (project.revisions || []).filter(r => had.has(r.id) && !now.has(r.id));
+            // (A parked draft another window opened is the folder's open draft now, not gone.)
+            const gone = (project.revisions || []).filter(r => had.has(r.id) && !now.has(r.id) && r.id !== next.project.revision?.id);
             const mine = (project.revisions || []).filter(r => !had.has(r.id) && !now.has(r.id));
             for (const key of next.removed) delete project[key];
             Object.assign(project,settings);
@@ -1514,6 +1570,18 @@ globalThis.WaffleFolderProject = (() => {
           }
         }
       });
+      if (!switched || switched.held) return;
+      // The edits this window had on the draft it had open, kept as a parked draft of their own (saved with the next save).
+      let kept = null;
+      if (switched.files) {
+        try {
+          await revisionStore();
+          kept = globalThis.WaffleRevisions.keepDraft(project, switched.files, {from: switched.from});
+          sharedEdit = {value:projectSettings(project),seq:++editSeq};
+          notify("dirty");
+        } catch (error) { notify("diagnostic",{path:manifestPath,message:"Your unsaved edits to Rev " + switched.from.letter + " could not be kept as a draft: " + error.message}); }
+      }
+      notify("revision-switched",{opened:switched.to.letter,from:switched.from.letter,kept:kept?.letter ?? null});
     }
     function synchronize(paths, uncertain = false) {
       const timing = globalThis.WaffleDiagnostics?.performance?.queue("project","sync");

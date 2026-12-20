@@ -84,7 +84,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "97488c844ba0173bc420499eb2140c13d273e244aec6ba951ee5cec1d7ef0932",
+  "schema": "f088156d21453a5d8fda3b200e5403798e456921733edd0b3ba20bbae55d2e16",
   "version": "2.0"
  },
  "folderHistory": [
@@ -211,7 +211,7 @@
   {
    "contract": "f14414d6c67edb12",
    "version": "2.0",
-   "why": "Board revisions (#577, #586): one boardRevision.<id> setting per revision tagged waffle-revision-2 (parked drafts too), whose snapshot is the design's native files as a save would leave them (manifest and members, assets by digest) in content-defined runs of lines and line pieces, chunked into optional deterministic-gzip packs (application/vnd.waffle.revision-chunks+gzip, any gzip read); limits in format-2.md; manifest stays 2.0; new immutable fixture format-2/revisions A new record's ID is kept from a planned save to the save that follows, and the working revision's setting row ID is derived from the manifest's."
+   "why": "Board revisions (#577, #586): one boardRevision.<id> setting per revision tagged waffle-revision-2 (parked drafts too), whose snapshot is the design's native files as a save would leave them (manifest and members, assets by digest) in content-defined runs of lines and line pieces, chunked into optional deterministic-gzip packs (application/vnd.waffle.revision-chunks+gzip, any gzip read); limits in format-2.md; manifest stays 2.0; new immutable fixture format-2/revisions A new record's ID is kept from a planned save to the save that follows, and the working revision's setting row ID is derived from the manifest's. A draft names its origin by id (fromId) and the working revision may carry the label mark (issued)."
   }
  ],
  "history": [

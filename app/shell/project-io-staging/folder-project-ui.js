@@ -367,6 +367,12 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (event === "write-start" || event === "write-stop") ctx.pending(event === "write-start");
         if (event === "loaded" && detail.purpose !== "idle") ctx.updated(detail);
         if (event === "diagnostic") ctx.info(detail.message);
+        // Another window opened another draft and this window followed it (folder-project.js followSwitch): Undo does
+        // not cross into the draft it had open, whose edits, if any, are a parked draft now.
+        if (event === "revision-switched") {
+          ctx.host?.()?.sealHistory?.();
+          ctx.info("Rev " + detail.opened + " was opened in another window." + (detail.kept ? " Your unsaved edits to Rev " + detail.from + " are kept as the draft Rev " + detail.kept + "." : ""));
+        }
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {
           if (resolved && ctx.session() === session) session.synchronize(detail.paths || [],true);
         }).catch(error => ctx.info(label(error)));
@@ -456,7 +462,9 @@ globalThis.WaffleFolderProjectUI = (() => {
         more.onclick = () => { layout.limit += 48; session.onPaint?.(); };
       }
     }
-    if (!documents.some(d => d.id === session.activeId)) documents.push(session.document(session.activeId));
+    // (The active document is listed even past the limit, while it is still a document of the project.)
+    const active = session.document(session.activeId);
+    if (active && !documents.some(d => d.id === session.activeId)) documents.push(active);
     return {documents,more:hasMore ? layout.more : undefined};
   }
   function tabs(session, id) {

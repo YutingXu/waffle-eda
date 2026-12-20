@@ -18,7 +18,7 @@ const {createStaticServer} = require("../support/browser-app-server.cjs");
 const {folderHost} = require("../support/browser-folder-host.cjs");
 
 const repo = path.resolve(__dirname, "../..");
-const LIVE = "Leave the live session to start, open or delete a draft: it would change the design of everyone in the session.";
+const LIVE = "Leave the live session to start, open, relabel, release or delete a draft: board revisions are not shared in a session, so the others would not have it.";
 const GZIP = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]);
 const packsOf = dir => fs.existsSync(path.join(dir, "assets")) ?
   fs.readdirSync(path.join(dir, "assets")).filter(name => fs.readFileSync(path.join(dir, "assets", name)).subarray(0, 10).equals(GZIP)) : [];
