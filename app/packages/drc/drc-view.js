@@ -90,10 +90,18 @@ globalThis.WaffleDRCView = (() => {
     return true;
   }
   const unwaived = (doc, list) => waivers(doc) ? WaffleDRCWaivers.split(doc, list).active : list;
+  // A waived finding is shown as a copy that carries its waiver: the same copy while the finding, the
+  // waiver and its note are, so a publication that changed none keeps its waived rows (Messages, the store).
+  const waivedCopies = new WeakMap();
+  const waivedCopy = x => {
+    let c = waivedCopies.get(x.violation);
+    if (c?.waiver !== x.waiver || c.note !== x.waiver?.note) waivedCopies.set(x.violation, c = {waiver: x.waiver, note: x.waiver?.note, copy: {...x.violation, waived: x.waiver}});
+    return c.copy;
+  };
   const splitBoard = (d, list) => {
     if (!list?.length || !waivers(d)) return {active: list || EMPTY, waived: EMPTY};
     const s = WaffleDRCWaivers.split(d, list);
-    return {active: s.active, waived: s.waived.length ? s.waived.map(x => ({...x.violation, waived: x.waiver})) : EMPTY};
+    return {active: s.active, waived: s.waived.length ? s.waived.map(waivedCopy) : EMPTY};
   };
   function writeMarkers(d, active, waived, pubOrFn, direct = false) {
     const id = d.id;
@@ -1215,7 +1223,9 @@ globalThis.WaffleDRCView = (() => {
     const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex, key = stamp(d);
     let result, checkedNets, compiled = opts.compiled || null;
     if (hosted()) {
-      const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly});
+      // Overtaken by an edit, another check or Clear DRC markers: there is nothing to show.
+      const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly}).catch(e => { if (!e.cancelled) throw e; });
+      if (!checked) return null;
       result = checked.result; checkedNets = result?.checkedNets || checked.checkedNets || nets;
       if (!compiled && R()?.compiled) compiled = R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});
     } else {

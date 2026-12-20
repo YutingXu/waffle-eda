@@ -1,0 +1,5 @@
+{"kind":"library","formatVersion":"2.0","id":"01900000-0000-7000-8000-000000000302","name":"R turned","requires":[]}
+{"kind":"pad","id":"01a29234-4bfd-7a81-9f04-33ee5a358624","order":"K","value":{"h":1000000,"layer":"Top","number":"1","shape":"rect","w":800000,"x":-1000000,"y":0}}
+{"kind":"pad","id":"01a29234-4bfd-7a81-9f04-33ee5a358625","order":"e","value":{"h":1000000,"layer":"Top","number":"2","shape":"rect","w":800000,"x":1500000,"y":0}}
+{"kind":"shape","id":"01a29234-4bfd-7a81-9f04-33ee5a358626","order":"V","side":"footprint","value":{"kind":"path","layer":"Silk","points":[[-2000000,-1000000],[2000000,-1000000],[2000000,1000000]],"width":150000}}
+{"kind":"librarySettings","id":"01a29234-4bfd-7a81-9f04-33ee5a358627","value":{"footprint":{"model3d":{"file":"pin1.step","model":{"byteLength":6380,"mediaType":"model/step","sha256":"60acef43b163afdf0a4e79f33533bd5750ccd4db83711b4acdbeb6e92d68c001"},"offset":[0,0,0],"rotation":[0,0,180000000000]},"name":"R turned","pads":[],"shapes":[]},"prefix":"R","symbol":{"pins":[],"shapes":[]}}}

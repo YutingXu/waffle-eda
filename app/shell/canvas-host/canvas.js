@@ -387,11 +387,12 @@ globalThis.WaffleCanvas = (() => {
     ctx.beginPath();ctx.rect(b[0]-pad,b[1]-pad,b[2]-b[0]+pad*2,b[3]-b[1]+pad*2);ctx.stroke();ctx.restore();
   }
   // Rubber-band selection: blue for enclosed objects, green for touching.
-  // Selection marquee: a fill and a device-pixel edge in the palette's marquee ink.
+  // Selection marquee: a fill and a device-pixel edge in the palette's marquee ink. b: a box of the board, or {from,to},
+  // the rectangle the screen shows between two of its points (a turned view tells them apart).
   function marquee(ctx,b,c,dpr){
-    const m=ctx.getTransform(),k=Math.max(1,Math.round(dpr*1.5)),p=(x,y)=>[Math.round(x*m.a+y*m.c+m.e)+k%2/2,Math.round(x*m.b+y*m.d+m.f)+k%2/2];
-    if(m.b||m.c){ctx.save();ctx.fillStyle=ctx.strokeStyle=c;ctx.globalAlpha=.16;ctx.fillRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);ctx.globalAlpha=1;ctx.lineWidth=k/Math.hypot(m.a,m.b);ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);ctx.restore();return;}
-    const [x,y]=p(b[0],b[1]),[X,Y]=p(b[2],b[3]);
+    const [from,to]=b.from?[b.from,b.to]:[[b[0],b[1]],[b[2],b[3]]],m=ctx.getTransform(),k=Math.max(1,Math.round(dpr*1.5)),p=(x,y)=>[Math.round(x*m.a+y*m.c+m.e)+k%2/2,Math.round(x*m.b+y*m.d+m.f)+k%2/2];
+    if(!b.from&&(m.b||m.c)){ctx.save();ctx.fillStyle=ctx.strokeStyle=c;ctx.globalAlpha=.16;ctx.fillRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);ctx.globalAlpha=1;ctx.lineWidth=k/Math.hypot(m.a,m.b);ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);ctx.restore();return;}
+    const [x,y]=p(...from),[X,Y]=p(...to);
     ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=ctx.strokeStyle=c;ctx.globalAlpha=.16;ctx.fillRect(x,y,X-x,Y-y);
     ctx.globalAlpha=1;ctx.lineWidth=k;ctx.strokeRect(x,y,X-x,Y-y);ctx.restore();
   }
@@ -1920,6 +1921,11 @@ globalThis.WaffleCanvas = (() => {
     }
     function screenToWorld([x,y]) {if(rotation)[x,y]=rotation.point([x,y],width,height,true);return [(flipped?width/2-x:x-width/2)/scale+cx,(y-height/2)/scale+cy];}
     function worldToScreen([x,y]) {const p=[(flipped?cx-x:x-cx)*scale+width/2,(y-cy)*scale+height/2];return rotation?rotation.point(p,width,height):p;}
+    // A step along the screen's axes as one along the board's: the nearest ones in a turned view, mirrored in a flipped one.
+    function boardStep([x,y]){
+      for(let k=Math.round((rotation?.rad||0)/(Math.PI/2))&3;k--;)[x,y]=[y,-x];
+      return [flipped?-x:x,y];
+    }
     function fit(doc,defs,scope,measured) {
       if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
       dimensions(measured);
@@ -2742,11 +2748,14 @@ globalThis.WaffleCanvas = (() => {
       for(const layer of PCB.partTextLayers(doc,item,def))if(PCB.visible(layer,item,opts))return true;
       return false;
     }
+    // What lies inside b, a box of the board or a marquee ({from,to}).
     function enclosed(doc,defs,b,opts){
       finishOpeningOverview(doc);
-      return query(doc,defs,b).filter(i=>{
+      const onScreen=rotation&&b.from;
+      if(b.from)b=A.bounds(onScreen?[b.from,b.to].map(worldToScreen):[b.from,b.to]);
+      return query(doc,defs,onScreen?rotation.bounds(b,screenToWorld):b).filter(i=>{
         if(!selectable(i,doc,opts,defs))return false;
-        const box=A.bounds(A.itemPoints(i,getDef(defs,i,doc),doc.kind));
+        const points=A.itemPoints(i,getDef(defs,i,doc),doc.kind),box=A.bounds(onScreen?points.map(worldToScreen):points);
         return box && box[0]>=b[0] && box[1]>=b[1] && box[2]<=b[2] && box[3]<=b[3];
       });
     }
@@ -2784,7 +2793,7 @@ globalThis.WaffleCanvas = (() => {
       },
       settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,
       pan(dx,dy){if(rotation)[dx,dy]=rotation.vector(dx,dy,true);cx-=(flipped?-dx:dx)/scale;cy-=dy/scale;},scale:()=>scale,fitScale:()=>referenceScale,
-      setFlipped(v){flipped=!!v;},flipped:()=>flipped};
+      setFlipped(v){flipped=!!v;},flipped:()=>flipped,boardStep};
   }
   function preview(canvas,def,kind="schematic") {
     syncPaintGeometry();

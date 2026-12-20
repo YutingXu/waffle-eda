@@ -445,14 +445,14 @@ def metadata_defs():
                  **dict.fromkeys(["rails", "tabs", "fiducials", "tooling", "text", "thieving", "mill"], obj())}, ["board"])
     license_value = obj({"credit": TEXT, "licence": TEXT, "licenceText": TEXT, "sourceUrl": TEXT,
                          "licenceUrl": TEXT, "modified": BOOL, "attribution": obj()})
-    model_link = obj({"file": TEXT, "name": TEXT, "model": r("modelRef"), "offset": POINT,
+    model_link = obj({"file": TEXT, "name": TEXT, "model": r("modelRef"), "offset": tuple_of(NM, NM, NM),
                       "position": POINT, "rotation": tuple_of(ROTATION, ROTATION, ROTATION), "scale": NUMERIC})
     library = obj({
         "symbol": obj({"pins": seq(r("pinValue")), "shapes": seq(r("shapeValue")), "name": TEXT}),
         "footprint": obj({"pads": seq(r("libraryPadValue")), "shapes": seq(r("shapeValue")),
                           "bodies3d": seq(r("bodyValue")), "bodyModels": seq(r("modelAliasValue")),
                           "model3d": r("modelLink"), "name": TEXT}),
-        "model3d": r("modelLink"), "mirrorOf": nullable(ID), "prefix": TEXT, "value": TEXT, "category": TEXT,
+        "model3d": r("modelLink"), "mirrorOf": nullable(ID), "modelTurned": BOOL, "prefix": TEXT, "value": TEXT, "category": TEXT,
         "source": license_value, "attribution": license_value,
         "parameters": obj(additionalProperties=r("nativeValue")), "family": r("nativeValue"),
     }, anyOf=[{"required": ["symbol"]}, {"required": ["footprint"]}])

@@ -168,15 +168,24 @@ globalThis.WaffleMessages = (() => {
     point:rowField("point", m => m.problem.at[0]?.point || null)};
   // A finding's row is kept from one publication to the next while its finding is (the check store keeps
   // the findings a check did not replace), the unit and the document names are the same: the rows of a
-  // publication are those of the one before, with rows made for the findings that came.
+  // publication are those of the one before, with rows made for the findings that came. A row whose check
+  // had no title of its own yet (the module that names it not loaded: checks.js title() gives the id) is
+  // made again once the title changes; a finding listed twice keeps a row for each place; a waiver to review
+  // keeps its row while it shows the same.
   let rowCache = null;
+  const untitled = (check, title) => title === check || title === check.slice(check.indexOf(".") + 1);
   function sourceOf(C, v) {
     let by = rowCache.sources.get(v.check);
     if (!by) rowCache.sources.set(v.check, by = new Map());
     let s = by.get(v.ruleName);
-    if (s === undefined) by.set(v.ruleName, s = C.title(v.check) + (v.ruleName && v.ruleName !== C.title(v.check) ? " · " + v.ruleName : ""));
+    if (s !== undefined) return s;
+    const title = C.title(v.check);
+    s = title + (v.ruleName && v.ruleName !== title ? " · " + v.ruleName : "");
+    if (!untitled(v.check, title)) by.set(v.ruleName, s);
     return s;
   }
+  // (rowCache.titles: a row made with its check's id for a title, and that title)
+  const titled = (C, m) => {const title = C.title(m.problem.check); if (untitled(m.problem.check, title)) rowCache.titles.set(m, title); return m;};
   function activeRow(C, v, docs, unit) {
     const m = {class:SEV_CLASS[v.severity] || "Info", source:sourceOf(C, v)};
     Object.defineProperty(m, "text", ROW_FIELDS.text); TEXT_UNIT.set(m, unit);
@@ -185,9 +194,9 @@ globalThis.WaffleMessages = (() => {
     m.time = null; m.problem = v;
     if (v.source === "drc") m.drc = v.raw;
     m.no = 0; m.group = "Problems";
-    return m;
+    return titled(C, m);
   }
-  const waivedRow = (C, v, docs, unit) => ({class:"Info", source:"Waived · " + C.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
+  const waivedRow = (C, v, docs, unit) => titled(C, {class:"Info", source:"Waived · " + C.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
     document:docs.get(v.doc) || "", documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time:null, problem:v, waivedRow:true, no:0, group:"Problems"});
   // What a Problems row shows (not its time): two lists that show the same keep the time of the first.
   const shownValue = x => x == null ? "" : String(x);
@@ -207,35 +216,51 @@ globalThis.WaffleMessages = (() => {
     const names = (p?.documents || []).map(d => d.id + "\u0001" + d.name).join("\u0002");
     const formats = !!globalThis.WaffleDRC?.message;
     if (rowCache?.unit !== unit || rowCache.names !== names || rowCache.project !== p || rowCache.formats !== formats)
-      rowCache = {unit, names, project:p, formats, active:new WeakMap(), waived:new WeakMap(), sources:new Map()};
+      rowCache = {unit, names, project:p, formats, active:new WeakMap(), waived:new WeakMap(), sources:new Map(), titles:new WeakMap(), again:new WeakMap(), stale:new Map()};
     const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), kept = rowCache;
     const inDomain = v => !state.domain || v.domain === state.domain;
     const all = state.domain || state.fab ? report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab)) : report.active;
     const stale = report.stale.filter(r => !state.domain || (r.check || "").startsWith(state.domain === "layout" ? "layout." : "schematic."));
-    const rows = new Array(all.length);
+    const rows = new Array(all.length), retitled = m => {const title = kept.titles.get(m); return title !== undefined && C.title(m.problem.check) !== title;};
     for (let n = 0; n < all.length; n++) {
       const v = all[n];
       let m = kept.active.get(v);
-      if (!m) kept.active.set(v, m = activeRow(C, v, docs, unit));
+      if (!m || retitled(m)) kept.active.set(v, m = activeRow(C, v, docs, unit));
       rows[n] = m;
     }
     if (state.waived) for (const v of report.waived) if (inDomain(v)) {
       let m = kept.waived.get(v);
-      if (!m) kept.waived.set(v, m = waivedRow(C, v, docs, unit));
+      if (!m || retitled(m)) kept.waived.set(v, m = waivedRow(C, v, docs, unit));
       rows.push(m);
     }
-    for (const r of stale) rows.push({class:"Warning", source:"Waiver to review", text:(r.title || C.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse",
-      document:docs.get(r.doc) || "", documentId:r.doc, objectId:r.objects[0]?.id || null, point:r.record?.at || null, time:null, staleWaiver:r, no:0, group:"Problems"});
+    const stales = new Map();
+    for (const r of stale) {
+      const text = (r.title || C.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse", objectId = r.objects[0]?.id || null, point = r.record?.at || null;
+      const shown = JSON.stringify([r.id, text, r.doc, objectId, point]);
+      let m = kept.stale.get(shown);
+      if (m) m.staleWaiver = r;
+      else m = {class:"Warning", source:"Waiver to review", text, document:docs.get(r.doc) || "", documentId:r.doc, objectId, point, time:null, staleWaiver:r, no:0, group:"Problems"};
+      stales.set(shown, m); rows.push(m);
+    }
+    kept.stale = stales;
+    // A finding listed twice (in two layers) has a row of its own in each place, kept as its first row is.
+    for (const m of rows) m.no = 0;
+    let places = null;
+    for (let n = 0; n < rows.length; n++) {
+      let m = rows[n];
+      if (m.no) {
+        const k = (places ??= new Map()).get(m) ?? 0;
+        places.set(m, k + 1);
+        let more = kept.again.get(m);
+        if (!more) kept.again.set(m, more = []);
+        m = rows[n] = more[k] ??= m.waivedRow ? waivedRow(C, m.problem, docs, unit) : m.staleWaiver ? {...m} : activeRow(C, m.problem, docs, unit);
+      }
+      m.no = n + 1;
+    }
     const before = prior?.rows;
     if (before && before.length === rows.length && rows.every((m, n) => m === before[n])) {
       problemCache = {...prior, key};
       return before;
-    }
-    // A finding listed twice (in two layers) has a row of its own each time.
-    for (const m of rows) m.no = 0;
-    for (let n = 0; n < rows.length; n++) {
-      if (rows[n].no) rows[n] = rows[n].waivedRow ? waivedRow(C, rows[n].problem, docs, unit) : activeRow(C, rows[n].problem, docs, unit);
-      rows[n].no = n + 1;
     }
     const time = before && before.length === rows.length && rows.every((m, n) => sameShown(m, before[n])) ? prior.time : new Date();
     for (const m of rows) m.time = time;

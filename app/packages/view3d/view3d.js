@@ -995,7 +995,7 @@ void main(){
         pickAt, rayAt, visibleInst, clipObj: () => { const c = clipPlane(); return c ? {n: c.slice(0, 3), d: c[3]} : null; },
         isFolded: () => fold.t > 0, isPreview: () => !!preview, displayUnit,
         geometryView: () => built.mesh?.geometryView || null, seatingZOf,
-        recolor: () => { colorsDirty = true; invalidate(); }, invalidate, refresh, hudText,
+        recolor: () => { colorsDirty = true; invalidate(); }, invalidate, refresh, upToDate, hudText,
         onModeChange: m => {
           if (m && measure) toggleMeasure(false);
           moveBtn.setAttribute("aria-pressed", String(m === "move"));
@@ -1350,6 +1350,7 @@ void main(){
       if (!d || d.kind !== "pcb") { close(); return; }
       if (force) sceneDirty = true;
       if (!visible()) return;
+      if (editCtrl?.isDragging()) return;   // the drag draws its parts itself and refreshes when it ends
       if (previewPending) { const apply = previewPending; previewPending = null; apply(); }
       if (preview && !force) { if (built.doc === d && built.project === project) return; preview = null; }
       const same = built.doc === d && built.project === project;
@@ -1709,14 +1710,13 @@ void main(){
       progressFrame = requestAnimationFrame(() => { progressFrame = 0; if (!v.closed) hudText(); });
     }
     function clickSelect(x, y, additive) {
-      const h = pickAt(x, y, false).inst, id = h?.id || null;
-      let ids;
-      if (additive) { ids = new Set(selection()); if (id) { if (ids.has(id)) ids.delete(id); else ids.add(id); } ids = [...ids]; }
-      else ids = id ? [id] : [];
+      const h = pickAt(x, y, false).inst, id = h?.id, press = !id ? [] : ctx.pick ? ctx.pick(id) : [id];
+      let ids = press;
+      if (additive) { ids = new Set(selection()); const drop = ids.has(id); for (const i of press) if (drop) ids.delete(i); else ids.add(i); ids = [...ids]; }
       if (ctx.select) ctx.select(ids);
       else { selected = new Set(ids); }
       syncSelection(); colorsDirty = true; invalidate();
-      if (h) ctx.info?.(h.ref + " selected in 3D");
+      if (press.length) ctx.info?.(h.ref + " selected in 3D");
     }
 
     // ---- measure
@@ -1896,20 +1896,22 @@ void main(){
       // Keep the 3D pixel-wheel convention when the host supplies no device signal.
       const packet = globalThis.WaffleCamera.wheelPacket(e, 40, true);
       if (!packet) return;
-      const {steps, detent} = packet, modified = e.ctrlKey || e.metaKey, speed = e.ctrlKey ? 0.01 : 0.0015;
-      if (steps?.length > 1 && (modified || !e.shiftKey)) {
+      const {steps, detent, pinch} = packet, modified = e.ctrlKey || e.metaKey, prefs = globalThis.WaffleCamera.cfg;
+      const speed = (e.ctrlKey ? 0.01 : 0.0015) * (pinch ? 1 : prefs["mouse.zoomSpeed"] * (prefs["mouse.invertZoom"] ? -1 : 1));
+      const at = pinch || prefs["mouse.zoomAt"] !== "centre" ? pos(e) : size().map(v => v / 2);
+      const zooms = modified || detent && !e.shiftKey && prefs["mouse.wheel"] === "zoom";
+      if (steps?.length > 1 && zooms) {
         // Each signed notch clamps around the pointer at its own camera, even when the DOM total is zero.
-        const [x, y] = pos(e);
         cameraInput();
-        for (const step of steps) zoomCamera(Math.exp(step.deltaY * speed), x, y);
+        for (const step of steps) zoomCamera(Math.exp(step.deltaY * speed), ...at);
         anim = null; invalidate();
         return;
       }
       const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
       const dx = e.deltaX * k, dy = e.deltaY * k;
       if (!dx && !dy) return;
-      if (modified || detent && !e.shiftKey && dy) {
-        zoom(Math.exp((dy || dx) * speed), ...pos(e));
+      if (modified || zooms && dy) {
+        zoom(Math.exp((dy || dx) * speed), ...at);
       } else {
         const h = size()[1];
         cameraInput(); anim = null;
@@ -1992,12 +1994,15 @@ void main(){
     canvas.addEventListener("webglcontextlost", onLost); canvas.addEventListener("webglcontextrestored", onRestored);
 
     // ---- commands (keys routed by the editor while this pane shows 3D)
-    const BLOCKED = /^(route|route-diffpair|via|label|junction|split-wire|length-tune|length-tune-pair|length-tune-skew|polygon-pour|pcb-pour-cutout|polygon-slice|polygon-combine|polygon-subtract|board-cutout-rect|board-cutout-poly|paste|place-at-pointer|select-at-pointer|cursor-step|layer-mode|layer-controls|view-config|grid|grid-next|grid-picker|grid-custom|tool-properties|pan|library|nudge|duplicate|logo|waffle-icon|waffle-typemark|waffle-lockup|waffle-icon-copper)$/;
+    // What works on the covered 2D view itself: its camera, cursor, grid and layers, and the dialogs that end in a placement
+    // there. A tool, a paste and a placement are refused where the editor starts them (only2D in editor.js), so none is listed.
+    const BLOCKED = /^(camera[:-].+|view-back|view-forward|place-at-pointer|select-at-pointer|cursor-step|nudge|lasso-select|grid|grid-next|grid-picker|grid-custom|layer-mode|layer-controls|view-config|tool-properties|polygon-pour|polygon-combine|polygon-subtract|library|logo|waffle-.+)$/;
     const EDIT = /^(move-object|rotate|rotate-ccw|rotate-cw|flip-side|view3d-move|view3d-snap-face|view3d-rotate)$/;
     // True when the 3D view answers for the command, also when it refuses it: the 2D editor must not then run it.
     function command(a, param) {
       if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.("The 3D view is still opening."), true);
       if (EDIT.test(a)) {
+        if (ctx.refused(a)) return true;
         const ctrl = attachEdit(globalThis.WaffleView3DEdit);
         if (ctrl) ctrl.command(a, param); else ensureEdit().then(c => c?.command(a, param));
         return true;
@@ -2005,11 +2010,12 @@ void main(){
       switch (a) {
         case "view3d-top": goTo(cameraFor(visibleBox(), aspect(), TOP, cam.fov)); return true;
         case "view3d-bottom": goTo(cameraFor(visibleBox(), aspect(), BOTTOM, cam.fov)); return true;
-        case "view3d-flip": goTo(flipped(cam)); return true;
+        case "view3d-flip": case "flip-board": goTo(flipped(cam)); return true;
         case "view3d-home": goTo(cameraFor(visibleBox(), aspect(), HOME, cam.fov)); return true;
         case "fit": case "fit-objects": case "fit-document": fit(); return true;
-        case "zoom-in": case "zoom-out": case "zoom-in-pointer": case "zoom-out-pointer": {
-          const f = /in/.test(a) ? 0.8 : 1.25, [w, h] = size(), p = /pointer/.test(a) && pointer ? pointer : [w / 2, h / 2]; zoom(f, p[0], p[1]); return true;
+        case "zoom-in": case "zoom-out": case "zoom-at": {
+          const f = a === "zoom-at" ? 1 / param : a === "zoom-in" ? 0.8 : 1.25, p = a === "zoom-at" && pointer || size().map(v => v / 2);
+          zoom(f, p[0], p[1]); return true;
         }
         case "measure": toggleMeasure(); return true;
         case "escape": if (editCtrl?.command("escape")) return true; if (measure) { toggleMeasure(false); return true; } if (!pop.hidden) { togglePop(false); return true; } return false;
@@ -2020,11 +2026,13 @@ void main(){
         case "view3d-collisions": setCollisions(!coll.on); return true;
         case "view3d-step-preview": setPreview(!preview).catch(e => { preview = null; hud.textContent = "STEP preview failed: " + e.message; }); return true;
       }
-      if (BLOCKED.test(a) || Object.hasOwn(globalThis.WafflePCBDraw?.TOOLS || {}, a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
+      if (BLOCKED.test(a)) return ctx.only2D();
       return false;
     }
-    function refresh() {
+    // moved: a drag left its own matrices in the scene, so the next build draws it anew even from the same mesh.
+    function refresh({moved = false} = {}) {
       if (v.closed) return;
+      if (moved) sceneDirty = true;
       if (!alive(v)) { close(); return; }
       if (rendererPending && visible()) onRestored();
       rebuild();
@@ -2062,6 +2070,7 @@ void main(){
       if (built.doc) dropLater(built.doc, retain);
       if (wasFocused) coveredCanvas?.focus({preventScroll: true});
     }
+    function upToDate() { return !sceneDirty && built.revision === ctx.revision?.(); }
     function stats() {
       return {webgl: R.version, samples: R.samples, gpuBytes: R.bytes(), buffers: R.live(), triangles: scene?.triangles || 0, batches: scene?.batches.length || 0,
         instances: scene ? scene.batches.reduce((n, b) => n + b.instances.length, 0) : 0, parts: scene?.parts.length || 0,

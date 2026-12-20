@@ -113,19 +113,23 @@ globalThis.WaffleMCAD = (() => {
     const B = BS(), r = d / 2, t = B.angleOf(a, b), at = (c, k) => B.pointAt(c, r, k);
     return [B.line(at(a, t - 90), at(b, t - 90)), B.arc(b, r, t - 90, t + 90, true), B.line(at(b, t + 90), at(a, t + 90)), B.arc(a, r, t + 90, t + 270, true)];
   }
-  function heightOf(item, def, project) {
+  const footprintModel = def => def?.model3d || def?.footprint?.model3d;
+  function heightOf(item, def, project, defs) {
     const S = G.WaffleSTEP;
     if (!S) return fin(+item.height) ? +item.height : 1;
-    const m3 = item.model3d || def?.model3d || def?.footprint?.model3d;
+    const M = G.Waffle.pcbMirror, m3 = M.modelHolder(item, footprintModel(def));
     const p = S.paramHeight?.(item, def);
     if (p != null) return r4(p);
     const text = typeof m3?.stepText === "string" ? m3.stepText : project?.blobs?.[m3?.sha256]?.stepText;
-    // The top of the model as placed: its tessellated extent turned and lifted by the footprint's model offset and rotation.
+    // The top of the model as placed: its tessellated extent turned and lifted by the pose of its model.
     const b = typeof text === "string" ? S.extentOf(text) : null;
-    if (b) return r4(Math.max(0.01, G.WaffleGeometry.affine3D.bounds(S.eulerPlacement(m3.offset, m3.rotation).matrix, b)[5]));
+    if (b) {
+      const pose = M.modelOn(item, def, footprintModel(def), defs);
+      return r4(Math.max(0.01, G.WaffleGeometry.affine3D.bounds(S.eulerPlacement(pose.offset, pose.rotation).matrix, b)[5]));
+    }
     return r4(S.packageHeight?.(item, def) ?? 1);
   }
-  const modelName = (item, def) => { const m = item.model3d || def?.model3d || def?.footprint?.model3d; return m ? String(m.file || m.name || (def?.footprint?.name || def?.name || "model") + ".step") : null; };
+  const modelName = (item, def) => { const m = G.Waffle.pcbMirror.modelHolder(item, footprintModel(def)); return m ? String(m.file || m.name || (def?.footprint?.name || def?.name || "model") + ".step") : null; };
   function outlineOf(doc) {
     const B = BS(), fresh = B?.fresh(doc), shape = fresh || B?.current(doc), cutoutContours = fresh?.cutouts || [];
     const points = p => p.map(([x,y]) => [r4(x),r4(y)]);
@@ -146,7 +150,7 @@ globalThis.WaffleMCAD = (() => {
         const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i);
         if (!def?.footprint) continue;
         parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(i.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
-          side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(i, def, project), package: String(def.footprint.name || def.name || def.id), def: def.id,
+          side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(i, def, project, defs), package: String(def.footprint.name || def.name || def.id), def: def.id,
           model: modelName(i, def), locked: i.locked === true, ...(i.mirror === true && {mirror: true})});
         // Footprints repeat pad numbers (shield tabs, mounting holes): the second hole of a number is "<part>/<number>#2".
         const repeats = new Map();
