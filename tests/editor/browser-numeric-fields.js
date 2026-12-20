@@ -626,8 +626,14 @@ async function run() {
       await padWidth.fill("=2*h");await padWidth.press("Enter");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="field-pad").w===2);
       assert.ok(await page.evaluate(()=>WaffleNavHost.project().numericExpressions.some(e=>e.target.itemId==="field-pad" && e.target.path[0]==="w")));
+      // A hole that leaves no ring is refused, and no live value is stored for it.
       await padHole.fill("=3 mm");await padHole.press("Enter");
-      await page.waitForFunction(()=>{const pad=WaffleNavHost.doc().items.find(i=>i.id==="field-pad");return pad.drill===1 && pad.layer==="Multi";});
+      await page.waitForFunction(()=>/hole must fit inside the pad/.test(document.getElementById("status").textContent));
+      await padHole.evaluate(()=>WaffleNumericFields.finishEdits?.());
+      assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll("#status, .numeric-field-preview:not([hidden])")].map(n=>n.textContent).filter(text=>/did not accept/.test(text))),[],"the field gives the writer's reason");
+      assert.deepEqual(await page.evaluate(()=>{const pad=WaffleNavHost.doc().items.find(i=>i.id==="field-pad");return [pad.drill,pad.layer,WaffleNavHost.project().numericExpressions.some(e=>e.target.path[0]==="drill")];}),[undefined,"Top",false]);
+      await padHole.fill("=0.6 mm");await padHole.press("Enter");
+      await page.waitForFunction(()=>{const pad=WaffleNavHost.doc().items.find(i=>i.id==="field-pad");return pad.drill===.6 && pad.layer==="Multi";});
       await padHole.focus();await padHole.fill("0 mm");await padHole.press("Enter");
       await page.waitForFunction(()=>{const pad=WaffleNavHost.doc().items.find(i=>i.id==="field-pad");return pad.drill===undefined && pad.layer==="Top";});
       // A module that arrives in the background (here rich PCB text, which the board requests on first

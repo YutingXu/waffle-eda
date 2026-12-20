@@ -167,7 +167,8 @@ const expected = ["LEAF", "BRANCH"];
   }});
   const drag = WaffleEditSelection.translation(doc, defs, selected, {query(box) {queries++; return index.query(box);}});
   const captureQueries = queries;
-  assert.ok(captureQueries > 0 && captureQueries <= count * 4, "capture uses a bounded number of spatial queries per pin and wire");
+  // Two for each pin (the wires on it, then its contacts), one for each of those wires, one for each dot.
+  assert.ok(captureQueries > 0 && captureQueries <= count * 8, "capture uses a bounded number of spatial queries per pin and wire");
   assert.equal(scanned, 0, "spatial capture reads no objects by scanning the sheet");
   for (let n = 1; n <= 80; n++) drag.apply(.2, .25 + n / 20);
   assert.equal(queries, captureQueries, "the 80 preview moves reuse their captured contacts");

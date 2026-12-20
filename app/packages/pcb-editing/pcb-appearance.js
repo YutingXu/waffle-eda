@@ -603,7 +603,8 @@ globalThis.WafflePCBAppearance = (() => {
   const KEEPOUT_RESTRICTIONS=Object.freeze([
     ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]
   ]);
-  const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part";
+  // (Text on the Keep-Out Layer is text: it keeps nothing out.)
+  const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
   const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:31;};
   function toggleKeepoutBit(items,key,on){
     const bit=Waffle.keepoutBits[key];

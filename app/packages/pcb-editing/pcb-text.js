@@ -555,7 +555,8 @@ globalThis.WafflePCBText = (() => {
     const hasNF = !!globalThis.WaffleNoteFields?.resolveInlineText;
     let cacheKey = revision != null ? `${revision}:${hasNF ? 1 : 0}` : null;
     if (inlineField) {
-      const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, project);
+      // (a board opened from a folder and not yet edited: its clean folder's verified versions)
+      const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
       cacheKey = v ? `${v.items}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
     }
     const prior=projectViews.get(item);

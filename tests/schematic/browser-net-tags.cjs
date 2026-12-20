@@ -26,7 +26,7 @@ async function netTags(browser) {
       await host.prepareLaunch();
       host.selectDocument(host.project().documents.find(d => d.kind === "schematic").id);
       WaffleKeymap.setPreset("altium");
-      await WaffleLazy.need(["WaffleContextMenu", "WaffleCrossProbe", "WaffleSignalsPanel", "WaffleChecks"]);
+      await WaffleLazy.need(["WaffleContextMenu", "WaffleCrossProbe", "WaffleSignalsPanel", "WaffleChecks", "WaffleSchPlace"]);
       host.zoomTo([-10, -20, 80, 60]);
     });
     const screen = world => page.evaluate(world => {

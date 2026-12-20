@@ -137,10 +137,10 @@ globalThis.WaffleAltiumTools = (() => {
     const one = (mode, axis, gap) => mode === "none" || !mode ? {moves:[]} : mode === "distribute" ? G.distribute(doc, defs, ids, axis)
       : mode === "gap" ? G.distribute(doc, defs, ids, axis, {gap:Number(gap) || 0}) : G.align(doc, defs, ids, mode);
     const h = one(o.h, "x", o.hGap), v = one(o.v, "y", o.vGap), m = new Map();
-    for (const x of h.moves) m.set(x.id, {id:x.id, dx:x.dx, dy:0});
-    for (const y of v.moves) {const e = m.get(y.id) || {id:y.id, dx:0, dy:0}; e.dy = y.dy; m.set(y.id, e);}
+    for (const x of h.moves) m.set(x.id, {...x, dy:0});
+    for (const y of v.moves) {const e = m.get(y.id) || {...y, dx:0}; e.dy = y.dy; m.set(y.id, e);}
     const moves = [...m.values()].filter(x => Math.abs(x.dx) > 1e-12 || Math.abs(x.dy) > 1e-12), moved = new Set(moves.map(x => x.id));
-    return {moves, locked:doc.items.filter(i => i.locked === true && moved.has(i.id)).map(i => i.id)};
+    return {moves, locked:doc.items.filter(i => i.locked === true && moved.has(i.id)).map(i => i.id), labels:h.labels || v.labels};
   }
   // Average gap between neighbours along an axis (Increase / Decrease Spacing steps it by one grid).
   function currentGap(doc, defs, ids, axis) {
@@ -249,15 +249,19 @@ globalThis.WaffleAltiumTools = (() => {
     const d = host.doc(), defs = host.defs(), G = globalThis.WaffleGuides, locked = new Set(plan.locked || []);
     const moves = plan.moves.filter(m => !locked.has(m.id));
     if (!moves.length && !grid) {info(locked.size ? "Locked objects were kept in place." : "Nothing to move."); return 0;}
-    const v = host.view(), wires = d.kind === "schematic" && v?.connectedWires ? part => v.connectedWires(d, defs, part) : undefined;
-    let n = moves.length;
+    const query = b => host.view().query(d, defs, b), result = G.applyPlan(d, defs, {...plan, moves}, null, {query, trial:true});
+    if (moves.length && !result.moves.length) {info(G.outcome(d, result)); return 0;}
+    let n = result.moves.length, offGrid = "";
     // The plan reports the objects it moved and the wires that followed them.
     const touched = new Set();
     host.edit(() => {
-      G.applyPlan(d, defs, {moves}, wires, touched);
-      if (grid) {const g = G.alignToGrid(d, defs, host.selection().filter(id => !locked.has(id))); G.applyPlan(d, defs, g, wires, touched); n = new Set([...moves.map(m => m.id), ...g.moves.map(m => m.id)]).size;}
+      result.apply(touched);
+      if (grid) {
+        const g = G.applyPlan(d, defs, G.alignToGrid(d, defs, host.selection().filter(id => !locked.has(id))), touched, {query});
+        offGrid = g.why; n = new Set([...result.moves, ...g.moves].map(m => m.id)).size;
+      }
     }, undefined, () => [{doc:d, items:[...touched]}]);
-    info((label ? label + ": " : "") + plural(n, "object") + " moved" + (locked.size ? " (" + locked.size + " locked kept)" : "") + ".");
+    info((label ? label + ": " : "") + G.outcome(d, result, n).replace(/\.$/, "") + (locked.size ? " (" + locked.size + " locked kept)" : "") + (offGrid ? ", not all to the grid: " + offGrid : "") + ".");
     return n;
   }
   function applyAlign(o) {

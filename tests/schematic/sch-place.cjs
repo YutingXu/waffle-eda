@@ -4,7 +4,7 @@
 // the tool armed without a dialog and exposes the floating object).
 const assert = require("node:assert/strict");
 const {load, defsOf: defsFor} = require("./support/helpers.cjs");
-load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "sch-place"]);
+load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "edit-selection", "wire-edit", "auto-wire", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, P = WaffleSchPlace;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r"), C = WaffleParts.catalogue.find(d => d.id === "std-c");
 function blank() {const p = A.project("SCH", WaffleParts.catalogue); return {p, sch:p.documents[0]};}
@@ -88,7 +88,7 @@ const mkPart = (def, ref, x, y, extra) => ({id: A.id(), kind: "part", def: def.i
     {id:A.id(), kind:"netlabel", x:w2.points[1][0], y:w2.points[1][1], text:"RIGHT"});
   const before = A.connectivity(sch, defs);
   assert.equal(before.byPin.get(r.id + "/1"), "LEFT");
-  assert.equal(P.mirrorItems(sch, defs, new Set([r.id]), "x"), 1);
+  assert.equal(P.transformItems(sch, defs, new Set([r.id]), "x").items.length, 1);
   assert.equal(r.mirror, true); assert.equal(r.x, 10); assert.equal(r.y, 10);
   near(pinAt(r, R, 1), [2 * 10 - p1[0], p1[1]], "pin 1 mirrored about the origin");
   near(w1.points[0], pinAt(r, R, 1), "wire 1 still ends on pin 1");
@@ -97,7 +97,7 @@ const mkPart = (def, ref, x, y, extra) => ({id: A.id(), kind: "part", def: def.i
   assert.equal(after.byPin.get(r.id + "/1"), "LEFT", "pin 1 keeps its net through the re-routed wire");
   assert.equal(after.byPin.get(r.id + "/2"), "RIGHT");
   // Mirroring twice restores the part exactly (no mirror flag stored).
-  P.mirrorItems(sch, defs, new Set([r.id]), "x");
+  P.transformItems(sch, defs, new Set([r.id]), "x");
   assert.equal(r.mirror, undefined); near(pinAt(r, R, 1), p1, "double mirror restores pin 1");
   A.validate(A.clone(p));
 }
@@ -109,7 +109,7 @@ const mkPart = (def, ref, x, y, extra) => ({id: A.id(), kind: "part", def: def.i
   const p1 = pinAt(r, R, 1), p2 = pinAt(r, R, 2);
   sch.items.push({id:A.id(), kind:"wire", points:[p1, [p1[0] - 10, p1[1]]]}, {id:A.id(), kind:"wire", points:[p2, [p2[0] + 10, p2[1]]]},
     {id:A.id(), kind:"netlabel", x:p1[0] - 10, y:p1[1], text:"IN"}, {id:A.id(), kind:"netlabel", x:p2[0] + 10, y:p2[1], text:"OUT"});
-  P.mirrorItems(sch, defs, [r.id], "x");
+  P.transformItems(sch, defs, [r.id], "x");
   const c = A.connectivity(sch, defs);
   assert.equal(c.byPin.get(r.id + "/1"), "IN"); assert.equal(c.byPin.get(r.id + "/2"), "OUT", "no short after mirroring an in-line part");
   assert.ok(!c.nets.some(n => n.conflict), "no net joins IN and OUT");
@@ -128,18 +128,14 @@ const mkPart = (def, ref, x, y, extra) => ({id: A.id(), kind: "part", def: def.i
     return [1, 2].map(n => c.byPin.get(r.id + "/" + n));
   };
   assert.deepEqual(pinNets(), ["IN", "GND"]);
-  const scripted = A.clone(sch);
-  P.mirrorItems(scripted, defs, [r.id], "x", undefined, undefined, {avoidPinShorts:false});
-  const originalPower = scripted.items.find(i => i.id === power.id);
-  assert.deepEqual([originalPower.x, originalPower.y], p2, "avoidPinShorts:false leaves an unselected port in place");
-  const touched = new Set(), options = {};
-  assert.equal(P.mirrorItems(sch, defs, [r.id], "x", undefined, touched, options), 1);
+  const touched = new Set();
+  assert.equal(P.transformItems(sch, defs, [r.id], "x", undefined, touched).items.length, 1);
   assert.equal(r.mirror, true);
   assert.deepEqual(pinNets(), ["IN", "GND"]);
   assert.deepEqual([power.x, power.y], pinAt(r, R, 2));
   assert.deepEqual(w.points.at(-1), tail);
   assert.deepEqual(touched, new Set([r, w, power]));
-  P.mirrorItems(sch, defs, [r.id], "x", undefined, undefined, options);
+  P.transformItems(sch, defs, [r.id], "x");
   assert.deepEqual(pinNets(), ["IN", "GND"]);
   assert.deepEqual(w.points, [p1, tail]);
   assert.deepEqual([power.x, power.y], p2);
@@ -153,7 +149,7 @@ for (const [kind, lead, axis] of [["power", [-10, 0], "x"], ["power", [0, -10], 
   const p1 = pinAt(r, R, 1), p2 = pinAt(r, R, 2), tail = [p1[0] + lead[0], p1[1] + lead[1]];
   const tag = kind === "power" ? S.make("power", p2, {text:"GND", style:"gnd"}) : {id:A.id(), kind:"netlabel", x:p2[0], y:p2[1], text:"GND"};
   sch.items.push(r, {id:A.id(), kind:"wire", points:[p1, tail]}, tag, {id:A.id(), kind:"netlabel", x:tail[0], y:tail[1], text:"IN"});
-  P.mirrorItems(sch, defs, [r.id], axis);
+  P.transformItems(sch, defs, [r.id], axis);
   const c = A.connectivity(sch, defs), what = kind + " with lead " + lead + " mirrored " + axis;
   assert.deepEqual([1, 2].map(n => c.byPin.get(r.id + "/" + n)), ["IN", "GND"], what + " keeps both pin nets");
   assert.ok(c.nets.every(n => !n.conflict), what + " joins no nets");
@@ -165,19 +161,19 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const {p, sch} = blank(), defs = defsFor(p), child = A.sheet("schematic", "Child");
   p.documents.push(child);
   const r = A.instantiate(p, R, [5.08, 0]); child.items.push(r, S.make("port", pinAt(r, R, 1), {text:"EN", io:"input"}));
-  const ss = S.make("sheetsymbol", [0, 0], {w:40.64, h:20.32, name:"U_Child", sheet:child.id, entries:[{id:"e", name:"EN", side, offset:10.16, io:"input"}]});
+  const ss = S.make("sheetsymbol", [0, 0], {w:40.64, h:20.32, name:"U_Child", sheet:child.id, entries:[{id:"e", name:"EN", side, offset:5.08, io:"input"}]});
   const at = S.entryPoint(ss, ss.entries[0]), out = {left:[-10, 0], right:[10, 0], top:[0, -10], bottom:[0, 10]}[side], end = [at[0] + out[0], at[1] + out[1]];
   const wire = {id:A.id(), kind:"wire", points:[at, end]};
   sch.items.push(ss, wire, {id:A.id(), kind:"netlabel", x:end[0], y:end[1], text:"EN_PARENT"});
   const net = () => WaffleHierarchy.compile(p, {defs, scope:"hierarchical"}).netOf(child.id, r.id, "1");
   assert.equal(net(), "EN_PARENT");
   const touched = new Set();
-  P.mirrorItems(sch, defs, [ss.id], axis, undefined, touched);
+  P.transformItems(sch, defs, [ss.id], axis, undefined, touched);
   assert.ok(wire.points.some(q => A.same(q, S.entryPoint(ss, ss.entries[0]))), side + " entry mirrored " + axis + " keeps its wire");
   assert.equal(net(), "EN_PARENT", side + " entry mirrored " + axis + " keeps the parent net");
   assert.ok(touched.has(ss));
 }
-// Entries whose followed wires would cross into one net keep their wires where they were.
+// Entries whose followed wires would cross into one net get wires that keep clear of each other.
 {
   const {p, sch} = blank(), defs = defsFor(p);
   const ss = S.make("sheetsymbol", [0, 0], {w:40.64, h:20.32, name:"U", sheet:"", entries:[10.16, 30.48].map((o, n) => ({id:"e" + n, name:"E" + n, side:"top", offset:o, io:"input"}))});
@@ -187,11 +183,12 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
     sch.items.push(w, {id:A.id(), kind:"netlabel", x:at[0], y:-10, text:"N" + n});
     return w;
   });
-  const authored = wires.map(w => w.points), count = sch.items.length;
-  P.mirrorItems(sch, defs, [ss.id], "x");
+  const count = sch.items.length;
+  P.transformItems(sch, defs, [ss.id], "x");
   const c = A.connectivity(sch, defs);
   assert.deepEqual(wires.map(w => c.byWire.get(w.id)), ["N0", "N1"], "the two entry nets stay apart");
-  assert.deepEqual(wires.map(w => w.points), authored); assert.equal(sch.items.length, count);
+  ss.entries.forEach((e, n) => near(wires[n].points[0], S.entryPoint(ss, e), "wire " + n + " is on its entry"));
+  assert.equal(sch.items.length, count);
 }
 
 // 4e. A scripted mirror (no options) keeps every net of the bundled example: a wire whose far
@@ -209,13 +206,13 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   for (const [ref, axis] of [["R1", "x"], ["R2", "x"]]) {
     const p = WaffleParts.example(), doc = p.documents.find(d => d.kind === "schematic"), defs = defsFor(p);
     const part = doc.items.find(i => i.ref === ref), before = groups(doc, defs);
-    assert.equal(P.mirrorItems(doc, defs, new Set([part.id]), axis), 1);
+    assert.equal(P.transformItems(doc, defs, new Set([part.id]), axis).items.length, 1);
     assert.deepEqual(groups(doc, defs), before, ref + " mirrored " + axis + " keeps every net of the example");
   }
   // Every turn (90°, 180°, 270°) and mirror (X, Y) of every part in the bundled example and the
-  // schematic fixtures, as a script runs them, keeps the pin nets. The exceptions cannot be kept
-  // by any stretch of the wires: in the frame-channel fixtures a half turn or X mirror lands R1
-  // pin 1 on the label and wire pin 2 left behind.
+  // schematic fixtures keeps the pin nets, without refusing one. An angle typed in Properties
+  // (transformPart) keeps all but R1's half turn in the frame-channel fixtures, where pin 1 lands
+  // on the label and wire pin 2 left behind.
   const fs = require("node:fs"), path = require("node:path"), dir = path.join(__dirname, "../fixtures/compat/projects");
   const projects = [["example", WaffleParts.example()], ["ddr4", JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/bus/ddr4-byte-lane.atrium"), "utf8"))],
     // Listed by name: the JavaScriptCore shim cannot enumerate fixture directories.
@@ -224,17 +221,17 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
       "v1.5-replaced-source-rules", "v1.6-newer-frame-channel-net", "v1.6-newer-schematic-canvas"]
       .map(n => n + ".waffle").map(f => [f, JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))])];
   const expected = ["v1.4-frame-channel-net-hyphen", "v1.4-frame-channel-net-underscore", "v1.6-newer-frame-channel-net"]
-    .flatMap(f => [f + ".waffle R1 r180", f + ".waffle R1 mx"]);
+    .map(f => f + ".waffle R1 typed 180");
   const changed = [];
   let runs = 0;
   for (const [name, project] of projects) for (const [n, sheet] of project.documents.entries()) {
     if (sheet.kind !== "schematic") continue;
-    for (const {id, ref} of sheet.items.filter(i => i.kind === "part")) for (const op of ["r90", "r180", "r270", "mx", "my"]) {
+    for (const {id, ref} of sheet.items.filter(i => i.kind === "part")) for (const op of ["typed 90", "typed 180", "typed 270", 90, 180, 270, "x", "y"]) {
       const p = A.clone(project), doc = p.documents[n], defs = defsFor(p), part = doc.items.find(i => i.id === id);
       if (!defs.has(part.def)) continue;
       const before = groups(doc, defs);
-      if (op[0] === "r") A.transformPart(doc, part, defs.get(part.def), {angle:((part.angle || 0) + +op.slice(1)) % 360}, undefined, {defs});
-      else P.mirrorItems(doc, defs, new Set([id]), op[1]);
+      if (/^typed/.test(op)) A.transformPart(doc, part, defs.get(part.def), {angle:((part.angle || 0) + +op.slice(6)) % 360}, undefined, {defs});
+      else assert.equal(P.transformItems(doc, defs, new Set([id]), op).items.length, 1, name + " " + ref + " " + op);
       const after = groups(doc, defs);
       runs++;
       if ([...before].some(([pin, net]) => after.get(pin) !== net)) changed.push(name + " " + ref + " " + op);
@@ -249,9 +246,9 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const {p, sch} = blank(), defs = defsFor(p);
   const r = A.instantiate(p, R, [0, 0], 90); sch.items.push(r);
   const p1 = pinAt(r, R, 1);
-  P.mirrorItems(sch, defs, [r.id], "y");
+  P.transformItems(sch, defs, [r.id], "y");
   near(pinAt(r, R, 1), [p1[0], -p1[1]], "Y mirrors the screen vertically");
-  P.mirrorItems(sch, defs, [r.id], "x");
+  P.transformItems(sch, defs, [r.id], "x");
   assert.equal(!!r.mirror, false); assert.equal(r.angle, 270, "X after Y is a 180° turn");
   near(pinAt(r, R, 1), [-p1[0], -p1[1]], "half turn");
 }
@@ -264,7 +261,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const port = S.make("port", [10, 10], {text:"IO", io:"input"});
   const be = S.make("busentry", [5, 5], {angle:0});
   sch.items.push(line, pw, port, be);
-  P.mirrorItems(sch, defs, new Set([line.id, pw.id, port.id, be.id]), "x", [5, 0]);
+  P.transformItems(sch, defs, new Set([line.id, pw.id, port.id, be.id]), "x", [5, 0]);
   assert.deepEqual(line.points, [[10, 0], [0, 0], [0, 5]]);
   assert.equal(pw.x, 10); assert.equal(pw.direction, 2, "a right-pointing power port now points left");
   assert.equal(port.x, 0); assert.equal(port.angle, 180);
@@ -272,7 +269,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   assert.equal(be.angle, 270); near(end, [5 - 2.54, 5 - 2.54], "bus entry end mirrored");
   const ss = S.make("sheetsymbol", [0, 0], {w:20, h:10, name:"U_A", sheet:"", entries:[{id:"e", name:"A", side:"left", offset:2.54, io:"input"}, {id:"t", name:"B", side:"top", offset:5, io:"input"}]});
   sch.items.push(ss);
-  P.mirrorItems(sch, defs, [ss.id], "x", [0, 0]);
+  P.transformItems(sch, defs, [ss.id], "x", [0, 0]);
   assert.equal(ss.x, -20); assert.equal(ss.entries[0].side, "right"); assert.equal(ss.entries[1].offset, 15);
   A.validate(A.clone(p));
 }
@@ -281,13 +278,15 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
 {
   const {p, sch} = blank();
   const sctx = {project:() => p, doc:() => sch, edit:fn => fn(), info() {}, draw() {}, setTool:() => S.cancel(), choose() {}, selectDocument() {}};
+  let tool = "sch-place", ghostAngle = 90;
+  const turn = action => P.transformCommand(action, {...sctx, tool, pending:R, ghostAngle, setGhostAngle:a => {ghostAngle = a;}});
   S.command("sch-port", sctx);
-  assert.equal(P.mirrorFloating("x"), true); assert.equal(S.preview([0, 0]).angle, 180);
+  turn("mirror-x"); assert.equal(S.preview([0, 0]).angle, 180);
   S.command("sch-power", sctx); S.floating().opts.style = "bar"; S.floating().direction = 1;
-  P.mirrorFloating("y"); assert.equal(S.preview([0, 0]).direction, 3, "Y flips an up power port down");
+  turn("mirror-y"); assert.equal(S.preview([0, 0]).direction, 3, "Y flips an up power port down");
   S.cancel();
   P.beginPart(R);
-  assert.equal(P.mirrorGhost("x", 90), 270); assert.equal(P.ghostPart(R, p).mirror, true);
+  tool = "place"; turn("mirror-x"); assert.equal(ghostAngle, 270); assert.equal(P.ghostPart(R, p).mirror, true);
   const part = P.decorate(A.instantiate(p, R, [0, 0], 270), R, p);
   assert.equal(part.mirror, true, "the placed part keeps the ghost's mirror");
 }
@@ -297,7 +296,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const {p, sch} = blank();
   const a = A.instantiate(p, R, [0, 0]); sch.items.push(a);
   const b = A.instantiate(p, R, [20, 0]); sch.items.push(b);
-  P.mirrorItems(sch, defsFor(p), [b.id], "x");
+  P.transformItems(sch, defsFor(p), [b.id], "x");
   const out = WaffleKiCadSchematic.exportSheet(p, sch.id).content;
   const libs = new Set(out.match(/\(lib_id "[^"]+"/g) || []);
   assert.equal(libs.size, 1, "plain and mirrored resistors share one embedded symbol");
@@ -327,25 +326,9 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
       sch.items.push({id:A.id(), kind:"wire", points:[q.at.slice(), [q.at[0] + dx, q.at[1]]]});
     }
     const before = A.pinGroups(sch.items, defs);
-    P.mirrorItems(sch, defs, [u.id], axis);
+    P.transformItems(sch, defs, [u.id], axis);
     assert.ok(A.sameGroups(before, A.pinGroups(sch.items, defs)),
       count + "-pin mirror " + axis + " keeps all pin nets isolated");
-  }
-  // 9b. detach: true mirrors only the selected part and leaves attached wires and pin tags stationary.
-  {
-    const def = mkIc("ic-detach", 4);
-    const p = A.project("DetachMirror", [def]), sch = p.documents[0], defs = defsFor(p);
-    const u = A.instantiate(p, def, [20, 20]); sch.items.push(u);
-    const pins = A.pins(u, def, "schematic");
-    const w = {id:A.id(), kind:"wire", points:[pins[0].at.slice(), [pins[0].at[0] - 10.16, pins[0].at[1]]]};
-    const lbl = {id:A.id(), kind:"netlabel", name:"SIG", x:pins[1].at[0], y:pins[1].at[1]};
-    sch.items.push(w, lbl);
-    const wBefore = JSON.stringify(w.points), lBefore = [lbl.x, lbl.y], touched = new Set();
-    assert.equal(P.mirrorItems(sch, defs, [u.id], "x", [20, 20], touched, {avoidPinShorts:true, detach:true}), 1);
-    assert.equal(u.mirror, true);
-    assert.equal(JSON.stringify(w.points), wBefore, "detach mirror leaves attached wires untouched");
-    assert.deepEqual([lbl.x, lbl.y], lBefore, "detach mirror leaves pin netlabel untouched");
-    assert.deepEqual([...touched].map(i => i.id), [u.id]);
   }
 }
 // 10. Interactive multi-part package completion (ghostPart, decorate, sheet preference, collisions, templates).

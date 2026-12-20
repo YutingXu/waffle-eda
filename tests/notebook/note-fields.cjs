@@ -38,4 +38,24 @@ const rail=p.signals.signals[1];rail.params={voltage:"12"};assert.equal(get("net
 const special={id:"sig-strange",name:'Battery +/A::sense.1"\\a',kind:"single",legs:[],params:{voltage:{value:48,unit:"V"}}};
 p.signals.signals.push(special);const formatted=F.formatSignal(special.name);assert.equal(get(formatted+".voltage").signalId,special.id);
 assert.ok(F.complete(p,doc,"net").some(r=>r.expression===formatted+".voltage"));special.name="48V";assert.equal(F.formatSignal(special.name),"net 48V");assert.equal(get("net 48V.voltage").raw,48);
-console.log("PASS authored values, units, field inheritance, autocomplete, stable identities, copy, channels and history");
+// The text-field index of a board opened from a folder and not yet edited (no undo baseline yet) is built once,
+// not once per lookup (a redraw resolves every dynamic text), and an edit (a rename in place) is still seen.
+{
+  const q=A.project("Board",[{id:"cap",prefix:"C",value:"100n"}]), board=q.documents[0];
+  for (let k=0; k<200; k++) board.items.push({id:"c"+k,kind:"part",ref:"C"+k,def:"cap",value:"100n",x:k,y:0});
+  board.items.push({id:"label",kind:"text",text:"{C7.Value}",x:0,y:5});
+  let walks=0;
+  Object.defineProperty(board.items,Symbol.iterator,{configurable:true,value(){walks++;return Array.prototype.values.call(this);}});
+  U.reset(q);
+  assert.ok(U.isCleanFolder(q) && U.verifiedDocumentVersions(board,q),"a folder opened and not edited");
+  for (let k=0; k<50; k++) { assert.equal(F.resolve(q,board,"C7.Value").raw,"100n"); F.resolveInlineText("{C7.Value}",q,board); }
+  assert.ok(walks<=1,"the index of an unedited board is built at most once, not "+walks+" times");
+  const target=board.items[7], before=U.mark(q);
+  target.ref="C700";U.checkpoint([],[],before);U.record(q,{doc:board,items:[target]});
+  assert.equal(F.resolve(q,board,"C700.Value").raw,"100n","a rename in place is seen");
+  assert.ok(F.resolve(q,board,"C7.Value").broken || F.resolve(q,board,"C7.Value").code==="missing","the old name no longer resolves");
+  walks=0;
+  for (let k=0; k<50; k++) F.resolve(q,board,"C700.Value");
+  assert.ok(walks<=1,"after the edit the index is kept by the journal's versions");
+}
+console.log("PASS authored values, units, field inheritance, autocomplete, stable identities, copy, channels, history and the unedited index");
