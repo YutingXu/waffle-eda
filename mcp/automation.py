@@ -1619,7 +1619,7 @@ class Automation:
         if not packs or self.revisions_loaded == self.loaded and folder.revisions_read:
             return
         folder.revision_store(packs)
-        self.runner().headless("adopt_revision_store", {"digest": self.server.digest})
+        self.runner().headless("adopt_revision_store", {"digest": self.server.digest}, modules=("revisions",))
         self.revisions_loaded = self.loaded
 
     def js(self, op, args=None, body=None, modules=()):

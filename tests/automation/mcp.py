@@ -583,6 +583,9 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertLess((self.dir / "assets" / added).stat().st_size, (self.dir / "assets" / first[0]).stat().st_size * 0.8,
                         "the second pack holds only what changed")
         self.assertNotIn("unavailable", listed(), "every pack reads")
+        # A fresh server whose first command reads a revision (the packs are read before any other command ran).
+        self.start("--allow-write")
+        self.assertIn("identical", self.tool("run_command", {"command": "compare_revisions", "args": {"before": "D", "after": "E"}}, timeout=120))
         self.assertEqual([r["letter"] for r in listed()["revisions"]], ["D", "E"])
         self.assertIn("identical", self.tool("run_command", {"command": "compare_revisions", "args": {"before": "D", "after": "E"}}, timeout=120))
         # A pipeline that releases, and a reviewed proposal that holds a release, plan and apply.

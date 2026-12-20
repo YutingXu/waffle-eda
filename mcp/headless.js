@@ -1503,7 +1503,7 @@ globalThis.WaffleHeadless = (() => {
   function adoptRevisionStore(a) {
     const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
     if (!S.base || folder?.version !== S.digest || a.digest !== S.digest) fail("The folder snapshot differs from the current edit base.");
-    const read = folder.revisionStore || {}, away = folder.unavailable || [];
+    const read = folder.revisionStore || {}, away = folder.unavailable || [], R = need("WaffleRevisions", "packages/history-diff-merge/revisions.js");
     folder.revisionStore = null;
     for (const p of [S.base, S.work]) if (p) {
       p.revisionStore = {...read, ...p.revisionStore};
@@ -1511,7 +1511,7 @@ globalThis.WaffleHeadless = (() => {
       // A revision whose packs do not hold every chunk it needs is unavailable too, never a refused save.
       for (const r of p.revisions || []) {
         if (away.some(x => x.id === r.id)) continue;
-        try { globalThis.WaffleRevisions.reach(p.revisionStore, r.root, new Set(), true); }
+        try { R.reach(p.revisionStore, r.root, new Set(), true); }
         catch { incomplete.push({id: r.id, letter: r.letter, reason: "its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); }
       }
       if (kept.length || away.length || incomplete.length) p.revisionsUnavailable = [...kept, ...away, ...incomplete];
