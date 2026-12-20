@@ -30,12 +30,15 @@ private let fm = FileManager.default
         // Modes of the copy of this binary that plays the installed Waffle in the worker tests.
         if args.count > 1, args[1] == "--waffle-update-worker" {
             let fixture = bundle.bundleURL.deletingLastPathComponent()
-            exit(UpdateRestart.complete(args, bundle: bundle) { try? Data($0.utf8).write(to: fixture.appendingPathComponent("worker-error")) })
+            // The slow-quit case shortens the worker's wait for the editor through the environment its editor passes on.
+            let quit = ProcessInfo.processInfo.environment["UPDATER_TEST_QUIT_TIMEOUT"].flatMap(TimeInterval.init) ?? UpdateRestart.readyTimeout
+            exit(UpdateRestart.complete(args, bundle: bundle, quitTimeout: quit) { try? Data($0.utf8).write(to: fixture.appendingPathComponent("worker-error")) })
         }
-        if args.count > 1, args[1] == "--fixture-handoff" {
+        if args.count > 1, args[1] == "--fixture-handoff" || args[1] == "--fixture-handoff-slow" {
             let staged = StagedUpdate(directory: StagedUpdate.directory(named: args[2], beside: bundle.bundleURL)!,
                                       original: UpdateStamp.read(bundle.bundleURL)!, version: "1.2.0")
             _ = try staged.handOff(using: bundle.executableURL!)
+            if args[1] == "--fixture-handoff-slow" { Thread.sleep(forTimeInterval: 2) }   // outlasts the worker's shortened wait
             exit(0)
         }
         if args.count > 1, args[1] == "--waffle-update-failed" {
@@ -248,8 +251,8 @@ private let fm = FileManager.default
     /// The worker, out of process: a commit once the new version reports ready, a restore when it exits first, and
     /// a prompt restore (stopped with SIGTERM) when it reports a failed start.
     static func workers(_ work: URL) async throws {
-        for (name, fixture) in [("Commit", "Ready.app"), ("Rollback", "New.app"), ("Failed", "Failing.app")] {
-            let succeeds = name == "Commit", started = ProcessInfo.processInfo.systemUptime
+        for (name, fixture) in [("Commit", "Ready.app"), ("Rollback", "New.app"), ("Failed", "Failing.app"), ("SlowQuit", "Ready.app")] {
+            let succeeds = name == "Commit", slow = name == "SlowQuit", started = ProcessInfo.processInfo.systemUptime
             let parent = work.appendingPathComponent(name, isDirectory: true)
             let installed = parent.appendingPathComponent("Waffle.app", isDirectory: true)
             try install(work, at: installed)
@@ -264,7 +267,9 @@ private let fm = FileManager.default
             try fm.createDirectory(at: staged.candidate.deletingLastPathComponent(), withIntermediateDirectories: false)
             try fm.copyItem(at: work.appendingPathComponent(fixture), to: staged.candidate)
             let new = UpdateStamp.read(staged.candidate)
-            let editor = try UpdateRestart.launch(installed, arguments: ["--fixture-handoff", directory.lastPathComponent])
+            if slow { setenv("UPDATER_TEST_QUIT_TIMEOUT", "0.5", 1) }
+            let editor = try UpdateRestart.launch(installed, arguments: [slow ? "--fixture-handoff-slow" : "--fixture-handoff", directory.lastPathComponent])
+            unsetenv("UPDATER_TEST_QUIT_TIMEOUT")
             let rollback = parent.appendingPathComponent("rollback"), workerError = parent.appendingPathComponent("worker-error")
             let deadline = ProcessInfo.processInfo.systemUptime + 20
             while ProcessInfo.processInfo.systemUptime < deadline {
@@ -277,13 +282,13 @@ private let fm = FileManager.default
             try require(UpdateStamp.read(installed) == (succeeds ? new : original), succeeds ? "the new version stays once ready" : "the previous version is back")
             if !succeeds {
                 let told = (try? String(contentsOf: rollback, encoding: .utf8)) ?? ""
-                try require(told.contains("previous version was restored"), "the previous version reopens and says why: \(told)")
+                try require(told.contains(slow ? "took too long to quit" : "previous version was restored"), "the previous version reopens and says why: \(told)")
             }
             if name == "Failed" {
                 try require(ProcessInfo.processInfo.systemUptime - started < 20, "a failed start is restored at once, not after the ready deadline")
             }
         }
-        print("PASS out-of-process hand-off, commit after ready, restore and reopen when the new version exits or reports a failed start")
+        print("PASS out-of-process hand-off, commit after ready, restore and reopen when the new version exits or reports a failed start, reopen with the reason when the editor is slow to quit")
     }
 
     /// A swap that can't be undone: the previous app leaves the update folder, which the next launch removes.

@@ -625,6 +625,8 @@ enum MacUpdate {
 // ---- the worker: swap, wait for ready, keep or restore ----------------------------------------------------------
 enum UpdateRestart {
     static let readyTimeout: TimeInterval = 120   // as the Windows host and bridge.js's ready polling
+    /// How long the worker stays after an editor that outlasted its wait, to reopen Waffle with the reason once it has gone.
+    static let slowQuitTimeout: TimeInterval = 600
 
     /// The ready file of a launch the worker started (--waffle-update-ready <folder>), or nil.
     static func readyFile(arguments: [String], app: URL) -> URL? {
@@ -693,25 +695,38 @@ enum UpdateRestart {
     }
 
     /// --waffle-update-worker <folder> <version> <device> <inode> <editor pid>. Returns the exit status.
-    @MainActor static func complete(_ args: [String], bundle: Bundle, reportFailure: ((String) -> Void)? = nil) -> Int32 {
+    @MainActor static func complete(_ args: [String], bundle: Bundle, quitTimeout: TimeInterval = readyTimeout,
+                                    reportFailure: ((String) -> Void)? = nil) -> Int32 {
         let location = UpdateLocation(app: bundle.bundleURL)
         guard args.count == 7, let directory = StagedUpdate.directory(named: args[2], beside: location.app),
               let device = Int32(args[4]), let inode = UInt64(args[5]), let editor = Int32(args[6]), editor > 1,
               let lock = UpdateLock(directory) else { return 1 }
         return withExtendedLifetime(lock) {
             work(StagedUpdate(directory: directory, original: UpdateStamp(device: device, inode: inode), version: args[3]),
-                 location: location, editor: editor, reportFailure: reportFailure)
+                 location: location, editor: editor, quitTimeout: quitTimeout, reportFailure: reportFailure)
         }
     }
 
-    @MainActor private static func work(_ staged: StagedUpdate, location: UpdateLocation, editor: Int32,
+    @MainActor private static func work(_ staged: StagedUpdate, location: UpdateLocation, editor: Int32, quitTimeout: TimeInterval,
                                          reportFailure: ((String) -> Void)?) -> Int32 {
         let directory = staged.directory
         // The editor quits only once it sees this acknowledgement.
         guard (try? Data(String(getpid()).utf8).write(to: staged.workerFile, options: .atomic)) != nil else { return 1 }
-        let deadline = ProcessInfo.processInfo.systemUptime + readyTimeout
+        let deadline = ProcessInfo.processInfo.systemUptime + quitTimeout
         while kill(editor, 0) == 0 && ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        guard kill(editor, 0) != 0, errno == ESRCH else { staged.discard(); return 1 }
+        guard kill(editor, 0) != 0, errno == ESRCH else {
+            // The editor is still quitting (a save or a collaboration write can outlast the wait). Nothing was swapped:
+            // the update is dropped, and once the editor has gone Waffle reopens with the reason, as after any other
+            // failure. An editor that never goes is told by the worker's own alert.
+            staged.discard()
+            let detail = "Waffle took too long to quit, so the update was not installed. Check for updates again to install it."
+            let limit = ProcessInfo.processInfo.systemUptime + slowQuitTimeout
+            while kill(editor, 0) == 0 && ProcessInfo.processInfo.systemUptime < limit { Thread.sleep(forTimeInterval: 0.2) }
+            if kill(editor, 0) != 0, errno == ESRCH, !otherInstance(location.app, besides: editor),
+               (try? launch(location.app, arguments: ["--waffle-update-failed", detail])) != nil { return 1 }
+            if let reportFailure { reportFailure(detail) } else { presentFailure(detail) }
+            return 1
+        }
 
         var swapped = false
         do {
