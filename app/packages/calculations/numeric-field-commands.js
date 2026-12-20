@@ -75,6 +75,7 @@
     if (!target || !project) return null;
     await N().prepareTarget(target);
     const at = N().locate(project,target);
+    if (at) await N().prepareBoard(at);
     const spec = at && describe(project,target,at);
     return spec ? {at,spec} : null;
   }
@@ -99,7 +100,7 @@
     if (!found) return issue("missing","This numeric field is unavailable.");
     return {ok:true, target, spec:found.spec, value:N().readValue(found.at) ?? null,
       binding:N().stored(project,target) ?? null, diagnostic:N().issue(project,target) ?? null,
-      writable:N().writeAllowed(project,found.at.owner,found.at.doc)};
+      writable:N().writeAllowed(project,found.at.owner,found.at.doc,null,target)};
   }
 
   function setField(scope, path, object, field, next) {
@@ -119,12 +120,11 @@
     return setField("project",["numericExpressions"],project,"numericExpressions",next.length ? next : undefined);
   }
 
-  function itemOperations(at, target, after, project) {
+  function itemOperations(at, target, after, project, move = N().planGeometryMove(project,at,after)) {
     const {doc, owner, object, field} = at;
     const identity = {document:doc.id, id:owner.id};
-    const move=N().planGeometryMove(project,at,after);
     if (move) {
-      if (move.some(({original})=>!N().writeAllowed(project,original,doc)))
+      if (move.some(({original,follows})=>!follows && !N().writeAllowed(project,original,doc)))
         throw Object.assign(Error("The movement would change a locked object."),{code:"read_only"});
       return move.flatMap(({original,next,fields})=>fields.flatMap(key=>
         setField("item",[key],original,key,next[key]).map(op=>({...op,document:doc.id,id:original.id}))));
@@ -153,16 +153,16 @@
     const refuse = (code,message) => ({result:issue(code,message,source),ops:[]});
     if (!found) return refuse("missing","This numeric field is unavailable.");
     const {at,spec} = found, before = N().readValue(at), binding = N().stored(project,target);
-    if (!N().writeAllowed(project,at.owner,at.doc)) return refuse("read_only","This numeric field is read-only.");
+    if (!N().writeAllowed(project,at.owner,at.doc,null,target)) return refuse("read_only","This numeric field is read-only.");
     const result = await N().evaluate(source,{...spec,target,locals:()=>N().geometryLocals(at.owner,at.doc.id)},evalOptions(context,target));
     if (!result.ok) return {result,ops:[]};
     const now = N().locate(project,target);
     if (context.isCurrent?.() === false || !now || now.owner !== at.owner || !Object.is(N().readValue(now),before) ||
         binding !== N().stored(project,target)) return refuse("stale","This numeric field changed during evaluation.");
-    if (!N().writeAllowed(project,now.owner,now.doc)) return refuse("read_only","This numeric field is read-only.");
+    if (!N().writeAllowed(project,now.owner,now.doc,null,target)) return refuse("read_only","This numeric field is read-only.");
     let diagnostic;
-    const candidate = {entry:{target},at,value:result.value};
-    N().validateChanges(project,[candidate],null,(_,message)=>{diagnostic=message;});
+    const candidate = {entry:{target,omitZero:spec.omitZero},at,value:result.value};
+    const [accepted] = N().validateChanges(project,[candidate],(_,message)=>{diagnostic=message;});
     if (diagnostic) return refuse("constraint",diagnostic);
     const next = spec.omitZero && result.value === 0 || spec.omitEmpty && result.value === null
       ? undefined : result.marking ?? (spec.textValue && result.value !== null ? String(result.value) : result.value);
@@ -172,7 +172,7 @@
       else if (at.write) return refuse("unsupported_target","This field requires its collection editor.");
       else if (target.scope === "rule") ops = ruleOperation(project,target,at,next);
       else if (target.scope === "document") ops = setField("document",target.path,at.object,at.field,next).map(op=>({...op,id:at.doc.id}));
-      else ops = itemOperations(at,target,next,project);
+      else ops = itemOperations(at,target,next,project,accepted.move);
     } catch (e) {return refuse(e.code || "constraint",e.message);}
     return {result, ops:ops.concat(bind(project,target,result.entry))};
   }
@@ -181,7 +181,7 @@
     const {project} = context, found = await getTarget(project,target);
     if (!found) return {result:issue("missing","This numeric field is unavailable."),ops:[]};
     const {at} = found;
-    if (!N().writeAllowed(project,at.owner,at.doc))
+    if (!N().writeAllowed(project,at.owner,at.doc,null,target))
       return {result:issue("read_only","This numeric field is read-only."),ops:[]};
     return {result:{ok:true, value:N().readValue(at) ?? null},ops:bind(project,target,null)};
   }

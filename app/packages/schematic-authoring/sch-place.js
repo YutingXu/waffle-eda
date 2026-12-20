@@ -267,12 +267,12 @@ globalThis.WaffleSchPlace = (() => {
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // Turns or mirrors the objects among `ids` as one group about `pivot` (default: centreOf). Wires that are not among
   // them keep their ends on what moved, and a net tag alone on a pin goes with it. Nothing changes when a net
-  // would (refused says why). Locked objects stay. split:true lets a lone part cut a wire it lands across.
+  // would (refused says why). Locked objects stay, unless locked:true. split:true lets a lone part cut a wire it lands across.
   // trial:true leaves the sheet as it was, for apply(touched) to carry out.
   // -> {items: the objects that change, kept: why others do not, refused, wired: what the wire finish changed, apply}
-  function transformItems(doc, defs, ids, by, pivot, touched, {split = false, trial = false, query = null} = {}) {
+  function transformItems(doc, defs, ids, by, pivot, touched, {split = false, locked = false, trial = false, query = null} = {}) {
     const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), wired = [];
-    const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), items = chosen.filter(i => !i.locked);
+    const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), items = locked ? chosen : chosen.filter(i => !A.locks.is(i));
     if (items.length < chosen.length) kept.add("locked objects stay");
     const result = {items:[], kept, refused:"", wired, apply(touched) {}};
     if (!items.length) return result;

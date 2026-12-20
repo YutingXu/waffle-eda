@@ -2673,15 +2673,12 @@ globalThis.WaffleSchChannels = (() => {
     });
   }
 
+  // The linked channels that hold any of `targets`: their master decides what they hold.
+  const linkedOwners = (doc, targets) => doc?.channelGroups?.length ? (targets || []).map(i => findOwner(doc, i.id)).filter(own => own?.channel.role === "linked") : [];
   function guardDelete(doc, targets, opts) {
-    if (!doc || doc.kind !== "schematic" || !targets?.length || !doc.channelGroups?.length) return false;
-    const linkedOwners = [];
-    for (const item of targets) {
-      const own = findOwner(doc, item.id);
-      if (own && own.channel.role === "linked") linkedOwners.push(own);
-    }
-    if (!linkedOwners.length) return false;
-    showDeleteGuard(doc, targets, linkedOwners, opts);
+    const owners = linkedOwners(doc, targets);
+    if (!owners.length) return false;
+    showDeleteGuard(doc, targets, owners, opts);
     return true;
   }
 
@@ -3387,6 +3384,7 @@ globalThis.WaffleSchChannels = (() => {
     openGroupPopover,
     managesGroup,
     repeatLabel,
+    linkedOwners,
     guardDelete,
     inspectItem,
     open: openDialog,

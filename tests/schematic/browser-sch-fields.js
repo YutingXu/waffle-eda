@@ -34,7 +34,7 @@ function fieldPoint(page, ref, key) {
 }
 const partState = (page, id) => page.evaluate(id => {
   const p = WaffleNavHost.doc().items.find(i => i.id === id);
-  return JSON.parse(JSON.stringify({x: p.x, y: p.y, angle: p.angle || 0, refAt: p.refAt, ref: p.schPaint?.ref, parameters: p.schPaint?.parameters}));
+  return JSON.parse(JSON.stringify({x: p.x, y: p.y, angle: p.angle || 0, refAt: p.refAt, designator: p.ref, ref: p.schPaint?.ref, parameters: p.schPaint?.parameters}));
 }, id);
 
 async function designatorDrag(page) {
@@ -62,6 +62,11 @@ async function designatorDrag(page) {
   assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [], "the part is not selected");
   assert.deepEqual(await page.evaluate(() => WaffleNavHost.fieldFocus()), {id: at.id, key: "ref", mode: "selected"});
   assert.match(await page.locator("#inspector").innerText(), /Designator · U1/, "Properties shows the Designator");
+  // Its Text refuses a designator another part has, as every other way to change one does.
+  const taken = await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.kind === "part" && i.ref && i.ref !== "U1").ref), text = page.locator('#inspector [aria-label="Text"]').first();
+  await text.fill(taken); await text.press("Enter");
+  await page.waitForFunction(() => /already in use/.test(document.getElementById("status").textContent));
+  assert.equal((await partState(page, at.id)).designator, "U1");
   // One undo step restores the offset; redo moves it again.
   await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await partState(page, at.id), before, "one undo restores the Designator");

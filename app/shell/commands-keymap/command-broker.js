@@ -188,11 +188,13 @@ globalThis.WaffleButter = (() => {
       const item=doc?.items?.find(item=>item.id===itemId);
       if(G.WaffleTableData?.isItem(item))return G.WaffleTableFormulas.report(project,doc,item,{revision,lazy:true});
     } : undefined;
+    const linksOwner = () => (source === "editor" && isCurrent?.() === true ? G.WaffleLinksDesktop : null) ?? G.WaffleLinks;
     const resolveLinkTargets = feature === "links" ? (targets, options) => {
       if (!Array.isArray(targets) || targets.length < 1 || targets.length > 2) bad("Resolve one or two link addresses.");
-      const editor = source === "editor" && isCurrent?.() === true ? G.WaffleLinksDesktop : null;
-      return (editor ?? G.WaffleLinks).resolveTargets(project, targets, options);
+      return linksOwner().resolveTargets(project, targets, options);
     } : undefined;
+    // One target's backlinks, read from the live project (the read-only view would wrap every object it visits).
+    const backlinkPage = feature === "links" ? (target, options) => linksOwner().backlinkPage(project, target, options) : undefined;
     function settle(value) {
       timing.end(signal?.aborted ? "cancelled" : refused ? "failed" : "completed");
       return value;
@@ -204,7 +206,7 @@ globalThis.WaffleButter = (() => {
     try {
       const output = handler(clone(args), Object.freeze({project:readonly(project), source, mode, documentId, selection:Object.freeze([...(selection ?? [])]),
         revision, sourceRevision, isCurrent, signal, services:Object.freeze({state, workspace:workspace(scope), native:readonly(context.native),
-          enabled:context.enabled ?? enabled, tableFormulas, resolveLinkTargets,
+          enabled:context.enabled ?? enabled, tableFormulas, resolveLinkTargets, backlinkPage,
           commands:spec.invokesCommands === true && context.plan ? Object.freeze({plan:context.plan}) : undefined})}));
       const result = output?.then ? output.then(complete) : complete(output);
       if (!timing) return result;

@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-for (const module of ["model", "parts", "design-query-record", "rules", "project-rules", "note-fields",
+for (const module of ["model", "parts", "design-query-record", "pcb-appearance", "stackup", "viastack", "pcb-edit", "rules", "project-rules", "note-fields",
   "calculation-intent","calculation-core","query-fields","calculation-helpers","calculation-records","calculation-graph",
   "calculation-design","calculations","numeric-fields","proposal","butter","butter-numericFields"])
   require(require("../support/app-source-paths.cjs").appFile(module+".js"));
@@ -44,7 +44,8 @@ async function main() {
   assert.equal((await invoke("set",{source:"10 mm",target:x})).result.diagnostic.code,"stale");
   current=true;
   second.locked=true;
-  assert.equal((await invoke("clear",{target:value})).result.diagnostic.code,"read_only");
+  assert.equal((await invoke("set",{source:"10 mm",target:x})).result.diagnostic.code,"read_only");
+  assert.equal((await invoke("inspect",{target:value})).result.writable,true,"a lock does not hold the value");
   second.locked=false;
   const clear=await invoke("clear",{target:value});
   assert.equal(clear.ops.length,1);
@@ -80,8 +81,9 @@ async function main() {
   const pad={id:A.id(),kind:"pad",x:0,y:0,w:1,h:1,layer:"Top"};
   board.items.push(pad);
   const hole={scope:"item",documentId:board.id,itemId:pad.id,path:["drill"]};
-  const bored=await invoke("set",{target:hole,source:"=3 mm"});
-  apply(bored);assert.equal(pad.drill,1);assert.equal(pad.layer,"Multi");
+  assert.match((await invoke("set",{target:hole,source:"=3 mm"})).result.diagnostic.message,/must fit inside the pad/);
+  const bored=await invoke("set",{target:hole,source:"=0.5 mm"});
+  apply(bored);assert.equal(pad.drill,.5);assert.equal(pad.layer,"Multi");
   const clearHole=await invoke("set",{target:hole,source:"0 mm"});
   apply(clearHole);assert.equal(pad.drill,undefined);assert.equal(pad.layer,"Top");
   const label={id:A.id(),kind:"label",layer:"Silk",text:"Legend",x:0,y:0,angle:90};

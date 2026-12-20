@@ -97,7 +97,9 @@ test("run_command: refused on a locked object, allowed with include_locked, to u
   const run = (name, args) => { const p = parts(), d = p.documents.find(x => x.kind === "pcb"); WaffleCommandsHeadless.run(p, name, {document_id: d.id, ...args}); return d.items; };
   assert.throws(() => run("swap_components", {ids: ["a", "b"]}), /R1 is locked/);
   assert.equal(new Set(run("union", {ids: ["a", "b"], op: "create"}).map(i => i.unionId || i.id)).size, 1, "a union takes a locked part");
-  assert.equal(run("edit_components", {changes: [{component_id: "a", value: "2k"}], include_locked: true})[0].value, "2k");
+  assert.equal(run("edit_components", {changes: [{component_id: "a", value: "2k"}]})[0].value, "2k", "a lock does not hold the value");
+  assert.throws(() => run("edit_components", {changes: [{component_id: "a", value: "2k", x: 5}]}), /R1 is locked/);
+  assert.equal(run("edit_components", {changes: [{component_id: "a", x: 5}], include_locked: true})[0].x, 5);
   assert.equal(run("edit_components", {changes: [{component_id: "b", value: "2k"}]})[1].value, "2k");
   assert.equal(run("set_locked", {ids: ["a"], locked: false})[0].locked, undefined);
 });

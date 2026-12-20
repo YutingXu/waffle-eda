@@ -20,7 +20,10 @@ module.exports = async function propertiesKeep(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBSelectionInspector", "WaffleViaStack", "WafflePartInspector"].filter(n => WaffleLazy.modules().includes(n)));
+      // Every module the panel's contents depend on (inspector-host.js selectionInputs): one that loads later builds it again.
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBLayerBar", "WaffleComponentClasses", "WafflePCBSelectionInspector", "WaffleViaStack", "WafflePartInspector",
+        "WaffleSupportPlace", "WafflePCBDraw", "WafflePCBText", "WaffleSchObjects", "WaffleLength", "WaffleViaFence", "WaffleDocumentInspector", "WaffleRules", "WaffleStackup", "WaffleSchObjectInspector",
+        "WaffleMultichannel", "WaffleLibraryStore", "WaffleGenericPartsUI", "WafflePCBTextInspector"].filter(n => WaffleLazy.modules().includes(n)));
       const h = WaffleNavHost, panel = document.getElementById("inspector");
       // What the panel says: its text, its fields and their values, without the rows other modules add
       // later on their own (the blame line, the datasheet row, the Links section).
@@ -294,22 +297,26 @@ module.exports = async function propertiesKeep(browser) {
       await to(["ft6"], false, "a keep-out drawn as a track: a form of its own"); await to(["ft1"], true, "and the tracks' form is put back after it");
       r = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), by = id => d.items.find(i => i.id === id), panel = document.getElementById("inspector");
-        h.select(["ft2"]); h.flushChrome(); await __quiet();
-        const width = [...panel.querySelectorAll("input")].find(i => i._shows === "width"), before = JSON.stringify(by("ft1"));
-        width.value = String(Waffle.units.value(.5, Waffle.units.normal(h.project().units))); width.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet();
-        const out = {width: by("ft2").width, untouched: JSON.stringify(by("ft1")) === before};
+        const widen = async id => {
+          h.select([id]); h.flushChrome(); await __quiet();
+          const width = [...panel.querySelectorAll("input")].find(i => i._shows === "width");
+          width.value = String(Waffle.units.value(.5, Waffle.units.normal(h.project().units))); width.dispatchEvent(new Event("change", {bubbles: true})); h.flushChrome(); await __quiet();
+          return by(id).width;
+        };
+        const before = JSON.stringify(by("ft1")), out = {locked: await widen("ft2"), width: await widen("ft3")};
+        out.untouched = JSON.stringify(by("ft1")) === before;
         // The vertices are built when asked for, for the track shown now; a form with them built is not kept.
-        const kept = __mark(); h.select(["ft3"]); h.flushChrome(); await __quiet();
+        const kept = __mark(); h.select(["ft1"]); h.flushChrome(); await __quiet();
         const vertices = [...panel.querySelectorAll("details")].find(x => x.querySelector("summary")?.textContent === "Vertices");
         vertices.open = true; vertices.dispatchEvent(new Event("toggle")); await __quiet();
         out.vertices = vertices.querySelectorAll("input").length; out.stayed = __mark() === kept;
         vertices.open = false; vertices.dispatchEvent(new Event("toggle")); await __quiet();
-        const first = __mark(); h.select(["ft1"]); h.flushChrome(); await __quiet();
+        const first = __mark(); h.select(["ft3"]); h.flushChrome(); await __quiet();
         out.rebuiltAfterVertices = __mark() !== first;
         h.act("undo"); h.flushChrome(); await __quiet();
         return out;
       });
-      assert.deepEqual(r, {width: .5, untouched: true, vertices: 4, stayed: true, rebuiltAfterVertices: true}, "a kept track form changes the track it shows; built vertices end its keeping");
+      assert.deepEqual(r, {locked: .35, width: .5, untouched: true, vertices: 4, stayed: true, rebuiltAfterVertices: true}, "a kept track form changes the track it shows, unless it is locked; built vertices end its keeping");
       // The overview and the forms wait while another is shown.
       await to([], null, "nothing selected");
       r = await to(["fv1"], true, "a via after the overview: its form is put back");
