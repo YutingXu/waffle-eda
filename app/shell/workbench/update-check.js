@@ -210,20 +210,28 @@ globalThis.WaffleUpdate = (() => {
     return out;
   }
   const request = {credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "follow"};
+  // GitHub's release redirects do not grant the webview cross-origin access. The native host
+  // reads only release files for the configured repository. Both paths verify the same bytes below.
+  async function releaseFile(url, limit, o) {
+    const host = o.host || G.WaffleHost;
+    if (!o.fetch && host?.readUpdateFile && url.startsWith("https://github.com/")) return host.readUpdateFile(url, limit);
+    const get = o.fetch || G.fetch?.bind(G);
+    if (!get) throw Error("This window can't reach the network.");
+    const res = await get(url, request);
+    return {status: res.status, ok: res.ok, bytes: res.ok ? await bytesOf(res, limit) : null};
+  }
   // {status: "unavailable" | "up-to-date" | "available", manifest?, notes}. Throws on network or signature problems.
-  // o: {fetch, publicKey, url, current} (tests); the app passes nothing.
   async function check(o = {}) {
-    const key = o.publicKey ?? PUBLIC_KEY, url = o.url || MANIFEST_URL, get = o.fetch || G.fetch?.bind(G), current = o.current || APP_VERSION;
+    const key = o.publicKey ?? PUBLIC_KEY, url = o.url || MANIFEST_URL, current = o.current || APP_VERSION;
     if (!hex(key) || hex(key).length !== 32) return {status: "unavailable", reason: "This build has no release signing key, so it can't check for updates safely. Check the releases page instead."};
     if (!url) return {status: "unavailable", reason: "This build has no configured release feed."};
-    if (!get) throw Error("This window can't reach the network.");
-    const [doc, sig] = await Promise.all([get(url, request), get(url + ".sig", request)]);
+    const [doc, sig] = await Promise.all([releaseFile(url, MAX_MANIFEST, o), releaseFile(url + ".sig", MAX_SIGNATURE, o)]);
     if (!doc.ok) throw Error("The release manifest could not be downloaded (" + doc.status + ").");
     if (!sig.ok) throw Error("The release manifest is not signed, so it was ignored.");
-    const body = await bytesOf(doc, MAX_MANIFEST);
+    const body = doc.bytes;
     if (!body) throw Error("The release manifest is too large.");
     let text = null;
-    try { text = signatureText(utf8(await bytesOf(sig, MAX_SIGNATURE))); } catch {} // silent: probe (unreadable or long text is refused below)
+    try { text = signatureText(utf8(sig.bytes)); } catch {} // silent: probe (unreadable or long text is refused below)
     if (!text || !verify(body, b64(text), key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
     const manifest = readManifest(body);
     // signed: the exact bytes and signature, for a host that checks them itself before installing.
@@ -258,10 +266,9 @@ globalThis.WaffleUpdate = (() => {
   };
   // Only on click. Verifies size and SHA-256 against the signed manifest.
   async function fetchChecked(asset, o) {
-    const get = o.fetch || G.fetch?.bind(G);
-    const res = await get(asset.url, request);
+    const res = await releaseFile(asset.url, asset.size, o);
     if (!res.ok) throw Error(asset.name + " could not be downloaded (" + res.status + ").");
-    const bytes = await bytesOf(res, asset.size);
+    const bytes = res.bytes;
     if (bytes?.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
     const digest = G.crypto?.subtle && !o.noSubtle ? Array.from(new Uint8Array(await G.crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("") : sha256(bytes);
     if (digest !== asset.sha256) throw Error(asset.name + " does not match the signed checksum, so it was discarded.");
@@ -275,7 +282,7 @@ globalThis.WaffleUpdate = (() => {
     return {saved: saved !== false, how: HOW[asset.platform] || HOW.source};
   }
   // The host's install capability for an offered version: {canInstall, platform, reason, asset}, asset
-  // naming the one download it installs; null where the host has none (macOS, a browser). o.host: tests.
+  // naming the one download it installs. A browser has no installer.
   async function installer(version, o = {}) {
     const h = o.host || G.WaffleHost;
     if (!h?.capabilities?.installUpdate) return null;

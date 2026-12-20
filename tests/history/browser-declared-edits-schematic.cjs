@@ -259,8 +259,10 @@ async function commands(page) {
   await spacing.fill("5mm");
   await spacing.press("Enter");
   await array.waitFor({state: "detached", timeout: 3000});
+  // The placement loads after the form closes. Escape must cancel it before testing template Undo.
+  await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
   await page.keyboard.press("Escape");
-  await act(page, "select");
+  await page.waitForFunction(() => !WaffleNavHost.liveTool());
   // Sheet templates: Apply template sets the sheet the template names; Cancel sets nothing.
   await select(page, []);
   const sheet = () => page.evaluate(() => { const s = WaffleNavHost.doc().sheet || {}; return [s.size, s.titleBlock]; });

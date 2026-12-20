@@ -3,20 +3,9 @@
 /* ---- Revision picker: a builder dialog with a manager split. Layout only; the parts are the library's. ---- */
 /* The slots keep one width whatever revision they hold (the library has no slot field yet). */
 .gp-slot {inline-size:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* The merge-base option and its detail line take the rest of the toolbar and wrap. To remove when the library wraps
-   a checkbox with a detail in a toolbar band (PR 562 keeps it one line, flex:none: its detail ran 138 px past the
-   dialog's edge without these rules). */
-.gp-dialog .gp-base {flex:1 1 0;min-inline-size:0}
-.gp-base .ui-row-detail {white-space:normal}
-.gp-base[hidden] {display:none}
 /* The filter fills the bar; the commit list scrolls under it. */
 .gp-dialog .ui-manager-bar > .ui-search {flex:1 1 auto}
 .gp-list {flex:1 1 auto;min-block-size:0;overflow:auto}
-/* To remove when the library scrolls a side column whose sections, not only its last one, outgrow it (PR 562 scrolls
-   the last section only: with 41 branches the last branch row sat 1,430 px below the side's end, out of reach, and
-   with the column scrolling the last section shrank to 0 px). */
-.gp-side,.mg-side {overflow:auto}
-.ui-manager-side:is(.gp-side,.mg-side) > .ui-section:nth-child(n of .ui-section) {flex:none}
 /* The graph cell is as tall as the row, through the row's padding, so lanes meet. */
 .gp-graph {overflow:visible;margin-block:calc(-1 * var(--s-2))}
 .gp-row:not(.touches) .gp-subject {color:var(--muted)}
@@ -62,11 +51,7 @@
 .blame-subject {color:var(--muted)}
 /* ---- Three-way merge: a builder dialog with a manager split. Layout only. ---- */
 /* The detail pane stacks its parts at their own height, however long the field table is. */
-.mg-detail {display:grid;grid-auto-rows:max-content;align-content:start;justify-items:start;gap:var(--s-12);overflow:auto}
-/* To remove when the library insets a manager's main pane that has no bar (PR 562 insets only what follows a
-   .ui-manager-bar; measured 0 px here against 16): the pane's inset, and the flush field table's text on it. */
-.mg-detail {padding:var(--s-16)}
-.mg-cols > .mg-fields {margin-inline-end:calc(-1 * var(--s-16))}
+.mg-detail {display:grid;grid-auto-rows:max-content;align-content:start;justify-items:start;gap:var(--s-12)}
 .mg-about {margin:0;color:var(--muted)}
 .mg-cols {display:flex;flex-wrap:wrap;gap:var(--s-12);align-items:flex-start;justify-self:stretch}
 .mg-cols > .mg-fields {flex:1 1 240px;inline-size:auto}

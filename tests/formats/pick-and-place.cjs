@@ -1131,7 +1131,7 @@ require("../support/async-suite.cjs")(async () => {
     field: opts => ({kind: "field", opts}),
     iconButton: (name, label, opts) => { iconCalls.push({name, label, opts}); return {kind: "iconButton", name, label, opts}; },
     toolbar: (items, opts) => { toolbarCalls.push({items, opts}); return {kind: "toolbar", items, opts}; },
-    section: (title, opts, ...content) => ({kind: "section", title, opts, content}),
+    section: (title, opts, ...content) => ({kind: "section", title, opts, content, querySelector: sel => sel === ".ui-section-title" ? {textContent: title} : null}),
     propRow: (label, control) => ({kind: "propRow", label, control, hidden: false}),
     checkbox: (label, opts) => ({kind: "checkbox", label, opts}),
     badge: (text, tone) => ({kind: "badge", text, tone}),
@@ -1201,6 +1201,7 @@ require("../support/async-suite.cjs")(async () => {
     // Verify truncation notice is present for 105 > 100 components
     const previewSection = dialogArgs.body[2], preview = previewSection.content[0].children;
     assert.equal(previewSection.title, "Placement preview");
+    assert.equal(lastTable.opts.labelledBy.textContent, previewSection.title);
     assert.match(preview[0].textContent, /showing first 100 of 105/, "truncation noted in the section's note");
     assert.ok(preview.some(c => c.kind === "statusLine" && /100 of 105/.test(c.text)), "truncation statusLine rendered");
 

@@ -542,7 +542,7 @@
   "shell/commands-keymap/keymap.js|dependency": 1,
   "shell/commands-keymap/scripting.js|.catch": 1,
   "shell/commands-keymap/scripting.js|catch": 7,
-  "shell/extension-host/extension-dev.js|.catch": 4,
+  "shell/extension-host/extension-dev.js|.catch": 3,
   "shell/extension-host/extension-dev.js|catch": 1,
   "shell/extension-host/extension-dev.js|dependency": 4,
   "shell/extension-host/extension-palette-view.js|catch": 2,

@@ -28,17 +28,27 @@ private let fm = FileManager.default
         setvbuf(stdout, nil, _IOLBF, 0)
         let args = CommandLine.arguments, bundle = Bundle.main
         // Modes of the copy of this binary that plays the installed Waffle in the worker tests.
+        let fixture = bundle.bundleURL.deletingLastPathComponent(), scenario = fixture.lastPathComponent
         if args.count > 1, args[1] == "--waffle-update-worker" {
-            let fixture = bundle.bundleURL.deletingLastPathComponent()
-            // The slow-quit case shortens the worker's wait for the editor through the environment its editor passes on.
-            let quit = ProcessInfo.processInfo.environment["UPDATER_TEST_QUIT_TIMEOUT"].flatMap(TimeInterval.init) ?? UpdateRestart.readyTimeout
-            exit(UpdateRestart.complete(args, bundle: bundle, quitTimeout: quit) { try? Data($0.utf8).write(to: fixture.appendingPathComponent("worker-error")) })
+            let quit = scenario.hasSuffix("Quit") ? 0.5 : UpdateRestart.readyTimeout
+            // Pin the race to the installed inode, not timing. Once opened, the second editor stays
+            // open through cleanup, when the worker must report the failure itself instead of relaunching.
+            var opened = false
+            func running(_ path: URL, _ editor: Int32) -> Bool {
+                let swapped = UpdateStamp.read(path)?.inode != UInt64(args[5])
+                if scenario == (swapped ? "OpenedAfter" : "OpenedBefore") { opened = true }
+                return opened || UpdateRestart.otherInstance(path, besides: editor)
+            }
+            exit(UpdateRestart.complete(args, bundle: bundle, quitTimeout: quit,
+                slowQuitTimeout: scenario == "NeverQuit" ? 0.2 : UpdateRestart.slowQuitTimeout, running: running) {
+                try? Data($0.utf8).write(to: fixture.appendingPathComponent("worker-error"), options: .atomic)
+            })
         }
-        if args.count > 1, args[1] == "--fixture-handoff" || args[1] == "--fixture-handoff-slow" {
+        if args.count > 1, args[1] == "--fixture-handoff" {
             let staged = StagedUpdate(directory: StagedUpdate.directory(named: args[2], beside: bundle.bundleURL)!,
                                       original: UpdateStamp.read(bundle.bundleURL)!, version: "1.2.0")
             _ = try staged.handOff(using: bundle.executableURL!)
-            if args[1] == "--fixture-handoff-slow" { Thread.sleep(forTimeInterval: 2) }   // outlasts the worker's shortened wait
+            if scenario.hasSuffix("Quit") { try await Task.sleep(nanoseconds: 2_000_000_000) } // outlasts the shortened wait
             exit(0)
         }
         if args.count > 1, args[1] == "--waffle-update-failed" {
@@ -70,6 +80,10 @@ private let fm = FileManager.default
             try require(got == v["expect"] as! Bool, "Ed25519 vector \(v["name"]!): got \(got)")
         }
         let rules = try json(release.appendingPathComponent("manifest-rules.json"))
+        for d in rules["downloads"] as! [[String: Any]] {
+            let ok = UpdateDownload.allows(d["url"] as! String, repository: "o/r", redirect: d["redirect"] as! Bool)
+            try require(ok == d["ok"] as! Bool, "release URL \(d["url"]!)")
+        }
         let texts = rules["signatures"] as! [[String: Any]], manifests = rules["manifests"] as! [[String: Any]]
         for s in texts {
             try require((UpdateSignature.decode(s["text"] as? String) != nil) == s["ok"] as! Bool, ".sig rule \(s["name"]!)")
@@ -251,8 +265,10 @@ private let fm = FileManager.default
     /// The worker, out of process: a commit once the new version reports ready, a restore when it exits first, and
     /// a prompt restore (stopped with SIGTERM) when it reports a failed start.
     static func workers(_ work: URL) async throws {
-        for (name, fixture) in [("Commit", "Ready.app"), ("Rollback", "New.app"), ("Failed", "Failing.app"), ("SlowQuit", "Ready.app")] {
-            let succeeds = name == "Commit", slow = name == "SlowQuit", started = ProcessInfo.processInfo.systemUptime
+        for (name, fixture) in [("Commit", "Ready.app"), ("Rollback", "New.app"), ("Failed", "Failing.app"), ("SlowQuit", "Ready.app"),
+                                ("OpenedBefore", "Ready.app"), ("OpenedAfter", "Ready.app"), ("NeverQuit", "Ready.app")] {
+            let succeeds = name == "Commit", slow = name.hasSuffix("Quit"), started = ProcessInfo.processInfo.systemUptime
+            let workerReports = name.hasPrefix("Opened") || name == "NeverQuit"
             let parent = work.appendingPathComponent(name, isDirectory: true)
             let installed = parent.appendingPathComponent("Waffle.app", isDirectory: true)
             try install(work, at: installed)
@@ -267,27 +283,29 @@ private let fm = FileManager.default
             try fm.createDirectory(at: staged.candidate.deletingLastPathComponent(), withIntermediateDirectories: false)
             try fm.copyItem(at: work.appendingPathComponent(fixture), to: staged.candidate)
             let new = UpdateStamp.read(staged.candidate)
-            if slow { setenv("UPDATER_TEST_QUIT_TIMEOUT", "0.5", 1) }
-            let editor = try UpdateRestart.launch(installed, arguments: [slow ? "--fixture-handoff-slow" : "--fixture-handoff", directory.lastPathComponent])
-            unsetenv("UPDATER_TEST_QUIT_TIMEOUT")
+            let editor = try UpdateRestart.launch(installed, arguments: ["--fixture-handoff", directory.lastPathComponent])
             let rollback = parent.appendingPathComponent("rollback"), workerError = parent.appendingPathComponent("worker-error")
+            let report = workerReports ? workerError : rollback
             let deadline = ProcessInfo.processInfo.systemUptime + 20
             while ProcessInfo.processInfo.systemUptime < deadline {
-                if let error = try? String(contentsOf: workerError, encoding: .utf8) { throw Failure(description: "worker: " + error) }
-                if !editor.isRunning && !fm.fileExists(atPath: directory.path) && (succeeds || fm.fileExists(atPath: rollback.path)) { break }
+                if !workerReports, let error = try? String(contentsOf: workerError, encoding: .utf8) { throw Failure(description: "worker: " + error) }
+                if !editor.isRunning && !fm.fileExists(atPath: directory.path) && (succeeds || fm.fileExists(atPath: report.path)) { break }
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
             try require(!editor.isRunning && editor.terminationStatus == 0, "the editor handed off once the worker took the folder, and quit")
             try require(!fm.fileExists(atPath: directory.path), "the worker removed its update folder")
             try require(UpdateStamp.read(installed) == (succeeds ? new : original), succeeds ? "the new version stays once ready" : "the previous version is back")
             if !succeeds {
-                let told = (try? String(contentsOf: rollback, encoding: .utf8)) ?? ""
-                try require(told.contains(slow ? "took too long to quit" : "previous version was restored"), "the previous version reopens and says why: \(told)")
+                let told = (try? String(contentsOf: report, encoding: .utf8)) ?? ""
+                let reason = slow ? "took too long to quit" : workerReports ? "Another copy of Waffle opened" : "previous version was restored"
+                try require(told.contains(reason), "\(name): expected \(reason) in \(report.lastPathComponent), got \(told)")
+                try require(!workerReports || !fm.fileExists(atPath: rollback.path), "the worker must not open a second editor")
             }
             if name == "Failed" {
                 try require(ProcessInfo.processInfo.systemUptime - started < 20, "a failed start is restored at once, not after the ready deadline")
             }
         }
+        print("PASS a second copy opening before or after swap, worker reports when the editor outlasts both waits")
         print("PASS out-of-process hand-off, commit after ready, restore and reopen when the new version exits or reports a failed start, reopen with the reason when the editor is slow to quit")
     }
 

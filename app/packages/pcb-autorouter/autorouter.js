@@ -2091,7 +2091,7 @@ globalThis.WaffleAutorouter = (() => {
       component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area (mm). The area starts from the selection."};
     const choosers = {net: netList, connection: connList, component: compList, area: areaRows};
     const scopeBar = K.segmented(scopes, {value: scope, label: "Scope", onChange: v => { scope = v; showScope(); }});
-    scopeBar.classList.add("ar-scope");
+    scopeBar.dataset.fill = "";
     const routeSec = K.section("Route", {note: scopeHelp[scope]}, scopeBar), scopeBody = el("div");
     routeSec.append(scopeBody);
     function showScope() {

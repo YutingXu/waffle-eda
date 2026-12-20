@@ -8,7 +8,6 @@ textarea.sw-paste {inline-size:100%;font-family:var(--mono);font-size:var(--fs-1
 .sw-pins {flex:1 1 0;min-block-size:120px;overflow:auto}
 /* All eight columns fit the stage: the cells between the edges keep a 2 px inset (their fields have their own), names
    and the gate's "auto" a readable width. */
-.sw-pins :is(th,td):not(:first-child,:last-child) {padding-inline:var(--s-2)}
 .sw-pins [data-field=name] {min-inline-size:52px}
 .sw-pins [data-field=part] {min-inline-size:48px}
 .sw-well {display:flex;flex-direction:column;block-size:300px}

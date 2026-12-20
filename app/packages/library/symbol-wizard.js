@@ -811,7 +811,7 @@ globalThis.WaffleSymbolWizard = (() => {
     rail.append(pinTable, layoutSection, symbolSection);
 
     // ---- stage: Pins and Preview
-    const gridWrap = el("div", null, "sw-pins"), grid = el("table", null, "ui-table ui-sheet-fields"); gridWrap.append(grid);
+    const gridWrap = el("div", null, "sw-pins"), grid = el("table", null, "ui-table ui-sheet-fields"); grid.dataset.tight = ""; gridWrap.append(grid);
     const head = el("tr"), thead = el("thead"), tbody = el("tbody");
     for (const t of ["", "Number", "Name", "Low", "Type", "Alternate functions", "Side", "Gate"]) head.append(el("th", t));
     thead.append(head);

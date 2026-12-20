@@ -350,7 +350,6 @@ globalThis.WaffleGitPicker = (() => {
         run: () => { [slots.before, slots.after] = [slots.after, slots.before]; paintSlots(); }});
       const baseRow = K.checkbox("Since the merge base", {checked: !!o.base,
         detail: "With the merge base on, you see only what After changed since it branched off."});
-      baseRow.classList.add("gp-base");
       baseRow.title = "With the merge base on, you see only what After changed since it branched off.";
       const baseBox = baseRow.querySelector("input");
       const baseSep = K.el("span", "ui-toolbar-sep");
