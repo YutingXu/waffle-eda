@@ -43,14 +43,20 @@ globalThis.WaffleDRCPours = (() => {
       }
     }
     let fast = null;
-    return {inside: (x, y) => (fast ??= bandsOf(rings, cell))(x, y), prepare() { fast ??= bandsOf(rings, cell); }, query: gridQuery(m, cell, key)};
+    return {inside: (x, y) => (fast ??= bandsOf(rings, cell))(x, y), prepare() { fast ??= bandsOf(rings, cell); }, query: gridQuery(m, cell, key, rings)};
   }
-  const gridQuery = (m, cell, key) => (b, fn) => {
-    const seen = new Set();
-    for (let x = Math.floor(b[0] / cell); x <= Math.floor(b[2] / cell); x++) for (let y = Math.floor(b[1] / cell); y <= Math.floor(b[3] / cell); y++) {
-      const l = m.get(key(x, y)); if (!l) continue;
-      for (let k = 0; k < l.length; k += 2) { const id = l[k] * 1e7 + l[k + 1]; if (seen.has(id)) continue; seen.add(id); fn(l[k], l[k + 1]); }
-    }
+  // Each edge once per query, in the cells' order: an edge is marked by the query's stamp, at its place
+  // among the rings' edges.
+  const gridQuery = (m, cell, key, rings) => {
+    let at = null, seen = null, stamp = 0;
+    return (b, fn) => {
+      if (!at) { at = new Uint32Array(rings.length + 1); for (let r = 0; r < rings.length; r++) at[r + 1] = at[r] + (rings[r].length >> 1); seen = new Uint32Array(at[rings.length]); }
+      if (++stamp === 0xffffffff) { seen.fill(0); stamp = 1; }
+      for (let x = Math.floor(b[0] / cell); x <= Math.floor(b[2] / cell); x++) for (let y = Math.floor(b[1] / cell); y <= Math.floor(b[3] / cell); y++) {
+        const l = m.get(key(x, y)); if (!l) continue;
+        for (let k = 0; k < l.length; k += 2) { const e = at[l[k]] + l[k + 1]; if (seen[e] === stamp) continue; seen[e] = stamp; fn(l[k], l[k + 1]); }
+      }
+    };
   };
   // The ring boxes of a region ([x0, y0, x1, y1] per ring): the pour engine's (kept per run, shared by
   // every version of an island), else computed here and kept with the region's data.
@@ -96,7 +102,7 @@ globalThis.WaffleDRCPours = (() => {
       }
       return odd;
     };
-    return {inside: localInside, prepare() {}, query: gridQuery(m, cell, key)};
+    return {inside: localInside, prepare() {}, query: gridQuery(m, cell, key, rings)};
   }
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {
@@ -141,8 +147,17 @@ globalThis.WaffleDRCPours = (() => {
         if ((!p.bore || boreDist(p, q).d >= p.bore) && K.containsConvex(q, p.core)) return {d: 0, at: q};
       }
       const reach = p.radius + Math.min(need, best.d);
+      // (An edge whose bounds are farther from the core's than the nearest found, past rounding, cannot be nearer.)
+      let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+      for (const q of p.core) { if (q[0] < cx0) cx0 = q[0]; if (q[0] > cx1) cx1 = q[0]; if (q[1] < cy0) cy0 = q[1]; if (q[1] > cy1) cy1 = q[1]; }
       grid.query([p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], (r, i) => {
-        const ring = rings[r], n = ring.length >> 1, j = (i + 1) % n, a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
+        const ring = rings[r], n = ring.length >> 1, j = (i + 1) % n;
+        if (!p.bore && best.d < Infinity) {
+          const ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
+          const gx = Math.max(0, Math.min(ax, bx) - cx1, cx0 - Math.max(ax, bx)), gy = Math.max(0, Math.min(ay, by) - cy1, cy0 - Math.max(ay, by));
+          if (Math.hypot(gx, gy) - p.radius > best.d + 1e-9) return;
+        }
+        const a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
         if (p.bore) {
           const da = boreDist(p, a), db = boreDist(p, b);
           if (da.d < p.bore && db.d < p.bore) {
