@@ -117,13 +117,17 @@ const edit = fn => {U.checkpoint(H, F, U.mark(p)); fn(); U.record(p);};
 const key = v => JSON.stringify(Object.keys(v).sort().filter(k => !["detail"].includes(k)).map(k => [k, v[k]]));
 const list = l => (l || []).filter(v => v.type !== "short").map(key).sort();
 const persistent = WaffleLivePourClient.create(port);
-const editor = process.env.MANUAL ? {held: null, partial: 0, kept: 0, manual: 0, replies: 0, dropped: 0, partialAfterDrop: 0, droppedLast: false} : null;
+const editor = process.env.MANUAL ? {held: null, partial: 0, kept: 0, manual: 0, replies: 0, dropped: 0, partialAfterDrop: 0, droppedLast: false, wholeNamed: 0} : null;
 async function run(client, operation = "online") {
   const version = U.documentVersions(doc, p, true);
   const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
   const mine = editor && client === persistent, have = mine && operation === "online" ? editor.held?.mark : undefined;
   let r = await client.check(doc, defs, p, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, have});
   if (!mine) {assert.ok(!r.partial, "a request that names no reply gets every finding"); return r;}
+  // (a reply is whole after the worker's engine started again since the reply the editor holds: a new
+  // snapshot of the board, or a whole-board pass, makes every finding anew)
+  if (sent.includes("reset") || r.mode === "full") editor.anew = true;
+  if (have != null && !r.partial && !editor.anew) editor.wholeNamed++;
   if (r.partial) {
     // As drc-view.js whole(): the findings left out are the held ones, by number.
     const fill = (fresh, numbers) => {
@@ -138,10 +142,11 @@ async function run(client, operation = "online") {
     editor.partial++;
     if (editor.droppedLast) editor.partialAfterDrop++;
   }
-  // As the editor does with a reply whose request an edit overtook: every third online reply is dropped, so
-  // the next request names an older reply than the worker's last.
-  editor.droppedLast = operation === "online" && ++editor.replies % 3 === 0;
+  // As the editor does with a reply whose request an edit overtook: online replies are dropped, now and then
+  // six in a row (editing, the editor drops dozens), so the next request names an older reply than the worker's last.
+  editor.droppedLast = operation === "online" && (editor.dropAll || ++editor.replies % 10 >= 4);
   if (editor.droppedLast) { editor.dropped++; return r; }
+  editor.anew = false;
   const byNumber = new Map();
   for (const [list, numbers] of [[r.violations ?? r.list, r.serials], [r.pours, r.pourSerials]]) if (list && numbers) list.forEach((v, k) => byNumber.set(numbers[k], v));
   editor.held = {mark: r.mark, byNumber};
@@ -276,8 +281,17 @@ require("../../support/async-suite.cjs")(async () => {
     // (A Manual DRC between two checks leaves the extras behind the mirror, and they start over.)
     if (!editor && !process.env.UNDODEL && !process.env.SCH) assert.ok(extras.kept > 0 && extras.kept >= (extras.built || 0), "the fix extras kept their indexes across object edits: " + JSON.stringify(extras));
     assert.ok(tabled > 0, "the worker's replies carry their findings as tables");
-    if (editor) assert.ok(editor.partial > 0 && editor.kept > 0 && editor.partialAfterDrop > 0, "online replies left out the findings the editor held, also after a dropped reply: " +
-      JSON.stringify({partial: editor.partial, kept: editor.kept, dropped: editor.dropped, partialAfterDrop: editor.partialAfterDrop}));
+    if (editor) {
+      // Editing, the editor drops dozens of replies in a row: twelve here, then the next reply still leaves out
+      // the findings of the one it holds.
+      editor.dropAll = true;
+      for (let k = 0; k < 12; k++) await run(persistent);
+      editor.dropAll = false;
+      const named = editor.held.mark, after = await run(persistent);
+      editor.deepPartial = after.partial && named !== after.mark ? 1 : 0;
+    }
+    if (editor) assert.ok(editor.partial > 0 && editor.kept > 0 && editor.partialAfterDrop > 0 && editor.wholeNamed === 0 && editor.deepPartial > 0, "online replies left out the findings the editor held, also after a dropped reply: " +
+      JSON.stringify({partial: editor.partial, kept: editor.kept, dropped: editor.dropped, partialAfterDrop: editor.partialAfterDrop, wholeNamed: editor.wholeNamed, deepPartial: editor.deepPartial || 0}));
     console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " extras=" + JSON.stringify(extras) + " pours=" + (doc.pcbDrawing.pours || []).length +
       (editor ? " partial replies=" + editor.partial + " kept findings=" + editor.kept : ""));
   } catch (e) {
