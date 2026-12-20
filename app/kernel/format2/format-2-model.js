@@ -420,16 +420,11 @@ globalThis.WaffleFormat2Model = (() => {
     const point = U.length({numerator: String(k * step), denominator: String(per * BigInt(U.NM_PER_MM))});
     return point.value === value ? point.residual : null;
   }
-  // A row the grid gives back: within GRID_NOISE nm of the grid point, the floating-point noise of an importer's
-  // own arithmetic on a grid value (an Altium import: up to about 1e-7 nm; values computed off the grid, such as a
-  // rotated footprint's local coordinates, are mostly 1e-3 nm or more away).
-  const GRID_NOISE = 1000000n;
+  // A row the grid gives back exactly. A value a floating-point step away from its grid point keeps its row: its
+  // exact value is that double, which an output can round differently from the grid point.
   function gridReproduces(grid, row) {
     const point = gridResidual(grid, row.unit, row.nativeValue);
-    if (!point) return false;
-    const a = BigInt(row.numerator), b = BigInt(row.denominator), c = BigInt(point.numerator), d = BigInt(point.denominator);
-    const gap = a * d - c * b;
-    return (gap < 0n ? -gap : gap) * GRID_NOISE <= b * d;
+    return !!point && BigInt(row.numerator) * BigInt(point.denominator) === BigInt(point.numerator) * BigInt(row.denominator);
   }
   // The exact value of a native scalar: its own row (restoreResidual), else its import's grid point, else none.
   function exactValue(current, proof, grid) {

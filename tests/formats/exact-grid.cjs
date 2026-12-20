@@ -15,11 +15,11 @@ assert.deepEqual(exact(3), {unit:"nm", numerator:"127", denominator:"50"});
 assert.deepEqual(exact(64), {unit:"nm", numerator:"127", denominator:"2"}, "the tie keeps its grid point, 63.5 nm");
 assert.equal(exact(63), null, "63 nm is no tick's stored value: it stands as it is");
 assert.equal(exact(127), null, "50 ticks are a whole 127 nm: nothing to give back");
-// On a tick plus the noise of an importer's arithmetic, up to 1e-6 nm: the tick.
-assert.equal(M.gridReproduces(grid, row(3, -23 * 1e9 + 1, 50 * 1e9)), true);
-assert.equal(M.gridReproduces(grid, row(3, -23 * 2e6 + 1, 100 * 1e6)), true, "1e-8 nm from the tick");
-assert.equal(M.gridReproduces(grid, row(3, -460000 + 1, 1e6)), true, "1e-6 nm from the tick: the bound");
-assert.equal(M.gridReproduces(grid, row(3, -460000 + 2, 1e6)), false, "2e-6 nm from the tick is off the grid");
+// On a tick plus the noise of an importer's arithmetic: the row stays, since an output rounds that double, not the tick.
+assert.equal(M.gridReproduces(grid, row(3, -23 * 1e9 + 1, 50 * 1e9)), false, "2e-11 nm from the tick keeps its row");
+assert.equal(M.gridReproduces(grid, row(3, -23 * 2e6 + 1, 100 * 1e6)), false, "1e-8 nm from the tick keeps its row");
+assert.equal(M.gridReproduces(grid, row(3, -460000 + 1, 1e6)), false, "1e-6 nm from the tick keeps its row");
+assert.equal(M.gridReproduces(grid, row(3, -46, 100)), true, "the same tick written with another denominator is the tick");
 // Off the grid: a rotated footprint's local coordinate keeps its own row.
 assert.equal(M.gridReproduces(grid, row(3, -2299, 5000)), false, "2.5402 nm is 2e-4 nm from the tick");
 assert.equal(M.gridReproduces(grid, row(100, 3, 10)), false, "100.3 nm is no tick's");
