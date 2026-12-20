@@ -48,6 +48,8 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.seal_warning": "Applying this releases Rev {letter}, which cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared.",
     "revisions.checks_stale": "The design changed after the checks ran. Run the checks again before releasing.",
     "revisions.busy": "The design kept changing while the open draft was being parked. Nothing changed; try again.",
+    "revisions.notes_of": "Notes of Rev {letter}",
+    "revisions.review_first": "Review the changed files first: another window saved documents this window has edits to.",
     "revisions.release_refused": "Rev {letter} was not released: this window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed."
   });
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
@@ -91,8 +93,12 @@ globalThis.WaffleRevisionsUI = (() => {
   const DESIGN = () => host?.touchedAll;
 
   // ------------------------------------------------------------ status bar chip + banner
+  // The open Board revisions dialog's paint, so that a change from outside (another window's draft followed, a
+  // reload) shows in it at once.
+  let repaintDialog = null;
   function sync(force) {
     if (!hasDOM() || !host) return;
+    if (force) repaintDialog?.();
     const p = host.project?.(), R = RV();
     if (!p || !R) return;
     const w = R.working(p), sig = w ? w.letter + "|" + w.status + "|" + R.list(p).length : "-";
@@ -226,7 +232,7 @@ globalThis.WaffleRevisionsUI = (() => {
         ...label ? [K.propRow(T("revisions.label"), label)] : [], K.propRow("Status", status), ...started ? [K.propRow("Started", started, {clip: true})] : [], K.propRow("Notes", notes));
       const away = R.unavailable(p).map(x => K.notice({tone: "warning", text: T("revisions.unavailable", {letter: x.letter ?? "?", reason: x.reason})}));
       return [[...lost ? [K.notice({tone: "warning", text: T("revisions.frozen_copy_lost", {letter: w.letter, status: R.statusLabel(w.status).toLowerCase()})})] : [], ...away,
-        working, frozen(revs.length ? table(revs, w) : K.empty({text: "Nothing frozen yet. Release Rev " + w.letter + " to freeze it; it then appears here, read-only, with its checks and outputs."}))],
+        working, frozen(...revs.length ? table(revs, w) : [K.empty({text: "Nothing frozen yet. Release Rev " + w.letter + " to freeze it; it then appears here, read-only, with its checks and outputs."})])],
         [{label: "Close", role: "dismiss"}]];
     }
     function table(revs, w, p = c.live()) {
@@ -279,7 +285,8 @@ globalThis.WaffleRevisionsUI = (() => {
         tr.append(cell(r.letter), cell(chipOf(r.status)), cell(r.date || ""), note, cell(checks),
           cell(gone ? T("revisions.unavailable_row") : r.stored ? "+" + size(r.stored.bytes) : "—", "is-number"), cell(tools));
         if (fails && !over) tr.children[4].dataset.state = "error";
-        tr.onfocus = () => { focusRow = i; };
+        // The selected row's notes in full below the table (a cut note's whole text, for the keyboard and touch too).
+        tr.onfocus = () => { focusRow = i; showNotes(r); };
         tr.onkeydown = e => {
           const rows = [...tb.rows];
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -293,7 +300,10 @@ globalThis.WaffleRevisionsUI = (() => {
       });
       t.append(thead, tb);
       if (landing >= 0) { focusAfter = null; queueMicrotask(() => tb.rows[landing]?.focus()); }
-      return t;
+      const notesRow = K.el("div", "revisions-row-notes");
+      function showNotes(r) { notesRow.replaceChildren(...r?.notes ? [K.propRow(T("revisions.notes_of", {letter: r.letter}), r.notes)] : []); }
+      showNotes(ordered[focusRow]);
+      return [t, notesRow];
     }
     const chipOf = s => statusBadge(R.statusLabel(s), s);
 
@@ -392,6 +402,7 @@ globalThis.WaffleRevisionsUI = (() => {
       }
       const blocking = Release.blocking(rel.checks || [], overrides);
       if (blocking.length) { report("Fix or give a reason for: " + blocking.map(x => x.label).join(", ") + ".", true); return; }
+      if (reviewPending()) { report(T("revisions.review_first"), true); return; }
       rel.busy = true; paint();
       const p = c.live(), stamp = host?.revision?.(), date = new Date(), folder = R.outputsFolder(p, letter);
       let res = null;
@@ -432,6 +443,7 @@ globalThis.WaffleRevisionsUI = (() => {
     }
 
     paint();
+    repaintDialog = () => { if (d.open) paint(); else repaintDialog = null; };
     if (view === "release" && !rel.checks) runChecks();
     // The frozen revisions' chunks, read now so that a revision whose copy is missing or damaged shows as unavailable.
     if (c.live()?.revisions?.length) Promise.resolve(host?.requireRevisions?.()).then(() => { if (d.open) paint(); },
@@ -449,7 +461,11 @@ globalThis.WaffleRevisionsUI = (() => {
   // The open draft's files as a save would leave them, and the edit that parks it, with no edit landing in between: the
   // files are planned again if the design changed while they were (an edit then would be missing from the parked draft
   // and overwritten by the draft opened next), and the action is refused if it keeps changing.
+  // A document another window saved while this one has edits to it waits for review (Use mine, Use disk, Merge): until
+  // then the design is neither this window's nor the folder's, so no draft is parked, opened or released from it.
+  const reviewPending = () => (host?.folderProject?.()?.conflicts?.size ?? 0) > 0;
   async function parkingEdit(c, parks, make) {
+    if (reviewPending()) throw Object.assign(Error(T("revisions.review_first")), {quiet: true});
     for (let attempt = 0; attempt < 3; attempt++) {
       const stamp = host?.revision?.();
       const saved = parks ? await snapshotReady(c.live()) : null, files = parks ? await host?.designFiles?.() || undefined : undefined;

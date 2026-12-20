@@ -503,14 +503,18 @@ globalThis.WaffleRevisions = (() => {
   // The open draft is not in the list of revisions: a name that is the open draft's says so.
   const isOpen = (p, ref) => { const w = working(p); return !!w && !w.legacy && w.status === "draft" && ref != null && (w.id === ref || w.letter.toUpperCase() === String(ref).trim().toUpperCase()); };
   const missing = (p, ref) => fail(isOpen(p, ref) ? "Rev " + working(p).letter + " is the open draft." : "There is no revision " + ref + ".");
-  // A design kept as a new parked draft, from the files a save would leave (files: designFiles), with the next label
-  // and the revision it came from. A window whose open draft another window switched away keeps its unsaved edits so
-  // (folder-project.js): they are neither lost nor mixed into the draft opened there.
-  function keepDraft(p, files, {from, date} = {}) {
+  // The open draft of a window that follows another window's (folder-project.js), kept as a parked draft from the files
+  // a save would leave (files: designFiles), with its notes and origin: under its own id and label while the folder has
+  // neither, else a new id (from it) and the next label. The label mark rises past it.
+  function keepDraft(p, files, {record, date} = {}) {
     loaded(p);
     if (list(p).length >= LIMIT.revisions) fail("A project keeps at most " + LIMIT.revisions + " revisions. The edits can't be kept as a draft.");
-    const letter = nextLetter(p), rec = {id: newId(), letter, status: "draft", date: today(date)};
-    if (from?.letter) { rec.from = from.letter; if (from.id) rec.fromId = from.id; }
+    const w = working(p), ids = new Set([...list(p).map(r => r.id), ...(w?.id ? [w.id] : [])]);
+    const own = !!record?.id && !ids.has(record.id), label = str(record?.letter) && !labels(p).includes(record.letter.trim().toUpperCase());
+    const rec = {id: own ? record.id : newId(), letter: label ? record.letter : nextLetter(p), status: "draft", date: own && record.date || today(date)};
+    if (clean(record?.notes)) rec.notes = record.notes;
+    if (own) { if (record.from) rec.from = record.from; if (record.fromId) rec.fromId = record.fromId; }
+    else if (record?.letter) { rec.from = record.letter; if (record.id) rec.fromId = record.id; }
     const enc = store(p, {revision: rec}, {files});
     const others = new Set();
     for (const r of list(p)) reach(p.revisionStore, r.root, others);
@@ -518,7 +522,72 @@ globalThis.WaffleRevisions = (() => {
     const entry = {...rec, root: enc.root, assets: enc.assets, stored: {chunks: mine.length, bytes: mine.reduce((n, h) => n + p.revisionStore[h].length, 0)}};
     if (!Array.isArray(p.revisions)) p.revisions = [];
     p.revisions.push(entry);
+    raiseMark(p, entry.letter);
     return entry;
+  }
+  // The label mark of the working record raised past a label given elsewhere (a kept draft).
+  function raiseMark(p, label) {
+    const w = working(p);
+    if (!w || w.legacy || !str(label)) return;
+    const top = higher(higher(w.issued, w.letter), label);
+    if (top && top.toUpperCase() !== w.letter.toUpperCase() && top !== w.issued) p.revision = {...w, issued: top};
+  }
+  // A window's list of revisions against the folder's after an outside change (folder-project.js): base, the list it
+  // last knew saved; disk, the folder's now; local, its own. The folder's entries are never removed. An entry changed
+  // here and not on disk stays as changed here; one changed on both keeps the folder's, and this window's copy too
+  // (under a new id) when the change carried design work (a draft parked again, a release), else it is dropped. A
+  // delete made here stands while the folder still has the entry as it was. follow: the window follows another
+  // window's open draft, and keeps only design work: its relabels, status changes and deletes give way to the folder.
+  // Kept entries whose label another entry has take the next label. Returns {list, kept, dropped, gone}: kept
+  // [{entry, was}], dropped [{what, letter}], gone (entries the folder deleted, unchanged here).
+  function reconcile({base = [], disk = [], local = [], follow = false, working: open} = {}) {
+    const key = list => new Map((Array.isArray(list) ? list : []).filter(plain).map(r => [r.id, r]));
+    const B = key(base), D = key(disk), L = key(local), same = (x, y) => canon(x ?? null) === canon(y ?? null);
+    const work = (l, b) => !b || l.root !== b.root || b.status === "draft" && l.status !== "draft";
+    const what = (l, b) => !l ? "delete" : l.letter !== b?.letter ? "relabel" : "status change";
+    const out = [], kept = [], dropped = [], gone = [], fromHere = new Set();
+    const take = (r, local) => { out.push(r); if (local) fromHere.add(r); };
+    for (const [id, d] of D) {
+      const b = B.get(id), l = L.get(id);
+      if (l) {
+        if (same(l, b) || same(l, d)) take(d);
+        else if (same(d, b)) { if (follow && !work(l, b)) { take(d); dropped.push({what: what(l, b), letter: b.letter}); } else take(l, true); }
+        else {
+          take(d);
+          if (work(l, b)) { const copy = {...l, id: newId(), from: l.letter, fromId: l.id}; take(copy, true); kept.push({entry: copy, was: l.letter}); }
+          else dropped.push({what: what(l, b), letter: (b || l).letter});
+        }
+      } else if (b && same(d, b) && !follow) continue; // deleted here, unchanged on disk
+      else { take(d); if (b) dropped.push({what: "delete", letter: b.letter}); }
+    }
+    for (const [id, l] of L) {
+      if (D.has(id)) continue;
+      const b = B.get(id);
+      if (b && !work(l, b)) { gone.push(b); continue; }
+      take(l, true);
+      if (follow || b) kept.push({entry: l, was: l.letter});
+    }
+    for (const [id, b] of B) if (!D.has(id) && !L.has(id)) void id, void b; // deleted on both sides
+    // Ids: an entry from here that has the id of the folder's open draft is this window's copy of it: a new id.
+    for (const [i, r] of out.entries()) {
+      if (!fromHere.has(r) || !open || open.id !== r.id || open.status !== "draft") continue;
+      const copy = {...r, id: newId(), from: r.letter, fromId: r.id};
+      out[i] = copy; fromHere.add(copy);
+      const k = kept.find(x => x.entry === r);
+      if (k) k.entry = copy; else kept.push({entry: copy, was: r.letter});
+    }
+    // Labels: one an entry from here shares with another live entry takes the next label.
+    const project = {revision: open ? {...open} : undefined, revisions: out};
+    for (const r of out) {
+      if (!fromHere.has(r)) continue;
+      const others = [...out.filter(x => x !== r).map(x => x.letter), project.revision?.letter].filter(str).map(x => x.toUpperCase());
+      if (!others.includes(String(r.letter).toUpperCase())) continue;
+      const was = r.letter, i = out.indexOf(r), next = {...r, letter: nextLetter({...project, revisions: out.filter(x => x !== r)})};
+      out[i] = next; fromHere.add(next);
+      const k = kept.find(x => x.entry === r);
+      if (k) k.entry = next; else kept.push({entry: next, was});
+    }
+    return {list: out, kept, dropped, gone};
   }
   const draftOf = (p, ref) => {
     const r = find(p, ref) || missing(p, ref);
@@ -528,6 +597,8 @@ globalThis.WaffleRevisions = (() => {
   // Open a parked draft: the open draft is parked first. One step for the caller's undo.
   function switchTo(p, ref, opts = {}) {
     const target = draftOf(p, ref), owners = new Map(), design = designOf(p, target.id, owners);
+    // A design under no revision is kept as a draft before the draft's design replaces it.
+    if (!working(p) || working(p).legacy) start(p, {date: opts.date});
     park(p, opts);
     // (The draft's design put back whole, as Undo does: its locked objects take their state there; Waffle.locks.)
     G.Waffle?.locks?.automatic?.("restored");
@@ -546,6 +617,8 @@ globalThis.WaffleRevisions = (() => {
     // From the open draft is from the working design: it is parked, and the new draft starts from its design.
     const w = working(p), src = ref == null || ref === "" || ref === "working" || !find(p, ref) && isOpen(p, ref) ? null : find(p, ref) || missing(p, ref);
     if (!w && !src) return start(p, opts);
+    // A design under no revision is kept as a draft before a revision's design replaces it.
+    if (src && (!w || w.legacy)) { start(p, {date: opts.date}); return newFrom(p, src.id, opts); }
     const owners = new Map(), design = src ? designOf(p, src.id, owners) : null;
     // The label is checked before the open draft is parked: a refused label changes nothing.
     const letter = checkLetter(p, opts.letter || nextLetter(p), isDraft(w) ? undefined : "working"), mark = issuedWith(p, letter);
@@ -882,7 +955,7 @@ globalThis.WaffleRevisions = (() => {
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, releasesAdded, fromLabel, keepDraft, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, releasesAdded, fromLabel, keepDraft, reconcile, raiseMark, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;

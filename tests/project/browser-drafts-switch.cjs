@@ -8,8 +8,9 @@
 //  - an edit landing while New draft plans the parked files is in the parked draft;
 //  - a refused label is the dialog's message, never a failure; Enter in Label commits it and the chip follows;
 //  - after Open and Delete the focus is on the table; long notes end in an ellipsis inside the dialog;
-//  - another window opening another draft: this window follows it, keeps its unsaved edits as a new parked draft and
-//    says so; nothing is mixed, Undo stops there, and its save keeps the kept draft;
+//  - another window opening another draft: this window follows it, keeps its unsaved edits (and notes) as a new parked
+//    draft and says so; its open Board revisions dialog and status chip repaint; nothing is mixed, Undo stops there, and
+//    its save keeps the kept draft, whose label stays in the series; a change saved there clears this window's checks;
 //  - the label series goes on past a deleted draft, and a draft from a deleted draft says so.
 // SCREENS=<folder> saves the dialog in each state there, in the light and dark themes and on a touch screen.
 // Run: node tests/project/browser-drafts-switch.cjs
@@ -246,8 +247,12 @@ require("../support/async-suite.cjs")(async () => {
         h.edit(() => { part.x = x; }, "Move", [{doc: sheet, items: [part]}]);
         return part.id;
       }, NOTE);
+      // ... and types notes on it; its Board revisions dialog stays open while the other window works.
+      await two.page.evaluate(() => { const h = WaffleNavHost; h.edit(() => WaffleRevisions.setNotes(h.project(), "Window two's notes"), "Notes", [{fields: ["revision"]}]); });
       const undoBefore = await two.page.evaluate(() => WaffleNavHost.undoSteps().history.length);
       assert.ok(undoBefore > 0);
+      await act(two.page, "revisions");
+      await revisions(two.page).waitFor();
       // Window 1 opens Rev B and saves.
       const before = fs.readdirSync(dir, {recursive: true}).map(String);
       await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "B"));
@@ -260,22 +265,41 @@ require("../support/async-suite.cjs")(async () => {
         const h = WaffleNavHost, p = h.project(), R = WaffleRevisions;
         const moved = design => design.documents.some(d => d.items.some(i => i.id === note && Math.abs(i.x - 123.19) < 1e-6));
         return {list: R.list(p).map(r => r.letter + " " + r.status), noteHere: moved(p),
-          kept: R.list(p).filter(r => r.status === "draft" && r.letter !== "A").map(r => ({letter: r.letter, from: R.fromLabel(p, r), note: moved(R.designOf(p, r.id))})),
+          kept: R.list(p).filter(r => r.status === "draft" && r.letter !== "A").map(r => ({letter: r.letter, from: R.fromLabel(p, r), note: moved(R.designOf(p, r.id)), notes: r.notes})),
+          dialog: document.querySelector("dialog.revisions-dialog[open]")?.textContent || "",
           undo: h.undoSteps().history.length, status: document.getElementById("status")?.textContent || ""};
       }, note);
       assert.equal(after.noteHere, false, "window 2 shows Rev B's documents, not its own edit: " + JSON.stringify(after));
-      assert.deepEqual(after.kept, [{letter: "C", from: "Rev A", note: true}], "its edit to Rev A is kept as the draft Rev C");
+      assert.deepEqual(after.kept, [{letter: "C", from: "Rev A", note: true, notes: "Window two's notes"}], "its edits to Rev A, notes too, are kept as the draft Rev C");
+      assert.match(after.dialog, /Working: Rev B/, "the open Board revisions dialog repaints");
       assert.match(after.status, /Rev B was opened in another window\. Your unsaved edits to Rev A are kept as the draft Rev C\./);
       assert.equal(after.undo, 0, "Undo stops at the outside switch");
       assert.match(await two.page.evaluate(() => document.querySelector(".revision-chip")?.textContent || ""), /Rev B/, "the status chip follows");
-      assert.equal(await two.page.evaluate(() => document.querySelectorAll("dialog[open]").length), 0, "no conflict to choose from");
-      await act(two.page, "revisions");
+      assert.equal(await two.page.evaluate(() => document.querySelectorAll("dialog[open]:not(.revisions-dialog)").length), 0, "no conflict to choose from");
       await shot(two.page, "light-5-outside-switch");
       await close(two.page);
+      // The kept draft's label is part of the series: once it is deleted, the next draft is D, not C again.
+      assert.equal(await two.page.evaluate(() => { const p = WaffleNavHost.project(), R = WaffleRevisions, c = R.find(p, "C");
+        const copy = {...p, revisions: R.list(p).filter(r => r !== c)}; return R.nextLetter(copy); }), "D");
       await saveAll(two.page);
       // Window 1 sees the kept draft once window 2's save reaches it.
       await host.deliver(one, ["Sensor.waffle"]);
       await one.page.waitForFunction(() => !!WaffleRevisions.find(WaffleNavHost.project(), "C"), null, {timeout: 30000});
+      // A change saved from another window clears this window's release checks: Release then asks for them again.
+      await act(two.page, "revisions");
+      await revisions(two.page).getByRole("button", {name: "Release Rev B…", exact: true}).click();
+      await revisions(two.page).getByRole("button", {name: "Run checks", exact: true}).click();
+      await revisions(two.page).getByRole("button", {name: "Run checks again"}).waitFor({timeout: 180000});
+      for (const why of await revisions(two.page).getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
+      await revisions(two.page).locator("#rev-outputs").uncheck();
+      await move(one.page, (await partX(one.page)) + 2.54);
+      await saveAll(one.page);
+      await host.deliver(two, ["Sensor.waffle", ...fs.readdirSync(dir).filter(f => /\.wpcb$/.test(f))]);
+      await revisions(two.page).getByRole("button", {name: "Release Rev B", exact: true}).click().catch(() => {});
+      await two.page.waitForFunction(() => /changed after the checks ran|Not run yet/.test(document.querySelector("dialog.revisions-dialog[open]")?.textContent || ""), null, {timeout: 10000});
+      assert.equal(await two.page.evaluate(() => WaffleRevisions.working(WaffleNavHost.project()).status), "draft", "the earlier design's checks are not recorded");
+      await two.page.keyboard.press("Escape"); // (from the release view to the overview)
+      await close(two.page);
       assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
     }
 

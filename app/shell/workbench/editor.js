@@ -507,7 +507,8 @@
       flush:()=>UNDO?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
-      updated(detail){refreshDefs();refresh();
+      // A change read from disk is a change of the design: the release checks keyed to the revision count no longer hold.
+      updated(detail){if(detail?.purpose==="disk")revision++;refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
         if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.

@@ -371,10 +371,12 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (event === "diagnostic") ctx.info(detail.message);
         // Another window opened another draft and this window followed it (folder-project.js followSwitch): Undo does
         // not cross into the draft it had open, whose edits, if any, are a parked draft now.
+        // Board revisions saved in another window, read here: Undo stops there too.
+        if (event === "revisions-read") { ctx.host?.()?.sealHistory?.(); globalThis.WaffleRevisionsUI?.sync?.(true); }
         if (event === "revision-switched") {
           ctx.host?.()?.sealHistory?.();
           globalThis.WaffleRevisionsUI?.sync?.(true);
-          ctx.info("Rev " + detail.opened + " was opened in another window." + (detail.kept ? " Your unsaved edits to Rev " + detail.from + " are kept as the draft Rev " + detail.kept + "." : ""));
+          ctx.info(detail.message);
         }
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {
           if (resolved && ctx.session() === session) session.synchronize(detail.paths || [],true);
