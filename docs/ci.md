@@ -36,6 +36,8 @@ Ad hoc signing makes the app's identity the hash of that exact build. macOS then
 
 ## Release files for Install update
 
+The desktop hosts fetch release files from the configured GitHub repository because the webviews cannot read GitHub's download redirects. The hosts check each redirect and limit each response to the size requested by the page. The page and installer each verify the manifest signature and package checksum.
+
 Help › Check for updates… reads the latest release's `waffle-release.json` and its signature, and Install update downloads the package for the platform it runs on. So each release carries, beside the packages:
 
 - `Waffle-<version>-macOS.zip`, which `scripts/build-dmg.sh` packs from the disk image's signed app;
@@ -54,6 +56,24 @@ python3 scripts/release-manifest.py verify "$manifest"
 Stop on any failure. Check the printed public key against the installed release's pin. `verify` defaults to `PUBLIC_KEY` in this checkout's `app/shell/workbench/update-check.js`. Use the explicit old pin [during rotation](#rotate-the-update-key). Return only the signature to the publishing machine and verify again against the exact manifest to upload.
 
 Upload to the release tagged `v<version>` in that repository: the disk image and its `.sha256`, the macOS ZIP, the Windows ZIP, the Debian package, `Release-Notes.md` and `SHA256SUMS`, then `waffle-release.json` and `waffle-release.json.sig` last, so the feed never names a file that isn't there yet.
+
+### Rehearse Install update
+
+Before shipping the first build with Install update, rehearse one install and one rollback on each platform. Use a disposable environment and disposable projects for every check. Both preview versions must include the installer and pin the same test key. Use a separate test feed, sign each manifest with that key and keep production signing material out of the rehearsal. On macOS, sign both apps with the same test certificate and pin its leaf in both builds.
+
+1. In the older preview, open a saved test project. Change the symbol’s **Name** in a Symbol editor tab and leave the field without saving. Choose **Install update** in that same window. Check that the refusal names the edited symbol, the tab keeps the edit and the project stays clean.
+2. On macOS only, leave that draft open and try the update from another window. Confirm the restart. Check that Waffle names the symbol and its window, keeps the edit and returns control to both windows.
+3. Discard the tab edit, try the update again and cancel the restart. Confirm the installed version is unchanged.
+4. On macOS and Windows, first offer a test package that fails to report ready. Confirm the older preview reopens and explains the rollback. Then offer the working package.
+5. On each platform, install the working preview from the Start screen. Check the new version in About and compare the saved project files. On Linux, [restore the previous package](upgrading.md#rolling-back) with the package manager.
+
+Record the OS, package hashes, versions before and after, any refusal or recovery message and the reason for each skipped check.
+
+| Platform | Automated coverage | Check on the release platform |
+| --- | --- | --- |
+| macOS | `sh native/tests/updater/run.sh` exercises worker swaps with short waits. Add `--host` in a logged-in session for the signed WebKit install, rollback and restart lock. | Try a translocated copy and an Applications folder the account cannot write. Both should offer Download. Leave a test editor running through the initial quit timeout and the worker's additional ten minutes. Check the alert and unchanged installation. |
+| Windows portable ZIP | `dotnet run --project native/windows/tests -c Release` exercises the shared core. | Run the packaged application on Windows with Smart App Control enabled. Record any prompt or block and check recovery, retained settings and WebView2 data. |
+| Linux Debian package | `python3 -B native/tests/self_update.py` on Linux with dpkg checks the sealed package and a private package database. | Use a desktop session with polkit. Dismiss the prompt once, then authorise the install. Check the installed version with `dpkg-query -W waffle-eda` after install and rollback. |
 
 ### Protect the update key
 

@@ -3638,6 +3638,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             reply(id, report)
         case "macShortcutGlyphs":
             reply(id, MacShortcutGlyphs.render(request["labels"] as? [String] ?? []))
+        case "readUpdateFile":
+            DispatchQueue.global(qos: .userInitiated).async {
+                UpdateDownload.read(request, app: Bundle.main.bundleURL) { value, error in
+                    DispatchQueue.main.async { self.reply(id, value, error: error) }
+                }
+            }
         case "updateCapability": updateCapability(id, request["version"] as? String)
         case "installUpdate": installUpdate(id, request)
         case "reselectImportSave", "importSaveChoice", "writeImportExport", "rememberImportExport", "recalledImportExport", "forgetImportExport":
