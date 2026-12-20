@@ -2801,8 +2801,9 @@ globalThis.WafflePolygonPour=(()=>{
     // Rows of removed shapes stay until they outnumber the live ones; then the table is compacted.
     // pack: {keys:[string], shapes:Int32Array [key,cls,sign,off,len]*, anchors:Int32Array [key,off,len]*, data:Int32Array}
     const W=10,CLS=0,SIGN=1,SRC=2,OFF=3,LEN=4,BOX=5,NEXT=9,DEAD=1,GLOBAL=2,ANCHOR=4;
+    // The table grows by an eighth (an edit adds a few rows); a session's first build leaves no spare rows.
     function grow(s){
-      const cap=Math.max(1024,2*s.cap),I=new Int32Array(cap*W),F=new Uint8Array(cap);
+      const cap=s.cap+Math.max(1024,s.cap>>3),I=new Int32Array(cap*W),F=new Uint8Array(cap);
       I.set(s.I);F.set(s.F);s.I=I;s.F=F;s.cap=cap;
     }
     function tileBox(s,t){const c=t%s.cols,r=(t-c)/s.cols,x=s.gx0+c*s.TS,y=s.gy0+r*s.TS;return [x,y,x+s.TS,y+s.TS];}
@@ -2845,7 +2846,7 @@ globalThis.WafflePolygonPour=(()=>{
     function compact(s){
       const at=new Int32Array(s.n).fill(-1);let n=0,words=0;
       for(let i=0;i<s.n;i++)if(!(s.F[i]&DEAD)){at[i]=n++;words+=s.I[i*W+LEN];}
-      const I=new Int32Array(Math.max(1024,n)*W),F=new Uint8Array(Math.max(1024,n)),data=new Int32Array(words);let w=0;
+      const I=new Int32Array(n*W),F=new Uint8Array(n),data=new Int32Array(words);let w=0;
       for(let i=0;i<s.n;i++){
         const j=at[i];if(j<0)continue;
         const o=i*W,p=j*W,len=s.I[o+LEN],off=s.I[o+OFF];
@@ -2857,7 +2858,7 @@ globalThis.WafflePolygonPour=(()=>{
       const lists=l=>{for(let t=0;t<l.length;t++){const c=l[t];if(!c)continue;let k=0;for(const i of c)if(at[i]>=0)c[k++]=at[i];c.length=k;if(!k)l[t]=undefined;}};
       lists(s.cellShapes);lists(s.cellAnchors);
       s.global=new Set([...s.global].map(i=>at[i]));
-      s.I=I;s.F=F;s.cap=Math.max(1024,n);s.n=n;s.dead=0;s.packs=[data];
+      s.I=I;s.F=F;s.cap=n;s.n=n;s.dead=0;s.packs=[data];
     }
     // init: a pour's full keyed shape set and its frame and settings.
     function init(p){
@@ -2867,6 +2868,7 @@ globalThis.WafflePolygonPour=(()=>{
         byKey:new Map(),global:new Set(),cellShapes:[],cellAnchors:[],tiles:new Array(p.cols*p.rows).fill(null),dirty:new Set(),changed:new Set(),kept:null,stats:{},epoch:0,offsetCache:new Map()};
       sessions.set(s.id,s);
       addPack(s,p.pack);
+      s.I=s.I.slice(0,s.n*W);s.F=s.F.slice(0,s.n);s.cap=s.n;
       for(let t=0;t<s.cols*s.rows;t++)s.dirty.add(t);
       return s;
     }
@@ -3124,7 +3126,7 @@ globalThis.WafflePolygonPour=(()=>{
           s.dirty.clear();
           const tt=now();if(relabel)stitch(s);
           if(n){s.epoch++;s.offsetCache.clear();}
-          if(s.dead>4096&&2*s.dead>s.n)compact(s);
+          if(s.dead>256&&2*s.dead>s.n)compact(s);
           stats.pours[s.id]={tiles:n,solve:elapsed+tt-ts,stitch:now()-tt,...s.stats};
         };
         if(w&&n&&!relabel){
@@ -4052,6 +4054,8 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return pads;
   }
+  // A pour's arc table [cx, cy, R, ...] as the job and its kept preparation hold it: eight bytes a value.
+  const keptArcs=a=>a&&Float64Array.from(a);
   function prepare(doc,defs,polygon,options={}){const g=prepareSteps(doc,defs,polygon,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* prepareSteps(doc,defs,polygon,options={},deferScale=false){
     const t0=now(),P=settings(polygon),stats=options.stats||{};
@@ -4163,9 +4167,19 @@ globalThis.WafflePolygonPour=(()=>{
     // Keeping the previous catalog numbers preserves arc identity between
     // cached shapes. Freshly gathered objects append distinct arcs (a mend appends to the table it
     // keeps: the numbers of the arcs before them stay).
-    const arcSink=options.arcs===false?null:mend?previous.arcs:previous?.arcs?.slice()||[];
+    // The arcs are kept as a Float64Array (keptArcs): the gather appends to a plain copy.
+    const arcSink=options.arcs===false?null:previous?.arcs?Array.from(previous.arcs):[];
     let extent=workExtent;
     const include=b=>{extent=Math.max(extent,reachFromOrigin(b));};
+    // A kept shape's record: its integer shape and its box in mm, four numbers in a page of boxes (the
+    // record holds the page and its place there: no array a shape).
+    let boxPage=null,boxUsed=0;
+    const boxRecord=(box,e)=>{
+      if(!boxPage||boxUsed===boxPage.length){boxPage=new Float64Array(1024);boxUsed=0;}
+      const at=boxUsed;boxPage[at]=box[0];boxPage[at+1]=box[1];boxPage[at+2]=box[2];boxPage[at+3]=box[3];boxUsed+=4;
+      return {boxes:boxPage,at,areaInteger:e};
+    };
+    const includeRecord=r=>{const b=r.boxes,o=r.at;extent=Math.max(extent,Math.abs(b[o]-ox),Math.abs(b[o+2]-ox),Math.abs(b[o+1]-oy),Math.abs(b[o+3]-oy));};
     const floats=ringPages(Float64Array),arcIds=ringPages(Int32Array),integers=ringPages(Int32Array);
     // At the usual 10 nm resolution, write the integer ring as the source is
     // visited. Verify the frame against every actual extent before using it.
@@ -4183,7 +4197,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(contrib&&cur!=="*")contrib.add(cur);
       if(gatherScale!=null){
         const e=intShape(s,gatherScale,ox,oy,integers);collect(e,s);
-        if(sourceRecords)shapes.push({areaBox:box,areaInteger:e});
+        if(sourceRecords)shapes.push(boxRecord(box,e));
       }else{
         const flat=floats(s.flat.length);flat.set(s.flat);s.flat=flat;
         if(s.av){const av=arcIds(s.av.length);av.set(s.av);s.av=av;}
@@ -4502,7 +4516,8 @@ globalThis.WafflePolygonPour=(()=>{
         kept.final=final;kept.links=links;previous.seq=area.seq;
         Object.assign(stats,kept.stats);stats.polygon=P.id;stats.regions=0;
         stats.preparedItems={rebuilt:edits.length,reused:previous.sources.size-edits.length,mended:true};
-        const job={regions,stats,task:kept.task,P,layer,net,S:previous.S,ox,oy,arcs:arcSink,links,tPrepare:now()-t0,
+        previous.arcs=keptArcs(arcSink);
+        const job={regions,stats,task:kept.task,P,layer,net,S:previous.S,ox,oy,arcs:previous.arcs,links,tPrepare:now()-t0,
           prior:options.priorCopper?options.priorCopper.filter(r=>r.polygon===P.id):null,areaExact:true,areaPrepared:previous,
           final,clear:{clearance,tol,work}};
         if(options.poured?.length)job.poured=options.poured;
@@ -4526,7 +4541,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(reuseOk&&old&&!sourceRecords.has(id)&&old.item===i&&old.def===def&&old.footprint===footprint&&old.decision===decision&&!reuseChanged.has(id)){
         const base=anchors.length;
         if(old.shapes!==AREA_NONE){old.inputAt=input.length;old.anchorAt=base;old.spokeAt=spokes.length;}
-        for(const s of old.shapes){include(s.areaBox);shapes.push(s);if(gatherScale!=null)collect(s.areaInteger,s);}
+        for(const s of old.shapes){includeRecord(s);shapes.push(s);if(gatherScale!=null)collect(s.areaInteger,s);}
         for(const a of old.anchors)anchors.push(a);
         for(const k of old.spokes||[])spokes.push({areaInteger:k.areaInteger,anchor:base+k.offset});
         sourceRecords.set(id,old);reusedItems++;
@@ -4610,7 +4625,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(gatherScale==null)for(let i=0;i<shapes.length;i++){
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
       const s=shapes[i],e="areaInteger" in s?s.areaInteger:intShape(s,S,ox,oy,integers);
-      shapes[i]=sourceRecords?{areaBox:s.areaBox,areaInteger:e}:null;
+      shapes[i]=sourceRecords?"areaInteger" in s?s:boxRecord(s.areaBox,e):null;
       collect(e,s);
     }
     // The spokes set aside (stage 3): integer rings, each with the index of its probe anchor.
@@ -4642,7 +4657,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(!keyed){const m=morphOf(P,S,input);if(m)final.morph=m;}
     // Tiled pours solve in one stage; untiled ones in two: this task leaves the island tests to stage 2.
     const task=keyed?{shapes:input,K,hasBoard,...final}:{shapes:input,K,hasBoard,removeDead:false,minArea:0,minSize:0,anchors:[]};
-    const job={regions,stats,task,P,layer,net,S,ox,oy,arcs:arcSink,links:anchors.map(a=>a.link),tPrepare:now()-t0,
+    const arcs=keptArcs(arcSink);
+    const job={regions,stats,task,P,layer,net,S,ox,oy,arcs,links:anchors.map(a=>a.link),tPrepare:now()-t0,
       prior:options.priorCopper?options.priorCopper.filter(r=>r.polygon===P.id):null};
     if(area?.sessions)job.areaExact=true;
     if(sourceRecords){
@@ -4654,7 +4670,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       // seq: the holder's job this preparation is of; layout: each record holds where its row's
       // shapes, anchors and spokes lie in the task's lists; power, boardShape: what a mend compares.
-      job.areaPrepared={key:areaKey,rules:rulesText,S,ox,oy,safe,sources:sourceRecords,arcs:arcSink,initialArcLength:previous?.initialArcLength??arcSink?.length??0,
+      job.areaPrepared={key:areaKey,rules:rulesText,S,ox,oy,safe,sources:sourceRecords,arcs,initialArcLength:previous?.initialArcLength??arcSink?.length??0,
         seq:area.seq??null,layout:gatherScale!=null,power,boardShape:doc.boardShape};
       stats.preparedItems={rebuilt:preparedItems,reused:reusedItems};
       if(whyFull)stats.preparedItems.full=whyFull;
@@ -4672,8 +4688,8 @@ globalThis.WafflePolygonPour=(()=>{
           const e=record?.areaInteger;if(!e)continue;
           if(e.cls===CLS.A||e.cls===CLS.B){take(e);continue;}
           if(e.cls!==CLS.O||e.hatch)continue;
-          const b=record.areaBox;
-          if(over([Math.floor((b[0]-ox)*S)-1,Math.floor((b[1]-oy)*S)-1,Math.ceil((b[2]-ox)*S)+1,Math.ceil((b[3]-oy)*S)+1])&&over(boxOf(e.ring)))take(e);
+          const b=record.boxes,o=record.at;
+          if(over([Math.floor((b[o]-ox)*S)-1,Math.floor((b[o+1]-oy)*S)-1,Math.ceil((b[o+2]-ox)*S)+1,Math.ceil((b[o+3]-oy)*S)+1])&&over(boxOf(e.ring)))take(e);
         }
         else if(spokeRings.length)for(const e of input)if(e.cls===CLS.A||e.cls===CLS.B||e.cls===CLS.O&&!e.hatch&&over(boxOf(e.ring)))take(e);
         // anchors: stage 2's, each probe replaced by its land.
@@ -4806,7 +4822,7 @@ globalThis.WafflePolygonPour=(()=>{
       for(let i=0;same&&i<T.own;i++)if(!Object.is(own[i],T.arcs[i]))same=false;
       if(same){table=T;len=start;}
       else{A=new Float64Array(Math.max(start+ARC_ROOM,T?T.arcs.length:0));A.set(own);n=start;seq=[];}
-    }else if(own)arcs=own.slice();
+    }else if(own)arcs=Array.from(own);
     // The kept table ends before its place `len`: a copy up to there, with the own arcs added since.
     const leave=()=>{
       A=new Float64Array(Math.max(table.arcs.length,len+ARC_ROOM));A.set(table.arcs.subarray(0,len));
@@ -6192,7 +6208,7 @@ globalThis.WafflePolygonPour=(()=>{
       for(let k=0;k<N;k++)if(!memo[k])came.push(rs[k].ring);
       if(gone.length+came.length<=ARC_DIRTY_MAX)dirty=changedEdgeBoxes(gone,came);
     }
-    // need: [ring, run] pairs to test. outs[k][c]: run c's centre [x, y] in mm, or null.
+    // need: [ring, run] pairs to test. outs[k][2c], outs[k][2c+1]: run c's centre in mm (NaN: no arc).
     const outs=new Array(N),need=[];
     let maxR=1,ux0=Infinity,uy0=Infinity,ux1=-Infinity,uy1=-Infinity;
     for(let k=0;k<N;k++){
@@ -6218,7 +6234,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(R-1>maxR)maxR=R-1;
         if(cx-R<ux0)ux0=cx-R;if(cy-R<uy0)uy0=cy-R;if(cx+R>ux1)ux1=cx+R;if(cy+R>uy1)uy1=cy+R;
       }
-      outs[k]=out||new Array(n).fill(null);
+      outs[k]=out||new Float64Array(2*n).fill(NaN);
     }
     // stats.arcRuns: candidate runs of the pour's islands scanned for arcs; arcRunsTested: the ones tested.
     if(job.stats){job.stats.arcRuns=(job.stats.arcRuns||0)+total/3;job.stats.arcRunsTested=(job.stats.arcRunsTested||0)+need.length/2;}
@@ -6259,7 +6275,7 @@ globalThis.WafflePolygonPour=(()=>{
       for(let p=0;p<need.length;p+=2){
         if(++done%2000===0)yield;
         const k=need[p],c=need[p+1],list=lists[k],i0=list[3*c],i1=list[3*c+1],t=list[3*c+2];
-        outs[k][c]=null;
+        outs[k][2*c]=outs[k][2*c+1]=NaN;
         const g=rs[k].ring,n=g.length>>1,cx=(A[3*t]-ox)*S,cy=(A[3*t+1]-oy)*S,R=A[3*t+2]*S+1;
         const ang=v=>Math.atan2(g[2*(v%n)+1]-cy,g[2*(v%n)]-cx);
         let sweep=0;for(let v=i0;v<i1;v++){let d=ang(v+1)-ang(v);while(d>Math.PI)d-=TWO;while(d< -Math.PI)d+=TWO;sweep+=d;}
@@ -6310,7 +6326,7 @@ globalThis.WafflePolygonPour=(()=>{
         let ccx=A[3*t],ccy=A[3*t+1];
         const ux=exm-sxm,uy=eym-sym,ul=Math.hypot(ux,uy);
         if(ul>1e-9){const nx=-uy/ul,ny=ux/ul,mx=(sxm+exm)/2,my=(sym+eym)/2,d=(ccx-mx)*nx+(ccy-my)*ny;ccx=mx+nx*d;ccy=my+ny*d;}
-        outs[k][c]=[Math.round(ccx*1e6)/1e6,Math.round(ccy*1e6)/1e6];
+        outs[k][2*c]=Math.round(ccx*1e6)/1e6;outs[k][2*c+1]=Math.round(ccy*1e6)/1e6;
       }
     }
     // Every ring's record changes together, after the last step: a scan dropped part way leaves the
@@ -6328,13 +6344,13 @@ globalThis.WafflePolygonPour=(()=>{
           reach??=[Infinity,Infinity,-Infinity,-Infinity];
           if(cx-R<reach[0])reach[0]=cx-R;if(cy-R<reach[1])reach[1]=cy-R;if(cx+R>reach[2])reach[2]=cx+R;if(cy+R>reach[3])reach[3]=cy+R;
         }
-        areaArcRings.set(source[k],{tags:sourceTags[k],ids:arcTagIds(sourceTags[k]),A,S,ox,oy,family:next,ring:rs[k].ring,rtags:rs[k].tags,cands:list,outs:outs[k],box:boxAt(k),reach});
+        areaArcRings.set(source[k],{tags:sourceTags[k],ids:arcTagIds(sourceTags[k]),A,S,ox,oy,family:next,ring:rs[k].ring,rtags:rs[k].tags,cands:list.length?Int32Array.from(list):list,outs:outs[k],box:boxAt(k),reach});
       }
     }
     const out=[];
     for(let k=0;k<N;k++){
       const list=lists[k],o=outs[k];
-      for(let c=0;c<o.length;c++)if(o[c])out.push(k,list[3*c],list[3*c+1],o[c][0],o[c][1]);
+      for(let c=0;2*c<o.length;c++)if(o[2*c]===o[2*c])out.push(k,list[3*c],list[3*c+1],o[2*c],o[2*c+1]);
     }
     return out.length?out:null;
   }

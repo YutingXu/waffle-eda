@@ -60,6 +60,7 @@ for test_path in $test_paths; do
     collab-transport) reason="requires Web Crypto for authenticated encryption and signatures (the Node job runs it)" ;;
     collab-pair) reason="requires Web Crypto and compression streams (the Node job runs it)" ;;
     collab-resilience) reason="runs each editor in its own Node vm context (the Node job runs it)" ;;
+    custom-keys) reason="uses Node zlib and vm to run Waffle 0.8.7's key map beside this one (the Node inventory runs it)" ;;
     notebook-foreign) reason="uses Node zlib to independently verify retained PNG bytes" ;;
     odb-output|odb-profile-conformance) reason="uses Node zlib to independently verify ODB++ gzip and tar bytes (runs in the Node suites)" ;;
     notebook-font-assets) reason="uses the Node crypto digest to verify the asset provider" ;;

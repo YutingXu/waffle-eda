@@ -157,6 +157,27 @@ for(const variant of [0,1,2]){
     const total=st.specs.reduce((n,x)=>n+x.cols*x.rows,0);
     assert.ok(s.tiles<total/4,"a via move re-solves a few tiles ("+s.tiles+" of "+total+")");}
 }
+// Rows of removed shapes are compacted once they outnumber the live ones (PourTiles compact): after many
+// edits that move every via, the sessions hold one pack of live rings and the same pieces as a fresh tiling.
+{
+  const doc=board(0),st=PP.tiles.build(doc,defs,{}),E=PP.tiles.engine();E.init(st.specs,st.ord);E.run();E.takeChanged();
+  const moved=doc.items.filter(i=>i.kind!=="polygon");let compacted=0;
+  for(let k=0;k<60&&!compacted;k++){
+    const dx=k%2?.01:-.01;
+    for(const i of moved){if(i.points)i.points=i.points.map(q=>[q[0]+dx,q[1]]);else i.x+=dx;}
+    const d=PP.tiles.diff(doc,defs,st,{});E.update(d.diffs,st.ord);E.run();E.takeChanged();
+    compacted=st.specs.filter(x=>E.session(x.id).packs.length===1&&E.session(x.id).dead===0&&k>0).length;
+  }
+  assert.ok(compacted,"a session compacted its rows");
+  // Edits after the compaction solve from the compacted rows (and the unmoved shapes keep theirs).
+  for(let k=0;k<2;k++){
+    for(const i of moved.filter((_,j)=>j%3===k))if(i.points)i.points=i.points.map(q=>[q[0]+.02,q[1]]);else i.x+=.02;
+    const d=PP.tiles.diff(doc,defs,st,{});E.update(d.diffs,st.ord);E.run();E.takeChanged();
+  }
+  const again=PP.tiles.build(doc,defs,{}),E2=PP.tiles.engine();E2.init(again.specs,again.ord);E2.run();
+  const canon=r=>{const n=r.length>>1;let m=0;for(let i=1;i<n;i++)if(r[2*i]<r[2*m]||(r[2*i]===r[2*m]&&r[2*i+1]<r[2*m+1]))m=i;const o=[];for(let i=0;i<n;i++)o.push(r[2*((m+i)%n)],r[2*((m+i)%n)+1]);return o.join(",");},key=(E,id)=>E.kept(id).map(p=>canon(p.ring)+"|"+p.holes.map(canon).sort().join("|")).sort().join("\n");
+  for(const x of again.specs)assert.equal(key(E,x.id),key(E2,x.id),x.id+": compacted sessions keep the pieces of a fresh tiling");
+}
 // Worker message round trip (in-process): init quiet, update reports changed tiles with rings in mm.
 {
   const doc=board(1),st=PP.tiles.build(doc,defs,{}),E=PP.tiles.engine();
