@@ -75,7 +75,7 @@ MODULES = ModuleTable({
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
     "collab-crdt": _app("kernel/collab/collab-crdt", "geometry"),
-    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
+    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models", "revisions"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before
     # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
     "templates": _app("packages/editor-tools/templates", "net-ties", "parts", "stackup", "viastack", "rules", "fab-profiles", "impedance",
