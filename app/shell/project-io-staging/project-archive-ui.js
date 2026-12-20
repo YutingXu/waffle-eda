@@ -375,7 +375,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       stop(signal);
       const file=entries.get(path);
       if(!file && path===S.IGNORE)return utf8.encode(S.ignoreText);
-      check(file,"Required project file is missing: "+path);
+      if(!file)return null;
       check(file.size<=Z.bounds.entryBytes,"The selected project file exceeds its size limit.");
       return new Uint8Array(await file.arrayBuffer());
     }

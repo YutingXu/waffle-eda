@@ -123,6 +123,9 @@ async function main() {
     p === S.IGNORE ? enc.encode(S.ignoreText) : p.startsWith(".waffle/imports/aaaa") ? null : disk(p)});
   assert.deepEqual(missing.unreadable.map(u => [u.path, u.limit]), [[gone.path, false]]);
   assert.equal(missing.members.some(m => m.path === S.logical("a".repeat(64))), false, "an absent guessed original is no member");
+  // Only an absent file is absent: any other failure to read it is reported.
+  await assert.rejects(Z.verifyClosure({manifestPath:name, read:async p => p === name ? garbled : p === gone.path ? enc.encode("garbled\n") :
+    p === S.IGNORE ? enc.encode(S.ignoreText) : p.startsWith(".waffle/imports/aaaa") ? Promise.reject(Error("permission denied")) : disk(p)}), /permission denied/);
   // A save (and a save-as) keeps both, even when a readable re-import of the same original is discarded.
   const notes = [], again = S.prepareSync([{...entry({residuals:rows(10)}), scopeId:"scope-2"}]);
   for (const [p, data] of again.files) folder.set(p, data);

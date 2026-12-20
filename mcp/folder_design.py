@@ -246,8 +246,9 @@ class FolderProject:
             else:
                 try:
                     raw = read(ref)
-                except FolderError:
-                    if not ref.get("optional"):  # The guessed original of an unreadable import record (format-2-closure.js).
+                except FolderError as error:
+                    # Only an absent guessed original of an unreadable import record is no member (format-2-closure.js).
+                    if not ref.get("optional") or error.code != "incomplete_project":
                         raise
                     raw = None
                 part = self.run("feed", raw)[0]

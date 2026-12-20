@@ -194,10 +194,8 @@ globalThis.WaffleFormat2Closure = (() => {
             prefetched.set(item.path,proveModels && item.kind === "model" ? modelReceipt(item,value) : value);
           }
         }
-        let value;
-        if (prefetched.has(ref.path)) value = prefetched.get(ref.path);
-        else if (ref.optional) value = await read(ref.path, ref, signal).catch(() => null); // silent: probe (an absent optional member)
-        else value = await read(ref.path, ref, signal);
+        // A reader gives null for an absent optional member (ref.optional) and reports every other failure.
+        let value = prefetched.has(ref.path) ? prefetched.get(ref.path) : await read(ref.path, ref, signal);
         prefetched.delete(ref.path);
         if (sha && value != null && !modelProofs.has(value)) {
           cancel(signal);

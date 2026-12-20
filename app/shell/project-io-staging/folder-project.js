@@ -483,11 +483,11 @@ globalThis.WaffleFolderProject = (() => {
             if (localSources && ref.kind === "source") {
               [data] = await reader.read([path],{signal,purpose,optional:!!ref.git});
               if (!data) throw Error("A retained original has no local copy: " + path + ". Use File › Save as Zip and open the extracted project to include the original from Git history.");
-            } else if (ref.kind === "source" && host.folderReadImportSource) {
+            } else if (ref.kind === "source" && host.folderReadImportSource && !ref.optional) {
               data = await host.folderReadImportSource({grant,lease:reader.lease,bindingPath:ref.bindingPath,inputId:ref.inputId});
               data = {...data,path};
-            } else [data] = await reader.read([path],{signal,purpose});
-            logical?.set(path,data);
+            } else [data] = await reader.read([path],{signal,purpose,optional:!!ref.optional});
+            if (data != null) logical?.set(path,data);
           }
           return data;
         }

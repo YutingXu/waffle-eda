@@ -508,7 +508,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         if (!globalThis.WaffleFormat2Closure && typeof importScripts === "function")
           importScripts("../../packages/translator-worker/import-sidecars.js","../../kernel/format2/format-2-closure.js");
         const verify = globalThis.WaffleFormat2Closure.verify;
-        const checked = await verify(manifest.file,async (path,ref) => bytesOf(await read(path,ref)),{
+        const checked = await verify(manifest.file,async (path,ref) => { const value = await read(path,ref); return value == null && ref.optional ? null : bytesOf(value); },{
           accelerateDigests:true,
           loadModels:() => loadModelCodec(false),
           proveModels:verifyOnly && proveModels,

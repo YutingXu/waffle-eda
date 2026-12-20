@@ -118,7 +118,9 @@ globalThis.WaffleProjectArchive = (() => {
         const binding=indexes.get(ref.bindingPath), row=binding?.inputs.find(r=>r.id===ref.inputId);
         check(row,"Missing authorised retained input: "+path);return remember(path,await original(binding,row));
       }
-      return remember(path,await read(path,{signal}));
+      const value=await read(path,{signal});
+      // An absent optional member (an unreadable import record's guessed original) is no member.
+      return value==null && ref.optional ? null : remember(path,value);
     },{signal,accelerateDigests:true,onNative,loadModels,onBinding:binding=>indexes.set(binding.ref.path,binding),
       readBatch:readBatch && (async paths=>{
         const values=await readBatch(paths,{signal});
