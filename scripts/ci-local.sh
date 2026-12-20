@@ -42,7 +42,7 @@
 #            (scripts/build-windows.sh), with a pinned .NET 8 SDK installed in user space
 #            (scripts/ci/install-dotnet.sh; DOTNET=/path/to/dotnet to use another)
 #   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session; runs in the background unless
-#            HARNESS_FOREGROUND=1, see run.sh)
+#            HARNESS_FOREGROUND=1, see run.sh), signed update and rollback with a temporary identity
 #   click    tests/support/click-through-cold-test.py, then scripts/click-through.sh pcb and schematic (warm + cold passes)
 #   perf     scripts/perf-canvas.sh, scripts/perf-pour.sh (tiled live repour budgets), scripts/perf-view-feel.sh (no blank zoom
 #            frames, part-drag work per move), then scripts/perf-ui.sh (UI-shell p95 budgets) and scripts/perf-sch.sh
@@ -166,11 +166,13 @@ windows_conformance() {
 }
 # run.sh can exit 0 although the harness printed FAIL lines ("RESULT 3 failed"), so judge its output.
 harness() {
-  native/tests/macos-harness/run.sh $scratch/harness | tee $scratch/harness.log
+  local -x HARNESS_INSTALL=${scratch:A}/installed HARNESS_OUT=${scratch:A}/build
+  HARNESS_UPDATE_BUILD=1 native/tests/macos-harness/run.sh $scratch/harness | tee $scratch/harness.log
   local rc=${pipestatus[1]}
   (( rc == 0 )) && grep -q '^RESULT ok' $scratch/harness.log && ! grep -q '^FAIL' $scratch/harness.log || return 1
   HARNESS_REUSE_APP=1 HARNESS_SUITE=field-text native/tests/macos-harness/run.sh $scratch/field-text || return 1
-  HARNESS_REUSE_APP=1 HARNESS_SUITE=legacy-folder native/tests/macos-harness/run.sh $scratch/legacy-folder
+  HARNESS_REUSE_APP=1 HARNESS_SUITE=legacy-folder native/tests/macos-harness/run.sh $scratch/legacy-folder || return 1
+  sh native/tests/updater/run.sh --host "$HARNESS_INSTALL/WaffleHarness.app"
 }
 windows_build() {
   local dotnet=${DOTNET:-}

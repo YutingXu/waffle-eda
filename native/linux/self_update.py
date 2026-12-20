@@ -27,6 +27,8 @@ PACKAGE = "waffle-eda"
 INSTALLED = Path("/usr/share/waffle")   # scripts/build-deb.py
 PKEXEC, DPKG, DPKG_QUERY = "/usr/bin/pkexec", "/usr/bin/dpkg", "/usr/bin/dpkg-query"
 LAUNCHER = "/usr/bin/waffle"
+REPOSITORY_LINE = re.compile(r'^  const RELEASE_REPOSITORY = "([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)";$', re.M)
+RELEASE_PATH = re.compile(r"(?:latest/download|download/v[0-9]+\.[0-9]+\.[0-9]+)/[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,119}")
 KEY_LINE = re.compile(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', re.M)
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -113,16 +115,61 @@ def verify(message, signature, public_key):
 
 
 # ---- the host's own checks ----------------------------------------------------------------------------
+def _settings(root):
+    try:
+        return (Path(root) / "app/shell/workbench/update-check.js").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def public_key(root):
     """PUBLIC_KEY in the installed update-check.js: the one key the page also checks."""
-    try:
-        text = (Path(root) / "app/shell/workbench/update-check.js").read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-    match = KEY_LINE.search(text)
+    match = KEY_LINE.search(_settings(root))
     if not match:
         raise UpdateError("This build has no release signing key, so it can't install updates.")
     return bytes.fromhex(match[1])
+
+
+def release_url(repository, url, redirect=False):
+    """Only the configured release feed. GitHub's asset hosts are redirect targets only."""
+    if not repository or not isinstance(url, str) or not ASSET_URL.match(url):
+        return False
+    if not url.startswith("https://github.com/"):
+        return redirect
+    prefix = f"https://github.com/{repository}/releases/"
+    return url.startswith(prefix) and bool(RELEASE_PATH.fullmatch(url[len(prefix):]))
+
+
+def read_update_file(root, request):
+    # GitHub's release redirects aren't readable by the webview. No cookies, credentials or referrer.
+    from urllib.error import HTTPError
+    from urllib.request import HTTPRedirectHandler, build_opener
+
+    match = REPOSITORY_LINE.search(_settings(root))
+    repository = match[1] if match else None
+    url, limit = request.get("url"), request.get("limit")
+    if not _integer(limit, 1, MAX_ASSET) or not release_url(repository, url):
+        raise UpdateError("Invalid release file request.")
+
+    class Redirect(HTTPRedirectHandler):
+        max_redirections = 5
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not release_url(repository, newurl, redirect=True):
+                raise UpdateError("Unexpected release download redirect.")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    try:
+        with build_opener(Redirect).open(url, timeout=60) as response:
+            result = {"status": response.status}
+            if response.status == 200 and int(response.headers.get("Content-Length", 0)) <= limit:
+                data = response.read(int(limit) + 1)
+                if len(data) <= limit:
+                    result["data"] = base64.b64encode(data).decode("ascii")
+            return result
+    except HTTPError as error:
+        error.close()
+        return {"status": error.code}
 
 
 def parse_version(text):

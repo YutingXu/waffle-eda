@@ -2797,13 +2797,14 @@ globalThis.WafflePolygonPour=(()=>{
   // its source text, with PourCore and offsetRing passed in.
   function PourTiles(core,offsetRing){
     const SAFE=2e-5,now=()=>globalThis.performance?.now?.()??Date.now();
-    const sessions=new Map();let order=[],lastComponents=new Map();
+    const sessions=new Map();let order=[],lastComponents=new WeakMap();
     const area2=core.area2,boxOf=core.boxOf;
     // A session's shapes are rows of one table (s.I, W words a row: class, sign, the pack its ring is in,
     // the ring's first word and length there, its box, the next row of its key), with flags (s.F: dead,
     // global, anchor). A board's pours hold some hundred thousand shapes: a row each, not an object, a
     // box array and a view each. A ring is read from its pack's data (one buffer a pack, not a copy;
-    // nothing writes a pack's data after it is built, packJob) as a view made where a solve needs it.
+    // nothing writes a pack's data after it is built, packJob) as a view made where a solve needs it
+    // (and kept for the rows of tiles an edit solved again: shapeOf).
     // Rows of removed shapes stay until they outnumber the live ones; then the table is compacted.
     // pack: {keys:[string], shapes:Int32Array [key,cls,sign,off,len]*, anchors:Int32Array [key,off,len]*, data:Int32Array}
     const W=10,CLS=0,SIGN=1,SRC=2,OFF=3,LEN=4,BOX=5,NEXT=9,DEAD=1,GLOBAL=2,ANCHOR=4;
@@ -2844,7 +2845,7 @@ globalThis.WafflePolygonPour=(()=>{
     function removeKey(s,key){
       const head=s.byKey.get(key);if(head===undefined)return;s.byKey.delete(key);
       for(let i=head;i>=0;i=s.I[i*W+NEXT]){
-        s.F[i]|=DEAD;s.dead++;if(s.F[i]&GLOBAL)s.global.delete(i);
+        s.F[i]|=DEAD;s.dead++;s.obj[i]=undefined;if(s.F[i]&GLOBAL)s.global.delete(i);
         const o=i*W+BOX;eachTile(s,[s.I[o]-1,s.I[o+1]-1,s.I[o+2]+1,s.I[o+3]+1],t=>s.dirty.add(t));
       }
     }
@@ -2864,13 +2865,15 @@ globalThis.WafflePolygonPour=(()=>{
       const lists=l=>{for(let t=0;t<l.length;t++){const c=l[t];if(!c)continue;let k=0;for(const i of c)if(at[i]>=0)c[k++]=at[i];c.length=k;if(!k)l[t]=undefined;}};
       lists(s.cellShapes);lists(s.cellAnchors);
       s.global=new Set([...s.global].map(i=>at[i]));
+      // A kept object's ring is a view of the pack it came from: it is made again from the new one.
+      s.obj=[];s.held=new Set();s.used=new Set();
       s.I=I;s.F=F;s.cap=n;s.n=n;s.dead=0;s.packs=[data];
     }
     // init: a pour's full keyed shape set and its frame and settings.
     function init(p){
       const s={id:p.id,layer:p.layer,net:p.net,S:p.S,ox:p.ox,oy:p.oy,tol:p.tol,K:p.K,hasBoard:p.hasBoard,removeDead:p.removeDead,
         minArea:p.minArea,minSize:p.minSize,earlier:p.earlier||[],gx0:p.gx0,gy0:p.gy0,TS:p.TS,cols:p.cols,rows:p.rows,
-        I:new Int32Array(0),F:new Uint8Array(0),cap:0,n:0,dead:0,packs:[],
+        I:new Int32Array(0),F:new Uint8Array(0),cap:0,n:0,dead:0,packs:[],obj:[],held:new Set(),used:new Set(),
         byKey:new Map(),global:new Set(),cellShapes:[],cellAnchors:[],tiles:new Array(p.cols*p.rows).fill(null),dirty:new Set(),changed:new Set(),kept:null,stats:{},epoch:0,offsetCache:new Map()};
       sessions.set(s.id,s);
       addPack(s,p.pack);
@@ -2990,13 +2993,29 @@ globalThis.WafflePolygonPour=(()=>{
       const thin=Int32Array.from(P);
       return {cls:e.cls,sign:e.sign,ring:thin,box:boxOf(thin)};
     }
-    // The solves of a tile reuse the components of the last run by content (their shapes are made from
-    // the table for each solve).
+    // The shape a row gives a solve. The component cache of the solves (core.solve: by its first shape,
+    // by identity) finds a component again only through the same objects, so a row solved with the cache
+    // keeps its object (s.obj) as long as the cache keeps the components of the last run: a row no
+    // tile of that run read loses it (releaseUnused). A cold fill, which seeds no cache, keeps none.
+    function shapeOf(s,i,keep){
+      let e=s.obj[i];
+      if(!e){const o=i*W;e={cls:s.I[o+CLS],sign:s.I[o+SIGN],ring:rowRing(s,i),box:rowBox(s,i)};if(keep)s.obj[i]=e;}
+      if(keep)s.used.add(i);
+      return e;
+    }
+    // After a run that solved tiles, the cache holds only that run's components: the objects of rows it
+    // did not read could never find theirs again.
+    function releaseUnused(){
+      for(const s of sessions.values()){
+        for(const i of s.held)if(!s.used.has(i))s.obj[i]=undefined;
+        s.held=s.used;s.used=new Set();
+      }
+    }
     function solveTile(s,t,cache){
-      const b=tileBox(s,t),shapes=[],I=s.I,F=s.F;let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
+      const b=tileBox(s,t),shapes=[],I=s.I,F=s.F,keep=!!cache;let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
       const take=i=>{
         const o=i*W+BOX;if(I[o+2]<b[0]||I[o]>b[2]||I[o+3]<b[1]||I[o+1]>b[3])return;
-        const cls=I[i*W+CLS],e=thinned({cls,sign:I[i*W+SIGN],ring:rowRing(s,i),box:rowBox(s,i)},b);if(!e)return;
+        const cls=I[i*W+CLS],e=thinned(shapeOf(s,i,keep),b);if(!e)return;
         const q=e.box;
         shapes.push(e);if(cls===0)outline=true;
         if(q[0]<bx0)bx0=q[0];if(q[1]<by0)by0=q[1];if(q[2]>bx1)bx1=q[2];if(q[3]>by1)by1=q[3];
@@ -3019,7 +3038,7 @@ globalThis.WafflePolygonPour=(()=>{
       shapes.push({cls:2,ring:Int32Array.of(bx0-2,by0-2,bx1+2,by0-2,bx1+2,by1+2,bx0-2,by1+2),sign:1});
       shapes.push({cls:2,ring:Int32Array.of(b[0],b[1],b[2],b[1],b[2],b[3],b[0],b[3]),sign:-1});
       const anchors=[],ac=s.cellAnchors[t];
-      if(ac){let w=0;for(const i of ac)if(!(F[i]&DEAD)){ac[w++]=i;const o=i*W+BOX;if(I[o]<=b[2]&&I[o+2]>=b[0]&&I[o+1]<=b[3]&&I[o+3]>=b[1])anchors.push(rowRing(s,i));}ac.length=w;}
+      if(ac){let w=0;for(const i of ac)if(!(F[i]&DEAD)){ac[w++]=i;const o=i*W+BOX;if(I[o]<=b[2]&&I[o+2]>=b[0]&&I[o+1]<=b[3]&&I[o+3]>=b[1])anchors.push(shapeOf(s,i,keep).ring);}ac.length=w;}
       const r=core.solve({shapes,K:s.K,hasBoard:s.hasBoard,anchors,removeDead:false,minArea:0,minSize:0},cache);
       s.stats.edges=(s.stats.edges||0)+(r.stats.edges||0);s.stats.shapes=(s.stats.shapes||0)+shapes.length;
       return tilePieces(r.islands,b);
@@ -3096,7 +3115,7 @@ globalThis.WafflePolygonPour=(()=>{
     function run(view,ready){
       // Retain only components used in the last edit. A cold fill seeds no
       // cache, and a distant edit releases the previous working set.
-      const cache={previous:lastComponents,next:new Map(),content:true};
+      const cache={previous:lastComponents,next:new WeakMap()};
       const t0=now(),stats={tiles:0,pours:{}};
       const windows=new Map(),prerequisites=new Set(),deferred=[];
       // Resolve prerequisites in full. Independent pours can finish their visible
@@ -3157,7 +3176,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       for(const finish of deferred)finish();
       for(const s of background)solve(s,null);
-      if(stats.tiles)lastComponents=cache.next;
+      if(stats.tiles){lastComponents=cache.next;releaseUnused();}
       stats.ms=now()-t0-publishMs;
       return stats;
     }
@@ -3187,7 +3206,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(const d of diffs){const s=sessions.get(d.id);if(!s)continue;for(const k of d.remove)removeKey(s,k);addPack(s,d.pack);}
       },
       drop(ids){for(const id of ids)sessions.delete(id);order=order.filter(id=>sessions.has(id));},
-      clear(){sessions.clear();order=[];lastComponents=new Map();},
+      clear(){sessions.clear();order=[];lastComponents=new WeakMap();},
       run,takeChanged,tileRings,settledTile,tileBox,inWindow,viewRange,
       session:id=>sessions.get(id),
       ids:()=>[...sessions.keys()],

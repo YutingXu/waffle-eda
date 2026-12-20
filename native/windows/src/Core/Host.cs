@@ -472,7 +472,7 @@ namespace Waffle.Windows
                     if(!handled) Reply(id,null,"Project source and archive integration is unavailable.");
                     return;
                 case "butterDropTake": TakeTypedDrop(id,request); return;
-                case "updateCapability": case "installUpdate": UpdateAction(id, action, request); return;
+                case "readUpdateFile": case "updateCapability": case "installUpdate": UpdateAction(id, action, request); return;
                 case "workspaceWindow":
                     if (!ready || WorkspaceMessage == null) throw new HostError("Project windows need a ready native editor.");
                     var page = pageGeneration;
