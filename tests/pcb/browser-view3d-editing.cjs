@@ -236,12 +236,11 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     try { await open([part("a", 20, 20)], ["a"]); await drag(false, [20, 20], [5.23, 3.17]); const {x, y} = (await state()).items[0]; assert.ok(Math.abs(x - 25.23) < .08 && Math.abs(y - 23.17) < .08 && (x * 2 % 1 || y * 2 % 1), x + ", " + y); }
     finally { await page.evaluate(() => { WafflePCBEdit.setSnap("grid", true); WaffleNavHost.act("smart-guides"); }); }
   });
-  await check("a nudge while the pointer holds the part does nothing", async () => {
+  await check("a nudge while the pointer holds the part puts it back first", async () => {
     const nudge = () => page.evaluate(() => { const c = WaffleKeymap.command("nudge-right"); WaffleNavHost.executeKey(c.action, c.param); });
-    await open([part("a", 20, 20)], ["a"]); await drag(false, [20, 20], MOVE, [], async () => { await nudge(); await page.mouse.up(); await settled(); });
-    let s = await state(); assert.deepEqual([s.items[0].x, s.items[0].y, s.steps], [28, 23, 1]);
-    await open([part("a", 20, 20)], ["a"]); await act("move-object"); await page.mouse.click(...await at2([20, 20])); await page.mouse.move(...await at2([24, 22])); await nudge(); await page.mouse.click(...await at2([25, 22])); await frame();
-    s = await state(); assert.deepEqual([s.items[0].x, s.items[0].y, s.steps], [25, 22, 1]);
+    const nudged = async () => { const s = await state(); assert.deepEqual([s.items[0].x, s.items[0].y, s.steps, s.status], [20.5, 20, 1, "Move cancelled."]); };
+    await open([part("a", 20, 20)], ["a"]); await drag(false, [20, 20], MOVE, [], async () => { await nudge(); await page.mouse.up(); await settled(); }); await nudged();
+    await open([part("a", 20, 20)], ["a"]); await act("move-object"); await page.mouse.click(...await at2([20, 20])); await page.mouse.move(...await at2([24, 22])); await nudge(); await nudged();
   });
   await check("single-layer mode says what it deselects", async () => {
     await open([track("t", "", [10, 10], [20, 10]), {...track("u", "", [10, 14], [20, 14]), layer: "Bottom"}], ["t", "u"]);
@@ -273,7 +272,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
 }
 
 // What a drag takes hold of, and that the picture then shows the document.
-async function asDrawn({page, errors, frame, key, act, state, open, open3D, at3, settled, drag, turnView, pixel, lift, plain, check}) {
+async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2, settled, drag, turnView, pixel, lift, plain, check}) {
   const PLAIN = {...DEF, id: "plain"}, raised = part("a", 20, 20), boxed = part("g", 40, 20, {def: "plain"});
   const openBoth = async selected => { await open([raised, boxed], selected, [BODY, PLAIN]); await open3D(); };
   // The box each component is drawn in, once the view has caught up.
@@ -348,6 +347,40 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at3,
     for (const flip of [() => act("flip-side"), () => drag(true, [20, 20], MOVE, ["l"])]) {
       await open([item], ["a"], defs); await open3D(); await flip(); const [x, y, top] = await middle();
       assert.ok(Math.abs(x) < .02 && Math.abs(y) < .02 && top <= .05, [x, y, top].join());
+    }
+  });
+
+  // ---- what is under way when the view opens, and commands while a drag is held
+  const click = async p => { const q = await at2(p); await page.mouse.move(...q); await frame(); await page.mouse.click(...q); await frame(); };
+  const CORNERS = [[11, 30], [20, 30], [20, 36], [11, 36]], PADS = [[19, 20], [19, 26], [10, 26]];
+  // name: [the command, its clicks, what is added, what the status says]
+  for (const [name, [command, points, kind, says]] of Object.entries({
+    "a route": ["route", PADS, "track", /^Track placed/], "a line": ["pcb-line", CORNERS.slice(0, 3), "graphic", /^Line placed/], "a region": ["pcb-region", CORNERS, "polygon", /^Region placed/],
+    "a pour outline": ["polygon-pour", CORNERS, "polygon", /^Polygon pour placed/], "nothing laid": ["via", [], null, /^3D layout mode/]
+  })) await check("opening 3D keeps the laid work: " + name, async () => {
+    await page.evaluate(() => WaffleLazy.need(["WaffleRouter", "WafflePolygonPour"]));
+    await open([raised], [], [BODY]); await act(command); await page.waitForFunction(() => WaffleNavHost.tool() !== "select");
+    for (const p of points) await click(p);
+    assert.equal((await state()).steps, 0, "still under way"); await open3D();
+    const s = await state(), added = s.items.filter(i => i.id !== "a"); assert.equal(s.tool, "select"); assert.match(s.status, says);
+    if (kind) { assert.ok(added.length && added.every(i => i.kind !== "part"), JSON.stringify(added)); assert.equal(s.steps, 1); await act("undo"); }
+    assert.deepEqual(plain((await state()).items), plain([raised]));
+  });
+  await check("opening 3D puts a held object back", async () => {
+    await open([raised], ["a"], [BODY]); await act("move-object"); await click([20, 20]); await page.mouse.move(...await at2([30, 28])); await frame(); await open3D();
+    const s = await state(); assert.deepEqual([s.items, s.steps, s.tool], [[raised], 0, "select"]);
+  });
+  const HELD = [raised, part("b", 30, 20), part("c", 40, 30), track("ta", "A", [8, 20], [19, 20]), track("tb", "B", [21.5, 20], [25, 21], [29, 20])];
+  const COMMANDS = {Delete: () => key("Delete"), Cut: () => key(process.platform === "darwin" ? "Meta+x" : "Control+x"), Lock: () => act("lock"), "Align left": () => act("align-left"), Union: () => act("union-create")};
+  for (const [name, run] of Object.entries(COMMANDS)) await check(name + " during a drag acts on the board as it stood", async () => {
+    const same = items => plain(items).map(({unionId, ...i}) => ({...i, ...(unionId && {union: true})}));
+    await open(HELD, ["a", "b"], [BODY]); await run(); const want = await state(); assert.equal(want.steps, 1); assert.notDeepEqual(same(want.items), same(HELD));
+    for (const in3D of [false, true]) {
+      await open(HELD, ["a", "b"], [BODY]); if (in3D) await open3D();
+      await drag(in3D, [20, 20], MOVE, [], async () => { await run(); await page.mouse.up(); await settled(); });
+      const s = await state(), where = in3D ? "3D" : "2D"; assert.deepEqual(same(s.items), same(want.items), where); assert.equal(s.steps, 1, where); assert.match(s.status, /^Move cancelled\./, where);
+      if (in3D) { const boxes = await drawn(), parts = s.items.filter(i => i.kind === "part"); assert.deepEqual(Object.keys(boxes).sort(), parts.map(i => i.id).sort()); for (const i of parts) assert.ok(Math.abs((boxes[i.id][0] + boxes[i.id][3]) / 2 - i.x - .25) < .01 && Math.abs((boxes[i.id][1] + boxes[i.id][4]) / 2 + i.y) < .01, i.id + " is drawn where it is"); }
+      await act("undo"); assert.deepEqual(plain((await state()).items), plain(HELD), where + ": one undo");
     }
   });
 
