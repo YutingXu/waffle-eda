@@ -316,6 +316,8 @@ globalThis.WaffleAPI = (() => {
   // ------------------------------------------------------------ operations
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad"]);
   const FROZEN = new Set(["id", "kind"]);
+  // Fields of a component that say nothing about where its pins are.
+  const PART_NOTES = new Set(["ref", "value", "parameters", "dnp", "link", "refAt", "valueAt", "showRef", "showValue"]);
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   function jsonSafe(v, depth = 0) {
     if (depth > 32) throw Error("Values nest too deeply.");
@@ -346,6 +348,7 @@ globalThis.WaffleAPI = (() => {
     const writable = hit => {
       if (copyOnWrite && !hit.owned) {
         const original = hit.item;
+        if (hit.d.items[hit.at] !== original) hit.at = hit.d.items.indexOf(original);
         hit.item = hit.d.items[hit.at] = {...original}; hit.owned = true;
         if (moved) moved.set(original, hit);
       }
@@ -356,23 +359,57 @@ globalThis.WaffleAPI = (() => {
       if (!hit || removed.get(hit.d)?.has(op.id)) throw Error("Operation " + (n + 1) + " (" + op.op + "): object " + op.id + " does not exist.");
       return [hit.d, op.op === "remove" ? hit.item : writable(hit)];
     };
-    // Draft on copies of the wires, junctions and pin tags (power ports, ports, off sheet
-    // connectors and net labels: Waffle.pinTags) the shared transform can move.
-    // Schematic transforms and removals finish their wires once all operations are applied (WaffleWireEdit.finish).
-    const isolated = new Set(), movable = new Set(["wire", "junction", "power", "port", "offsheet", "netlabel"]), wired = new Map();
-    const WE = globalThis.WaffleWireEdit;
+    // Draft on copies of what a move can take along: everything on a sheet, and the dimensions of a board.
+    const isolated = new Set(), wired = new Map(), WE = globalThis.WaffleWireEdit;
+    function isolate(d) {
+      if (!copyOnWrite || isolated.has(d)) return;
+      for (const [at, item] of d.items.entries()) if (d.kind === "schematic" || item.dimension?.refs)
+        writable(where.get(item.id) || {d, item, at});
+      isolated.add(d);
+    }
+    // Removals, and the parts this transaction adds, finish their wires once all operations are applied (WaffleWireEdit.finish).
     const finishing = d => { let w = wired.get(d); if (!w) wired.set(d, w = {moved: [], before: []}); return w; };
-    function transform(d, item, change) {
-      if (copyOnWrite && d.kind === "schematic" && !isolated.has(d)) {
-        for (const [at, item] of d.items.entries()) if (movable.has(item.kind))
-          writable(where.get(item.id) || {d, item, at});
-        isolated.add(d);
-      }
-      const deleted = removed.get(d), contacts = deleted && d.items.filter(i => !deleted.has(i.id));
-      const w = d.kind === "schematic" && WE ? finishing(d) : null;
+    // A part this transaction adds to a sheet is still being placed: it takes its place as given.
+    function placeNew(d, item, change) {
+      isolate(d); drop(d);
+      const w = WE && finishing(d);
       if (w) w.before.push(...WE.wireSnapshot(d, defs, [item]));
-      const moved = A.transformPart(d, item, defs.get(item.def), change, undefined, {defs, query: contacts && (() => contacts)});
+      const moved = A.transformPart(d, item, defs.get(item.def), change, undefined, {defs});
       if (w) w.moved.push(...moved);
+    }
+    // Places, angles and sides of objects wait for an operation that may depend on them or for the end, then go to the
+    // one writer together, as one edit of them all would. A sheet's objects keep their wires and their nets.
+    const poses = new Map();
+    function pose(hit, change, n) {
+      const {d, item} = hit, list = poses.get(d) || poses.set(d, new Map()).get(d);
+      list.set(item.id, {item, n, to: {...list.get(item.id)?.to, ...change}});
+    }
+    function place() {
+      for (const [d, list] of poses) {
+        const E = globalThis.WafflePCBEdit, values = new Map([...list].map(([id, p]) => [id, p.to]));
+        if (!E) throw Error("Moving components is unavailable in this build.");
+        isolate(d); drop(d);
+        if (copyOnWrite && [...values.values()].some(to => to.side)) {
+          // A change of side writes the board's drawing records, and may restamp a mirrored footprint.
+          if (d.pcbDrawing) d.pcbDrawing = A.clone(d.pcbDrawing);
+          project.library.forEach((def, at, library) => { if (def.mirrorOf) defs.set(def.id, library[at] = {...def}); });
+        }
+        const [no] = E.applyField(d, project, values.keys(), "pose", undefined, defs, {values, includeLocked: true, split: false}).skipped;
+        if (no) throw Error(labelOf(list.get(no.id).n) + no.reason);
+        for (const {item, n} of list.values()) checkItem(d, item, n);
+      }
+      poses.clear();
+    }
+    const labelOf = n => "Operation " + (n + 1) + " (" + ops[n].op + "): ";
+    // Takes the removed objects off a document.
+    function drop(d) {
+      const ids = new Set(removed.get(d)), gone = ids.size ? d.items.filter(i => ids.has(i.id)) : [];
+      if (!gone.length) return;
+      if (d.kind === "schematic") {
+        for (const w of A.implicitPinWires(d, defs, gone, {selected: ids})) { ids.add(w.id); gone.push(w); }
+        if (WE) finishing(d).before.push(...WE.wireSnapshot(d, defs, gone));
+      }
+      d.items = d.items.filter(i => !ids.has(i.id));
     }
     // A one-item project validates a single object with the real rules, cheaply.
     const checkItem = (d, item, n) => {
@@ -386,9 +423,10 @@ globalThis.WaffleAPI = (() => {
     };
     ops.forEach((op, n) => {
       if (!plain(op)) throw Error("Operation " + (n + 1) + " is not an object.");
-      const label = "Operation " + (n + 1) + " (" + op.op + "): ";
+      const label = labelOf(n);
       switch (op.op) {
         case "add": {
+          place();
           const d = docFor(op.doc), item = op.item;
           if (!plain(item) || !jsonSafe(item)) throw Error(label + "the object must be plain JSON data.");
           if (!ITEM_KINDS.has(item.kind)) throw Error(label + "unknown object kind " + item.kind + ".");
@@ -401,7 +439,7 @@ globalThis.WaffleAPI = (() => {
             if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(def) : (def.name || def.id) + " is marked obsolete and cannot be placed."));
           }
           checkItem(d, copy, n);
-          where.set(copy.id, {d, item: copy, at: d.items.length, owned: true}); d.items.push(copy); added.push(copy.id);
+          where.set(copy.id, {d, item: copy, at: d.items.length, owned: true, fresh: true}); d.items.push(copy); added.push(copy.id);
           break;
         }
         case "remove": {
@@ -419,17 +457,32 @@ globalThis.WaffleAPI = (() => {
             const obsolete = targetDef && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(targetDef) : String(targetDef.state || "").trim().toLowerCase() === "obsolete");
             if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(targetDef) : (targetDef.name || targetDef.id) + " is marked obsolete and cannot be placed."));
           }
-          for (const [k, v] of Object.entries(op.set)) {
+          const hit = where.get(op.id), to = {}, part = item.kind === "part", sheet = d.kind === "schematic" && !hit.fresh && Number.isFinite(item.x);
+          const placed = part && d.kind === "pcb" ? ["x", "y", "angle", "mirror", "layer"] : !sheet ? [] : part ? ["x", "y", "angle", "mirror"] : ["x", "y", "angle"];
+          const set = Object.entries(op.set), rest = set.filter(([k]) => !placed.includes(k));
+          if (!rest.every(([k]) => part && PART_NOTES.has(k))) place();
+          for (const [k, v] of rest) {
             if (FROZEN.has(k)) throw Error(label + "the " + k + " of an object cannot change.");
             if (v === null || v === undefined) delete item[k]; else item[k] = JSON.parse(JSON.stringify(v));
           }
+          for (const [k, v] of set) if (placed.includes(k)) {
+            if (k === "mirror") to.mirror = !!v;
+            else if (k === "layer") to.side = v ?? "Top";
+            else {
+              to[k] = v ?? (k === "angle" ? 0 : null);
+              if (!Number.isFinite(to[k])) throw Error(label + k + " must be a number.");
+            }
+          }
+          if (Object.keys(to).length) pose(hit, to, n);
           checkItem(d, item, n);
           break;
         }
         case "move": {
           const [d, item] = found(op, n);
           if (!Number.isFinite(op.dx) || !Number.isFinite(op.dy)) throw Error(label + "dx and dy must be numbers.");
-          if (item.kind === "part") transform(d, item, {x: item.x + op.dx, y: item.y + op.dy});
+          const hit = where.get(op.id), [x, y] = item.points?.[0] || [item.x, item.y], was = poses.get(d)?.get(op.id)?.to;
+          if (d.kind === "schematic" ? !hit.fresh : item.kind === "part") pose(hit, {x: +((was?.x ?? x) + op.dx).toFixed(6), y: +((was?.y ?? y) + op.dy).toFixed(6)}, n);
+          else if (item.kind === "part") placeNew(d, item, {x: x + op.dx, y: y + op.dy});
           else A.moveItem(item, op.dx, op.dy);
           checkItem(d, item, n);
           break;
@@ -439,7 +492,8 @@ globalThis.WaffleAPI = (() => {
           if (item.kind !== "part") throw Error(label + "only components can be transformed.");
           const change = {};
           for (const k of ["x", "y", "angle"]) if (op.set?.[k] != null) { if (!Number.isFinite(op.set[k])) throw Error(label + k + " must be a number."); change[k] = op.set[k]; }
-          transform(d, item, change);
+          const hit = where.get(op.id);
+          if (d.kind === "schematic" && hit.fresh) placeNew(d, item, change); else pose(hit, change, n);
           checkItem(d, item, n);
           break;
         }
@@ -485,15 +539,8 @@ globalThis.WaffleAPI = (() => {
         default: throw Error(label + "unknown operation.");
       }
     });
-    for (const [d, ids] of removed) {
-      const drop = new Set(ids);
-      if (d.kind === "schematic" && A.implicitPinWires) {
-        const gone = d.items.filter(i => ids.has(i.id));
-        for (const w of A.implicitPinWires(d, defs, gone, {selected: ids})) drop.add(w.id);
-      }
-      if (d.kind === "schematic" && WE) finishing(d).before.push(...WE.wireSnapshot(d, defs, d.items.filter(i => drop.has(i.id))));
-      d.items = d.items.filter(i => !drop.has(i.id));
-    }
+    place();
+    for (const d of removed.keys()) drop(d);
     for (const [d, w] of wired) { const kept = new Set(d.items); WE.finish(d, defs, w.moved.filter(i => kept.has(i)), {beforePolys: w.before}); }
     try { if (!copyOnWrite) A.validate(project); }
     catch (e) { throw Error("The edit would leave the project invalid: " + e.message); }

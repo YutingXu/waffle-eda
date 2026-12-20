@@ -46,6 +46,8 @@ await api.transaction("Widen VIN", tx => {
 });
 ```
 
+On a schematic, `move`, `transform` and an `update` of `x`, `y`, `angle` or `mirror` follow the rules of a drag: the wires follow, and the transaction is refused, with the reason, when a net would change. Moves that follow each other are judged together, so move a group in one transaction, and redraw a wire after the move rather than before it. An object the same transaction adds takes its place as given. On a board, `update` with `layer` turns a component over as Flip does.
+
 Each operation is checked against the model, and the whole project is validated afterwards; if anything is wrong, nothing changes and the error names the operation. Code-bearing project fields (`extensions`, `scripts`) can never be written.
 
 ## Output
