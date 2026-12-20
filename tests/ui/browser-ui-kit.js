@@ -695,6 +695,21 @@ async function touchTargets(page) {
   assert.deepEqual(at.reach, {nav:"none", strip:"none", handBuilt:"none", handBuiltMargin:"0px"}, "and no room or reach there");
   if (at.project) assert.deepEqual(at.project, ["44px", "0px"], "the Projects panel's actions keep their own 44 px hit areas");
   await page.evaluate(() => { window.touchFrame.remove(); window.handBuilt.remove(); document.removeEventListener("click", window.tapListener, true); });
+
+  // A modified shortcut puts Add and Reset in separate action groups so only Add hides on desktop.
+  await page.evaluate(() => {
+    WaffleKeymap.replaceBinding("save", 0, "Mod+Alt+F7");
+    WaffleNavHost.act("keyboard-shortcuts");
+  });
+  const row = page.locator('.keymap-dialog [data-command="save"]'), add = row.locator(".km-add");
+  await add.scrollIntoViewIfNeeded();
+  const box = await add.boundingBox();
+  await page.touchscreen.tap(mid(box), box.y + box.height / 2);
+  assert.equal(await row.getAttribute("data-state"), "recording", "the centre of Add starts recording and leaves the user binding intact");
+  await page.keyboard.press("Escape");
+  await row.getByRole("button", {name:"Reset Save project"}).tap();
+  assert.equal(await page.evaluate(() => WaffleKeymap.isModified("save")), false);
+  await page.keyboard.press("Escape");
 }
 
 // The same pairings as the owner sees them: rendered pixels at device scale 2. The engine paints boxes and text on whole
