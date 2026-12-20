@@ -240,6 +240,10 @@ globalThis.WaffleMergeUI = (() => {
       const open_ = result.conflicts.filter(c => !choices[c.id]).length;
       if (open_ && !G.confirm?.(open_ + (open_ === 1 ? " conflict is" : " conflicts are") + " unresolved and will keep our version. Apply anyway?")) return;
       const project = resolved();
+      // A merge that brings in a released revision seals Undo when it applies: said before, in its own confirmation.
+      const sealing = G.WaffleRevisions?.releasesAdded?.(host.project().revisions, project.revisions) ?? [];
+      if (sealing.length && !await G.WaffleShell.confirm((await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing),
+        {title:"Apply the merge?", confirmLabel:"Apply merge"})) return;
       if (o.active) {
         try {
           const P = await G.WaffleLazy.need("WaffleProposal");

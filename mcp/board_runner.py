@@ -64,6 +64,7 @@ MODULES = ModuleTable({
     "link-record": _app("kernel/records/link-record", "uuid-v7"),
     "datasheet-record": _app("kernel/records/datasheet-record"),
     "links": _app("packages/slides-views/links", "link-record", "model", "hierarchy", "datasheet-record", "design-query-record", "calculation-records"),
+    "format-2-upgrades": _app("kernel/format2/format-2-upgrades", "format-2-codec"),
     "format-2-model": _app("kernel/format2/format-2-model", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
     "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),
@@ -72,7 +73,7 @@ MODULES = ModuleTable({
     "base64": _app("shared/encoding-crypto/base64"),
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "base64"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
-    "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure"), False),
+    "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
     "collab-crdt": _app("kernel/collab/collab-crdt", "geometry"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before

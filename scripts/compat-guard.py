@@ -46,7 +46,7 @@ def folder_state():
                 model[model.index("const ITEM_KINDS"):model.index("const SOURCE_DOCUMENT")],
                 query_record[query_record.index("const languageVersion"):query_record.index("const quote")],
                 model[model.index("const scopeFields"):model.index("function outputDefaults(")],
-                model[model.index("function manifest(file)"):model.index("function archiveDesign(")], upgrades]
+                model[model.index("function manifest(file)"):model.index("function assignMissingIds(")], upgrades]
     source = re.sub(r"//[^\n]*", "", "\n".join(contract))
     files = sorted(p for p in NATIVE_CORPUS.rglob("*") if p.is_file()) + [NATIVE_VECTOR]
     return {"version": version.group(1), "contract": sha(re.sub(r"\s+", "", source)),
