@@ -3447,7 +3447,7 @@ globalThis.WaffleRules = (() => {
     const calcRules=book?copyRules(book.list.filter(r=>r.type===P.CALCULATION)):[],calcDefaults={...book?.calculationTolerances};
     let calcBase=copyRules(calcRules),calcDefaultsBase={...calcDefaults},calcLoading=null;
     let extrasBase=JSON.stringify([...extras]),ercBase=JSON.stringify(ercWork),sourceAdoption=null;
-    let working=migrate(stored(doc,project)),baseline=JSON.stringify(working),savedWorking=baseline;
+    let working=migrate(stored(doc,project)),baseline=JSON.stringify(working);
     const readCheckSel=src=>({
       batch:new Set(Array.isArray(src?.batch)?src.batch:[]),
       online:new Set(Array.isArray(src?.online)?src.online:[])
@@ -3527,7 +3527,7 @@ globalThis.WaffleRules = (() => {
     const status={get textContent(){return said;},set textContent(t){said=t||"";paintStatus();}};
     const feedback={get textContent(){return failed;},set textContent(t){failed=t||"";paintStatus();}};
     const report=e=>{feedback.textContent=e?.message||String(e||"");};
-    const safe=fn=>async(...a)=>{try{feedback.textContent="";await fn(...a);}catch(e){report(e);}};
+    const safe=fn=>async(...a)=>{try{feedback.textContent="";return await fn(...a);}catch(e){report(e);return false;}finally{sync();}};
     const rulesOf=type=>working.list.filter(r=>r.type===type).sort((a,b)=>a.priority-b.priority);
     const byId=id=>working.list.find(r=>r.id===id);
     // Scopes that match no object on this board (rule id -> ["scope" | "scope2"]), recomputed
@@ -3955,7 +3955,7 @@ globalThis.WaffleRules = (() => {
         onRestoreError:m=>{if(m){if(!feedback.textContent)report(Error(m));}else feedback.textContent="";},
         prior:()=>{const ui=globalThis.WaffleNumericFields, k=ui.key(target);return fieldDrafts.has(k)?fieldDrafts.get(k).entry:ui.stored(project,target);},
         stage:entry=>{const ui=globalThis.WaffleNumericFields,k=ui.key(target);
-          if(entry || ui.stored(project,target))fieldDrafts.set(k,{target,entry});else fieldDrafts.delete(k);}
+          if(entry || ui.stored(project,target))fieldDrafts.set(k,{target,entry});else fieldDrafts.delete(k);sync();}
       });
     }
     function lengthInput(r,f,target,key,label,inherit,path=[key]){
@@ -4296,7 +4296,8 @@ globalThis.WaffleRules = (() => {
         if(nextCheckSel)doc.ruleCheckSelection=nextCheckSel;
         else delete doc.ruleCheckSelection;
       };
-      if(limitsChanged||sourcesChanged||calculationChanged||fieldDrafts.size||checkSelChanged)ctx.edit(()=>{
+      const changed=limitsChanged||sourcesChanged||calculationChanged||fieldDrafts.size||checkSelChanged;
+      if(changed&&ctx.edit(()=>{
         let adopted;
         if(sourcesChanged){
           const positions=sourcePositions(sources);
@@ -4330,10 +4331,10 @@ globalThis.WaffleRules = (() => {
         }
       // The rule book, the board's own fields (its source rules, its stored copper's signature), what was
       // typed in the fields and, on the other boards, what a rule edit writes: no object's content.
-      },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}]);
+      },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}])===false)return false;
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
-      baseline=json;savedWorking=JSON.stringify(working);extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
+      baseline=json;savedDraft=snapshot();extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
     }
     // ---- project rule fields: severity, and (with several boards) the boards a rule applies to
     function v3Fields(r){
@@ -4462,20 +4463,16 @@ globalThis.WaffleRules = (() => {
     footer.append(footStart,footEnd);
     // What Save would write: the rules, their project fields, the schematic and calculation rules, the check selection,
     // adopted source rules and typed field values.
-    const unsaved=()=>JSON.stringify(working)!==savedWorking||JSON.stringify([...extras])!==extrasBase||JSON.stringify(ercWork)!==ercBase||
-      JSON.stringify(normalizeCheckSel(checkSel))!==checkSelBase||sources!==openedSources||fieldDrafts.size>0||
-      JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
-    // The tab's ×: a clean editor closes; one with unsaved changes asks the app's question, Don't save · Cancel · Save.
-    const canClose=()=>{
-      if(!unsaved())return true;
-      globalThis.WaffleLazy.need("WaffleDocTabs").then(T=>T.askSave("Rules and constraints")).then(choice=>{
-        if(choice==="save")return safe(saveRules)();
-        if(choice==="discard"&&d.open)d.close();
-      },report);
-      return false;
-    };
-    // A document tab in the active pane (doc-views.js), as the user chose: Escape shows the canvas again, its × closes the tab.
+    const snapshot=()=>JSON.stringify([working,[...extras],ercWork,normalizeCheckSel(checkSel),sources===openedSources?null:sources,
+      [...fieldDrafts],calcRules,calcDefaults]);
+    let savedDraft=snapshot();
     const tabbed=!!(V&&globalThis.document&&ctx.tab!==false);
+    const guard=tabbed&&WaffleLeaveProject.editor(d,{name:()=>"Rules and constraints",reveal:()=>V.show("rules"),save:safe(saveRules),
+      state(){const now=snapshot();return now!==savedDraft||globalThis.WaffleNumericFields?.pending(d)?now:null;}});
+    const canClose=()=>{if(!d.unsaved())return true;guard.tryClose().catch(report);return false;};
+    function sync(){if(guard&&d.open)guard.sync();}
+    // Controls can repaint the pane in their handlers. Observe the result even if the target was removed.
+    for(const event of ["change","click","input"])d.addEventListener(event,()=>queueMicrotask(sync),true);
     d.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();if(tabbed)V.hide("rules");else d.close();}});
     d.append(head,body,footer);
     d.addEventListener("close",()=>{
@@ -4488,8 +4485,7 @@ globalThis.WaffleRules = (() => {
       openEditor=null;
       if(tabbed)V.close("rules");
     },{once:true});
-    // unsaved: what a project switch's or Install update's question reads (leave-project.js, through doc-views.js).
-    if(tabbed)V.open("rules",{title:"Rules and constraints",icon:"book",mount:box=>box.append(d),canClose,unsaved,onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
+    if(tabbed)V.open("rules",{title:"Rules and constraints",icon:"book",mount:box=>box.append(d),canClose,onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
     else if(ctx.section==="checks")sel={kind:"checks"};
     globalThis.WaffleShell?.adoptDialog?.(d,{defaultAction:false});

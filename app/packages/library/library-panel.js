@@ -2160,7 +2160,7 @@ globalThis.WaffleLibrary = (() => {
     let report = null;
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
     const touched = [];
-    try { ctx.edit(() => { report = replaceDef(project, def, {...o, touched}); }, undefined, () => touched); }
+    try { if (ctx.edit(() => { report = replaceDef(project, def, {...o, touched}); }, undefined, () => touched) === false) return null; }
     catch (e) { ctx.info?.(e.message); return null; }
     ctx.info?.(updateMessage(def, report) + (report.warnings.length ? " · " + report.warnings[0] : ""));
     panel?.render?.();

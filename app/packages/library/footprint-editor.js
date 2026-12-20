@@ -64,38 +64,11 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     if (close) c.closePath();
   }
-  // One way to leave an editor with unsaved changes, whatever leaves it (Cancel, Escape, the tab's ×, Re-open in IPC
-  // wizard…, a project switch or close): the app's save question for its name(), Don't save · Cancel · Save, where
-  // Save runs save(). settle() resolves true when the editor may go (nothing unsaved, saved, or the changes dropped)
-  // and false when the user kept it. reveal() shows a tab editor before a project switch asks about it.
-  let editors = 0;
   function createHistory({snapshot, restore, refresh, dlg, name, save, reveal}) {
     const undo = [], redo = [];
-    let saved = snapshot(), discarded = null;
-    const unsaved = () => { const s = snapshot(); return s !== saved && s !== discarded; };
-    // "Don't save" holds for the state it was asked about: an edit made while the question was open asks again (a
-    // project switch's ready() asks every participant again; a close checks before it closes).
-    const settle = async () => {
-      if (!unsaved()) return true;
-      const asked = snapshot(), choice = await (await globalThis.WaffleLazy.need("WaffleDocTabs")).askSave(name());
-      if (choice === "save") return save() !== false;
-      if (choice === "discard") discarded = asked;
-      return choice === "discard";
-    };
-    const tryClose = async () => { if (await settle()) { if (unsaved()) return tryClose(); dlg.close(); } };
-    // A tab editor is asked by every project switch through this participant (the tab's own synchronous check,
-    // WaffleDocViews' "editor-tabs", passes: mayDiscard below). It answers only while the editor is live: closing
-    // the tab removes it and closes it at once, and its "close" event comes a task later. A dialog editor is modal
-    // and is no participant, as on main.
-    const live = () => dlg.open && dlg.isConnected;
-    const leave = reveal && WaffleLeaveProject.register("library-editor:" + ++editors, {order: "tabs",
-      unsaved: t => !t.sameProject && !t.inactive && live() && unsaved(), label: () => name(),
-      ask: t => t.sameProject || t.inactive || !live() || !unsaved() || (reveal(), settle()),
-      keep: () => { discarded = null; }});
-    if (leave) dlg.addEventListener("close", leave, {once: true});
-    dlg.requestClose = () => tryClose();
-    // A tab's own project-switch check (the Library's mayDiscard) passes: the participant above asks instead.
-    Object.assign(dlg, {unsaved, mayDiscard: () => true, keepDraft: () => { discarded = null; }});
+    let saved = snapshot();
+    const {tryClose, settle, sync} = WaffleLeaveProject.editor(dlg, {name, save, reveal,
+      state() { const s = snapshot(); return s === saved ? null : s; }});
     return {
       undo, redo,
       push(before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; },
@@ -112,7 +85,7 @@ globalThis.WaffleFootprintEditor = (() => {
         to.push(snapshot());
         restore(from.pop());
       },
-      isDirty: () => snapshot() !== saved,
+      refreshSaveButton(button) { button.textContent = sync() ? "Save •" : "Save"; },
       markSaved() { saved = snapshot(); },
       tryClose, settle
     };
@@ -2585,7 +2558,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       heading();
-      saveButton.textContent = hist.isDirty() ? "Save •" : "Save"; // the unsaved mark, in the dialog and in the tab
+      hist.refreshSaveButton(saveButton);
       syncPlaceButton(placeButton, isObsolete(draft));
       invalidate3D();
       rebuildLayerToggles();
@@ -2602,9 +2575,9 @@ globalThis.WaffleFootprintEditor = (() => {
     function save(place) {
       const def = build();
       if (!validateSave(def, place, hint, WaffleLibrary)) return false;
+      if (ctx.commit?.(def, place) === false) return false;
       hist.markSaved();
       dlg.close();
-      ctx.commit?.(def, place);
       if (stepTranslation && (def.footprint.model3d?.stepText === stepTranslation.text || def.footprint.bodyModels?.some(m => m.stepText === stepTranslation.text)))
         globalThis.WaffleNavHost?.showImportReport?.(stepTranslation.result, [], [def.footprint.model3d?.file || def.footprint.bodyModels?.at(-1)?.file || "model.step"]);
     }

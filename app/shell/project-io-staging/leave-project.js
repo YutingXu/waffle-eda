@@ -63,6 +63,58 @@ globalThis.WaffleLeaveProject = (() => {
       commit(t) { if (t.answers.has(name)) discard?.(t); }});
   }
 
+  // An editor's own close and the window/project close use the same question. Saving the tab
+  // can itself dirty the project. A discard lasts only for this draft and this attempt to leave.
+  let editors = 0;
+  function editor(dialog, {name, state, save, reveal}) {
+    const id = "editor:" + ++editors;
+    let dirty = false, typing = null;
+    const unsaved = () => !!typing?.isConnected || state() != null;
+    const notify = () => G.WaffleNavHost.syncHostDirty();
+    function sync() {
+      const next = unsaved();
+      if (dirty !== next) { dirty = next; if (reveal) notify(); }
+      return next;
+    }
+    function settle(answers = new Map()) {
+      typing?.blur();
+      const asked = state();
+      if (asked == null || answers.get(id) === asked) return true;
+      reveal?.();
+      return G.WaffleLazy.need("WaffleDocTabs").then(T => T.askSave(name())).then(async choice => {
+        if (choice === "save") return await save() !== false;
+        if (choice !== "discard") return false;
+        answers.set(id, asked);
+        return true;
+      });
+    }
+    async function tryClose() {
+      const answers = new Map();
+      while (await settle(answers)) {
+        if (!dialog.open) return;
+        const now = state();
+        if (now == null || now === answers.get(id)) { dialog.close(); return; }
+      }
+    }
+    dialog.requestClose = tryClose;
+    dialog.unsaved = unsaved;
+    if (reveal) {
+      const live = t => !t.sameProject && !t.inactive && dialog.open && dialog.isConnected;
+      const off = register(id, {order: "tabs", label: name,
+        unsaved: t => live(t) && unsaved(), ask: t => !live(t) || settle(t.answers)});
+      // A text field may write its value only on blur, after the native quit request.
+      dialog.addEventListener("input", e => {
+        if (e.target === G.document.activeElement && e.target.matches("input:not([type=checkbox]),textarea")) {
+          typing = e.target;
+          sync();
+        }
+      }, true);
+      dialog.addEventListener("focusout", e => { if (typing === e.target) { typing = null; sync(); } }, true);
+      dialog.addEventListener("close", () => { off(); notify(); }, {once: true});
+    }
+    return {tryClose, settle, sync};
+  }
+
   // Standard Save / Don’t save / Cancel prompt shared by Close Project and native window close. Resolves "Save",
   // "Don’t Save" (the value its callers compare, whatever the label says), "Cancel" or null. Focus starts on Cancel.
   async function confirmSave(name) {
@@ -164,5 +216,5 @@ globalThis.WaffleLeaveProject = (() => {
     discard: () => { for (const {dialog} of notebookDialogs()) try { dialog.close(); } catch { /* already closed */ } }
   });
 
-  return Object.freeze({begin, unsaved, holding, register, draft, same, order, notebookDialogs, confirmSave});
+  return Object.freeze({begin, unsaved, holding, register, draft, editor, same, order, notebookDialogs, confirmSave});
 })();

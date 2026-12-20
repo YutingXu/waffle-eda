@@ -971,7 +971,7 @@ namespace Waffle.Windows
         public void SaveForUpdate(Action<bool> done)
         {
             if (!Dirty || editorFailed) { done(true); return; }
-            if (!ready || foreignImportId != null || closeAfterSave != null || savedForUpdate != null) { done(false); return; }
+            if (!ready || editorDirty || foreignImportId != null || closeAfterSave != null || savedForUpdate != null) { done(false); return; }
             savedForUpdate = done;
             Command("save-for-close");
         }

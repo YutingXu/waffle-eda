@@ -167,9 +167,10 @@
   const entryDirty=e=>workspace.entryDirty(e,dirty);
   const hasAnyDirty=()=>workspace.hasAnyDirty(dirty);
   function syncHostDirty(){
-    const anyDirty=hasAnyDirty();
+    if(!globalThis.WaffleHost?.setDirty)return;
+    const editors=!!globalThis.WaffleLeaveProject.unsaved(navHost,{reason:"close",settled:true});
     const titleName=starter&&workspaceProjects.length===1?null:project.name;
-    globalThis.WaffleHost?.setDirty?.(anyDirty,titleName);
+    globalThis.WaffleHost.setDirty(hasAnyDirty()||editors,titleName,editors);
   }
   function notifyGitBindingChanged(fromSave=false){
     if(typeof CustomEvent==="function")globalThis.dispatchEvent?.(new CustomEvent("atrium-git-binding",{detail:{fromSave}}));
