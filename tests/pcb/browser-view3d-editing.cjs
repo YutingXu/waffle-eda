@@ -173,6 +173,8 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     await page.mouse.click(...await at3([20, 20])); assert.deepEqual((await state()).selection.sort(), ["a", "b"]);
     await page.mouse.click(...await at3([45, 20])); assert.deepEqual((await state()).selection, ["c"]);
     await page.keyboard.down("Control"); await page.mouse.click(...await at3([30, 20])); await page.keyboard.up("Control"); assert.deepEqual((await state()).selection.sort(), ["a", "b", "c"]);
+    const shiftClick = async p => { await page.keyboard.down("Shift"); await page.mouse.click(...await at3(p)); await page.keyboard.up("Shift"); return (await state()).selection.sort(); };
+    assert.deepEqual(await shiftClick([20, 20]), ["c"], "the union goes as a whole"); assert.deepEqual(await shiftClick([30, 20]), ["a", "b", "c"], "and comes as a whole");
     await page.evaluate(() => WafflePCBEdit.setFilter("parts", false));
     try { await page.mouse.click(...await at3([45, 20])); assert.deepEqual((await state()).selection, []); } finally { await page.evaluate(() => WafflePCBEdit.setFilter("parts", true)); }
   });
@@ -340,6 +342,18 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     const a = (await state()).items.find(i => i.id === "a"); assert.ok(Math.abs(a.bodies3d[0].maxZ - 2 - (start.g[5] - start.a[5])) < 1e-3, JSON.stringify([a.bodies3d[0], start]));
   });
 
+  await check("Snap face takes no face from a picture that is behind the board", async () => {
+    await openBoth([]); const {a} = await drawn(); await turnView(0, 90); await act("view3d-snap-face"); const at = await pixel([(a[0] + a[3]) / 2, (a[1] + a[4]) / 2, a[5]]);
+    // The edit and the click come in one task, so the view has not drawn the part where it now is.
+    await page.evaluate(([x, y]) => {
+      const part = WaffleNavHost.doc().items.find(i => i.id === "a"), canvas = [...Waffle3D.viewers.values()][0].canvas;
+      WaffleNavHost.edit(() => { part.y += 10; }, "Move", [part]);
+      for (const type of ["pointerdown", "pointerup"]) canvas.dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 1, pointerType: "mouse", button: 0, buttons: type === "pointerdown" ? 1 : 0, clientX: x, clientY: y}));
+    }, at);
+    assert.match((await state()).status, /still catching up/); const moved = (await drawn()).a; assert.ok(Math.abs(moved[1] - a[1] + 10) < .01);
+    await page.mouse.click(...await pixel([(moved[0] + moved[3]) / 2, (moved[1] + moved[4]) / 2, moved[5]])); assert.match((await state()).status, /^Source face picked on a/);
+    await key("Escape"); await key("Escape");
+  });
   // The script's edit stays, and the part goes back to where the board has it: the 3D view has let go of it.
   for (const keys of [[], ["Space"], ["l"]]) await check("a script's edit during a 3D drag cancels it, after " + (keys.join() || "a move"), async () => {
     const routed = track("ta", "A", [8, 20], [19, 20]), items = [raised, part("c", 40, 30), routed];
