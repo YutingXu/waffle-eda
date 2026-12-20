@@ -1,7 +1,7 @@
 "use strict";
 // One property, every route: Properties (one and several), the List, Find and Replace and the edit_components
-// command set the same thing on the same object, refuse the same things for the same reason, and leave a locked
-// object alone. Then what fabrication sees of the edits that once made a wrong board.
+// command set the same thing on the same object, refuse the same things for the same reason, and leave alone
+// what a lock holds. Then what fabrication sees of the edits that once made a wrong board.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
   "erc", "legacy-command-contract", "commands-headless", "zip", "fab-outputs"])
@@ -167,15 +167,16 @@ for (const row of TABLE) for (const route of Object.keys(ROUTES)) {
   for (const locked of [false, true]) check([row.on, row.key + " = " + row.value, route, locked ? "locked" : "unlocked"].join(" · "), () => {
     const s = scene(row.on, locked), was = A.clone(s.own), said = ROUTES[route](s, row), is = s.d.items.find(i => i.id === "own");
     const want = {...was};
-    if (!locked) for (const [k, v] of Object.entries(row.becomes || {})) if (v === undefined) delete want[k]; else want[k] = v;
+    const held = locked && A.locks.holds(row.key.split(".")[0]);
+    if (!held) for (const [k, v] of Object.entries(row.becomes || {})) if (v === undefined) delete want[k]; else want[k] = v;
     assert.deepEqual(is, want);
-    if (locked) assert.match(said, /is locked/);
+    if (held) assert.match(said, /is locked/);
     else if (row.refused) assert.match(said, row.refused);
     else if (row.told) assert.match(said, row.told);
     else assert.equal(said, "");
   });
 }
-// Unlocking is the one edit a locked object takes.
+// Unlocking is an edit a locked object always takes.
 for (const [name, set] of [["Properties", s => E.setField(host(s), [s.own], "locked", false)], [LIST, s => L.apply(s.d, s.defs, ["own"], "locked", "No")]])
   check("unlock · " + name, () => { const s = scene(name === LIST ? "symbol" : "via", true); set(s); assert.equal("locked" in s.own, false); });
 check("an unknown power-port style names the styles", () => {

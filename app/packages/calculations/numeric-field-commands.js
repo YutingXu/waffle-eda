@@ -100,7 +100,7 @@
     if (!found) return issue("missing","This numeric field is unavailable.");
     return {ok:true, target, spec:found.spec, value:N().readValue(found.at) ?? null,
       binding:N().stored(project,target) ?? null, diagnostic:N().issue(project,target) ?? null,
-      writable:N().writeAllowed(project,found.at.owner,found.at.doc)};
+      writable:N().writeAllowed(project,found.at.owner,found.at.doc,null,target)};
   }
 
   function setField(scope, path, object, field, next) {
@@ -153,13 +153,13 @@
     const refuse = (code,message) => ({result:issue(code,message,source),ops:[]});
     if (!found) return refuse("missing","This numeric field is unavailable.");
     const {at,spec} = found, before = N().readValue(at), binding = N().stored(project,target);
-    if (!N().writeAllowed(project,at.owner,at.doc)) return refuse("read_only","This numeric field is read-only.");
+    if (!N().writeAllowed(project,at.owner,at.doc,null,target)) return refuse("read_only","This numeric field is read-only.");
     const result = await N().evaluate(source,{...spec,target,locals:()=>N().geometryLocals(at.owner,at.doc.id)},evalOptions(context,target));
     if (!result.ok) return {result,ops:[]};
     const now = N().locate(project,target);
     if (context.isCurrent?.() === false || !now || now.owner !== at.owner || !Object.is(N().readValue(now),before) ||
         binding !== N().stored(project,target)) return refuse("stale","This numeric field changed during evaluation.");
-    if (!N().writeAllowed(project,now.owner,now.doc)) return refuse("read_only","This numeric field is read-only.");
+    if (!N().writeAllowed(project,now.owner,now.doc,null,target)) return refuse("read_only","This numeric field is read-only.");
     let diagnostic;
     const candidate = {entry:{target,omitZero:spec.omitZero},at,value:result.value};
     const [accepted] = N().validateChanges(project,[candidate],(_,message)=>{diagnostic=message;});
@@ -181,7 +181,7 @@
     const {project} = context, found = await getTarget(project,target);
     if (!found) return {result:issue("missing","This numeric field is unavailable."),ops:[]};
     const {at} = found;
-    if (!N().writeAllowed(project,at.owner,at.doc))
+    if (!N().writeAllowed(project,at.owner,at.doc,null,target))
       return {result:issue("read_only","This numeric field is read-only."),ops:[]};
     return {result:{ok:true, value:N().readValue(at) ?? null},ops:bind(project,target,null)};
   }

@@ -1181,6 +1181,7 @@ globalThis.WaffleSchObjects = (() => {
   // entries that no longer match a port. Returns {added, unmatched}.
   // touched (optional): a list that receives the symbol and the wires that followed its entries.
   function syncEntries(symbol, child, parent, defs = new Map(), touched) {
+    A.locks.automatic("synced");
     const ports = portsOf(child), names = new Set(ports.map(p => p.name));
     let added = [];
     const changed = withEntryWires(parent, defs, symbol, () => {

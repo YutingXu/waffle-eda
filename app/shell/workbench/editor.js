@@ -632,7 +632,7 @@
   function announceChange(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{followJournal();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch};
+  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
@@ -1173,14 +1173,33 @@
     const prior=scope?.previous,amending=!!(prior&&prior.project===project&&prior.step===history.at(-1)&&prior.revision===revision&&!future.length);
     try{return applyEdit(fn,label,touched,amending,scope);}finally{resume?.();}
   }
+  // The locked objects (Waffle.locks) an edit changed since `before`, its snapshot. hint: what it declared. Until the
+  // undo store has loaded, the snapshot's own text has the objects as they were.
+  function lockBroken(before,hint){
+    const changes=UNDO?UNDO.lockedChanges(hint):before.project.includes('"locked":true')?A.locks.changes(A.locks.held(JSON.parse(before.project)),project):[];
+    return changes.length?A.locks.refused(changes):[];
+  }
+  // Says which locked objects refused an edit, once it is back as it was, and again when the command that made the
+  // edit has finished: most commands report what they did without asking whether it was accepted.
+  function sayLocked(items){
+    if(!pcbEdit||pcbEdit.guardLocked(items.map(i=>i.id)))info(A.locks.message(items));
+    setTimeout(()=>info(A.locks.message(items)));
+  }
+  // For work that edits the project outside applyEdit (a drag, a placement), before it settles and is recorded:
+  // puts it back as it was at `before`, with the reason, when it changed a locked object.
+  function rejectLocked(before,hint){
+    const broken=lockBroken(before,hint);if(!broken.length)return false;
+    project=UNDO?UNDO.reject(before):revive(before);refreshDefs();invalidateViews(doc());refresh();sayLocked(broken);return true;
+  }
   // A second window's last edit: settles once the refresh that holds it shows, or false when it was refused.
   let submitted=null;
   function applyEdit(fn,label,touched,amending,scope){
     const mirror=mirrorWorkspace();
     if(mirror){
-      const state=snapshot();let after;
-      try{fn();after=mirror.copyProject(project);}
+      const state=snapshot(),d0=doc();let after,broken;
+      try{fn();broken=lockBroken(state,hintOf(touched,d0,{library:[]}));after=mirror.copyProject(project);}
       finally{project=UNDO?.reject(state)??revive(state);current=state.current;refreshDefs();refresh();}
+      if(broken.length){sayLocked(broken);return false;}
       const shown=new Promise(resolve=>{const off=navHost.on("replace",()=>{off();resolve(true);});});
       submitted=mirror.submit(project,after,label).then(sent=>sent!==false&&shown,e=>{info(e.message);return false;});return true;
     }
@@ -1199,6 +1218,9 @@
     const apply=()=>{
       fn();
       if(typeof touched==="function")touched=touched();
+      // Checked before the edit settles: what settling does to a locked object follows from the edit.
+      const broken=lockBroken(before,hintOf(touched,d0,{library:[]}));
+      if(broken.length){blocked.locked=broken;throw blocked;}
       globalThis.WaffleNumericFields?.capture(project);
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
@@ -1219,7 +1241,7 @@
     };
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
-    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,retuned,chExtra)});
     chNote(chNotes.join(" "));
@@ -1793,9 +1815,9 @@
       let made;if(plan.changed)edit(()=>{made=plan.apply();},undefined,()=>made);info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
-    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());checkpoint(undefined,undefined,undefined,!!opts?.amend);const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=repeatsPlacing();if(repeat)repeat.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
+    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());const before=snapshot(),part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=repeatsPlacing();if(repeat)repeat.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};chSettle(placed);if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
+      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};if(rejectLocked(before,placed))return;checkpoint(before,undefined,undefined,!!opts?.amend);chSettle(placed);if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -2960,7 +2982,7 @@
       const hint={doc:doc(),items:[d.item]};drag=null;
       if(d.before){
         if(cancel){project=revive(d.before,hint);refreshDefs();invalidateViews(doc());refresh();if(fieldSel)fieldSel={...fieldSel};}
-        else{
+        else if(!rejectLocked(d.before,hint)){
           // Settled first, so the check for no change (which records the step) sees what settling changed.
           chSettle(hint);const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
           if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
@@ -3004,19 +3026,22 @@
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
         const moved=[...follow,...schAuto];
+        if(d.segment)A.locks.automatic("attached",(d.segment.followers||[]).map(f=>f.wire));
         const named=routed===false?undefined:dragHint(routed,moved,{},d);
-        const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
-        const ch=chSettle(hint);
-        if(ch.length)invalidateViews(doc(),ch);
-        // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
-        const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
-        // A pointer move names its own step.
-        if(d.kind==="move"&&!d.sticky)UNDO?.action(d.segment?"drag-object":"move-selection");
-        if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
-        else{
-          // (The move is done: an edit that follows from it is one of its own and does not put it back.)
-          const was=clearing;clearing=true;
-          try{checkpoint(d.before);change({undoRecorded,touched:hint});}finally{clearing=was;}
+        if(!rejectLocked(d.before,named)){
+          const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
+          const ch=chSettle(hint);
+          if(ch.length)invalidateViews(doc(),ch);
+          // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
+          const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
+          // A pointer move names its own step.
+          if(d.kind==="move"&&!d.sticky)UNDO?.action(d.segment?"drag-object":"move-selection");
+          if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
+          else{
+            // (The move is done: an edit that follows from it is one of its own and does not put it back.)
+            const was=clearing;clearing=true;
+            try{checkpoint(d.before);change({undoRecorded,touched:hint});}finally{clearing=was;}
+          }
         }
       }
     }
@@ -3202,10 +3227,10 @@
       guardLocked:(ids,label)=>{
         const d=paneDoc();if(!d)return false;
         const set=ids instanceof Set?ids:new Set(ids||[]);
-        const locked=(d.items||[]).filter(i=>set.has(i.id)&&i.locked===true);
+        const locked=(d.items||[]).filter(i=>set.has(i.id)&&A.locks.is(i));
         if(!locked.length)return true;
         if(p===activePane){installPCBEdit();if(pcbEdit)return pcbEdit.guardLocked(ids,label);}
-        info(locked.length===1?(locked[0].ref||"Component")+" is locked — unlock in Inspector":locked.length+" objects are locked — unlock in Inspector");
+        info(A.locks.message(locked));
         return false;
       },
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
@@ -3550,7 +3575,8 @@
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
-    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,refusal,executeKey,toolShortcut,revealInspector,prepareWorkbench,
+    // lastInfo: what the status bar was last told; after edit() returned false, why.
+    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,refusal,executeKey,toolShortcut,revealInspector,prepareWorkbench,
     // A transparent native window is occluded until its first frame is ready.
     async prepareLaunch(){
       await prepareWorkbench();

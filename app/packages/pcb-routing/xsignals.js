@@ -381,7 +381,7 @@ globalThis.WaffleXSignals = (() => {
   // ------------------------------------------------------------------ package pin delays
   // CSV/TSV with a header: Designator (or Ref), Pin (or Pin Number), and Delay (ps) and/or
   // Length (mm; "mil" in the header or unit column converts). Lines starting with # are comments.
-  // o.touched (optional): a list that receives the parts whose pin delays or lengths were written.
+  // o.touched (optional): a list that receives the parts whose pin delays or lengths were written. Locked parts are left as they are.
   function importPinDelays(board, text, o = {}) {
     const lines = String(text || "").split(/\r?\n/).filter(l => l.trim() && !/^\s*#/.test(l));
     if (!lines.length) fail("The pin delay file is empty.");
@@ -392,11 +392,12 @@ globalThis.WaffleXSignals = (() => {
     const cRef = col(/^(designator|ref|refdes|component|part)/), cPin = col(/^(pin|pin ?number|pad|ball)/), cDelay = col(/delay|ps|time/), cLen = col(/length|len|mm|mil/), cUnit = col(/^unit/);
     if (cRef < 0 || cPin < 0 || (cDelay < 0 && cLen < 0)) fail("The header needs Designator, Pin and Delay (ps) or Length columns.");
     const milHead = cLen >= 0 && /mil/.test(head[cLen]), nsHead = cDelay >= 0 && /\bns\b/.test(head[cDelay]);
-    const parts = partsByRef(board), stats = {pins: 0, parts: new Set(), unknown: new Set(), skipped: 0};
+    const parts = partsByRef(board), stats = {pins: 0, parts: new Set(), unknown: new Set(), locked: new Set(), skipped: 0};
     for (const l of lines.slice(1)) {
       const c = split(l), ref = c[cRef], pin = c[cPin];
       if (!ref || !pin) { stats.skipped++; continue; }
       const part = parts.get(ref); if (!part) { stats.unknown.add(ref); continue; }
+      if (Waffle.locks.is(part)) { stats.locked.add(ref); continue; }
       const unit = cUnit >= 0 ? String(c[cUnit] || "").toLowerCase() : "";
       const d = cDelay >= 0 ? parseFloat(c[cDelay]) : NaN, len = cLen >= 0 ? parseFloat(c[cLen]) : NaN;
       if (Number.isFinite(d)) { part.pinDelays ||= {}; part.pinDelays[pin] = +(nsHead || unit === "ns" ? d * 1000 : d).toFixed(4); }
@@ -405,7 +406,7 @@ globalThis.WaffleXSignals = (() => {
       stats.pins++; stats.parts.add(ref); o.touched?.push(part);
     }
     globalThis.WaffleLength?.invalidate?.(board);
-    return {pins: stats.pins, parts: [...stats.parts].sort(natural), unknown: [...stats.unknown].sort(natural), skipped: stats.skipped};
+    return {pins: stats.pins, parts: [...stats.parts].sort(natural), unknown: [...stats.unknown].sort(natural), locked: [...stats.locked].sort(natural), skipped: stats.skipped};
   }
 
   // ------------------------------------------------------------------ evaluation (Constraint Manager, MCP)
@@ -571,7 +572,7 @@ globalThis.WaffleXSignals = (() => {
         const text = typeof f === "string" ? f : await f?.text?.();
         if (!text) return false;
         const touched = []; let r = null; host.edit(() => { r = importPinDelays(board, text, {touched}); }, undefined, () => [{doc: board, items: touched}]);
-        const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
+        const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + Waffle.locks.kept(r.locked.length) + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
         statusSr.textContent = msg; host.info?.(msg);
       } catch (e) { statusSr.textContent = e.message; host.info?.(e.message); }
       return false;

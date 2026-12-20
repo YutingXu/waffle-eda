@@ -209,6 +209,7 @@ globalThis.WafflePCBEdit = (() => {
     const done = [...placed.keys()].map(id => byId.get(id));
     // A dimension that stays keeps hold of the same points of the objects that turned.
     for (const i of doc.items) if (i.dimension?.refs && !placed.has(i.id) && i.dimension.refs.some(r => r && placed.has(r.id))) {
+      A().locks.automatic("attached", [i]);
       i.dimension = {...i.dimension, refs: i.dimension.refs.map(r => r && placed.has(r.id) ? A().transformRef(r, placed.get(r.id)) : r)};
       done.push(i);
     }
@@ -248,7 +249,7 @@ globalThis.WafflePCBEdit = (() => {
   }
 
   // ------------------------------------------------------------------ lock and unions
-  const isLocked = i => i?.locked === true;
+  const isLocked = Waffle.locks.is;
   function lockedIn(doc, ids) { const s = ids instanceof Set ? ids : new Set(ids); return doc.items.filter(i => s.has(i.id) && isLocked(i)); }
   function lockPlan(doc, ids, value) {
     const s = ids instanceof Set ? ids : new Set(ids);
@@ -259,13 +260,6 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of doc.items) if (s.has(i.id)) { if (plan.value) i.locked = true; else delete i.locked; }
     return plan.ids.length;
   }
-  function objectName(item) {
-    if (item.ref) return item.ref;
-    if (item.kind === "via") return item.net ? item.net + " via" : "Via";
-    const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
-    return item.net ? k + " (" + item.net + ")" : k;
-  }
-  const lockedText = items => items.length === 1 ? objectName(items[0]) + " is locked — unlock in Inspector" : plural(items.length, "object") + " are locked — unlock in Inspector";
   // Unions live in their own field, `unionId`, so they never touch the `groupId` of a via
   // fence, a logo or teardrops: breaking a union leaves those groups whole. Documents from
   // earlier builds stored a union as groupId "union:…"; that form is still read and broken.
@@ -685,7 +679,8 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * The one writer of object properties: sets `key` to `value` on `ids` (call inside edit()). Properties, the
    * List, Find and Replace and the MCP commands all come here. Returns {changed, skipped: [{id, reason}],
-   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped, except to lock or unlock them.
+   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped for a
+   * property their lock holds (Waffle.locks.holds).
    * o.values: per-object values (Map id → value) that replace `value`. o.touched: a Set that receives every
    * object changed. o.library, o.fields: lists that receive the footprints and board fields a side change changed.
    * o.includeLocked: write locked objects too. o.wires: {moved, beforePolys} of a batch that finishes its
@@ -699,9 +694,9 @@ globalThis.WafflePCBEdit = (() => {
       for (const i of items) { setOrDelete(i, "locked", !!value); o.touched?.add(i); }
       return {changed: items.length, skipped, notes: []};
     }
-    const locked = o.includeLocked ? [] : items.filter(isLocked);
+    const locked = o.includeLocked || !Waffle.locks.holds(key.split(".")[0]) ? [] : items.filter(isLocked);
     if (locked.length) {
-      const reason = lockedText(locked);
+      const reason = Waffle.locks.message(locked);
       for (const i of locked) skipped.push({id: i.id, reason, locked: true});
       items = items.filter(i => !isLocked(i));
     }
@@ -1175,7 +1170,7 @@ globalThis.WafflePCBEdit = (() => {
       const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
       if (!locked.length) return true;
       showLockCue(locked);
-      ctx.info(lockedText(locked));
+      ctx.info(Waffle.locks.message(locked));
       return false;
     }
 
@@ -1386,7 +1381,7 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());
-          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
+          if (plan.set.length) { if (ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)) === false) return true; if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
           ctx.info(plan.message); return true;
         }
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;

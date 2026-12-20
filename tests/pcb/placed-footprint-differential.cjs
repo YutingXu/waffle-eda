@@ -94,7 +94,11 @@ const probes = {
   "net lengths": ({pcb, defs}) => round([...WaffleLength.netLengths(pcb, defs)]),
   "teardrops": ({pcb, defs}) => round(WaffleTeardrops.plan(pcb, defs, {}).add ?? WaffleTeardrops.plan(pcb, defs, {})),
   "fanout": ({pcb, defs}) => round(WaffleFanout.plan(pcb, defs, {parts: [firstPart(pcb).id]})),
-  "designator placement": ({pcb, defs}) => round(WaffleDesignatorPlan.run(pcb, defs, {}).moves),
+  // (The designators of locked parts stay where they are.)
+  "designator placement": ({pcb, defs}) => {
+    for (const i of pcb.items) if (i.kind === "part") i.locked = false;
+    return round(WaffleDesignatorPlan.run(pcb, defs, {}).moves);
+  },
   "component classes member table": ({pcb, defs}) => [...WaffleComponentClasses.memberInfo(pcb, defs)].map(([ref, row]) => [ref, row.fp]),
   // Arrange packs parts unlocked and moved off the board by their boxes, clear of the fixed parts' boxes, and pulls them
   // toward fixed parts on the same nets.

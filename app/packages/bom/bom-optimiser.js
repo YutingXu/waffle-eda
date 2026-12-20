@@ -1574,7 +1574,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       const touched = [];
       try {
         const run = () => { r = apply(host.project(), analysis, ids, touched); };
-        if (typeof ctx.edit === "function") ctx.edit(run, "Apply BOM optimisation", () => touched); else run();
+        Waffle.editOrThrow(ctx, run, "Apply BOM optimisation", () => touched);
       } catch (e) { say(e.message || String(e)); return; }
       say("Applied " + plural(r.proposals, "proposal") + " to " + plural(r.parts, "part") + ". Undo reverts it in one step.");
       ctx.info?.("BOM optimisation applied");
@@ -1719,7 +1719,7 @@ globalThis.WaffleBOMOptimiser = (() => {
           try {
             let r;
             const touched = [], run = () => { r = assign(host.project(), plan, touched); };
-            if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
+            Waffle.editOrThrow(ctx, run, undefined, () => touched);
             say("Assigned part numbers to " + plural(r.parts, "part") + " on " + plural(r.lines, "line") + ". Undo reverts it in one step.");
             ctx.info?.("Supplier part numbers assigned");
             host.onApplied?.();
