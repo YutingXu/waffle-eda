@@ -18,7 +18,7 @@ const root = process.argv[2] || resolve(__dirname, "../../.."), app = resolve(ro
 const SEED = +(process.argv[3] || 1), STEPS = +(process.argv[4] || 80);
 const {appFileFrom} = require(resolve(root, "tests/support/app-source-paths.cjs"));
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
-for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
 require(resolve(app, "drc-worker-source.js"));
 // The reply also says how the pour check ran, and whether the fix extras kept their indexes ("kept") or built them anew.
@@ -30,6 +30,7 @@ require(appFileFrom(app, "drc-pours.js"));
 const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules;
 G.document = {baseURI: "https://waffle.test/app/index.html"};
 const workers = [];
+let tabled = 0;
 function port() {
   const worker = new Worker(`
     const {parentPort,workerData} = require("node:worker_threads");
@@ -39,7 +40,8 @@ function port() {
   `, {eval: true, workerData: WaffleDRCWorkerSource});
   workers.push(worker);
   const p = {postMessage(data) {sent.push(data.type); worker.postMessage(data);}, terminate: () => worker.terminate()};
-  worker.on("message", data => p.onmessage?.({data}));
+  // (an editor that reads finding tables gets its findings as tables)
+  worker.on("message", data => { if (data?.result && ["violationsTable", "poursTable", "listTable"].some(f => data.result[f])) tabled++; p.onmessage?.({data}); });
   worker.on("error", error => p.onerror?.(error));
   return p;
 }
@@ -273,6 +275,7 @@ require("../../support/async-suite.cjs")(async () => {
     // An edit of the board's objects reaches the fix extras as the rows the mirror replaced: they keep their indexes.
     // (A Manual DRC between two checks leaves the extras behind the mirror, and they start over.)
     if (!editor && !process.env.UNDODEL && !process.env.SCH) assert.ok(extras.kept > 0 && extras.kept >= (extras.built || 0), "the fix extras kept their indexes across object edits: " + JSON.stringify(extras));
+    assert.ok(tabled > 0, "the worker's replies carry their findings as tables");
     if (editor) assert.ok(editor.partial > 0 && editor.kept > 0 && editor.partialAfterDrop > 0, "online replies left out the findings the editor held, also after a dropped reply: " +
       JSON.stringify({partial: editor.partial, kept: editor.kept, dropped: editor.dropped, partialAfterDrop: editor.partialAfterDrop}));
     console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " extras=" + JSON.stringify(extras) + " pours=" + (doc.pcbDrawing.pours || []).length +
