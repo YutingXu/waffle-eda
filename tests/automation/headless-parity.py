@@ -209,6 +209,19 @@ class Inventory(unittest.TestCase):
         # would add four files (about 113 KB) to the pour worker and seven other bundles.
         self.assertEqual(missing - {("packages/pcb-editing/pcb-draw.js", "packages/pcb-editing/pcb-text.js")}, set())
 
+    def test_modules_that_flip_copper_load_the_layer_stack(self):
+        def loaded(name, seen):
+            if name not in seen:
+                seen.add(name)
+                for need in MODULES[name][1]:
+                    loaded(need, seen)
+            return seen
+        for command in ("rotate", "flip_side", "swap_components", "swap_footprint"):
+            modules = set()
+            for name in C.COMMANDS[command]["modules"]:
+                loaded(name, modules)
+            self.assertIn("stackup", modules, command)
+
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})

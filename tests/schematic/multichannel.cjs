@@ -790,7 +790,7 @@ if (integrated) {
     const arcCopy = copper.find(i => i.arc), pour = copper.find(i => i.kind === "polygon"), bv = copper.find(i => i.kind === "via" && i.fromLayer);
     assert.ok(A.pathArc(arcCopy), n + ": the arc stays a true arc"); assert.ok(BS.regionOf(pour), n + ": the pour keeps its curved outline");
     for (let i = 0; i < arc.c.length; i++) near(arcCopy.arc.c[i], T.at(arc.c)[i], n + " arc centre");
-    assert.deepEqual([bv.fromLayer, bv.toLayer], mirror ? ["Bottom", "Inner 2"] : ["Top", "Inner 1"], n + " blind via span");
+    assert.deepEqual([bv.fromLayer, bv.toLayer], mirror ? ["Inner 2", "Bottom"] : ["Top", "Inner 1"], n + " blind via span");
     assert.equal(copper.find(i => i.kind === "track" && /^Inner/.test(i.layer)).layer, mirror ? "Inner 2" : "Inner 1");
     assert.equal(pour.layer, mirror ? "Top" : "Bottom");
     const side = {Top:"Bottom", Bottom:"Top", "Inner 1":"Inner 2", "Inner 2":"Inner 1"}, layers = list => list.map(i => i.kind + ":" + (i.layer || "")).sort();
