@@ -7,7 +7,7 @@
 //   escape-cancel   Cancel (Allegro F8/F9): discard the unfinished route or placement, return to Select
 //
 // Points go through the editor's own paths, so they snap and commit exactly like a click there: the
-// keyboard cursor moves to the point (cursor-step when it is on screen, centerOn when it is not) and
+// keyboard cursor moves to the point (cursorTo when it is on screen, centerOn when it is not) and
 // place-at-pointer clicks the active tool. Relative entries (ix, iy, ixy) start from the last point picked,
 // by a click or by an entry. Coordinates are in the display unit unless they carry one (10mil, 0.5mm), and
 // on a board with an origin they are relative to it, like the status bar.
@@ -68,19 +68,17 @@ globalThis.WaffleCommandBar = (() => {
   const BS = () => G.WaffleBoardShape;
   const toWorld = (d, p) => d?.kind === "pcb" && BS()?.fromUser ? BS().fromUser(d, p) : p;
   const toUser = (d, p) => d?.kind === "pcb" && BS()?.toUser ? BS().toUser(d, p) : p;
-  const active = h => !["select", "pan"].includes(h.tool?.() || "select");
-  const routing = h => /^route/.test(h.tool?.() || "") || !!h.liveRoute?.();
+  const active = h => !["select", "pan"].includes(h.tool?.() || "select") || !!h.liveTool?.()?.enter;
 
-  // Move the keyboard cursor to a world point and click the active tool there.
+  // Move the keyboard cursor to a world point and click the active tool there. False when the tool takes no points.
   function pick(world) {
     const h = host(), v = h.view?.(), c = h.canvas?.();
     const s = v?.worldToScreen?.(world), on = !!(s && c && s[0] >= 0 && s[1] >= 0 && s[0] <= c.clientWidth && s[1] <= c.clientHeight);
     if (on) h.cursorTo(world);
     else h.centerOn(world);
-    const placed = active(h);
-    if (placed) h.executeKey("place-at-pointer");
+    const taken = active(h) ? h.executeKey("place-at-pointer") !== false : null;
     last = h.pointer?.() || world;
-    return placed;
+    return taken;
   }
   // Run one line; returns the message shown under the field.
   function run(text) {
@@ -94,7 +92,7 @@ globalThis.WaffleCommandBar = (() => {
     if (r.op === "cmd") {
       if (r.action === "escape-done") { done(); return "Done."; }
       if (r.action === "escape-cancel") { cancel(); return "Cancelled."; }
-      if (r.action === "oops") { h.executeKey(routing(h) ? "route-back" : "undo"); return "Oops: the last step is undone."; }
+      if (r.action === "oops") { h.executeKey("undo"); return "Oops: the last step is undone."; }
       if (r.action === "redraw") { h.redraw?.(); return "Waffle redraws continuously; nothing to refresh."; }
       h.executeKey(r.action); return "";
     }
@@ -105,22 +103,20 @@ globalThis.WaffleCommandBar = (() => {
       if (!from) return "Click or enter a point first; ix and iy are relative to the last one.";
       const u = toUser(d, from); user = [u[0] + r.v[0], u[1] + r.v[1]];
     }
-    const placed = pick(toWorld(d, user)), fmt = n => U ? U.format(n, unit) : String(n);
+    const taken = pick(toWorld(d, user)), fmt = n => U ? U.format(n, unit) : String(n);
     const where = fmt(user[0]) + ", " + fmt(user[1]);
-    return placed ? "Picked " + where + "." : "Moved the cursor to " + where + ". Start a command (route, place…) to pick there.";
+    return taken ? "Picked " + where + "." : taken === false ? "Moved the cursor to " + where + ". This tool takes no typed points." : "Moved the cursor to " + where + ". Start a command (route, place…) to pick there.";
   }
 
-  // Done: end the current command, keeping what it made. Escape ends one stage at a time (a route, then the tool).
+  // Done: end the current command, keeping what it made (leaving a tool does). Cancel: keep nothing.
   function done() {
     const h = host();
-    for (let i = 0; i < 4 && h && active(h); i++) h.executeKey("escape");
+    if (h && active(h)) h.setTool("select");
   }
-  // Cancel: retract the unfinished route click by click, then leave the tool (placement and drags are discarded).
   function cancel() {
     const h = host();
-    if (!h) return;
-    if (routing(h)) for (let i = 0; i < 256 && (h.liveRoute?.() || i < 64); i++) h.executeKey("route-back");
-    for (let i = 0; i < 4 && active(h); i++) h.executeKey("escape");
+    h?.liveTool()?.cancel();
+    if (h && active(h)) h.setTool("select");
   }
 
   // A small floating tool (WaffleShell.openTool): its dock tab is its title and closes it. The Command field's help

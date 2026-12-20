@@ -18,34 +18,35 @@ assert.deepEqual(B.parse("Done"),{op:"cmd",action:"escape-done"});
 assert.match(B.parse("x 10").error,/two values/);assert.match(B.parse("ix").error,/one value/);
 assert.match(B.parse("x 1 a").error,/not a coordinate/);assert.match(B.parse("frobnicate").error,/Unknown command/);assert.ok(B.parse("").error);
 
-// A fake editor host: the route tool with a live session of n clicks; Escape first finishes (keeps) the route,
-// then leaves the tool, as editor.js does; route-back retracts one click and cancels the session at the start.
+// A fake editor host: the route tool with a live session of n clicks. Leaving the tool keeps the route and undo
+// takes back one click, as editor.js does.
 function fake(o={}){
   const h={calls:[],t:o.tool||"route",live:o.live??0,committed:0,ptr:o.pointer||[0,0],
-    tool(){return this.t;},liveRoute(){return this.live>0?{}:null;},doc:()=>({kind:"pcb",grid:1}),units:()=>"mm",pointer(){return this.ptr;},
+    tool(){return this.t;},liveTool(){return this.live>0?{cancel:()=>{this.calls.push("drop");this.live=0;}}:undefined;},
+    setTool(t){this.calls.push("setTool:"+t);this.committed+=this.live;this.live=0;this.t=t;},doc:()=>({kind:"pcb",grid:1}),units:()=>"mm",pointer(){return this.ptr;},
     view:()=>({worldToScreen:p=>p}),canvas:()=>({clientWidth:100,clientHeight:100}),
     centerOn(p){this.calls.push("centerOn:"+p.join(","));this.ptr=p;},redraw(){},
     executeKey(a,p){
       this.calls.push(p?a+":"+p.join(","):a);
-      if(a==="route-back"&&this.live>0)this.live--;
-      else if(a==="escape"){if(this.live>0){this.committed+=this.live;this.live=0;}else this.t="select";}
+      if(a==="undo"&&this.live>0)this.live--;
+      else if(a==="place-at-pointer")return this.taken;
     },
     cursorTo(p){this.calls.push("cursorTo:"+p.join(","));this.ptr=p;}};
   globalThis.WaffleNavHost=h;return h;
 }
 // F6 Done ends the current command and keeps the route.
 let h=fake({live:3});B.done();
-assert.equal(h.t,"select");assert.equal(h.committed,3,"Done keeps the route");assert.ok(!h.calls.includes("route-back"),"Done retracts nothing");
-// F8/F9 Cancel discards the unfinished route click by click, then leaves the tool.
+assert.equal(h.t,"select");assert.equal(h.committed,3,"Done keeps the route");
+// F8/F9 Cancel discards the unfinished route, then leaves the tool.
 h=fake({live:3});B.cancel();
 assert.equal(h.t,"select");assert.equal(h.committed,0,"Cancel keeps nothing");
-assert.ok(h.calls.indexOf("escape")>h.calls.lastIndexOf("route-back"),"the route is retracted before the tool ends");
-// Cancel while placing: Escape discards the placement.
-h=fake({tool:"place"});B.cancel();assert.deepEqual(h.calls,["escape"]);assert.equal(h.t,"select");
+assert.deepEqual(h.calls,["drop","setTool:select"],"the route is dropped before the tool ends");
+// Cancel while placing: leaving the tool discards the placement.
+h=fake({tool:"place"});B.cancel();assert.deepEqual(h.calls,["setTool:select"]);assert.equal(h.t,"select");
 // Done and Cancel in Select do nothing.
 h=fake({tool:"select"});B.done();B.cancel();assert.deepEqual(h.calls,[]);
-// F7 Oops: retract the last routing click while routing, undo otherwise.
-h=fake({live:2});B.run("oops");assert.deepEqual(h.calls,["route-back"]);assert.equal(h.live,1);
+// F7 Oops is undo: the last click while routing, the last edit otherwise.
+h=fake({live:2});B.run("oops");assert.deepEqual(h.calls,["undo"]);assert.equal(h.live,1);
 h=fake({tool:"select"});B.run("oops");assert.deepEqual(h.calls,["undo"]);
 // x X Y on screen: the keyboard cursor goes there (no camera move) and the active tool clicks.
 h=fake({live:1});assert.match(B.run("x 10 20"),/Picked 10 mm, 20 mm/);
@@ -55,6 +56,8 @@ h.calls.length=0;B.run("ix 5");assert.deepEqual(h.calls,["cursorTo:15,20","place
 h.calls.length=0;B.run("iy -2");assert.deepEqual(h.calls,["cursorTo:15,18","place-at-pointer"]);
 // Off screen: the view centres on the point first.
 h.calls.length=0;B.run("x 500 500");assert.deepEqual(h.calls,["centerOn:500,500","place-at-pointer"]);
+// A tool that takes no typed points says so.
+h=fake({tool:"pcb-draw"});h.taken=false;assert.match(B.run("x 1 2"),/Moved the cursor to 1 mm, 2 mm\. This tool takes no typed points/);
 // With no tool active the cursor only moves.
 h=fake({tool:"select"});assert.match(B.run("x 1 2"),/Moved the cursor/);assert.deepEqual(h.calls,["cursorTo:1,2"]);
 // Typed Allegro commands run editor actions.

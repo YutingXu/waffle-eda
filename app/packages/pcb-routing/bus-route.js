@@ -1380,7 +1380,7 @@ globalThis.WaffleBusRoute = (() => {
         const placedViaCount = placed.mp.reduce((s, p) => s + (p.parts?.length || 1), 0);
         return {ok: true, layer: next, vias: placedViaCount, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placedViaCount + " vias · " + next};
       },
-      addVia() { return {ok: false, message: "Change layer (L or + / −) to drop a via array under the bus."}; },
+      addVia() { return {ok: false, message: "Change layer" + layerKeys(" (", " / ", ")") + " to drop a via array under the bus."}; },
       // Ctrl+click: connect the ribbon to the destination pads nearest p, spreading to them; swaps pins to remove crossings.
       complete(p, opt = {}) {
         if (st.done) return {ok: true, done: true};
@@ -1470,7 +1470,8 @@ globalThis.WaffleBusRoute = (() => {
       cycleMode(step = 1) { st.mode = C.MODES[(C.MODES.indexOf(st.mode) + C.MODES.length + step) % C.MODES.length]; st.last = null; return st.mode; },
       setMode(m) { if (C.MODES.includes(m)) { st.mode = m; st.last = null; } return st.mode; },
       setCorner(c) { if (C.CORNERS.includes(c)) { st.corner = c; st.last = null; ctxCache.clear(); } return st.corner; },
-      setWidth(w) { if (finite(w) && w > 0 && !leg().frozen && st.legs.length === 1) { st.width = w; st.last = null; } return st.width; },
+      // null once the width is fixed.
+      setWidth(w) { if (leg().frozen || st.legs.length > 1) return null; if (finite(w) && w > 0) { st.width = w; st.last = null; } return st.width; },
       setVia(vv) { if (vv && finite(vv.diameter) && vv.diameter > 0) st.via = {diameter: vv.diameter, drill: finite(vv.drill) ? vv.drill : vv.diameter / 2}; return {...st.via}; },
       setArcRadius(r) { st.arcRadius = finite(r) && r > 0 ? r : null; st.last = null; return st.arcRadius; },
       presets() { return R.presets(board, nets[0], leg().layer, {defs, rules: o.rules, project: o.project, nets}); },
@@ -1951,6 +1952,11 @@ globalThis.WaffleBusRoute = (() => {
       busRouting: !!host.routeSessionNow?.()?.bus || !!host.liveRoute?.()?.preview?.bus, canProperties: true};
     return K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
   }
+  // The keys that change the layer of a route, as the active key map has them.
+  function layerKeys(before, between, after) {
+    const keys = ["layer-next", "layer-prev"].map(a => globalThis.WaffleKeymap?.hintFor?.(a, "pcb")).filter(Boolean);
+    return keys.length ? before + keys.join(between) + after : "";
+  }
   function coach() {
     if (hintShown || typeof document === "undefined") return;
     hintShown = true;
@@ -2071,7 +2077,8 @@ globalThis.WaffleBusRoute = (() => {
       }
       for (const [id, pinNets] of byPart) plan.modify.push({id, pinNets});
       remember(d, rec, plan);
-      setTimeout(() => {
+      // Once the editor has placed the route (a refused edit leaves the board as it was).
+      plan.applied = () => {
         const P = host.project(), PS = globalThis.WafflePinSwap;
         // derive: part of the route's undo step (one undo restores board and schematic together), and only once the
         // editor has applied the swaps (a refused edit leaves the board as it was).
@@ -2082,8 +2089,7 @@ globalThis.WaffleBusRoute = (() => {
           if (host.derive) host.derive(() => PS.backAnnotate(P, d, null, touched), {touched});
           else host.edit(() => PS.backAnnotate(P, d, null, touched), undefined, () => touched);
         } catch { /* the board keeps the swap */ }
-        if (plan.message) host.info(plan.message);
-      }, 0);
+      };
       return plan;
     };
     s.cancel = () => { current = null; cancel0(); panelSync(); };
@@ -2442,7 +2448,7 @@ globalThis.WaffleBusRoute = (() => {
     for (const [action, title, key] of KEYS) try { const id = "bus:" + action.slice(4); if (!K.command?.(id)) K.registerCommand({id, title, category: "Routing", action, when, defaultKeys: [{key, when}]}); } catch { /* registered */ }
     for (const [id, action, title, category, key] of [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M"], ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null],
       ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null]])
-      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, when: "pcb", defaultKeys: key ? [key] : []}); } catch { /* registered */ }
+      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits: "document", when: "pcb", defaultKeys: key ? [key] : []}); } catch { /* registered */ }
   }
   registerKeys();
   globalThis.WaffleNavCommon?.ready?.(attach);
