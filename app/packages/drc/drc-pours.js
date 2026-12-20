@@ -468,7 +468,10 @@ globalThis.WaffleDRCPours = (() => {
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
         mode = "incremental";
-        const removed = new Map(), added = new Map(), refs = new Set();
+        // refs: objects checked against every region (the changed items' and those a scope named); again:
+        // objects checked against the regions of the polygons whose regions changed (those near changed
+        // copper, and those holding a finding of such a polygon). Their findings of other polygons stand.
+        const removed = new Map(), added = new Map(), refs = new Set(), again = new Set();
         for (const id of ids) {
           const old = st.byItem.get(id);
           if (old) { removed.set(id, old); for (const rec of old) refs.add(rec.ref); }
@@ -490,8 +493,7 @@ globalThis.WaffleDRCPours = (() => {
               !(rec.f.box[0] > q[2] || rec.f.box[2] < q[0] || rec.f.box[1] > q[3] || rec.f.box[3] < q[1]);
             const [x0, y0, x1, y1] = cellsOf(q, cell);
             for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++)
-              for (const rec of st.grid.get(fk(x, y)) || []) if (!removed.has(rec.id) && !added.has(rec.id) && hit(rec)) refs.add(rec.ref);
-            for (const list of added.values()) for (const rec of list) if (hit(rec)) refs.add(rec.ref);
+              for (const rec of st.grid.get(fk(x, y)) || []) if (!removed.has(rec.id) && !added.has(rec.id) && hit(rec)) again.add(rec.ref);
           }
         }
         // Findings of a polygon whose regions changed in any way are re-checked (a tie between two
@@ -501,23 +503,34 @@ globalThis.WaffleDRCPours = (() => {
           const a = before.get(key) || [], b = after.get(key) || [];
           if (a.length !== b.length || a.some((r, k) => r !== b[k])) replaced.add(key);
         }
-        for (const e of st.entries.values()) if (replaced.has(e.polygon)) refs.add(e.rec.ref);
-        const recs = [];
-        for (const ref of refs) {
-          const id = ref.slice(0, ref.lastIndexOf("#")), list = added.get(id) || (removed.has(id) ? null : st.byItem.get(id));
-          for (const rec of list || []) if (rec.ref === ref) recs.push(rec);
-        }
-        objects = recs.length;
+        for (const e of st.entries.values()) if (replaced.has(e.polygon)) again.add(e.rec.ref);
+        // (Changed copper is a polygon's whose regions changed; were it ever another's, its objects are
+        // checked against every region.)
+        if (!replaced.size && again.size) { for (const ref of again) refs.add(ref); again.clear(); }
+        for (const ref of refs) again.delete(ref);
+        const recsOf = set => {
+          const out = [];
+          for (const ref of set) {
+            const id = ref.slice(0, ref.lastIndexOf("#")), list = added.get(id) || (removed.has(id) ? null : st.byItem.get(id));
+            for (const rec of list || []) if (rec.ref === ref) out.push(rec);
+          }
+          return out;
+        };
+        const recs = recsOf(refs), both = again.size ? recs.concat(recsOf(again)) : recs;
+        objects = both.length;
         const fresh = new Map();
         yield {part: true};
-        if (recs.length) for (const r of regions) if (yield* region(r, recs, false, note(fresh, r))) checked++;
+        if (both.length) for (const r of regions) {
+          const list = replaced.has(r.polygon) ? both : recs;
+          if (list.length && (yield* region(r, list, false, note(fresh, r)))) checked++;
+        }
         // Commit (no yield from here on): records, their grid, findings in steps() order.
         const {byItem, grid} = st;
         for (const [id, list] of removed) { for (const rec of list) gridEdit(grid, rec, cell, false); byItem.delete(id); }
         for (const [id, list] of added) { for (const rec of list) gridEdit(grid, rec, cell, true); byItem.set(id, list); }
         const position = keepPours && st.read.position ? st.read.position : new Map(regions.map((r, k) => [r, k])), entries = [];
         positions = position;
-        for (const [key, e] of st.entries) if (!refs.has(e.rec.ref) && position.has(e.region)) entries.push([key, e]);
+        for (const [key, e] of st.entries) if (!refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.polygon)) && position.has(e.region)) entries.push([key, e]);
         entries.push(...fresh);
         entries.sort(([, a], [, b]) => position.get(a.region) - position.get(b.region) || scanOrder(a, b));
         next = {byItem, grid, entries: new Map(entries)};
