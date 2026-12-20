@@ -136,13 +136,14 @@ globalThis.WaffleDRCWaivers = (() => {
     const K = await kit();
     const STATE = {holds:["Holds", "success"], stale:["Stale: review it", "warning"], unused:["Unused: the violation is gone"]};
     let rows = rows0, d = null;
+    const report = status => { d.update({status}); return false; };
     const edit = (change, message) => {
       if (!d.open) return false;
       // A second window can refresh this board under the same id while the confirmation is open.
       if (host.doc() !== doc) {d.close(); host.info("The board changed. Open DRC waivers again."); return false;}
       try {
-        if (host.edit(change, undefined, touched(doc)) === false) {d.update({status:host.lastInfo()}); return false;}
-      } catch (e) {d.update({status:e.message}); return false;}
+        if (host.edit(change, undefined, touched(doc)) === false) return report(host.lastInfo());
+      } catch (e) { return report(e.message); }
       done?.(); host.info(message);
       return true;
     };
