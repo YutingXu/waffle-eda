@@ -439,12 +439,14 @@ globalThis.WaffleImportSidecars = (() => {
       for (const row of meta.residuals || []) { const keys = Object.keys(row); shapes.set(keys.sort().join(), keys.length); }
       const least = shapes.size * 3 < (meta.residuals?.length ?? 0) ? meta.residuals.length * [...shapes.values()].reduce((a,b) => Math.min(a,b)) : 0;
       let {index, overflow} = least > MAX_CELLS ? {overflow:least+" table cells or more, at most "+MAX_CELLS} : attempt(meta);
-      if (overflow && meta.residuals) {
-        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm.
-        const note = t("import_bindings.exactOmitted",{file,count:String(meta.residuals.length),reason:overflow});
-        const {residuals, ...rest} = meta;
+      if (overflow && (meta.residuals || provenance.exactWitness)) {
+        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm. The grid
+        // rule and its witness go too: no value of the import is then exact, as without the rule.
+        const count = meta.residuals?.length ?? 0, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
+        const {residuals, ...rest} = meta, {exactGrid, exactWitness, ...plain} = provenance;
+        void residuals; void exactGrid; void exactWitness;
         // The record says so too (omitted), and later outputs from the project repeat it (exportNotes).
-        ({index, overflow} = attempt({...rest,omitted:{exactValues:residuals.length},report:{...rest.report,notes:[...(rest.report?.notes || []),note]}}));
+        ({index, overflow} = attempt({...rest,provenance:plain,omitted:{exactValues:count},report:{...rest.report,notes:[...(rest.report?.notes || []),note]}}));
         if (!overflow) notes.push(note);
       }
       if (overflow) {
