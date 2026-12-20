@@ -366,11 +366,14 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (event === "saving") ctx.saving?.(session.pendingWrites > 0);
         if (event === "write-start" || event === "write-stop") ctx.pending(event === "write-start");
         if (event === "loaded" && detail.purpose !== "idle") ctx.updated(detail);
+        // The project's fields read from disk may name another working revision: the status chip follows.
+        if (event === "loaded" && detail.kind === "project") globalThis.WaffleRevisionsUI?.sync?.(true);
         if (event === "diagnostic") ctx.info(detail.message);
         // Another window opened another draft and this window followed it (folder-project.js followSwitch): Undo does
         // not cross into the draft it had open, whose edits, if any, are a parked draft now.
         if (event === "revision-switched") {
           ctx.host?.()?.sealHistory?.();
+          globalThis.WaffleRevisionsUI?.sync?.(true);
           ctx.info("Rev " + detail.opened + " was opened in another window." + (detail.kept ? " Your unsaved edits to Rev " + detail.from + " are kept as the draft Rev " + detail.kept + "." : ""));
         }
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {

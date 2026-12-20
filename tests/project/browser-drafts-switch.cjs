@@ -267,6 +267,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(after.kept, [{letter: "C", from: "Rev A", note: true}], "its edit to Rev A is kept as the draft Rev C");
       assert.match(after.status, /Rev B was opened in another window\. Your unsaved edits to Rev A are kept as the draft Rev C\./);
       assert.equal(after.undo, 0, "Undo stops at the outside switch");
+      assert.match(await two.page.evaluate(() => document.querySelector(".revision-chip")?.textContent || ""), /Rev B/, "the status chip follows");
       assert.equal(await two.page.evaluate(() => document.querySelectorAll("dialog[open]").length), 0, "no conflict to choose from");
       await act(two.page, "revisions");
       await shot(two.page, "light-5-outside-switch");
