@@ -2678,18 +2678,23 @@ async function builderFrames(browser, platform) {
     await page.keyboard.press("Escape");
     assert.equal(await done(), "Cancel");
 
-    // A modeless console can update its title without moving focus or making the workbench inert.
-    assert.deepEqual(await page.evaluate(() => {
-      const K = WaffleUIKit, outside = K.button("Canvas");
+    // The extension console can finish reloading after the user returns to the canvas.
+    assert.deepEqual(await page.evaluate(async () => {
+      const K = WaffleUIKit, outside = K.button("Canvas"), pending = Promise.withResolvers();
+      const reload = {label:"Reload", role:"primary", run:() => pending.promise};
       document.body.append(outside);
-      const d = WaffleShell.dialog({title:"Log", modeless:true, toolbar:[K.button("Clear")], tabs:{items:["Output"]}});
+      const d = WaffleShell.dialog({title:"Log", modeless:true, toolbar:[K.button("Clear")], tabs:{items:["Output"]}, actions:[reload]});
+      reload.button.focus();
+      reload.button.click();
       outside.focus();
       d.update({title:"Log · Updated"});
+      pending.resolve(false);
+      await pending.promise;
       const result = [d.open, d.matches(":modal"), document.activeElement === outside, d.querySelector("h2").textContent,
         ...[...d.querySelectorAll("[role=toolbar],[role=tablist]")].map(n => n.getAttribute("aria-label"))];
       d.close(); outside.remove();
       return result;
-    }), [true, false, true, "Log · Updated", "Log · Updated", "Log · Updated"]);
+    }), [true, false, true, "Log · Updated", "Log · Updated", "Log · Updated"], "a modeless action leaves focus in the workbench");
 
     // The footer's groups and order are the same on every platform: utilities and the status at the start;
     // alternatives, the dismiss, Back and the primary at the end, the primary at the far right.

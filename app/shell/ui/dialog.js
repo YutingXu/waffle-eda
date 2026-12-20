@@ -363,8 +363,8 @@ globalThis.WaffleUI = (() => {
               return;
             } finally {
               release(run);
-              // A run that replaced the actions (update) left no button of its own to take the focus back.
-              if (d.open && !d.contains(targetDoc.activeElement)) (b.isConnected ? b : startPoint()).focus({preventScroll:true});
+              // Only restore lost focus. A modeless action can finish while the user works on the canvas.
+              if (d.open && targetDoc.activeElement === targetDoc.body) (b.isConnected ? b : startPoint()).focus({preventScroll:true});
             }
             if (stopped()) return;
             if (outcome === false && !d.open && statusText() !== before) notice(statusText());
