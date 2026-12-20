@@ -61,7 +61,8 @@ compatibility notes above.
   Waffle saves your open documents first; Cancel leaves everything as it was.
   - macOS: Waffle checks that the new app is signed with the same certificate as the copy you run,
     quits, swaps the new Waffle.app in place of the old one in a single step and opens it. If the
-    new version doesn't start, Waffle puts the previous one back and says so. Waffle downloads the
+    new version doesn't start, Waffle puts the previous one back and says so. If Waffle takes more
+    than two minutes to quit, nothing is installed, and Waffle reopens and says so. Waffle downloads the
     update itself, so macOS doesn't ask for **Open Anyway** again. Install update isn't offered
     when macOS runs Waffle from a temporary location (move it to Applications and open it from
     there), from a read-only volume such as the installer disk, or from a folder you can't write,
