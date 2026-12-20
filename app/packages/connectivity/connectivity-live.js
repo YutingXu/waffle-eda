@@ -951,9 +951,13 @@ globalThis.WaffleConnectivityLive = (() => {
     return dirty;
   }
   // What a published pass read beyond its objects (inspectStages' same).
-  const readOf=(seq,docv,doc,options,linked,ties)=>seq==null||!docv?null:{seq,floor:docv.floor,pours:docv.pours,library:docv.library,project:docv.project,parameters:docv.parameters,others:docv.others,
+  // (copper: the pours' contacts the islands were assembled with, contactRegions: the regions while the pours are
+  // current, else none; two readings agree when they are the same list, or both empty)
+  const NO_COPPER=Object.freeze([]);
+  const sameCopper=(a,b)=>a===b||!a.length&&!b.length;
+  const readOf=(seq,docv,doc,options,linked,ties,copper)=>seq==null||!docv?null:{copper,seq,floor:docv.floor,pours:docv.pours,library:docv.library,project:docv.project,parameters:docv.parameters,others:docv.others,
     outer:docv.outer,items:doc.items,length:doc.items.length,options:options?.project??null,rules:options?.rules,linked,ties};
-  const sameRead=(r,seq,docv,doc,options,linked,ties)=>!!r&&!!docv&&r.seq===seq&&r.floor===docv.floor&&r.pours===docv.pours&&r.library===docv.library&&r.project===docv.project&&
+  const sameRead=(r,seq,docv,doc,options,linked,ties,copper)=>!!r&&!!docv&&sameCopper(r.copper,copper)&&r.seq===seq&&r.floor===docv.floor&&r.pours===docv.pours&&r.library===docv.library&&r.project===docv.project&&
     r.parameters===docv.parameters&&r.others===docv.others&&r.outer===docv.outer&&r.items===doc.items&&r.length===doc.items.length&&r.options===(options?.project??null)&&r.rules===options?.rules&&r.linked===linked&&r.ties===ties;
   function* inspectStages(doc,defs,journal,cache=caches,options){
     const holes=globalThis.WaffleBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
@@ -1023,8 +1027,18 @@ globalThis.WaffleConnectivityLive = (() => {
     // list of objects is the same array (a document replaced whole brings another), no feature waits): its result stands. (A
     // second reader of the same board, the ratsnest and the short check, or a pass the edit pipeline runs again,
     // takes it as it is instead of assembling every island again.)
-    const unchanged=c.result&&local&&!touched.length&&!went?.length&&!libraryParts?.size&&!c.pend.size&&delta?.seq!=null&&sameRead(c.read,delta.seq,docv,doc,options,linked,ties);
-    if(unchanged)return publish(c.result,c.kept);
+    // (and the pours' contacts are what they were: their state can come to current, or leave it, with nothing
+    // edited, as the modules they read load)
+    const P=globalThis.WafflePolygonPour,readsPours=()=>!!(P?.contactRegions&&doc.pcbDrawing?.pours?.some(r=>r.links?.length>1));
+    let copper=NO_COPPER;
+    if(c.result&&local&&!touched.length&&!went?.length&&!libraryParts?.size&&!c.pend.size&&delta?.seq!=null){
+      if(readsPours()){
+        if(cutouts){yield NEXT_TASK;if(!current())return;}
+        copper=P.contactRegions(doc,defs,options);
+      }
+      if(sameRead(c.read,delta.seq,docv,doc,options,linked,ties,copper))return publish(c.result,c.kept);
+      copper=NO_COPPER;
+    }
     // A part's entities depend on its definition too: each definition's copper print gets a small number
     // (kept with the definition while the library's version stands: a pass that starts again reads it once).
     const B=builder(doc,defs,!!cutouts),defPrints=new Map(),order=[],added=[],removed=[],pairs=[],seen=local?null:new Set();
@@ -1132,7 +1146,7 @@ globalThis.WaffleConnectivityLive = (() => {
     yield;
     if(!current())return;
     function publish(result,keeping=null){
-      c.result=result;c.read=readOf(delta?.seq,docv,doc,options,linked,ties);
+      c.result=result;c.read=readOf(delta?.seq,docv,doc,options,linked,ties,copper);
       c.kept=keeping;c.last=keeping?result:null;c.ties=ties;c.linked=linked;c.pourVersion=pourVersion;
       c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.docv=docv;
       c.scanSeq=delta?.seq??null;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
@@ -1170,11 +1184,10 @@ globalThis.WaffleConnectivityLive = (() => {
       else union.join(x.n,y.n);
       if((++nEdges&2047)===0){yield;if(!current())return;}
     }
-    const P=globalThis.WafflePolygonPour;
-    if(P?.contactRegions&&doc.pcbDrawing?.pours?.some(r=>r.links?.length>1)){
+    if(readsPours()){
       // Cutout boards with retained artwork can need a whole copper signature.
       if(cutouts){yield NEXT_TASK;if(!current())return;}
-      const copper=P.contactRegions(doc,defs,options);
+      copper=P.contactRegions(doc,defs,options);
       joinIslandLinks(union,entities,copper);
     }
     const roots=new Map(),byNet=new Map(),pinned=new Set();

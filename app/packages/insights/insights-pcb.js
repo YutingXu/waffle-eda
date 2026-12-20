@@ -171,7 +171,8 @@ globalThis.WaffleInsightsPCB = (() => {
   // Necks of one poured island (rings: Float64Array [x0,y0,x1,y1,…], outer ring first, then holes;
   // even-odd). A generator: yields between phases, returns [{at, a, b, width, sides:[wa, wb]}] or
   // null when the island is too large to resolve at the threshold.
-  // Sorts a[0..n) ascending, stably (insertion below 32, else a bottom-up merge through t).
+  // Sorts a[0..n) ascending, stably (insertion below 32, else a bottom-up merge through t). The values are finite
+  // (crossings of edges with finite ends on a row they cross): with a NaN the order would differ from Array sort's.
   function sortRow(a, t, n) {
     if (n < 32) {
       for (let i = 1; i < n; i++) { const v = a[i]; let j = i - 1; while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; } a[j + 1] = v; }

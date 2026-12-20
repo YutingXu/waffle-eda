@@ -349,4 +349,77 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
   assert.deepEqual(semantic(e), full(), "after the list was replaced");
 });
 
+// The pours' contact state comes to current with nothing edited (the rule-scope module a pour's rules need loads):
+// a pass made before it is not served after it. Then seeded moves, refills, undo, redo and that module coming and
+// going, each answer of two readers on the shared cache and one on its own against a full sweep.
+{
+  const app = require("../support/app-source-paths.cjs").appFile;
+  for (const f of ["rule-scope-demand", "design-query-parser", "design-query-index", "design-query-geometry", "design-query-context", "design-query"]) { try { require(app(f + ".js")); } catch { /* optional parts */ } }
+  const DQ = globalThis.WaffleDesignQuery, L = WaffleConnectivityLive, lazy = globalThis.WaffleLazy, host0 = globalThis.WaffleNavHost;
+  assert.ok(DQ, "the design query module");
+  globalThis.WaffleLazy = {need: () => new Promise(() => {})};
+  const tagged = project => {
+    R.edit(project, book => { const base = clearance(book); base.priority = 2; book.list.push({...base, id: "tag", name: "Tagged", priority: 1, gap: .3, scope: Q.selector("tag", "Wide"), scope2: Q.selector("all")}); });
+    S.edit(project, store => { store.tags.push({name: "Wide"}); store.signals.push({id: "w", name: "W", kind: "single", tags: ["Wide"], legs: [{nets: ["OTHER"]}]}); });
+  };
+  const loaded = on => { if (on) globalThis.WaffleDesignQuery = DQ; else delete globalThis.WaffleDesignQuery; };
+  try {
+    const project = A.project("Pending"), board = project.documents.find(d => d.kind === "pcb"), defs = new Map();
+    U.reset(); P.live.reset(); P.live.setMode("manual");
+    globalThis.WaffleNavHost = {project: () => project, doc: () => board, defs: () => defs, revision: () => 0, derive(f) { f(); }};
+    board.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
+    board.items = [P.make([[1, 1], [30, 1], [30, 30], [1, 30]], {id: "fill", net: "GND", layer: "Top", removeDeadCopper: false}), via("a", 7, 7, "GND"), via("b", 12, 7, "GND")];
+    tagged(project);
+    P.live.attach(globalThis.WaffleNavHost);
+    P.apply(board, defs, {project});
+    U.record(project);
+    loaded(false);
+    const pass = () => { const w = L.stages(board, defs, U, undefined, {project}); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+    const a = pass();
+    assert.equal(a.airwires.length, C.inspectFull(board, defs, {project}).airwires.length, "while the module loads, as a full sweep");
+    loaded(true);
+    assert.equal(P.inspectCopper(board, defs, {project}).state, "current");
+    const b = pass();
+    assert.notEqual(b, a, "the module loaded: the contacts are read again");
+    assert.deepEqual(semantic(b), semantic(C.inspectFull(board, defs, {project})));
+    assert.equal(pass(), b, "and the next pass takes that result");
+  } finally { P.live.reset(); U.reset(); }
+  let served = 0, kept = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    let t = seed; const r = () => { t = t + 0x6D2B79F5 | 0; let x = Math.imul(t ^ t >>> 15, 1 | t); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }, pick = l => l[Math.floor(r() * l.length)];
+    const project = A.project("Arrival " + seed), board = project.documents.find(d => d.kind === "pcb"), defs = new Map(), history = [], future = [];
+    let revision = 0;
+    U.reset(); P.live.reset(); P.live.setMode("manual");
+    const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, derive(f) { f(); }};
+    globalThis.WaffleNavHost = host;
+    board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
+    board.items = [P.make([[1, 1], [30, 1], [30, 30], [1, 30]], {id: "fill", net: "GND", layer: "Top", removeDeadCopper: false}),
+      P.make([[32, 1], [58, 1], [58, 38], [32, 38]], {id: "fill2", net: "VCC", layer: "Bottom", removeDeadCopper: r() < .5})];
+    for (let k = 0; k < 12; k++) board.items.push(via("v" + k, 2 + r() * 56, 2 + r() * 36, pick(["GND", "GND", "VCC", "SIG"])));
+    tagged(project);
+    P.live.attach(host);
+    loaded(true); P.apply(board, defs, {project}); U.record(project);
+    const edit = (change) => { const before = U.mark(project); U.duringEdit(change); U.checkpoint(history, future, before, "edit"); U.record(project); revision++; };
+    const own = new WeakMap(), last = new Map();
+    try {
+      for (let step = 0; step < 30; step++) {
+        const op = pick(["move", "move", "refill", "undo", "redo", "module", "module", "none"]);
+        if (op === "move") { const v = pick(board.items.filter(i => i.kind === "via")); edit(() => { v.x = Math.min(58, Math.max(2, v.x + (r() - .5) * 8)); }); }
+        else if (op === "refill") { const was = !!globalThis.WaffleDesignQuery; loaded(true); edit(() => P.apply(board, defs, {project})); loaded(was); }
+        else if (op === "undo" || op === "redo") { if (U.jump(history, future, U.mark(project), op === "undo" ? -1 : 1)) { U.touch(project); revision++; } }
+        else if (op === "module") loaded(!globalThis.WaffleDesignQuery);
+        for (const cache of [undefined, undefined, own]) {
+          const w = L.stages(board, defs, U, cache, {project}); let s = w.next(); while (!s.done) s = w.next();
+          if (last.get(cache) === s.value) kept++;
+          last.set(cache, s.value); served++;
+          assert.deepEqual(semantic(s.value), semantic(C.inspectFull(board, defs, {project})), "seed " + seed + " step " + step + " (" + op + ")");
+        }
+      }
+    } finally { P.live.reset(); U.reset(); }
+  }
+  assert.ok(kept > 0, "some passes take the published result");
+  globalThis.WaffleLazy = lazy; globalThis.WaffleNavHost = host0; loaded(true);
+  console.log("ok - the pours' contacts read again when their state comes to current with nothing edited; " + served + " answers equal a full sweep (" + kept + " the published result)");
+}
+
 console.log("PASS pour connectivity through rule, signal, room membership and hierarchy edits, undo and redo");
