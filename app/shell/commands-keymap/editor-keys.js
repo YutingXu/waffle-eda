@@ -6,8 +6,8 @@ globalThis.WaffleEditorKeys = (() => {
   const KM=globalThis.WaffleKeymap,{REACH}=KM;
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
-  // Lists and trees with rows of their own. A grid that edits the design (ownsHistory) counts as the drawing.
-  const LISTS="#projects-tree,[role=tree],[role=listbox],[role=grid],[role=treegrid],[role=table]";
+  // The docked panel a control is in. Properties shows the selection itself, so its keys are the drawing's.
+  const panelOf=el=>el?.closest?.('[data-dock-panel]:not([data-dock-panel="properties"])')||null;
   // The one focus rule: where the keyboard is, and the commands whose `reach` (keymap.js) takes their keys there.
   function placeOf(e,s){
     const el=e.target;
@@ -15,7 +15,8 @@ globalThis.WaffleEditorKeys = (() => {
     if(isForm(el))return REACH.fields;
     if(s.docView)return REACH.views;
     if(s.docked)return REACH.tools;
-    return !s.canvas&&!ownsHistory(el)&&el?.closest?.(LISTS)?REACH.lists:REACH.drawing;
+    // A row that has just selected its object on the board (s.picked) and a grid that edits the design act on the drawing.
+    return !s.canvas&&!s.picked&&!ownsHistory(el)&&panelOf(el)?REACH.lists:REACH.drawing;
   }
   // A design table inside a dialog keeps undo and redo.
   const acceptIn=(place,history)=>({command:{reach,action}})=>reach>=place||history&&(action==="undo"||action==="redo");
@@ -126,6 +127,7 @@ globalThis.WaffleEditorKeys = (() => {
       if(!n)return false;
       if(KM.isPrefix(n,s,canvas,accept))return begin(e,s,canvas,n,t,accept);
       const rec=KM.firstPass(n.bindings,s,canvas,accept);
+      if(!rec&&place===REACH.lists&&KM.firstPass(n.bindings,s,canvas))run("drawing-only");
       return rec?fire(e,rec):false;
     }
     return {clear,handle,waitsForPreset};
@@ -140,5 +142,5 @@ globalThis.WaffleEditorKeys = (() => {
     },e=>host?.info?.(e.message));
   }
   const gridPicker=(current,customFirst,apply,opt={})=>showDialog(ui=>ui.gridPicker(current,customFirst,apply,opt));
-  return {create,gridPicker,ownsHistory};
+  return {create,gridPicker,ownsHistory,panelOf};
 })();

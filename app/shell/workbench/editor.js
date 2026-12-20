@@ -44,11 +44,15 @@
   function navRender(d,info){let o=null;for(const f of navRenderers){let r=null;try{r=f(d,info);}catch(e){globalThis.console?.error?.(e);}if(!r)continue;o??={};for(const k in r){if(k==="overlay")(o.overlay??=[]).push(r.overlay);else if(k==="hide"&&r.hide)o.hide=o.hide?new Set([...o.hide,...r.hide]):r.hide;else o[k]=r[k];}}return o;}
   function assignSelection(ids,primary=null,keepHighlight=false){
     const netChosen=keepHighlight&&highlightSelectionVersion===selectionVersion;
-    selectedIds=new Set(ids);selectionVersion++;if(netChosen)highlightSelectionVersion=selectionVersion;fieldSel=null;
+    selectedIds=new Set(ids);selectionVersion++;selectedFrom=inputPanel;if(netChosen)highlightSelectionVersion=selectionVersion;fieldSel=null;
     selected=selectedIds.has(primary)?primary:selectedIds.values().next().value??null;
     if(activeMeanderId&&pcb()&&!globalThis.WaffleLength?.meandersOfSelection?.(doc(),selectedIds).includes(activeMeanderId))activeMeanderId=null;
     globalThis.WaffleExtensions?.notify("selectionChanged");navEmit("selection");
   }
+  // The docked panel that has the current key or press, the one that selected something with it, and the one that had
+  // done so when the current key came: Delete and Cut in that panel act on what it selected.
+  let inputPanel=null,selectedFrom=null,keyFrom=null;
+  const nextInput=e=>{if(/^(?:Shift|Control|Alt|Meta)$/.test(e.key))return;keyFrom=selectedFrom;selectedFrom=null;inputPanel=WaffleEditorKeys.panelOf(e.target);};
   function single(id){assignSelection(id?[id]:[],id);}
   let documentViews=new Map();
   let homeFit=null,openFit=null;
@@ -3105,6 +3109,7 @@
         field?.focus();field?.select?.();return;}
       case "zoom-at":view.zoom(param,view.worldToScreen(pointerHere()));draw();return;
       case "keep-routing":case "prefix-cancel":return;
+      case "drawing-only":info("Delete and Cut here leave the drawing alone. Click the drawing, then press the key again.");return;
       case "route":case "via":case "label":case "junction":case "measure":case "pan":
         act(action);canvas.focus();return;
       default:act(action);
@@ -3137,6 +3142,7 @@
   function clearShortcuts(){heldShortcuts=null;shortcuts.clear();}
   window.addEventListener("blur",()=>{space=false;clearShortcuts();});
   document.addEventListener("pointerdown",clearShortcuts,true);
+  for(const type of ["pointerdown","keydown"])document.addEventListener(type,nextInput,true);
   document.addEventListener("focusin",clearShortcuts);
   // A modal dialog or an open work menu. The dialogs and menus that are open are followed by their open
   // attribute (a dialog is shown modally only in the page; the menus are the page's own), so a key asks
@@ -3170,7 +3176,7 @@
   function keyState(e){
     const docView=!!(e.target?.closest?.(".doc-view:not([hidden])")
       || (document.body.classList.contains("document-view-active") && (e.target===document.body||e.target===document.documentElement||e.target===canvas)));
-    return {kind:doc().kind,documentId:current,
+    return {kind:doc().kind,documentId:current,picked:!!keyFrom&&keyFrom===WaffleEditorKeys.panelOf(e.target),
       modal:!!(modalOpen()||(pop=>!!pop&&(pop.contains(e.target)||e.target===document.body))(document.querySelector(".ui-popover[data-modal]"))),docView,docked:!!e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end"),canvas:!docView&&e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
       get rotatable(){return canRotate();},
@@ -3202,6 +3208,7 @@
     if(heldShortcuts)heldShortcuts.events.push(new KeyboardEvent(e.type,e));
   });
   function handleShortcut(e){
+    if(!e.defaultPrevented)inputPanel=null; // the panel left the key to the key map
     if(designClipboard.textShortcut(e)){shortcuts.clear();return;}
     const state=keyState(e),ready=WaffleKeymap.pendingPreset();
     if(ready){

@@ -460,7 +460,7 @@ COVERAGE = {
     "swap-components": (C, "swap_components"), "swap-components-origin": (C, "swap_components"),
     "swap-variant": (C, "swap_footprint"), "swap-variant-back": (C, "swap_footprint"), "swap-variant-pick": (C, "swap_footprint"),
     "swap-library": (C, "swap_footprint"), "move-object": (T, "move_component"), "nudge": (T, "move_component"),
-    "goto-object": I(NAV), "goto-location": I(CURSOR), "context-menu": I(CURSOR), "escape": I(CURSOR), "prefix-cancel": I(CURSOR),
+    "goto-object": I(NAV), "goto-location": I(CURSOR), "context-menu": I(CURSOR), "escape": I(CURSOR), "prefix-cancel": I(CURSOR), "drawing-only": I(CURSOR),
     # view
     "fit": I(VIEW), "fit-objects": I(VIEW), "fit-document": I(VIEW), "zoom-in": I(VIEW), "zoom-out": I(VIEW), "zoom-at": I(VIEW),
     "camera-turn-left": I(VIEW), "camera-turn-right": I(VIEW), "camera-turn-reset": I(VIEW), "camera-zoom-selection": I(VIEW),
