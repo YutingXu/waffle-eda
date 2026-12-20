@@ -261,7 +261,10 @@ globalThis.WaffleCalculationChecks = (() => {
         body.append(tr);
       }
       table.append(header, body);
-      section.append(node(settingsLayout ? "h5" : documentId ? "h3" : "summary", doc.name, settingsLayout ? "erc-calc-sheet-title" : null), table);
+      const heading = node(settingsLayout ? "h5" : documentId ? "h3" : "summary", doc.name, settingsLayout ? "erc-calc-sheet-title" : null);
+      WaffleUI.labelBy(heading, table);
+      if (section.tagName === "DETAILS") WaffleUI.labelBy(heading, section);
+      section.append(heading, table);
       assertHost.append(section);
     }
   }

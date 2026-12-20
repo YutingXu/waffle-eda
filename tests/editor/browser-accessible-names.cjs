@@ -31,6 +31,9 @@ const RESTORED = [
   {surface:"Apply fab profile · Sensor board", role:"table", name:"Rule changes"},
   {surface:"Apply fab profile · Sensor board", role:"table", name:"Limits"},
   {surface:"Rules and constraints", role:"table", name:"Design rules"},
+  {surface:"Rules and constraints", role:"table", name:"Check selection"},
+  {surface:"Rules and constraints", role:"table", name:"Per object kind"},
+  {surface:"Rules and constraints", role:"group", name:"How Auto (smart) decides"},
   {surface:"Inspect Parts", role:"table", name:"Sensor board"},
   {surface:"Pick-and-place centroids and rotation offsets", role:"table", name:"Placement preview"},
   {surface:"AI integration", role:"group", name:"Client configuration"},
@@ -38,7 +41,15 @@ const RESTORED = [
 ];
 
 async function audit(page, session, surface) {
-  const controls = await dumpSurface(session, `[data-geometry-surface="${surface.id}"]`) || [];
+  const selector = `[data-geometry-surface="${surface.id}"]`;
+  const controls = await dumpSurface(session, selector) || [];
+  // The rules editor replaces its pane on each tree selection, after the dialog has opened.
+  if (surface.name === "Rules and constraints") {
+    for (const name of ["Check selection", "PolygonConnect"]) {
+      await page.locator(selector).getByRole("treeitem", {name, exact:true}).click();
+      controls.push(...await dumpSurface(session, selector + " .rules-pane"));
+    }
+  }
   const restored = RESTORED.filter(entry => entry.surface === surface.name &&
     controls.some(control => control.role === entry.role && control.name === entry.name));
   return {unnamed:unnamed(controls).map(controlHint), restored};
