@@ -19,9 +19,9 @@ repository scripts, so CI and a local run do exactly the same thing.
 
 ## Build the developer preview locally
 
-On macOS with Xcode, Python 3.9 or later and the pinned Rust toolchain, run `scripts/release-preview.sh` from the tested commit. The command generates the runtime assets from a clean Git archive. The command stages the universal app, disk image, Windows portable ZIP, and Debian package in a temporary directory. It uses the pinned .NET SDK for the Windows cross-build, or the SDK selected by `DOTNET`. Pass `--repository OWNER/REPO` to set the release feed that Help › Check for updates… reads (`scripts/release-manifest.py configure`); without it the packages cannot check for updates.
+On macOS with Xcode, Python 3.9 or later and the pinned Rust toolchain, run `scripts/release-preview.sh` from the tested commit. The command generates the runtime assets from a clean Git archive. The command stages the universal app, disk image, macOS ZIP, Windows portable ZIP, and Debian package in a temporary directory. It uses the pinned .NET SDK for the Windows cross-build, or the SDK selected by `DOTNET`. Pass `--repository OWNER/REPO` to set the release feed that Help › Check for updates… reads (`scripts/release-manifest.py configure`) and to write the unsigned `waffle-release.json` for it; without it the packages cannot check for updates.
 
-The command checks the packages before moving the complete set to `dist/preview-<version>`. Pass a path to use a different new or empty folder. `SHA256SUMS` covers the downloadable packages and the accompanying release notes. The macOS package uses ad hoc signing unless `WAFFLE_SIGN_IDENTITY` selects the stable identity (below). This command runs locally.
+The command checks the packages before moving the complete set to `dist/preview-<version>`. The macOS ZIP must hold exactly the disk image's signed app. Pass a path to use a different new or empty folder. `SHA256SUMS` covers the downloadable packages, the manifest and the accompanying release notes. The macOS package uses ad hoc signing unless `WAFFLE_SIGN_IDENTITY` selects the stable identity (below). This command runs locally.
 
 The package version comes from `app/VERSION`. When updating it, update the browser and native metadata mirrors and run `python3 scripts/release-version.py --check`. About and the disk image’s Read Me First show the full release name. For Butter Official, `--name` returns `Butter`, `--flavour` selects Butter artwork and `--notes` selects the formal release notes.
 
@@ -30,9 +30,27 @@ The package version comes from `app/VERSION`. When updating it, update the brows
 Ad hoc signing makes the app's identity the hash of that exact build. macOS then treats every release as a new app: an earlier **Open Anyway** approval and granted permissions do not carry over. Release builds can instead sign with one self-signed certificate, so each release has the same designated requirement: `identifier "org.waffle.editor" and certificate leaf = H"<SHA-1>"`. The certificate's public SHA-1 is in `native/macos/signing-leaf.txt`, and the build fails if a signature carries another one.
 
 - Create the identity once on the build Mac with `scripts/create-signing-identity.sh`. It writes its own keychain, a password-protected backup `.p12` in `~/Documents`, and both passwords in `~/Library/Application Support/waffle-release-signing`. Move the backup and its password to safe storage. Nothing goes into the checkout.
-- Build with `WAFFLE_SIGN_IDENTITY="Waffle EDA" scripts/release-preview.sh`. Without the variable, builds stay ad hoc.
-- The certificate is not from Apple, so a browser download is still unnotarised and asks for **Open Anyway** on first launch. Developer ID signing and notarisation (`ATRIUM_SIGN_IDENTITY`, `ATRIUM_NOTARY_PROFILE`) remain the way to remove that prompt.
+- Build with `WAFFLE_SIGN_IDENTITY="Waffle EDA" scripts/release-preview.sh`. Without the variable, builds stay ad hoc. Each app carries its certificate's SHA-1 as `Resources/signing-leaf.txt`, and Install update on macOS accepts only a new app signed with that certificate, so an ad hoc build offers Download instead.
+- The certificate is not from Apple, so a browser download is still unnotarised and asks for **Open Anyway** on first launch. Developer ID signing and notarisation (`ATRIUM_SIGN_IDENTITY`, `ATRIUM_NOTARY_PROFILE`) would remove that prompt, but `build-dmg.sh` refuses them for now: they re-sign the app with a certificate other than the one it pins for Install update.
 - Replacing the certificate changes the app's identity once, like a move from ad hoc. Update `signing-leaf.txt` in the same commit.
+
+## Release files for Install update
+
+Help › Check for updates… reads the latest release's `waffle-release.json` and its signature, and Install update downloads the package for the platform it runs on. So each release carries, beside the packages:
+
+- `Waffle-<version>-macOS.zip`, which `scripts/build-dmg.sh` packs from the disk image's signed app;
+- `waffle-release.json`, which lists the macOS ZIP, the Windows ZIP and the Debian package with their sizes and SHA-256;
+- `waffle-release.json.sig`, its Ed25519 signature, made in a separate step with the update signing key. The preview build never reads the key.
+
+On the build Mac:
+
+```sh
+WAFFLE_SIGN_IDENTITY="Waffle EDA" scripts/release-preview.sh --repository OWNER/REPO
+WAFFLE_UPDATE_KEY=<the update signing key> python3 scripts/release-manifest.py sign dist/preview-<version>/waffle-release.json
+python3 scripts/release-manifest.py verify dist/preview-<version>/waffle-release.json
+```
+
+`verify` checks the signature with the `PUBLIC_KEY` committed in `app/shell/workbench/update-check.js`, under the same rules as the app and the three hosts. Upload to the release tagged `v<version>` in that repository: the disk image and its `.sha256`, the macOS ZIP, the Windows ZIP, the Debian package, `Release-Notes.md` and `SHA256SUMS`, then `waffle-release.json` and `waffle-release.json.sig` last, so the feed never names a file that isn't there yet.
 
 ## Release source privacy
 
@@ -335,7 +353,7 @@ When adding work, use its existing command, scheduler, worker or transaction bou
 
 - On the Mac, generates the worker, extension, locale and other runtime assets, checks freshness and shortcut documentation, then builds:
   - `Waffle-<version>.dmg` (drag to Applications, with a "Read Me First.txt" for the first, unnotarised launch) and its `.sha256`, from `scripts/build-dmg.sh`;
-  - `Waffle-<version>-macOS.zip` (universal, ad hoc signed);
+  - `Waffle-<version>-macOS.zip` from the same step, the disk image's app (ad hoc signed here, so it doesn't install itself; release builds come from the build Mac, above);
   - the cross-built `Waffle-<version>-windows.zip`;
   - `Waffle-<version>-with-sources.zip`, which holds the app, the .deb, the Windows zip and the sources.
 - Builds `waffle-eda_<version>_all.deb` in a container on Linux; it is inspected and test-installed.

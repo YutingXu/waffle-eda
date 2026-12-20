@@ -179,7 +179,7 @@ jobs:
         run: |
           flavour=$(python3 -B scripts/release-version.py --flavour)
           WAFFLE_RELEASE_FLAVOUR="$flavour" scripts/build-mac.sh dist
-      - name: Build the disk image (drag to Applications, Read Me First, .sha256)
+      - name: Build the disk image (drag to Applications, Read Me First, .sha256) and the macOS ZIP from its app
         run: scripts/build-dmg.sh dist/Waffle.app dist
       # Developer ID signing and notarisation: not configured yet. When the secrets exist, add a
       # step here that imports the certificate into a temporary keychain, re-signs with hardened
@@ -192,11 +192,10 @@ jobs:
       #   (or MACOS_NOTARY_API_KEY_P8, MACOS_NOTARY_API_KEY_ID, MACOS_NOTARY_API_ISSUER for an API key)
       - name: Cross-build the Windows portable zip (pinned .NET 8 SDK in user space)
         run: DOTNET=$(scripts/ci/install-dotnet.sh) scripts/build-windows.sh dist
-      - name: Package (app zip, portable bundle with sources, .deb and Windows zip, checksums)
+      - name: Package (portable bundle with sources, .deb and Windows zip, checksums)
         run: |
           set -e
           version=$(python3 -B scripts/release-version.py --check)
-          ditto -c -k --keepParent dist/Waffle.app "dist/Waffle-$version-macOS.zip"
           python3 scripts/package-release.py
           cp "$(python3 -B scripts/release-version.py --notes)" dist/Release-Notes.md
           cd dist && shasum -a 256 Waffle-*.dmg "Waffle-$version-macOS.zip" "Waffle-$version-with-sources.zip" "Waffle-$version-windows.zip" Release-Notes.md > SHA256SUMS-macos.txt && cat SHA256SUMS-macos.txt
