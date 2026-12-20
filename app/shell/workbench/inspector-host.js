@@ -455,7 +455,7 @@ globalThis.WaffleInspectorHost = (() => {
           });
           if (board) {
             const footprint = parent => {
-              const fp = A.resolveFootprint(def, item), fps = A.footprintsOf(def);
+              const fp = activeFp, fps = A.footprintsOf(def);
               if (fps.length > 1) {
                 const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => {
                   if (pcbEdit && !pcbEdit.guardLocked([item.id], "Change footprint")) { inspect(); return; }
