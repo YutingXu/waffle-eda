@@ -2463,6 +2463,8 @@ globalThis.Waffle = (() => {
       part: "the same gate, as Altium numbers it",
       unionId: "a union names the objects that move together",
       groupId: "a group, as a union",
+      pourIndex: "a pour is numbered again when another moves in the pour order; an order that would change a locked pour's copper is refused where it is set (WafflePolygonPour.checkOrder)",
+      priority: "the pour order as older files hold it",
       copperBasis: "what a pour's copper was last calculated from, written with every repour",
     });
     const holds = field => !Object.hasOwn(OPEN, field);

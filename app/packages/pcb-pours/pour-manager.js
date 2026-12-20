@@ -98,10 +98,11 @@ globalThis.WafflePourManager = (() => {
     return p;
   }
   // Pour order (priority 1 pours first and wins) follows `ids`; pours not listed keep their
-  // relative order after them. Cutouts have no order.
+  // relative order after them. Cutouts have no order. Throws when a locked pour would lose or gain copper.
   function reorder(doc, ids, touched) {
-    const list = order(doc).filter(p => !p.cutout), pos = new Map(ids.map((id, i) => [id, i]));
+    const list = PP().pourOrder(doc), pos = new Map(ids.map((id, i) => [id, i]));
     const sorted = [...list.filter(p => pos.has(p.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id)), ...list.filter(p => !pos.has(p.id))];
+    PP().checkOrder(list, sorted);
     let changed = false;
     sorted.forEach((p, i) => { if (p.pourIndex !== i) { p.pourIndex = i; changed = true; } if ("priority" in p) delete p.priority; });
     touched?.push(...sorted);

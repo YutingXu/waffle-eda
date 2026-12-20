@@ -18,7 +18,7 @@ const board = items => { const p = A.project("Locks", [DEF]), d = p.documents.fi
 const ids = list => list.map(i => i.id).sort();
 
 // The fields a lock leaves open. A field is added here, and to Waffle.locks.OPEN, only by a decision about locks.
-const OPEN = ["ref", "designatorLocked", "link", "value", "parameters", "paramShow", "partChoices", "boundTo", "dnp", "pinNets", "unit", "part", "unionId", "groupId", "copperBasis"];
+const OPEN = ["ref", "designatorLocked", "link", "value", "parameters", "paramShow", "partChoices", "boundTo", "dnp", "pinNets", "unit", "part", "unionId", "groupId", "pourIndex", "priority", "copperBasis"];
 test("a lock holds every field of an object but the open ones", () => {
   const before = via("a", 1, {locked: true}), refused = after => { L.begin(); return ids(L.refused([{before, after}])); };
   assert.deepEqual(refused({...before, x: 2}), ["a"], "changed");
