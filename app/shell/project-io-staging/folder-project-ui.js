@@ -371,12 +371,12 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (event === "diagnostic") ctx.info(detail.message);
         // Another window opened another draft and this window followed it (folder-project.js followSwitch): Undo does
         // not cross into the draft it had open, whose edits, if any, are a parked draft now.
-        // Board revisions saved in another window, read here: Undo stops there too.
-        if (event === "revisions-read") { ctx.host?.()?.sealHistory?.(); globalThis.WaffleRevisionsUI?.sync?.(true); }
-        if (event === "revision-switched") {
-          ctx.host?.()?.sealHistory?.();
-          globalThis.WaffleRevisionsUI?.sync?.(true);
-          ctx.info(detail.message);
+        // Another window's open draft followed here: what happened and where this window's work went.
+        if (event === "revision-switched") { globalThis.WaffleRevisionsUI?.sync?.(true); ctx.info(detail.message); }
+        // A follow keeps what was typed into a field and not committed yet: the field commits it first.
+        if (event === "commit-pending") {
+          const field = globalThis.document?.activeElement;
+          if (field && field !== globalThis.document.body && field.matches?.("input,textarea,select,[contenteditable]")) field.blur();
         }
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {
           if (resolved && ctx.session() === session) session.synchronize(detail.paths || [],true);
@@ -515,7 +515,13 @@ globalThis.WaffleFolderProjectUI = (() => {
   // change waits behind the open prompt, and a conflict the open prompt shows is never asked again while it is
   // open. A session in the background keeps its prompts until it shows again (setParked tells its conflicts again).
   const prompts = new WeakMap();
-  function outside(session, {notice, edited, conflicts: raised}, ctx) {
+  // read: in a project with board revisions, changes read from disk are recorded and Undo stops after them (one seal
+  // point, as Release has): an older step would bring back a design or a revision list another window replaced.
+  function outside(session, {notice, edited, conflicts: raised, read}, ctx) {
+    if (read && ctx.session() === session) {
+      ctx.host?.()?.sealHistory?.({read: true});
+      globalThis.WaffleRevisionsUI?.sync?.(true);
+    }
     let q = prompts.get(session);
     if (!q) prompts.set(session, q = {notices:[], edited:new Map(), conflicts:new Map(), open:new Set(), asking:false});
     if (notice) q.notices.push(notice);

@@ -53,7 +53,8 @@ require("../support/async-suite.cjs")(async () => {
   }, action);
   const saveAll = async page => {
     await act(page, "save-all");
-    await page.waitForFunction(() => { const f = WaffleNavHost.folderProject(); return !f.dirty && !f.pendingSave; }, null, {timeout: 60000});
+    await page.waitForFunction(() => { const f = WaffleNavHost.folderProject(); return !f.dirty && !f.pendingSave; }, null, {timeout: 60000})
+      .catch(async e => { throw Error("Save all: " + await page.evaluate(() => document.getElementById("status")?.textContent) + " / " + e.message); });
   };
   const revisions = page => page.locator("dialog.revisions-dialog[open]");
   const close = async page => { await page.keyboard.press("Escape"); await revisions(page).waitFor({state: "detached"}); };
@@ -272,7 +273,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(after.noteHere, false, "window 2 shows Rev B's documents, not its own edit: " + JSON.stringify(after));
       assert.deepEqual(after.kept, [{letter: "C", from: "Rev A", note: true, notes: "Window two's notes"}], "its edits to Rev A, notes too, are kept as the draft Rev C");
       assert.match(after.dialog, /Working: Rev B/, "the open Board revisions dialog repaints");
-      assert.match(after.status, /Rev B was opened in another window\. Your unsaved edits to Rev A are kept as the draft Rev C\./);
+      assert.match(after.status, /Another window opened Rev B and saved\. This window now shows Rev B\. Your unsaved edits to Rev A are kept as a new draft, Rev C\./);
       assert.equal(after.undo, 0, "Undo stops at the outside switch");
       assert.match(await two.page.evaluate(() => document.querySelector(".revision-chip")?.textContent || ""), /Rev B/, "the status chip follows");
       assert.equal(await two.page.evaluate(() => document.querySelectorAll("dialog[open]:not(.revisions-dialog)").length), 0, "no conflict to choose from");
@@ -300,6 +301,68 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await two.page.evaluate(() => WaffleRevisions.working(WaffleNavHost.project()).status), "draft", "the earlier design's checks are not recorded");
       await two.page.keyboard.press("Escape"); // (from the release view to the overview)
       await close(two.page);
+      assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
+    }
+
+    // ------------------------------------------------- the real Undo after a change read from disk (seals there)
+    {
+      const {dir, manifest} = project("undo");
+      const one = await open(manifest);
+      await one.page.evaluate(() => { const h = WaffleNavHost; h.edit(() => WaffleRevisions.start(h.project(), {}), "Start revision", [{fields: ["revision"]}]); });
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "A"));
+      await saveAll(one.page); // A open, B parked
+      const two = await open(manifest);
+      const sheetPart = (page, x) => page.evaluate(x => { const h = WaffleNavHost, sheet = h.project().documents.find(d => d.kind === "schematic"), part = sheet.items.find(i => i.kind === "part");
+        h.edit(() => { part.x = x; }, "Move", [{doc: sheet, items: [part]}]); return part.id; }, x);
+      const allFiles = () => fs.readdirSync(dir).filter(f => /\.(waffle|wsch|wpcb)$/.test(f));
+      // 1. Window 2 changes C1 on A; window 1 moves R2 on A, opens B, saves; window 2 follows, edits B once, presses Undo.
+      await sheetPart(two.page, 101.6);
+      await move(one.page, (await partX(one.page)) + 2.54);
+      await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "B"));
+      await saveAll(one.page);
+      await host.deliver(two, allFiles());
+      await two.page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "B", null, {timeout: 30000});
+      assert.equal(await two.page.evaluate(() => WaffleNavHost.undoSteps().history.length), 0);
+      await move(two.page, (await partX(two.page)) + 5.08);
+      await act(two.page, "undo");
+      const afterUndo = await two.page.evaluate(() => { const p = WaffleNavHost.project(), R = WaffleRevisions;
+        return {open: R.working(p).letter, list: R.list(p).map(r => r.letter).sort()}; });
+      assert.deepEqual(afterUndo, {open: "B", list: ["A", "C"]}, "the first Undo after a follow takes back the edit, not the follow");
+      assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
+      await one.page.close(); await two.page.close();
+    }
+    {
+      // 2. Window 1 opens B and saves; window 2 follows, changes C1 on B and saves (only a document changes); window 1
+      // reads it: Undo stops there, so Undo does not take back the Open over window 2's saved edit.
+      const {dir, manifest} = project("undo-read");
+      const one = await open(manifest);
+      await one.page.evaluate(() => { const h = WaffleNavHost; h.edit(() => WaffleRevisions.start(h.project(), {}), "Start revision", [{fields: ["revision"]}]); });
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "A"));
+      await saveAll(one.page); // A open, B parked
+      const two = await open(manifest);
+      const allFiles = () => fs.readdirSync(dir).filter(f => /\.(waffle|wsch|wpcb)$/.test(f));
+      await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "B"));
+      await saveAll(one.page);
+      assert.ok(await one.page.evaluate(() => WaffleNavHost.undoSteps().history.length) > 0, "window 1 can undo its Open");
+      await host.deliver(two, allFiles());
+      await two.page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "B", null, {timeout: 30000});
+      await two.page.evaluate(() => { const h = WaffleNavHost, sheet = h.project().documents.find(d => d.kind === "schematic"), part = sheet.items.find(i => i.kind === "part");
+        h.edit(() => { part.x = 111.76; }, "Move", [{doc: sheet, items: [part]}]); });
+      const manifestBefore = fs.readFileSync(manifest, "utf8");
+      await saveAll(two.page);
+      assert.equal(fs.readFileSync(manifest, "utf8"), manifestBefore, "only a document changed");
+      await host.deliver(one, allFiles());
+      await one.page.waitForFunction(() => WaffleNavHost.project().documents.find(d => d.kind === "schematic").items.some(i => Math.abs(i.x - 111.76) < 1e-6), null, {timeout: 30000});
+      assert.equal(await one.page.evaluate(() => WaffleNavHost.undoSteps().history.length), 0, "Undo is sealed at the change read from disk");
+      assert.match(await status(one.page), /Undo starts again/);
+      await act(one.page, "undo");
+      await saveAll(one.page);
+      const kept = await one.page.evaluate(() => ({open: WaffleRevisions.working(WaffleNavHost.project()).letter,
+        moved: WaffleNavHost.project().documents.find(d => d.kind === "schematic").items.some(i => Math.abs(i.x - 111.76) < 1e-6)}));
+      assert.deepEqual(kept, {open: "B", moved: true}, "window 2's saved edit stays, with B open");
+      assert.match(fs.readFileSync(manifest, "utf8"), /"key":"revision","value":\{[^\n]*"letter":"B"/, "on disk B is open");
       assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
     }
 

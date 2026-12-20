@@ -36,7 +36,8 @@ async function folder() {
 }
 
 // One window: a folder session and what the editor keeps for it (its Undo and Redo, sealed where the editor seals).
-async function window_(storage, name) {
+// lazy: the window reads only the document it shows (the others stay unread, as a large project's do at first).
+async function window_(storage, name, {lazy = false} = {}) {
   const engine = WaffleFolderProjectEngine.create();
   // A change read from disk goes into the document the window shows (by id: a draft operation or Undo may have given
   // it another object), as the editor's install does (folder-project-ui.js install, updateInPlace).
@@ -51,12 +52,15 @@ async function window_(storage, name) {
   const session = await WaffleFolderProject.open(storage, {host: storage.host, install, workerFactory: () => ({
     run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}
   })});
-  const w = {name, session, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], seq: 0};
+  const w = {name, session, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
   session.on((event, detail) => {
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
-    if (event === "revision-switched") { w.undo = []; w.redo = []; w.messages.push(detail.message); }
-    if (event === "revisions-read") { w.undo = []; w.redo = []; }
+    // Where the editor seals Undo: a change read from disk in a project with revisions (folder-project-ui.js outside).
+    if (event === "outside" && detail.read) { w.undo = []; w.redo = []; }
+    if (event === "revision-switched") w.messages.push(detail.message);
+    if (event === "outside" && detail.notice) w.notices.push(detail.notice);
   });
+  if (lazy) { const first = session.project.documents.find(d => d.kind === "pcb"); if (first) await session.ensureDocument(first.id, {purpose: "test"}); return w; }
   await session.requireClosure?.({purpose: "test"});
   for (const d of session.project.documents) await session.ensureDocument(d.id, {purpose: "test"});
   await session.revisionStore();
@@ -148,6 +152,8 @@ const OPS = {
   async edit(w, pick, run) {
     if (RV.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
     const id = "tag-" + w.name + "-" + (++run.tags);
+    const open = RV.working(w.session.project);
+    if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
     const track = {id, kind: "track", points: [[run.tags, 1], [run.tags + 1, 1]], width: 0.2, layer: "Top", net: ""};
     edit(w, p => { p.documents.find(d => d.kind === "pcb").items.push(clone(track)); }, {item: track});
     return "edit " + id;
@@ -271,12 +277,14 @@ const stateOf = (p, held) => ({working: p.revision ? {id: p.revision.id, letter:
 // A draft operation waits while a changed file waits for review here (revisions-ui.js reviewPending).
 const DRAFT_OPS = new Set(["newDraft", "open", "startFrom", "release"]);
 async function run(ops, {log = false, after} = {}) {
-  const storage = await folder(), counter = {tags: 0, notes: 0, withdrawn: new Map()};
+  const storage = await folder(), counter = {tags: 0, notes: 0, withdrawn: new Map(), origin: new Map(), parents: new Map(), created: new Map(), step: 0};
   const wins = [await window_(storage, "1"), await window_(storage, "2")];
   let disk = await onDisk(storage);
   const done = [];
   try {
     for (const [n, step] of ops.entries()) {
+      counter.step = n + 1;
+      observe(wins, counter);
       const w = wins[step.win], before = union(await heldBy(w)), diskBefore = disk, idsBefore = entryIds(w.session.project);
       const label = DRAFT_OPS.has(step.op) && w.session.conflicts.size ? null : await OPS[step.op](w, step.pick, counter);
       if (label == null) continue;
@@ -332,11 +340,111 @@ async function run(ops, {log = false, after} = {}) {
       assert.deepEqual([s.working?.id, s.list.map(r => r.id).sort()], [disk.working?.id, disk.list.map(r => r.id).sort()], "window " + w.name + " agrees with the folder");
     }
     const missing = [...live].filter(t => !disk.tags.has(t) && !counter.withdrawn.has(t));
+    // No edit lands in another draft: each is in the draft it was made on, or in a draft started from it after.
+    observe(wins, counter);
+    lineage("the folder", disk.held, disk.working, counter);
+    for (const x of wins) lineage("window " + x.name, await heldBy(x), x.session.project.revision, counter);
     assert.deepEqual(missing, [], "every design edit the windows held is in some draft of the folder");
   } catch (error) {
     error.steps = done;
     throw error;
   } finally { await wins[0].session.close().catch(() => {}); }
+}
+
+// Lineage (from the reviewer's copy): each draft's origin (fromId) and the step it was first seen. An edit made on
+// draft X may be in X, or in a draft descended from X through a link made after the edit; never elsewhere.
+function observe(wins, run) {
+  for (const x of wins) {
+    const p = x.session.project;
+    for (const r of [...RV.list(p), ...(p.revision?.id ? [p.revision] : [])]) {
+      if (!run.created.has(r.id)) run.created.set(r.id, run.step);
+      if (r.fromId && !run.parents.has(r.id)) run.parents.set(r.id, r.fromId);
+    }
+  }
+}
+function lineage(where, held, working, run) {
+  for (const [key, tags] of held) {
+    const id = key === "working" ? working?.id : key;
+    for (const t of tags) {
+      const o = run.origin.get(t);
+      if (!o || !id) continue;
+      let ok = id === o.id, y = id;
+      for (let guard = 0; !ok && guard < 200; guard++) {
+        const parent = run.parents.get(y);
+        if (!parent) break;
+        if (parent === o.id) { ok = (run.created.get(y) ?? -1) >= o.at; break; }
+        y = parent;
+      }
+      assert.ok(ok, where + ": edit " + t + " made on " + o.letter + " is in " + (key === "working" ? "the open draft " + working?.letter : "draft " + key.slice(-4)) + ", not in its lineage");
+    }
+  }
+}
+
+// Cases a random run does not reach, checked by name.
+async function scenarios() {
+  // Three windows: windows 2 and 3 both keep their edits as Rev C; window 2 saves first, so window 3's draft takes the
+  // next label, says so with that label, and saves without anything to open first.
+  {
+    const storage = await folder(), one = await window_(storage, "1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A parked, B open
+    const two = await window_(storage, "2"), three = await window_(storage, "3"), run = {tags: 300, origin: new Map(), step: 0};
+    await OPS.edit(two, 0, run); await OPS.edit(three, 0, run);
+    await OPS.open(one, 0); await save(one); // window 1 opens A
+    await OPS.deliver(two); await OPS.deliver(three);
+    assert.deepEqual([RV.find(two.session.project, "C")?.status, RV.find(three.session.project, "C")?.status], ["draft", "draft"]);
+    await save(two);
+    await OPS.deliver(three);
+    const mine = RV.list(three.session.project).find(r => r.status === "draft" && tagsOf(RV.designOf(three.session.project, r.id)).has("tag-3-302"));
+    assert.equal(mine?.letter, "D", "window 3's kept draft takes the next label");
+    assert.match(three.notices.join(" "), /Your draft Rev C is Rev D now/);
+    await save(three);
+    const disk = await onDisk(storage);
+    assert.ok(disk.list.some(r => r.letter === "D") && disk.list.some(r => r.letter === "C"), "both kept drafts are in the project");
+    await one.session.close();
+  }
+  // A window that only opened a parked draft keeps nothing when it follows (the folder holds that design), and says
+  // nothing about kept edits.
+  {
+    const storage = await folder(), one = await window_(storage, "1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A, B parked; C open
+    const two = await window_(storage, "2");
+    await OPS.open(two, 0); // opens A (C parked), no edit
+    await OPS.open(one, 0.5); await save(one); // window 1 opens B
+    await OPS.deliver(two);
+    const p = two.session.project;
+    assert.equal(RV.working(p).letter, "B");
+    assert.deepEqual(RV.list(p).map(r => r.letter).sort(), ["A", "C"], "nothing kept: the folder holds the design window 2 had open");
+    assert.doesNotMatch(two.messages.at(-1) || "", /kept/);
+    await two.session.close();
+  }
+  // A window that read only part of the design keeps its edits from the folder's copy of its draft; where the folder
+  // holds none (window 1 deleted it), it keeps its draft, refuses to save over the project, and Save a copy follows
+  // first and copies the project with its edits kept as a draft, naming the documents it took from the folder.
+  {
+    const storage = await folder(), one = await window_(storage, "1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A parked, B open
+    const two = await window_(storage, "2", {lazy: true});
+    await OPS.edit(two, 0, {tags: 100, origin: new Map(), step: 0}); // an edit on B's board; the schematic not read
+    await OPS.open(one, 0); await save(one); // window 1 opens A: B parked
+    await OPS.deliver(two);
+    let p = two.session.project;
+    assert.equal(RV.working(p).letter, "A", "the folder's copy of B gave the documents window 2 had not read");
+    assert.ok(RV.list(p).some(r => r.status === "draft" && tagsOf(RV.designOf(p, r.id)).has("tag-2-101")), "its edit is kept as a draft");
+    // Now the folder deletes the draft window 2 has open, so there is no copy of its unread documents.
+    const three = await window_(storage, "3", {lazy: true});
+    await OPS.edit(three, 0, {tags: 200, origin: new Map(), step: 0});
+    await OPS.newDraft(one); await save(one); // A parked, C open
+    edit(one, p => RV.remove(p, RV.find(p, "A").id), {fields: true}); await save(one); // the draft window 3 has open is deleted
+    await OPS.deliver(three);
+    assert.equal(RV.working(three.session.project).letter, "A", "window 3 keeps its draft: the folder holds no copy of what it did not read");
+    await assert.rejects(() => three.session.save({all: true}), /Save a copy/);
+    const copy = await three.session.copyTo("Copy.waffle");
+    assert.ok(copy.plan.some(e => e.path === "Copy.waffle"), "the copy is written");
+    const kept = RV.list(three.session.project).find(r => r.status === "draft" && tagsOf(RV.designOf(three.session.project, r.id)).has("tag-3-201"));
+    assert.ok(kept, "the copy holds window 3's edit, kept as a draft");
+    assert.match(three.messages.at(-1) || "", /had not read/);
+    await two.session.close();
+  }
 }
 
 function generate(seed, steps) {
@@ -369,6 +477,9 @@ const FIXED = {
     [1, "deliver"], [0, "open", 0], [0, "save"], [1, "deliver"], [1, "newDraft"], [1, "edit"], [1, "save"], [0, "deliver"], [0, "undo"], [0, "save"], [1, "deliver"]]),
   "both windows switch at about the same time": named([[0, "newDraft"], [0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"],
     [1, "edit"], [1, "open", 0.99], [0, "open", 0.5], [0, "save"], [1, "deliver"], [1, "save"]]),
+  // The confirmation review's seed 21760: window 2's own saved edit was lost to Undo across a change read from disk.
+  "Undo after a change read from disk": named([[0, "newDraft"], [0, "save"], [1, "deliver"], [1, "edit", 0.11], [1, "save", 0.98], [0, "deliver", 0.57],
+    [1, "edit", 0.80], [1, "undo", 0.56], [0, "undo", 0.36], [0, "save", 0.58], [1, "deliver", 0.13]]),
   // (Window 2's edit to A must not land in Rev C, started from B in window 1: it is kept in a draft of its own.)
   "a new draft from another revision in another window": Object.assign(named([[0, "newDraft"], [0, "newDraft"], [0, "open", 0], [0, "save"], [1, "deliver"],
     [1, "edit"], [0, "startFrom", 0], [0, "save"], [1, "deliver"]]), {after: async wins => {
@@ -382,6 +493,7 @@ const FIXED = {
 require("../support/async-suite.cjs")(async () => {
   // OPS='[[window, op, pick], …]' replays one sequence step by step (windows 0 and 1), for a shrunk failure.
   if (process.env.OPS) { await run(named(JSON.parse(process.env.OPS)), {log: true}); console.log("ok"); return; }
+  await scenarios();
   for (const [name, ops] of Object.entries(FIXED)) {
     try { await run(ops, {after: ops.after}); }
     catch (error) { console.log("FAIL " + name + ": " + error.message + "\n  " + (error.steps || []).join("\n  ")); throw error; }

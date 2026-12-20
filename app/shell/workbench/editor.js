@@ -1178,7 +1178,9 @@
   // A release is a point Undo does not cross (revisions-ui.js): every edit that adds a released revision, whatever made
   // it (Release, a proposal, a merge, a restored version), seals the history, so a released label is never free again.
   const releasedIds=p=>new Set((Array.isArray(p?.revisions)?p.revisions:[]).filter(r=>r&&r.status!=="draft").map(r=>r.id));
-  function sealHistory(){if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
+  // read: changes read from disk are recorded first (as a change with no step of its own), so Undo stops after them and
+  // no later step holds them.
+  function sealHistory(read=false){if(read&&UNDO?.touch){UNDO.touch(project);UNDO.sync(project);}if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
   function edit(fn,label,touched,scope){
     if(globalThis.WaffleRevisions?.guard?.(project))return false;
     const {resume}=clearForEdit(touched);
@@ -3625,7 +3627,7 @@
     // The design's files as a save would leave them (folder-project.js designFiles): a revision's snapshot.
     designFiles:override=>folder()?.designFiles?.(override)||Promise.resolve(null),
     // A release is a point Undo does not cross (revisions-ui.js): a released revision's label is never free again.
-    sealHistory:()=>sealHistory(),
+    sealHistory:o=>sealHistory(!!o?.read),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     // lastInfo: what the status bar was last told; after edit() returned false, why.

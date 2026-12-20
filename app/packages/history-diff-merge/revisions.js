@@ -273,7 +273,13 @@ globalThis.WaffleRevisions = (() => {
   // A folder project reads its frozen revisions' chunks when a revision is first read or frozen (folder-project.js).
   const NOT_LOADED = "The frozen revisions are not loaded yet. Open Board revisions, or try again.";
   const loaded = p => list(p).length && !plain(p?.revisionStore) ? fail(NOT_LOADED) : p;
-  const designPart = p => { const out = {}; for (const k of Object.keys(p || {})) if (!META.has(k) && p[k] !== undefined) out[k] = p[k]; return out; };
+  // (The working record's label mark is the project's bookkeeping, not part of a design: no snapshot holds it.)
+  const designPart = p => {
+    const out = {};
+    for (const k of Object.keys(p || {})) if (!META.has(k) && p[k] !== undefined) out[k] = p[k];
+    if (plain(out.revision) && out.revision.issued !== undefined) { const {issued, ...record} = out.revision; void issued; out.revision = record; }
+    return out;
+  };
   function working(p) {
     const w = p?.revision;
     if (str(w) && w.trim()) return {letter: w.trim(), status: "draft", legacy: true};
@@ -506,8 +512,35 @@ globalThis.WaffleRevisions = (() => {
   // The open draft of a window that follows another window's (folder-project.js), kept as a parked draft from the files
   // a save would leave (files: designFiles), with its notes and origin: under its own id and label while the folder has
   // neither, else a new id (from it) and the next label. The label mark rises past it.
-  function keepDraft(p, files, {record, date} = {}) {
+  // Two designs alike: the same files byte for byte, the manifest's revision record aside (a design kept twice is
+  // the same design under another record). given: {manifestPath, files: [{path, bytes}]}.
+  function sameDesign(a, b) {
+    const norm = given => {
+      const out = new Map();
+      for (const {path, bytes} of given.files) {
+        if (path !== given.manifestPath) { out.set(path, text8.decode(bytes)); continue; }
+        out.set("\0manifest", text8.decode(bytes).split("\n").filter(line => !line.includes('"key":"revision"')).join("\n"));
+      }
+      return out;
+    };
+    const x = norm(a), y = norm(b);
+    return x.size === y.size && [...x].every(([k, v]) => y.get(k) === v);
+  }
+  // A revision's files as its snapshot holds them.
+  function entryFiles(p, r) {
+    const snap = decode(loaded(p).revisionStore, r.root);
+    return {manifestPath: snap.manifestPath, files: [...snap.files].map(([path, bytes]) => ({path, bytes}))};
+  }
+  function keepDraft(p, files, {record, date, also = []} = {}) {
     loaded(p);
+    // Nothing to keep when the folder already holds this design (a draft opened here and not edited, say).
+    if (also.some(x => x && sameDesign(files, x))) return null;
+    for (const r of list(p)) {
+      if (unavailable(p).some(x => x.id === r.id)) continue;
+      let theirs;
+      try { theirs = entryFiles(p, r); } catch (error) { if (error?.quiet) continue; throw error; } // (an entry that cannot be read is not this design)
+      if (sameDesign(files, theirs)) return null;
+    }
     if (list(p).length >= LIMIT.revisions) fail("A project keeps at most " + LIMIT.revisions + " revisions. The edits can't be kept as a draft.");
     const w = working(p), ids = new Set([...list(p).map(r => r.id), ...(w?.id ? [w.id] : [])]);
     const own = !!record?.id && !ids.has(record.id), label = str(record?.letter) && !labels(p).includes(record.letter.trim().toUpperCase());
@@ -540,7 +573,8 @@ globalThis.WaffleRevisions = (() => {
   // window's open draft, and keeps only design work: its relabels, status changes and deletes give way to the folder.
   // Kept entries whose label another entry has take the next label. Returns {list, kept, dropped, gone}: kept
   // [{entry, was}], dropped [{what, letter}], gone (entries the folder deleted, unchanged here).
-  function reconcile({base = [], disk = [], local = [], follow = false, working: open} = {}) {
+  // here: the id of this window's open draft, which is not in its list and was not deleted there.
+  function reconcile({base = [], disk = [], local = [], follow = false, working: open, here} = {}) {
     const key = list => new Map((Array.isArray(list) ? list : []).filter(plain).map(r => [r.id, r]));
     const B = key(base), D = key(disk), L = key(local), same = (x, y) => canon(x ?? null) === canon(y ?? null);
     const work = (l, b) => !b || l.root !== b.root || b.status === "draft" && l.status !== "draft";
@@ -550,7 +584,7 @@ globalThis.WaffleRevisions = (() => {
     for (const [id, d] of D) {
       const b = B.get(id), l = L.get(id);
       if (l) {
-        if (same(l, b) || same(l, d)) take(d);
+        if (same(l, b) || same(l, d) || l.root === d.root && l.status === d.status && l.letter === d.letter) take(d);
         else if (same(d, b)) { if (follow && !work(l, b)) { take(d); dropped.push({what: what(l, b), letter: b.letter}); } else take(l, true); }
         else {
           take(d);
@@ -558,7 +592,7 @@ globalThis.WaffleRevisions = (() => {
           else dropped.push({what: what(l, b), letter: (b || l).letter});
         }
       } else if (b && same(d, b) && !follow) continue; // deleted here, unchanged on disk
-      else { take(d); if (b) dropped.push({what: "delete", letter: b.letter}); }
+      else { take(d); if (b && id !== here) dropped.push({what: "delete", letter: b.letter}); }
     }
     for (const [id, l] of L) {
       if (D.has(id)) continue;
@@ -955,7 +989,7 @@ globalThis.WaffleRevisions = (() => {
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, releasesAdded, fromLabel, keepDraft, reconcile, raiseMark, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, releasesAdded, fromLabel, keepDraft, sameDesign, reconcile, raiseMark, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;

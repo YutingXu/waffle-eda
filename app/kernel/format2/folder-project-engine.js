@@ -666,11 +666,15 @@ globalThis.WaffleFolderProjectEngine = (() => {
           for (const row of planned.membership) paths.set(row.id, row.path);
           const physical = file => codec.serializePhysical?.(file) ?? codec.serialize(file);
           const files = [{path: manifest.path, bytes: codec.serialize(model.designManifest(draft.updates.get(manifest.file.header.id)?.file ?? manifest.file))}];
+          // (A member this window has not read: m.unread {path: bytes} when the session has its bytes from elsewhere, a
+          // revision's copy of it, else it says which it needs.)
+          const unread = [];
           for (const [id, path] of paths) {
-            const update = draft.updates.get(id), item = saved.get(id);
-            if (!update && !item) throw Error("Read the whole project before freezing it: " + path + " is not read yet.");
-            files.push({path: update?.path ?? path, bytes: update ? codec.serialize(update.file) : physical(item.file)});
+            const update = draft.updates.get(id), item = saved.get(id), given = !update && !item ? m.unread?.[path] : null;
+            if (!update && !item && !given) { unread.push(path); continue; }
+            files.push({path: update?.path ?? path, bytes: update ? codec.serialize(update.file) : given ? bytesOf({path, ...given}) : physical(item.file)});
           }
+          if (unread.length) return {unread};
           for (const [path, record] of opaque) files.push({path, bytes: bytesOf({path, ...record})});
           const payloads = planned.plan.filter(e => e.data && /^(assets|models)\//.test(e.path)).map(e => ({path: e.path, bytes: bytesOf(e)}));
           return {manifestPath: manifest.path, files, payloads};
