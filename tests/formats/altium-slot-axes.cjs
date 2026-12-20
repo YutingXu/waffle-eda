@@ -160,6 +160,7 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
   assert.equal(mirror.footprint.pads[0].slotAngle, 31);
   const clean = F.build(project, board, options);
   plottedSlot(clean, reflected);
+  delete mirror.modelTurned;   // as an older release left it
   for (const oldSig of ["1234abcd", "p2:1234abcd"]) {
     mirror.mirrorSig = oldSig;
     mirror.footprint.pads[0].slotAngle = -31;
