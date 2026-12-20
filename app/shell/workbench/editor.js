@@ -861,7 +861,7 @@
     setTimeout(()=>{if(panelAct===e)panelAct=null;});
   },true);
   // Every edit passes here first, so a panel need not know what is live. A move in the hand is put back, because
-  // Escape would take the edit back with it; resume() takes a sticky one up again. For an edit of the user's in a
+  // Escape would take the edit back with it; resume() takes it up again where it was. For an edit of the user's in a
   // panel, what is laid goes in first, as a step of its own (ended), as for a command (ready). A document setting,
   // such as the grid, touches none of it, and in a second window the route goes on after the refresh (followTools).
   let clearing=false;
@@ -873,7 +873,15 @@
     try{
       if(d?.before){
         if(d.finishing)finalizeDrag(d,false);else dropDrag();
-        if(d.sticky&&!d.finishing)resume=()=>{if(!drag&&doc().items.includes(d.item))beginStickyMove(d.item,d.origin,{detach:d.detach});};
+        if(d.kind==="move"&&!d.finishing){
+          // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to it.
+          const turns=d.turns||[],keep=!panelAct;
+          resume=()=>{
+            if(drag||!doc().items.includes(d.item))return;
+            holdAgain(d,keep?turns:[]);
+            if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
+          };
+        }
         else if(!d.finishing)noteEnded("Move cancelled.");
       }
       if(panelAct&&!setting&&!mirrorWorkspace())ended=settleTool();
@@ -1802,11 +1810,11 @@
         const pair=tool==="route-diffpair";
         if(pair&&!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");
         if(!pair&&corridorLost())return;
-        // (Run again by resumeRoute: from the same copper, on the net it has then.)
+        // (Run again by resumeRoute: from the same copper on the same net, or not at all.)
         routeSession=F.restartable(()=>{
           layer=o.layer;const now=routeStart(p,from);
-          if(!A.same(now.point,o.start)||o.net&&!now.net)throw Error();
-          Object.assign(o,{net:now.net,revision,project});
+          if(!A.same(now.point,o.start)||now.net!==o.net)throw Error();
+          Object.assign(o,{revision,project});
           return pair?WaffleDiffPair.begin(doc(),defs,o):WaffleRouter.begin(doc(),defs,corridorHere()?{...o,corridor:corridorNow()?.points}:o);
         });
       }catch(e){routeSession=null;info(e.message);return;}
@@ -2260,6 +2268,7 @@
     });
     S.transformCommand(a,{doc,defs:()=>defs,tool,pending,paste,drag,field,selection:selectedIds,ghostAngle,setGhostAngle:angle=>{ghostAngle=angle;},
       liftDrag:()=>liftDrag(),guardLocked,query:b=>view.query(doc(),defs,b),edit,invalidateViews,draw,info});
+    if(drag?.before)(drag.turns??=[]).push(()=>transformSheet(a));
   }
   // Whether rotate would turn what is held on a sheet, or else what is selected.
   function sheetTurns(){
@@ -2593,9 +2602,17 @@
   function beginStickyMove(item,p,opts={}){
     if(drag?.finishing)return;
     globalThis.WaffleCollabLive?.flush?.();
-    const detach=!!opts.detach;
-    const wire=!detach&&item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
-    beginMoveDrag({kind:"move",item,detach,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
+    beginHeld(item,p,{detach:!!opts.detach,sticky:true,shift:false});
+  }
+  function beginHeld(item,p,how){
+    const wire=!how.detach&&item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b),how.pick):null;
+    beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,...how});draw();
+  }
+  // Takes up a move that an edit interrupted (clearForEdit), at the pointer. turns: turns and flips to make again.
+  function holdAgain({item,origin,id,detach,frameOnly,corner,pick,sticky,shift},turns){
+    beginHeld(item,origin,{id,detach,frameOnly,corner,pick,sticky,shift});
+    for(const turn of turns)if(drag)turn();
+    if(drag&&pointer)moveDrag(pointer,view.worldToScreen(pointer),{shiftKey:shift});
   }
   function dropSticky(){
     const d=drag,picked=tool==="move-object";endDrag(false);
@@ -2681,11 +2698,10 @@
     else {selected=hit.id;if(clickedMeander&&clickedMeander!==activeMeanderId){activeMeanderId=clickedMeander;chromeLater("selection");}else{chromeTools=true;viewsLater();}if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p,(ids,at)=>pcb()&&pcbEdit?.commitHeld(ids,at)||[])};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
-    const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),{
-      tolerance:gripRadius,snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})
-    }):null;
+    const pick={tolerance:gripRadius,snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})};
+    const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),pick):null;
     if(wire&&!segment){info("Edit this wire in Properties → Vertices.");return;}
-    beginMoveDrag({kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:WaffleEditSelection.originOf(hit).slice(),segment,before:null,shift:!!e.shiftKey});
+    beginMoveDrag({kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:WaffleEditSelection.originOf(hit).slice(),segment,pick,before:null,shift:!!e.shiftKey});
   }
   // Delay the native context menu until release distinguishes a right click from a pan.
   let rightPress=null,rightReplay=false,rightDrop=null;
@@ -2969,7 +2985,12 @@
         const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
         // A pointer move names its own step.
         if(d.kind==="move"&&!d.sticky)UNDO?.action(d.segment?"drag-object":"move-selection");
-        if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");else{checkpoint(d.before);change({undoRecorded,touched:hint});}
+        if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
+        else{
+          // (The move is done: an edit that follows from it is one of its own and does not put it back.)
+          const was=clearing;clearing=true;
+          try{checkpoint(d.before);change({undoRecorded,touched:hint});}finally{clearing=was;}
+        }
       }
     }
     if(d?.reroute&&cancel)d.reroute.cancel();
@@ -3414,13 +3435,14 @@
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
     inHand,followDesignators,
-    // run(riders) changes the objects and returns the undo journal's hint for it.
-    turnDrag:run=>turnDrag((touched,riders)=>{
+    // run(riders) changes the objects and returns the undo journal's hint for it; again() turns them the same way later.
+    turnDrag:(run,again)=>turnDrag((touched,riders)=>{
       const d=drag,{items,library,fields}=run(riders);
       for(const item of items)touched.add(item);
       if(library){(d.flipLibrary??=[]).push(...library);refreshDefs(true);}
       d.flipFields=[...new Set([...(d.flipFields||[]),...(fields||[])])];
       d.anchor=WaffleEditSelection.originOf(d.item).slice();
+      (d.turns??=[]).push(again);
     }),
     onFlipBoard:f=>{const want=f?"Bottom":"Top";if(!routeSession&&currentLayers().includes(want)&&!hidden.has(want))setActiveLayer(want);},
     zoomTo:ids=>{const s=new Set(ids),items=doc().items.filter(i=>s.has(i.id));if(items.length){glide(()=>view.fit({...doc(),outline:[],items},defs,"objects"));draw();}}};

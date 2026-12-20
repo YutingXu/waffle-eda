@@ -1197,7 +1197,7 @@ globalThis.WafflePCBEdit = (() => {
       if (mode === "drag") left = ctx.turnDrag(riders => {
         plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
         return hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
-      });
+      }, () => transformSelection(op));
       else {
         let changed;
         ctx.edit(() => {

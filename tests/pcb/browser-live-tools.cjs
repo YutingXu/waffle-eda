@@ -339,6 +339,42 @@ module.exports = async function liveTools(browser) {
       assert.deepEqual(await page.evaluate(() => __sent), [[4, 5], [5, 0]], "the route, then the command on the refreshed project");
     } finally { await page.evaluate(() => { globalThis.WaffleProjectWindowClient = __client; }); }
   });
+  await check("single: a refresh that puts another net's pad under the start ends the route and says so", async () => {
+    await OPS.single.start(true); await refresh([{id:"j1", y:10 - 1.27}], true); await wait(150);
+    assert.equal(await live(), false); assert.match(await status(), /^Route cancelled: the project changed in another window/); assert.deepEqual(await copper(), []);
+  });
+  // ------------------------------------------------------------ an edit while an object is held, and a turn made before it
+  const pose = () => page.evaluate(() => { const i = WaffleNavHost.doc().items.find(i => i.id === "j2"); return [i.x, i.y, i.angle || 0, i.layer, i.value]; });
+  const late = () => page.evaluate(() => new Promise(done => setTimeout(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.id === "j2"); h.edit(() => { i.value = "LATE"; }, undefined, [i]); done(); })));
+  const TURNS = {none:[null, 0, "Top"], turn:["Space", 270, "Top"], flip:["l", 0, "Bottom"]};
+  for (const [name, [k, angle, side]] of Object.entries(TURNS)) {
+    await check("an edit that lands by itself during a mouse drag leaves it going: " + name, async () => {
+      await setup(BOARD, ["j2"]); await move([45, 10]); await page.mouse.down(); await move([42, 15]); if (k) await key(k);
+      const depth = await steps(), [x, y, ...held] = await pose(); assert.deepEqual(held, [angle, side, "C"]); assert.notEqual(x, 45);
+      await late(); assert.ok(await live(), "the drag goes on: " + await status()); assert.deepEqual(await pose(), [x, y, angle, side, "LATE"]);
+      await page.mouse.up(); await wait(150); assert.deepEqual(await pose(), [x, y, angle, side, "LATE"]);
+      assert.equal(await steps(), depth + 2); await undo(); assert.deepEqual(await pose(), [45, 10, 0, "Top", "LATE"]); await undo(); assert.deepEqual(await pose(), [45, 10, 0, "Top", "C"]);
+    });
+    if (k) await check("an edit in Properties under a held move puts back its " + name + " and says so", async () => {
+      await setup(BOARD, ["j2"]); await act("move-selection", 250); if (await tool() === "pick-point") await click([45, 10]); await move([40, 20]); await key(k);
+      const depth = await steps(); assert.deepEqual((await pose()).slice(2, 4), [angle, side], "control: turned in the hand");
+      const field = page.locator('#inspector [aria-label="Comment"]').first(); await field.fill("NEW"); await field.press("Enter"); await wait(150);
+      assert.ok(await live()); assert.match(await status(), /turn or flip made during the move was put back/);
+      await click([38, 22]); await wait(150); assert.deepEqual(await pose(), [38, 22, 0, "Top", "NEW"]); assert.equal(await steps(), depth + 2);
+    });
+  }
+  await check("a schematic part turned in the hand keeps the turn through an edit that lands by itself", async () => {
+    await setup([part("j2", "J2", 10, 10)], ["j2"], "schematic"); await act("move-selection", 250); if (await tool() === "pick-point") await click([10, 10]); await move([15, 15]); await key("Space");
+    const depth = await steps(), turned = (await pose())[2]; assert.notEqual(turned, 0, "control"); await late(); assert.ok(await live());
+    await click([20, 15]); await wait(150); assert.deepEqual((await pose()).slice(2), [turned, "Top", "LATE"]); assert.equal(await steps(), depth + 2);
+  });
+  await check("an edit made as the drop is announced keeps the drop", async () => {
+    await setup([...BOARD, VIA], ["v"]);
+    await page.evaluate(() => { const h = WaffleNavHost; let once = 0; h.on("change", () => { if (once++) return; const i = h.doc().items.find(i => i.id === "j2"); h.edit(() => { i.value = "AFTER"; }, undefined, [i]); }); });
+    const depth = await steps(); await move([50, 30]); await page.mouse.down(); await move([45, 28]); await page.mouse.up(); await wait(200);
+    assert.equal(await point("v"), "[45,28]"); assert.equal((await pose())[4], "AFTER"); assert.equal(await steps(), depth + 2);
+    await undo(); assert.equal(await point("v"), "[45,28]"); assert.equal((await pose())[4], "C");
+  });
   await check("Via on a silkscreen layer says which layer it changed to; on a sheet it asks for a board", async () => {
     await setup(BOARD); await page.evaluate(() => WaffleNavHost.setLayer("Silk")); await act("via"); assert.match(await status(), /^Vias go on copper: the layer is now Top/); assert.equal(await tool(), "via");
     await setup([], [], "schematic"); await act("via"); assert.match(await status(), /^Open a board layout first/); assert.equal(await tool(), "select");
