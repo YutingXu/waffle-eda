@@ -51,9 +51,9 @@
     globalThis.WaffleExtensions?.notify("selectionChanged");navEmit("selection");
   }
   // The docked panel that has the current key or press, the one that selected something with it, and the one that had
-  // done so when the current key came: Delete and Cut in that panel act on what it selected.
+  // done so when the current key came: Delete and Cut in that panel act on what it selected. Copy does not end that.
   let inputPanel=null,selectedFrom=null,keyFrom=null;
-  const nextInput=e=>{if(/^(?:Shift|Control|Alt|Meta)$/.test(e.key))return;keyFrom=selectedFrom;selectedFrom=null;inputPanel=WaffleEditorKeys.panelOf(e.target);};
+  const nextInput=e=>{if(/^(?:Shift|Control|Alt|Meta)$/.test(e.key)||(e.ctrlKey||e.metaKey)&&/^c$/i.test(e.key))return;keyFrom=selectedFrom;selectedFrom=null;inputPanel=WaffleEditorKeys.panelOf(e.target);};
   function single(id){assignSelection(id?[id]:[],id);}
   let documentViews=new Map();
   let homeFit=null,openFit=null;
@@ -1068,7 +1068,7 @@
     return facts={kind:d.kind,items,parts:items.filter(i=>i.kind==="part"),pours:items.filter(i=>i.kind==="polygon"&&!i.cutout),
       unions:new Set(items.map(i=>i.unionId||(String(i.groupId).startsWith("union:")?i.groupId:""))),
       get primary(){return active();},get highlight(){return highlight;},get held(){return carrying()||!pcb()&&(!!drag||!!fieldSel||tool==="label");},
-      get turns(){return canRotate(true);},
+      get turns(){return in3D(activePane)?this.parts.length>0:canRotate(true);},
       // Why nothing selected on a sheet turns, and the component whose own text is selected.
       get stays(){const S=globalThis.WaffleSchPlace;return pcb()||!S?"":S.report(S.transformItems(d,defs,selectedIds,90,undefined,undefined,{trial:true}),90);},
       get textOf(){return pcb()||!fieldSel?"":d.items.find(i=>i.id===fieldSel.id)?.ref||"its component";},
@@ -2340,7 +2340,7 @@
       throw e;
     }finally{acting=0;}
   }
-  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);if(refused(a)||in3D(activePane)&&Waffle3D.command(a,activePane.stage))return;
+  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);if(in3D(activePane)&&Waffle3D.command(a,activePane.stage)||refused(a))return;
     // Shift+C clears the Filter and the net highlight; Select Net picks a net when none is in scope.
     if(a==="query-clear")a="highlight-filter-clear";else if(a==="select-net")a="select-net-pick";
     if(a==="drc"||a==="erc")globalThis.WaffleAdaptiveSensors?.noteAction?.(a);
@@ -3140,7 +3140,7 @@
   function executeKey(action,param=undefined,nextChord=null){
     if(drag?.finishing&&action!=="escape")return afterWorkspaceGesture(()=>executeKey(action,param,nextChord));
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())action=WaffleRouteFeel.spaceAction(action,keyEvent);
-    if(refused(action)||in3D(activePane)&&Waffle3D.command(action,activePane.stage,param))return;
+    if(in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
     const again=()=>executeKey(action,param,nextChord);
     if(!ready(action,again)||lazyGate(action,again,nextChord))return;
     switch(action){

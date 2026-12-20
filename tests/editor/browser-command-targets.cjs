@@ -322,6 +322,7 @@ async function panels(h) {
     await h.setup("pcb", PCB); await h.select([]); await pick(await shown(id, "[role=option]")); await page.waitForTimeout(80);
     const [chosen] = await h.selection(); assert.ok(chosen, id + ": the row selects its object");
     assert.ok(await page.evaluate(() => document.activeElement !== WaffleNavHost.canvas()), id + ": the row keeps the keys");
+    await page.keyboard.press(mod + "+c"); // (Copy leaves the row its object)
     await page.keyboard.press("Delete"); await page.waitForTimeout(80);
     assert.deepEqual(PCB.map(i => i.id).filter(i => i !== chosen), await h.items(), id + ": Delete takes the row's object");
     // What a later command selects is not the row's.
@@ -361,6 +362,46 @@ async function moving(h) {
   await h.setup("pcb", PCB); await h.select(["string"]);
   await page.keyboard.press("F1"); await page.keyboard.type("break union"); await page.waitForTimeout(250); await page.keyboard.press("Enter"); await page.waitForTimeout(100);
   assert.equal(await status(), "The selection has no union.");
+}
+
+// The 3D view has the keyboard: what it does with a selected part does not hang on the tool left on in the 2D view.
+async function in3D(h) {
+  const {page} = h, TURNS = ["rotate", "rotate-cw", "rotate-ccw", "flip-side"], pressed = {};
+  await h.setup("pcb", PCB); await page.evaluate(() => {WaffleNavHost.act("view-3d");});
+  await page.waitForFunction(() => globalThis.Waffle3D?.isOpen() && /3D layout mode/.test(document.querySelector("#status").textContent));
+  await page.evaluate(() => WaffleLazy.need(["WaffleView3DEdit", "WaffleKeymapPresets"]));
+  const pose = () => page.evaluate(() => {const i = WaffleNavHost.doc().items.find(i => i.id === "part2"); return [i.angle || 0, i.layer || "Top"].join();});
+  const ready = tool => page.evaluate(tool => {
+    const H = WaffleNavHost; H.setTool(tool); H.select(["part2"], "part2"); H.flushChrome();
+    [...document.querySelectorAll("canvas")].find(c => c !== H.canvas() && c.offsetParent && c.getBoundingClientRect().width > 300).focus();
+    return [H.tool(), !document.querySelector('.menubar [data-action="rotate"]').disabled];
+  }, tool);
+  const turns = async (what, run) => {
+    const before = await pose(); await run();
+    await page.waitForFunction(was => {const i = WaffleNavHost.doc().items.find(i => i.id === "part2"); return [i.angle || 0, i.layer || "Top"].join() !== was;}, before, {timeout:3000})
+      .catch(async () => assert.fail(what + ": " + await page.evaluate(() => document.querySelector("#status").textContent)));
+  };
+  for (const tool of ["select", "route"]) {
+    for (const action of TURNS) for (const way of ["act", "executeKey"]) {
+      assert.deepEqual(await ready(tool), [tool, true]);
+      await turns(tool + " " + way + " " + action, () => page.evaluate(([way, action]) => {WaffleNavHost[way](action);}, [way, action]));
+    }
+    for (const set of await page.evaluate(() => WaffleKeymap.presets().map(p => p.id))) {
+      const keys = await page.evaluate(([set, actions, tool]) => {
+        const K = WaffleKeymap, at = tool === "select"; K.setPreset(set);
+        const state = {kind:"pcb", tool, interactive:!at, selected:true, selectionCount:1, view3d:true, rotatable:at};
+        return K.commands().filter(c => actions.includes(c.action)).flatMap(c => K.bindingsFor(c.id).map(b => b.key)).filter(k => !k.includes(" ") && actions.includes(K.command(K.resolve(k, state))?.action));
+      }, [set, TURNS, tool]);
+      for (const key of new Set(keys)) {
+        await ready(tool);
+        await turns(set + " " + tool + " " + key, () => page.keyboard.press(key.replace("Mod", "ControlOrMeta").replace("Ctrl", "Control")));
+        (pressed[tool] ||= []).push(set + " " + key);
+      }
+    }
+  }
+  if (process.env.ONLY) console.log(pressed);
+  assert.ok(pressed.select.length > 6 && pressed.route.includes("kicad R") && pressed.route.includes("classic R"), JSON.stringify(pressed));
+  await page.evaluate(() => {WaffleKeymap.setPreset("altium"); WaffleNavHost.act("view-2d"); WaffleNavHost.setTool("select");});
 }
 
 // A grouped change is one change: one undo step, one edit announced, and the pours refilled once at most.
@@ -408,7 +449,7 @@ async function crossed(h) {
 module.exports = async function commandTargets(browser) {
   const h = await opened(browser);
   try {
-    for (const part of [commands, unstated, focusPlaces, panels, routes, moving, grouped, crossed]) if (!process.env.ONLY || process.env.ONLY === part.name) await part(h);
+    for (const part of [commands, unstated, focusPlaces, panels, routes, moving, in3D, grouped, crossed]) if (!process.env.ONLY || process.env.ONLY === part.name) await part(h);
     assert.deepEqual(h.errors, []);
   } finally { await h.page.close(); }
 };
