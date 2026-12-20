@@ -33,8 +33,7 @@ globalThis.WaffleHistoryEntry = (() => {
     const doc = host.doc(), id = host.selection()[0], item = doc?.items?.find(i => i.id === id);
     const net = host.highlight?.();
     if (item) return open({target:targetFor(doc, item)});
-    if (net) return open({target:{net, label:"Net " + net}});
-    host.info?.("Select a part, net or track to see its history.");
+    return open({target:{net, label:"Net " + net}});
   }
   function shortcut() {
     const K = G.WaffleKeymap, C = G.WaffleNavCommon;

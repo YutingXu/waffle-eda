@@ -57,7 +57,7 @@ globalThis.WaffleContextMenu = (() => {
   const SEP = "-";
   // Entries: [label, action, {when, enabled, check, label, run, kind, borrowed}]. `kind` limits an entry
   // to the schematic or the board; `when(ctx)` hides it, `enabled(ctx)` greys it out, as does the action's own
-  // refusal (keymap.js NEEDS). `borrowed`: the entry does something else than its action, so it shows no key.
+  // refusal (keymap.js SELECTION). `borrowed`: the entry does something else than its action, so it shows no key.
   const net = ctx => !!ctx.net;
   const EDIT = [SEP, ["Cut", "cut"], ["Copy", "copy"], ["Duplicate", "duplicate"], ["Delete", "delete"]];
   const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ["Rotate selection", "rotate"]];
@@ -562,7 +562,7 @@ globalThis.WaffleContextMenu = (() => {
         return popup({host},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
       }
     }
-    const ctx = context(host, opts), list = resolve(TYPES[ctx.type] || TYPES.object, ctx);
+    const ctx = lastCtx = context(host, opts), list = resolve(TYPES[ctx.type] || TYPES.object, ctx);
     return popup(ctx, list, headOf(ctx), x, y, opts.returnFocus || host.canvas(), false, false, !!opts.pointer);
   }
 
@@ -948,9 +948,9 @@ globalThis.WaffleContextMenu = (() => {
     fitMenu(root);
   });
   // The net of the selection (or the highlight) when an action runs from the palette or a key.
+  const menuNet = host => lastCtx?.net && lastCtx.doc === host.doc() ? lastCtx.net : "";
   function netNow(host) {
-    if (lastCtx?.net && lastCtx.doc === host.doc()) return lastCtx.net;
-    return XP()?.netsOf(host.doc(), host.defs(), host.selection())[0] || host.highlight() || "";
+    return menuNet(host) || XP()?.netsOf(host.doc(), host.defs(), host.selection())[0] || host.highlight() || "";
   }
   function markerNow(host) {
     if (lastCtx?.marker) return lastCtx.marker;
@@ -964,11 +964,11 @@ globalThis.WaffleContextMenu = (() => {
     host.select(selected); host.info(t("ctx.net_selected", {net:n, count:selected.length}));
   }
   function highlightNet(host) {
-    const n = netNow(host); if (!n) {host.info("Select an object on a net first."); return;}
+    const n = netNow(host);
     const on = host.highlight() !== n; host.setHighlight(on ? n : ""); host.info(on ? t("ctx.net_highlight", {net:n}) : tx("Net highlight cleared."));
   }
   function netProperties(host) {
-    const n = netNow(host); if (!n) {host.info("Select an object on a net first."); return;}
+    const n = netNow(host);
     const N = globalThis.WaffleNetsPanel;
     if (N?.reveal) N.reveal(n); else host.act("nets-panel");
   }
@@ -1142,5 +1142,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, TYPES, attach, fitMenu});
+  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu});
 })();

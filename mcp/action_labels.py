@@ -396,7 +396,7 @@ LABELS = {
     "rename-object": ["Rename designator or net"],
     "reopen-document": ["Reopen closed document", "Reopen closed document tab"],
     "repour": ["Repour all", "Repour all polygons"],
-    "repour-selected": ["Polygon pours → Repour selected"],
+    "repour-selected": ["Polygon pours → Repour selected", "Repour selected polygons"],
     "return-path-live": ["Return path while routing"],
     "review-changes": ["Changes since last save"],
     "review-notes": ["Review notes"],

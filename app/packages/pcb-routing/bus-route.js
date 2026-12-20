@@ -2240,7 +2240,6 @@ globalThis.WaffleBusRoute = (() => {
   function reroute(id) {
     const d = host?.doc?.(); if (d?.kind !== "pcb") return;
     const sel = host.selection?.() || [], rec = recordOf(d, id) || sel.map(x => recordOf(d, x)).find(Boolean);
-    if (!rec) { host.info("Select a track of a bus routed in this session (Route › Interactive bus routing)."); return; }
     let out;
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
@@ -2381,19 +2380,19 @@ globalThis.WaffleBusRoute = (() => {
     if (members.length < 2) { host.info("No copper of the last bus near there."); return; }
     try { startSession(d, members, {at: p}); } catch (e) { host.info(e.message); }
   }
+  // A selected track of a remembered bus means that whole bus; without two nets selected, the last bus.
+  function netsToTune(items) {
+    const own = items.map(i => recordOf(host.doc(), i.id)).find(Boolean);
+    const nets = own ? own.nets.slice() : [...new Set(items.filter(i => i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net))];
+    return nets.length > 1 ? nets : lastNets || [];
+  }
   // Route › Tune bus group: the selected tracks' nets, or the last bus; previewed, then accepted as one undo step.
   async function tuneInteractive() {
     if (!host) return;
     await globalThis.WaffleLazy?.need?.(["WaffleLength"]).catch(() => null);
     const d = host.doc?.();
     if (d?.kind !== "pcb") { host.info("Open a board layout first."); return; }
-    const ids = host.selection?.() || [];
-    let nets = [...new Set(d.items.filter(i => ids.includes(i.id) && i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net))];
-    // A selected track of a remembered bus means that whole bus.
-    const own = ids.map(id => recordOf(d, id)).find(Boolean);
-    if (own) nets = own.nets.slice();
-    if (nets.length < 2) nets = lastNets || [];
-    if (nets.length < 2) { host.info("Select tracks of the bus (two or more nets), or route a bus first."); return; }
+    const nets = netsToTune(host.selectedItems());
     let r;
     const rec = (routes.get(d) || []).slice().reverse().find(x => x.nets.length === nets.length && x.nets.every(n => nets.includes(n)));
     const hops = rec?.hops?.length > 1 ? rec.hops.map(h => h.filter(id => d.items.some(i => i.id === id))) : null;
@@ -2440,9 +2439,11 @@ globalThis.WaffleBusRoute = (() => {
     if (!K?.registerCommand) return;
     const when = "pcb && busRouting";
     for (const [action, title, key] of KEYS) try { const id = "bus:" + action.slice(4); if (!K.command?.(id)) K.registerCommand({id, title, category: "Routing", action, when, defaultKeys: [{key, when}]}); } catch { /* registered */ }
-    for (const [id, action, title, category, key] of [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M"], ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null],
-      ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null]])
-      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, when: "pcb", defaultKeys: key ? [key] : []}); } catch { /* registered */ }
+    // What these need is known here, so they replace lazy.js's stubs.
+    for (const [id, action, title, category, key, needs] of [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M"],
+      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, ["Select tracks of the bus (two or more nets), or route a bus first.", f => f.kind !== "pcb" || netsToTune(f.items).length > 1]],
+      ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null, ["Select a track of a bus routed in this session (Route › Interactive bus routing).", f => f.kind !== "pcb" || f.items.some(i => owns(i.id))]]])
+      K.registerCommand({id, title, category, action, when: "pcb", defaultKeys: key ? [key] : [], needs});
   }
   registerKeys();
   globalThis.WaffleNavCommon?.ready?.(attach);

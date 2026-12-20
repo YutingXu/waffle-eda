@@ -694,7 +694,6 @@ globalThis.WaffleSchPlace = (() => {
       return;
     }
     const ids = tool === "move-object" && movingObject ? new Set([movingObject.item.id]) : selection;
-    if (!ids.size) {info("Select parts, wires or graphics to mirror. While placing or dragging, press X or Y."); return;}
     const touched = new Set();
     let count = 0;
     edit(() => {count = mirrorItems(doc(),defs(),ids,axis,undefined,touched,{avoidPinShorts:true});},undefined,touched);

@@ -1396,7 +1396,8 @@ globalThis.WafflePalette = (() => {
   function report(error,signal) {if (!signal?.aborted) host?.info?.(error?.message || String(error));}
   function run(i, values, modifier) {runEntry(results[i],values,modifier);}
   function runEntry(e, values = {}, modifier) {
-    if (!e?.run || e.disabled) return;
+    // A command the selection does not suit still runs: it says what it needs.
+    if (!e?.run || e.disabled && !host?.refusal?.(e.action)) return;
     const req = requestOf(e,values), apply = modifier && e.answer;
     if (e.answer) {
       const liveInstance = host.instanceId || globalThis.WaffleConnectionPreview ? C.paletteInstance(host,session.docId) : session.instanceId;

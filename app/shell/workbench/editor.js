@@ -892,21 +892,22 @@
   function useTool(t){if(tool===t)return;tool=t;navEmit("tool",t);syncToolCursor();}
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
-  let toolState=null,toolNodes=null,toolAsks=[],layerState=null,checkState=null,checkNodes=null;
+  let toolState=null,toolNodes=null,toolNeeds=null,toolAsks=[],layerState=null,checkState=null,checkNodes=null;
   function syncTools(edited=false){chromeTools=false;if(!edited)pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
     selectComponent();
     // What the layer control shows: the lists are the same objects for as long as the board uses the same layers.
     const layersNow=()=>pcb()&&globalThis.WafflePCBLayerBar?[currentLayers(),WafflePCBLayerBar.otherLayers(navHost),layer,layerMode,viewportVisible,[...hidden].join("\n")]:null;
     const layers=edited&&layerState&&layersNow();
     if(!layers||layers.some((v,i)=>v!==layerState[i])){syncLayerControl();layerState=layersNow();}
-    toolControls??=actionSelector(["select","pan","route","via","label","junction","split-wire","measure","grid","library",
-      "toggle-left","toggle-right","undo","redo","close-project","rotate","layer-mode","paste",...WaffleKeymap.needs()]);
+    const needs=WaffleKeymap.needs();
+    if(needs!==toolNeeds){toolNeeds=needs;toolControls=actionSelector(["select","pan","route","via","label","junction","split-wire","measure","grid","library",
+      "toggle-left","toggle-right","undo","redo","close-project","layer-mode","paste",...needs.keys()]);}
     const board=pcb(), item=active(),classes=document.body.classList;
     const nodes=controlsOf(toolControls);
-    if(nodes!==toolNodes){const shown=new Set(nodes.map(n=>n.dataset.action));toolAsks=WaffleKeymap.needs().filter(a=>shown.has(a));}
-    const refused=new Map(toolAsks.map(a=>[a,!!refusal(a)]));
+    if(nodes!==toolNodes){const shown=new Set(nodes.map(n=>n.dataset.action));toolAsks=[...shown].filter(a=>needs.has(a));}
+    const barred=new Map(toolAsks.map(a=>[a,!!refusal(a)]));
     const state=[tool,grid,classes.contains("hide-left"),classes.contains("hide-right"),h?h.undo:!!history.length,h?h.redo:!!future.length,
-      starter,canRotate(),selectedIds.size,!!board,layerMode,doc().kind,[...refused.values()]].join("|");
+      starter,selectedIds.size,!!board,layerMode,doc().kind,[...barred.values()]].join("|");
     const stands=state===toolState&&nodes===toolNodes;
     if(edited&&stands)return;
     toolState=state;toolNodes=nodes;
@@ -920,10 +921,9 @@
       if((a==="toggle-left"||a==="toggle-right")&&n.getAttribute("role")!=="menuitemcheckbox")chromeAttribute(n,"aria-expanded",String(!document.body.classList.contains(a==="toggle-left"?"hide-left":"hide-right")));
       if(a==="undo")chromeFlag(n,"disabled",!(h?h.undo:history.length));if(a==="redo")chromeFlag(n,"disabled",!(h?h.redo:future.length));
       if(a==="close-project")chromeFlag(n,"disabled",starter);
-      if(a==="rotate")chromeFlag(n,"disabled",!canRotate());
       if(a==="via"||a==="layer-mode")chromeFlag(n,"hidden",!board);
       if(a==="junction"||a==="split-wire")chromeFlag(n,"hidden",board);
-      if(refused.has(a))chromeFlag(n,"disabled",refused.get(a));
+      if(barred.has(a))chromeFlag(n,"disabled",barred.get(a));
       if(a==="paste")chromeFlag(n,"disabled",false);
       if(a==="layer-mode")chromeAttribute(n,"title","Layer display · "+({all:"All layers",dim:"Dim other layers",single:"Active layer only"})[layerMode]);
     }
@@ -987,16 +987,20 @@
     if(byId)for(const id of selectedIds){const i=byId.get(id);if(i)out.push(i);}
     return out.length===selectedIds.size?out:d.items.filter(i=>selectedIds.has(i.id));
   }
-  // What the commands' needs (keymap.js NEEDS) read of the selection, kept until the selection or the document changes.
+  // What the commands' needs (keymap.js SELECTION) read. The objects are kept until the selection or the document changes;
+  // the rest is as it stands.
   let facts=null,factsKey="";
   function selectionFacts(){
     const key=[selectionVersion,revision,current].join("|");if(key===factsKey)return facts;
     const d=doc(),items=selectedItems();factsKey=key;
-    return facts={kind:d.kind,items,primary:active(),parts:items.filter(i=>i.kind==="part"),pours:items.filter(i=>i.kind==="polygon"&&!i.cutout),
-      unions:items.filter(i=>i.unionId||String(i.groupId).startsWith("union:")).length,get highlight(){return highlight;},
-      onNet:items.some(i=>i.kind!=="part"&&i.net)};
+    return facts={kind:d.kind,items,parts:items.filter(i=>i.kind==="part"),pours:items.filter(i=>i.kind==="polygon"&&!i.cutout),
+      unions:new Set(items.map(i=>i.unionId||(String(i.groupId).startsWith("union:")?i.groupId:""))),
+      get primary(){return active();},get highlight(){return highlight;},get held(){return carrying();},get turns(){return canRotate();},
+      get corridor(){return corridorHere()||!!d.rooms?.length;},
+      get net(){return highlight||globalThis.WaffleContextMenu?.net(navHost)||(this.own??=items.find(i=>i.kind!=="part"&&A.itemNet(d,i,nets))||"");}};
   }
   const refusal=a=>WaffleKeymap.refusal(a,selectionFacts());
+  const refused=a=>{const why=refusal(a);if(why)info(why);return !!why;};
   const inspectorHost=WaffleInspectorHost.create({
     doc,active,defs:()=>defs,project:()=>project,view:()=>view,pcb,unit,
     unitsUtil:U,len,unitLabel,
@@ -1412,7 +1416,7 @@
   function picked(items){
     const opts=lineOpts(),hits=[].concat(items??[]).filter(i=>selectable(i,opts));
     if(!pcbEdit||!hits.some(i=>i.groupId||i.unionId))return hits.map(i=>i.id);
-    return pcbEdit.mates(doc(),hits).filter(i=>selectable(i,opts)).map(i=>i.id);
+    return pcbEdit.mates(doc(),hits).filter(i=>may(i)).map(i=>i.id);
   }
   function pruneSelection(){const opts=lineOpts();assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i,opts)).map(i=>i.id),selected,true);}
   // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
@@ -1422,7 +1426,6 @@
       {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
   }
   function nudgeSelection(dx,dy){
-    if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
     const items=selectedItems();
     let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
@@ -2192,7 +2195,7 @@
   }
   function dispatchAction(a){
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterWorkspaceGesture(()=>dispatchAction(a));
-    const unmet=refusal(a);if(unmet){info(unmet);return;}
+    if(refused(a))return;
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
     if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1];
@@ -2344,7 +2347,7 @@
       return;
     }
     if(scope!==schematicNetHighlight)navVersion++;
-    highlight=n;schematicNetHighlight=n?scope:null;highlightSelectionVersion=selectionVersion;inspect();draw();navEmit("highlight");
+    highlight=n;schematicNetHighlight=n?scope:null;highlightSelectionVersion=selectionVersion;chromeTools=true;viewsLater();inspect();draw();navEmit("highlight");
     if(n&&globalThis.WaffleLazy&&!globalThis.WaffleAltiumKeys)WaffleLazy.need("WaffleAltiumKeys").then(()=>draw(),()=>{});
   }
   function clearHighlight(){const had=!!highlight;if(had)setHighlight("");return had;}
@@ -2984,6 +2987,7 @@
   function executeKey(action,param=undefined,nextChord=null){
     if(drag?.finishing&&action!=="escape")return afterWorkspaceGesture(()=>executeKey(action,param,nextChord));
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())action=WaffleRouteFeel.spaceAction(action,keyEvent);
+    if(refused(action))return;
     if(in3D(activePane)&&Waffle3D.command(action,activePane.stage,param))return;
     if(lazyGate(action,()=>executeKey(action,param,nextChord),nextChord))return;
     switch(action){
@@ -3003,10 +3007,7 @@
         if(drag?.kind==="text"&&drag.t.key||fieldSel&&!drag){const ref=drag?{id:drag.item.id,key:drag.t.key}:fieldSel;
           if(drag?.session)drag.session.rotate(step);else edit(()=>SF().turn(doc(),defs,ref,step),undefined,[doc().items.find(i=>i.id===ref.id)]);
           invalidateViews(doc());inspect();draw();return;}
-        if(pcb()){
-          if(canRotate()){installPCBEdit();pcbEdit?.act(action);}else info(carrying()||selectedIds.size?"Nothing here rotates.":"Select objects to rotate.");
-          return;
-        }
+        if(pcb()){installPCBEdit();pcbEdit?.act(action);return;}
         if(tool==="sch-place"&&globalThis.WaffleSchObjects?.rotate(step))draw();
         else if(!pcb()&&tool==="select"&&selectedIds.size>1){
           const d=doc(),targets=d.items.filter(i=>selectedIds.has(i.id)&&(i.kind==="part"||globalThis.WaffleSchObjects?.rotatable(i)));

@@ -7,10 +7,10 @@ globalThis.WaffleKeymapPresets = (() => {
   const G=K.sharedGroups;
   // Commands only the Allegro-like and Modern (Mac) presets bind, registered here so the eager keymap.js stays small:
   // Save As, Done / Cancel and the command line (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
-  const NEW_COMMANDS=[["save-as","Save as…","File"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
+  const NEW_COMMANDS=[["save-as","Save as…","File","","views"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
     ["command-bar","Coordinate entry (x X Y, ix, iy)…","Edit","Coordinate entry"],
-    ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab"])];
-  for(const [id,title,category,short] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,...(short?{short}:{})});
+    ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab","views"])];
+  for(const [id,title,category,short,reach] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,reach,...(short?{short}:{})});
   {
     const L=globalThis.WaffleLazy;
     L?.register?.("WaffleCommandBar",{scripts:["packages/editor-tools/command-bar.js"]},["command-bar","escape-done","escape-cancel"]);
