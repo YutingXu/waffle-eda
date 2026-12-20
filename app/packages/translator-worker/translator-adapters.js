@@ -15,11 +15,13 @@ globalThis.WaffleTranslatorAdapters = (() => {
   // until its first save binds them (format-2-model.js fromEditor).
   // Text the native file cannot hold is repaired here, so the import reports it as a save would.
   // grid: the source's coordinate grid, when every selected design file is on it (an Altium tick). The rows then
-  // hold only the values off it, and provenance.exactGrid tells each reader of exact values the rule.
+  // hold only the values off it; provenance.exactGrid tells each reader of exact values the rule, and
+  // provenance.exactWitness which values it covers (format-2-model.js gridWitness).
   function settle(p, provenance, fidelity, grid) {
-    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), rows = globalThis.WaffleFormat2Model.quantize(p, grid);
+    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), {rows, witness} = globalThis.WaffleFormat2Model.quantize(p, grid);
     const repaired = F.textRepairs() - repairedBefore;
-    if (grid) provenance.exactGrid = grid;
+    if (grid && witness) Object.assign(provenance, {exactGrid:grid, exactWitness:witness});
+    else if (grid) fidelity.note("The source's exact values on its own grid are more than an import can keep: they are rounded to 1 nm.");
     if (rows.length || grid) provenance.precision = {version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows};
     if (repaired) {
       const note = F.textRepairNote(repaired);

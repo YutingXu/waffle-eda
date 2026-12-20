@@ -21,7 +21,9 @@ globalThis.WaffleTranslatorPrecision = (() => {
       if (scope?.version !== 1 || !scope.scopeId || !Array.isArray(scope.documents) || !Array.isArray(scope.rows)) continue;
       const documents = new Set(scope.documents);
       const libraries = new Set((group.files || []).flatMap(file => file.library || []));
-      grids.push({grid:group.exactGrid, documents, libraries});
+      // Its witness is read only now, for this export (format-2-model.js witnessOf).
+      const witness = group.exactGrid && M.witnessOf(group.exactWitness);
+      if (witness) grids.push({grid:group.exactGrid, witness, documents, libraries});
       const oldKinds = new Map();
       for (const field of group.fields || []) {
         if (field.type !== "item") continue;
@@ -40,12 +42,10 @@ globalThis.WaffleTranslatorPrecision = (() => {
         fields.set(row.property, fields.has(row.property) ? null : {row, documents, libraries, oldKind:documents.size === 1 && documents.has(row.owner) ? oldKinds.get(row.id) : undefined});
       }
     }
-    // The grid of the one import that owns a document's items (or a library's pads); none when imports overlap.
-    function grid(documentId, owner, wrapped) {
-      const scopes = grids.filter(g => wrapped ? g.libraries.has(owner) : g.documents.has(documentId));
-      return scopes.length === 1 ? scopes[0].grid ?? null : null;
-    }
-    return {byOwner, grid, grids:grids.some(g => g.grid)};
+    // The imports with a grid rule that cover a document's items (or a library's pads). Each answers for the values its
+    // own witness holds, so overlapping imports each keep theirs.
+    const gridScopes = (documentId, owner, wrapped) => grids.filter(g => wrapped ? g.libraries.has(owner) : g.documents.has(documentId));
+    return {byOwner, gridScopes, grids:grids.length};
   }
   function nearest(n, d) {
     const q = n / d, rem = n % d, twice = (rem < 0n ? -rem : rem) * 2n;
@@ -170,7 +170,7 @@ globalThis.WaffleTranslatorPrecision = (() => {
     return fields;
   }
   function forExport(project, groups, target) {
-    const {byOwner:records, grid, grids} = index(groups, project.id);
+    const {byOwner:records, gridScopes, grids} = index(groups, project.id);
     if (!records.size && !grids) return null;
     const angles = new WeakMap(), originals = new WeakMap(), documents = new WeakMap(), footprints = new WeakMap();
     function unique(list) {
@@ -180,17 +180,17 @@ globalThis.WaffleTranslatorPrecision = (() => {
     }
     const rules = unique(project.rules?.list || []);
     function projectFields(doc, item, owner, kind, emitted = item, wrapped = false) {
-      const proofs = records.get(owner)?.get(item.id), source = grid(doc.id, owner, wrapped);
-      if (!proofs && !source) return emitted;
+      const proofs = records.get(owner)?.get(item.id), scopes = gridScopes(doc.id, owner, wrapped);
+      if (!proofs && !scopes.length) return emitted;
       let out = emitted;
       const turns = new Map(), copies = new Map();
-      // The item's own rows, then each length its import's grid gives back (format-2-model.js exactValue).
+      // The item's own rows, then each length an import's grid may give back (format-2-model.js exactValue).
       const candidates = [...(proofs || [])];
-      if (source) for (const {property} of exactFields(kind, item, wrapped, target)) if (!proofs?.has(property)) candidates.push([property, {grid:source}]);
+      if (scopes.length) for (const {property} of exactFields(kind, item, wrapped, target)) if (!proofs?.has(property)) candidates.push([property, {rule:true}]);
       for (const [property, entry] of candidates) {
-        if (!entry?.grid && (!entry || (wrapped ? !entry.libraries.has(owner) : !entry.documents.has(doc.id)))) continue;
+        if (!entry?.rule && (!entry || (wrapped ? !entry.libraries.has(owner) : !entry.documents.has(doc.id)))) continue;
         // A legacy untyped row needs independent, unambiguous original-kind evidence.
-        if (!entry.grid && (entry.row.recordKind ?? entry.oldKind) !== kind) continue;
+        if (!entry.rule && (entry.row.recordKind ?? entry.oldKind) !== kind) continue;
         let value, unit, path;
         const orientation = target !== "gerber" && (property === "/angle" && ["part", "pad", "label"].includes(kind) ||
           property === "/slotAngle" && kind === "pad");
@@ -207,7 +207,11 @@ globalThis.WaffleTranslatorPrecision = (() => {
           value = U.length(current).value; unit = "nm";
           if (U.mm(value) !== current) continue;
         }
-        const exact = M.exactValue({owner, id:item.id, recordKind:kind, property, unit, value}, entry.row, entry.grid ?? source);
+        // The grid gives back only the value its import witnessed: an edited, new or pasted value keeps its stored nanometres.
+        // Two imports witnessing one field are ambiguous, as two rows for it are.
+        const witnesses = unit === "nm" ? scopes.filter(s => s.witness.has(owner, item.id, property, value)) : [];
+        const grid = witnesses.length === 1 ? witnesses[0].grid : null;
+        const exact = M.exactValue({owner, id:item.id, recordKind:kind, property, unit, value}, entry.row, grid);
         if (!exact) continue;
         if (orientation) {
           const text = decimalAngle(BigInt(exact.numerator), BigInt(exact.denominator) * NDEG);
@@ -225,7 +229,7 @@ globalThis.WaffleTranslatorPrecision = (() => {
       return out;
     }
     function item(doc, original) {
-      if (!records.has(doc.id) && !grid(doc.id, doc.id, false)) return original;
+      if (!records.has(doc.id) && !gridScopes(doc.id, doc.id, false).length) return original;
       let items = documents.get(doc);
       if (!items) {
         items = new Map();
@@ -248,7 +252,7 @@ globalThis.WaffleTranslatorPrecision = (() => {
     }
     function footprint(doc, definition) {
       const fp = definition?.footprint;
-      if (!fp || !records.has(definition.id) && !grid(doc.id, definition.id, true) || !fp.pads) return fp;
+      if (!fp || !records.has(definition.id) && !gridScopes(doc.id, definition.id, true).length || !fp.pads) return fp;
       if (footprints.has(fp)) return footprints.get(fp);
       // A leaf with an authored ID survives a move/reorder. A legacy pad's ordinal
       // cannot prove which native row the current placement uses after a library edit.
@@ -266,7 +270,7 @@ globalThis.WaffleTranslatorPrecision = (() => {
     }
     function rule(doc, effective) {
       const authored = rules.get(effective.id);
-      if (!authored || authored.type !== effective.type || !records.has(project.id) && !grid(doc.id, project.id, false)) return effective;
+      if (!authored || authored.type !== effective.type || !records.has(project.id) && !gridScopes(doc.id, project.id, false).length) return effective;
       // Effective rules can include defaults absent from the source rule. Never bind those.
       return projectFields(doc, authored, project.id, "rule", effective);
     }

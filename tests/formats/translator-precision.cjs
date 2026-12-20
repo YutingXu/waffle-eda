@@ -98,7 +98,7 @@ async function nestedFields(source) {
   board.items = [{id:"legend", kind:"label", layer:"Silk", text:"Grid", x:1, y:1, size:2.99999908, font:"truetype", family:"Arial",
       sourceTextBox:{text:"Grid", size:2.99999908, width:6.00000128, height:2.73410934, family:"Arial", mode:"frame"}},
     {id:"piece", kind:"track", layer:"Top", width:.2032, points, arc}];
-  const rows = M.quantize(project), [legend, piece] = project.documents.find(d => d.kind === "pcb").items;
+  const {rows} = M.quantize(project), [legend, piece] = project.documents.find(d => d.kind === "pcb").items;
   const exact = WaffleTranslatorPrecision.forExport(project, [{precision:{version:1, scopeId:"grid", documents:[board.id], rows}}], "altium");
   const doc = project.documents.find(d => d.id === board.id), text = exact.item(doc, legend);
   assert.equal(text.size, text.sourceTextBox.size, "a text and its lettering box keep one exact size");

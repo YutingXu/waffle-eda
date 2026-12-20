@@ -513,7 +513,7 @@ globalThis.WaffleImportSidecars = (() => {
           row.recordKind === "part" && /^\/(?:boardLabels|hiddenBoardLabels)\//.test(row.property)
         ));
         if (rows.length || group.exactGrid) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
-        if (group.exactGrid) reduced.exactGrid=group.exactGrid;
+        if (group.exactGrid) Object.assign(reduced,{exactGrid:group.exactGrid,exactWitness:group.exactWitness});
       }
       for (const drawing of Array.isArray(group?.drillDrawings)?group.drillDrawings:[]) {
         if (!drawing || typeof drawing.documentId!=="string" || (documentId && drawing.documentId!==documentId) ||
