@@ -12,6 +12,8 @@
 //     (si.js netSteps on a context of the whole board): its reference events, its return-path
 //     rows and their suggested vias, its crosstalk, its pair;
 //   * an edit of one object reads the objects around it, not the board;
+//   * on an 8-layer board, pour edits and refills of every kind; on a rigid-flex board, copper changed under
+//     one track of a run that a flex substack reads;
 //   * the cases random edits seldom make: two aggressors of equal coupling, the nearest segment of
 //     an aggressor, partial vias in a chain, a suggested via a track comes to, the coupling of two
 //     pairs of widths with the same mean, a pass that stops before it ends, wide tracks, a pair
@@ -344,6 +346,115 @@ test("copper changed under one track of a net reads the net's other tracks on it
   const f = s.doc.items.find(i => i.id === "f");
   s.ed.edit(() => { f.points = rect(0, 0, 7, 10); }, s.on([f])); s.check("the fill cut back under the first track");
   s.ed.edit(() => { f.points = rect(0, 0, 14, 10); }, s.on([f])); s.check("the fill put back");
+});
+test("a refill reads again only the tracks whose pieces read the layer whose copper changed", () => {
+  // Poured planes: GND on Inner 1 with a cutout under part of CLK1, P3V3 on Inner 3, GND on part of Top. CLK0
+  // (Top) reads Inner 1 alone, CLK1 (Top, over the cutout) reads on past it to Inner 3, CLK2 (Inner 2) reads
+  // Inner 1 and Inner 3, CLK3 (Bottom) reads Inner 4. P3V3 refilled smaller reads CLK1 and CLK2 again; the GND
+  // on Top refilled reads none of them (a track never reads its own layer), nor does a small P3V3 pour under
+  // CLK1 but away from the cutout (past Inner 1, CLK1 reads Inner 3 only over the cutout); the cutout moved
+  // off CLK1 and refilled reads CLK1 again, and CLK2 over the cutout's new place.
+  const s = session(() => {
+    const p = plainBoard([track("a", "CLK0", "Top", [[5, 30], [50, 30]]), track("b", "CLK1", "Top", [[5, 10], [50, 10]]), track("c", "CLK2", "Inner 2", [[5, 20], [50, 20]]),
+      track("d", "CLK3", "Bottom", [[5, 25], [50, 25]]), {id: "cut", kind: "polygon", net: "GND", layer: "Inner 1", cutout: true, points: rect(20, 8, 30, 12)},
+      {id: "gt", kind: "polygon", net: "GND", layer: "Top", points: rect(0, 33, 60, 40)}, {id: "p3s", kind: "polygon", net: "P3V3", layer: "Inner 3", points: rect(45, 8, 48, 12)}]);
+    for (const i of p.documents[0].items) if (i.kind === "polygon") i.removeDeadCopper = false;
+    return p;
+  });
+  s.ed.edit(() => { PP.apply(s.doc, defs, {project: s.ed.project}); });
+  s.check("open");
+  const item = id => s.doc.items.find(i => i.id === id), results = () => Object.fromEntries(["CLK0", "CLK1", "CLK2", "CLK3"].map(n => [n, keptOf(s.c, s.doc).result(n)]));
+  const step = (where, id, edit, reread) => {
+    s.ed.edit(edit, s.on([item(id)]));
+    s.check(where);
+    const before = results();
+    assert.ok(refill(s) > 0, where + ": a pour is stale");
+    const res = s.check(where + ", refilled"), after = results();
+    assert.equal(res.mode, "incremental", where + ": the analysis follows the refill");
+    for (const n of Object.keys(before)) assert.equal(after[n] !== before[n], reread.includes(n), where + ": " + n + (reread.includes(n) ? " is read again" : " is kept"));
+  };
+  step("P3V3 on Inner 3 made smaller", "g3", () => { item("g3").points = rect(0, 0, 40, 40); }, ["CLK1", "CLK2"]);
+  step("a small P3V3 pour under CLK1, away from the cutout, made larger", "p3s", () => { item("p3s").points = rect(44, 7, 49, 13); }, []);
+  step("GND on Top made smaller", "gt", () => { item("gt").points = rect(0, 35, 60, 40); }, []);
+  step("the cutout under CLK1 moved under CLK2", "cut", () => { item("cut").points = rect(20, 18, 30, 22); }, ["CLK1", "CLK2"]);
+  s.ed.go(-1); s.check("undo");
+});
+test("a layer's copper index makes again only the poured regions a refill replaced, and reads as an even-odd count of every ring", () => {
+  // Inner 3 (a Plane layer): P3V3 on the left, GND on the right with a cutout, a P3V3 island between them;
+  // Inner 2: a drawn fill. P3V3 is made smaller and refilled: its region is new, GND's and the island's stay.
+  const p = plainBoard([{id: "g3r", kind: "polygon", net: "GND", layer: "Inner 3", points: rect(46, 0, 60, 40)}, {id: "isl", kind: "polygon", net: "P3V3", layer: "Inner 3", points: rect(42, 2, 44.5, 6)},
+    {id: "c3", kind: "polygon", layer: "Inner 3", cutout: true, points: rect(49, 20, 52, 26)}, {id: "f2", kind: "graphic", fill: true, net: "GND", layer: "Inner 2", points: rect(5, 5, 9, 9)}]), doc = p.documents[0];
+  doc.items.find(i => i.id === "g3").points = rect(0, 0, 41, 40);
+  for (const i of doc.items) if (i.kind === "polygon") i.removeDeadCopper = false;
+  PP.apply(doc, defs, {project: p});
+  const copper = new Map(), index = key => drain(SI.contextSteps(doc, defs, {project: p, copper, trust: new Set()})).layer(key);
+  const before = index("Inner 3"), parts = before.parts, was = (doc.pcbDrawing.pours || []).filter(r => r.layer === "Inner 3");
+  assert.equal(parts.size, was.length, "a part for each poured region");
+  doc.items.find(i => i.id === "g3").points = rect(0, 0, 30, 40);
+  PP.apply(doc, defs, {project: p, only: PP.inspectCopper(doc, defs, {project: p}).stale.slice(), derived: true});
+  const after = index("Inner 3"), now = (doc.pcbDrawing.pours || []).filter(r => r.layer === "Inner 3");
+  let reused = 0, remade = 0;
+  for (const r of now) if (was.includes(r)) { assert.equal(after.parts.get(r), parts.get(r), "an unchanged region keeps its part"); reused++; } else { assert.ok(!parts.has(r)); remade++; }
+  assert.ok(reused >= 2 && remade >= 1, "reused " + reused + ", remade " + remade);
+  // Against every ring read whole: the first region (poured, then drawn) with an odd number of edges right of
+  // a point, and the places a segment crosses an edge; a fresh index of the layer reads the same.
+  const fresh = SI.copperIndex(doc, defs, "Inner 3", "Plane"), rings = now.map(r => WafflePCBPours.contours(r)), r = rng(17);
+  const odd = (list, x, y) => { let c = 0; for (const q of list) for (let i = 0, n = q.length / 2; i < n; i++) { const j = (i + 1) % n, x1 = q[2 * i], y1 = q[2 * i + 1], x2 = q[2 * j], y2 = q[2 * j + 1]; if ((y1 > y) !== (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1)) c ^= 1; } return c; };
+  const crossings = (ax, ay, bx, by) => { const out = []; for (const list of rings) for (const q of list) for (let i = 0, n = q.length / 2; i < n; i++) { const j = (i + 1) % n, ex = q[2 * j] - q[2 * i], ey = q[2 * j + 1] - q[2 * i + 1], dx = bx - ax, dy = by - ay, den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-15) continue; const wx = q[2 * i] - ax, wy = q[2 * i + 1] - ay, t = (wx * ey - wy * ex) / den, u = (wx * dy - wy * dx) / den; if (t > 1e-9 && t < 1 - 1e-9 && u >= -1e-12 && u <= 1 + 1e-12) out.push(t); } return out.sort((x, y) => x - y); };
+  for (let k = 0; k < 3000; k++) {
+    const x = r() * 64 - 2, y = r() * 44 - 2, want = rings.findIndex(list => odd(list, x, y));
+    assert.equal(after.at(x, y), want, "at " + x + ", " + y);
+    assert.equal(fresh.at(x, y), want);
+    if (k % 10) continue;
+    const bx = x + (r() - .5) * 40, by = y + (r() - .5) * 20, a = after.cuts(x, y, bx, by, []).sort((p, q) => p - q);
+    assert.deepEqual(a, crossings(x, y, bx, by), "cuts " + [x, y, bx, by]);
+    assert.deepEqual(fresh.cuts(x, y, bx, by, []).sort((p, q) => p - q), a);
+  }
+  const fill = index("Inner 2");
+  assert.ok(fill.at(7, 7) >= 0 && fill.net(fill.at(7, 7)) === "GND" && fill.at(12, 7) < 0, "the drawn fill");
+});
+// ---------------------------------------------------------------- rigid-flex
+// A flex region whose substack has its own copper list: a flex piece takes its reference from the net's whole
+// run on the layer as the substack reads it. CLK1 has two Top tracks in the flex region, A and C (and B in the
+// rigid part); copper under one of them on a layer the run reads changes the references of both.
+function flexBoard(items, main, flex) {
+  const p = plainBoard(items), d = p.documents[0], st = {version: 1, layers: S.build(main).layers}, cu = st.layers.filter(S.isCopper);
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(flex, cu)}];
+  st.regions = [{id: "rigid", name: "Rigid", stack: "main", points: rect(0, 0, 30, 40)}, {id: "fx", name: "Flex", stack: "flex", points: rect(30, 0, 60, 40)}];
+  d.stackup = st;
+  d.items = d.items.filter(i => i.id !== "g3");
+  return p;
+}
+const flexRun = () => [track("A", "CLK1", "Top", [[32, 10], [42, 10]]), track("C", "CLK1", "Top", [[46, 10], [56, 10]])];
+function flexCase(where, items, main, flex, id, smaller, poured) {
+  const s = session(() => flexBoard(items, main, flex));
+  if (poured) s.ed.edit(() => { PP.apply(s.doc, defs, {project: s.ed.project}); });
+  s.check(where + ": open");
+  const o = s.doc.items.find(i => i.id === id);
+  s.ed.edit(() => { o.points = smaller; }, s.on([o]));
+  s.check(where + ": made smaller");
+  if (poured) { assert.ok(refill(s) > 0, where + ": the pour is stale"); s.check(where + ": refilled"); }
+  s.ed.go(-1); s.check(where + ": undo");
+  if (poured) { refill(s); s.check(where + ": refilled again"); }
+}
+test("rigid-flex: a refill under one track of a run on a layer the flex substack reads reads the run's other tracks again", () => {
+  // Main stack Top, Inner 1 (Plane), Inner 2, Bottom; the flex substack Top, Inner 2, Bottom: a GND pour on Inner 2
+  // under A, for half the run, is the run's reference in the flex; C is over nothing.
+  flexCase("pour under A", [...flexRun(), {id: "p2", kind: "polygon", net: "GND", layer: "Inner 2", points: rect(31, 5, 44, 15), removeDeadCopper: false}],
+    ["Signal", "Plane", "Signal", "Signal"], ["Top", "Inner 2", "Bottom"], "p2", rect(31, 5, 37, 15), true);
+});
+test("rigid-flex: a refill under the run's rigid track only", () => {
+  flexCase("pour under B", [...flexRun(), track("B", "CLK1", "Top", [[5, 30], [25, 30]]), {id: "p2", kind: "polygon", net: "GND", layer: "Inner 2", points: rect(2, 25, 28, 35), removeDeadCopper: false}],
+    ["Signal", "Plane", "Signal", "Signal"], ["Top", "Inner 2", "Bottom"], "p2", rect(2, 25, 12, 35), true);
+});
+test("rigid-flex: a drawn fill (not poured) edited under one flex track of the run", () => {
+  flexCase("fill under A", [...flexRun(), {id: "f2", kind: "graphic", fill: true, net: "GND", layer: "Inner 2", points: rect(31, 5, 44, 15)}],
+    ["Signal", "Plane", "Signal", "Signal"], ["Top", "Inner 2", "Bottom"], "f2", rect(31, 5, 37, 15), false);
+});
+test("rigid-flex: a 4-layer rigid board with a 2-layer flex, a GND pour on Bottom in the flex refilled under one Top track", () => {
+  flexCase("Bottom pour under A", [...flexRun(), {id: "pb", kind: "polygon", net: "GND", layer: "Bottom", points: rect(31, 5, 44, 15), removeDeadCopper: false}],
+    ["Signal", "Plane", "Plane", "Signal"], ["Top", "Bottom"], "pb", rect(31, 5, 37, 15), true);
 });
 test("partial vias in a chain are read as one layer change, as the chain gains and loses a via", () => {
   // CLK2 goes Top → Inner 2 through a blind via and on to Bottom through a buried one 1 mm away,
@@ -685,6 +796,88 @@ test("Efficiency mode: the heavy pass after skipped ones reads what the edits ch
     assert.equal(e.state(s.doc.id).memo.get("si.kept"), K, "step " + step + ": the analysis followed the skipped passes");
   }
 });
+
+// ---------------------------------------------------------------- refill-heavy soaks
+// An 8-layer board: Top S, Inner 1 S, Inner 2 P, Inner 3 S, Inner 4 S, Inner 5 P, Inner 6 S, Bottom S, with
+// pours on signal layers (small: never plane-like) and on the planes, cutouts and hatched pours; odd seeds
+// add impedance profiles that name their references. Pour edits (reshape, add, remove, net, layer, order and
+// pourIndex, hatched fill, dead copper, cutouts on signal and plane layers), Repour All and separate refills,
+// track and via edits followed by refills, Undo and Redo.
+function makeStack(count, seed) {
+  const B = makeProject(count, seed), d = B.project.documents[0], r = rng(seed * 13 + 5), W = B.W, H = B.H;
+  d.stackup = {version: 1, layers: S.build(["Signal", "Signal", "Plane", "Signal", "Signal", "Plane", "Signal", "Signal"]).layers};
+  const L = ["Top", "Inner 1", "Inner 3", "Inner 4", "Inner 6", "Bottom"];
+  // tracks on every signal layer
+  for (const i of d.items) if (i.kind === "track") i.layer = pick(r, L);
+  d.items = d.items.filter(i => i.kind !== "polygon" && !(i.kind === "graphic" && i.fill));
+  d.items.push({id: "pl2", kind: "polygon", net: "GND", layer: "Inner 2", points: rect(0, 0, W, H)},
+    {id: "pl5a", kind: "polygon", net: "GND", layer: "Inner 5", points: rect(0, 0, W * .55, H)},
+    {id: "pl5b", kind: "polygon", net: "P3V3", layer: "Inner 5", points: rect(W * .55 + .4, 0, W, H)},
+    {id: "c2", kind: "polygon", net: "GND", layer: "Inner 2", cutout: true, points: rect(W * .3, H * .3, W * .4, H * .45)});
+  for (let k = 0; k < 6; k++) {
+    const layer = pick(r, L), x = r() * W * .7, y = r() * H * .7, w = 3 + r() * W * .25, h = 2 + r() * H * .25;
+    d.items.push({id: "lp" + k, kind: "polygon", net: pick(r, ["GND", "GND", "P3V3", "SDA"]), layer, points: rect(x, y, Math.min(W, x + w), Math.min(H, y + h)), removeDeadCopper: r() < .5});
+  }
+  for (const i of d.items) if (i.kind === "polygon" && i.removeDeadCopper == null) i.removeDeadCopper = false;
+  B.layers = L; B.planes = ["Inner 2", "Inner 5"];
+  if (seed % 2) {
+    d.stackup.impedanceProfiles = [{id: "za", name: "ZA", type: "single", target: 50, tolerance: 10, layers: {Top: {width: .15, reference: [null, "Inner 1"], etch: 0, enabled: true},
+      "Inner 3": {width: .15, reference: ["Inner 2", "Inner 6"], etch: 0, enabled: true}, Bottom: {width: .15, reference: ["Inner 4", null], etch: 0, enabled: true}, "Inner 4": {width: .15, reference: ["Inner 1", "Bottom"], etch: 0, enabled: true}}}];
+    const R = WaffleRules, book = R.create();
+    book.list = book.list.filter(x => x.type !== "width");
+    for (const net of ["CLK2", "CLK3", "DDR_DQ0"]) book.list.push({id: "w-" + net, type: "width", name: "W " + net, comment: "", enabled: true, priority: 1, scope: {kind: "net", value: net}, min: .1, preferred: .15, max: 1, impedanceProfile: "ZA"});
+    R.store(d, B.project, book);
+  }
+  return B;
+}
+function pourOps(B, s) {
+  const doc = () => s.doc, pours = () => doc().items.filter(i => i.kind === "polygon" && !i.cutout), cuts = () => doc().items.filter(i => i.kind === "polygon" && i.cutout), {W, H} = B;
+  const all = [...B.layers, ...B.planes], maybe = (r) => { if (r() < .6) refill(s); };
+  const box = r => { const x = r() * (W - 4), y = r() * (H - 4), w = 1 + r() * W * .3, h = 1 + r() * H * .3; return rect(x, y, Math.min(W, x + w), Math.min(H, y + h)); };
+  return [
+    ["pour reshape", r => { const p = pick(r, pours().filter(x => !/^pl/.test(x.id) || r() < .3)); if (!p) return false; s.ed.edit(() => { p.points = /^pl/.test(p.id) ? (p.id === "pl2" ? rect(0, 0, W * (.6 + r() * .4), H) : p.id === "pl5a" ? rect(0, 0, W * (.4 + r() * .3), H) : rect(W * (.5 + r() * .2), 0, W, H)) : box(r); }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["pour add", r => { const p = {id: fresh("lp"), kind: "polygon", net: pick(r, ["GND", "P3V3", "SDA", "CLK0"]), layer: pick(r, B.layers), points: box(r), removeDeadCopper: r() < .5}; s.ed.edit(() => { doc().items.splice(Math.floor(r() * doc().items.length), 0, p); }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["pour remove", r => { const p = pick(r, pours().filter(x => !/^pl/.test(x.id))); if (!p) return false; s.ed.edit(() => { doc().items.splice(doc().items.indexOf(p), 1); }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["pour net", r => { const p = pick(r, pours().filter(x => !/^pl/.test(x.id))); if (!p) return false; s.ed.edit(() => { p.net = pick(r, ["GND", "P3V3", "SDA", "CLK1"]); }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["pour layer", r => { const p = pick(r, pours().filter(x => !/^pl/.test(x.id))); if (!p) return false; s.ed.edit(() => { p.layer = pick(r, B.layers); }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["pour order", r => { const p = pick(r, pours()); if (!p) return false; s.ed.edit(() => { const it = doc().items; it.splice(it.indexOf(p), 1); it.splice(Math.floor(r() * it.length), 0, p); p.pourIndex = Math.floor(r() * 4); }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["pour hatch", r => { const p = pick(r, pours().filter(x => !/^pl/.test(x.id))); if (!p) return false; s.ed.edit(() => { p.fillMode = p.fillMode === "hatch" ? "solid" : "hatch"; p.hatchPitch = pick(r, [.8, 1.2]); p.hatchWidth = .3; }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["pour dead copper", r => { const p = pick(r, pours()); if (!p) return false; s.ed.edit(() => { p.removeDeadCopper = !p.removeDeadCopper; }, {doc: doc(), items: [p]}); maybe(r); return true; }],
+    ["cutout add", r => { const c = {id: fresh("cx"), kind: "polygon", cutout: true, layer: pick(r, all), points: box(r)}; s.ed.edit(() => { doc().items.push(c); }, {doc: doc(), items: [c]}); maybe(r); return true; }],
+    ["cutout move", r => { const c = pick(r, cuts()); if (!c) return false; s.ed.edit(() => { c.points = box(r); if (r() < .3) c.layer = pick(r, all); }, {doc: doc(), items: [c]}); maybe(r); return true; }],
+    ["cutout remove", r => { const c = pick(r, cuts()); if (!c) return false; s.ed.edit(() => { doc().items.splice(doc().items.indexOf(c), 1); }, {doc: doc(), items: [c]}); maybe(r); return true; }],
+    ["repour all", r => { s.ed.edit(() => { PP.apply(doc(), defs, {project: s.ed.project}); }); return true; }],
+    ["refill", () => refill(s) > 0], ["refill", () => refill(s) > 0],
+  ];
+}
+function soak2(label, count, seed, steps) {
+  const B = makeStack(count, seed), ed = editor(B.project), docOf = () => ed.project.documents[0], c = client(ed, docOf);
+  const s = {ed, get doc() { return docOf(); }};
+  ed.edit(() => { PP.apply(s.doc, defs, {project: ed.project}); });
+  const r = rng(seed * 7 + 3), base = ops(B, s).filter(([k]) => !/split|cutout|filled|polygon net/.test(k)), mine = pourOps(B, s);
+  const list = [...base, ...mine, ...mine];
+  for (const o of base) if (/track|via/.test(o[0])) { const f = o[1]; o[1] = rr => { const ok = f(rr); if (ok && rr() < .5) refill(s); return ok; }; }
+  let res = c.pass(), most = same(label + " open", res, ed, s.doc), checked = 0, dead = 0, inc = 0;
+  for (let step = 1; step <= steps; step++) {
+    let kind, guard = 0;
+    do kind = pick(r, list); while (!kind[1](r) && ++guard < 20);
+    res = c.pass();
+    const where = label + " seed " + seed + " step " + step + " (" + kind[0] + ")", K = keptOf(c, s.doc);
+    if (!K || K.dead) dead++; else if (res.mode === "incremental") inc++;
+    const h = how.get("x " + kind[0]) || {incremental: 0, none: 0, full: 0, kept: 0, read: []}; how.set("x " + kind[0], h); h[res.mode]++; if (res.mode === "incremental" && K && !K.dead) h.kept++;
+    most = Math.max(most, same(where, res, ed, s.doc));
+    checked += kept(where, c, ed, s.doc);
+  }
+  const K = keptOf(c, s.doc);
+  if (K && !K.dead) {
+    const fresh = client(ed, docOf);
+    fresh.pass();
+    const a = K.stats(), b = keptOf(fresh, s.doc).stats();
+    for (const k of ["tracks", "vias", "contributions", "sugs", "aggressors", "links", "victimNets", "caps", "drawn", "bigHoles"]) assert.equal(a[k], b[k], label + " seed " + seed + ": kept " + k + " " + a[k] + ", a fresh analysis keeps " + b[k]);
+  }
+  console.log("  " + label + " seed " + seed + ": " + steps + " steps, up to " + most + " insights, " + checked + " kept nets compared, " + inc + " incremental passes on the kept analysis, " + dead + " started again");
+  return most;
+}
 const steps = quick ? 20 : 60, seeds = n => Array.from({length: (quick ? 1 : n) + +(process.env.SEEDS || 0)}, (_, i) => i + 1);
 test("a small board: the kept analysis equals a fresh one after every random edit", () => {
   let most = 0;
@@ -693,6 +886,9 @@ test("a small board: the kept analysis equals a fresh one after every random edi
 });
 test("a small board with poured planes and refills", () => {
   for (const seed of seeds(2)) soak("poured", 250, 50 + seed, steps, {poured: true});
+});
+test("an 8-layer board with pours on signal and plane layers: refill-heavy random edits", () => {
+  for (const seed of seeds(2)) soak2("refills", quick ? 150 : 250, 500 + seed, quick ? 20 : 40);
 });
 test("a board of thousands of objects", () => {
   for (const seed of seeds(2)) soak("large", quick ? 2500 : 4000, 100 + seed, quick ? 15 : 30);
