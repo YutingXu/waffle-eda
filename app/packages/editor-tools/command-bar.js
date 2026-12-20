@@ -7,7 +7,7 @@
 //   escape-cancel   Cancel (Allegro F8/F9): discard the unfinished route or placement, return to Select
 //
 // Points go through the editor's own paths, so they snap and commit exactly like a click there: the
-// keyboard cursor moves to the point (cursor-step when it is on screen, centerOn when it is not) and
+// keyboard cursor moves to the point (cursorTo when it is on screen, centerOn when it is not) and
 // place-at-pointer clicks the active tool. Relative entries (ix, iy, ixy) start from the last point picked,
 // by a click or by an entry. Coordinates are in the display unit unless they carry one (10mil, 0.5mm), and
 // on a board with an origin they are relative to it, like the status bar.
@@ -72,9 +72,9 @@ globalThis.WaffleCommandBar = (() => {
 
   // Move the keyboard cursor to a world point and click the active tool there. False when the tool takes no points.
   function pick(world) {
-    const h = host(), d = h.doc(), v = h.view?.(), c = h.canvas?.(), cur = h.pointer?.();
+    const h = host(), v = h.view?.(), c = h.canvas?.();
     const s = v?.worldToScreen?.(world), on = !!(s && c && s[0] >= 0 && s[1] >= 0 && s[0] <= c.clientWidth && s[1] <= c.clientHeight);
-    if (on && cur && d.grid > 0) h.executeKey("cursor-step", [(v.flipped?.() ? -1 : 1) * (world[0] - cur[0]) / d.grid, (world[1] - cur[1]) / d.grid]);
+    if (on) h.cursorTo(world);
     else h.centerOn(world);
     const taken = active(h) ? h.executeKey("place-at-pointer") !== false : null;
     last = h.pointer?.() || world;

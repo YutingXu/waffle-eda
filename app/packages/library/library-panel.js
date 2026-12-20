@@ -671,11 +671,11 @@ globalThis.WaffleLibrary = (() => {
     return base + " " + i;
   }
   function duplicate(project, def) {
-    const copy = JSON.parse(JSON.stringify(def));
+    const copy = JSON.parse(JSON.stringify(A.pcbMirror.standalone(def, new Map(project.library.map(d => [d.id, d])))));
     copy.id = A.id(); copy.name = uniqueName(project, def.name + " copy");
     copy.state = "draft";
     delete copy.verified; delete copy.releaseNote;
-    delete copy.mirrorOf; delete copy.mirrorSig; delete copy.sourceName; delete copy.libraryRef;
+    delete copy.sourceName; delete copy.libraryRef;
     project.library.push(copy);
     return copy;
   }
