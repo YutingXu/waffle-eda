@@ -36,7 +36,7 @@ globalThis.WaffleDRCWorker = (() => {
   // still holds (request.have); an online reply then leaves those out, since the editor fills them in
   // from its own copies by number. Any other request gets every finding. The editor drops a reply whose
   // request an edit overtook, many times a second while editing, and goes on holding the one it named:
-  // the worker keeps the numbers (as a typed array) of that reply and of its last, the one the editor
+  // the worker keeps the numbers (as typed arrays) of that reply and of its last, the one the editor
   // names next if it takes it.
   const epoch = Math.random().toString(36).slice(2);
   let marks = 0;
@@ -50,7 +50,8 @@ globalThis.WaffleDRCWorker = (() => {
     const numbers = new Float64Array(parts.reduce((n, a) => n + a.length, 0));
     parts.reduce((at, a) => (numbers.set(a, at), at + a.length), 0);
     const mark = epoch + "/" + ++marks;
-    state.sent = new Map([...(named ? [[request.have, named]] : []), [mark, numbers]]);
+    // (a request that names no reply, such as a Manual DRC's, keeps what the editor may still hold)
+    state.sent = new Map([...(named ? [[request.have, named]] : [...(state.sent || [])].slice(-2)), [mark, numbers]]);
     return {...out, mark, partial:!!known};
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
