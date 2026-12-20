@@ -29,7 +29,7 @@ globalThis.Worker = class {
   terminate() {}
 };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const project = A.project("Tile sessions", WaffleParts.catalogue), pcb = project.documents.find(d => d.kind === "pcb");
   pcb.outline = rect(0,0,40,25);
   pcb.rules = {format:"atrium-rules",version:1,units:"mm",defaults:{clearance:.2,trackWidth:.15,viaDrill:.3},nets:{}};
@@ -53,4 +53,4 @@ globalThis.Worker = class {
   assert.deepEqual(engines[0].ids(), [], "the worker holds no session");
   PP.live.reset();
   console.log("tile-sessions-clear: the tile worker lets go of its sessions with the page's preview");
-})().catch(e => { console.error(e); process.exit(1); });
+});

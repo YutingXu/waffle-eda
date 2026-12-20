@@ -510,8 +510,8 @@
       flush:()=>UNDO?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
-      // A change read from disk is a change of the design: the release checks keyed to the revision count no longer hold.
-      updated(detail){if(detail?.purpose==="disk")revision++;refreshDefs();refresh();
+      // Disk edits invalidate the same pending commands and release checks as local edits.
+      updated(detail){if(detail?.purpose==="disk")advanceRevision();refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
         if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.
@@ -587,6 +587,10 @@
     const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
+  function advanceRevision(source){
+    revision++;
+    if(source!=="pours")authoredRevision++;
+  }
   function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived,shown=false}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
@@ -600,7 +604,7 @@
       checkpoint0(r.state,r.label);
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
-    revision++;if(source!=="pours")authoredRevision++;if(!derived)starter=false;
+    advanceRevision(source);if(!derived)starter=false;
     // Navigator highlights describe the compiled design on the revision that was selected.
     const clearNet=!!schematicNetHighlight&&source!=="pours";
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
@@ -636,7 +640,7 @@
   function announceChange(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch};
+  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,workingId:PS.workingId(project)};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
@@ -668,7 +672,8 @@
     // about, it does not happen. Otherwise it is announced as an Open is: a "replace" that is not sameProject, once
     // the project is restored.
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
-    if(other&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
+    const leavesDraft=next&&next.workingId!==PS.workingId(project);
+    if((other||leavesDraft)&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
     const branch=tree&&!other?{sameProject:true,reason:"branch"}:null;
     if(branch)navEmit("replace",branch);/* a private branch of this project */
     const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;
@@ -3623,7 +3628,7 @@
       return geometry.prepareEditor(navHost,owner,root,defaults);
     },
     project:()=>project,projects:explorerProjects,activeProjectId:()=>activeEntry?.id||null,activateProject,doc,docById,documentRefs:()=>folder()?.documents()||project.documents,currentId:()=>current,defs:()=>defs,revision:()=>revision,
-    authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
+    projectEpoch:()=>activeEntry?.projectEpoch,authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
     folderProject:folder,saveAll:o=>save({...o,all:true}),savedWritePending:()=>folderPending,
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     // The frozen revisions' chunks, which a folder project reads on demand (folder-project.js revisionStore).

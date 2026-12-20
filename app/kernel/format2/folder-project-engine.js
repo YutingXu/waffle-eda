@@ -768,7 +768,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "archiveSaved": return archiveSaved(m);
         case "copy": return copyPlan(m);
         case "convert": {
-          if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
           if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
           const repairedBefore = codec.textRepairs();
@@ -798,7 +797,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
             ...(m.extras || []).map(({path,expected,text,data}) => ({path,expected,data:data ?? dataOf(utf8.encode(text))})),
             ...rows.map(({path,bytes}) => ({path,expected:null,data:dataOf(bytes)}))
           ];
-          return {plan,projectId:root.header.id,version:codec.projectDigest(root,digests)};
+          return {plan,projectId:root.header.id,version:model.projectVersion(root,digests,conversion.files)};
         }
         default: throw Error("Unknown folder project worker action " + op + ".");
       }

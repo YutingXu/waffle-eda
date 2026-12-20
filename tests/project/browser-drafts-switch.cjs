@@ -304,6 +304,38 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
     }
 
+    // A hidden editor still owns work on A. Let it save before following B.
+    {
+      const {dir, manifest} = project("editor");
+      const one = await open(manifest);
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      const two = await open(manifest);
+      const editor = await two.page.evaluateHandle(async () => {
+        await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleDocViews"]);
+        const h = WaffleNavHost, project = h.project(), def = project.library.find(d => d.footprint && d.symbol);
+        const ed = WaffleLibrary.openSymbolEditor({project, currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
+        ed.change(() => { ed.meta.value = "Only A"; });
+        WaffleDocViews.showCanvas();
+        return ed;
+      });
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      await host.deliver(two, fs.readdirSync(dir, {recursive:true}).map(String).filter(f => /\.(waffle|wsch|wpcb)$/.test(f)));
+      await two.page.waitForFunction(() => /Finish editing/.test(WaffleNavHost.lastInfo()));
+      assert.equal(await two.page.evaluate(() => WaffleNavHost.project().revision.letter), "A");
+      await editor.evaluate(ed => ed.dialog.querySelector(".ui-split-foot-end button:last-child").click());
+      assert.equal(await two.page.evaluate(() => WaffleNavHost.saveAll()), true);
+      assert.deepEqual(await two.page.evaluate(async () => {
+        await WaffleNavHost.folderProject().revisionStore();
+        const p = WaffleNavHost.project(), R = WaffleRevisions;
+        const edited = design => design.library.some(d => d.value === "Only A");
+        return {open:p.revision.letter, changed:edited(p), kept:R.list(p).filter(r => edited(R.designOf(p, r.id))).map(r => r.letter)};
+      }), {open:"B", changed:false, kept:["C"]});
+      assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
+      await one.page.close(); await two.page.close();
+    }
+
     // ------------------------------------------------- the real Undo after a change read from disk (seals there)
     {
       const {dir, manifest} = project("undo");

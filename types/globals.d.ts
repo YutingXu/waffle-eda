@@ -624,7 +624,8 @@ declare var WafflePartChoices: WaffleGen<"WafflePartChoices">; // app/packages/b
 declare var WafflePCBAnnotate: WaffleGen<"WafflePCBAnnotate">; // app/packages/annotate/pcb-annotate.js
 declare var WafflePickAndPlace: WaffleGen<"WafflePickAndPlace">; // app/packages/fab-outputs/pick-and-place.js
 declare var WafflePointerDrag: WaffleGen<"WafflePointerDrag">; // app/shell/ui/pointer-drag.js
-declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/shell/workbench/project-session.js
+declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/project-selection.js
+declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/kernel/runtime/project-session.js
 declare var WaffleProjectWindowClient: WaffleGen<"WaffleProjectWindowClient">; // app/project-window-client.js
 declare var WaffleQueryBuilder: WaffleGen<"WaffleQueryBuilder">; // app/packages/query/query-builder.js
 declare var WaffleQueryPresentation: WaffleGen<"WaffleQueryPresentation">; // app/packages/query/query-presentation.js
@@ -1069,6 +1070,8 @@ declare var WaffleRevisionGeometry: WaffleGen<"WaffleRevisionGeometry">; // app/
 declare var WaffleRevisionPanel: WaffleGen<"WaffleRevisionPanel">; // app/revision-panel.js
 declare var WaffleRevisionPresent: WaffleGen<"WaffleRevisionPresent">; // app/revision-present.js
 declare var WaffleRevisionReview: WaffleGen<"WaffleRevisionReview">; // app/revision-review.js
+declare var WaffleRevisionRecord: WaffleGen<"WaffleRevisionRecord">; // app/kernel/records/revision-record.js
+declare var WaffleRevisionStore: WaffleGen<"WaffleRevisionStore">; // app/kernel/model/revision-store.js
 declare var WaffleRevisions: WaffleGen<"WaffleRevisions">; // app/revisions.js
 declare var WaffleRevisionsUI: WaffleGen<"WaffleRevisionsUI">; // app/revisions-ui.js
 declare var WaffleRichText: WaffleGen<"WaffleRichText">; // app/rich-text.js

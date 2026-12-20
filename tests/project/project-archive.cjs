@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-for(const n of ["model","source-file","sexpr","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","format-2-closure","import-sidecars","zip","project-archive"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+for(const n of ["model","source-file","sexpr","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","format-2-models","format-2-closure","import-sidecars","zip","project-archive"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
 const S=WaffleImportSidecars,Z=WaffleProjectArchive,F=WaffleFormat2;
 const enc=new TextEncoder(),dec=new TextDecoder();
 async function main(){
@@ -57,7 +57,8 @@ async function main(){
   assert.deepEqual(S.parse(enc.encode(prior.join("\n")+"\n"),encoded.refs[0]).metadata.residuals,residuals);
   const project=Waffle.project("Board",[]),[sheet,pcb]=project.documents;
   sheet.id="sch";pcb.id="pcb";pcb.name="Layout";
-  sheet.items.push({id:"photo",kind:"image",x:1,y:1,w:3,h:2,src:"data:image/png;base64,AQIV"});
+  const photo={id:"photo",kind:"image",x:1,y:1,w:3,h:2,src:"data:image/png;base64,AQIV"};
+  sheet.items.push(photo);
   WaffleRevisions.freeze(project,{letter:"A",date:"2026-01-01",time:1});
   sheet.items=[]; // The release alone keeps this image: an asset its snapshot names by digest, which the Zip must carry.
   const native=WaffleFormat2Model.fromEditor(project,{importIndexes:[r]});
@@ -96,6 +97,17 @@ async function main(){
 
   require("../../app/kernel/format2/folder-project-engine.js");
   const manifestPath="Board.waffle", boardPath="Layout.wpcb";
+  const converter=WaffleFolderProjectEngine.create();
+  for(const shared of [false,true]){
+    if(shared)sheet.items.push(photo);
+    await converter.run({op:"convert",project,manifest:manifestPath});
+    if(shared)sheet.items.pop();
+    const {version,plan}=await converter.run({op:"conversionPlan"});
+    const files=new Map(plan.map(row=>[row.path,Buffer.from(row.data,"base64")]));
+    const opened=await Z.verifyClosure({manifestPath,read:async path=>files.get(path)});
+    assert.equal(opened.version,version,"first save and reopen agree for revision-only and shared assets");
+    assert.equal(!!opened.members.find(member=>member.path===assetPath).optional,!shared);
+  }
   const receipts=new Map([...all,[S.logical(sha),source]].map(([path,bytes])=>[path,{path,bytes}]));
   function archiveSaved(options={}) {
     const get=path=>receipts.get(path);
@@ -118,11 +130,50 @@ async function main(){
   const without=Z.zipDirectory((await archiveSaved()).bytes), reread=await Z.extract(without,(await without.projects())[0],Z.verifyClosure);
   assert.equal(reread.version,checked.version);
   assert.ok(!reread.files.has(packPath),"the damaged pack is left out");
+  // Native installation checks the extracted members independently, including optional bytes when supplied.
+  for(const {manifest,files,version} of [got,legacyProject,reread]){
+    const rows=[...files].map(([name,data])=>[name,Buffer.from(data).toString("base64")]);
+    require("node:child_process").execFileSync("python3",["-B","-c",`
+import base64, json, sys
+from native.project_archive import verified_digest
+manifest, rows, version, pack = json.load(sys.stdin)
+files = {path: base64.b64decode(data) for path, data in rows}
+assert verified_digest(manifest, set(files), files.__getitem__) == version
+files[pack] = b"damaged"
+try:
+    verified_digest(manifest, set(files), files.__getitem__)
+except ValueError as error:
+    assert "digest mismatch" in str(error)
+else:
+    raise AssertionError("accepted damaged revision bytes")
+`],{cwd:require("node:path").resolve(__dirname,"../.."),input:JSON.stringify([manifest,rows,version,packPath])});
+  }
 
 
   // The saved PDF and optional attached ZIP share an opaque read lease. A PDF-only lease
   // must not visit original inputs, models or release payloads until their use is requested.
+  require("../../app/kernel/runtime/project-session.js");
+  globalThis.WaffleImportReports = {capture:()=>null, retained:()=>[]};
   require("../../app/shell/project-io-staging/project-archive-ui.js");
+  // Undo can replace the working design while leaving the file session in place.
+  {
+    const session = {}, shown = [], host = {project:()=>working,fileSession:()=>session,info:m=>shown.push(m)};
+    let working = project;
+    globalThis.WaffleLazy = {need:async()=>[{import:async()=>({model:{}})}, {start:(_, b)=>shown.push(b.project)}]};
+    const compare = () => WaffleProjectArchiveUI.useOriginal(entry,"compare",{host});
+    const pending = compare();
+    working = {...project};
+    await assert.rejects(pending,/project changed/);
+    await compare();
+    assert.deepEqual(shown,[working]);
+    host.folderProject = () => session;
+    session.ensureImportReports = async () => {};
+    const discard = WaffleProjectArchiveUI.discard({host});
+    working = project;
+    await assert.rejects(discard,/project changed/);
+    assert.equal(shown.length,1);
+    delete globalThis.WaffleLazy;
+  }
   const expandedLF=enc.encode(prior.join("\n")+"\n"),expandedCRLF=enc.encode(prior.join("\r\n")+"\r\n");
   const physical=new Map([[olderRef.path,expandedCRLF],[S.IGNORE,enc.encode(S.ignoreText)]]);
   const oldEntry=S.restore(S.parse(expandedCRLF,olderRef));
@@ -156,13 +207,17 @@ async function main(){
   // folder worker, with the same result shape and bytes as the saved snapshot lease.
   for(const path of [boardPath,packPath])receipts.set(path,{path,bytes:all.get(path)});
   const downloads=[],infos=[],packed=[];
-  const browserFolder={temporary:true,readLease:async()=>assert.fail("A browser project ZIP takes no editor-thread snapshot."),
+  const browserFolder={project,temporary:true,readLease:async()=>assert.fail("A browser project ZIP takes no editor-thread snapshot."),
+    downloadSaved:deliver=>deliver(()=>true),
     async archiveSaved(o){const result=await archiveSaved(o);packed.push(result);return result;}};
   const browserHost={project:()=>project,folderProject:()=>browserFolder,isDirty:()=>false,info:message=>infos.push(message)};
   globalThis.WaffleIO={exportFile:async(name,bytes)=>{downloads.push({name,bytes});return true;}};
-  for(const current of [false,true])assert.equal(await WaffleProjectArchiveUI.save({host:browserHost,current}),true);
+  for(const current of [null,browserFolder])assert.equal(await WaffleProjectArchiveUI.save({host:browserHost,current}),true);
+  browserHost.folderProject=()=>({temporary:true,archiveSaved:()=>assert.fail("A parked save must not export the active folder")});
+  assert.equal(await WaffleProjectArchiveUI.save({host:browserHost,current:browserFolder}),true);
+  browserHost.folderProject=()=>browserFolder;
   delete globalThis.WaffleIO;
-  assert.deepEqual(downloads.map(d=>d.name),["Board.zip","Board.zip"]);
+  assert.deepEqual(downloads.map(d=>d.name),["Board.zip","Board.zip","Board.zip"]);
   for(const d of downloads)assert.deepEqual(d.bytes,a.bytes,"Save as Zip and the download after Save match the snapshot ZIP byte for byte.");
   assert.deepEqual(infos,["Saved Board.zip.","Saved Board.zip."]);
   for(const result of packed){

@@ -384,6 +384,11 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(p.conflicts.has(b.id));
   await assert.rejects(p.save({documentId:b.id}),/resolve/i);
   assert.equal(counts("save","save").failed,2);
+  const discard=p.resolveConflict(b.id,"disk");
+  p.record([change(b,7)]);
+  await assert.rejects(discard,/changed during review/);
+  assert.ok(p.conflicts.has(b.id),"an edit after approval invalidates discard");
+  p.record([change(b,6)]);
   await p.resolveConflict(b.id,"merge");
   const merged = p.project.documents.find(d=>d.id===b.id);
   assert.equal(merged.items.find(i=>i.id===b.items[0].id).x,6);

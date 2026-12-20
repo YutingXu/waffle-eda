@@ -445,7 +445,7 @@ globalThis.WaffleProposal = (() => {
   // Judge the selected operations together, before preview, staged edits or direct application.
   const revisionEdit = o => o?.op === "set" && o.target === "project" && ["revision", "revisions", "revisionStore"].includes(o.path?.[0]);
   function revisionsAfter(p, proposal, chosen) {
-    const R = globalThis.WaffleRevisions, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
+    const R = globalThis.WaffleRevisionStore, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
     if (!ops.length) return null;
     if (!R) fail("The proposal changes the board revisions, which needs the revisions model.");
     const copy = {revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
@@ -467,9 +467,9 @@ globalThis.WaffleProposal = (() => {
     // A release may share chunks with earlier revisions, but a status alone must never lock a draft (#655).
     const w = R.working(copy), before = R.working(p), entries = R.list(copy), locked = R.locked(copy);
     const added = new Set(R.releasesAdded(p.revisions, entries));
-    if (locked && (w.letter !== before?.letter || w.status !== before?.status)) {
-      const flip = R.locked(p) && before.letter === w.letter;
-      if ((!flip && !added.has(w.letter)) || !entries.some(r => r.letter === w.letter && r.status === w.status))
+    if (locked && (w.letter !== before?.letter || w.status !== before?.status || w.id !== before?.id)) {
+      const entry = R.find(copy, w), flip = R.locked(p) && before.letter === w.letter;
+      if ((!flip && !added.has(w.letter)) || entry?.letter !== w.letter || entry.status !== w.status)
         fail("Rev " + w.letter + " needs its frozen copy. Apply the complete release or use Release revision.");
     }
     // A new release must open, including every member named in its manifest. For earlier
@@ -479,7 +479,7 @@ globalThis.WaffleProposal = (() => {
     for (const r of entries) {
       if (added.has(r.letter)) {
         let frozen;
-        try { frozen = R.readSnapshot(copy.revisionStore, r.root); }
+        try { frozen = R.readSnapshot(copy.revisionStore, r.root, p.id, r); }
         catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
         // Its frozen copy is the release (freezeEntry writes its record released): a status set on a parked draft's
         // entry alone would be a release with no checks and a frozen copy that is still a draft.
@@ -489,6 +489,7 @@ globalThis.WaffleProposal = (() => {
           fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
       } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);
     }
+    globalThis.WaffleRevisionRecord.checkDraftId(copy);
   }
 
   // Apply a version 2 proposal, or the operations whose indexes are in

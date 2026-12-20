@@ -28,7 +28,7 @@ function shelf() {
   };
 }
 async function restoreLayoutBlocks() {
-  for (const m of ["i18n","model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
+  for (const m of ["i18n","model","project-session","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const A=Waffle, saved=A.project("Draft layout"), previous=globalThis.WaffleFolderProject;
   const block=(name)=>({id:A.id(),format:"atrium-block",version:1,name,size:[3,2],library:[],items:[
@@ -38,7 +38,8 @@ async function restoreLayoutBlocks() {
   const bare=A.clone(saved), session={project:saved};
   let restore, replaced;
   globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
-  const host={edit:fn=>fn(),replaceProject:async copy=>{replaced=copy;return true;},markUnsaved(){}};
+  const host={project:()=>saved,edit:fn=>fn(),replaceProject:async copy=>{replaced=copy;return true;},
+    markUnsaved(){assert.fail("the original project is active again");}};
   try {
     await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/);
   } finally {globalThis.WaffleFolderProject=previous;}
@@ -81,15 +82,41 @@ async function recoverRevisions() {
     const project=A.clone(saved), session={project,savedRevisions:()=>A.clone(savedRevisions),revisionStore:async()=>project.revisionStore};
     let restore; const notes=[];
     globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
-    const host={edit:fn=>fn(),info:m=>notes.push(m),replaceProject:async()=>true,markUnsaved(){}};
+    let revision=0;
+    const host={project:()=>project,revision:()=>revision,edit:fn=>fn(),info:m=>notes.push(m),replaceProject:async()=>true,markUnsaved(){}};
     try { await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/); }
     finally {globalThis.WaffleFolderProject=previous;}
+    const pending=restore({separate:false,session,bundle});
+    revision++;
+    assert.equal(await pending,false,"an edit during revision loading stops recovery");
+    assert.deepEqual(project.revisions,savedRevisions);
     assert.equal(await restore({separate:false,session,bundle}),true,why);
     assert.deepEqual(project.revisions.map(r=>r.letter+" "+r.status),lost?["A obsolete"]:["A obsolete","B released"],why);
     assert.equal(RV.canon({...project.revisions[0],status:"released"}),RV.canon(savedRevisions[0]),why+": Rev A is the saved one, only its status changed");
     assert.deepEqual(notes,lost?["Recovered without Rev B: its frozen copy is no longer in the folder or the draft. The other changes are recovered."]:[],why);
     RV.packPlan(project,[]); // the recovered project saves
     WaffleFormat2Model.fromEditor(project);
+    if (lost) {
+      // The folder has no revisions, and the separate copy's draft names one whose chunks are missing.
+      const copy={project:A.project("Copy"),binary:new Map()}, lazy=globalThis.WaffleLazy, store=WaffleRevisionStore;
+      notes.length=0;
+      delete globalThis.WaffleRevisionStore;
+      delete globalThis.WaffleRevisions;
+      globalThis.WaffleLazy={async need(name){
+        assert.equal(name,"WaffleRevisionStore");
+        return globalThis.WaffleRevisionStore=store;
+      }};
+      try {
+        const draft={...bundle,header:{settings:{value:{...settings,revisions:[settings.revisions[1]],revisionStore:{}}}}};
+        await restore({separate:true,session,bundle:draft,copy});
+        assert.deepEqual(copy.project.revisions,[]);
+        assert.match(notes.at(-1),/Recovered without Rev B/);
+      } finally {
+        globalThis.WaffleLazy=lazy;
+        globalThis.WaffleRevisionStore=store;
+        globalThis.WaffleRevisions=RV;
+      }
+    }
   }
 }
 async function main() {

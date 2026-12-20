@@ -1,7 +1,7 @@
 "use strict";
 // Headless editor commands: the DOM-free model transforms behind menu and key actions.
 //
-//   WaffleCommandsHeadless.run(project, name, args) -> result (JSON-safe)
+//   WaffleCommandsHeadless.run(project, name, args, host) -> result (JSON-safe)
 //   WaffleCommandsHeadless.kind(name, args)  -> "read" | "edit"
 //   WaffleCommandsHeadless.names()     -> command names
 //
@@ -108,9 +108,7 @@ globalThis.WaffleCommandsHeadless = (() => {
   function docOf(p, a, kind, implied) {
     kind ||= implied?.kind;
     if (a.document_id != null) {
-      const ref = String(a.document_id).toLowerCase();
-      const d = p.documents.find(x => x.id === a.document_id) || p.documents.find(x => x.name === a.document_id) ||
-        p.documents.find(x => String(x.name || "").toLowerCase() === ref) ||
+      const d = A().findDocument(p, a.document_id, kind) || (kind && A().findDocument(p, a.document_id)) ||
         fail("document_id: The project has no document " + a.document_id + ". list_documents lists the documents with their IDs.");
       if (kind && d.kind !== kind) fail("document_id " + JSON.stringify(a.document_id) + (a.document_id !== d.name ? " (" + d.name + ")" : "") + " is a " + named(d.kind) + "; " +
         (implied ? implied.by + " goes on a " : "this command takes a ") + named(kind) + ". list_documents lists the documents with their IDs.");
@@ -201,6 +199,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     return {items: items.slice(offset, end), total: items.length, next_offset: end < items.length ? end : null};
   }
   const pointsOf = (i, defs, kind) => { try { return A().itemPoints(i, defs.get(i.def), kind); } catch { return []; } };
+
+  const revisionCommand = name => ({run(p, a, host) {
+    const revisions = need("WaffleRevisions", "packages/history-diff-merge/revisions.js");
+    return revisions.headless(name, p, a, name === "variant_bom" ? {page} : host);
+  }});
 
   const COMMANDS = {
     // ---------------------------------------------------------------- selection (read)
@@ -675,15 +678,15 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {before, active: v?.name || null};
     }},
     // Board revisions and variant edits (revisions.js; mcp/commands.py loads it with every command).
-    list_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("list_revisions", p, a); }},
-    variant_bom: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_bom", p, a, {page}); }},
-    compare_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("compare_revisions", p, a); }},
-    new_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("new_revision", p, a); }},
-    switch_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("switch_revision", p, a); }},
-    delete_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("delete_revision", p, a); }},
-    release_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("release_revision", p, a); }},
-    set_revision_status: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("set_revision_status", p, a); }},
-    variant_edit: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_edit", p, a); }},
+    list_revisions: revisionCommand("list_revisions"),
+    variant_bom: revisionCommand("variant_bom"),
+    compare_revisions: revisionCommand("compare_revisions"),
+    new_revision: revisionCommand("new_revision"),
+    switch_revision: revisionCommand("switch_revision"),
+    delete_revision: revisionCommand("delete_revision"),
+    release_revision: revisionCommand("release_revision"),
+    set_revision_status: revisionCommand("set_revision_status"),
+    variant_edit: revisionCommand("variant_edit"),
     related_components: {run(p, a) { return need("WaffleRelated", "packages/library/related-parts.js").headless(p, a, docOf); }},
     board_rule_sets: {run(p, a) {
       const G = need("WaffleRuleGroups", "packages/drc/rule-groups.js"), doc = docOf(p, a, "pcb");
@@ -915,7 +918,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     const command = COMMANDS[name];
     return command.readWhen?.(args) || read.includes(name) ? "read" : "edit";
   }
-  function run(project, name, args) {
+  function run(project, name, args, host) {
     const operation = kind(name, args);
     if (!operation) fail("Unknown command " + name + ".");
     if (!project || !Array.isArray(project.documents)) fail("Load the project first.");
@@ -927,7 +930,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (!outer) L.begin();
     if (args?.include_locked) L.automatic("asked");
     try {
-      const result = COMMANDS[name].run(project, args || {});
+      const result = COMMANDS[name].run(project, args || {}, host);
       const locked = L.refused(L.changes(held, project));
       if (locked.length) fail(L.headlessMessage(locked)); // the project given is changed; the caller discards its copy
       // A selector the command did not read would leave it acting on more than the query chose.

@@ -54,7 +54,9 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit", "pcb-draw"),  # sync-placement
-    "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", "format-2-model", "format-2-upgrades", optional=False),  # board revisions: loaded with every command (read-only gate)
+    "revision-store": _mod("kernel/model/revision-store", "model", "sha256", "format-2-model", "format-2-upgrades", optional=False),
+    "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
+    "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -240,7 +242,7 @@ COMMANDS = {
     "add_document": cmd("Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape). Returns the new document's ID as document_id.",
                         "edit", ("sch-appearance",), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1), **SHEET), ["kind", "name"], group="documents, rules and panels"),
     "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"], group="documents, rules and panels"),
-    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", (), dict(document_id=DOC), ["document_id"], group="documents, rules and panels"),
+    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", ("panel", "drawing"), dict(document_id=DOC), ["document_id"], group="documents, rules and panels"),
     "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"], group="documents, rules and panels"),
     "list_variants": cmd("List assembly variants and the active one.", "read", (), {}),
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),
@@ -249,8 +251,9 @@ COMMANDS = {
     "list_revisions": cmd("List board revisions: the working revision, the open draft or a released one (letter, status Draft/Released/Obsolete, "
                           "notes, read-only), the other revisions (Rev A, B... with date, status, notes, checks and stored size: released and obsolete "
                           "ones, and parked drafts with status draft), the store size and the next letter.", "read", (), {}),
-    "variant_bom": cmd("Bill of materials of an assembly variant (omitted: the active variant; null or \"\": the base design), optionally of a frozen "
-                       "revision: grouped lines (designators, quantity, comment, footprint, MPN, manufacturer) and the parts not fitted.", "read", ("bom",),
+    "variant_bom": cmd("List designators and quantities by comment, footprint, MPN and manufacturer, plus unfitted parts. Omit variant to use the active variant "
+                       "of the working design or the base design of a stored revision (including a parked draft). Pass null or \"\" for the base design, or a variant ID or name "
+                       "from the selected design.", "read", ("bom",),
                        dict(variant={"type": ["string", "null"], "maxLength": 300}, revision=S(80, description="Revision letter or ID; omitted: the working design."), **PAGE)),
     "compare_revisions": cmd("Compare two board revisions, or a revision with the working design, with the design diff engine: identical, totals by "
                              "severity, the leading change sentences, or a Markdown report.", "read", ("diff",),
@@ -266,13 +269,12 @@ COMMANDS = {
     "delete_revision": cmd("Delete a parked draft (a draft that is not open). Released and obsolete revisions are never deleted.",
                            "edit", (), dict(revision=S(80, minLength=1, description="Letter or ID of a parked draft.")), ["revision"],
                            allows_locked_revision=True, group="revisions and variants"),
-    "release_revision": cmd("Release the open draft, or with revision a parked draft where it is (its checks run on its own design; the open draft stays open). "
-                            "It runs the job set's checks (DRC, ERC, BOM, variants), refuses on a failed check without an override, "
-                            "then freezes the design as a read-only snapshot (stored content-addressed in the project). Its outputs come from the release tool "
-                            "with the arguments returned under outputs (output_dir <project>-outputs/<rev>).", "edit", ("release",),
+    "release_revision": cmd("Release the open draft or a parked draft. Checks run on the selected design before it becomes read-only. "
+                            "Failed checks need overrides. Releasing the open draft returns release tool arguments under outputs. "
+                            "Releasing a parked draft keeps the open design unchanged and returns no output command.", "edit", (),
                             dict(notes=S(4000), job=S(80, description="Output job set whose checks gate the release (default: the first saved one, else Generic fab + assembly)."),
                                  variants={"enum": ["active", "base", "all"]}, letter=S(8),
-                                 revision=S(80, description="Letter or ID of a parked draft to release; omitted: the open draft."),
+                                 revision=S(80, description="Letter or ID of the draft to release. Defaults to the open draft."),
                                  overrides={"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": False, "required": ["check", "reason"],
                                             "properties": {"check": {"enum": ["drc", "erc", "bom", "variants", "outputs"]}, "reason": S(500, minLength=3)}}}),
                             allows_locked_revision=True, group="revisions and variants"),
@@ -921,7 +923,7 @@ def tool_named(automation, tool, a):
             raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, name))
 
 
-# Commands that read or freeze a frozen revision's chunks, which a folder project reads on demand (automation.revision_store),
+# Commands that read or store revision chunks, which a folder project loads on demand (automation.revision_store),
 # with the argument that makes them do so (None: always).
 REVISION_READERS = {"compare_revisions": None, "release_revision": None, "new_revision": None, "switch_revision": None, "variant_bom": "revision"}
 
@@ -976,6 +978,11 @@ def run_command(automation, a):
         automation.revision_store()
         # A snapshot is written and read with the folder writer and reader, copper certification included.
         extra = ("format-2-models", "translator-provenance", "polygon-pour", "folder-save-mcp")
+    if name == "release_revision":
+        extra += automation.release_modules()
+        if automation.calculation_documents:
+            extra += ("calculations",)
+        js_args["odbEnabled"] = "odb" in automation.butter_enabled
     try:
         head, body = automation.js("command", {"command": name, "args": js_args, "plan": plan},
                                    modules=spec["modules"] + extra + (WHERE_MODULES if uses_where(js_args) else ()) + (("folder-save-mcp",) if plan else ()))

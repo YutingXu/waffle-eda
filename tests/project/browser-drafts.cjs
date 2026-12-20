@@ -174,6 +174,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await state(page), {open: "D draft", list: ["A draft", "B released", "C draft"]});
     await act(page, "revisions");
     await shot(page, "6-reopened");
+
+    // Both sides are parked. Neither side may fall back to the open draft D.
+    await rowAction(page, "Compare Rev A with another revision or the open draft");
+    await page.getByRole("dialog", {name: "Compare with a revision", exact: true}).getByText(/^Rev C · Draft/).click();
+    await page.waitForFunction(() => globalThis.WaffleDiffView?.session());
+    const sides = await page.evaluate(() => {
+      const {a, b} = WaffleDiffView.session();
+      return [b, a].map(side => [side.label.split(" · ")[0], !!side.working]);
+    });
+    assert.deepEqual(sides, [["Rev A", false], ["Rev C", false]]);
+    await page.evaluate(() => WaffleDiffView.close());
+    await act(page, "revisions");
     await rowAction(page, "Open Rev A: Rev D is parked with its edits");
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "A", null, {timeout: 60000});
     assert.equal(await partX(page), at(x0 + 2.54), "Rev A opens with its own design");

@@ -1,6 +1,7 @@
 "use strict";
 globalThis.Waffle = (() => {
   if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
+  if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
   let allocateId = globalThis.WaffleUUID.next;
   const id = () => allocateId();
   // An original source file need not identify every object. While reading an immutable
@@ -46,9 +47,15 @@ globalThis.Waffle = (() => {
     supplier: /^SUPPLIER( ?1)?$/,
     supplierPn: /^(SUPPLIER ?(PART ?(NUMBER|NO\.?|#)|PN|P\/N)( ?1)?|LCSC( ?(PART ?(NUMBER|NO\.?|#)?|PN|#))?|JLC(PCB)?( ?(PART ?(NUMBER|NO\.?|#)?|PN|#))?)$/
   };
+  function purchasingField(key) {
+    for (const field in FIELD_KEYS) if (FIELD_KEYS[field].test(key)) return field;
+  }
   const fieldOf = params => {
     const out = {mpn: "", manufacturer: "", supplier: "", supplierPn: ""};
-    for (const [k, v] of Object.entries(params)) for (const f in FIELD_KEYS) if (!out[f] && v && FIELD_KEYS[f].test(k)) out[f] = v;
+    for (const key of Object.keys(params)) {
+      const field = purchasingField(key);
+      if (field && !out[field] && params[key]) out[field] = params[key];
+    }
     return out;
   };
   // Code point order, which is the key order of a saved project (format-2-codec.js).
@@ -60,6 +67,7 @@ globalThis.Waffle = (() => {
       if (x > 0xffff) i++;
     }
   };
+  const parameterKeys = source => Object.keys(source).sort(codePointOrder);
   // Keep the selected placement ahead of its library defaults, including when
   // the two spell the same purchasing field differently. Within one side, the first of two spellings
   // is taken in saved key order, so an imported part reads the same before and after its first save.
@@ -67,8 +75,8 @@ globalThis.Waffle = (() => {
     const out = Object.create(null);
     for (const source of [item?.parameters, def?.parameters]) {
       if (!source || typeof source !== "object") continue;
-      for (const [k, v] of Object.entries(source).sort(([a], [b]) => codePointOrder(a, b))) {
-        const key = paramKey(k);
+      for (const k of parameterKeys(source)) {
+        const key = paramKey(k), v = source[k];
         if (key && !(key in out) && typeof v !== "object") out[key] = clean(v);
       }
     }
@@ -79,7 +87,91 @@ globalThis.Waffle = (() => {
     if (fallback) for (const k of Object.keys(fallback)) if (!(k in params)) params[k] = fallback[k];
     return params;
   }
-  const partParameters = {clean, upper, paramKey, parameters, fieldOf, FIELD_KEYS, fallbackParameters};
+  // Base population rules shared by variant resolution and BOM rows with merged parameters.
+  const truthy = v => /^(1|y|yes|true|t|x|on)$/i.test(clean(v));
+  const falsy = v => /^(0|n|no|false|f|off|none)$/i.test(clean(v));
+  const dnpKeys = ["DNP", "DNI", "DNF", "DO NOT POPULATE", "DONOTPOPULATE", "DO NOT FIT", "NOT FITTED", "NOTFITTED", "NO POP", "NOPOP", "NO STUFF"];
+  const fitKeys = ["FITTED", "POPULATE", "POPULATED", "STUFF", "STUFFED", "FIT"];
+  const statusKeys = ["VARIANT", "ASSEMBLY", "BOM STATUS", "STATUS"];
+  const populationKeys = new Set([...dnpKeys, ...fitKeys, ...statusKeys]);
+  function hasPopulationKey(source) {
+    for (const k in source) if (populationKeys.has(paramKey(k))) return true;
+    return false;
+  }
+  const dnpText = /^(dnp|dni|dnf|no ?pop|not ?fitted|no ?fit|no ?stuff|do not (populate|fit|place|stuff|mount))$/i;
+  const dnpMark = /(^|[\s_/(\[,;-])(DNP|DNI|DNF)($|[\s_/)\],;-])/;
+  function doNotPopulate(item, comment, params, def) {
+    if (item?.dnp === false) return false; // an explicit "fitted" set in the BOM editor
+    if (item?.dnp === true || item?.doNotPopulate === true || item?.populate === false || item?.fitted === false) return true;
+    if (dnpText.test(comment) || dnpMark.test(comment)) return true;
+    if (!params) {
+      // Only sort and merge defaults when a population field could affect the result.
+      if (!hasPopulationKey(item?.parameters) && !hasPopulationKey(def?.parameters)) return false;
+      params = parameters(item, def);
+    }
+    for (const k of dnpKeys) if (k in params && (truthy(params[k]) || dnpText.test(params[k]) || params[k] === "")) return true;
+    for (const k of fitKeys) if (k in params && (falsy(params[k]) || dnpText.test(params[k]))) return true;
+    for (const k of statusKeys) if (k in params && dnpText.test(params[k])) return true;
+    return false;
+  }
+  const isDnp = (item, def) => doNotPopulate(item, clean(item?.value), null, def);
+  // Flattened panel parts have unique occurrence IDs. Their unlinked source
+  // stays an ID, never a link. The transient key is omitted by file writers.
+  const occurrenceSource = Symbol("panel source part");
+  const keyOf = item => item.link || item[occurrenceSource] || item.id;
+  // Variant records use a bare link or ID. For population, the two namespaces
+  // must stay separate even when an unlinked placement has another part's link as its ID.
+  const samePart = (a, b) => a.link ? a.link === b.link : !b.link && keyOf(a) === keyOf(b);
+  // Repeated sheet footprints carry the source link. Inline channel groups
+  // instead have a separate schematic part for each copy.
+  const channelSource = item => !item.channelGroup && item.channel && (item.mcSource?.link || item.sourceLink);
+  // Applied views cross the worker boundary. Their local variant metadata
+  // survives structured cloning but is excluded from saved projects and revisions.
+  function appliedChannel(project, item, link) {
+    const channels = project?.variantApplied?.channels;
+    const gates = channels && Object.hasOwn(channels, item.id) && channels[item.id];
+    return gates && Object.hasOwn(gates, link) ? gates[link] : item;
+  }
+  // Only synchronized footprints with a direct entry need their own gate projection.
+  function channelEntries(project, variant) {
+    const out = new Map();
+    if (variant?.parts) for (const doc of project.documents) if (doc.kind === "pcb") for (const item of doc.items) {
+      const source = channelSource(item);
+      if (!source || !Object.hasOwn(variant.parts, item.link)) continue;
+      if (!out.has(source)) out.set(source, new Map());
+      out.get(source).set(item.link, variant.parts[item.link]);
+    }
+    return out;
+  }
+  // A DNP marker on any linked gate or footprint applies to the whole assembly part.
+  function notFittedParts(project, defs = new Map((project.library || []).map(d => [d.id, d])), override,
+      variant = project.variantApplied && variants.find(project, project.variantApplied)) {
+    // Keep the two namespaces internal. Callers always pass the actual part.
+    const links = new Set(), ids = new Set(), channels = [];
+    const excluded = item => item.link ? links.has(item.link) : ids.has(keyOf(item));
+    for (const doc of project.documents || []) for (const item of doc.items || []) {
+      if (item.kind !== "part" || excluded(item)) continue;
+      if (override?.(item) ?? isDnp(item, defs.get(item.def))) (item.link ? links : ids).add(keyOf(item));
+      else if (channelSource(item)) channels.push(item);
+    }
+    if (!channels.length) return excluded;
+    const direct = channelEntries(project, variant);
+    for (const item of channels) {
+      const source = channelSource(item);
+      if (!direct.get(source)?.has(item.link) && links.has(source)) links.add(item.link);
+    }
+    // A direct entry replaces the source variant, but still applies to every
+    // original schematic gate. A parameter edit alone need not change DNP.
+    if (direct.size) for (const doc of project.documents) if (doc.kind === "schematic") for (const item of doc.items) {
+      if (item.kind !== "part" || !direct.has(item.link)) continue;
+      for (const [link, entry] of direct.get(item.link)) {
+        const gate = appliedChannel(project, item, link);
+        if (override?.(gate, entry) ?? isDnp(gate, defs.get(gate.def))) links.add(link);
+      }
+    }
+    return excluded;
+  }
+  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // Project files keep twelve significant digits for noninteger coordinates below 1e9.
   function projectNumber(n) {
     if (Number.isInteger(n)) return n;
@@ -463,6 +555,39 @@ globalThis.Waffle = (() => {
     if(d.name!==mark.name||d.grid!==mark.grid)return false;
     const known=new Set(["id","kind","name","grid","items","outline","notes","importPlaceholder"]);
     return Object.keys(d).every(k=>known.has(k));
+  }
+  // Explicit selectors only. IDs are project-wide, so a wrong-kind ID can never become a name.
+  // Callers own their defaults for omitted selectors and their diagnostics for missing documents.
+  function findDocument(project, ref, kind) {
+    // An object holds a particular open document. A copy can have the same ID.
+    if (ref && typeof ref === "object") return (!kind || ref.kind === kind) && project.documents.includes(ref) ? ref : null;
+    if (typeof ref !== "string" || !ref) return null;
+    const docs = project.documents, byId = docs.find(d => d.id === ref);
+    if (byId) return !kind || byId.kind === kind ? byId : null;
+    const key = ref.toLowerCase();
+    const matches = docs.filter(d => (!kind || d.kind === kind) && d.name?.toLowerCase() === key);
+    if (matches.length < 2) return matches[0] || null;
+    const exact = matches.filter(d => d.name === ref);
+    if (exact.length === 1) return exact[0];
+    throw Error("Ambiguous document name " + ref + ". Use a document ID.");
+  }
+  // Stored board and panel links are IDs. Only an explicit panel selector can match a name.
+  // Panel layout owns cell membership and order. This model only needs its
+  // distinct active documents, without loading a layout engine at startup.
+  function boardSelection(project, {board: boardId, panel: panelId}, panelSources, {panel: panelRef} = {}) {
+    if (!Array.isArray(project?.documents)) throw Error("Open a project first.");
+    const boards = project.documents.filter(d => d.kind === "pcb");
+    const panel = panelRef != null ? findDocument(project, panelRef, "panel") :
+      panelId != null ? project.documents.find(d => d.kind === "panel" && d.id === panelId) : null;
+    if (!panel && (panelRef ?? panelId) != null) throw Error("The project has no panel " + (panelRef ?? panelId) + ".");
+    if (panel && !panelSources) throw Error("Load the panel engine to resolve the boards in " + panel.name + ".");
+    const sources = panel && panelSources(project, panel);
+    const board = boardId ? boards.find(d => d.id === boardId) : (sources || boards)[0];
+    if (boardId && !board) throw Error("The board " + boardId + " is not in the project.");
+    if (panel && !sources.includes(board)) throw Error("The panel " + panel.name + " does not include board " + board.name + ".");
+    const sourceBoards = sources || (board ? [board] : []);
+    for (const doc of sourceBoards) if (!Array.isArray(doc.items)) throw Error("Board " + doc.name + " is not loaded.");
+    return {board, boards, panel, sourceBoards};
   }
   function preferredDocument(project,kind,activeId){
     const choices=project.documents.filter(d=>d.kind===kind);
@@ -1857,6 +1982,90 @@ globalThis.Waffle = (() => {
   const point = p => Array.isArray(p)&&p.length===2&&p.every(xy);
   const str = s => typeof s==="string";
   const obj = v => v!==null && typeof v==="object" && !Array.isArray(v);
+  // Variant metadata is needed before the editor and output packages load.
+  const variants = (() => {
+    const LIMIT = Object.freeze({variants: 64, name: 80, description: 1000, parts: 100000, params: 200, key: 300, text: 1000});
+    const sameName = (a, b) => upper(a) === upper(b);
+    function bad(msg) { throw Error("Assembly variants: " + msg); }
+    function checkParams(p, where) {
+      if (!obj(p)) bad(where + " parameters must be an object.");
+      const keys = Object.keys(p);
+      if (keys.length > LIMIT.params) bad(where + " has too many parameters.");
+      for (const k of keys) {
+        if (!k || k.length > LIMIT.name) bad(where + " has an invalid parameter name.");
+        if (p[k] !== null && !str(p[k]) || str(p[k]) && p[k].length > LIMIT.text) bad(where + " parameter " + k + " must be text or null.");
+      }
+    }
+    // Forward compatibility: in a project from a newer minor format (WaffleCompat marks project.variants
+    // with this symbol while it validates such a file; setParts reads project.atriumCompat), fields this
+    // build doesn't know are kept as they are instead of refused. In this format they are still invalid.
+    const NEWER = Symbol.for("atrium.compat.newer");
+    function checkEntry(e, where, lenient) {
+      if (!obj(e)) bad(where + " must be an object.");
+      if (!lenient) for (const k of Object.keys(e)) if (!["fitted", "alternate", "params"].includes(k)) bad(where + " has the unknown field " + k + ".");
+      if (e.fitted != null && typeof e.fitted !== "boolean") bad(where + " fitted must be true or false.");
+      if (e.alternate != null) {
+        const a = e.alternate;
+        if (!obj(a)) bad(where + " alternate must be an object.");
+        if (!lenient) for (const k of Object.keys(a)) if (!["def", "value", "params"].includes(k)) bad(where + " alternate has the unknown field " + k + ".");
+        if (a.def != null && (!str(a.def) || !a.def || a.def.length > LIMIT.key)) bad(where + " alternate def must be a library ID.");
+        if (a.value != null && (!str(a.value) || a.value.length > LIMIT.text)) bad(where + " alternate value must be text.");
+        if (a.params != null) checkParams(a.params, where + " alternate");
+      }
+      if (e.params != null) checkParams(e.params, where);
+    }
+    function validate(list) {
+      if (!Array.isArray(list)) bad("project.variants must be a list.");
+      if (list.length > LIMIT.variants) bad("at most " + LIMIT.variants + " variants are supported.");
+      const ids = new Set(), names = new Set(), lenient = !!list[NEWER];
+      for (const v of list) {
+        if (!obj(v)) bad("each variant must be an object.");
+        if (!str(v.id) || !v.id || v.id.length > LIMIT.key || ids.has(v.id)) bad("each variant needs a unique id.");
+        ids.add(v.id);
+        if (!str(v.name) || !clean(v.name) || v.name.length > LIMIT.name) bad("each variant needs a name of at most " + LIMIT.name + " characters.");
+        const n = upper(v.name);
+        if (names.has(n)) bad("two variants are called " + v.name + ".");
+        names.add(n);
+        if (v.description != null && (!str(v.description) || v.description.length > LIMIT.description)) bad(v.name + " has an invalid description.");
+        if (v.parts != null) {
+          if (!obj(v.parts)) bad(v.name + " parts must be an object.");
+          const keys = Object.keys(v.parts);
+          if (keys.length > LIMIT.parts) bad(v.name + " lists too many parts.");
+          for (const k of keys) { if (!k || k.length > LIMIT.key) bad(v.name + " has an invalid part key."); checkEntry(v.parts[k], v.name + " part " + k, lenient); }
+        }
+        if (!lenient) for (const k of Object.keys(v)) if (!["id", "name", "description", "parts"].includes(k)) bad(v.name + " has the unknown field " + k + ".");
+      }
+      return list;
+    }
+
+    const list = project => Array.isArray(project?.variants) ? project.variants.filter(v => obj(v) && str(v.id)) : [];
+    // Stored and object references are IDs. Only explicit strings may also name a variant.
+    function find(project, ref) {
+      const allowName = str(ref);
+      if (obj(ref)) ref = ref.id;
+      if (!str(ref) || !ref) return null;
+      const arr = project?.variants;
+      if (!Array.isArray(arr) || !arr.length) return null;
+      let byName = null;
+      for (const v of arr) {
+        if (!obj(v) || !str(v.id)) continue;
+        if (v.id === ref) return v;
+        if (allowName && !byName && sameName(v.name, ref)) byName = v;
+      }
+      return byName;
+    }
+    // The variant an output uses. undefined: the active one; null or "": the base design.
+    function current(project, requested) {
+      if (project?.variantApplied !== undefined) return null; // already resolved by apply()
+      if (requested === undefined) return project?.activeVariant ? find(project, {id: project.activeVariant}) : null;
+      if (requested === null || requested === "") return null;
+      const v = find(project, requested);
+      if (!v) throw Error("There is no assembly variant called " + (obj(requested) ? requested.name || requested.id : requested) + ". Variants: " +
+        (list(project).map(x => x.name).join(", ") || "none") + ".");
+      return v;
+    }
+    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, find, current});
+  })();
   const notebookKinds = new Set(["richtext", "math", "calculation", "widget", "imageMarkup",
     "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);
   function notebookItemKind(item) {
@@ -1931,11 +2140,9 @@ globalThis.Waffle = (() => {
       if(normalize&&globalThis.WaffleOutputJobs)p.outputJobs.forEach(j=>WaffleOutputJobs.normalise(j));
     }
     if(p.bomViews!=null){if(!Array.isArray(p.bomViews)||p.bomViews.length>200||!p.bomViews.every(v=>obj(v)&&str(v.name)&&v.name.length<=80))invalid();if(normalize&&globalThis.WaffleBOM)p.bomViews.forEach(v=>WaffleBOM.normaliseView(v));}
-    // Assembly variants (variants.js): parts keyed by schematic/board link; the existing DNP flag is the base design.
-    if(p.variants!=null){if(!Array.isArray(p.variants)||p.variants.length>64||!p.variants.every(v=>obj(v)&&str(v.id)&&str(v.name)))invalid();if(globalThis.WaffleVariants)WaffleVariants.validate(p.variants);}
-    if(p.activeVariant!=null&&(!str(p.activeVariant)||p.activeVariant.length>300))invalid();
-    // Board revisions (revisions.js, format 1.2): the working revision, frozen snapshots and their content-addressed store.
-    if(p.revision!=null||p.revisions!=null||p.revisionStore!=null){if(p.revisions!=null&&!Array.isArray(p.revisions)||p.revisionStore!=null&&!obj(p.revisionStore)||p.revision!=null&&!str(p.revision)&&!obj(p.revision))invalid();globalThis.WaffleRevisions?.validate(p);}
+    if(p.variants!=null) variants.validate(p.variants);
+    if(p.activeVariant!=null&&(!str(p.activeVariant)||p.activeVariant.length>variants.LIMIT.key))invalid();
+    if(p.revision!=null||p.revisions!=null||p.revisionStore!=null) globalThis.WaffleRevisionRecord.validate(p);
     const ids=new Set(),defs=new Map();
     let count=0;
     if(p.sourceDrillPlots!=null){
@@ -2587,8 +2794,9 @@ globalThis.Waffle = (() => {
    *  object, a read-only document, a collaborator's hold) and the status bar says why; this throws that reason
    *  instead, so that the panel shows it where it would have shown its success. A host without edit runs fn. */
   function editOrThrow(host, fn, label, touched, scope) {
+    if (host.isCurrent?.() === false) throw Error("The project or document changed.");
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(globalThis.WaffleNavHost?.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

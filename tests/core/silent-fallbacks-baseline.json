@@ -734,8 +734,6 @@
   "shell/workbench/pane-host.js|.catch": 2,
   "shell/workbench/pane-host.js|catch": 2,
   "shell/workbench/pane-host.js|dependency": 3,
-  "shell/workbench/project-session.js|catch": 5,
-  "shell/workbench/project-session.js|dependency": 1,
   "shell/workbench/selection-clipboard.js|.catch": 1,
   "shell/workbench/selection-clipboard.js|catch": 4,
   "shell/workbench/selection-clipboard.js|dependency": 4,

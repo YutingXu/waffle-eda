@@ -511,7 +511,7 @@ KIT_FAMILIES = {
         "kernel/model/signals.js": 1, "kernel/transactions/undo-store.js": 5, "packages/bom/bom-optimiser.js": 2,
         "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
         "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
-        "packages/history-diff-merge/history-view.js": 2, "packages/history-diff-merge/revisions.js": 2,
+        "packages/history-diff-merge/history-view.js": 2, "kernel/model/revision-store.js": 2,
         "packages/import-export-altium/pcb-import.js": 2, "packages/insights/insights.js": 2, "packages/insights/net-intent-index.js": 4,
         "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
         "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/pcb-edit.js": 2, "packages/pcb-editing/via-fence.js": 2,
