@@ -164,6 +164,13 @@ class FolderTests(unittest.TestCase):
                     saved, = listed["untrusted_design_text"]["rows"]
                     self.assertEqual((saved["id"], saved["target"]["objectId"]), (record["id"], other))
 
+    def test_every_save_loads_the_revisions_model(self):
+        # A save checks the board revisions it carries (format-2-model.js manifestEdits), so every MCP save path loads
+        # the revisions model: a command that names no revision (butter.links.rebind above) saved without it.
+        sys.path.insert(0, str(ROOT / "mcp"))
+        import board_runner
+        self.assertIn("revisions", [name for name, _ in board_runner.resolve(["folder-save-mcp"])])
+
     def test_durable_fabrication_preset_rule_read_and_export(self):
         fixture = ROOT / "tests/fixtures/format-2/durable-preset"
         folder = shutil.copytree(fixture, self.temp / self._testMethodName)

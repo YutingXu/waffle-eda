@@ -49,13 +49,24 @@ function storedRoundTrip(storage,revision,readRetained) {
 }
 function readDesign(root, read, revision) {
   if (!revision) return projectFromRecords(root, read, storedProject(read));
-  const release = M.manifest(root).releases.find(r => r.value.notes === revision || r.value.letter === revision);
-  if (!release) throw Error("No such CAD test revision: " + revision);
+  const head = M.manifest(root), release = head.releases.find(r => r.value.notes === revision || r.value.letter === revision);
   const readVerified = ref => {
     const bytes = read(ref.path || M.assetPath(ref));
     if (bytes.length !== ref.byteLength || F.sha256(bytes) !== ref.sha256) throw Error("Invalid frozen CAD fixture member.");
     return bytes;
   };
+  // A revision frozen by this build: a boardRevision setting whose snapshot is in its chunk packs (format-2.md, Board
+  // revisions), read back through the revisions model. (The archived fixtures keep the release rows of older writers.)
+  if (!release) {
+    const R = globalThis.WaffleRevisions ?? require(require("./app-source-paths.cjs").appFile("revisions.js")) ?? globalThis.WaffleRevisions;
+    const entry = (head.project.revisions || []).find(r => r.letter === revision || r.notes === revision);
+    if (!entry) throw Error("No such CAD test revision: " + revision);
+    const revisionStore = {};
+    for (const ref of head.revisionPacks || []) Object.assign(revisionStore, M.revisionPackChunks(readVerified(ref), ref));
+    // Its files as the snapshot holds them; models and assets are the project's, by digest.
+    const snap = R.decode(revisionStore, entry.root);
+    return projectFromRecords(M.parse(snap.files.get(snap.manifestPath)), file => snap.files.get(file) ?? read(file), storedProject(read));
+  }
   const archived = M.snapshot(M.parse(readVerified(release.snapshot)));
   const members = new Map(archived.members.map(r => [r.logicalPath, r]));
   return projectFromRecords(M.parse(readVerified(archived.root)), file => readVerified(members.get(file)), storedProject(read));
