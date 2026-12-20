@@ -16,7 +16,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "fac6f65f8d7d9347ba2367ef589525ce5fb96c8d5ccb081a544e04945aa7869a",
+  "contract": "9e9bf6bb229790c833c3cfdecaf35c8b0ebdad9600e3eb684517764a9b1ba5a0",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -62,9 +62,15 @@
    "tests/fixtures/format-2/notebook/Notebook.wsch": "30c252f57b44e39292d9667588a5457e4346c712a26c70aac3898c63737a967f",
    "tests/fixtures/format-2/notebook/assets/3f398475326a2f4eb876a239f691a7e20eb7c308c41ff80620f0f314adcf7104": "3f398475326a2f4eb876a239f691a7e20eb7c308c41ff80620f0f314adcf7104",
    "tests/fixtures/format-2/notebook/assets/7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840": "7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840",
-   "tests/fixtures/format-2/projects.json": "c315cc4a8990204d181d3af1b71dcce9c002dfcc3fccd6af3ec6c727068f5c8f",
+   "tests/fixtures/format-2/projects.json": "a238c9f50be04c3b76676d9b5bfa6d110c9b27e51ddfc44da75aa7093b20213e",
    "tests/fixtures/format-2/query-parameter/Board.wpcb": "185bc24573c4a6215d3d29766879f45ecd73337a374d9d3433f7db65fef73625",
    "tests/fixtures/format-2/query-parameter/Parameters.waffle": "962544db6cdeb6dfdbe884e66d7ecd44c883c74d462e4d584b76ca4c2ab86647",
+   "tests/fixtures/format-2/revisions/Board.wpcb": "3babbeffcc4d1abbae38450f14db6aeec6e3723f0227fc476046daf6bc586cd9",
+   "tests/fixtures/format-2/revisions/Revisions.waffle": "b330379bffbd01589282dcf27d04c27c0cb4564569fe332bc86d406f9e885e09",
+   "tests/fixtures/format-2/revisions/Schematic.wsch": "cad46ae1c9b8004c561acddfd2080a9c8e06aa282b1249e967730d3c7b37f401",
+   "tests/fixtures/format-2/revisions/assets/054046b3d3b4bceb0615f6bf4495889a831a1d5a834c9e8989b1debc047a4251": "054046b3d3b4bceb0615f6bf4495889a831a1d5a834c9e8989b1debc047a4251",
+   "tests/fixtures/format-2/revisions/assets/4d64addedebbee9a543dba76e83732d9601ec54b7ad1546bd60d48d82785c482": "4d64addedebbee9a543dba76e83732d9601ec54b7ad1546bd60d48d82785c482",
+   "tests/fixtures/format-2/revisions/assets/784bec2d706da01fa87af39575b19dc5065043e6b24fcd12d429e1cea55896f3": "784bec2d706da01fa87af39575b19dc5065043e6b24fcd12d429e1cea55896f3",
    "tests/fixtures/format-2/schematic-curves/Curves.wsch": "07577953bf8fe496c7f532b1c40afcf1523dde1be9e0bb4e0d5ac63bdff56107",
    "tests/fixtures/format-2/schematic-curves/Schematic Curves.waffle": "2bb4fb8a2dfe07cb309ad0e113cf92376a1c9a0c4ad83ceb554e0d8631964c50",
    "tests/fixtures/format-2/schematic-curves/libraries/Curved symbol.wlib": "941f5aacc7c5467839436ba8723a3e9b5567e8ae1ad9bd652fd86e72ff4e9bc9",
@@ -78,7 +84,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "bb87e1c7b0274064e74995f8cd385c81edff5a4e687ad5a3408b91e1e26d7a12",
+  "schema": "97488c844ba0173bc420499eb2140c13d273e244aec6ba951ee5cec1d7ef0932",
   "version": "2.0"
  },
  "folderHistory": [
@@ -201,6 +207,11 @@
    "contract": "fac6f65f8d7d9347",
    "version": "2.0",
    "why": "Optional junction field auto (an automatic junction, #382) in the folder record schema; new immutable fixture format-2/auto-junctions"
+  },
+  {
+   "contract": "9e9bf6bb229790c8",
+   "version": "2.0",
+   "why": "Board revisions (#577, #586): one boardRevision.<id> setting per revision tagged waffle-revision-2, whose snapshot is the design's native files as a save would leave them (manifest and members, assets by digest) in content-defined runs of lines and line pieces, chunked into optional deterministic-gzip packs (application/vnd.waffle.revision-chunks+gzip, any gzip read); limits in format-2.md; manifest stays 2.0; new immutable fixture format-2/revisions A new record's ID is kept from a planned save to the save that follows, and the working revision's setting row ID is derived from the manifest's."
   }
  ],
  "history": [

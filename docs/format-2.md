@@ -100,7 +100,7 @@ Sensor Board/
 | `.wdraw`, `.wpanel` | The existing drawing and panel document kinds have independent files. Views, dimensions, cell transforms and repeats reference the live board, sheet, anchor or frozen revision by ID. A drawing stays printable and a panel stays editable after a round trip. |
 | `libraries/` | One native `.wlib` per addressable component definition, with a `library` header, pins, pads, shapes, symbol gates and footprint data. The manifest indexes its stable ID and path. Family membership, stable library revision references, local overrides, pin maps and provenance of an authored library revision survive. A layout block uses a `.wblock` file with its own ID scope for its copied items and definitions. Instantiating a block allocates new live IDs and rewrites links together. |
 | `models/<sha256>.<ext>.gz` | One deterministic gzip file per distinct native model payload, named by the full lowercase SHA-256 of the **uncompressed** bytes and its canonical media extension. Display names, units, axes, placement, offset and aliases belong to references. An unresolved model keeps its named reference and placement and reports its missing payload. |
-| `assets/<sha256>` (as needed) | Other durable native payloads, including images, exact project extension packages and immutable released design snapshots. A snapshot root pins historical document, library and asset digests, recursively including its model dependencies, independent of the mutable working paths. Release letter, notes, status and date are authored records in the manifest. Validate the whole snapshot when used. |
+| `assets/<sha256>` (as needed) | Other durable native payloads, including images, exact project extension packages and the chunk packs of board revisions ([Board revisions](#board-revisions)). A release saved by Waffle 0.8.x has a snapshot root instead, which pins historical document, library and asset digests, recursively including its model dependencies; readers keep that release row and its snapshot as they are and read its letter only. |
 | `.waffle/imports/<source-sha256>/` | Committed bindings connect native IDs to original input records, translator/report versions, fidelity findings and exact residuals. The manifest names the index by stable ID and path. The binding records the original input digest, and either its same-repository commit/path or its copied bytes. Repeated references share one source. |
 | `.waffle/local/` | Per-profile last-saved document hashes, open tabs, active document, layout, camera, grid display, selected objects, active viewing variant and recent queries. Shared manufacturing variant choices belong to the authored output job. Cache, preview, private undo/history, autosave and transaction records each use their own ignored store. |
 
@@ -115,6 +115,59 @@ A polygon with committed copper may carry `copperBasis`. Its `inputs` value iden
 After a failed refill, a writer can keep the last contours for display. It removes `copperBasis` from every affected polygon, including downstream pours whose result depended on the failure. This applies to full and incremental saves. A reader must obtain a verified refill before using those contours for manufacture.
 
 Current writers can also record the affected polygon IDs in `documentSettings.value.pcbDrawing.pourUnverified` as an array of distinct nonempty strings. This lets a reader distinguish a failed empty result from a pour that has yet to run. Preserve a pre-existing value of another shape. When that name is occupied, a writer uses the first free name in the sequence `wafflePourUnverified`, `wafflePourUnverified1`, `wafflePourUnverified2` and onwards, with the value `{"format":"waffle.pour-unverified/1","owners":["<polygon-id>"]}`. Read this alternate form only when both the format and owner list are recognized. A successful refill clears the corresponding failure state. The missing certificate also protects earlier 2.0 readers, so this metadata adds no `requires` token.
+
+### Board revisions
+
+A board revision (Rev A, B, C…) is a named, frozen copy of the design. `revision` is the working revision, as before. Each revision is its own project setting, `boardRevision.<id>` (a revision ID that is not a plain name of up to 48 letters, digits, `.`, `_` and `-` becomes `h` and the first 40 hex digits of its SHA-256). Its value is tagged with its format:
+
+```json
+{"format":"waffle-revision-2","order":"V","entry":{"id":"…","letter":"A","status":"released","date":"2026-12-01","root":"5be1c0d2…","assets":[{"byteLength":13,"mediaType":"image/png","sha256":"4d64adde…"}],"stored":{"chunks":9,"bytes":7480},"released":"…","notes":"…"},"packs":[{"sha256":"c7549516…","mediaType":"application/vnd.waffle.revision-chunks+gzip","byteLength":1631}]}
+```
+
+- `order` is a fractional order key (as for list rows) that keeps the revisions in order; equal keys sort by revision ID.
+- `entry` is the revision: `{id, letter, status, date, root, assets, stored, released?, notes?, from?, checks?, overrides?, outputs?, release?}`. `status` is `released` or `obsolete`. `root` names its snapshot (below). `assets` are the assets and 3D models its snapshot's files name, as asset references: they are members of the project's closure while the revision exists, so a ZIP, a copy and Save As carry them even when the working design no longer uses them.
+- `packs` are the chunk packs this revision reads, at most 64. Two windows or branches that each release write two different settings, so they never collide on one line.
+
+**Reading.** A reader that does not know a value's `format`, a `status`, or a pack's media type, or that finds more than 500 revisions or more than 64 packs on one, shows that revision as unavailable ("made by a newer Waffle") with the reason, keeps its letter taken and writes its setting back as it is on every save. It never refuses the project. This tag is the only way a later version can tell this one what it cannot read: the manifest stays 2.0.
+
+**What a project holds back from revisions.** `revisionsUnavailable` (what a window could not read) and `revisionAssets` (bytes waiting for a save) are the window's own: no proposal, MCP edit or peer sets them, and a save writes the records this build cannot read from the saved manifest, as they are, never from the project.
+
+**The rule every writer keeps.** A released or obsolete revision is never deleted and never changes, except its status between released and obsolete. A save refuses a revision whose root no pack and no chunk of the save holds. Desktop saves, MCP writes, proposals and recovered drafts all go through this rule.
+
+**Snapshots.** A revision's design is stored as its native files as a save would leave them: every member unchanged since its save as its saved bytes, and every changed one as an incremental save of it writes it (same IDs, foreign fields and unknown records carried through, same order); nothing is renumbered or rewritten that a save would not touch. A member of a kind the writing build does not know (a newer Waffle's document in a project opened under the additive rules) is in the snapshot as its saved bytes; that build cannot change it, so there is nothing else to carry. The manifest is the project's with the snapshot's revision record, less its history (`boardRevision` settings, the releases an older Waffle saved) and its import bindings. A project with no saved folder yet is written as its first save would write it. A record the design has not saved yet gets its ID once: the planner keeps the IDs it allocates for new records from one plan to the next until a save of them is accepted, so a snapshot and the save that follows write the same ones, and the working revision's setting row (one per project) has an ID derived from the manifest's, the same in every window and in MCP. Assets, 3D models and blobs are named by digest and not copied (`entry.assets`); an attachment a revision names that is not yet in the folder (an image pasted, released, then deleted from the design before a save) is written by the next save all the same. Import bindings and their retained originals describe how the live project came from a foreign file; no output depends on them, and a snapshot holds none. A reader reads a snapshot's files with the normal native reader, as a project of its own format version: a member of an older minor is raised by the registered native upgrades, as an old project's members are ([Format versioning](format-versioning.md)). A snapshot's files pass the same checks as a project's own.
+
+Each file is cut into content-defined runs of lines, and each run, file and snapshot is a chunk. A chunk's name is the first 128 bits of the SHA-256 of its UTF-8 text, in lowercase hex. A chunk's text is one tag letter and JSON, with no line break:
+
+| Tag | Text | Value |
+| --- | --- | --- |
+| `r` | `r<line>␞<line>…` | A run of a file's lines, in order, without their line breaks, joined by U+001E (a native line never holds a raw control character). |
+| `p` | `p<text>` | A piece of a line longer than 1 Mi UTF-16 code units (surrogate pairs kept together, so a piece may be one unit short): the pieces in a file's list, and the first line of the run after them, are one line. |
+| `f` | `f{"n":<bool>,"p":"<path>","r":["<name>",…]}` | A file: its path in the snapshot, its runs and pieces in order, and whether it ends with a line break. |
+| `s` | `s{"a":[<asset reference>,…],"f":["<name>",…],"m":"<path>"}` | A snapshot, a revision's root: its files, the path of its manifest, and the assets its files name. |
+
+The file and snapshot objects are canonical JSON (keys sorted, no spaces); a run is the lines' own text. A writer chooses where to cut (revisions.js ends a run after 64 lines or 16 KB, or after a line whose 32-bit FNV-1a hash has its low four bits set, so an edit moves only the cuts near it); a reader needs no cut rule. An unchanged run is stored once, whichever revision holds it. A writer gives records the design lacks IDs for IDs derived from their owner and order, so the same design writes the same files.
+
+**Chunk packs.** The chunks live in immutable packs, each an asset `assets/<sha256>` of media type `application/vnd.waffle.revision-chunks+gzip`: written as the deterministic gzip of the 3D models (a fixed 10-byte header `1f 8b 08 00 00 00 00 00 02 ff`, one DEFLATE stream, CRC-32 and length) of one UTF-8 line per chunk, its 32-hex name, a space and its text, sorted by name with no repeats. The asset is named by the SHA-256 of the stored bytes. A reader checks a pack's digest and length, its line order, and each chunk against its name when it is used.
+
+A revision is listed as unavailable, with the reason, when a pack it reads or an asset it names is missing or damaged, when its packs do not hold every chunk it needs, or when its snapshot was saved by a newer Waffle; one that is unavailable cannot be opened or started from.
+
+A pack, and an asset only a revision names, is an optional member of the project closure: the closure names it by the digest the manifest gives, and it is outside the project's version, which is the same whether or not it is present. An asset the working design uses too is required as before. A pack that is missing or damaged leaves the revisions that read it unavailable, with the reason and the way forward (restore the `assets` folder from Git or a backup); the project opens, saves and exports, and a ZIP carries the packs it has.
+
+A save that freezes a revision writes new packs of the chunks no kept pack holds, and any asset the snapshot names whose bytes the editor held only in memory, before the manifest that names them, in the same transaction. A pack less than half of whose bytes the revisions still reach is no longer named, and its live chunks go into that save's new pack. Its file stays: a host removes no asset without a project-wide reachability check. No save, finished or interrupted, leaves a revision naming a pack that is not there. The desktop app reads the packs when a revision is first read or frozen, or Board revisions opens; MCP reads them when a command reads or freezes a revision. Opening a project reads none.
+
+**Limits.** They are part of the format; a writer stays inside them and a reader shows what is beyond them as unavailable:
+
+| Limit | Value |
+| --- | --- |
+| Revisions a reader reads | 500 (in `order`; the rest are unavailable and keep their letters) |
+| Packs one revision reads | 64. A writer keeps it at 32: a revision that would read more has its chunks written again into the save's new packs, so it reads those alone |
+| A pack's uncompressed text | 32 MiB of UTF-8 read; a writer starts a new pack at 16 MiB of UTF-8, so one snapshot of a large board spans several packs (a 70 MB board file, about five) |
+| A run of lines | 64 lines or 16 Ki UTF-16 code units, as the writer cuts (only between lines); a longer line is stored as pieces of 1 Mi code units, never cut inside a surrogate pair, so no line a saveable file holds blocks a release |
+| Pack compression | Any valid single-member gzip stream is read; the writer writes the deterministic one above. A pack is named by its stored bytes, so another compressor gives another name to the same chunks |
+| Status | `released`, `obsolete`, `draft` (another is a newer Waffle's) |
+| Setting key | `boardRevision.` and the revision ID (or `h` and 40 hex digits of its SHA-256) |
+
+Releases 0.8.0 to 0.8.7 keep these settings as unknown settings byte for byte through their own edits, and their closure carries the packs. The settings are not named `revisions`: those releases read a `revisions` setting as their own and refuse a project whose chunks they cannot see.
 
 ## Rule scopes
 

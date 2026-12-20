@@ -84,14 +84,15 @@ globalThis.WaffleEditSelection = (() => {
   // detach:true leaves attached wires behind; frameOnly:true leaves a frame's contents; apart:true lets
   // apply(item=>[dx,dy]) move each object by its own step. routes: how many routes conflict() may still try.
   // labels: the user moves net labels only.
-  function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,existingOnly=false,apart=false,routes=/** @type {{left?:number}} */({}),labels=objects.every(i=>i.kind==="netlabel")}={}){
+  function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,apart=false,routes=/** @type {{left?:number}} */({}),labels=objects.every(i=>i.kind==="netlabel")}={}){
     routes.left??=ROUTES;
     const S=globalThis.WaffleSchObjects,attached=doc.kind==="schematic"&&!detach;
     const frameOf=new Map();
     if(!frameOnly && doc.kind==="schematic" && objects.some(i=>S?.isFrame(i))){
       const moved=new Set(objects);
+      // (A locked member stays where it is.)
       for(const item of objects)if(S.isFrame(item)){
-        for(const member of S.frameContents(doc,item,defs,query?.(S.frameBounds(item))))if(!moved.has(member)){moved.add(member);frameOf.set(member,item);}
+        for(const member of S.frameContents(doc,item,defs,query?.(S.frameBounds(item))))if(!moved.has(member)&&!A.locks.is(member)){moved.add(member);frameOf.set(member,item);}
       }
       objects=[...moved];
     }
@@ -120,13 +121,13 @@ globalThis.WaffleEditSelection = (() => {
       return out;
     }
     const terminals=[...owner.values()].filter(t=>!t.line).map(t=>t.at);
-    if(attached&&!existingOnly&&!apart&&terminals.length>1){
+    if(attached&&!apart&&terminals.length>1){
       const whole=enclosed(doc,defs,ids,terminals,query);
       for(const item of whole)ids.add(item.id);
       objects=[...objects,...whole];
     }
     const copy=()=>objects.map(item=>({...item})),start=copy(),fields=new Set(["x","y","points","arc","regionShape"]);
-    const attachments=attached ? A.schematicAttachments(doc,defs,terminals,ids,{query,existingOnly,lines}) : null;
+    const attachments=attached ? A.schematicAttachments(doc,defs,terminals,ids,{query,lines}) : null;
     let pose=start,turned=null,still=true,/** @type {Map<string,string>|null} */ nets=null,/** @type {Map<any,number>} */ lengths=new Map(),rerouted=false,landed=false,/** @type {any} */ accepted=null;
     /** @type {(item:any)=>[number,number]} */
     let step=()=>[0,0];
@@ -140,7 +141,7 @@ globalThis.WaffleEditSelection = (() => {
       for(const key in {...was,...now})if(key in now)item[key]=now[key];
     });
     const target=at=>{
-      const [x,y]=turned?turned(at):at,[dx,dy]=step(owner.get(A.pointKey(at)).item);
+      const {item}=owner.get(A.pointKey(at)),[x,y]=turned?turned(at,item):at,[dx,dy]=step(item);
       return [x+dx,y+dy].map(v=>+v.toFixed(6));
     };
     // A wire may run along a label that moves with it.
@@ -160,8 +161,8 @@ globalThis.WaffleEditSelection = (() => {
         const changed=follow();
         return changed && [...objects,...changed];
       },
-      // Turns or mirrors what moves about the place it started from: place(item) for each object, to(point) for
-      // the ends of the wires that follow.
+      // Turns or mirrors what moves about the place it started from: place(item) for each object, to(point, item) for
+      // the ends of the wires that follow it.
       turn(place,to){
         const before=turned;
         put(pose);
@@ -169,7 +170,7 @@ globalThis.WaffleEditSelection = (() => {
         for(const item of objects)place(item);
         pose=copy();
         pose.forEach((now,k)=>{for(const key in {...was[k],...now})if(now[key]!==was[k][key])fields.add(key);});
-        turned=before?at=>to(before(at)):to;
+        turned=before?(at,item)=>to(before(at,item),item):to;
         move();
         if(attachments)follow();
       },
@@ -240,7 +241,7 @@ globalThis.WaffleEditSelection = (() => {
           if(!here.has(item))doc.items.push(item);
         }
       },
-      finish(){return !existingOnly && !!attachments?.finish();}
+      finish(){return !!attachments?.finish();}
     };
   }
   // Takes `targets` off a sheet or a board with what only they carried: the wires that joined a removed part's

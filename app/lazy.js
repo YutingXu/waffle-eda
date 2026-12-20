@@ -132,7 +132,7 @@ globalThis.WaffleLazy = (() => {
     // (validatorsFor), with the outputs that plot text, and on such a text's first draw.
     WaffleVectorize: {scripts: ["shared/geometry-graphics/vectorize.js"]},
     WafflePCBTextRich: {scripts: ["packages/pcb-editing/pcb-text-rich.js"], deps: ["WaffleVectorize", "WafflePCBText"]},
-    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleStackup"]},
+    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleStackup"]}, // on a sheet, poses also need WaffleSchPlace
     WaffleFindSimilarDialog: {scripts: ["packages/editor-tools/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["packages/pcb-editing/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
     WafflePCBPours: {scripts: ["packages/pcb-pours/pcb-pours.js"], deps: ["WaffleBase64"]},
@@ -224,7 +224,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDesignWorker: {scripts:["shell/loader-workers/design-worker-client.js"],deps:["WaffleWorkerPool","WaffleUndoStore"]},
     WaffleDesignWorkerSource: {scripts:["design-worker-source.js"]},
     WaffleDRCWorkerSource: {scripts:["drc-worker-source.js"]},
-    WaffleLivePourClient: {scripts: ["packages/pcb-pours/live-pour-client.js"], deps: ["WaffleWorkerPool"]},
+    WaffleLivePourClient: {scripts: ["packages/drc/finding-table.js", "packages/pcb-pours/live-pour-client.js"], deps: ["WaffleWorkerPool"]},
     // Repour All's progress animation, fetched with the worker pool.
     WafflePourAnim: {scripts: ["packages/pcb-pours/pour-anim.js"], deps: ["WaffleMotion"]},
     // Fast pour preview (pour-preview.js) for Repour All's progress.
@@ -313,7 +313,7 @@ globalThis.WaffleLazy = (() => {
     WaffleAIProvidersDesktop: {scripts:["packages/ai-assistant/ai-provider-desktop.js"], deps:["WaffleExtensions","WaffleLinkRecord","WaffleAbout"]},
     WaffleWindowWorkspace: {scripts: ["shell/project-io-staging/window-workspace.js"]},
     WaffleProjectWindowClient: {scripts: ["shell/project-io-staging/project-window-client.js"], deps:["WaffleWindowWorkspace"]},
-    WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit"]},
+    WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit", "WafflePCBEdit", "WaffleSchPlace"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
     WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleKiCadRecords", "WaffleSchematicOutput", "WaffleRules", "WafflePCBDraw", "WaffleZip", "WaffleVariants", "WafflePCBTextRich"]},
     WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], css: ["packages/review/revision.css"], deps: ["WaffleDiff", "WaffleLandContours", "WaffleUIKit"]},
@@ -357,7 +357,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSwap: {scripts: ["packages/library/component-swap.js"], deps: ["WafflePCBEdit"]},
     WaffleExtensionPaletteDeclarations: {scripts:["shell/extension-host/extension-palette-declarations.js"]},
     WaffleExtensionPalette: {scripts:["shell/extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
-    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64"]},
+    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64", "WafflePCBEdit"]},
     WaffleTeardrops: {scripts: ["packages/pcb-editing/teardrops.js"], deps: ["WaffleRouter"]},
     WaffleAbout: {scripts: ["shell/workbench/about.js"], deps: ["WaffleCanvasGPUPref"]},
     WaffleInputDiagnostics: {scripts:["shell/canvas-host/input-diagnostics.js"]},
@@ -428,7 +428,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleDrawing"], "drawing-section", "drawing-detail", "drawing-break", "drawing-table", "drawing-text", "drawing-line", "drawing-title-block", "drawing-templates", "drawing-export-svg");
   on(["WaffleVariants"], "variants");
   // Board revisions (revisions.js) and their dialog, chip and banner (revisions-ui.js).
-  register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"],deps:["WaffleSHA256"]});
+  // A revision's snapshot is the native files of its design: the folder writer and reader, and their upgrades.
+  register("WaffleRevisions", {scripts: ["kernel/format2/format-2-upgrades.js", "packages/history-diff-merge/revisions.js"],deps:["WaffleSHA256","WaffleFormat2Closure","WaffleTranslatorProvenance"]});
   register("WaffleRevisionsUI", {scripts: ["packages/history-diff-merge/revisions-ui.js"], css: ["packages/history-diff-merge/revisions.css"], deps: ["WaffleRevisions", "WaffleVariants"]}, ["revisions", "revision-new", "revision-release", "revision-compare"]);
   on(["WaffleAutorouter"], "autoroute", "autoroute-all", "autoroute-area", "autoroute-component", "autoroute-connection", "autoroute-net", "fanout");
   on(["WaffleBlocks"], "blocks");
@@ -629,6 +630,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleThemes", {scripts: ["shell/prefs-theme-i18n/theme-library.js"]});
   register("WaffleThemePicker", {scripts: ["shell/prefs-theme-i18n/theme-picker.js"], css: ["shell/palette-search/search.css", "shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleUIKit"]}, ["theme-picker"]);
   register("WaffleThemeEditor", {scripts: ["shell/prefs-theme-i18n/theme-editor.js"], css: ["shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleThemePicker"]}, ["theme-editor"]);
+  register("WaffleCommandBar", {scripts: ["packages/editor-tools/command-bar.js"]}, ["command-bar", "escape-done", "escape-cancel"]);
   // VS Code keys (vscode-keys.js): quick open, the Ctrl+Tab switcher, close/reopen document, focus, F2 rename and
   // the cheat sheet overlay. Prefetched when idle so the document history starts with the session.
   register("WaffleVSKeys", {scripts: ["packages/onboarding-compat/vscode-keys.js"], css: ["packages/onboarding-compat/vscode-keys.css"], deps: ["WaffleUIKit"]}, ["quick-open", "doc-next", "doc-prev", "close-document",
@@ -968,18 +970,25 @@ globalThis.WaffleLazy = (() => {
   const stylesheets = () => [...new Set(Object.values(MODULES).flatMap(m => m.css || []))];
 
   // ---- stubs for lazy modules that register things at load time --------------------------
-  // Keymap commands a lazy module registers once it loads (library-panel.js registerCommands).
-  // The stubs dispatch the same editor action, which loads the module through the editor's
-  // gate (editor.js lazyGate); the module re-registers the same ids when it arrives.
+  // Keymap commands of lazy modules, registered here and nowhere else: [id, action, title, category, key, when, edits, needs]
+  // (keymap.js has the last two). Each dispatches its editor action, which loads the module through the editor's gate
+  // (editor.js lazyGate). A module that is not loaded has no bus and no channel of its own.
   const COMMANDS = {
-    WaffleLibrary: [["library-panel", "Library panel", "Window", "T L"], ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
+    WaffleLibrary: [["library-panel", "Library panel", "Window", "T L"], ["library-workspace", "Library workspace tab", "Window", null],
+      ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
       ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y"],
       ["library-sources", "Library sources (.atrlib files)…", "Tools", null]].map(([id, t, c, k]) => ["library:" + id, id, t, c, k]),
     WaffleMultichannel: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
       ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
-    WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"]],
+    WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"],
+      ["channels:toggle-collapse", "sch-toggle-channel-collapse", "Stack or expand channels", "View", null, "schematic", "",
+        ["Select a channel of the group to stack or expand.", () => !!globalThis.WaffleSchChannels?.groupToStack()]]],
     WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb", "document"],
-      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb", "document"]],
+      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb", "document",
+        ["Select tracks of the bus (two or more nets), or route a bus first.", f => globalThis.WaffleBusRoute?.netsToTune(f.items).length > 1 ||
+          new Set(f.items.filter(i => i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net)).size > 1]],
+      ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null, "pcb", "document",
+        ["Select a track of a bus routed in this session (Route › Interactive bus routing).", f => f.items.some(i => globalThis.WaffleBusRoute?.owns(i.id))]]],
     WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F", "document"], ["rooms-lock", "Lock or unlock rooms", null, "document"],
       ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null, "document"]].map(([id, t, k, edits]) => ["rooms:" + id, id, t, "Design", k, "pcb", edits]),
     WafflePCBAnnotate: [["pcb-annotate", "pcb-annotate", "Positional re-annotate PCB…", "Tools", null, "pcb"],
@@ -1033,11 +1042,8 @@ globalThis.WaffleLazy = (() => {
   function stubCommands() {
     const K = globalThis.WaffleKeymap;
     if (!K?.registerCommand) return;
-    for (const [name, list] of Object.entries(COMMANDS)) {
-      if (globalThis[name] != null) continue;
-      for (const [id, action, title, category, key, when, edits] of list) {
-        try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
-      }
+    for (const [id, action, title, category, key, when, edits, needs] of Object.values(COMMANDS).flat()) {
+      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits, needs, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
     }
     for (const [id, title, category, keys, focus, extra] of LIST_COMMANDS) {
       try { if (!K.command?.(id)) K.registerCommand({id, title, category, action: id, focus, ...extra, defaultKeys: keys}); } catch { /* built in */ }

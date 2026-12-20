@@ -85,6 +85,12 @@ that automatic junctioning placed, so it is pruned when its wires no longer need
 is manual, as every imported junction is. A 2.0 reader without the field keeps it as an ordinary item value and
 treats the junction as manual. [Physical project](../tests/fixtures/format-2/auto-junctions) · [Junctions](../app/packages/schematic-authoring/wire-edit.js)
 
+## Board revisions
+
+Each board revision is one project setting, `boardRevision.<id>`, tagged `waffle-revision-2`, which names the deterministic-gzip chunk packs it reads ([Board revisions](format-2.md#board-revisions)). No 0.8.x reader is keyed to these names. They need no new record kind and leave the manifest at 2.0, so every released reader and native host writes the project. Releases 0.8.0 to 0.8.7 keep the settings as they are through their own edits and carry the packs in a ZIP; they show no frozen revision. A later Waffle that changes a revision's shape uses a new tag: this one then shows that revision as unavailable, keeps its letter and its setting, and opens the project. A revision's snapshot is the native files of its design, read as a project of the format version they were written in: the native upgrades ([Save-only minor upgrades](#save-only-minor-upgrades)) raise an older snapshot as they raise an older project. A release those versions saved is a `release` row with a snapshot asset: readers keep it byte for byte, read its letter only, never convert it, and no new revision takes its letter.
+
+The immutable `revisions` project has Rev A and Rev B released, with Rev A in one pack and Rev B reading that pack and its own (which holds only the chunks A's lacks), and Rev C as the working draft. Rev A has a logo image the working design dropped: Rev A names the asset and the project keeps it. The independent reader rebuilds both snapshots' files from the packs and checks them with the code that checks a project's own. [Physical project](../tests/fixtures/format-2/revisions)
+
 ## Butter optional project metadata
 
 Saved queries, saved views, slides, links, link anchors, datasheet references
@@ -150,7 +156,7 @@ Stored values from a newer build retain their original data when this build cann
 | Project transaction and private draft | independently versioned | Bound to a native project and its saved member hashes. |
 | Preferences | `atrium-prefs` 1 | newer files refused on import; a stored value this build can't read (a new choice) is not used but kept on save until this build sets that key |
 | Settings bundle | `atrium-settings` 1 | reads preferences-only files too; newer refused |
-| Key map | `atrium-keys` 1 | unversioned files read as 1 |
+| Key map | `atrium-keys` 1 | Unversioned files read as 1. `bindings` holds each changed command's whole key list in the chosen set, as Waffle 0.8.7 and earlier read it. `changes` holds the keys added and removed, which apply in every set, and counts while its copy of the list still equals `bindings`. Opening a file never writes it. A newer version's file is refused on import and left unchanged in the store. |
 | Theme | `atrium-theme` 1 | files without the key read as 1; newer refused |
 | Workspace layouts | `v: 1` in each layout | unversioned layouts normalised to 1 |
 | Library folder index | 4 | Version 1 remains readable offline. Versions 1 to 3 are rescanned into version 4, which keeps each definition’s lifecycle state. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |

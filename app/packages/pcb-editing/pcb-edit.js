@@ -209,6 +209,7 @@ globalThis.WafflePCBEdit = (() => {
     const done = [...placed.keys()].map(id => byId.get(id));
     // A dimension that stays keeps hold of the same points of the objects that turned.
     for (const i of doc.items) if (i.dimension?.refs && !placed.has(i.id) && i.dimension.refs.some(r => r && placed.has(r.id))) {
+      A().locks.automatic("attached", [i]);
       i.dimension = {...i.dimension, refs: i.dimension.refs.map(r => r && placed.has(r.id) ? A().transformRef(r, placed.get(r.id)) : r)};
       done.push(i);
     }
@@ -238,18 +239,17 @@ globalThis.WafflePCBEdit = (() => {
       return n ? plural(n, why === "footprint" ? "component" : "dimension") + " kept: " + text[n === 1 ? 0 : 1] + "." : "";
     }).filter(Boolean).join(" ");
   }
-  const droppedText = ({dropped: n}) => n ? plural(n, "meander") + " can no longer be retuned: some of " + (n === 1 ? "its" : "their") + " tracks stayed." : "";
   // What a plan did, or why it does nothing, for the status bar.
   function transformText(doc, plan) {
     if (plan.problem) return "This board cannot take the flip: " + plan.problem;
     if (!plan.steps.length) return keptText(plan.kept) || (plan.mirror ? "Select objects to flip." : "Select objects to rotate.");
     const n = plan.steps.length, all = plan.parts.length === n, side = all && n && isBottom(doc.items.find(i => i.id === plan.parts[0])) ? "bottom" : "top";
     return [n ? plural(n, all ? "component" : "object") + (!plan.mirror ? " rotated" + (plan.turn % 90 ? " by " + plan.turn + "°." : ".") : all ? " flipped to the " + side + " side." : " flipped.") : "",
-      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), droppedText(plan)].filter(Boolean).join(" ");
+      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), A().lostMeanders(plan.dropped)].filter(Boolean).join(" ");
   }
 
   // ------------------------------------------------------------------ lock and unions
-  const isLocked = i => i?.locked === true;
+  const isLocked = Waffle.locks.is;
   function lockedIn(doc, ids) { const s = ids instanceof Set ? ids : new Set(ids); return doc.items.filter(i => s.has(i.id) && isLocked(i)); }
   function lockPlan(doc, ids, value) {
     const s = ids instanceof Set ? ids : new Set(ids);
@@ -260,20 +260,13 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of doc.items) if (s.has(i.id)) { if (plan.value) i.locked = true; else delete i.locked; }
     return plan.ids.length;
   }
-  function objectName(item) {
-    if (item.ref) return item.ref;
-    if (item.kind === "via") return item.net ? item.net + " via" : "Via";
-    const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
-    return item.net ? k + " (" + item.net + ")" : k;
-  }
-  const lockedText = items => items.length === 1 ? objectName(items[0]) + " is locked — unlock in Inspector" : plural(items.length, "object") + " are locked — unlock in Inspector";
   // Unions live in their own field, `unionId`, so they never touch the `groupId` of a via
   // fence, a logo or teardrops: breaking a union leaves those groups whole. Documents from
   // earlier builds stored a union as groupId "union:…"; that form is still read and broken.
   const isUnion = g => typeof g === "string" ? g.startsWith("union:") : !!unionOf(g);
   const unionOf = i => i?.unionId || (typeof i?.groupId === "string" && i.groupId.startsWith("union:") ? i.groupId : null);
   /**
-   * Everything clicking `item` selects: its group and union, and transitively the groups and
+   * Everything picking these objects selects: their groups and unions, and transitively the groups and
    * unions of those members (a union holding one via of a fence selects the whole fence).
    */
   function closure(doc, seeds) {
@@ -287,7 +280,7 @@ globalThis.WafflePCBEdit = (() => {
     }
     return out;
   }
-  const mates = (doc, item) => closure(doc, [item]);
+  const mates = (doc, items) => closure(doc, [].concat(items));
   /** op "create" | "break" | "add". Returns {set:[[id, unionId|null]], unionId, groupId (same), message}. */
   function unionPlan(doc, ids, op, primary) {
     const s = ids instanceof Set ? ids : new Set(ids), chosen = doc.items.filter(i => s.has(i.id));
@@ -510,14 +503,13 @@ globalThis.WafflePCBEdit = (() => {
   // ------------------------------------------------------------------ setting a property
   const NOT_HERE = "The object does not have this property.";
   const setOrDelete = (i, key, value) => { if (value) i[key] = value; else delete i[key]; };
-  const quarterTurn = v => norm(Math.round(v / 90) * 90);
   // The board's layers, read when first asked for and once per edit: without a stored stack-up they are derived
   // from every object. key: the board's name for a layer, null when the board has no such layer.
   function boardLayers(doc, defs) {
     let copper = null, drawn = null; const keys = new Map();
     const read = () => copper ??= WaffleStackup.copperLayers(doc, defs);
     const others = () => drawn ??= new Set(doc.items.flatMap(i => {
-      const f = defs.get(i.def)?.footprint;
+      const f = i.kind === "part" ? A().placedFootprint(defs, i, doc) : null;
       return [i, ...f?.shapes || [], ...f?.pads || []].map(x => x.layer).filter(l => !isCopper(l));
     }));
     const find = name => globalThis.WafflePCBAppearance.canonicalLayer(name, read()) ?? (others().has(name) ? name : null);
@@ -536,20 +528,44 @@ globalThis.WafflePCBEdit = (() => {
   function raiseLands(i, size) {
     for (const row of [i, ...Object.values(i.padStack || {})]) for (const k of ["diameter", "w", "h"]) if (row[k] > 0 && row[k] < size) row[k] = size;
   }
-  // A board object's new place, angle and side join one placement of them all (applyTransform, in applyField). On a
-  // sheet a part moves through the model, which carries its wires along.
+  // Whether an object has an angle. A power port points in a direction, and a sheet symbol, a harness connector and a
+  // blanket keep only what a turn makes of them.
+  const canRotate = (i, doc) => doc?.kind === "pcb" ? ["part", "pad", "label"].includes(i.kind)
+    : i.kind === "part" || i.kind !== "power" && !!globalThis.WaffleSchObjects?.rotatable(i);
+  // An object's new place, angle and side (on a sheet, mirror) join one placement of them all (place, in applyField).
   function poseOf(c, i, pose) {
-    const {doc, defs} = c;
-    if (doc.kind !== "schematic") {
+    if (c.doc.kind !== "schematic") {
       if (pose.mirror) return "A component on a board is not mirrored in place. Change its side (layer) instead.";
       if ("mirror" in pose) delete i.mirror;
-      c.moves.push({id: i.id, to: pose});
-      return;
+      if (pose.side != null && pose.side !== "Top" && pose.side !== "Bottom") return "A component is on the Top or the Bottom side.";
+      if (pose.side != null && !A().placedFootprint(c.defs, i, c.doc)) return "The component has no footprint.";
+    } else if (pose.angle != null && !canRotate(i, c.doc)) return NOT_HERE;
+    c.moves.push({id: i.id, to: pose});
+  }
+  function sheetPlace() {
+    const S = globalThis.WaffleSchPlace;
+    if (!S) throw Error("Moving objects on a sheet is unavailable in this build.");
+    return S;
+  }
+  /** Puts objects of a sheet ({item, to: pose}) at their poses and nothing else. False when one cannot take its pose. */
+  function putOnSheet(doc, rows) {
+    const S = sheetPlace();
+    return [...rows].filter(({item, to}) => to.angle != null && !canRotate(item, doc) || S.put(item, to)).length === 0;
+  }
+  // Carries out the poses: a board's objects take them as they are, a sheet's keep their wires and their nets
+  // (WaffleSchPlace.transformItems). Returns why an object kept its place, by id.
+  function place(c, project, o) {
+    const {doc, defs, moves, notes, touched} = c;
+    if (doc.kind !== "schematic") {
+      const plan = placePlan(doc, defs, moves);
+      for (const i of applyTransform(doc, project, plan, defs)) touched?.add(i);
+      o.library?.push(...plan.library); o.fields?.push(...plan.fields);
+      return new Map();
     }
-    const moved = A().transformPart(doc, i, defs.get(i.def), pose, undefined, {defs});
-    if ("mirror" in pose && !i.mirror) delete i.mirror;
-    c.wires.moved.push(...moved);
-    for (const o of moved) c.touched?.add(o);
+    const S = sheetPlace(), poses = new Map(moves.map(m => [m.id, m.to])), {stay, refused, inserted} = S.transformItems(doc, defs, poses.keys(), poses, undefined, touched, {split: o.split, locked: !!o.includeLocked});
+    if (inserted) { c.inserted = inserted; notes.add((inserted.ref || "The part") + " inserted into the wire"); }
+    c.refused = !!refused;
+    return refused ? new Map(moves.map(m => [m.id, "Nothing moved: " + refused + "."])) : new Map([...stay].map(([id, why]) => [id, why[0].toUpperCase() + why.slice(1) + "."]));
   }
   // A land's size once the size shown goes from `was` to `now`. A smaller land stays, unless it would be the larger
   // now, and a larger one is not cut by making the others larger.
@@ -614,19 +630,12 @@ globalThis.WafflePCBEdit = (() => {
     switch (key) {
       case "pose": return poseOf(c, i, value);
       case "side":
-        if (!part || sheet) return NOT_HERE;
-        if (value !== "Top" && value !== "Bottom") return "A component is on the Top or the Bottom side.";
-        return A().placedFootprint(defs, i, doc) ? poseOf(c, i, {side: value}) : "The component has no footprint.";
+        return part && !sheet ? poseOf(c, i, {side: value}) : NOT_HERE;
       case "x": case "y": case "angle": case "mirror": {
         if (key !== "mirror" && !Number.isFinite(value = Number(value))) return "Enter a number.";
-        if (key === "angle") value = sheet ? quarterTurn(value) : norm(value);
-        if (part || !sheet && key !== "mirror" && Number.isFinite(i.x)) return poseOf(c, i, {[key]: key === "mirror" ? !!value : value});
-        if (key === "mirror") return NOT_HERE;
-        if (key === "angle") i.angle = value + (sheet && i.kind === "offsheet" && i.schPaint?.offSheet ? (i.schPaint.direction || 0) * 90 : 0);
-        else if (i.kind === "blanket" && i.points?.length >= 3) A().moveItem(i, key === "x" ? value - i.points[0][0] : 0, key === "y" ? value - i.points[0][1] : 0);
-        else if (key in i) i[key] = value;
-        else return NOT_HERE;
-        return;
+        if (key === "angle") value = norm(value);
+        if (part || key !== "mirror" && (Number.isFinite(i.x) || i.kind === "blanket")) return poseOf(c, i, {[key]: key === "mirror" ? !!value : value});
+        return NOT_HERE;
       }
       case "diameter": return viaSize(c, i, key, value);
       case "drill": return i.kind === "via" ? viaSize(c, i, key, value) : padSize(i, {drill: value});
@@ -686,11 +695,15 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * The one writer of object properties: sets `key` to `value` on `ids` (call inside edit()). Properties, the
    * List, Find and Replace and the MCP commands all come here. Returns {changed, skipped: [{id, reason}],
-   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped, except to lock or unlock them.
+   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped for a
+   * property their lock holds (Waffle.locks.holds).
    * o.values: per-object values (Map id → value) that replace `value`. o.touched: a Set that receives every
    * object changed. o.library, o.fields: lists that receive the footprints and board fields a side change changed.
-   * o.includeLocked: write locked objects too. o.wires: {moved, beforePolys} of a batch that finishes its
-   * schematic wires itself.
+   * o.includeLocked: write locked objects too. "pose" sets {x, y, angle, side, mirror} together. On a sheet the
+   * wires of what moves follow, and nothing moves when a net would change (refused, in the result). A lone part without connections that lands
+   * on a wire in line goes into it (inserted, in the result); o.split: true lets a connected one cut a wire too,
+   * false keeps every wire whole.
+   * @returns {{changed: number, skipped: any[], notes: string[], inserted?: any, refused?: boolean}}
    */
   function applyField(doc, project, ids, key, value, defs, o = {}) {
     const s = ids instanceof Set ? ids : new Set(ids), skipped = [], notes = new Set();
@@ -700,31 +713,31 @@ globalThis.WafflePCBEdit = (() => {
       for (const i of items) { setOrDelete(i, "locked", !!value); o.touched?.add(i); }
       return {changed: items.length, skipped, notes: []};
     }
-    const locked = o.includeLocked ? [] : items.filter(isLocked);
+    const locked = o.includeLocked || !Waffle.locks.holds(key.split(".")[0]) ? [] : items.filter(isLocked);
     if (locked.length) {
-      const reason = lockedText(locked);
+      const reason = Waffle.locks.message(locked);
       for (const i of locked) skipped.push({id: i.id, reason, locked: true});
       items = items.filter(i => !isLocked(i));
     }
     let changed = 0;
     const done = i => { changed++; o.touched?.add(i); };
     const valueOf = i => o.values?.has(i.id) ? o.values.get(i.id) : value;
-    const WE = !o.wires && doc.kind === "schematic" && ["pose", "x", "y", "angle", "mirror"].includes(key) ? globalThis.WaffleWireEdit : null;
-    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], wires: o.wires || {moved: [], beforePolys: WE?.wireSnapshot(doc, defs, items.filter(i => i.kind === "part")) || []}};
+    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], inserted: null};
     const refused = key === "ref" ? setRefs(c, items, valueOf) : null;
     for (const i of items) {
       const reason = refused ? refused.get(i) : setOne(c, i, key, valueOf(i));
       if (reason) skipped.push({id: i.id, reason}); else done(i);
     }
-    if (c.moves.length) {
-      const plan = placePlan(doc, defs, c.moves);
-      for (const i of applyTransform(doc, project, plan, defs)) o.touched?.add(i);
-      o.library?.push(...plan.library); o.fields?.push(...plan.fields);
-    }
-    if (WE && (c.wires.moved.length || c.wires.beforePolys.length)) {
-      for (const w of WE.finish(doc, defs, c.wires.moved, {allowSplit: s.size === 1, beforePolys: c.wires.beforePolys})) o.touched?.add(w);
-    }
-    return {changed, skipped, notes: [...notes]};
+    if (c.moves.length) for (const [id, reason] of place(c, project, o)) { skipped.push({id, reason}); changed--; }
+    return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted}), ...(c.refused && {refused: true})};
+  }
+  /** Gives objects their poses (Map id → pose, as applyField takes them) for a program: every one of them, or it
+   *  throws why: with the id when one object is at fault, and refused when a net would change. Wires stay whole.
+   *  Returns the objects changed. */
+  function placeAll(doc, project, values, defs) {
+    const touched = new Set(), {skipped, refused} = applyField(doc, project, values.keys(), "pose", undefined, defs, {values, touched, includeLocked: true, split: false});
+    if (skipped.length) throw Object.assign(Error(skipped[0].reason), {id: refused && values.size > 1 ? null : skipped[0].id, refused});
+    return touched;
   }
   /** What a person is told of applyField's result beyond the change itself: "" when every object took the value. */
   function resultText({changed, skipped, notes}) {
@@ -742,7 +755,6 @@ globalThis.WafflePCBEdit = (() => {
     const {doc = host.doc(), values} = o;
     const touched = new Set(), library = [], fields = [], widths = key === "width" && new Map(items.map(i => [i, i.width]));
     let r = null;
-    host.settle?.();
     try {
       const done = host.edit(() => {
         r = applyField(doc, host.project(), items.map(i => i.id), key, value, host.defs(), {values, touched, library, fields});
@@ -1177,7 +1189,7 @@ globalThis.WafflePCBEdit = (() => {
       const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
       if (!locked.length) return true;
       showLockCue(locked);
-      ctx.info(lockedText(locked));
+      ctx.info(Waffle.locks.message(locked));
       return false;
     }
 
@@ -1199,7 +1211,7 @@ globalThis.WafflePCBEdit = (() => {
       if (mode === "drag") left = ctx.turnDrag(riders => {
         plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
         return hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
-      });
+      }, () => transformSelection(op));
       else {
         let changed;
         ctx.edit(() => {
@@ -1241,7 +1253,7 @@ globalThis.WafflePCBEdit = (() => {
       if (!held) return [];
       const d = ctx.doc(), plan = transformPlan(d, ctx.defs(), ids, {...held, about});
       const hint = hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
-      if (plan.dropped) ctx.info(droppedText(plan));
+      if (plan.dropped) ctx.info(A().lostMeanders(plan.dropped));
       return [hint];
     }
     // Whether R would turn anything: of what is in the hand, else of the selection.
@@ -1388,13 +1400,13 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());
-          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
+          if (plan.set.length) { if (ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)) === false) return true; if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
           ctx.info(plan.message); return true;
         }
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;
         case "snap-object": changeSnap("objects", !snapPrefs.objects); ctx.info("Object snap " + (snapPrefs.objects ? "on" : "off") + "."); return true;
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
-        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + " (Shift+H)."); return true;
+        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); { const key = globalThis.WaffleKeymap?.hintFor("hud", "pcb"); ctx.info("Heads-up display " + (hud ? "on" : "off") + (key ? " (" + key + ")" : "") + "."); return true; }
         case "teardrops": if (globalThis.WaffleTeardrops) WaffleTeardrops.open({doc: ctx.doc(), defs: ctx.defs(), project: ctx.project(), selection: [...ctx.selection()], edit: ctx.edit, info: ctx.info}); else ctx.info("This feature is unavailable in this build."); return true;
       }
       return false;
@@ -1412,6 +1424,6 @@ globalThis.WafflePCBEdit = (() => {
 
   return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, definitionOn, transform, transformPlan, placePlan, applyTransform, hintOf, transformText, keptReason: why => KEPT[why][0], flip, settle, recorded,
     isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
-    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
+    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, placeAll, putOnSheet, canRotate, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();

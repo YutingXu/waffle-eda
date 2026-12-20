@@ -36,7 +36,7 @@ function owner(kind, name, count) {
 }
 
 async function sharedDocumentSettings() {
-  for (const name of ["proposal","collab-crdt","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"])
+  for (const name of ["revisions","proposal","collab-crdt","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"])
     require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
   require("../../mcp/folder-save.js");
   const T = WaffleTableData, P = WaffleProposal, S = WaffleMCPFolderSave;
@@ -114,23 +114,46 @@ async function sharedDocumentSettings() {
     assert.throws(malformed.cli,/extension value requires/);
     await assert.rejects(malformed.plan(),/extension value requires/);
     assert.equal(savedFiles.get(path).header.sheet.size,"A4","a refused edit keeps the owned bytes");
-    // Issue 577: no folder save keeps a frozen revision or a changed project identity (folder-save.js unsaved). The planner
-    // refuses them with the code and message headless.js gives a plan, proposal or review of the same edit; the working
-    // revision new_revision starts is a project setting it saves.
+    // Issue 577: a folder save keeps a frozen revision. The MCP planner writes the chunk pack before the manifest, whose
+    // boardRevision.<id> setting names the revision and its pack; a revision whose chunks the session never read is
+    // refused, and so is a changed project identity (folder-save.js unsaved). Every writer keeps the history rule.
     if (!useCRLF) {
-      const before=project(rollback.doc), root="0".repeat(32);
-      const frozen={revisions:[{id:"rev-d",letter:"D",status:"released",date:"2026-12-19",root}],revisionStore:{[root]:"v{}"}};
-      const refusals=[[{...before,revision:{letter:"D",status:"released",date:"2026-12-19"},...frozen},/frozen revision/],
-        [{...before,revisionStore:frozen.revisionStore},/frozen revision/],[{...before,id:"another-project"},/id, format/],
-        [{...before,formatVersion:"9.9"},/id, format/]];
-      for (const [after,wanted] of refusals) {
+      // (Without the fixture's foreign extension numbers, which only a delta save keeps: a snapshot is a full write.)
+      const R = WaffleRevisions, before=JSON.parse(JSON.stringify(project(rollback.doc),(k,v)=>k.startsWith("x-")?undefined:v));
+      for (const [after,wanted] of [[{...before,id:"another-project"},/id, format/],[{...before,formatVersion:"9.9"},/id, format/]]) {
         const ops=P.diff(before,after), message=S.unsaved(ops);
         assert.match(message,wanted);
         assert.throws(()=>S.plan(saved,before,after,manifestPath,ops),error=>error.code==="read-only-revision" && error.message===message);
       }
-      const draft={...before,revision:{letter:"E",status:"draft",date:"2026-12-19"}}, ops=P.diff(before,draft);
+      const released=JSON.parse(JSON.stringify(before));
+      R.freeze(released,{letter:"D",date:"2026-12-19",time:1});
+      const ops=P.diff(before,released);
       assert.equal(S.unsaved(ops),null);
-      assert.deepEqual(S.plan(saved,before,draft,manifestPath,ops).map(entry=>entry.path),[manifestPath]);
+      const plan=S.plan({...saved,packIndex:[]},before,released,manifestPath,ops);
+      assert.equal(plan.length,2);
+      assert.match(plan[0].path,/^assets\/[0-9a-f]{64}$/,"the pack comes first");
+      assert.equal(plan[1].path,manifestPath,"the manifest that lists it last");
+      const pack=Buffer.from(plan[0].data,"base64"), text=splice(F.serialize(manifest),plan[1].edits);
+      const read=M.manifest(M.parse(utf8.encode(text)));
+      assert.deepEqual(read.project.revisions,released.revisions);
+      assert.deepEqual(Object.keys(M.revisionPackChunks(pack,read.revisionPacks[0])).sort(),Object.keys(released.revisionStore).sort());
+      assert.deepEqual(read.revisionPacksOf,{[released.revisions[0].id]:read.revisionPacks});
+      // A session that holds a revision whose chunks it never read cannot save it.
+      const unread={...released}; delete unread.revisionStore;
+      assert.throws(()=>S.plan(saved,before,unread,manifestPath,P.diff(before,unread)),/has no saved frozen copy/);
+      // Saved, Rev D is never deleted or rewritten by a later save, and a root no pack holds is never written.
+      const nextRoot=M.parse(utf8.encode(text)), next={...saved,root:nextRoot,manifest:M.manifest(nextRoot)};
+      for (const edit of [q=>{q.revisions=[];},q=>{q.revisions[0].letter="Q";},q=>{q.revisions[0].notes="rewritten";}]) {
+        const after=JSON.parse(JSON.stringify(released)); edit(after);
+        assert.throws(()=>S.plan(next,released,after,manifestPath,P.diff(released,after)),/never deleted|frozen: only its status/);
+      }
+      {
+        const after=JSON.parse(JSON.stringify(released)); delete after.revisionStore; after.revisions.push({...after.revisions[0],id:"forged",letter:"F",root:"f".repeat(32)});
+        assert.throws(()=>S.plan(next,released,after,manifestPath,P.diff(released,after)),/has no saved frozen copy/);
+      }
+      const draft={...before,revision:{letter:"E",status:"draft",date:"2026-12-19"}}, draftOps=P.diff(before,draft);
+      assert.equal(S.unsaved(draftOps),null);
+      assert.deepEqual(S.plan(saved,before,draft,manifestPath,draftOps).map(entry=>entry.path),[manifestPath]);
     }
   }
   console.log("desktop and MCP share sheet/header/metadata and table writes, with exact LF/CRLF recovery");

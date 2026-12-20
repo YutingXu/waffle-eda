@@ -162,6 +162,7 @@ globalThis.WaffleAskUI = (() => {
       answer.append(K.section("Sources", {quiet:true}, list));
     }
     if (r.proposal) answer.append(proposalBlock(turn));
+    if (r.suggestionRefused) answer.append(K.section("Suggested change", {quiet:true}, K.notice({tone:"warning", title:"Left out.", text:r.suggestionRefused})));
     return out;
   }
   // A citation that is a Waffle link focuses the canvas once followed, as it did before links had one opener.
@@ -192,7 +193,11 @@ globalThis.WaffleAskUI = (() => {
   async function reviewProposal(turn) {
     const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI"), h = host(), project = h.project();
     const context = {project, folderProject:h.folderProject?.(), currentProject:h.project, defs:h.defs(), edit:h.edit};
-    const outcome = await U.review({title:"Review suggested change",
+    // A proposal that releases a revision seals Undo when it applies: its review says so first.
+    let sealing = [];
+    try { sealing = G.WaffleProposal?.releasesAdded?.(project, turn.result.proposal) ?? []; } catch { /* silent: probe (AI.inspect below reports the proposal's problem) */ }
+    const warning = sealing.length ? (await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing) : undefined;
+    const outcome = await U.review({title:"Review suggested change", warning,
       source:"From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
       rows:() => AI.inspect(turn.result.proposal, project),
       note:turn.result.proposal.ops.length > 1 ? "Connected wires move with the component, so the changes apply together." : undefined,

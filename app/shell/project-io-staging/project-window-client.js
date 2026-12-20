@@ -344,7 +344,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         return;
       }
       const accepted = P.applyChecked(project, proposal, {...replayed, validate:p => G.Waffle.validate(p, {normalize:false}),
-        edit:(change, _, touched, scope) => editor.edit(change, typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
+        edit:(change, _, touched, scope) => editor.edit(G.Waffle.locks.declared("checked", change), typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
       if (!accepted) throw Error("The project writer declined this edit.");
     });
   }

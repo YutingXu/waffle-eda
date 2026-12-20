@@ -157,14 +157,12 @@ globalThis.WaffleVSKeys = (() => {
     if (target) { if (!target.hasAttribute("tabindex") && !/^(BUTTON|A|INPUT|SUMMARY)$/.test(target.tagName)) target.tabIndex = -1; target.focus(); }
   }
   function rename() {
-    const ids = host.selection?.() || [];
-    if (ids.length !== 1) { info(t("Select one part, label or track to rename (F2).")); return; }
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     setTimeout(() => {
       host.flushChrome?.();
       const ins = doc.getElementById("inspector");
-      const f = ins?.querySelector('input[aria-label="Designator"],input[aria-label="Text"],input[aria-label="Net"]');
-      if (!f) { info(t("This object has no designator or net to rename.")); return; }
+      const f = ins?.querySelector(':is(input,textarea):is([aria-label="Designator"],[aria-label="Text"],[aria-label="Name"],[aria-label="Net"],[aria-label="Net / Bus"])');
+      if (!f) { info(t("This object has no name to change.")); return; }
       f.scrollIntoView?.({block: "nearest"}); f.focus(); f.select?.();
       info(t("Type the new name and press Enter."));
     }, 0);

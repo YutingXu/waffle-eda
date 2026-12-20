@@ -455,7 +455,7 @@ globalThis.WaffleInspectorHost = (() => {
           });
           if (board) {
             const footprint = parent => {
-              const fp = A.resolveFootprint(def, item), fps = A.footprintsOf(def);
+              const fp = activeFp, fps = A.footprintsOf(def);
               if (fps.length > 1) {
                 const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => {
                   if (pcbEdit && !pcbEdit.guardLocked([item.id], "Change footprint")) { inspect(); return; }
@@ -519,11 +519,11 @@ globalThis.WaffleInspectorHost = (() => {
           const p = group("Placement");
           for (const k of ["x", "y"]) field(p, h.unitLabel(k.toUpperCase()), item[k], v => {
             if (pcbEdit && !pcbEdit.guardLocked([item.id], "Move")) { inspect(); return; }
-            item.kind === "part" && !pcb ? h.editTransform(item, {[k]: v}) : G.WaffleSchObjects?.isFrame(item) ? h.nudgeSelection(k === "x" ? v - item.x : 0, k === "y" ? v - item.y : 0) : set(k, v);
+            set(k, v);
           }, {length: true, key: k});
           if (item.kind === "part") field(p, "Rotation (°)", item.angle || 0, v => {
             if (pcbEdit && !pcbEdit.guardLocked([item.id], "Rotate")) { inspect(); return; }
-            if (pcb) set("angle", v); else h.editTransform(item, {angle: v % 360});
+            set("angle", v);
           }, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
         }
         bound(() => { if (pcb) G.WafflePCBDraw?.inspectItem(s, item); });

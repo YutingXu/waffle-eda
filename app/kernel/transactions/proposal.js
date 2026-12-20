@@ -323,10 +323,9 @@ globalThis.WaffleProposal = (() => {
         if (checkCurrent && !owner) fail("Operation " + (n + 1) + " refers to an object that is not in this project.");
         if ((o.target === "project" || o.target === "document") && CODE_FIELDS.has(o.path[0]))
           fail("Operation " + (n + 1) + " edits " + o.path[0] + ", which holds code. Proposals cannot change it.");
-        // A saved project keeps no frozen revision yet (issue 577, revisions-ui.js): no proposal releases one or changes one.
-        if (o.target === "project" && (o.path[0] === "revisions" || o.path[0] === "revisionStore"))
-          fail("Operation " + (n + 1) + " changes a frozen revision, which a saved project does not keep yet. Revisions cannot be released in this version.");
-        if (o.target === "project" && ["documents", "library", "atriumCompat"].includes(o.path[0]) || o.target === "document" && o.path[0] === "items" ||
+        // (revisionsUnavailable says what the window found unreadable in its folder; revisionAssets are bytes waiting
+        // for a save: neither is an edit, revisions.js.)
+        if (o.target === "project" && ["documents", "library", "atriumCompat", "revisionsUnavailable", "revisionAssets"].includes(o.path[0]) || o.target === "document" && o.path[0] === "items" ||
             (o.target === "item" || o.target === "document" || o.target === "library") && o.path[0] === "id")
           fail("Operation " + (n + 1) + " edits a protected field.");
         const key = o.target + "\0" + (o.id || "") + "\0" + o.path.join("\0");
@@ -447,9 +446,34 @@ globalThis.WaffleProposal = (() => {
   // options.touch(owner, items, fields) is told what each operation writes: objects of a document
   // (changed, added or removed), fields of a document or of the project (owner is p), or library
   // definitions (owner null; items: the definitions changed, added or removed).
+  // A proposal keeps the board revisions' rule (revisions.js checkHistory): no frozen revision is deleted or changed
+  // except its status, and a chunk it adds is named by its content. Judged on a copy, before anything is written.
+  function revisionsAfter(p, proposal, chosen) {
+    const R = globalThis.WaffleRevisions, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && o?.op === "set" && o.target === "project" &&
+      (o.path?.[0] === "revisions" || o.path?.[0] === "revisionStore"));
+    if (!ops.length) return null;
+    if (!R) fail("The proposal changes the board revisions, which needs the revisions model.");
+    const copy = {revisions: clone(p.revisions), revisionStore: {}};
+    for (const o of ops) write(copy, o.path, o);
+    return {R, copy};
+  }
+  // The letters of the revisions applying this proposal releases: its review says Undo stops there before it applies.
+  function releasesAdded(p, proposal, select) {
+    if (!Array.isArray(proposal?.ops)) return [];
+    const after = revisionsAfter(p, proposal, select ? new Set(select) : null);
+    return after ? after.R.releasesAdded(p.revisions, after.copy.revisions) : [];
+  }
+  function checkRevisions(p, proposal, chosen) {
+    const after = revisionsAfter(p, proposal, chosen);
+    if (!after) return;
+    const {R, copy} = after;
+    R.checkHistory(p.revisions, copy.revisions);
+    R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h]) => !Object.hasOwn(p.revisionStore || {}, h))));
+  }
   function apply(p, proposal, options = {}) {
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
+    checkRevisions(p, proposal, chosen);
     const {docs, items, lib} = lookup;
     const after = (list, id, value) => {
       const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1;
@@ -643,16 +667,15 @@ globalThis.WaffleProposal = (() => {
   }
   function applyV1(p, proposal, transform, touch) {
     const checked = inspectV1(proposal, p);
-    // Group geometry updates so a single proposed transform moves wire endpoints once.
-    const updates = new Map();
-    for (const {d, i, row} of checked) { if (!updates.has(i)) updates.set(i, {d, props: {}}); updates.get(i).props[row.field] = row.after; }
-    for (const [i, {d, props}] of updates) {
-      if (["x", "y", "angle"].some(k => k in props)) {
-        if (!transform) fail("This host cannot apply proposed geometry.");
-        const moved = transform(d, i, props);
-        touch?.(d, moved); // An older host's transform may not identify its connected wires.
-      } else { Object.assign(i, props); touch?.(d, [i]); }
+    // The components of a document take their places together, so wires between them and their nets are judged once.
+    const poses = new Map();
+    for (const {d, i, row: {field, after}} of checked) {
+      if (!["x", "y", "angle"].includes(field)) { i[field] = after; touch?.(d, [i]); continue; }
+      const list = poses.get(d) || poses.set(d, new Map()).get(d);
+      list.set(i.id, {...list.get(i.id), [field]: after});
     }
+    if (poses.size && !transform) fail("This host cannot apply proposed geometry.");
+    for (const [d, list] of poses) touch?.(d, transform(d, list));
     return checked.length;
   }
 
@@ -660,7 +683,7 @@ globalThis.WaffleProposal = (() => {
   // project binding and the applicable live guards are rechecked against the live project,
   // the proposal is first applied to a copy that must pass `validate`, then applied to `p`
   // inside `edit` (one undo step) and validated again.
-  // options: {select, validate(project), edit(fn), transform(doc, item, props), trial: false | copy(p), designators: false (see check)}
+  // options: {select, validate(project), edit(fn), transform(doc, poses: Map id → {x, y, angle}) → the items it changed, trial: false | copy(p), designators: false (see check)}
   function applyChecked(p, proposal, options = {}) {
     const {select, validate, edit = fn => fn(), transform} = options;
     const v1 = proposal?.version === 1;
@@ -703,5 +726,5 @@ globalThis.WaffleProposal = (() => {
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

@@ -451,7 +451,7 @@ globalThis.WaffleComponentClasses = (() => {
           if (!name) { plus.focus(); return; }
           safe(() => {
             const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
-            host.edit(() => set(host.doc(), name, refs), undefined, classFields(host.doc()));
+            Waffle.editOrThrow(host, () => set(host.doc(), name, refs), undefined, classFields(host.doc()));
             current = {name, source: "user"}; pickerOpen = !refs.length; paint(true);
             say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
           })();
@@ -468,7 +468,7 @@ globalThis.WaffleComponentClasses = (() => {
           const doc = host.doc(), project = host.project();
           const commit = safe(() => {
             if (closed || host.doc() !== doc || host.project() !== project) return;
-            host.edit(() => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
+            Waffle.editOrThrow(host, () => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
             current = {name: value, source: "user"};
             paint(true);
           });
@@ -476,11 +476,11 @@ globalThis.WaffleComponentClasses = (() => {
             globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
           else commit();
         }
-        const deleteClass = c => safe(() => { host.edit(() => remove(host.doc(), c.name), undefined, classFields(host.doc())); current = null; paint(); })();
+        const deleteClass = c => safe(() => { Waffle.editOrThrow(host, () => remove(host.doc(), c.name), undefined, classFields(host.doc())); current = null; paint(); })();
         const copyClass = c => safe(() => {
           let name = c.name + " copy", n = 2; const taken = new Set(names(host.doc(), host.project()));
           while (taken.has(name)) name = c.name + " copy " + n++;
-          host.edit(() => set(host.doc(), name, c.members), undefined, classFields(host.doc())); current = {name, source: "user"}; paint();
+          Waffle.editOrThrow(host, () => set(host.doc(), name, c.members), undefined, classFields(host.doc())); current = {name, source: "user"}; paint();
         })();
         const selectOnPcb = c => {
           const refs = new Set(c.members);

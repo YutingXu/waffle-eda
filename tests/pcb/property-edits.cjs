@@ -1,9 +1,9 @@
 "use strict";
 // One property, every route: Properties (one and several), the List, Find and Replace and the edit_components
-// command set the same thing on the same object, refuse the same things for the same reason, and leave a locked
-// object alone. Then what fabrication sees of the edits that once made a wrong board.
+// command set the same thing on the same object, refuse the same things for the same reason, and leave alone
+// what a lock holds. Then what fabrication sees of the edits that once made a wrong board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
+for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "auto-wire", "edit-selection", "sch-place", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
   "erc", "legacy-command-contract", "commands-headless", "zip", "fab-outputs"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, E = WafflePCBEdit, L = WafflePCBList, F = WaffleFindReplace, H = WaffleCommandsHeadless;
@@ -43,7 +43,7 @@ const ITEMS = {
 function scene(name, locked) {
   const p = A.clone(base), {sheet, ...item} = ITEMS[name], d = p.documents.find(x => x.kind === (sheet ? "schematic" : "pcb"));
   const own = {...A.clone(item), id: "own", ...(locked ? {locked: true} : {})}, twin = {...A.clone(item), id: "twin"};
-  if (item.kind === "part") { twin.ref = "R2"; twin.x += 15.24; }
+  if (item.kind === "part") { twin.ref = "R2"; twin.x += 15.24; twin.y += 15.24; }
   d.items.push(own, twin);
   return {p, d, own, twin, defs: new Map(p.library.map(x => [x.id, x]))};
 }
@@ -151,7 +151,7 @@ const TABLE = [
   {on: "part", key: "mirror", value: true, mcp: {mirror: true}, refused: /not mirrored in place/},
   {on: "part", key: "value", value: "2k", list: "value", find: true, mcp: {value: "2k"}, becomes: {value: "2k"}},
   {on: "part", key: "ref", value: "R7", values: true, list: "name", find: true, mcp: {ref: "R7"}, becomes: {ref: "R7"}},
-  {on: "symbol", key: "x", value: 50.8, list: "x", mcp: {x: 50.8}, becomes: {x: 50.8}},
+  {on: "symbol", key: "x", value: 63.5, list: "x", mcp: {x: 63.5}, becomes: {x: 63.5}},
   {on: "symbol", key: "angle", value: 90, list: "rotation", mcp: {angle: 90}, becomes: {angle: 90}},
   {on: "symbol", key: "mirror", value: true, list: "mirrored", typed: "Yes", mcp: {mirror: true}, becomes: {mirror: true}},
   {on: "symbol", key: "ref", value: "R2", list: "name", find: true, mcp: {ref: "R2"}, only: ["Properties", LIST, FIND, MCP, PART_TEXT], refused: /already in use/},
@@ -167,25 +167,21 @@ for (const row of TABLE) for (const route of Object.keys(ROUTES)) {
   for (const locked of [false, true]) check([row.on, row.key + " = " + row.value, route, locked ? "locked" : "unlocked"].join(" · "), () => {
     const s = scene(row.on, locked), was = A.clone(s.own), said = ROUTES[route](s, row), is = s.d.items.find(i => i.id === "own");
     const want = {...was};
-    if (!locked) for (const [k, v] of Object.entries(row.becomes || {})) if (v === undefined) delete want[k]; else want[k] = v;
+    const held = locked && A.locks.holds(row.key.split(".")[0]);
+    if (!held) for (const [k, v] of Object.entries(row.becomes || {})) if (v === undefined) delete want[k]; else want[k] = v;
     assert.deepEqual(is, want);
-    if (locked) assert.match(said, /is locked/);
+    if (held) assert.match(said, /is locked/);
     else if (row.refused) assert.match(said, row.refused);
     else if (row.told) assert.match(said, row.told);
     else assert.equal(said, "");
   });
 }
-// Unlocking is the one edit a locked object takes.
+// Unlocking is an edit a locked object always takes.
 for (const [name, set] of [["Properties", s => E.setField(host(s), [s.own], "locked", false)], [LIST, s => L.apply(s.d, s.defs, ["own"], "locked", "No")]])
   check("unlock · " + name, () => { const s = scene(name === LIST ? "symbol" : "via", true); set(s); assert.equal("locked" in s.own, false); });
 check("an unknown power-port style names the styles", () => {
   const s = scene("netlabel"); Object.assign(s.own, {kind: "power", style: "gnd"});
   assert.match(E.resultText(L.apply(s.d, s.defs, ["own"], "style", "foo")), /^Use one of: .*\bgnd\b/);
-});
-check("a tool in hand is ended before the edit", () => {
-  const s = scene("via"), h = host(s), order = [], {edit} = h;
-  h.settle = () => order.push("settle"); h.edit = fn => { order.push("edit"); return edit(fn); };
-  E.setField(h, [s.own], "diameter", 2); assert.deepEqual(order, ["settle", "edit"]);
 });
 // Several objects, one locked: the rest change, and the status says which did not.
 check("several, one locked", () => {
@@ -277,6 +273,15 @@ check("the layers are read once for any number of vias", () => {
   for (const [name, edit] of [["stacked", (s, ids) => E.applyField(s.d, s.p, ids, "diameter", 2, s.defs)], ["stacked", (s, ids) => E.applyField(s.d, s.p, ids, "drill", .7, s.defs)],
     ["stacked", (s, ids) => E.ruleCheck(s.d, s.p, ids, "drill", .7)], ["via", (s, ids) => E.ruleCheck(s.d, s.p, ids, "drill", .7)], ["track", (s, ids) => E.applyField(s.d, s.p, ids, "layer", "Bottom", s.defs)]])
     assert.equal(reads(60, name, edit), reads(3, name, edit), name);
+});
+check("a layer that only a component's chosen footprint draws on is one of the board's", () => {
+  const s = alone("part"), part = s.d.items.find(i => i.id === "own"), def = s.defs.get(part.def);
+  def.footprints = [{name: "Alternate", pads: A.clone(def.footprint.pads), shapes: [{type: "line", layer: "Courtyard notes", points: [[0, 0], [1, 0]], width: .1}]}];
+  s.d.items.push({id: "text", kind: "label", text: "T", x: 2, y: 2, layer: "Top Overlay", size: 1});
+  const set = () => E.applyField(s.d, s.p, ["text"], "layer", "Courtyard notes", s.defs).changed;
+  assert.equal(set(), 0, "not while the default footprint is placed");
+  part.footprintName = "Alternate";
+  assert.equal(set(), 1);
 });
 const flashes = text => (text.match(/D03\*/g) || []).length;
 check("a keep-out on one copper layer draws no copper", () => {

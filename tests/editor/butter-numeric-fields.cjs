@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-for (const module of ["model", "parts", "design-query-record", "pcb-appearance", "stackup", "viastack", "pcb-edit", "rules", "project-rules", "note-fields",
+for (const module of ["model", "parts", "design-query-record", "pcb-appearance", "stackup", "viastack", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "rules", "project-rules", "note-fields",
   "calculation-intent","calculation-core","query-fields","calculation-helpers","calculation-records","calculation-graph",
   "calculation-design","calculations","numeric-fields","proposal","butter","butter-numericFields"])
   require(require("../support/app-source-paths.cjs").appFile(module+".js"));
@@ -13,6 +13,7 @@ async function main() {
   const project = A.project("Bench",[resistor]), doc = project.documents[0];
   const part = (ref,value) => ({id:A.id(),kind:"part",ref,def:resistor.id,value,x:1,y:0});
   const first = part("R1","12k"), second = part("R2","1k");
+  first.y=20;
   doc.items.push(first,second);
   const to = (id,path) => ({scope:"item",documentId:doc.id,itemId:id,path});
   const value = to(second.id,["value"]), x = to(second.id,["x"]);
@@ -44,7 +45,8 @@ async function main() {
   assert.equal((await invoke("set",{source:"10 mm",target:x})).result.diagnostic.code,"stale");
   current=true;
   second.locked=true;
-  assert.equal((await invoke("clear",{target:value})).result.diagnostic.code,"read_only");
+  assert.equal((await invoke("set",{source:"10 mm",target:x})).result.diagnostic.code,"read_only");
+  assert.equal((await invoke("inspect",{target:value})).result.writable,true,"a lock does not hold the value");
   second.locked=false;
   const clear=await invoke("clear",{target:value});
   assert.equal(clear.ops.length,1);

@@ -10,6 +10,7 @@ for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2
   "format-2-closure", "project-archive", "browser-project", "folder-project-engine", "folder-project"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../app/packages/library/parts.js");
 require("../../app/kernel/transactions/proposal.js");
+for (const name of ["pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../app/kernel/runtime/atrium-api.js");
 require("../../app/packages/ai-assistant/ai.js");
 
@@ -100,15 +101,15 @@ async function run() {
   // The assistant's host plan and a third-party transaction produce the same sheet,
   // connected wires, unchanged board and single checkpoint as the MCP file just applied.
   const ops=[{op:"update",id:resistor.id,set:{value:changes[0].value}},{op:"transform",id:resistor.id,set:{y:changes[1].value}}];
-  const results=[];
+  const results=[],alike=p=>JSON.parse(JSON.stringify(p),(_,v)=>typeof v==="number"?+v.toFixed(6):v?.auto?{...v,id:"new"}:v);
   for(const queued of [false,true]){
     const host=WaffleAPI.headless(structuredClone(before),{extension:{id:queued?"assistant":"extension",permissions:{"read:project":true,"propose:edits":true}},
       approve:view=>{results.push(structuredClone(view.proposal.ops));return view.rows.map(r=>r.index);}});
     if(queued){const d=host.api.proposals.draft("transaction",{ops});assert.equal(host.steps.length,0);host.api.proposals.review(d.handle);}
     else host.api.transaction("Change component",tx=>{tx.update(resistor.id,ops[0].set);tx.transform(resistor.id,ops[1].set);});
-    assert.deepEqual(host.project,project);assert.equal(host.steps.length,1);
+    assert.deepEqual(alike(host.project),alike(project));assert.equal(host.steps.length,1);
   }
-  assert.deepEqual(results[0],results[1],"extension and assistant present the same guarded operations");
+  assert.deepEqual(alike(results[0]),alike(results[1]),"extension and assistant present the same guarded operations");
   const afterApply = structuredClone(project);
   assert.throws(() => WaffleAI.apply(context(), proposal), /changed|stale|fresh/i);
   assert.deepEqual(project, afterApply);

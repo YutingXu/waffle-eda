@@ -338,8 +338,15 @@ globalThis.WaffleHistoryEdits = (() => {
     const libraryScope=()=>library === true ? {library:true} : {library:[...library,...moved.get(libraryOrder) || []],...(libraryOrder && {order:true})};
     const hint=precise ? () => cells?.hints ?? [...[...itemScopes].filter(([did]) => host.docById(did)).map(([did,keys]) => scopeOf(did,keys)),
       ...(library ? [libraryScope()] : []),{fields:[...projectFields]}] : undefined;
-    const changed=host.edit(cells?.apply ?? (()=>apply(p,ops,true,moved)),label,hint,{documents:[...docs],items:[...ids]});
+    const changed=host.edit(globalThis.Waffle.locks.declared("restored",cells?.apply ?? (()=>apply(p,ops,true,moved))),label,hint,{documents:[...docs],items:[...ids]});
     return {applied:changed === false ? 0 : ops.length,preserved:preserved()};
+  }
+  // The letters of the revisions this reviewed restore would release (revisions.js releasesAdded): its confirmation
+  // says Undo stops there first.
+  function releasesAdded(project, reviewed) {
+    const ops = (reviewed?.ops || []).filter(op => op.path?.[0] === "revisions");
+    if (!ops.length || !globalThis.WaffleRevisions) return [];
+    return globalThis.WaffleRevisions.releasesAdded(project.revisions, apply({revisions: clone(project.revisions)}, ops).revisions);
   }
   // One reviewed restore. Later records and the retained branch stay in the undo store.
   function reviewedRestore(host,undo,request){
@@ -356,5 +363,5 @@ globalThis.WaffleHistoryEdits = (() => {
     if(result.applied&&live?.active())live.flush?.();
     return {...result,retained:!!(result.applied&&line&&undo.preserveLine(request.anchor,line.history,line.here))};
   }
-  return Object.freeze({plan,restore,reviewedRestore});
+  return Object.freeze({plan,restore,reviewedRestore,releasesAdded});
 })();

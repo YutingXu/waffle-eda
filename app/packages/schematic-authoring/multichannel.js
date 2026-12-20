@@ -518,6 +518,7 @@ globalThis.WaffleMultichannel = (() => {
   function applySync(project, plan, touched) {
     const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
     const items = [], fields = [];
+    A().locks.automatic("synced");
     for (const u of plan.update) {const i = byId.get(u.id); if (i) {Object.assign(i, A().clone(u.set)); items.push(i);}}
     for (const i of plan.add) {const made = A().clone(i); board.items.push(made); items.push(made);}
     if (plan.rooms.length) {board.rooms ||= []; board.rooms.push(...A().clone(plan.rooms)); fields.push("rooms");}
@@ -761,6 +762,7 @@ globalThis.WaffleMultichannel = (() => {
   // objects it moved, removed and added, the board's fields (rooms, poured regions, label rows) and the
   // library definitions a flip made or refreshed (mirrored footprints).
   function applyReplicate(project, plan, defs = new Map(project.library.map(d => [d.id, d])), touched) {
+    if (!plan.options.skipLocked) A().locks.automatic("asked");
     const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
     // Every side change is a flip (replicatePlan): it makes or refreshes mirrored definitions in this edit and mirrors
     // the part's text and label rows. pre runs where the part stands; side runs at its new place.
@@ -1012,10 +1014,6 @@ globalThis.WaffleMultichannel = (() => {
       NC.menuItem("design", "mc-sync", "Update board from channels", {separator:true});
       NC.menuItem("design", "room-replicate", "Rooms: Copy room formats…", {after:"mc-sync", scope:"pcb"});
     }
-    const K = globalThis.WaffleKeymap;
-    if (K?.registerCommand) for (const [id, title, cat, key, when] of [["multichannel", "Multichannel…", "Project", null, ""],
-      ["mc-sync", "Update board from channels", "Design", "D M U", ""], ["room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]])
-      try {K.registerCommand({id:"multichannel:" + id, title, category:cat, when, action:id, defaultKeys:key ? [key] : []});} catch {}
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});

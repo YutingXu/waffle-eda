@@ -1,7 +1,7 @@
 "use strict";
 // The history dialogs do what their buttons say, through the real dialogs:
-//  - Board revisions: Release is refused in this version (tests/project/browser-release-refused.cjs drives every way
-//    in on a saved project): Release Rev A… is disabled with its reason, and Release revision… opens no release flow.
+//  - Board revisions: Enter in "Reason to release anyway" releases nothing; the chosen variants reach the checks;
+//    Release freezes Rev A.
 //  - Create Git branch (History view and History panel): Enter with an empty name says so under the field, and the
 //    field keeps the focus and what is typed; a name Git refuses keeps them too.
 //  - Resolve merge conflicts: Take ours and Take theirs put that side's value in the editor.
@@ -30,17 +30,36 @@ const act = (page, action) => page.evaluate(async action => {
 }, action);
 
 async function boardRevisions(page) {
+  // A track too thin for the board's rules, so the checks fail and ask for a reason.
+  await page.evaluate(() => {
+    const h = WaffleNavHost;
+    h.edit(() => h.doc().items.push({id: "thin-track", kind: "track", layer: "Top", width: .001, net: "", points: [[0, 0], [5, 0]]}), "Thin track");
+  });
   await act(page, "revisions");
   const dialog = page.getByRole("dialog", {name: "Board revisions", exact: true});
   await dialog.getByRole("button", {name: "Start Rev A"}).click();
-  const release = dialog.getByRole("button", {name: "Release Rev A…"});
-  assert.ok(await release.isDisabled(), "Release Rev A… is disabled");
-  assert.equal(await release.getAttribute("aria-description"), "Revisions cannot be released in this version.", "with its reason");
-  await page.keyboard.press("Escape");
-  await act(page, "revision-release");
-  await dialog.locator(".ui-notice").getByText(/^Revisions cannot be released in this version\. /).waitFor();
-  assert.equal(await dialog.getByRole("button", {name: /^Run checks/}).count(), 0, "Release revision… opens no release flow");
-  assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions?.length || 0), 0, "nothing is frozen");
+  await dialog.getByRole("button", {name: "Release Rev A…"}).click();
+  await dialog.locator("#rev-outputs").uncheck();
+  await dialog.getByRole("combobox", {name: "Variants"}).selectOption("all");
+  // The chosen variants reach the checks (WaffleRelease, loaded by the release view).
+  await page.evaluate(async () => {
+    await WaffleLazy.need("WaffleOutputJobs"); // it registers WaffleReleaseUI
+    await WaffleLazy.need("WaffleReleaseUI");
+    const R = WaffleRelease;
+    window.releaseVariants = [];
+    globalThis.WaffleRelease = {...R, preflight: (p, job, o) => { releaseVariants.push(o.variants); return R.preflight(p, job, o); }};
+  });
+  await dialog.getByRole("button", {name: "Run checks"}).click();
+  await dialog.getByRole("button", {name: "Run checks again"}).waitFor();
+  assert.deepEqual(await page.evaluate(() => releaseVariants), ["all"], "the checks run for the chosen variants");
+  const reasons = dialog.getByRole("textbox", {name: /^Reason to release despite/});
+  assert.ok(await reasons.count(), "the thin track fails a check, which asks for a reason");
+  for (const why of await reasons.all()) await why.fill("Bench board");
+  await reasons.first().press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions?.length || 0), 0, "Enter in a reason releases nothing");
+  await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
+  await page.waitForFunction(() => WaffleNavHost.project().revisions?.length === 1);
   await page.keyboard.press("Escape");
 }
 
@@ -151,7 +170,7 @@ async function run(browser) {
       } finally { await page.close(); }
     }
   } finally { await new Promise(done => server.close(done)); }
-  console.log("PASS history dialogs: release refused, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
+  console.log("PASS history dialogs: release Enter, variants, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
 }
 module.exports = run;
 if (require.main === module) (async () => {

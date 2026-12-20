@@ -119,8 +119,8 @@ globalThis.WaffleProjectArchive = (() => {
         check(row,"Missing authorised retained input: "+path);return remember(path,await original(binding,row));
       }
       const value=await read(path,{signal});
-      // An absent optional member (an unreadable import record's guessed original) is no member.
-      return value==null && ref.optional ? null : remember(path,value);
+      // An absent guessed original of an unreadable import record is no member.
+      return value==null && ref.guessed ? null : remember(path,value);
     },{signal,accelerateDigests:true,onNative,loadModels,onBinding:binding=>indexes.set(binding.ref.path,binding),
       readBatch:readBatch && (async paths=>{
         const values=await readBatch(paths,{signal});
@@ -160,6 +160,7 @@ globalThis.WaffleProjectArchive = (() => {
     await add(manifest);
     for(const member of closure.members){
       const spec=typeof member==="string"?{path:member}:member;
+      if(spec.unavailable)continue; // a revision's missing or damaged chunk pack: the ZIP carries the rest (format-2-closure.js)
       await add(logicalMember(spec.path),spec);
     }
     await add(side().IGNORE);

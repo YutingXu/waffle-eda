@@ -254,6 +254,18 @@ function synthetic(count, pitch = 1) {
   const w = cols * 4.2 * pitch + 4, h = Math.ceil(count / cols) * 3.4 * pitch + 4;
   return {kind: "pcb", grid: .25, items, outline: [[0, 0], [w, 0], [w, h], [0, h]]};
 }
+test("a locked part's designator stays, the others keep clear of it, and the plan counts it", () => {
+  const doc = A.sheet("pcb", "Locked"), catalogued = [...catalogue.values()].find(d => d.footprint?.pads?.length === 2).id;
+  doc.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  doc.items = [part(catalogued, 10, 10), part(catalogued, 14, 10, 0, {locked: true}), part(catalogued, 18, 10)];
+  const before = JSON.stringify(doc.items[1]), plan = D.plan(doc, catalogue, {});
+  assert.deepEqual(plan.moves.map(m => m.id).filter(id => id === doc.items[1].id), []);
+  assert.equal(plan.locked, 1);
+  D.apply(doc, plan);
+  assert.equal(JSON.stringify(doc.items[1]), before);
+  verify({...doc, items: doc.items.filter(i => !i.locked)}, catalogue);
+});
+
 test("1,500-part synthetic board under 100 ms", () => {
   const doc = synthetic(1500);
   D.plan(doc, catalogue); // warm the JIT

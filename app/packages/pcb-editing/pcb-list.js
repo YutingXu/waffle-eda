@@ -21,16 +21,8 @@ globalThis.WafflePCBList = (() => {
   const NAMED = new Set(["label", "netlabel", "power", "port", "offsheet", "text", "textframe", "note", "directive", "compilemask", "blanket"]);
   const PLACED = ["netlabel", "power", "port", "offsheet", "text", "textframe", "note", "busentry", "noerc", "directive", "junction", "sheetsymbol", "harnessconnector", "image", "compilemask", "blanket"];
   const SIZED_KINDS = ["sheetsymbol", "harnessconnector", "textframe", "note", "image", "compilemask", "blanket"];
-  const PCB_ROTATABLE = ["part", "pad", "label"];
   const ROTATABLE = ["part", "pad", "label", "netlabel", "port", "offsheet", "busentry", "directive", "image"];
-  const canRotate = (i, doc) => {
-    if (!i) return false;
-    if (doc?.kind === "pcb") return PCB_ROTATABLE.includes(i.kind);
-    if (i.kind === "part" || i.kind === "label" || i.kind === "netlabel") return true;
-    if (i.kind === "pad") return doc?.kind !== "schematic";
-    if (i.kind === "power") return false;
-    return globalThis.WaffleSchObjects?.rotatable ? WaffleSchObjects.rotatable(i) : (i.kind === "image" && !!i.asset) || ["port", "offsheet", "busentry"].includes(i.kind);
-  };
+  const canRotate = (i, doc) => globalThis.WafflePCBEdit.canRotate(i, doc);
   const parseBool = raw => /^(1|y|yes|true|t|on)$/i.test(raw) ? true : /^(0|n|no|false|f|off)$/i.test(raw) ? false : null;
   const schNetOf = (i, doc, ctx) => doc?.kind !== "schematic" ? "" : i.kind === "bus" ? (i.net || "") : A().itemNet(doc, i, ctx?.nets);
 
@@ -411,7 +403,6 @@ globalThis.WafflePCBList = (() => {
     const cur = host.doc(), rowsList = targets.map(t => typeof t === "string" ? {doc: cur, docId: cur.id, id: t} : {doc: t.doc || (t.docId === cur.id ? cur : null), ...t});
     const told = () => globalThis.WafflePCBEdit.resultText(res);
     let res = null;
-    host.settle?.();
     try {
       host.edit(() => {
         res = applyAcross(host.project?.(), host.defs(), rowsList, field, text, {unit: host.units()});
@@ -434,7 +425,6 @@ globalThis.WafflePCBList = (() => {
     const docs = new Map((host.project?.()?.documents || [host.doc()]).map(d => [d.id, d])), touchedByDoc = new Map();
     const res = {changed: 0, skipped: [], notes: []}, told = () => globalThis.WafflePCBEdit.resultText(res);
     let failed = 0;
-    host.settle?.();
     try {
       host.edit(() => {
         lines.forEach((v, k) => {

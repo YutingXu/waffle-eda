@@ -145,11 +145,13 @@ globalThis.WaffleIntelUI = (() => {
   }
   /** @param {{title?:string, source:string, rows:()=>any[], total?:number, steps?:{title:string, state:string, result?:string,
    *   changes?:number}[], note?:string, applyLabel?:string, apply:()=>Promise<number>}} options */
-  async function review({title = "Review changes", source, rows, steps, note, applyLabel, apply}) {
+  // warning: what applying it cannot take back (a release, which Undo does not cross), shown before the changes.
+  async function review({title = "Review changes", source, rows, steps, note, warning, applyLabel, apply}) {
     await kit();
     let checked = [], problem = null;
     try { checked = rows(); } catch (error) { problem = error; }
     const shown = checked.slice(0, 200), parts = [];
+    if (warning) parts.push(K.notice({tone:"warning", text:warning}));
     // Each step holds the rows it made, in order (a step made `changes` operations); without steps, one list.
     if (steps) {
       let at = 0;

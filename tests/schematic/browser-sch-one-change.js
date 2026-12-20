@@ -33,7 +33,7 @@ module.exports = async function oneChange(browser) {
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-    await page.evaluate(() => WaffleLazy.need(["WaffleSchPlace", "WaffleSchHarness", "WafflePastePlan", "WaffleGuides", "WafflePCBEdit", "WaffleSchObjectTools", "WaffleWireEdit", "WaffleERC", "WaffleLiveSchematic", "WaffleKeymapPresets"]));
+    await page.evaluate(() => WaffleLazy.need(["WaffleSchPlace", "WaffleSchHarness", "WafflePastePlan", "WaffleGuides", "WafflePCBEdit", "WaffleSchObjectTools", "WaffleWireEdit", "WaffleERC", "WaffleLiveSchematic", "WaffleKeymapPresets", "WafflePCBList"]));
     await page.evaluate(() => {WaffleKeymap.setPreset("altium"); WaffleNavHost.on("change", d => {if (!d?.source) __count.edits++;});});
     const open = (items, ids) => page.evaluate(async ({items, ids, defs, grid}) => {
       const h = WaffleNavHost, p = Waffle.project("One change", defs), doc = p.documents.find(d => d.kind === "schematic");
@@ -65,7 +65,18 @@ module.exports = async function oneChange(browser) {
       await move(to); await page.mouse.up(); await page.waitForTimeout(60);
     };
     const place = async () => {await page.waitForFunction(() => WaffleNavHost.tool() === "paste"); await move(at(40, 22)); await page.mouse.down(); await page.mouse.up(); await page.keyboard.press("Escape");};
+    const row = label => page.locator(`#inspector [aria-label^="${label}"]:visible`).first();
+    const fill = async (label, value) => {await row(label).fill(value); await row(label).press("Enter"); await page.waitForTimeout(40);};
+    const list = async (column, value) => {
+      await page.evaluate(() => WafflePCBList.open({scope:"selection"}));
+      await page.locator('.pl-panel [aria-label="Field to set"]').selectOption(column);
+      await page.locator('.pl-panel [aria-label="New value"]').fill(value);
+      await page.locator(".pl-apply").click();
+      await page.evaluate(() => WafflePCBList.toggle(false));
+    };
     const EDITS = {
+      "typed rotation":[["a"], () => fill("Rotation (", "90")], "typed Y":[["b"], () => fill("Y (", String(14 * G))], "typed mirror":[["a"], () => row("Mirrored").click()],
+      "Y of three in the List":[PARTS, () => list("y", String(14 * G))],
       rotate:[IDS, () => act("rotate")], mirror:[IDS, () => act("mirror-x")], "align-bottom":[PARTS, () => act("align-bottom")], "distribute-h":[PARTS, () => act("distribute-h")],
       nudge:[IDS, () => nudge(0, 1)], drag:[IDS, () => drag(at(10, 10), at(13, 14))], "drag with a turn":[IDS, () => drag(at(10, 10), at(13, 14), () => page.keyboard.press("Space"))],
       delete:[IDS, () => act("delete")], duplicate:[IDS, async () => {await act("duplicate"); await place();}],
@@ -106,6 +117,14 @@ module.exports = async function oneChange(browser) {
     check((await item("c")).y === 10 * G && (await item("b")).y === 14 * G, "b and c are at " + (await item("b")).y / G + " and " + (await item("c")).y / G);
     check(/^1 object moved, B left in place: B.1 and B.2 would be joined\.$/.test(after.status), "says " + after.status);
     check(after.steps === 1, after.steps + " undo steps");
+
+    what = "a typed place on another net";
+    await open([part("a", 10, 10), part("b", 10, 20), wire("w", [12, 10], [20, 10]), wire("x", [12, 20], [20, 20])], ["a"]);
+    await fill("Y (", String(20 * G));
+    after = await state();
+    check(after.steps === 0 && (await item("a")).y === 10 * G, after.steps + " undo steps, a is at " + (await item("a")).y / G);
+    check(/^Nothing moved: .*would be joined\.$/.test(after.status), "says " + after.status);
+    check(+(await row("Y (").inputValue()) === 10 * G, "the field shows " + await row("Y (").inputValue());
 
     what = "a nudge past a wire";
     await open([part("a", 10, 11), part("t", 22, 13), wire("x", [12, 12], [12, 13], [20, 13])], ["a"]);

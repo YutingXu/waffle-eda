@@ -1952,8 +1952,10 @@ globalThis.WaffleDiff = (() => {
     keyedDiff(before.layoutBlocks, after.layoutBlocks, "block", "Layout block", "pcb", "mechanical", null, push, o);
     keyedDiff(before.ruleSets?.sets || (Array.isArray(before.ruleSets) ? before.ruleSets : null), after.ruleSets?.sets || (Array.isArray(after.ruleSets) ? after.ruleSets : null), "ruleSet", "Rule set", "rules", "mechanical", null, push, o);
     // The native reader's compatibility notice describes opaque owners. Git history
-    // reports their byte changes independently of the modeled electrical diff.
-    const projectSkip = new Set(["documents", "library", "rules", "variants", "layoutBlocks", "ruleSets", ...(globalThis.WaffleSignals ? ["signals"] : []), ...(globalThis.WaffleWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", ...(o.ignoreMetadata ? ["importNotes"] : [])]);
+    // reports their byte changes independently of the modeled electrical diff. The board revisions and their chunks
+    // are the design's history, not the design (revisions.js META): a revision compared with the working project
+    // shows what the design changed.
+    const projectSkip = new Set(["documents", "library", "rules", "variants", "layoutBlocks", "ruleSets", ...(globalThis.WaffleSignals ? ["signals"] : []), ...(globalThis.WaffleWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", "revisions", "revisionStore", ...(o.ignoreMetadata ? ["importNotes"] : [])]);
     // 3D models stored once (project.blobs, keyed by SHA-256): one line per model, never the STEP text.
     {
       const ba = plain(before.blobs) ? before.blobs : {}, bb = plain(after.blobs) ? after.blobs : {};

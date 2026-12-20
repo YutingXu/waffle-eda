@@ -73,6 +73,8 @@ module.exports.respond = async input => {
   if (input.question.startsWith("Hold")) { await new Promise(resolve => setTimeout(resolve, 10000)); return {type:"answer", text:"Late."}; }
   if (input.question.startsWith("Rename")) return {type:"answer", text:"R1 could carry its tolerance in the value.",
     suggestion:{componentId:input.context.selection[0], field:"value", value:"10k 1%"}};
+  if (input.question.startsWith("Move")) return {type:"answer", text:"R1 sits better further left.",
+    suggestion:{componentId:input.context.selection[0], field:"x", value:"left"}};
   if (input.question.startsWith("Fail")) return {type:"nonsense"};
   const reply = await answer(input);
   if (reply.type === "answer" && reply.citations?.length) reply.text = "The board has " + reply.citations.length +

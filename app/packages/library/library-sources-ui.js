@@ -302,7 +302,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       const defs = chosen(), project = ctx.currentProject ? ctx.currentProject() : ctx.project;
       try {
         if (owner !== project || revision !== ctx.revision?.()) throw Error("The project changed. Reopen Import library files.");
-        ctx.edit(() => {
+        Waffle.editOrThrow(ctx, () => {
           const kept = new Set();
           for (const def of defs) { project.library.push(def); globalThis.WaffleLibraryStore?.hoist(project, def); kept.add(def.id); }
           if (componentFamilies.length && globalThis.WaffleComponentFamilies) {

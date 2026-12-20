@@ -6,16 +6,13 @@ globalThis.WaffleKeymapPresets = (() => {
   const K=globalThis.WaffleKeymap,b=(key,when="",extra)=>({key,when,...extra});
   const G=K.sharedGroups;
   // Commands only the Allegro-like and Modern (Mac) presets bind, registered here so the eager keymap.js stays small:
-  // Save As, Done / Cancel and the command line (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
-  const NEW_COMMANDS=[["save-as","Save as…","File"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
-    ["command-bar","Coordinate entry (x X Y, ix, iy)…","Edit","Coordinate entry"],
-    ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab"])];
-  for(const [id,title,category,short] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,...(short?{short}:{})});
+  // Save As, Done / Cancel (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
+  const NEW_COMMANDS=[["save-as","Save as…","File","","views"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
+    ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab","views"])];
+  for(const [id,title,category,short,reach] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,reach,...(short?{short}:{})});
   {
     const L=globalThis.WaffleLazy;
-    L?.register?.("WaffleCommandBar",{scripts:["packages/editor-tools/command-bar.js"]},["command-bar","escape-done","escape-cancel"]);
     L?.register?.("WaffleVSKeys",{scripts:["packages/onboarding-compat/vscode-keys.js"],css:["packages/onboarding-compat/vscode-keys.css"],deps:["WaffleUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
-    if(globalThis.document&&!globalThis.WaffleCommandBar)globalThis.WaffleNavCommon?.menuItem?.("edit","command-bar","Coordinate entry…",{after:"goto-location"});
   }
   // [keys, command, when, hint label, any Shift] in hint order.
   const CLASSIC=[
@@ -49,7 +46,7 @@ globalThis.WaffleKeymapPresets = (() => {
       return [[K,"cursor-"+d,"canvas"],["Shift+"+K,"cursor-"+d+"-10","canvas"]];}),
     ...G.deleteZoom,
     ["L","flip-side","pcb && (carrying || view3d && selection)"],["L","view-config","pcb && !placing && !carrying && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Ctrl+F","flip-board","pcb && canvas"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
-    ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing"],["R","rotate","!moving"],["R","rotate-cw","moving && rotatable"],
+    ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing && !dragging && !sticky"],["R","rotate","!moving"],["R","rotate-cw","moving && rotatable"],
     ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],["+","zoom-in"],["-","zoom-out"]
   ];
   K.definePreset("classic",{title:"Waffle Classic",table:CLASSIC});
@@ -62,6 +59,8 @@ globalThis.WaffleKeymapPresets = (() => {
       "move-object":[b("M","!placing")],deselect:[],measure:[b("Mod+Shift+M")],"measure-primitives":[],fit:[b("Home")],"fit-objects":[b("Mod+Home")],
       "zoom-in":[b("+")],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
       "grid-next":[b("N","!routing")],"grid-prev":[b("Shift+N","!routing")],"grid-picker":[],"toggle-units":[b("Mod+U")],
+      // KiCad flips with F; Classic's L stays while something is on the cursor.
+      "flip-side":[...CLASSIC.filter(r=>r[1]==="flip-side").map(([key,,when])=>b(key,when)),b("F","pcb && !view3d && (selection || carrying)")],
       "swap-components":[b("Alt+S"),b("Mod+Alt+S")],cheatsheet:[b("Mod+?"),b("Mod+Shift+/")],unrouted:[],"goto-object":[],"goto-location":[],"command-palette":[b("Mod+Shift+P"),b("F1")]
     }});
   // VS Code-like: VS Code meanings everywhere, built on the Altium-style default (which already has
@@ -216,7 +215,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Tab","tool-properties","canvas && canProperties"],
     ["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],["3","length-gap-down","tuning"],["4","length-gap-up","tuning"],
     [",","length-miter-down","tuning"],[".","length-miter-up","tuning"],["Tab","length-properties","tuning"],["[","length-rounding-down","tuning"],["]","length-rounding-up","tuning"],
-    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky) && !canProperties && !tuning"],
+    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky || placing) && !canProperties && !tuning"],
     // Arrows nudge the selection (Figma), step the cursor while placing, and pan the view otherwise. Space held pans (Figma).
     ...["left","right","up","down"].flatMap(d=>{const A=d[0].toUpperCase()+d.slice(1);
       return [[A,"nudge-"+d,"canvas && "+SEL],["Shift+"+A,"nudge-"+d+"-10","canvas && "+SEL],[A,"cursor-"+d,"canvas && placing"],["Shift+"+A,"cursor-"+d+"-10","canvas && placing"],

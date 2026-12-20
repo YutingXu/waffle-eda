@@ -3,15 +3,23 @@
 // Accelerator letters are separate keystrokes. Keep their state until a command,
 // an unrelated key, a pointer interaction, or a change of editor resolves them.
 globalThis.WaffleEditorKeys = (() => {
-  const KM=globalThis.WaffleKeymap,PRINT=new Set(["print","export-pdf"]);
+  const KM=globalThis.WaffleKeymap,{REACH}=KM;
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
-  const modalHistory=({command:{action}})=>action==="undo"||action==="redo"||PRINT.has(action);
-  const DOC_VIEW_GLOBAL=new Set(["open","new","save","save-all","save-as","quick-open","command-palette","print","export-pdf",
-    "focus-part-next","focus-part-prev","focus-pane-next","focus-pane-prev","focus-pane-other","close-document","reopen-document",
-    "doc-next","doc-prev","toggle-left","toggle-right","focus-projects","focus-extensions","extensions","toggle-console","scripting-console",
-    "messages","zen-mode","keyboard-shortcuts","shortcuts","history","theme-picker","split-toggle","split-counterpart","split-close","cheatsheet"]);
-  const docViewAccept=({command:{id,action}})=>DOC_VIEW_GLOBAL.has(id)||DOC_VIEW_GLOBAL.has(action);
+  // The docked panel a control is in. Properties shows the selection itself, so its keys are the drawing's.
+  const panelOf=el=>el?.closest?.('[data-dock-panel]:not([data-dock-panel="properties"])')||null;
+  // The one focus rule: where the keyboard is, and the commands whose `reach` (keymap.js) takes their keys there.
+  function placeOf(e,s){
+    const el=e.target;
+    if(s.modal)return REACH.dialogs;
+    if(isForm(el))return REACH.fields;
+    if(s.docView)return REACH.views;
+    if(s.docked)return REACH.tools;
+    // A row that has just selected its object on the board (s.picked) and a grid that edits the design act on the drawing.
+    return !s.canvas&&!s.picked&&!ownsHistory(el)&&panelOf(el)?REACH.lists:REACH.drawing;
+  }
+  // A design table inside a dialog keeps undo and redo.
+  const acceptIn=(place,history)=>({command:{reach,action}})=>reach>=place||history&&(action==="undo"||action==="redo");
   // Dispatch runs through WaffleKeymap's compiled table: one Map lookup per key, then the
   // first binding whose context passes. A live sequence prefix wins over a single key.
   function create(run,hint,passThrough=null){
@@ -37,11 +45,9 @@ globalThis.WaffleEditorKeys = (() => {
         const lead=KM.leadOf?.(n,s,canvas,accept);if(lead)invokeLead(lead,n,s,canvas);}
       return true;
     }
-    function formBinding(e,s,t,k){
-      if(k<0)return null;
-      const n=t.root.get(k*16+KM.eventMask(e,k));
-      if(n)for(const rec of n.bindings)if((PRINT.has(rec.command.action)||!s.modal&&rec.inForms)&&rec.test(s,false))return {n,rec};
-      return null;
+    function formBinding(e,s,t,k,accept){
+      const n=k<0?null:KM.nodeFor(t.root,e,s,false,accept),rec=n&&KM.firstPass(n.bindings,s,false,accept);
+      return rec?{n,rec}:null;
     }
     // Preserve normal text editing while a saved preset loads. Possible in-form shortcuts
     // include a saved custom binding and the primary modified letters used by other presets.
@@ -49,25 +55,22 @@ globalThis.WaffleEditorKeys = (() => {
       if(e.defaultPrevented||e.isComposing||e.key==="Process"||!e.key)return false;
       const k=KM.eventKey(e);
       if(k<0)return false;
-      if(s.modal&&ownsHistory(e.target)){
-        const n=KM.table().root.get(k*16+KM.eventMask(e,k));
-        return !!n&&KM.live(n,s,false,modalHistory);
-      }
-      if(s.modal||isForm(e.target)){
-        if(formBinding(e,s,KM.table(),k))return true;
+      const place=placeOf(e,s),history=s.modal&&ownsHistory(e.target),accept=acceptIn(place,history);
+      if(place>=REACH.fields&&!history){
+        if(formBinding(e,s,KM.table(),k,accept))return true;
         return !s.modal&&(e.metaKey||!KM.mac&&e.ctrlKey)&&!e.altKey&&/^[a-z]$/i.test(e.key)&&!/[acvxyz]/i.test(e.key);
       }
       const m=KM.eventMask(e,k),canvas=!!(!s.docView&&(s.canvas||e.target?.tagName==="BODY"));
-      if(s.docView){
-        const n=KM.table().root.get(k*16+m);
-        return !!n&&KM.live(n,s,false,docViewAccept);
+      if(place>=REACH.tools){
+        const n=KM.nodeFor(KM.table().root,e,s,false,accept);
+        return !!n&&KM.live(n,s,false,accept);
       }
       if(k===SPACE&&!canvas&&e.target?.closest?.("button,summary,[role=button]"))return false;
       // Let native controls keep their focus and activation keys unless the map owns them.
       const tab=e.key==="Tab"&&!(m&MODS)&&!s.canProperties&&!s.tuning&&!s.dragging&&!s.sticky;
       const activate=k===KM.ENTER&&!canvas&&e.target?.closest?.("a[href],button,summary,[role=button],[role^=menuitem]");
       if(!tab&&!activate)return true;
-      const n=KM.table().root.get(k*16+m);
+      const n=KM.nodeFor(KM.table().root,e,s,canvas);
       return !!n&&KM.live(n,s,canvas);
     }
     function sameBindings(before,after){
@@ -79,12 +82,12 @@ globalThis.WaffleEditorKeys = (() => {
     }
     function handle(e,s){
       if(e.defaultPrevented || e.isComposing || e.key==="Process" || !e.key)return false;
-      const t=KM.table(),k=KM.eventKey(e),histModal=s.modal&&ownsHistory(e.target);
-      if(!histModal&&(s.modal||isForm(e.target))){
+      const t=KM.table(),k=KM.eventKey(e),place=placeOf(e,s),history=s.modal&&ownsHistory(e.target),accept=acceptIn(place,history);
+      if(place>=REACH.fields&&!history){
         clear();
         // Save commits the active inspector field. Text editing retains native undo/clipboard handling.
         // Print also runs over dialogs and fields: it prints the dialog's report (editor.js printTarget).
-        const found=formBinding(e,s,t,k);
+        const found=formBinding(e,s,t,k,accept);
         if(found){
           const {n,rec}=found;
           e.preventDefault();
@@ -94,7 +97,6 @@ globalThis.WaffleEditorKeys = (() => {
         return false;
       }
       if(k===MODIFIER)return false;
-      const accept=histModal?modalHistory:s.docView?docViewAccept:undefined;
       const m=k>=0?KM.eventMask(e,k):0,canvas=!!(!s.docView&&(s.canvas || e.target?.tagName==="BODY"));
       if(owner!==s.documentId)clear();
       else if(prefix&&ownerTable!==t){
@@ -107,7 +109,7 @@ globalThis.WaffleEditorKeys = (() => {
       }
       if(prefix){
         if(e.repeat && !e.shiftKey && !(m&MODS)){e.preventDefault();return true;}
-        const child=k>=0&&prefix.children.get(k*16+m);
+        const child=k>=0&&KM.nodeFor(prefix.children,e,s,canvas,accept);
         if(child && KM.live(child,s,canvas,accept)){
           if(KM.isPrefix(child,s,canvas,accept))return begin(e,s,canvas,child,t,accept);
           const rec=KM.firstPass(child.bindings,s,canvas,accept);
@@ -121,10 +123,11 @@ globalThis.WaffleEditorKeys = (() => {
       }
       if(k<0)return false;
       if(k===SPACE && !canvas && e.target?.closest?.("button,summary,[role=button]"))return false;
-      const n=t.root.get(k*16+m);
+      const n=KM.nodeFor(t.root,e,s,canvas,accept);
       if(!n)return false;
       if(KM.isPrefix(n,s,canvas,accept))return begin(e,s,canvas,n,t,accept);
       const rec=KM.firstPass(n.bindings,s,canvas,accept);
+      if(!rec&&place===REACH.lists&&KM.firstPass(n.bindings,s,canvas))run("drawing-only");
       return rec?fire(e,rec):false;
     }
     return {clear,handle,waitsForPreset};
@@ -139,5 +142,5 @@ globalThis.WaffleEditorKeys = (() => {
     },e=>host?.info?.(e.message));
   }
   const gridPicker=(current,customFirst,apply,opt={})=>showDialog(ui=>ui.gridPicker(current,customFirst,apply,opt));
-  return {create,gridPicker,ownsHistory};
+  return {create,gridPicker,ownsHistory,panelOf};
 })();

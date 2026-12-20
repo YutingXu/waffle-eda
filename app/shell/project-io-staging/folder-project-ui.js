@@ -160,10 +160,12 @@ globalThis.WaffleFolderProjectUI = (() => {
   }
   function installDraft(project,bundle,separate) {
     if (bundle.header.settings) {
-      const structural = new Set(["documents","library","blobs","layoutBlocks"]);
+      // A draft keeps only the frozen revisions' chunks no saved pack holds: they join the store the folder read.
+      const structural = new Set(["documents","library","blobs","layoutBlocks","revisionStore","revisionsUnavailable","revisionAssets"]);
       const next = bundle.header.settings.value;
       for (const k of Object.keys(project)) if (!structural.has(k) && !(k in next)) delete project[k];
       for (const [k,v] of Object.entries(next)) if (!structural.has(k)) project[k] = v;
+      if (next.revisionStore) project.revisionStore = {...project.revisionStore,...next.revisionStore};
       // A draft can contain a full layout block list in settings. Explicit owner rows then apply over it.
       if (Array.isArray(next.layoutBlocks)) project.layoutBlocks = clone(next.layoutBlocks);
     }
@@ -182,17 +184,32 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     if (separate) project.name += " (Recovered copy)";
   }
+  // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
+  // frozen copy is gone is left out with a note (revisions.js recover).
+  function recoverRevisions(host,project,saved) {
+    const R = globalThis.WaffleRevisions;
+    if (!R || !project.revisions && !saved.length) return;
+    const left = R.recover(project,saved);
+    if (left.length) host.info?.("Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
+      " frozen copy is no longer in the folder or the draft. The other changes are recovered.");
+  }
   async function restoreDraft(ctx,{bundle,separate,session,copy}) {
     if (ctx.session() !== session) return false;
     const host = ctx.host();
     if (!separate) {
-      atomicEdit(session,() => host.edit(() => installDraft(session.project,bundle,false),"Restore private draft",host.touchedAll));
+      if (session.project.revisions || bundle.header.settings?.value?.revisions) await session.revisionStore();
+      if (ctx.session() !== session) return false;
+      atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
+        installDraft(session.project,bundle,false);
+        recoverRevisions(host,session.project,session.savedRevisions?.() ?? []);
+      }),"Restore private draft",host.touchedAll));
       return true;
     }
     // The folder remains the source of the saved version. This copy has no file target until its
     // owner selects one. Preserve verified originals for its ordinary Save As path.
-    const {project,binary} = copy;
+    const {project,binary,savedRevisions} = copy;
     installDraft(project,bundle,true);
+    recoverRevisions(host,project,savedRevisions ?? []);
     for (const doc of project.documents) for (const item of doc.items || []) if (item.kind === "image" && item.asset) {
       const data = binary.get("assets/"+item.asset.sha256);
       if (data) item.src = "data:"+item.asset.mediaType+";base64,"+data;
@@ -292,6 +309,10 @@ globalThis.WaffleFolderProjectUI = (() => {
         restoreDraft:options => restoreDraft(ctx,options),
         installDefinitions(project,apply,ids) {
           if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
+        },
+        // The frozen revisions' chunks read on demand: the saved state, not an edit.
+        installRevisions(project,apply) {
+          if (ctx.project() === project) U.reconcile(project,apply,{fields:["revisionStore"]}); else apply();
         },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
@@ -457,7 +478,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     });
   }
   function revertOwner(session,id,host) {
-    return session.discardDocument(id,previous => host.edit(() => updateInPlace(host.docById(id),previous),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
+    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => updateInPlace(host.docById(id),previous)),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
   }
   function restoreView(session, views) {
     for (const [id, v] of Object.entries(session.localState.cameras || {})) {

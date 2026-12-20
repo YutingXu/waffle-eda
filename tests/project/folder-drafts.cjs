@@ -58,6 +58,40 @@ async function restoreLayoutBlocks() {
     assert.equal(WaffleFormat2Model.block(reopened).name,"Edited block");
   }
 }
+// Review of #577, P2: a recovery is never blocked by board revisions. A draft holds the chunks no saved pack held when
+// it was written; if the folder has since lost them (another window undid a release and saved), the draft's revision
+// whose chunks are gone is left out with a note, the folder's saved revisions stay as saved, and the rest saves.
+async function recoverRevisions() {
+  for (const m of ["i18n","model","source-file","sexpr","zip","format-2-models","zipjs-deflate","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const A=Waffle, RV=WaffleRevisions, previous=globalThis.WaffleFolderProject;
+  // Saved: Rev A released. The draft: Rev A obsolete, Rev B released, its chunks partly in the draft.
+  const saved=A.project("Draft revisions"); saved.id="p1";
+  RV.start(saved,{letter:"A",date:"2026-12-01"}); RV.freeze(saved,{date:"2026-12-01",time:1});
+  const drafted=A.clone(saved);
+  RV.setStatus(drafted,"A","obsolete");
+  RV.newFrom(drafted,null,{date:"2026-12-02"}); drafted.documents[1].items.push({id:"t1",kind:"track",points:[[0,0],[5,0]],width:.2,layer:"Top",net:"N"});
+  RV.freeze(drafted,{date:"2026-12-02",time:2});
+  const savedRevisions=A.clone(saved.revisions);
+  for (const [lost,why] of [[false,"the draft holds Rev B's chunks"],[true,"Rev B's chunks are gone"]]) {
+    const {documents,library,blobs,revisionStore,...settings}=A.clone(drafted);
+    const chunks=Object.fromEntries(Object.entries(revisionStore).filter(([h])=>!saved.revisionStore[h]));
+    if (lost) for (const h of Object.keys(chunks).slice(0,1)) delete chunks[h];
+    const bundle={header:{settings:{value:{...settings,revisionStore:chunks}}},rows:[],originals:[]};
+    const project=A.clone(saved), session={project,savedRevisions:()=>A.clone(savedRevisions),revisionStore:async()=>project.revisionStore};
+    let restore; const notes=[];
+    globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
+    const host={edit:fn=>fn(),info:m=>notes.push(m),replaceProject:async()=>true,markUnsaved(){}};
+    try { await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/); }
+    finally {globalThis.WaffleFolderProject=previous;}
+    assert.equal(await restore({separate:false,session,bundle}),true,why);
+    assert.deepEqual(project.revisions.map(r=>r.letter+" "+r.status),lost?["A obsolete"]:["A obsolete","B released"],why);
+    assert.equal(RV.canon({...project.revisions[0],status:"released"}),RV.canon(savedRevisions[0]),why+": Rev A is the saved one, only its status changed");
+    assert.deepEqual(notes,lost?["Recovered without Rev B: its frozen copy is no longer in the folder or the draft. The other changes are recovered."]:[],why);
+    RV.packPlan(project,[]); // the recovered project saves
+    WaffleFormat2Model.fromEditor(project);
+  }
+}
 async function main() {
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const recording = WaffleDiagnostics.startPerformance();
@@ -161,6 +195,7 @@ async function main() {
   }
   recording.stop();
   await restoreLayoutBlocks();
+  await recoverRevisions();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
 module.exports = {shelf};
