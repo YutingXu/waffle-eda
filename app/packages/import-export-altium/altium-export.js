@@ -1265,18 +1265,18 @@ globalThis.WaffleAltiumExport = (() => {
       counts.bodies3d = (counts.bodies3d || 0) + 1;
     }
     const nativeAssets = new WeakMap();
-    function nativeModelBody(m3, fp, def, i, box) {
+    function nativeModelBody(m3, pose, fp, def, i, box) {
       const resolved = AR.resolveStepModel(m3, project);
       if (!resolved || resolved.corrupt) {
         report(resolved?.corrupt ? "A component's STEP model payload was corrupt and omitted." : "A component's STEP model payload was unavailable and omitted.");
         return null;
       }
       const side = i.layer === "Bottom" ? "Bottom" : "Top";
-      const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
-      const rot3 = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
+      const off = Array.isArray(pose.offset) ? pose.offset : [0, 0, 0];
+      const rot3 = Array.isArray(pose.rotation) ? pose.rotation : [0, 0, 0];
       const ox = Number(off[0]) || 0, oy = Number(off[1]) || 0, oz = Number(off[2]) || 0;
       let bx = ox, by = side === "Bottom" ? oy : -oy, bodyAngle = 0;
-      if (Atr.pcbMirror.modelTurned(i, def, m3)) { bx = -bx; by = -by; bodyAngle = 180; }
+      if (side === "Bottom" && pose.flip === "y") { bx = -ox; by = -oy; bodyAngle = 180; }
       if (i.mirror === true) bx = -bx;
       const x0 = box[0], y0 = box[1], x1 = box[2] > box[0] ? box[2] : box[0] + 1, y1 = box[3] > box[1] ? box[3] : box[1] + 1;
       const height = Number(i.height) || Number(m3.height) || Number(fp?.height) || Number(def?.height) || 1;
@@ -1320,8 +1320,8 @@ globalThis.WaffleAltiumExport = (() => {
         if (partBodies?.length) {
           for (const b of partBodies) componentBody(b, id, i, i.bodies3d?.length ? doc : fp);
         } else {
-          const m3 = i.model3d || ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp.model3d;
-          const synthetic = m3 && nativeModelBody(m3, fp, def, i, box);
+          const base = ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp.model3d, m3 = Atr.pcbMirror.modelHolder(i, base);
+          const synthetic = m3 && nativeModelBody(m3, Atr.pcbMirror.modelOn(i, def, base, defs), fp, def, i, box);
           if (synthetic) componentBody(synthetic, id, i, doc);
         }
         // Keep the component's text objects even when their visibility is off.
@@ -1614,7 +1614,7 @@ globalThis.WaffleAltiumExport = (() => {
           const def = defs.get(item.def), fp = Atr.placedFootprint(defs, item, d);
           if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
           if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
-            const m3 = item.model3d || ((!def?.footprint || Atr.resolveFootprint(def, item) === def.footprint) ? def?.model3d : null) || fp?.model3d;
+            const m3 = Atr.pcbMirror.modelHolder(item, ((!def?.footprint || Atr.resolveFootprint(def, item) === def.footprint) ? def?.model3d : null) || fp?.model3d);
             if (m3 && !modelFiles.has(m3)) {
               const resolved = AR.resolveStepModel(m3, project);
               if (resolved?.corrupt) {

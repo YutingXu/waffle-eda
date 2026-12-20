@@ -186,6 +186,8 @@ interface WaffleModelAPI {
   terminalId(owner: string, pin: {id?: unknown}, number: string, occurrence: number): string;
   similarProperties(reference: readonly {key: string; value: unknown}[], criteria: Record<string, unknown>): (read: (key: string) => unknown) => boolean;
   definitionGeometry<T>(definition: T): T;
+  /** Whether two plain values hold the same fields and numbers, in any order of the fields. */
+  sameGeometry(a: unknown, b: unknown): boolean;
   pcbMirror: {
     layer(name: string | null | undefined, inner?: number): string | null | undefined;
     /** Whether a text's lettering is drawn mirrored: its own choice, else as its side reads. */
@@ -206,8 +208,16 @@ interface WaffleModelAPI {
     bodyFlipped(part: {layer?: string} | null | undefined, body: {ownerSide?: string}): boolean;
     /** The body as its part now stands. */
     bodyOn<T extends object>(part: {layer?: string} | null | undefined, body: T): T;
-    /** Whether the part's one attached model stands half a turn round from the part's frame. */
-    modelTurned(part: {layer?: string} | null | undefined, def: {modelTurned?: boolean} | null | undefined, model: {flip?: string} | null | undefined): boolean;
+    /** The attached model with its pose turned half round; one that goes about Y when turned over (flip "y") is left. */
+    halfTurn<T extends {flip?: string}>(model: T): T;
+    /** A mirrored definition from Waffle 0.8.7 or before whose model has a pose of its own: shown as it was then. */
+    keepsOldPose(def: any, model: any, defs?: Map<string, Definition> | Record<string, Definition>): boolean;
+    /** The object with the model's file: the part's own model, or base, the one of its footprint. */
+    modelHolder(part: any, base: any): any;
+    /** The attached model with its pose in the frame of the part as it stands. */
+    modelOn(part: any, def: any, base: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
+    /** The definition cut loose from the one it mirrors, its model turned as it was shown. */
+    standalone(def: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };

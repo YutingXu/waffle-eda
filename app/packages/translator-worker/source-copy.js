@@ -205,7 +205,7 @@ globalThis.WaffleSourceCopy = (() => {
       if (!mirrorDef.mirrorOf) continue;
       const storedBase = stored.library.find(d=>d.id===mirrorDef.mirrorOf), origBase = originalDefs.get(mirrorDef.mirrorOf);
       if (!storedBase?.footprint || !origBase?.footprint || !mirrorDef.footprint) continue;
-      const mirOf = (d) => ({...d, id: mirrorDef.id, mirrorOf: d.id, ...(Object.hasOwn(mirrorDef,"mirrorSig") && {mirrorSig: mirrorDef.mirrorSig}), ...(mirrorDef.modelTurned && {modelTurned: true}),
+      const mirOf = (d) => ({...d, id: mirrorDef.id, mirrorOf: d.id, ...(Object.hasOwn(mirrorDef,"mirrorSig") && {mirrorSig: mirrorDef.mirrorSig}), ...(Object.hasOwn(mirrorDef,"modelTurned") && {modelTurned: mirrorDef.modelTurned}),
         footprint: Waffle.pcbMirror.footprint(d.footprint, inner)});
       const sMir = mirOf(storedBase), oMir = mirOf(origBase);
       for (const k of ["sourceName", "source"]) if (!Object.hasOwn(mirrorDef, k)) delete sMir[k];

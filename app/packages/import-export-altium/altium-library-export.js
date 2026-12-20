@@ -215,7 +215,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           });
           byDef.set(canonId, {bodies3d, bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (item.model3d) {
-          byDef.set(canonId, {model3d: item.model3d, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
+          byDef.set(canonId, {model3d: isMirrored ? A().pcbMirror.halfTurn(item.model3d) : item.model3d, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (!existing && Number.isFinite(item.height)) {
           byDef.set(canonId, {height: item.height, _fromMirror: isMirrored, _hasPayload: false});
         }

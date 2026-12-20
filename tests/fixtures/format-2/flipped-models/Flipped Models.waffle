@@ -1,0 +1,7 @@
+{"kind":"project","formatVersion":"2.0","id":"01a29234-4727-70ce-9285-864cd37e58d0","name":"Flipped Models"}
+{"kind":"library","id":"01900000-0000-7000-8000-000000000301","order":"C","path":"libraries/R.wlib"}
+{"kind":"library","id":"01900000-0000-7000-8000-000000000302","order":"O","path":"libraries/R turned.wlib"}
+{"kind":"document","id":"01a29234-4727-70ce-9285-864cd37e58ce","docKind":"schematic","name":"Schematic","order":"K","path":"Schematic.wsch"}
+{"kind":"document","id":"01a29234-4727-70ce-9285-864cd37e58cf","docKind":"pcb","name":"Board layout","order":"e","path":"Board layout.wpcb"}
+{"kind":"library","id":"01a29234-4744-730c-9406-7acc60a06b2b","order":"a","path":"libraries/R (2).wlib"}
+{"kind":"library","id":"01a29234-4746-706e-89dd-e969d3c2856b","order":"m","path":"libraries/R turned (2).wlib"}

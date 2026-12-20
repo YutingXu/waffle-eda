@@ -51,21 +51,36 @@ globalThis.WafflePCBEdit = (() => {
     const allFps=Array.isArray(rest.footprints)?rest.footprints:[];
     const hasInner=usesInner(def?.footprint)||allFps.some(usesInner);
     const version=[rest.footprint,...allFps].some(fp=>fp?.pads?.some(A().pcbMirror.namesSide))?"p4:":pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
-    const model=def?.model3d||[rest.footprint,...allFps].some(fp=>fp?.model3d)?"m:":"";
-    return model+version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
+    return version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
   }
   const sigInner = sig => { const m = /\/i(\d+)$/.exec(sig || ""); return m ? +m[1] : null; };
   const sameMirror = (a, b) => {
     const {mirrorSig: x, ...p} = A().definitionGeometry(a), {mirrorSig: y, ...q} = A().definitionGeometry(b);
-    return JSON.stringify(p) === JSON.stringify(q);
+    return A().sameGeometry(clone(p), clone(q));
   };
+  const poses = def => [def, def.footprint, ...(def.footprints || [])].map(o => o?.model3d && [o.model3d.offset, o.model3d.rotation, o.model3d.flip]);
+  // The mirror of `def` made again, or null while m is that mirror. The signature answers at once, but it depends on the
+  // order of the fields, which a saved file changes: then the content does, and m stays as it is.
+  const proven = new WeakMap();
+  function remade(def, m, inner, sig = signature(def, inner)) {
+    if (m && (m.mirrorSig === sig || proven.get(m) === sig)) return null;
+    const fresh = {...clone(def), id: m?.id || A().id(), mirrorOf: def.id, mirrorSig: sig, footprint: mirrorFootprint(def.footprint, inner)};
+    if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => mirrorFootprint(fp, inner));
+    // Says that the model's half turn is added when it is read (pcbMirror.modelOn). One from 0.8.7 or before does not
+    // say so, and goes on that way while its model keeps its pose.
+    if (m && m.modelTurned == null && JSON.stringify(poses(m)) === JSON.stringify(poses(def))) delete fresh.modelTurned;
+    else fresh.modelTurned = !def.mirrorOf || def.modelTurned === false;
+    if (!m || !sameMirror(m, fresh)) return fresh;
+    proven.set(m, sig);
+    return null;
+  }
   /**
    * The definition a part uses on the other side; created in `project.library` when new.
    * A stale mirror (its original changed) is regenerated in place under the same id, so
    * every part using it follows; o.refreshed collects those. o.inner: the board's inner
    * copper layer count (used only by footprints with inner-layer copper). o.library collects
-   * every definition the call changed, for the undo journal: one added, one restamped, and
-   * both the old and the new object of one regenerated.
+   * every definition the call changed, for the undo journal: one added, and both the
+   * old and the new object of one regenerated.
    */
   function counterpart(project, def, created, o = {}) {
     const lib = project.library;
@@ -74,16 +89,10 @@ globalThis.WafflePCBEdit = (() => {
       if (orig) return orig;
     }
     const m = lib.find(d => d.mirrorOf === def.id);
-    const inner = o.inner ?? sigInner(m?.mirrorSig) ?? 0, sig = signature(def, inner);
-    if (m && m.mirrorSig === sig) return m;
-    const fresh = {...clone(def), id: m?.id || A().id(), mirrorOf: def.id, mirrorSig: sig, footprint: mirrorFootprint(def.footprint, inner)};
-    if (def.modelTurned) delete fresh.modelTurned; else fresh.modelTurned = true;   // read by pcbMirror.modelTurned
-    if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => mirrorFootprint(fp, inner));
-    if (m) {
-      // A signature from an older build with the same content: just restamp it.
-      if (sameMirror(m, fresh)) { m.mirrorSig = sig; o.library?.push(m); return m; }
-      lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh); o.library?.push(m, fresh);
-    } else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
+    const fresh = remade(def, m, o.inner ?? sigInner(m?.mirrorSig) ?? 0);
+    if (!fresh) return m;
+    if (m) { lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh); o.library?.push(m, fresh); }
+    else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
     return fresh;
   }
   // The definition that puts `def`'s copper on `side` of a board: itself, or its counterpart. library collects
@@ -184,11 +193,18 @@ globalThis.WafflePCBEdit = (() => {
     return WaffleStackup.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
       spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)});
   }
+  // Turns the pose a part keeps for its attached model over with it. A part without one takes the pose of its definition,
+  // unless the other side's is an old one that is shown as it is (pcbMirror.keepsOldPose): then it gets its own.
+  function flipModel(part, def, other, defs) {
+    const M = A().pcbMirror, model = d => d.model3d || A().resolveFootprint(d, part)?.model3d, to = model(other);
+    const m = part.model3d ? M.modelOn(part, def, model(def), defs) : to && M.keepsOldPose(other, to, defs) ? to : null;
+    if (m && m.flip !== "y") { const {offset, rotation} = M.halfTurn(m); part.model3d = {...part.model3d, offset, rotation}; }
+  }
   /**
    * Apply a plan in place (call inside the editor's edit()). Returns the objects changed: those of the plan and
    * the dimensions attached to them. plan.refreshed lists stale mirrored definitions regenerated on the way (other
    * parts on those definitions change with them: report it); plan.library every library definition the flip changed
-   * (added, restamped, or regenerated: old and new) and plan.fields the board's fields, for the undo journal;
+   * (added, or regenerated: old and new) and plan.fields the board's fields, for the undo journal;
    * plan.dropped counts the meander records that lost some of their tracks.
    */
   function applyTransform(doc, project, plan, defs) {
@@ -202,7 +218,7 @@ globalThis.WafflePCBEdit = (() => {
         const def = project.library.find(d => d.id === item.def) || lookup.get(item.def);
         if (!def?.footprint) continue;
         const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), rows = doc.pcbDrawing?.annotations, key = item.sourceRecord;
-        lookup.set?.(other.id, other); out.def = other.id;
+        lookup.set?.(other.id, other); out.def = other.id; flipModel(out, def, other, lookup);
         if (key && Array.isArray(rows?.[key])) { rows[key] = A().pcbMirror.labelRows(rows[key], T.inner); fields.add("pcbDrawing"); }
       }
       for (const k of Object.keys(item)) if (!(k in out)) delete item[k];
@@ -1349,7 +1365,7 @@ globalThis.WafflePCBEdit = (() => {
     function beforeOutput(a) {
       if (!/^(fab|fab-outputs|drc|bom|step|export|connectivity)$/.test(a || "")) return;
       const project = ctx.project(), lib = project?.library || [];
-      const stale = lib.filter(m => m.mirrorOf).some(m => { const o = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf); return o && signature(o, sigInner(m.mirrorSig) ?? 0) !== m.mirrorSig; });
+      const stale = lib.filter(m => m.mirrorOf).some(m => { const o = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf); return o && remade(o, m, sigInner(m.mirrorSig) ?? 0); });
       if (!stale) return;
       let r = [];
       const library = [];

@@ -611,7 +611,7 @@ globalThis.Waffle = (() => {
     return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameGeometry(a[k], b[k], depth + 1));
   }
   function definitionArtwork(def) {
-    const {id, mirrorOf, mirrorSig, ...value} = definitionGeometry(def);
+    const {id, mirrorOf, mirrorSig, modelTurned, ...value} = definitionGeometry(def);
     return value;
   }
   // A native reopen can change field order and terminal row IDs. Prove the retained definition is exactly
@@ -954,11 +954,46 @@ globalThis.Waffle = (() => {
       ...(b.rings&&{rings:b.rings.map(r=>r.map(reflect))}),...(b.contour&&{contour:contour(b.contour)}),
       at:reflect(b.at||[0,0]),angle:angle(180-(b.angle||0))});
     const bodyOn=(part,b)=>bodyFlipped(part,b)?body(b):b;
-    // Whether a part's one attached model (model3d) stands half a turn round from the part's own frame. The model keeps
-    // the pose its library footprint gives it: turned over it goes about X, as in KiCad, or about Y (flip "y"). A
-    // definition made for the other side has its pads reflected, which is as turned over about Y: one that goes about X
-    // is then half a turn off them. Such a definition says so itself (modelTurned, from pcb-edit.js counterpart).
-    const modelTurned=(part,def,model)=>model?.flip==="y"?part?.layer==="Bottom":!!def?.modelTurned;
+    // ---- A part's one attached model (model3d): one from its definition, or its own pose or model ----
+    // Turned over, a part takes the model along about X, as in KiCad, or about Y (flip "y"). A definition made for the
+    // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
+    // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
+    // A pose on the part is where the model stands, whatever the definition: a flip turns it along (pcb-edit.js).
+    const halfTurn=m=>{
+      if(m.flip==="y")return m;
+      const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];
+      return {...m,offset:[0-x,0-y,z],rotation:[a,b,c>0?c-180:c+180]};
+    };
+    // A definition is for the other side when it is an odd number of mirrors away from one that was drawn. Without
+    // the one it was made from (a paste from another project), it says so itself (modelTurned).
+    const madeOver=(def,defs,depth=0)=>{
+      if(!def?.mirrorOf||depth>8)return false;
+      const from=definitionOf(defs,def.mirrorOf);
+      return from?!madeOver(from,defs,depth+1):def.modelTurned!==false;
+    };
+    // Waffle up to 0.8.7 left out the half turn, and made definitions without modelTurned. A model with a pose of its own
+    // in one of those may have been turned by hand to make up for it: it stays as it looked.
+    const keepsOldPose=(def,m,defs)=>madeOver(def,defs)&&def.modelTurned==null&&
+      (!!m.offset?.[0]||!!m.offset?.[1]||(m.rotation||[]).some(v=>v%360));
+    const ownModel=(part,base)=>{
+      const own=part?.model3d;
+      return !!own&&(!base||!!(own.stepText||own.sha256||own.model)||!!own.file&&
+        (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(own.file)||!base.model&&!base.stepText&&!base.sha256));
+    };
+    // The object that holds the model's file: the part's own, or base, its footprint's.
+    const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
+    // The model with its pose in the frame of the part as it stands.
+    const modelOn=(part,def,base,defs)=>part?.model3d?(ownModel(part,base)?part.model3d:{...base,...part.model3d}):
+      base&&madeOver(def,defs)&&!keepsOldPose(def,base,defs)?halfTurn(base):base||null;
+    // Cuts a copy of a definition loose from the one it mirrors.
+    function standalone(def,defs){
+      const turn=m=>m&&madeOver(def,defs)&&!keepsOldPose(def,m,defs)?halfTurn(m):m;
+      const fp=f=>f?.model3d?{...f,model3d:turn(f.model3d)}:f,{mirrorOf,mirrorSig,modelTurned,...out}=def;
+      if(out.model3d)out.model3d=turn(out.model3d);
+      if(out.footprint)out.footprint=fp(out.footprint);
+      if(Array.isArray(out.footprints))out.footprints=out.footprints.map(fp);
+      return out;
+    }
     // A PCB part's own `mirror` flag reflects its footprint about the local Y axis and keeps every
     // layer (pcb-appearance.js padTurn, drillCore). Writers that place footprint-local geometry
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
@@ -966,7 +1001,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,modelTurned,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock
@@ -2537,5 +2572,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(globalThis.WaffleNavHost?.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

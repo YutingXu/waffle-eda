@@ -167,44 +167,18 @@ globalThis.WaffleView3DEdit = (() => {
 
   const bodySideSign = (part, body) => (body?.side === "Bottom") !== G.Waffle.pcbMirror.bodyFlipped(part, body) ? -1 : 1;
 
-  function hasOwnModel3dPayload(m3, defM3) {
-    if (!m3) return false;
-    if (m3.stepText || m3.sha256 || m3.model) return true;
-    if (m3.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(m3.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256))) return true;
-    return false;
-  }
-
-  function resolvedModel3d(part, def) {
-    const defM3 = def?.model3d || def?.footprint?.model3d || null;
-    const own = part?.model3d || null;
-    if (own && defM3 && !hasOwnModel3dPayload(own, defM3)) return {...defM3, ...own};
-    return own || defM3;
-  }
+  const defModel3d = def => def?.model3d || def?.footprint?.model3d || null;
+  const resolvedModel3d = (part, def, defs) => G.Waffle.pcbMirror.modelOn(part, def, defModel3d(def), defs);
 
   // Clone a component's inherited model3d or bodies3d onto the instance so edits affect only that instance.
   // For Format 2 native STEP models (owned by def.id), keep only transform overrides on part.model3d so
   // step-export.js preserves def.id ownership for folder.readModel verification.
-  function ensureOwnModel3d(part, def) {
-    const src = def?.model3d || def?.footprint?.model3d;
-    if (part.model3d) {
-      const base = src && !hasOwnModel3dPayload(part.model3d, src) ? src : null;
-      const offSrc = Array.isArray(part.model3d.offset) ? part.model3d.offset : base?.offset;
-      const rotSrc = Array.isArray(part.model3d.rotation) ? part.model3d.rotation : base?.rotation;
-      part.model3d = {
-        ...part.model3d,
-        offset: Array.isArray(offSrc) ? offSrc.slice(0, 3).map(v => +v || 0) : [0, 0, 0],
-        rotation: Array.isArray(rotSrc) ? rotSrc.slice(0, 3).map(v => +v || 0) : [0, 0, 0]
-      };
-      return part.model3d;
-    }
-    if (!src) return null;
-    const offset = Array.isArray(src.offset) ? src.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
-    const rotation = Array.isArray(src.rotation) ? src.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
-    if (src.model && !src.stepText && !src.zlib) {
-      part.model3d = {offset, rotation};
-      return part.model3d;
-    }
-    part.model3d = {...src, offset, rotation};
+  function ensureOwnModel3d(part, def, defs) {
+    const src = defModel3d(def), m3 = resolvedModel3d(part, def, defs);
+    if (!m3) return null;
+    const offset = Array.isArray(m3.offset) ? m3.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
+    const rotation = Array.isArray(m3.rotation) ? m3.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
+    part.model3d = {...(part.model3d || (src.model && !src.stepText && !src.zlib ? null : src)), offset, rotation};
     return part.model3d;
   }
 
@@ -252,11 +226,12 @@ globalThis.WaffleView3DEdit = (() => {
     return null;
   }
 
-  function applyLocalZDelta(doc, part, def, dzWorld, opts = {}) {
+  function applyLocalZDelta(doc, part, defs, dzWorld, opts = {}) {
+    const def = defs.get(part.def);
     const side = part.layer === "Bottom" ? "Bottom" : "Top";
     const sideSign = side === "Bottom" ? -1 : 1;
     const dzLocal = dzWorld * sideSign;
-    const m3 = ensureOwnModel3d(part, def);
+    const m3 = ensureOwnModel3d(part, def, defs);
     if (m3) {
       m3.offset[2] = opts.absolute ? nm(dzWorld) : nm((m3.offset[2] || 0) + dzLocal);
       return true;
@@ -289,7 +264,7 @@ globalThis.WaffleView3DEdit = (() => {
   // fields when they took their footprint's bodies over.
   function applyStandoff(doc, defs, ids, z, absolute) {
     const state = {bodyModelsChanged: false};
-    const items = selectedParts(doc, ids).filter(p => applyLocalZDelta(doc, p, defs.get(p.def), z, {absolute, state}));
+    const items = selectedParts(doc, ids).filter(p => applyLocalZDelta(doc, p, defs, z, {absolute, state}));
     return {items, ...(state.bodyModelsChanged && {fields: ["bodyModels"]})};
   }
 
@@ -756,9 +731,9 @@ globalThis.WaffleView3DEdit = (() => {
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
     const theta = -(item.angle || 0) * D2R;
     const ref = [Math.cos(theta), Math.sin(theta), 0];
-    const m3 = resolvedModel3d(item, def);
+    const flip = resolvedModel3d(item, def, partCtx?.defs)?.flip;
     const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1];
-    const rd = G.Waffle.pcbMirror.modelTurned(item, def, m3) ? [-ref[0], -ref[1], 0] : ref;
+    const rd = side === "Top" || flip !== "y" ? ref : [-ref[0], -ref[1], 0];
     const yAxis = cross(axis, rd);
     const sz = seatingZOpt != null
       ? seatingZOpt
@@ -824,7 +799,7 @@ globalThis.WaffleView3DEdit = (() => {
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
     const ownerFrame = ownerPlacementFrame(item, def, thickness, partCtx.seatingZ, partCtx);
     const P0 = ownerFrame.origin;
-    const m3Src = resolvedModel3d(item, def);
+    const m3Src = resolvedModel3d(item, def, partCtx.defs);
     const bodiesSrc = item.bodies3d?.length ? item.bodies3d : (def?.footprint?.bodies3d?.length ? def.footprint.bodies3d : null);
 
     // Case 1: Both nS and nWant lie in the horizontal XY plane (vertical wall faces -> pure PCB Z-rotation + XY move!).
@@ -1013,7 +988,7 @@ globalThis.WaffleView3DEdit = (() => {
       const turned = (mirror || turn) && G.WafflePCBEdit.transformPlan(doc, defs, [part.id], {turn, mirror, riders});
       if (turned) items.push(...G.WafflePCBEdit.applyTransform(doc, project, turned, defs));
       if (plan.model3d) {
-        const m3 = ensureOwnModel3d(part, def);
+        const m3 = ensureOwnModel3d(part, def, defs);
         if (m3) {
           m3.offset = plan.model3d.offset.slice();
           m3.rotation = plan.model3d.rotation.slice();

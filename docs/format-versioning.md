@@ -85,6 +85,13 @@ that automatic junctioning placed, so it is pruned when its wires no longer need
 is manual, as every imported junction is. A 2.0 reader without the field keeps it as an ordinary item value and
 treats the junction as manual. [Physical project](../tests/fixtures/format-2/auto-junctions) · [Junctions](../app/packages/schematic-authoring/wire-edit.js)
 
+The immutable `flipped-models` project was written by 0.8.7, which drew the attached 3D model of a flipped part half a
+turn off its pads. The correction is a projection used for reading, so opening writes nothing: a model nobody placed is
+shown over its pads, and a pose stored on a part, or on an older mirrored definition, is shown as it was. The optional
+definition field `modelTurned` marks a mirrored definition made since. A 2.0 reader without it keeps it as an ordinary
+value, shows stored poses alike and shows the other models of flipped parts half a turn off, as it always did.
+[Physical project](../tests/fixtures/format-2/flipped-models) · [Models on flipped parts](../app/kernel/model/model.js)
+
 ## Butter optional project metadata
 
 Saved queries, saved views, slides, links, link anchors, datasheet references

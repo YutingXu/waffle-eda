@@ -720,9 +720,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         const defM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : (def.model3d || fp.model3d);
         const ownM3 = altDef ? null : i.model3d;
-        const ownPayload = !!(ownM3 && (ownM3.stepText || ownM3.sha256 || ownM3.model ||
-          (ownM3.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(ownM3.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256)))));
-        const m3 = ownM3 && defM3 && !ownPayload ? {...defM3, ...ownM3} : (ownM3 || defM3);
+        const m3 = globalThis.Waffle.pcbMirror.modelOn(altDef ? null : i, def, defM3, defs);
         let text = null, asset = null, decoded = null;
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
@@ -746,7 +744,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           let m = decoded?.data || models.get(text);
           if (text && m === undefined) { try { m = readModel(text); } catch (e) { m = null; note("A component model could not be read (" + e.message + "); a generated body was used."); } models.set(text, m); }
           if (m || asset) {
-            const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = globalThis.Waffle.pcbMirror.modelTurned(i, def, m3) ? [-ref[0], -ref[1], 0] : ref;
+            const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || m3.flip !== "y" ? ref : [-ref[0], -ref[1], 0];
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
             parts.push({...base, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
               model: {text, data: m, placement: inner, ...(asset && {asset})}, body: null});
