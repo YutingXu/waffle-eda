@@ -169,6 +169,7 @@ globalThis.WaffleGit = (() => {
     }
     if (s.type === "revision") {
       const R = G.WaffleRevisions || await G.WaffleLazy.need("WaffleRevisions");
+      await host.requireRevisions?.();
       check();
       return {project:R.designOf(opened, s.id), label:s.label, spec:s};
     }

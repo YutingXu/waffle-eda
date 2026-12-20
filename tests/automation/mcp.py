@@ -544,59 +544,201 @@ class HeadlessToolTests(HeadlessFixture):
     def proposals(self):
         return sorted(self.dir.glob("*.waffle-ai"))
 
-    def test_folder_project_refuses_a_frozen_revision_before_any_preview(self):
-        """Issue 577: a folder project's files keep no frozen revision (format-2-model.js stores project.revisions and
-        revisionStore in no file a save writes, and its reader restores neither), so folder-save.js cannot save one. A release is
-        refused in plan, proposal and write alike, with read_only_revision and one message, before any check result; so are a
-        pipeline that releases and a reviewed proposal that holds a release, in plan and write. Nothing is written,
-        list_revisions stays empty, list_commands says so up front, and new_revision still saves its draft."""
+    def test_folder_project_keeps_a_released_revision(self):
+        """Issue 577: a released revision survives the save. Release in plan mode previews it; in write mode the manifest
+        gains its boardRevision.<id> setting, and one chunk pack is written under assets/. Reading it again
+        lists Rev D, and a second release writes a second pack with the chunks the first lacks only. compare_revisions
+        reads the packs on demand. A pipeline that releases and a reviewed proposal that holds a release plan and apply."""
         self.start("--allow-write")
-        listed = lambda: self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]["revisions"]
-        self.assertEqual(listed(), [])
+        listed = lambda: self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]
+        self.assertEqual(listed()["revisions"], [])
         overrides = [{"check": c, "reason": "issue 577"} for c in ("drc", "erc", "bom", "variants", "outputs")]
-        release = {"command": "release_revision", "args": {"letter": "D", "notes": "Engineering archive", "overrides": overrides}}
-        refusals = []
-
-        def refused(name, args, timeout=60):
-            result = self.request("tools/call", {"name": name, "arguments": args}, timeout)["result"]
-            self.assertTrue(result["isError"], (name, args, result["content"]))
-            self.assertEqual(result["structuredContent"]["error"]["code"], "read_only_revision", result["content"])
-            refusals.append(result["content"][0]["text"])
-
-        refused("run_command", dict(release, mode="plan"))
-        refused("run_command", dict(release, mode="write", source_sha256=self.digest))
-        refused("run_command", release)
-        refused("pipeline", {"steps": [
-            {"tool": "run_command", "args": release},
-            {"tool": "run_command", "args": {"command": "new_revision", "args": {"letter": "E"}}},
+        release = lambda letter: {"command": "release_revision", "args": {"letter": letter, "notes": "Engineering archive", "overrides": overrides}}
+        packs = lambda: sorted(p.name for p in (self.dir / "assets").glob("*") if p.read_bytes()[:10] == bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255]))
+        planned = self.tool("run_command", dict(release("D"), mode="plan"), timeout=120)
+        self.assertGreater(planned["changes"], 0)
+        self.assertEqual(authored_files(self.dir), self.fixture, "a plan writes nothing")
+        digest = revision(self.path)
+        written = self.tool("run_command", dict(release("D"), mode="write", source_sha256=digest), timeout=120)
+        self.assertEqual(written["untrusted_design_text"]["revision"], "D")
+        manifest = self.path.read_text(encoding="utf-8")
+        self.assertTrue(manifest.startswith('{"kind":"project","formatVersion":"2.0"'), "the manifest stays 2.0")
+        self.assertIn('"key":"boardRevision.', manifest)
+        self.assertIn('"format":"waffle-revision-2"', manifest)
+        first = packs()
+        self.assertEqual(len(first), 1, "one chunk pack")
+        state = listed()
+        self.assertEqual([(r["letter"], r["status"]) for r in state["revisions"]], [("D", "released")])
+        self.assertEqual(state["working"]["status"], "released")
+        compared = self.tool("run_command", {"command": "compare_revisions", "args": {"before": "D"}}, timeout=120)
+        self.assertTrue(compared["identical"], "the released design reads back as frozen")
+        self.assertEqual(compared["untrusted_design_text"]["text"], "No design changes")
+        # The next revision, edited and released: a second pack with only the chunks the first lacks.
+        self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"letter": "E"}}, timeout=60)
+        self.tool("run_command", dict(release("E"), mode="write", source_sha256=revision(self.path)), timeout=120)
+        second = packs()
+        self.assertEqual(len(second), 2, second)
+        self.assertTrue(set(first) <= set(second), "the first pack is kept as it is")
+        [added] = set(second) - set(first)
+        self.assertLess((self.dir / "assets" / added).stat().st_size, (self.dir / "assets" / first[0]).stat().st_size * 0.8,
+                        "the second pack holds only what changed")
+        self.assertNotIn("unavailable", listed(), "every pack reads")
+        # A fresh server whose first command reads a revision (the packs are read before any other command ran).
+        self.start("--allow-write")
+        self.assertIn("identical", self.tool("run_command", {"command": "compare_revisions", "args": {"before": "D", "after": "E"}}, timeout=120))
+        self.assertEqual([r["letter"] for r in listed()["revisions"]], ["D", "E"])
+        self.assertIn("identical", self.tool("run_command", {"command": "compare_revisions", "args": {"before": "D", "after": "E"}}, timeout=120))
+        # A pipeline that releases, and a reviewed proposal that holds a release, plan and apply.
+        self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"letter": "F"}}, timeout=60)
+        result = self.tool("pipeline", {"steps": [
+            {"tool": "run_command", "args": release("F")},
             {"tool": "run_command", "args": {"command": "list_revisions"}},
-            {"tool": "run_command", "args": {"command": "compare_revisions", "args": {"before": "D"}}},
-            {"tool": "pour_polygons", "args": {}}, {"tool": "run_drc", "args": {"limit": 5}}]}, timeout=180)
-        self.assertEqual(self.proposals(), [])
-        # A proposal that holds a release, reviewed and applied: a draft's proposal with a frozen revision added to it.
-        draft = self.tool("run_command", {"command": "new_revision", "args": {"letter": "D"}})
-        path = Path(draft["proposal_file"])
-        proposal = json.loads(path.read_text(encoding="utf-8"))
-        root = "0" * 32
-        proposal["ops"] += [
-            {"op": "set", "target": "project", "path": ["revisions"],
-             "after": [{"id": "rev-d", "letter": "D", "status": "released", "date": "2026-12-19", "root": root}]},
-            {"op": "set", "target": "project", "path": ["revisionStore"], "after": {root: "v{}"}}]
-        path.write_text(json.dumps(proposal), encoding="utf-8")
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        refused("apply_proposal", {"file": path.name, "mode": "plan"})
-        refused("apply_proposal", {"file": path.name, "mode": "write", "proposal_sha256": digest, "source_sha256": self.digest})
-        self.assertEqual(len(set(refusals)), 1, refusals)
-        self.assertIn("frozen revision", refusals[0])
-        self.assertEqual(authored_files(self.dir), self.fixture)
-        self.assertEqual(listed(), [])
+            {"tool": "run_command", "args": {"command": "compare_revisions", "args": {"before": "E"}}}]}, timeout=180)
+        path = Path(result["proposal_file"])
+        proposal_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.tool("apply_proposal", {"file": path.name, "mode": "plan"}, timeout=120)
+        self.tool("apply_proposal", {"file": path.name, "mode": "write", "proposal_sha256": proposal_digest, "source_sha256": revision(self.path)}, timeout=180)
+        self.assertEqual([r["letter"] for r in listed()["revisions"]], ["D", "E", "F"])
         described = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["description"]
-        self.assertIn("a folder project cannot save a frozen revision yet", described)
-        # The control: a new draft revision is saved and reads back.
-        written = self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": self.digest, "args": {"letter": "D"}})
-        self.assertEqual(written["untrusted_design_text"]["working"], "D")
-        self.assertEqual(read_design(self.path)["revision"]["letter"], "D")
-        self.assertEqual(self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]["working"]["status"], "draft")
+        self.assertNotIn("refused", described)
+
+    def test_folder_project_released_revisions_are_immutable(self):
+        """Review of #577, P1: after a real release, a reviewed proposal that deletes the released revision, or rewrites
+        its label, notes or root, is refused in write mode and the folder keeps it as released."""
+        self.start("--allow-write")
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        saved = self.path.read_bytes()
+        entries = read_design(self.path)["revisions"]
+        for after in ([], [dict(entries[0], letter="Q")], [dict(entries[0], notes="rewritten")], [dict(entries[0], root="f" * 32)]):
+            prop = self.tool("run_command", {"command": "set_revision_status", "args": {"revision": "D", "status": "obsolete"}})
+            path = Path(prop["proposal_file"])
+            proposal = json.loads(path.read_text())
+            proposal["ops"] = [{"op": "set", "target": "project", "path": ["revisions"], "before": entries, "after": after}]
+            path.write_text(json.dumps(proposal))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            refused = self.request("tools/call", {"name": "apply_proposal", "arguments": {"file": path.name, "mode": "write",
+                                   "proposal_sha256": digest, "source_sha256": revision(self.path)}}, 180)["result"]
+            self.assertTrue(refused.get("isError"), after)
+            self.assertRegex(refused["content"][0]["text"], "never deleted|frozen: only its status")
+            self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
+        # What the window found unreadable is no proposal's to set: dropping or forging it is refused (review 2, P1).
+        prop = self.tool("run_command", {"command": "set_revision_status", "args": {"revision": "D", "status": "obsolete"}})
+        path = Path(prop["proposal_file"])
+        proposal = json.loads(path.read_text())
+        proposal["ops"] = [{"op": "set", "target": "project", "path": ["revisionsUnavailable"],
+                            "after": [{"key": "boardRevision.Z", "value": {"format": "waffle-revision-2"}}]}]
+        path.write_text(json.dumps(proposal))
+        refused = self.request("tools/call", {"name": "apply_proposal", "arguments": {"file": path.name, "mode": "write",
+                               "proposal_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "source_sha256": revision(self.path)}}, 180)["result"]
+        self.assertTrue(refused.get("isError"))
+        self.assertIn("protected field", refused["content"][0]["text"])
+        self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
+        # Obsolete stays the way to retire it.
+        self.tool("run_command", {"command": "set_revision_status", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"revision": "D", "status": "obsolete"}}, timeout=120)
+        self.assertEqual([(r["letter"], r["status"]) for r in read_design(self.path)["revisions"]], [("D", "obsolete")])
+
+    def test_folder_project_releases_what_a_save_leaves(self):
+        """Third review of #577: a project that can be edited and saved can be released and compared. forward-bytes
+        holds foreign numbers a full write refuses; its snapshot is its saved files, so the release, the compare with
+        the working design and a Start from all work, and the saved members stay byte for byte."""
+        source = Path(__file__).resolve().parents[1] / "fixtures/format-2/forward-bytes"
+        folder = self.dir / "forward"
+        shutil.copytree(source, folder)
+        self.path = next(folder.glob("*.waffle"))
+        members = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file() and p.suffix != ".waffle"}
+        self.start("--allow-write")
+        overrides = [{"check": c, "reason": "fidelity"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        released = self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                             "args": {"letter": "A", "overrides": overrides}}, timeout=180)["untrusted_design_text"]
+        self.assertEqual(released["revision"], "A")
+        compared = self.tool("run_command", {"command": "compare_revisions", "args": {"before": "A"}}, timeout=180)
+        self.assertTrue(compared["identical"], compared)
+        self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"from": "A"}}, timeout=180)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file() and p.suffix != ".waffle"} | {}, members | {}, "members untouched")
+
+    def test_folder_project_revision_asset_missing(self):
+        """Third review of #577, P3: an asset only a revision names that is gone leaves that revision unavailable (it is
+        not restored with a reference the project cannot find), and the project works."""
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.start("--allow-write")
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        self.stop_server()
+        # (By hand, as a lost file leaves it: Rev D names an image the folder does not have.)
+        rows = [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+        row = next(r for r in rows if r.get("key", "").startswith("boardRevision."))
+        row["value"]["entry"]["assets"] = [{"byteLength": 4, "mediaType": "image/png", "sha256": "ab" * 32}]
+        self.path.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+        self.start("--allow-write")
+        refused = self.request("tools/call", {"name": "run_command", "arguments": {"command": "new_revision", "mode": "write",
+                               "source_sha256": revision(self.path), "args": {"from": "D"}}}, 120)["result"]
+        self.assertTrue(refused.get("isError"))
+        self.assertIn("Rev D is unavailable: an asset it names (assets/abababab", refused["content"][0]["text"])
+        self.assertGreater(len(self.tool("list_documents", {})["documents"]), 0, "the project works")
+
+    def test_folder_project_incomplete_revision_pack(self):
+        """Review 2, P2: a revision whose packs are intact but do not hold every chunk it needs is unavailable, and saves
+        go on (the next release saves, the revision stays)."""
+        import gzip
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.start("--allow-write")
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        self.stop_server()
+        rows = [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+        row = next(r for r in rows if r.get("key", "").startswith("boardRevision."))
+        [ref] = row["value"]["packs"]
+        lines = gzip.decompress((self.dir / "assets" / ref["sha256"]).read_bytes()).decode("utf-8").splitlines(keepends=True)
+        root = row["value"]["entry"]["root"]
+        smaller = gzip.compress("".join(line for line in lines if not line.startswith(root)).encode("utf-8"))
+        name = hashlib.sha256(smaller).hexdigest()
+        (self.dir / "assets" / name).write_bytes(smaller)
+        row["value"]["packs"] = [{"byteLength": len(smaller), "mediaType": ref["mediaType"], "sha256": name}]
+        self.path.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+        self.start("--allow-write")
+        compared = self.request("tools/call", {"name": "run_command", "arguments": {"command": "compare_revisions", "args": {"before": "D"}}}, 120)["result"]
+        self.assertTrue(compared.get("isError"))
+        self.assertIn("Rev D is unavailable: its frozen copy is incomplete", compared["content"][0]["text"])
+        self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"letter": "E"}}, timeout=60)
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "E", "overrides": overrides}}, timeout=120)
+        self.assertEqual([r["letter"] for r in read_design(self.path)["revisions"]], ["D", "E"], "D is kept, E saved")
+
+    def test_folder_project_damaged_revision_pack(self):
+        """Review of #577, P3: a missing or damaged chunk pack leaves that revision unavailable; every other tool works,
+        list_revisions says why, and the next release still saves."""
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        header = bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255])
+        for damage in ("missing", "damaged"):
+            with self.subTest(damage):
+                self.setUp()
+                self.start("--allow-write")
+                self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                          "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+                self.stop_server()
+                [pack] = [p for p in (self.dir / "assets").glob("*") if p.read_bytes()[:10] == header]
+                if damage == "missing":
+                    pack.unlink()
+                else:
+                    raw = bytearray(pack.read_bytes()); raw[40] ^= 1; pack.write_bytes(bytes(raw))
+                self.start("--allow-write")
+                self.assertGreater(len(self.tool("list_documents", {})["documents"]), 0, "the project opens")
+                listed = self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]
+                self.assertEqual([r["letter"] for r in listed["revisions"]], ["D"])
+                self.assertEqual(listed.get("unavailable", []), [], "unavailable is known once a command reads the packs")
+                compared = self.request("tools/call", {"name": "run_command", "arguments": {"command": "compare_revisions", "args": {"before": "D"}}}, 120)["result"]
+                self.assertTrue(compared.get("isError"))
+                self.assertIn("Rev D is unavailable: its frozen copy", compared["content"][0]["text"])
+                listed = self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]
+                self.assertIn(damage, listed["unavailable"][0]["reason"])
+                self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"letter": "E"}}, timeout=60)
+                self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                          "args": {"letter": "E", "overrides": overrides}}, timeout=120)
+                self.assertEqual([r["letter"] for r in read_design(self.path)["revisions"]], ["D", "E"], "D is kept, E saved")
+                self.stop_server()
 
     def test_add_items_accepts_the_items_it_describes(self):
         """Closed beta 0.8.5, B3: the smallest item of every kind, as add_items' own description gives it, is accepted."""
