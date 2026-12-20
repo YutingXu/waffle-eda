@@ -21,16 +21,35 @@ function controlHint({role, hint}) {
   return `${role} ${hint.tag}${id}${classes}${hint.caption ? ` "${hint.caption}"` : ""}`;
 }
 
-// Names the dialog migrations dropped and this suite's first change restored: each must still be there.
+// Keep a few exact names as well. A dialog title instead of a table heading, or a toggle named
+// after every action in its summary, would otherwise pass the non-empty check.
 const RESTORED = [
   {surface:"Keyboard shortcuts editor", role:"button", name:"Edit the context of Command+O: always"},
   {surface:"Release · Sensor interface", role:"button", name:"Add an output to Fabrication"},
   {surface:"Via fencing", role:"spinbutton", name:"Rows"},
   {surface:"Recover", role:"listbox", name:"Sensor interface (open)"},
+  {surface:"Apply fab profile · Sensor board", role:"table", name:"Rule changes"},
+  {surface:"Apply fab profile · Sensor board", role:"table", name:"Limits"},
+  {surface:"Rules and constraints", role:"table", name:"Design rules"},
+  {surface:"Rules and constraints", role:"table", name:"Check selection"},
+  {surface:"Rules and constraints", role:"table", name:"Per object kind"},
+  {surface:"Rules and constraints", role:"group", name:"How Auto (smart) decides"},
+  {surface:"Inspect Parts", role:"table", name:"Sensor board"},
+  {surface:"Pick-and-place centroids and rotation offsets", role:"table", name:"Placement preview"},
+  {surface:"AI integration", role:"group", name:"Client configuration"},
+  {surface:"AI integration", role:"DisclosureTriangle", name:"Client configuration"},
 ];
 
 async function audit(page, session, surface) {
-  const controls = await dumpSurface(session, `[data-geometry-surface="${surface.id}"]`) || [];
+  const selector = `[data-geometry-surface="${surface.id}"]`;
+  const controls = await dumpSurface(session, selector) || [];
+  // The rules editor replaces its pane on each tree selection, after the dialog has opened.
+  if (surface.name === "Rules and constraints") {
+    for (const name of ["Check selection", "PolygonConnect"]) {
+      await page.locator(selector).getByRole("treeitem", {name, exact:true}).click();
+      controls.push(...await dumpSurface(session, selector + " .rules-pane"));
+    }
+  }
   const restored = RESTORED.filter(entry => entry.surface === surface.name &&
     controls.some(control => control.role === entry.role && control.name === entry.name));
   return {unnamed:unnamed(controls).map(controlHint), restored};
@@ -72,8 +91,8 @@ async function run(browser) {
   const permitted = new Set(allowed.map(key)), seen = new Set(found.map(key));
   const missing = [...new Map(found.filter(entry => !permitted.has(key(entry))).map(entry => [key(entry), entry])).values()];
   const stale = allowed.filter(entry => !seen.has(key(entry)));
-  const kept = new Set(report.dialogs.flatMap(surface => surface.restored.map(entry => entry.name)));
-  const dropped = RESTORED.filter(entry => !kept.has(entry.name));
+  const kept = new Set(report.dialogs.flatMap(surface => surface.restored));
+  const dropped = RESTORED.filter(entry => !kept.has(entry));
   console.log(`${report.dialogs.length} surfaces, ${found.length} unnamed controls (${allowed.length} allowed), ` +
     `${missing.length} new, ${stale.length} stale allow-list entries, ${dropped.length} restored names missing`);
   for (const entry of missing) console.error(`unnamed: ${entry.surface} / ${entry.control}`);

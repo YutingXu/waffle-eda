@@ -43,7 +43,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     const say=text=>{status.querySelector(".ui-status-text").textContent=text||"";};
     // The dialog's one body node: the to-do split, the simple table (the body's only content, so it is flush) or the
     // rows of any other widget.
-    const side=el("div",null,"ui-manager-side"),detail=el("div",null,"ui-manager-main sw-detail");
+    const side=el("div",null,"ui-manager-side"),detail=el("div",null,"ui-manager-main ui-manager-detail");
     const content=widgetType==="todo"?el("div",null,"ui-split-manager"):widgetType==="table"?el("table",null,"ui-table sw-table"):el("div",null,"sw-body");
     if(widgetType==="todo")content.append(side,detail);
     const get=()=>h.project()===project && find(h,doc.id,itemId);
@@ -141,6 +141,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         row.addEventListener("keydown",e=>{if(e.target===row&&e.key===" "&&!check.disabled){e.preventDefault();check.click();}});
         return row;
       }),{label:"Items",onSelect:row=>choose(row.dataset.rowId)});
+      items.classList.add("ui-manager-side-list");
       side.replaceChildren(K.section("Items",{quiet:true,actions:[add]},items));
       if(focusAfter){(focusAfter==="add"?add:items.querySelector(`[data-row-id="${focusAfter}"]`))?.focus();focusAfter=null;}
       const r=s.rows.find(x=>x.id===selectedRow);

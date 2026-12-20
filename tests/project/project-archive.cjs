@@ -59,14 +59,18 @@ async function main(){
   sheet.id="sch";pcb.id="pcb";pcb.name="Layout";
   sheet.items.push({id:"photo",kind:"image",x:1,y:1,w:3,h:2,src:"data:image/png;base64,AQIV"});
   WaffleRevisions.freeze(project,{letter:"A",date:"2026-01-01",time:1});
-  sheet.items=[]; // The release alone keeps this image reachable.
+  sheet.items=[]; // The release alone keeps this image: an asset its snapshot names by digest, which the Zip must carry.
   const native=WaffleFormat2Model.fromEditor(project,{importIndexes:[r]});
   const assetPath="assets/"+await S.sha(Uint8Array.of(1,2,21));
+  const packPath=WaffleFormat2Model.assetPath(WaffleFormat2Model.manifest(native.manifest).revisionPacks[0]);
+  assert.deepEqual(project.revisions[0].assets.map(a=>"assets/"+a.sha256),[assetPath],"the revision names the image");
+  assert.ok(native.assets.some(a=>a.path===assetPath),"the save writes the image only the revision holds");
+  assert.match(dec.decode(require("node:zlib").gunzipSync(native.assets.find(a=>a.path===packPath).bytes)),/"src":"assets\/|"sha256":"[0-9a-f]{64}"/);
   const all=new Map([...native.files.map(f=>[f.path,F.serialize(f.file)]),...native.assets.map(a=>[a.path,a.bytes]),
     [r.path,p.files.get(r.path)],[S.IGNORE,enc.encode(S.ignoreText+"# team comment\n")],
     [".waffle/cache/work",enc.encode(shared)],["untracked.wsch",enc.encode(shared)]]);
   const read=async k=>all.get(k),verify=()=>Z.verifyClosure({manifestPath:"Board.waffle",read,original:async()=>source});
-  const checked=await verify();assert.ok(checked.files.has(assetPath));assert.equal(checked.members.filter(k=>k.path===S.logical(sha)).length,1);
+  const checked=await verify();assert.ok(checked.files.has(packPath));assert.ok(checked.files.has(assetPath),"the closure keeps the image the revision names");assert.equal(checked.members.filter(k=>k.path===S.logical(sha)).length,1);
   const origins=[];
   const grouped=await WaffleFormat2Closure.verify(native.manifest, (path,ref) => {
     if(ref.kind!=="source")return read(path);
@@ -108,8 +112,13 @@ async function main(){
   const legacyProject=await Z.extract(legacyZip,(await legacyZip.projects())[0],Z.verifyClosure);
   assert.equal(legacyProject.version,checked.version);
   assert.deepEqual(legacyProject.files.get(boardPath),olderBoard,"The earlier CRLF representation is retained exactly.");
-  receipts.set(assetPath,{path:assetPath,bytes:Uint8Array.of(1,2,20)});
-  await assert.rejects(archiveSaved(),/failed verification.*assets/);
+  // A damaged revision chunk pack never stops Save as Zip: the ZIP carries the rest, and reads back as the same version
+  // with that revision unavailable (format-2-closure.js).
+  receipts.set(packPath,{path:packPath,bytes:Uint8Array.of(1,2,20)});
+  const without=Z.zipDirectory((await archiveSaved()).bytes), reread=await Z.extract(without,(await without.projects())[0],Z.verifyClosure);
+  assert.equal(reread.version,checked.version);
+  assert.ok(!reread.files.has(packPath),"the damaged pack is left out");
+
 
   // The saved PDF and optional attached ZIP share an opaque read lease. A PDF-only lease
   // must not visit original inputs, models or release payloads until their use is requested.
@@ -145,7 +154,7 @@ async function main(){
   delete globalThis.WaffleHost;
   // File › Save as Zip and the download after Save both verify and pack a browser project in its
   // folder worker, with the same result shape and bytes as the saved snapshot lease.
-  for(const path of [boardPath,assetPath])receipts.set(path,{path,bytes:all.get(path)});
+  for(const path of [boardPath,packPath])receipts.set(path,{path,bytes:all.get(path)});
   const downloads=[],infos=[],packed=[];
   const browserFolder={temporary:true,readLease:async()=>assert.fail("A browser project ZIP takes no editor-thread snapshot."),
     async archiveSaved(o){const result=await archiveSaved(o);packed.push(result);return result;}};
@@ -161,7 +170,9 @@ async function main(){
     assert.equal(typeof result.snapshotId,"string");
   }
   assert.notEqual(packed[0].snapshotId,packed[1].snapshotId);
-  all.delete(assetPath);await assert.rejects(verify(),/Missing required.*assets/);
+  all.delete(packPath);
+  const gone=await verify();assert.equal(gone.version,checked.version,"a missing revision pack leaves the project as it is");
+  assert.equal(gone.members.find(m=>m.path===packPath).unavailable,"missing");
   for(const path of ["../outside","C:/a","dir/.git/config","one/CON.txt","one/link."]){
     assert.throws(()=>Z.portable(path));}
   const joined=WaffleZip.create([{name:"One.wsch",data:"a"},{name:"one.wsch",data:"b"}]);assert.throws(()=>Z.zipDirectory(joined),/colliding/);

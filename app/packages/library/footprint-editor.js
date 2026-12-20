@@ -186,6 +186,7 @@ globalThis.WaffleFootprintEditor = (() => {
       title = dlg.querySelector(".ui-dialog-title");
       mount = body => dlg.update({body: [body]});
     }
+    dlg.dataset.labelWidth = "96";
     ui.shortcut(save.button, "Save", "Mod+S");
     return {dlg, mount, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already

@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {openDocument} = require("../support/open-document.cjs");
-const {openProjectZIP,saveFirstProjectZIP,readProjectZIP} = require("../support/browser-native-project.cjs");
+const {openProjectZIP,saveFirstProjectZIP,readProjectZIP,reshapeImportedPolygon} = require("../support/browser-native-project.cjs");
 require("../../app/shared/parsers/sexpr.js");
 require("../../app/kernel/format2/source-file.js");
 
@@ -118,11 +118,7 @@ async function nativeTrackCopy(page, original) {
     console.log("PASS edited source-backed copper survives first Save, verified Format 2 reopen and a second native source export");
   } finally { await reopened.close(); }
 
-  const reshaped = await page.evaluate(() => {
-    const h = WaffleNavHost, polygon = h.doc().items.find(i => i.kind === "polygon");
-    h.edit(() => { polygon.points[0][0] += .2; });
-    return "Copper polygon on " + polygon.layer + " (" + polygon.net + ")";
-  });
+  const reshaped = await reshapeImportedPolygon(page);
   const changedPour = await reviewCopy();
   // A source polygon's lock can be written, its outline cannot: the refusal names the polygon.
   await changedPour.getByRole("status").filter({hasText: reshaped + " — Only the lock of a source polygon can be written to this Altium source format."}).waitFor();

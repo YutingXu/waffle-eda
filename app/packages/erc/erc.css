@@ -68,19 +68,9 @@
 
 /* Project options (erc.js options): a builder dialog whose body is the library's split manager. The side holds the
    search, the narrow page picker and the pages; the page keeps its settings rows (each with its Reset). */
-/* Each inset below stands for a library gap (LIBRARY-GAPS-2), measured at 1440 × 900 without it:
-   - .erc-nav: the side has no place for a field above its list; without it the search box touches the side's edges
-     (0.00 px; with it 8.00 px, the side list's own inset).
-   - .erc-nav-label: side-list group heads; without it the head sits 8.00 px left of its rows' icons.
-   - .erc-page: a manager's main pane is inset only after a .ui-manager-bar; without it the sections start on the pane's
-     edge (0.00 px; with it 16.00 px, the bar's edge). */
-.erc-nav {gap:var(--s-8);padding:var(--s-8)}
-.erc-search-box {flex:none}
-.erc-page-picker {display:none}
-.erc-page-groups {overflow:auto;min-block-size:0}
+.erc-page-picker {display:none;margin:var(--s-8)}
 .erc-nav ul {list-style:none;margin:0;padding:0}
 .erc-nav-label {padding:var(--s-8) var(--s-8) var(--s-4);color:var(--muted);font:var(--fw-semibold) var(--fs-11)/14px var(--font-ui)}
-.erc-page {overflow:auto;padding:var(--s-12) var(--s-16) var(--s-16)}
 .erc-page-body {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-12)}
 .erc-calc-host {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-12)}
 

@@ -131,7 +131,6 @@ interface WireStretchSession {
 }
 interface SchematicAttachmentOptions {
   query?: (box: Box) => Item[];
-  existingOnly?: boolean;
   lines?: Point[];
 }
 interface SchematicAttachmentSession {
@@ -187,6 +186,8 @@ interface WaffleModelAPI {
   terminalId(owner: string, pin: {id?: unknown}, number: string, occurrence: number): string;
   similarProperties(reference: readonly {key: string; value: unknown}[], criteria: Record<string, unknown>): (read: (key: string) => unknown) => boolean;
   definitionGeometry<T>(definition: T): T;
+  /** Whether two plain values hold the same fields and numbers, in any order of the fields. */
+  sameGeometry(a: unknown, b: unknown): boolean;
   pcbMirror: {
     layer(name: string | null | undefined, inner?: number): string | null | undefined;
     /** Whether a text's lettering is drawn mirrored: its own choice, else as its side reads. */
@@ -201,6 +202,24 @@ interface WaffleModelAPI {
     namesSide(pad: object): boolean;
     shape<T extends object>(shape: T, inner?: number): T;
     footprint<T>(footprint: T, inner?: number, legacy?: boolean): T;
+    /** A 3D body turned over to the other side with its part's pads. */
+    body<T extends object>(body: T): T;
+    /** Whether the part now stands on the other side than its body was drawn for (ownerSide). */
+    bodyFlipped(part: {layer?: string} | null | undefined, body: {ownerSide?: string}): boolean;
+    /** The body as its part now stands. */
+    bodyOn<T extends object>(part: {layer?: string} | null | undefined, body: T): T;
+    /** The attached model with its pose turned half round; one that goes about Y when turned over (flip "y") is left. */
+    halfTurn<T extends {flip?: string}>(model: T): T;
+    /** A mirrored definition from Waffle 0.8.7 or before whose model has a pose of its own: shown as it was then. */
+    keepsOldPose(def: any, model: any, defs?: Map<string, Definition> | Record<string, Definition>): boolean;
+    /** The object with the model's file: the part's own model, or base, the one of its footprint. */
+    modelHolder(part: any, base: any): any;
+    /** Whether the part's model was placed by hand: its pose is not just its definition's at another height. */
+    modelPlaced(part: any, base: any): boolean;
+    /** The attached model with its pose in the frame of the part as it stands. */
+    modelOn(part: any, def: any, base: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
+    /** The definition cut loose from the one it mirrors, its model turned as it was shown. */
+    standalone(def: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };
@@ -401,7 +420,7 @@ interface WaffleModelAPI {
   restoreWireStretch(wire: WireItem, state?: WireStretchState): void;
   schematicAttachments(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, terminals: Point[], selected: Set<string>, options?: SchematicAttachmentOptions): SchematicAttachmentSession;
   /** `wires` may also list pin tags (pinTags) to carry with their pins. avoidPinShorts defaults to true. */
-  transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean; selected?: Iterable<string>}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
+  transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; avoidPinShorts?: boolean; selected?: Iterable<string>}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Power ports, ports, off sheet connectors and net labels placed on one of a part's pins alone. */
   pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[], wired?: boolean): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Each schematic pin ("part id/number") mapped to the first pin of its net. */

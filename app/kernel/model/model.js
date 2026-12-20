@@ -611,7 +611,7 @@ globalThis.Waffle = (() => {
     return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameGeometry(a[k], b[k], depth + 1));
   }
   function definitionArtwork(def) {
-    const {id, mirrorOf, mirrorSig, ...value} = definitionGeometry(def);
+    const {id, mirrorOf, mirrorSig, modelTurned, ...value} = definitionGeometry(def);
     return value;
   }
   // A native reopen can change field order and terminal row IDs. Prove the retained definition is exactly
@@ -947,6 +947,64 @@ globalThis.Waffle = (() => {
     function footprint(fp,inner=0,legacy=false,side=layer){
       return fp && {...clone(fp),pads:(fp.pads||[]).map(p=>pad(p,inner,legacy,side)),shapes:(fp.shapes||[]).map(s=>shape(s,inner,side,legacy))};
     }
+    // A 3D body says which side of the board its part was on when it was drawn (ownerSide). A flip leaves the body as it
+    // is: its readers ask for it as the part now stands, and a part on the other side has it turned over with its pads.
+    const bodyFlipped=(part,b)=>(part?.layer==="Bottom"?"Bottom":"Top")!==(b.ownerSide||"Top");
+    const body=b=>({...b,side:b.side==="Bottom"?"Top":"Bottom",ownerSide:b.ownerSide==="Bottom"?"Top":"Bottom",
+      ...(b.rings&&{rings:b.rings.map(r=>r.map(reflect))}),...(b.contour&&{contour:contour(b.contour)}),
+      at:reflect(b.at||[0,0]),angle:angle(180-(b.angle||0))});
+    const bodyOn=(part,b)=>bodyFlipped(part,b)?body(b):b;
+    // ---- A part's one attached model (model3d): one from its definition, or its own pose or model ----
+    // Turned over, a part takes the model along about X, as in KiCad, or about Y (flip "y"). A definition made for the
+    // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
+    // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
+    // A pose placed on the part is where the model stands, whatever the definition: a flip turns it along (pcb-edit.js).
+    const halfTurn=m=>{
+      if(m.flip==="y")return m;
+      const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];
+      return {...m,offset:[0-x,0-y,z],rotation:[a,b,c>0?c-180:c+180]};
+    };
+    // A definition is for the other side when it is an odd number of mirrors away from one that was drawn. Without
+    // the one it was made from (a paste from another project), it says so itself (modelTurned).
+    const madeOver=(def,defs,depth=0)=>{
+      if(!def?.mirrorOf||depth>8)return false;
+      const from=definitionOf(defs,def.mirrorOf);
+      return from?!madeOver(from,defs,depth+1):def.modelTurned!==false;
+    };
+    // Waffle up to 0.8.7 left out the half turn, and made definitions without modelTurned. A model with a pose of its own
+    // in one of those may have been turned by hand to make up for it: it stays as it looked.
+    const keepsOldPose=(def,m,defs)=>madeOver(def,defs)&&def.modelTurned==null&&
+      (!!m.offset?.[0]||!!m.offset?.[1]||(m.rotation||[]).some(v=>v%360));
+    const ownModel=(part,base)=>{
+      const own=part?.model3d;
+      return !!own&&(!base||!!(own.stepText||own.sha256||own.model)||!!own.file&&
+        (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(own.file)||!base.model&&!base.stepText&&!base.sha256));
+    };
+    // The object that holds the model's file: the part's own, or base, its footprint's.
+    const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
+    // Whether the part's model was placed by hand. A standoff stores the whole pose with only the height changed, which
+    // places nothing; it may hold the text of a model the definition only refers to. A placed pose that comes to equal the definition's says so itself (placed: a flip, Snap face).
+    function modelPlaced(part,base){
+      const own=part?.model3d,differs=(key,k,turn)=>!!own[key]&&Math.round(((own[key][k]||0)-(base[key]?.[k]||0))*1e6)%turn!==0;
+      if(!own)return false;
+      return !base||own.placed===true||["file","stepText","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
+        [0,1].some(k=>differs("offset",k,Infinity))||[0,1,2].some(k=>differs("rotation",k,360e6));
+    }
+    const turnedAtRead=(def,m,defs)=>madeOver(def,defs)&&!keepsOldPose(def,m,defs);
+    // The model with its pose in the frame of the part as it stands.
+    function modelOn(part,def,base,defs){
+      const m=ownModel(part,base)?part.model3d:part?.model3d?{...base,...part.model3d}:base||null;
+      return m&&!modelPlaced(part,base)&&turnedAtRead(def,m,defs)?halfTurn(m):m;
+    }
+    // Cuts a copy of a definition loose from the one it mirrors.
+    function standalone(def,defs){
+      const turn=m=>m&&turnedAtRead(def,m,defs)?halfTurn(m):m;
+      const fp=f=>f?.model3d?{...f,model3d:turn(f.model3d)}:f,{mirrorOf,mirrorSig,modelTurned,...out}=def;
+      if(out.model3d)out.model3d=turn(out.model3d);
+      if(out.footprint)out.footprint=fp(out.footprint);
+      if(Array.isArray(out.footprints))out.footprints=out.footprints.map(fp);
+      return out;
+    }
     // A PCB part's own `mirror` flag reflects its footprint about the local Y axis and keeps every
     // layer (pcb-appearance.js padTurn, drillCore). Writers that place footprint-local geometry
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
@@ -954,7 +1012,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock
@@ -1536,9 +1594,9 @@ globalThis.Waffle = (() => {
     for (const p of offBase) if (reached.has(pointKey(p))) stops.delete(pointKey(p));
   }
   // `lines`: the points where buses and signal harnesses meet what moves; those lines follow as wires do.
-  /** @param {SchematicAttachmentOptions & {junctionCopies?: Map<string, JunctionItem>}} [options] */
+  /** @param {SchematicAttachmentOptions} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
-    const {query, existingOnly = false, junctionCopies, lines = []} = options;
+    const {query, lines = []} = options;
     const routed = new Map(), dots = [], branches = [], implicits = [];
     /** @param {number[]} box */
     const around = ([x0, y0, x1, y1]) => {
@@ -1567,21 +1625,16 @@ globalThis.Waffle = (() => {
         }
       }
       if (arms > 1 || stationaryContact) {
-        if (!existingOnly) branches.push({at, fixed: junctions.length ? [junctions[0].x, junctions[0].y] : at, incident});
+        branches.push({at, fixed: junctions.length ? [junctions[0].x, junctions[0].y] : at, incident});
       } else {
         // A dot or implicit power join at the head of a single outgoing wire (or alone on the pin) belongs to the moving terminal.
-        for (const dot of junctions) {
-          const copy = junctionCopies ? junctionCopies.get(dot.id) : dot;
-          if (copy) dots.push({dot:copy, at, original:[dot.x, dot.y]});
-        }
-        if (!junctionCopies) {
-          for (const wire of implicit) implicits.push({wire, at, original:wire.points});
-          if (incident.length) {
-            const wire = incident[0];
-            if (!routed.has(wire)) routed.set(wire, {wire, ends: [null, null]});
-            const end = same(wire.points[0], at) ? 0 : 1;
-            routed.get(wire).ends[end] = at;
-          }
+        for (const dot of junctions) dots.push({dot, at, original:[dot.x, dot.y]});
+        for (const wire of implicit) implicits.push({wire, at, original:wire.points});
+        if (incident.length) {
+          const wire = incident[0];
+          if (!routed.has(wire)) routed.set(wire, {wire, ends: [null, null]});
+          const end = same(wire.points[0], at) ? 0 : 1;
+          routed.get(wire).ends[end] = at;
         }
       }
     }
@@ -1591,7 +1644,7 @@ globalThis.Waffle = (() => {
       if (arms === 1 && end >= 0) {
         if (!routed.has(line)) routed.set(line, {wire:line, ends:[null, null]});
         routed.get(line).ends[end] = at;
-      } else if (arms && !existingOnly) branches.push({at, fixed:at, incident:[line]});
+      } else if (arms) branches.push({at, fixed:at, incident:[line]});
     }
     for (const r of routed.values()) {
       const points = r.wire.points, stops = new Map();
@@ -1709,9 +1762,9 @@ globalThis.Waffle = (() => {
   // avoidPinShorts keeps pin nets through a turn: leads avoid other pins, pin tags follow
   // (callers passing `wires` list the tags there), and when the routed wires would still join
   // or split nets, the plain stretch is used if it keeps them.
-  /** @param {{defs?: Map<string, Definition>, query?: (box: Box) => Item[], junctionCopies?: Map<string, JunctionItem>, avoidPinShorts?: boolean, selected?: Iterable<string>}} [options] */
+  /** @param {{defs?: Map<string, Definition>, query?: (box: Box) => Item[], avoidPinShorts?: boolean, selected?: Iterable<string>}} [options] */
   function transformPart(doc, item, def, change, wires, options = {}) {
-    const {defs = new Map([[item.def, def]]), query, junctionCopies, avoidPinShorts = true, selected} = options;
+    const {defs = new Map([[item.def, def]]), query, avoidPinShorts = true, selected} = options;
     if (doc.kind !== "schematic") {Object.assign(item, change); return [item];}
     const before = pins(item, def, doc.kind);
     const angle = item.angle || 0, mirror = !!item.mirror;
@@ -1719,11 +1772,7 @@ globalThis.Waffle = (() => {
     const chosen = selected ? new Set([item.id, ...selected]) : new Set([item.id]);
     // Without the whole library a tag on a pin of another part looks alone.
     const tags = turns && options.defs && !wires ? pinTags(doc, defs, item, chosen, query) : [];
-    const dotted = junctionCopies && new Set([...junctionCopies.values()].map(dot => pointKey([dot.x, dot.y])));
-    const terminals = before.map(p => p.at).filter(at => !dotted || dotted.has(pointKey(at)));
-    const edges = !wires || dotted?.size
-      ? schematicAttachments(doc, defs, terminals, new Set([...chosen, ...tags.map(t => t.id)]), {query, existingOnly:!!wires, junctionCopies})
-      : null;
+    const edges = wires ? null : schematicAttachments(doc, defs, before.map(p => p.at), new Set([...chosen, ...tags.map(t => t.id)]), {query});
     Object.assign(item, change);
     const after = pins(item, def, doc.kind);
     const moved = new Map(before.map((p, i) => [pointKey(p.at), after[i].at]));
@@ -1770,7 +1819,7 @@ globalThis.Waffle = (() => {
     };
     route(turn);
     if (groups) {
-      const copies = new Map([item, ...(wires || []), ...(junctionCopies?.values() || [])].map(o => [o.id, o]));
+      const copies = new Map([item, ...(wires || [])].map(o => [o.id, o]));
       const now = () => pinGroups(doc.items.map(o => copies.get(o.id) || o), defs);
       if (!sameGroups(groups, now())) {
         route(undefined);
@@ -1779,9 +1828,9 @@ globalThis.Waffle = (() => {
     }
     if (edges) {
       edges.finish();
-      if (!wires) return [item, ...edges.affected, ...tags];
+      return [item, ...edges.affected, ...tags];
     }
-    const changed = [item, ...(edges?.affected || [])], routed = new Map(sessions.map(s => [s.wire, s.old]));
+    const changed = [item], routed = new Map(sessions.map(s => [s.wire, s.old]));
     const movedImplicit = new Set(implicitMoves.map(m => m.wire));
     for (const wire of wires) {
       if (carried.has(wire) || movedImplicit.has(wire)) {changed.push(wire); continue;}
@@ -2362,7 +2411,14 @@ globalThis.Waffle = (() => {
     const list=board?.lengthTuning?.meanders;
     if(!Array.isArray(list)||!list.length)return 0;
     const gone=removedIds?(removedIds instanceof Set?removedIds:new Set(removedIds)):null;
-    const present=gone?null:new Set((board.items||[]).map(i=>i.id));
+    // (without removedIds: which of the ids the records name are on the board, read once, not a set of every item's)
+    let present=null;
+    if(!gone){
+      const named=new Set();
+      for(const def of list){const s=def?.source||{};if(s.trackId)named.add(s.trackId);if(s.partnerTrackId)named.add(s.partnerTrackId);if(Array.isArray(s.itemIds))for(const id of s.itemIds)named.add(id);}
+      present=new Set();
+      for(const i of board.items||[])if(named.has(i.id))present.add(i.id);
+    }
     const isGone=id=>gone?gone.has(id):!present.has(id);
     const next=list.filter(def=>{
       const s=def?.source||{};
@@ -2534,5 +2590,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(globalThis.WaffleNavHost?.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

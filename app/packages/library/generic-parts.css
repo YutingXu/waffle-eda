@@ -1,6 +1,6 @@
 /* Generic parts and the connector generator (generic-parts-ui.js). */
 /* Place generic component and Place placeholder: the family's form beside its symbol and footprint wells. */
-.gp-main {display:grid;grid-template-columns:minmax(0,1fr) 260px;grid-template-rows:minmax(0,1fr);gap:var(--s-16);padding:var(--s-16)}
+.gp-main {display:grid;grid-template-columns:minmax(0,1fr) 260px;grid-template-rows:minmax(0,1fr);gap:var(--s-16)}
 .gp-form {min-block-size:0;overflow:auto}
 .gp-preview {display:flex;flex-direction:column;gap:var(--s-8);min-block-size:0}
 .gp-preview > .ui-section {display:flex;flex-direction:column;flex:1 1 0;min-block-size:0}
@@ -34,7 +34,6 @@
 
 /* Resolve a placeholder (placeholder-ui.js): the chosen candidate's detail scrolls in the manager's main pane, and its
    pin map draws in the UI face; mapped pins are bold, idle ones muted, a connected pin left without a match in error. */
-.ph-view {overflow:auto;padding:var(--s-16)}
 .ph-draw {max-block-size:360px;overflow:auto}
 .ph-map {width:100%;font:var(--fs-12) var(--font-ui)}
 .ph-map text {fill:var(--ink)}

@@ -470,7 +470,7 @@ globalThis.WafflePCBDraw = (() => {
   }
 
   // ------------------------------------------------------------------ measurement geometry
-  const {closestSegments, orient, projectPointOnSegment, inRing:inside} = globalThis.WaffleGeometry;
+  const {closestSegments, orient, projectPointOnSegment, inRing:inside, inFlatRing} = globalThis.WaffleGeometry;
   const segPoint = (p, a, b) => dist(p, projectPointOnSegment(p, a, b));
   const segmentsOf = f => {
     const pts = f.pts; if (pts.length === 1) return [[pts[0], pts[0]]];
@@ -479,12 +479,19 @@ globalThis.WafflePCBDraw = (() => {
     for (const h of f.holes || []) for (let k = 0; k < h.length; k++) out.push([h[k], h[(k + 1) % h.length]]);
     return out;
   };
-  // Inside a filled feature: inside its outline and outside its holes (poured copper).
-  const within = (p, f) => f.filled && f.pts.length > 2 && inside(p, f.pts) && !(f.holes || []).some(h => inside(p, h));
+  // Inside a filled feature: inside its outline and outside its holes (poured copper, read from its rings in place).
+  const within = (p, f) => {
+    const rings = POUR_RINGS.get(f);
+    if (!rings) return f.filled && f.pts.length > 2 && inside(p, f.pts) && !(f.holes || []).some(h => inside(p, h));
+    if (!(rings[0].length >> 1 > 2) || !inFlatRing(p[0], p[1], rings[0])) return false;
+    for (let h = 1; h < rings.length; h++) if (inFlatRing(p[0], p[1], rings[h])) return false;
+    return true;
+  };
+  const firstPoint = f => { const rings = POUR_RINGS.get(f); return rings ? [rings[0][0], rings[0][1]] : f.pts[0]; };
   /** Edge-to-edge gap between two features: {d, pa, pb} (pa on a's edge, pb on b's). */
   function featureGap(a, b, edgesOf = segmentsOf) {
     if (within(b.pts[0], a)) return {d: 0, pa: b.pts[0], pb: b.pts[0], overlap: true};
-    if (within(a.pts[0], b)) return {d: 0, pa: a.pts[0], pb: a.pts[0], overlap: true};
+    if (within(firstPoint(a), b)) { const p = firstPoint(a); return {d: 0, pa: p, pb: p, overlap: true}; }
     let best = {d: Infinity};
     const edges = edgesOf(b);
     for (const [p, q] of edgesOf(a)) for (const [r, s] of edges) {
@@ -564,16 +571,30 @@ globalThis.WafflePCBDraw = (() => {
     return layers.map(layer=>padFeature(p,parent,layer)).filter(Boolean);
   }
   /** Copper-style features of a board item (track capsules, pad shapes, filled regions…). */
-  // Poured copper of a polygon (stored regions tagged with its id): outlines with holes, in mm.
+  // Poured copper of a polygon (stored regions tagged with its id): outlines with holes, in mm. A region's bounds
+  // (featureBox's) are read from its outline at once; its points, and its holes, are made when first read (a
+  // keep-out check reads its rings in place: POUR_RINGS, until either is written).
+  const ringPoints = xy => { const q = []; for (let k = 0; k + 1 < xy.length; k += 2) q.push([xy[k], xy[k + 1]]); return q; };
+  const ringBox = xy => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k + 1 < xy.length; k += 2) { x0 = Math.min(x0, xy[k]); y0 = Math.min(y0, xy[k + 1]); x1 = Math.max(x1, xy[k]); y1 = Math.max(y1, xy[k + 1]); }
+    return [x0, y0, x1, y1];
+  };
+  const POUR_RINGS = new WeakMap();
+  const madeOnRead = (f, k, make) => Object.defineProperty(f, k, {enumerable: true, configurable: true,
+    get() { const value = make(); Object.defineProperty(f, k, {value, writable: true, enumerable: true, configurable: true}); return value; },
+    set(value) { POUR_RINGS.delete(f); Object.defineProperty(f, k, {value, writable: true, enumerable: true, configurable: true}); }});
   function pourFeatures(doc, poly) {
     const C = globalThis.WafflePCBPours?.contours, out = [];
     if (!C) return out;
     for (const r of doc?.pcbDrawing?.pours || []) {
       if (r.polygon !== poly.id) continue;
       let rings; try { rings = C(r); } catch { continue; }
-      const ring = xy => { const q = []; for (let k = 0; k + 1 < xy.length; k += 2) q.push([xy[k], xy[k + 1]]); return q; };
       if (!rings.length) continue;
-      out.push({pts: ring(rings[0]), holes: rings.slice(1).map(ring), filled: true, r: 0, layers: [r.layer || poly.layer], poured: true});
+      const f = {};
+      madeOnRead(f, "pts", () => ringPoints(rings[0])); madeOnRead(f, "holes", () => rings.slice(1).map(ringPoints));
+      Object.assign(f, {filled: true, r: 0, layers: [r.layer || poly.layer], poured: true, box: ringBox(rings[0])});
+      POUR_RINGS.set(f, rings); out.push(f);
     }
     return out;
   }
@@ -716,13 +737,45 @@ globalThis.WafflePCBDraw = (() => {
   // most keep-outs are nowhere near most of them. Only an edge within touching distance of the keep-out can decide a
   // hit, and when there is a hit the closest pair is among those edges, in the same order.
   function touching(f, x) {
+    const poured = POUR_RINGS.has(f) && !f.edges ? pouredEdgesNear(POUR_RINGS.get(f), x.box, (f.r || 0) + 1e-3) : null;
+    if (poured) return poured.length ? featureGap(f, x.f, g => g === f ? poured : edgesOf(g)) : inner(f, x);
     const all = edgesOf(f);
     if (all.length < 64) return featureGap(f, x.f, edgesOf);
     const m = (f.r || 0) + 1e-3, near = (f.edgeGrid ??= edgeGrid(all)).query([x.box[0] - m, x.box[1] - m, x.box[2] + m, x.box[3] + m]);
     if (near.length === all.length) return featureGap(f, x.f, edgesOf);
     if (near.length) return featureGap(f, x.f, g => g === f ? near : edgesOf(g));
-    const inner = within(x.f.pts[0], f) ? x.f.pts[0] : within(f.pts[0], x.f) ? f.pts[0] : null;
-    return inner && {d: 0, pa: inner, pb: inner, overlap: true};
+    return inner(f, x);
+  }
+  // No edge of f near keep-out x: they touch only where one holds the other.
+  function inner(f, x) {
+    const p = within(x.f.pts[0], f) ? x.f.pts[0] : within(firstPoint(f), x.f) ? firstPoint(f) : null;
+    return p && {d: 0, pa: p, pb: p, overlap: true};
+  }
+  // A poured feature's edges (segmentsOf's, in its order) whose bounds meet `box` grown by `m`, read from its
+  // rings, as touching() takes them from the edge grid over all of them. Null where that differs or is cheap:
+  // fewer than 64 edges, an outline of fewer than three points, or a coordinate the grid cannot step through.
+  function pouredEdgesNear(rings, box, m) {
+    const q = [box[0] - m, box[1] - m, box[2] + m, box[3] + m], o = rings[0], n = o.length >> 1;
+    if (n < 3 || !(q[0] <= q[2] && q[1] <= q[3]) || !Number.isFinite(q[0] + q[1] + q[2] + q[3])) return null;
+    let count = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const ring of rings) {
+      count += ring.length >> 1;
+      for (let k = 0; k + 1 < ring.length; k += 2) {
+        const x = ring[k], y = ring[k + 1];
+        if (!Number.isFinite(x + y)) return null;
+        if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y;
+      }
+    }
+    // (edgeGrid scans every edge of a feature with no extent in x or y.)
+    if (count < 64 || !(x1 > x0) || !(y1 > y0)) return null;
+    const out = [], take = (ring, i, j) => {
+      const ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
+      if (Math.min(ax, bx) <= q[2] && Math.max(ax, bx) >= q[0] && Math.min(ay, by) <= q[3] && Math.max(ay, by) >= q[1]) out.push([[ax, ay], [bx, by]]);
+    };
+    for (let k = 1; k < n; k++) take(o, k - 1, k);
+    take(o, n - 1, 0);
+    for (let h = 1; h < rings.length; h++) { const ring = rings[h], c = ring.length >> 1; for (let k = 0; k < c; k++) take(ring, k, (k + 1) % c); }
+    return out;
   }
   /**
    * Where keep-out `x` ({k, f, box, layers}, boardKeepouts) is violated by copper feature `f` (keepoutCopper): it
@@ -1096,7 +1149,7 @@ globalThis.WafflePCBDraw = (() => {
       if (def.group === "room") { const sel = new Set(H.selection?.() || []); extra = {members: H.doc().items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id), ...extra}; }
     }
     // The tool first: it ends what was under way (a drag, another shape), which resets this module.
-    H.setTool("pcb-draw");
+    if (H.setTool("pcb-draw") === false) return;
     session = {id, def, pts: [], refs: [], angle: prefs.pad.angle || 0, cw: false, flip: false, dir: null, reflex: false, ...extra};
     H.inspect?.();
     H.info(def.title + ". " + prompt(session));

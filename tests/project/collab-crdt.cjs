@@ -823,4 +823,19 @@ const nextMinor = version => {
   assert.equal(twin.since({pG: acked}, "pG"), null, "trim() without keep drops unconfirmed edits: what keep prevents");
 }
 
+// ---- board revisions stay each window's own (review P2): never sent, never applied from a peer ----------------------
+{
+  const base = {...fixture(), revisions: [{id: "r1", letter: "A", status: "released", root: "0".repeat(32)}], revisionStore: {["0".repeat(32)]: "v" + "x".repeat(2000000)}};
+  const a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: fixture()});
+  assert.ok(!("revisions" in a.project()) && !("revisionStore" in a.project()), "a session does not hold them");
+  const pa = clone(a.project());
+  pa.revisions = [{id: "r2", letter: "B", status: "released", root: "1".repeat(32)}]; pa.revisionStore = {["1".repeat(32)]: "v" + "y".repeat(2000000)};
+  pa.revision = {letter: "C", status: "draft"};
+  const sent = a.commit(pa);
+  assert.ok(!sent || !sent.ops.some(op => ["revisions", "revisionStore", "revisionsUnavailable"].includes(op.k)), "a commit sends neither");
+  if (sent) b.receive(sent);
+  assert.equal(b.project().revision.letter, "C", "the working revision is shared");
+  assert.ok(!("revisions" in b.project()), "a peer gets no frozen revisions");
+}
+
 console.log("collab-crdt: ok");

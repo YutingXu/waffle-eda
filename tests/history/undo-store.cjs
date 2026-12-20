@@ -39,6 +39,23 @@ function editor(project) {
 }
 const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 
+// The frozen revisions' chunks are outside the history (revisions.js): undo and redo move the revisions that name them,
+// the store keeps every chunk, and the journal holds no copy of it.
+{
+  U.reset();
+  const project = {name: "Drafts", documents: [{id: "s", kind: "schematic", name: "Sheet", items: []}], revisions: [], revisionStore: {}};
+  const history = [], future = [];
+  const step = fn => { const before = U.mark(project); fn(); U.checkpoint(history, future, before); U.touch(project); };
+  step(() => { project.revisionStore["a".repeat(32)] = "v" + "x".repeat(200000); project.revisions.push({id: "r1", letter: "A", status: "draft", root: "a".repeat(32)}); });
+  step(() => { project.revisionStore["b".repeat(32)] = "v1"; project.revisions = [...project.revisions, {id: "r2", letter: "B", status: "draft", root: "b".repeat(32)}]; });
+  assert.ok(U.stats().bytes < 100000 && U.stats().shadow < 100000, "the journal keeps no copy of the chunks (" + JSON.stringify(U.stats()) + ")");
+  assert.ok(U.jump(history, future, U.mark(project), -2));
+  assert.deepEqual(project.revisions, [], "undo takes the revisions back");
+  assert.deepEqual(Object.keys(project.revisionStore).length, 2, "and leaves the chunks, which are named by their content");
+  assert.ok(U.jump(history, future, U.mark(project), 2));
+  assert.deepEqual(project.revisions.map(r => r.letter), ["A", "B"], "redo brings them back, their chunks still there");
+}
+
 {
   U.reset();
   const part={id:"p",kind:"part",ref:"R1",value:"1k"}, project={name:"History",

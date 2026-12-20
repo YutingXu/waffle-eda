@@ -128,10 +128,9 @@ globalThis.WaffleMergeUI = (() => {
     if (result.changes.length > 400) merged.push(K.row({title: "… and " + (result.changes.length - 400) + " more"}));
     const mergedList = K.list(merged, {label: "Merged by themselves"});
     mergedList.classList.add("ui-manager-side-list");
-    const auto = K.section("Merged by themselves", {collapsible: true, open: false}, mergedList);
+    const auto = K.section("Merged by themselves", {count: result.changes.length, collapsible: true, open: false}, mergedList);
     auto.classList.add("mg-auto");
-    auto.querySelector(".ui-section-title").append(" ", K.count(result.changes.length));
-    const side = el("div", null, "ui-manager-side mg-side"), detail = el("section", null, "ui-manager-main mg-detail");
+    const side = el("div", null, "ui-manager-side"), detail = el("section", null, "ui-manager-main ui-manager-detail mg-detail");
     side.append(conflicts, auto);
     const split = el("div", null, "ui-split-manager");
     split.append(side, detail);
@@ -191,7 +190,7 @@ globalThis.WaffleMergeUI = (() => {
         cols.append(fig);
       }
       const t = el("table", null, "ui-table mg-fields"), hr = el("tr");
-      t.dataset.flush = "";
+      WaffleUI.labelBy(title, t);
       ["Field", labels.base, labels.ours, labels.theirs].forEach((h, i) => { const th = el("th", h, i ? "is-number" : null); th.scope = "col"; hr.append(th); });
       const thead = el("thead"), tb = el("tbody");
       thead.append(hr);
@@ -240,6 +239,10 @@ globalThis.WaffleMergeUI = (() => {
       const open_ = result.conflicts.filter(c => !choices[c.id]).length;
       if (open_ && !G.confirm?.(open_ + (open_ === 1 ? " conflict is" : " conflicts are") + " unresolved and will keep our version. Apply anyway?")) return;
       const project = resolved();
+      // A merge that brings in a released revision seals Undo when it applies: said before, in its own confirmation.
+      const sealing = G.WaffleRevisions?.releasesAdded?.(host.project().revisions, project.revisions) ?? [];
+      if (sealing.length && !await G.WaffleShell.confirm((await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing),
+        {title:"Apply the merge?", confirmLabel:"Apply merge"})) return;
       if (o.active) {
         try {
           const P = await G.WaffleLazy.need("WaffleProposal");

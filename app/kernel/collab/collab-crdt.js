@@ -43,6 +43,10 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleCollabCRDT = (() => {
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
+  // Project fields each window keeps to itself: the board revisions and their chunks (revisions.js), read from its own
+  // folder. They can pass the 1 MB a value may carry, and a session refuses every revision change (revisions-ui.js), so
+  // a session never sends them, ignores them from an older peer and leaves them where they are when it patches.
+  const LOCAL_KEYS = new Set(["revisions", "revisionStore", "revisionsUnavailable", "revisionAssets"]);
   const maxAuthors = 256;
   const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
     authors: maxAuthors, writers: maxAuthors + 1, clock: 2 ** 48, skew: 1e6, gap: 40000, objects: 2e6});
@@ -583,7 +587,7 @@ globalThis.WaffleCollabCRDT = (() => {
       if (kind === "meta") {
         // The file's format stamp belongs to the session's owner (the host): anyone else's change of it
         // is counted as seen and has no effect, the same on every replica (security review N4).
-        if (FORMAT_KEYS.has(op.k) && owner !== undefined && op.ts.r !== owner) { stats.filtered++; return null; }
+        if (FORMAT_KEYS.has(op.k) && owner !== undefined && op.ts.r !== owner || LOCAL_KEYS.has(op.k)) { stats.filtered++; return null; }
         meta.set(op.k, writeReg(meta.get(op.k), op.v, op.ts, rank)); return "#meta";
       }
       const x = obj(op.o); x.ver++;
@@ -972,7 +976,7 @@ globalThis.WaffleCollabCRDT = (() => {
     }
     function diffMeta(ops, cur, next) {
       for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
-        if (k === "documents" || k === "library" || k === COMPAT) continue;
+        if (k === "documents" || k === "library" || k === COMPAT || LOCAL_KEYS.has(k)) continue;
         if (k === "review") {
           const a = reviewRows(cur.review), b = reviewRows(next.review);
           if (a && b) {
@@ -1741,7 +1745,7 @@ globalThis.WaffleCollabCRDT = (() => {
           else x.f.set(k, {v: clone(v), ts});
         }
       };
-      for (const [k, v] of Object.entries(p)) if (k !== "documents" && k !== "library" && v !== undefined) {
+      for (const [k, v] of Object.entries(p)) if (k !== "documents" && k !== "library" && !LOCAL_KEYS.has(k) && v !== undefined) {
         const rows = k === "review" ? reviewRows(v) : null;
         if (rows) { seedReview(rows, ts); meta.set(k, {v:clone(reviewHead(v)),ts}); }
         else meta.set(k, {v: clone(v), ts});
@@ -1932,7 +1936,7 @@ globalThis.WaffleCollabCRDT = (() => {
     }
     function patchLists(target, p, touch, observers) {
       const t = id => !touch || touch.has(id);
-      for (const k of Object.keys(target)) if (k !== "documents" && k !== "library" && !own(p, k)) delete target[k];
+      for (const k of Object.keys(target)) if (k !== "documents" && k !== "library" && !LOCAL_KEYS.has(k) && !own(p, k)) delete target[k];
       for (const [k, v] of Object.entries(p)) if (k !== "documents" && k !== "library" && (!own(target, k) || canon(target[k]) !== canon(v))) target[k] = clone(v);
       const sync = (list, want, inner, docId) => {
         const have = new Map((list || []).map(o => [o.id, o]));

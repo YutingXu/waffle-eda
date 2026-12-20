@@ -406,6 +406,12 @@ async function checkDialogStates(page) {
   if (!held.includes("true") || !held.includes("Rename:true") || !held.includes("Cancel:false")) out.push("live dialog run held " + JSON.stringify(held));
   await page.keyboard.press("Escape");
   await dlg.waitFor({state:"detached", timeout:500}).catch(() => out.push("Escape did not close the live dialog during its run"));
+  await page.getByRole("button", {name:"Open log…", exact:true}).click();
+  const log = page.getByRole("dialog", {name:/^Output log/});
+  if (await log.evaluate(d => d.matches(":modal"))) out.push("The modeless log blocked the gallery");
+  await log.getByRole("button", {name:"Clear", exact:true}).click();
+  if (await log.locator("h2").innerText() !== "Output log · Empty") out.push("Clear did not update the log title");
+  await log.getByRole("button", {name:"Close", exact:true}).click();
   return out;
 }
 

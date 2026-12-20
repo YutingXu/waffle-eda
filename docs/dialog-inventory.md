@@ -17,7 +17,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
 | app/packages/erc/erc.js | shell | 1 | Project options |
-| app/shell/extension-host/extension-dev.js | modeless | 1 | Extension console |
 | app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 1 | Command palette in palette.js |
@@ -98,7 +97,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/shell/commands-keymap/editor-key-dialogs.js | shell | 1 | PCB and schematic snap grid |
 | app/shell/commands-keymap/keymap-editor.js | shell | 1 | Keyboard shortcuts editor |
 | app/shell/commands-keymap/scripting.js | shell | 1 | Save script |
-| app/shell/extension-host/extension-dev.js | shell | 1 | New extension |
+| app/shell/extension-host/extension-dev.js | shell | 2 | New extension and the modeless extension console |
 | app/shell/extension-host/extension-registry.js | shell | 1 | Browse extensions |
 | app/shell/extension-host/extensions.js | shell | 2 | Extensions manager and install or activate consent |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |

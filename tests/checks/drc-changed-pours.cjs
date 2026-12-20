@@ -61,7 +61,7 @@ persistent.update(doc, defs, rules(), hint(persistent));
 // Which polygons each Polygon Connect pass checked (null: every one).
 const passes = [], drc0 = R.drc;
 R.drc = (d, f, r, o) => { if (o?.types?.length === 1 && o.types[0] === "polygonConnect") passes.push(o.thermalPolygons ? [...o.thermalPolygons] : null); return drc0(d, f, r, o); };
-const removed = [], counts = {starved: 0, keepout: 0, steps: 0, refills: 0, narrowed: 0, whole: 0, seededCapped: 0};
+const removed = [], counts = {starved: 0, keepout: 0, steps: 0, refills: 0, narrowed: 0, whole: 0, seededCapped: 0, quiet: 0};
 const seedFromBatch = () => {
   const h = hint(persistent), cap = 2, batch = WaffleDRC.batch(doc, defs, rules(), {project: p, limit: cap});
   if (batch.rules.some(r => r.type === "polygonConnect" && r.count > cap)) counts.seededCapped++;
@@ -69,7 +69,13 @@ const seedFromBatch = () => {
 };
 try {
   for (let step = 0; step < 120; step++) {
-    if (step % 10 === 5) seedFromBatch();
+    if (step % 10 === 5) {
+      seedFromBatch();
+      // A pass with neither an edit nor a refill right after the seed (mode "none") lifts the seed's caps too.
+      const quiet = persistent.update(doc, defs, rules(), hint(persistent)), fresh = V.online({budget: 30}), full = fresh.update(doc, defs, rules(), hint(fresh));
+      assert.deepEqual(affected(quiet.violations), affected(full.violations), "step " + step + ": a pass with nothing changed after a seed equals a full check");
+      counts.quiet++;
+    }
     const q = rnd();
     if (q < .3) { const it = pickOf(["via", "part", "track"]), dx = (rnd() - .5) * 1.6, dy = (rnd() - .5) * 1.6;
       if (it.points) it.points = it.points.map(c => [c[0] + dx, c[1] + dy]); else { it.x += dx; it.y += dy; } }

@@ -241,9 +241,10 @@ function rAt(p, x, y, angle = 0) {
   sch.items.push(w, r);
   const pinNets = () => { const c = A.connectivity(sch, defs); return [c.byPin.get(r.id + "/1"), c.byPin.get(r.id + "/2")]; };
   // Headless transforms cut a wire only when asked (split_wire, as place_part) and say so.
-  const kept = CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}]});
-  assert.equal(kept.split_wire, undefined);
-  assert.equal(new Set(pinNets()).size, 1, "edit_components leaves a wire under the part by default");
+  assert.throws(() => CH.run(p, "edit_components", {document_id: sch.id, changes: [{component_id: r.id, y: 0}]}), /R1\.1 and R1\.2 would be joined/,
+    "edit_components puts no part on a wire that would join its pins, unless asked to cut it");
+  assert.deepEqual([r.y, pinNets()], [10.16, [undefined, undefined]]);
+  r.y = 0;
   for (const [cmd, args] of [["rotate", {ids: [r.id], angle: 180, split_wire: true}], ["mirror", {ids: [r.id], axis: "x", split_wire: true}],
     ["edit_components", {changes: [{component_id: r.id, angle: 0}], split_wire: true}]]) {
     const res = CH.run(p, cmd, {document_id: sch.id, ...args});

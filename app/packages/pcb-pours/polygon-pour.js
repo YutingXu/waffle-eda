@@ -11841,9 +11841,11 @@ globalThis.WafflePolygonPour=(()=>{
         ...(counts.none?[el("span",{class:"ui-badge",text:counts.none+" none"})]:[]),
         ...(Object.keys(overrides).length?[el("span",{class:"ui-badge","data-tone":"warning",text:Object.keys(overrides).length+" overridden"})]:[]),
         el("span",{class:"pp-conn-hint",text:"Per-pad overrides"}));
+      WaffleUI.labelBy(summary.firstElementChild,connectView,summary);
       connectView.replaceChildren(summary);
       if(!list.length){connectView.append(el("p",{class:"pp-note",text:fields.get("net").input.value?"No pads or vias of this net on the polygon layer.":"Choose a net to connect pads."}));return;}
       const table=el("table",{class:"ui-table pp-table"}),head=el("tr");
+      WaffleUI.labelBy(summary.firstElementChild,table);
       for(const h of ["Pad","Kind","Why","Spokes","Override"])head.append(el("th",{text:h}));
       const tbody=el("tbody");table.append(el("thead",{},head),tbody);
       let shown=0;

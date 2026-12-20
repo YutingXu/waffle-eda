@@ -153,28 +153,118 @@ globalThis.WaffleMessages = (() => {
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
     } catch {return v.text;}
   }
-  // Rows for the Problems view, cached by the store's revision and the chips.
+  // A finding's text, object and point for the view are read from the finding when the view first reads them
+  // (it keeps a row for every finding and paints the few in view): accessors the rows share, which a read or a
+  // write turns into the row's own field. (The rows are made again once the module that formats design rule
+  // messages has loaded.)
+  const rowField = (name, read) => {
+    const own = (m, value) => (Object.defineProperty(m, name, {value, writable:true, enumerable:true, configurable:true}), value);
+    return {enumerable:true, configurable:true, get() {return own(this, read(this));}, set(value) {own(this, value);}};
+  };
+  const TEXT_UNIT = new WeakMap();
+  const ROW_FIELDS = {
+    text:rowField("text", m => {const v = m.problem; return (v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, TEXT_UNIT.get(m));}),
+    objectId:rowField("objectId", m => m.problem.objects[0]?.id || null),
+    point:rowField("point", m => m.problem.at[0]?.point || null)};
+  // A finding's row is kept from one publication to the next while its finding is (the check store keeps
+  // the findings a check did not replace), the unit and the document names are the same: the rows of a
+  // publication are those of the one before, with rows made for the findings that came. A row whose check
+  // had no title of its own yet (the module that names it not loaded: checks.js title() gives the id) is
+  // made again once the title changes; a finding listed twice keeps a row for each place; a waiver to review
+  // keeps its row while it shows the same.
+  let rowCache = null;
+  const untitled = (check, title) => title === check || title === check.slice(check.indexOf(".") + 1);
+  function sourceOf(C, v) {
+    let by = rowCache.sources.get(v.check);
+    if (!by) rowCache.sources.set(v.check, by = new Map());
+    let s = by.get(v.ruleName);
+    if (s !== undefined) return s;
+    const title = C.title(v.check);
+    s = title + (v.ruleName && v.ruleName !== title ? " · " + v.ruleName : "");
+    if (!untitled(v.check, title)) by.set(v.ruleName, s);
+    return s;
+  }
+  // (rowCache.titles: a row made with its check's id for a title, and that title)
+  const titled = (C, m) => {const title = C.title(m.problem.check); if (untitled(m.problem.check, title)) rowCache.titles.set(m, title); return m;};
+  function activeRow(C, v, docs, unit) {
+    const m = {class:SEV_CLASS[v.severity] || "Info", source:sourceOf(C, v)};
+    Object.defineProperty(m, "text", ROW_FIELDS.text); TEXT_UNIT.set(m, unit);
+    m.document = docs.get(v.doc) || ""; m.documentId = v.doc;
+    Object.defineProperties(m, {objectId:ROW_FIELDS.objectId, point:ROW_FIELDS.point});
+    m.time = null; m.problem = v;
+    if (v.source === "drc") m.drc = v.raw;
+    m.no = 0; m.group = "Problems";
+    return titled(C, m);
+  }
+  const waivedRow = (C, v, docs, unit) => titled(C, {class:"Info", source:"Waived · " + C.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
+    document:docs.get(v.doc) || "", documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time:null, problem:v, waivedRow:true, no:0, group:"Problems"});
+  // What a Problems row shows (not its time): two lists that show the same keep the time of the first.
+  const shownValue = x => x == null ? "" : String(x);
+  const sameShown = (a, b) => a === b || a.class === b.class && a.source === b.source && a.text === b.text && a.document === b.document &&
+    shownValue(a.objectId) === shownValue(b.objectId) && shownValue(a.point?.join?.(",")) === shownValue(b.point?.join?.(",")) && (pairOf(a)?.key || "") === (pairOf(b)?.key || "");
+  // Rows for the Problems view, cached by the store's revision and the chips. A publication that leaves the
+  // rows as they were (most of them: a re-check that found the same) gives the same array, and the panel
+  // does not repaint.
   function problemRows() {
     const C = K();
     if (!C) return [];
     const p = project(), unit = unitOf(), report = C.problemReport(p);
-    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length].join("|");
+    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length, !!globalThis.WaffleDRC?.message].join("|");
     if (problemCache.key === key && problemCache.project === p) return problemCache.rows;
-    if (problemCache.project !== p) {state.expandedPairs.clear(); state.selectedPair = null;}
-    const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), time = new Date();
+    const prior = problemCache.project === p ? problemCache : null;
+    if (!prior) {state.expandedPairs.clear(); state.selectedPair = null;}
+    const names = (p?.documents || []).map(d => d.id + "\u0001" + d.name).join("\u0002");
+    const formats = !!globalThis.WaffleDRC?.message;
+    if (rowCache?.unit !== unit || rowCache.names !== names || rowCache.project !== p || rowCache.formats !== formats)
+      rowCache = {unit, names, project:p, formats, active:new WeakMap(), waived:new WeakMap(), sources:new Map(), titles:new WeakMap(), again:new WeakMap(), stale:new Map()};
+    const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), kept = rowCache;
     const inDomain = v => !state.domain || v.domain === state.domain;
-    const all = report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab));
-    const waived = state.waived ? report.waived.filter(inDomain) : [];
+    const all = state.domain || state.fab ? report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab)) : report.active;
     const stale = report.stale.filter(r => !state.domain || (r.check || "").startsWith(state.domain === "layout" ? "layout." : "schematic."));
-    const rows = all.map(v => ({class:SEV_CLASS[v.severity] || "Info", source:C.title(v.check) + (v.ruleName && v.ruleName !== C.title(v.check) ? " · " + v.ruleName : ""),
-      text:(v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, unit), document:docs.get(v.doc) || "", documentId:v.doc,
-      objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time, problem:v, ...(v.source === "drc" ? {drc:v.raw} : {})}));
-    if (state.waived) for (const v of waived) rows.push({class:"Info", source:"Waived · " + C.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
-      document:docs.get(v.doc) || "", documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time, problem:v, waivedRow:true});
-    for (const r of stale) rows.push({class:"Warning", source:"Waiver to review", text:(r.title || C.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse",
-      document:docs.get(r.doc) || "", documentId:r.doc, objectId:r.objects[0]?.id || null, point:r.record?.at || null, time, staleWaiver:r});
-    rows.forEach((m, n) => {m.no = n + 1; m.group = "Problems";});
-    problemCache = {key, rows, project:p};
+    const rows = new Array(all.length), retitled = m => {const title = kept.titles.get(m); return title !== undefined && C.title(m.problem.check) !== title;};
+    for (let n = 0; n < all.length; n++) {
+      const v = all[n];
+      let m = kept.active.get(v);
+      if (!m || retitled(m)) kept.active.set(v, m = activeRow(C, v, docs, unit));
+      rows[n] = m;
+    }
+    if (state.waived) for (const v of report.waived) if (inDomain(v)) {
+      let m = kept.waived.get(v);
+      if (!m || retitled(m)) kept.waived.set(v, m = waivedRow(C, v, docs, unit));
+      rows.push(m);
+    }
+    const stales = new Map();
+    for (const r of stale) {
+      const text = (r.title || C.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse", objectId = r.objects[0]?.id || null, point = r.record?.at || null;
+      const shown = JSON.stringify([r.id, text, r.doc, objectId, point]);
+      let m = kept.stale.get(shown);
+      if (m) m.staleWaiver = r;
+      else m = {class:"Warning", source:"Waiver to review", text, document:docs.get(r.doc) || "", documentId:r.doc, objectId, point, time:null, staleWaiver:r, no:0, group:"Problems"};
+      stales.set(shown, m); rows.push(m);
+    }
+    kept.stale = stales;
+    // A finding listed twice (in two layers) has a row of its own in each place, kept as its first row is.
+    for (const m of rows) m.no = 0;
+    let places = null;
+    for (let n = 0; n < rows.length; n++) {
+      let m = rows[n];
+      if (m.no) {
+        const k = (places ??= new Map()).get(m) ?? 0;
+        places.set(m, k + 1);
+        let more = kept.again.get(m);
+        if (!more) kept.again.set(m, more = []);
+        m = rows[n] = more[k] ??= m.waivedRow ? waivedRow(C, m.problem, docs, unit) : m.staleWaiver ? {...m} : activeRow(C, m.problem, docs, unit);
+      }
+      m.no = n + 1;
+    }
+    const before = prior?.rows;
+    if (before && before.length === rows.length && rows.every((m, n) => m === before[n])) {
+      problemCache = {...prior, key};
+      return before;
+    }
+    const time = before && before.length === rows.length && rows.every((m, n) => sameShown(m, before[n])) ? prior.time : new Date();
+    for (const m of rows) m.time = time;
+    problemCache = {key, rows, project:p, time};
     return rows;
   }
   const PAIRS = new WeakMap();
@@ -242,10 +332,7 @@ globalThis.WaffleMessages = (() => {
     return rows;
   }
   const ALL_CLASSES = CLASSES.join();
-  let liveOff = null, repaint = 0, painted = null;
-  // What the Problems view shows (not the row times): a check publish that leaves it unchanged (most of
-  // them: a re-check that found the same) does not repaint the panel.
-  const shownOf = rows => rows.map(m => [m.class, m.source, m.text, m.document, m.objectId, m.point?.join?.(",") ?? "", pairOf(m)?.key || ""].join("\u0001")).join("\u0002");
+  let liveOff = null, repaint = 0;
   const STALE_DRC_STATUS = "Run DRC to check this revision."; // i18n-ignore: matches drc-view.js status string
   const isFailedDetail = () => !!state.detail && !!state.status && state.status !== "Checking…" &&
     state.status !== STALE_DRC_STATUS && !store.some(m => m.group === state.detail);
@@ -288,8 +375,9 @@ globalThis.WaffleMessages = (() => {
       if (!panel || panel.hidden || repaint || state.view !== "problems" && state.detail !== "DRC") return;
       const go = () => {
         repaint = 0;
+        // (A publication that left the Problems rows as they were gives the list painted: no repaint.)
         const rows = state.view === "problems" ? problemRows() : null;
-        if (cleared || ui.drcStatus !== displayedStatus() || rows && rows !== ui.paintedList && shownOf(rows) !== painted) render();
+        if (cleared || ui.drcStatus !== displayedStatus() || rows && rows !== ui.paintedList) render();
       };
       repaint = typeof requestAnimationFrame === "function" ? requestAnimationFrame(go) : setTimeout(go, 16);
     });
@@ -662,7 +750,7 @@ globalThis.WaffleMessages = (() => {
     const busy = status === "Checking…";
     ui.grid.setAttribute("aria-busy", String(busy));
     ui.exportMenu.hidden = busy || !!(state.detail && !problems && status);
-    if (!problems) {painted = null; ui.paintedList = null;} else if (ui.paintedList !== list) {ui.paintedList = list; painted = shownOf(list);}
+    ui.paintedList = problems ? list : null;
     const expanded = problems ? [...state.expandedPairs].join("\u0002") : "";
     // Net-pair groups (Problems): built again only when the filtered rows or the open groups change.
     if (ui.groupedFrom !== visible || ui.groupedOpen !== expanded) {ui.groupedFrom = visible; ui.groupedOpen = expanded; ui.groupedRows = problems ? groupNetPairs(visible, state.expandedPairs) : visible;}
@@ -716,14 +804,14 @@ globalThis.WaffleMessages = (() => {
     td.colSpan = shownColumns().length; td.style.cssText = "height:" + px + "px;padding:0;border:0"; tr.append(td); return tr;
   }
   // perf-ui: a row's element is kept with its message and reused by the next paint (scroll, filter) while
-  // the columns and the layout are unchanged; only its selection is updated.
+  // the columns, the layout and the row's number and time are unchanged; only its selection is updated.
   const ROW_ELEMENTS = new WeakMap();
   let rowLayout = 0;
   function rowElement(m) {
     const kept = ROW_ELEMENTS.get(m);
-    if (kept && kept.layout === rowLayout && kept.no === m.no) {kept.tr.setAttribute("aria-selected", String(m.no === state.selected)); return kept.tr;}
+    if (kept && kept.layout === rowLayout && kept.no === m.no && kept.time === m.time) {kept.tr.setAttribute("aria-selected", String(m.no === state.selected)); return kept.tr;}
     const tr = rowFor(m);
-    ROW_ELEMENTS.set(m, {tr, layout:rowLayout, no:m.no});
+    ROW_ELEMENTS.set(m, {tr, layout:rowLayout, no:m.no, time:m.time});
     return tr;
   }
   function rowFor(m) {

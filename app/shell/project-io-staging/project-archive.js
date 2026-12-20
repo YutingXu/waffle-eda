@@ -158,6 +158,7 @@ globalThis.WaffleProjectArchive = (() => {
     await add(manifest);
     for(const member of closure.members){
       const spec=typeof member==="string"?{path:member}:member;
+      if(spec.unavailable)continue; // a revision's missing or damaged chunk pack: the ZIP carries the rest (format-2-closure.js)
       await add(logicalMember(spec.path),spec);
     }
     await add(side().IGNORE);

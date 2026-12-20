@@ -1,0 +1,51 @@
+"use strict";
+// DRC Problems rows (shell/problems-diagnostics/checks.js fromDRC): a board holds one for every finding and
+// most are only counted, so a row's derived fields (key, objects, points, text, subject, measure, other keys)
+// are read from its finding when asked. Each row here equals, as text and field by field, the row the eager
+// version made (expected below, from it): the same fields in the same order, the same key and waiver keys.
+// A field written to becomes a plain field; a copy ({...row}) and JSON carry every field.
+// Run: node tests/checks/problem-rows-drc.cjs
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "checks"]) require(appFile(m + ".js"));
+const K = WaffleChecks;
+const cases = [{"type":"clearance","ruleId":"r1","ruleName":"Rule","source":"Rule","id":"a","otherId":"b","title":"A ↔ B","at":[1.23456,2],"otherAt":[1.23456,2],"actual":0.1,"required":0.2,"limit":"min"},{"type":"clearance","ruleId":"r1","ruleName":"Rule","source":"Rule","id":"a","otherId":"b","title":"A ↔ B","at":[1.23456,2],"otherAt":[3,4],"detail":"","ruleSet":"S","waived":{"id":"w1"}},{"type":"unrouted","id":"t","title":"Net GND between U1 and U2","at":[0,0]},{"type":"length","id":"t","title":"Net CLK","actual":3,"required":2,"limit":"max"},{"type":"delay","id":"t","title":"Net D0 against longest","delay":{"actual":1,"required":2,"limit":"max"}},{"type":"annularRing","id":"p","title":"Pad","subject":{"padKey":"k1","padFallback":"f1","padIndex":2,"ring":0.1},"actual":0.1,"required":0.15},{"type":"annularRing","id":"p","title":"Pad","subject":{"padKey":""}},{"type":"short","id":"a","otherId":"b","title":"Short","subject":{"nets":["A","B"],"island":["x","y"]}},{"type":"short","id":"a","title":"Short","subject":{"nets":["A"]}},{"type":"acuteAngle","id":"t","title":"Acute","at":[1,2]},{"type":"viasUnderSmd","id":"v","title":"Via","at":[1,2],"otherAt":[3,4],"subject":{"pad":"1"}},{"type":"silkToMask","id":"s","title":"Silk","subject":{"legendPrimitive":"p1"}},{"type":"componentClearance","id":"c","otherId":"d","title":"3D","subject":{"clearanceKey":"ck"}},{"type":"width","id":"t","title":"Track","warning":true,"xSignal":"XS","typeTitle":"Width","ruleName":""},{"type":"width","id":"t","net":"N1","title":"Track","at":null,"otherAt":[1,1]},{"type":"polygonConnect","id":"p","title":"Pad","detail":"Starved thermal","subject":null},{"type":"clearance","id":"a","otherId":"a","title":"self","subject":""}];
+const expected = [
+  {"json": "{\"key\":\"layout.clearance:502397c6cc26ff84\",\"check\":\"layout.clearance\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"a\",\"role\":\"a\"},{\"doc\":\"doc\",\"id\":\"b\",\"role\":\"b\"}],\"at\":[{\"doc\":\"doc\",\"point\":[1.235,2]}],\"text\":\"Rule: A ↔ B\",\"ruleId\":\"r1\",\"ruleName\":\"Rule\",\"measure\":{\"actual\":0.1,\"required\":0.2,\"limit\":\"min\",\"unit\":\"mm\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.clearance:502397c6cc26ff84\",\"check\":\"layout.clearance\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"a\",\"role\":\"a\"},{\"doc\":\"doc\",\"id\":\"b\",\"role\":\"b\"}],\"at\":[{\"doc\":\"doc\",\"point\":[1.235,2]},{\"doc\":\"doc\",\"point\":[3,4]}],\"text\":\"Rule: A ↔ B\",\"ruleId\":\"r1\",\"ruleName\":\"Rule\",\"ruleSet\":\"S\",\"waiver\":{\"id\":\"w1\",\"state\":\"holds\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.unrouted:ff3cd99953dc5acd\",\"check\":\"layout.unrouted\",\"source\":\"drc\",\"severity\":\"warning\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"t\",\"role\":\"a\"}],\"at\":[{\"doc\":\"doc\",\"point\":[0,0]}],\"text\":\"unrouted: Net GND between U1 and U2\",\"subject\":{\"net\":\"GND\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.length:b263e88653dc4a84\",\"check\":\"layout.length\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"t\",\"role\":\"a\"}],\"at\":[],\"text\":\"length: Net CLK\",\"subject\":{\"net\":\"CLK\"},\"measure\":{\"actual\":3,\"required\":2,\"limit\":\"max\",\"unit\":\"mm\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.delay:c5e250a2f306acf4\",\"check\":\"layout.delay\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"t\",\"role\":\"a\"}],\"at\":[],\"text\":\"delay: Net D0 against longest\",\"subject\":{\"net\":\"D0\"},\"measure\":{\"actual\":1,\"required\":2,\"limit\":\"max\",\"unit\":\"ps\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.annularRing:2fdfd45f0b6f3fef\",\"check\":\"layout.annularRing\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"p\",\"role\":\"a\"}],\"at\":[],\"text\":\"annularRing: Pad\",\"subject\":{\"padKey\":\"k1\",\"padFallback\":\"f1\",\"padIndex\":2,\"ring\":0.1},\"measure\":{\"actual\":0.1,\"required\":0.15,\"limit\":\"min\",\"unit\":\"mm\"}}", "keys": ["layout.annularRing:abc4c1160b6f3e42", "layout.annularRing:1408c7970b8781d5"]},
+  {"json": "{\"key\":\"layout.annularRing:1408c7970b8781d5\",\"check\":\"layout.annularRing\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"p\",\"role\":\"a\"}],\"at\":[],\"text\":\"annularRing: Pad\",\"subject\":{\"padKey\":\"\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.short:03eee18bb1956b73\",\"check\":\"layout.short\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"a\",\"role\":\"a\"},{\"doc\":\"doc\",\"id\":\"b\",\"role\":\"b\"}],\"at\":[],\"text\":\"short: Short\",\"subject\":{\"nets\":[\"A\",\"B\"],\"island\":[\"x\",\"y\"]}}", "keys": ["layout.short:30ed03da0b69dca8"]},
+  {"json": "{\"key\":\"layout.short:dd7078b71d1d5d93\",\"check\":\"layout.short\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"a\",\"role\":\"a\"}],\"at\":[],\"text\":\"short: Short\",\"subject\":{\"nets\":[\"A\"]}}", "keys": ["layout.short:162d9b960b8783e4"]},
+  {"json": "{\"key\":\"layout.acuteAngle:ed106c0284f66962\",\"check\":\"layout.acuteAngle\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"t\",\"role\":\"a\"}],\"at\":[{\"doc\":\"doc\",\"point\":[1,2]}],\"text\":\"acuteAngle: Acute\"}", "keys": null},
+  {"json": "{\"key\":\"layout.viasUnderSmd:f02bf2727a2a742a\",\"check\":\"layout.viasUnderSmd\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"v\",\"role\":\"a\"}],\"at\":[{\"doc\":\"doc\",\"point\":[1,2]},{\"doc\":\"doc\",\"point\":[3,4]}],\"text\":\"viasUnderSmd: Via\",\"subject\":{\"pad\":\"1\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.silkToMask:5a409e8a4ebc984c\",\"check\":\"layout.silkToMask\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"s\",\"role\":\"a\"}],\"at\":[],\"text\":\"silkToMask: Silk\",\"subject\":{\"legendPrimitive\":\"p1\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.componentClearance:40819cb1e5acca2b\",\"check\":\"layout.componentClearance\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"c\",\"role\":\"a\"},{\"doc\":\"doc\",\"id\":\"d\",\"role\":\"b\"}],\"at\":[],\"text\":\"componentClearance: 3D\",\"subject\":{\"clearanceKey\":\"ck\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.width:111e652c7e2f97e6\",\"check\":\"layout.width\",\"source\":\"drc\",\"severity\":\"warning\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"t\",\"role\":\"a\"}],\"at\":[],\"text\":\"Width: Track\"}", "keys": null},
+  {"json": "{\"key\":\"layout.width:1411c1f30b878251\",\"check\":\"layout.width\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"t\",\"role\":\"a\"}],\"at\":[{\"doc\":\"doc\",\"point\":[1,1]}],\"text\":\"width: Track\",\"subject\":{\"net\":\"N1\"}}", "keys": null},
+  {"json": "{\"key\":\"layout.polygonConnect:1408c7970b8781d5\",\"check\":\"layout.polygonConnect\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"p\",\"role\":\"a\"}],\"at\":[],\"text\":\"polygonConnect: Pad\",\"detail\":\"Starved thermal\"}", "keys": null},
+  {"json": "{\"key\":\"layout.clearance:162d9b960b8783e4\",\"check\":\"layout.clearance\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"a\",\"role\":\"a\"}],\"at\":[],\"text\":\"clearance: self\"}", "keys": null}];
+cases.forEach((x, k) => {
+  const v = K.fromDRC(x, "doc"), want = expected[k];
+  assert.equal(JSON.stringify(v), want.json, "row " + k + " (" + x.type + ") as text");
+  assert.deepEqual(v.keys ?? null, want.keys, "row " + k + " waiver keys");
+  assert.equal(v.raw, x, "row " + k + " keeps its finding");
+  assert.equal(JSON.stringify({...v}), want.json, "row " + k + " copied");
+  assert.equal(v.check, "layout." + x.type);
+  // Read once, a field is the row's own: the same value on every read, the fields in the same order.
+  const fresh = K.fromDRC(x, "doc"), keys = Object.keys(fresh), objects = fresh.objects;
+  assert.equal(fresh.objects, objects, "row " + k + " keeps what it read");
+  assert.deepEqual(Object.keys(fresh), keys, "row " + k + " fields in their order after a read");
+  assert.equal(JSON.stringify(structuredClone(K.fromDRC(x, "doc"))), want.json, "row " + k + " cloned");
+});
+// A written field is the row's own value from then on.
+const v = K.fromDRC(cases[0], "doc");
+v.text = "changed"; v.objects = [];
+assert.equal(v.text, "changed"); assert.deepEqual(v.objects, []);
+assert.ok(JSON.stringify(v).includes('"text":"changed"'));
+// The arrow of a pair title reads back as it was.
+assert.ok(K.fromDRC(cases[0], "doc").text.endsWith("A ↔ B"));
+console.log("ok - " + cases.length + " DRC Problems rows equal the eager rows, field for field");

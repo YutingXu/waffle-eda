@@ -81,7 +81,10 @@ globalThis.WaffleFormat2Closure = (() => {
       if (legacy) legacyAliases.add(row.id);
     }
   }
-  function* steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead = 0} = {}) {
+  // skipOptional: optional members (revision chunk packs) are listed by the digest the manifest names and not read; the
+  // project's version is the same either way.
+  // onOpaque(ref, raw): a member of a kind this build does not know, with its bytes (a revision's snapshot carries them).
+  function* steps(manifest, {signal, onNative, onOpaque, onBinding, nativeCache, readAhead = 0, skipOptional = false} = {}) {
     if (manifest.header.kind !== "project") fail("invalid-member", "Expected a project manifest.");
     const required = new Map(), used = new Set([manifest.header.id]), available = new Map(), archives = [];
     const members = [], pending = [], legacyAliases = new Set(), unreadable = [];
@@ -90,7 +93,17 @@ globalThis.WaffleFormat2Closure = (() => {
       const previous = required.get(key);
       if (previous) {
         if (path !== previous.path) fail("invalid-member", "Colliding project member path " + path + ".");
-        compatible(ref, previous);
+        if (!previous.optional || !ref.optional) compatible(ref.optional ? {...ref, byteLength: undefined, mediaType: undefined} : ref,
+          previous.optional ? {...previous, byteLength: undefined, mediaType: undefined} : previous);
+        // A member a revision names (optional) that the design needs too is required: missing, it fails as any member.
+        if (previous.optional && !ref.optional) {
+          previous.byteLength = ref.byteLength; previous.mediaType = ref.mediaType;
+          previous.optional = false;
+          const at = members.findIndex(member => member.path === previous.path);
+          if (at >= 0 && members[at].unavailable) fail("missing-member", "Missing project member " + previous.path + ".");
+          if (at >= 0 && members[at].deferred) { members.splice(at, 1); pending.push(previous); }
+          else if (at >= 0) delete members[at].optional;
+        }
         return;
       }
       required.set(key, ref);
@@ -101,9 +114,24 @@ globalThis.WaffleFormat2Closure = (() => {
     for (let index = 0; index < pending.length; index++) {
       cancel(signal);
       const ref = pending[index];
-      const ahead = readAhead && ref.kind !== "source" ?
-        pending.slice(index + 1, index + readAhead).filter(next => next.kind !== "source") : [];
+      if (ref.optional && skipOptional) {
+        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength, deferred: true, optional: true});
+        continue;
+      }
+      const ahead = readAhead && ref.kind !== "source" && !ref.optional ?
+        pending.slice(index + 1, index + readAhead).filter(next => next.kind !== "source" && !next.optional) : [];
       const input = yield {ref, ahead};
+      // An optional member (a revision's chunk pack, or an asset only a revision names) that is missing or damaged is
+      // reported with the digest the manifest names: the revisions that read it are unavailable, not the project.
+      const present = ref.optional && (input?.bytes ?? input) != null && (ArrayBuffer.isView(input?.bytes ?? input) || (input?.bytes ?? input) instanceof ArrayBuffer);
+      // A 3D model a revision names is verified as any model when it is there (its digest names the inflated bytes).
+      if (ref.optional && (ref.kind !== "model" || !present)) {
+        const raw = input?.bytes ?? input, data = present ? bytes(raw, ref.path) : null;
+        const ok = data && (ref.byteLength === undefined || data.length === ref.byteLength) && (input?.[checkedDigest] ?? F.sha256(data)) === ref.sha256;
+        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: data?.length ?? ref.byteLength, optional: true,
+          ...(ok ? {} : {unavailable: present ? "damaged" : "missing"})});
+        continue;
+      }
       const proof = modelProofs.get(input);
       const raw = proof ? null : bytes(input,ref.path);
       cancel(signal);
@@ -155,16 +183,19 @@ globalThis.WaffleFormat2Closure = (() => {
         }
         if (ref.kind === "snapshot") archives.push(M.snapshot(file));
         if (archived) available.set(ref.path, file);
-        if (!opaque) {
+        if (opaque) onOpaque?.(ref, raw);
+        else {
           onNative?.(file, ref, raw);
           for (const dependency of M.dependencies(file, {archived})) enqueue(dependency);
         }
       }
-      members.push({path: ref.path, kind: ref.kind, sha256, physicalSha256, length});
+      members.push({path: ref.path, kind: ref.kind, sha256, physicalSha256, length, ...(ref.optional ? {optional: true} : {})});
     }
     for (const index of archives) validateArchive(index, available);
     members.sort((a, b) => F.compare(a.path, b.path));
-    return {sha256: F.projectDigest(manifest, members), members, unreadable};
+    // An optional member (named by a revision only) is outside the version: the manifest names it by digest, and whether
+    // it was read, is missing or is damaged leaves the version as it is.
+    return {sha256: F.projectDigest(manifest, members.filter(member => !member.optional)), members, unreadable};
   }
   async function verify(manifest, read, {signal, verifyModel, loadModels, onNative, onBinding, nativeCache, readBatch, proveModels, accelerateDigests} = {}) {
     const cursor = steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead:readBatch ? 8 : 0});
@@ -192,9 +223,11 @@ globalThis.WaffleFormat2Closure = (() => {
             prefetched.set(item.path,proveModels && item.kind === "model" ? modelReceipt(item,value) : value);
           }
         }
-        let value = prefetched.has(ref.path) ? prefetched.get(ref.path) : await read(ref.path, ref, signal);
+        let value = prefetched.has(ref.path) ? prefetched.get(ref.path) :
+          ref.optional ? await Promise.resolve().then(() => read(ref.path, ref, signal)).catch(error => { if (signal?.aborted) throw error; return null; }) :
+          await read(ref.path, ref, signal);
         prefetched.delete(ref.path);
-        if (sha && !modelProofs.has(value)) {
+        if (sha && value != null && !modelProofs.has(value)) {
           cancel(signal);
           const data = bytes(value, ref.path);
           // Web Crypto takes its own copy. Only one member is hashed at a time,

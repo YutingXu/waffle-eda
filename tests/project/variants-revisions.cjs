@@ -8,35 +8,27 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup",
   "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
   "waivers", "drc-waivers", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
-  "legacy-command-contract", "commands-headless", "revisions"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "legacy-command-contract", "commands-headless", "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
+  "format-2-values", "format-2-model", "revisions"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, V = WaffleVariants, RV = WaffleRevisions;
 const example = () => WaffleParts.example();
 const part = (doc, ref) => doc.items.find(i => i.kind === "part" && i.ref === ref);
 const key = (p, ref) => V.keyOf(part(p.documents[0], ref));
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 
-function assertArrayChunkReuse(p, beforeStore, a, b, editedIds) {
-  const afterStore = p.revisionStore, after = RV.reach(afterStore, b.root);
-  const ids = new Set(editedIds);
-  const containsEdit = text => JSON.parse(text.slice(1)).some(item => ids.has(item?.id));
-  let untouched = 0, replaced = 0;
-  for (const hash of RV.reach(beforeStore, a.root)) {
-    const text = beforeStore[hash];
-    if (!text.startsWith("v[")) continue;
-    if (containsEdit(text)) {
-      assert.ok(!after.has(hash), "the new revision points to the edited array chunk");
-      replaced++;
-    } else {
-      assert.ok(after.has(hash), "the new revision shares the untouched array chunk " + hash);
-      assert.equal(afterStore[hash], text);
-      untouched++;
-    }
-  }
-  const added = [...after].filter(hash => !Object.hasOwn(beforeStore, hash) && afterStore[hash].startsWith("v["));
-  assert.ok(untouched > 0, "the fixture exercises literal array chunk reuse");
-  assert.equal(replaced, editedIds.length);
-  assert.equal(added.length, replaced);
-  assert.ok(added.every(hash => containsEdit(afterStore[hash])), "only edited array chunks are added");
+// Two designs are the same design (the visual diff finds nothing): a snapshot is read back through the native reader.
+const same = (a, b) => WaffleDiff.compare(a, b, {validate: false, geometry: false}).summary.identical;
+// Rev b shares every run of lines Rev a stored that it did not change: the runs it adds hold an edited object, or the
+// manifest rows that name the revision.
+function assertRunReuse(p, beforeStore, a, b, editedIds) {
+  const afterStore = p.revisionStore, after = RV.reach(afterStore, b.root), runs = hashes => [...hashes].filter(h => afterStore[h]?.[0] === "r" || beforeStore[h]?.[0] === "r");
+  const shared = runs(RV.reach(beforeStore, a.root)).filter(h => after.has(h));
+  const added = runs(after).filter(h => !Object.hasOwn(beforeStore, h));
+  assert.ok(shared.length > 0, "the new revision shares the runs it did not change");
+  // An edited line can move the cut after it (the cut is the line's own hash), so the next run may change too.
+  assert.ok(added.length >= editedIds.length && added.length <= 2 * editedIds.length + 2, added.length + " runs added for " + editedIds.length + " edits");
+  for (const id of editedIds) assert.ok(added.some(h => afterStore[h].includes(id)), "the edited object " + id + " is in a new run");
+  assert.ok(added.some(h => afterStore[h].includes("revision")), "and the manifest rows that name the revision");
 }
 
 require("../support/async-suite.cjs")(async () => {
@@ -46,6 +38,22 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(RV.sha256("Ω µ 😀"), "598b851eaefcf3b4a2c4abc1247b2a15b92bd3a1e6da3e5d5a3ba6bfc0a62010", "multi-byte text hashes as UTF-8");
   assert.equal(RV.sha256("a".repeat(1000)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
   assert.deepEqual([0, 1, 7, 8, 19, 20, 21].map(RV.letterAt), ["A", "B", "H", "J", "Y", "AA", "AB"], "I, O, Q, S, X and Z are skipped");
+  // The next label, whichever revision is the working one: letters, numbers in any order, and patterns such as 1.1 and A-1.
+  {
+    const labelled = (working, frozen, legacy = []) => ({revision: working ? {letter: working, status: "draft"} : undefined,
+      revisions: frozen.map((letter, i) => ({id: "r" + i, letter, status: "released", root: "0".repeat(32)})),
+      ...(legacy.length ? {releaseDescriptors: legacy.map((letter, i) => ({id: "old" + i, letter}))} : {})});
+    for (const [working, frozen, next, legacy] of [
+      [null, [], "A"], ["A", [], "B"], ["B", ["1", "A"], "C"], ["Y", ["W"], "AA"],
+      ["3", ["1", "2"], "4"], ["2", ["1", "3"], "4"], ["1", ["3", "2"], "4"], ["9", ["10"], "11"],
+      ["1.1", [], "1.2"], ["1.2", ["1.10", "1.9"], "1.11"], ["1.9", ["2.1"], "2.2"], ["A-1", [], "A-2"], ["A.9", ["A.8"], "A.10"],
+      ["B", [], "D", ["C"]], [null, [], "2", ["1"]]]) {
+      const q = labelled(working, frozen, legacy);
+      assert.equal(RV.nextLetter(q), next, JSON.stringify({working, frozen, legacy}));
+      assert.equal(RV.start({...q, revision: undefined}, {letter: next}).letter, next, "the next label is free: " + next);
+    }
+    assert.throws(() => RV.start(labelled(null, [], ["C"]), {letter: "c"}), /Rev C already exists.*\(D\)/, "a release saved by an older Waffle keeps its letter");
+  }
 
   // ------------------------------------------------------------ model: start, freeze, store
   // Array chunk boundaries depend on item IDs. Use the archived Sensor board so the
@@ -60,7 +68,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.throws(() => RV.start(p), /started already/);
   assert.equal(RV.fields(p).Revision, "A");
   assert.equal(RV.fields(p).RevisionStatus, "Draft");
-  const designBefore = RV.canon(RV.frozenDesign(p, date));
+  const designBefore = A.clone(RV.frozenDesign(p, date));
   const a = RV.freeze(p, {date, time: date});
   assert.equal(a.letter, "A"); assert.equal(a.status, "released"); assert.equal(a.date, "2026-11-19");
   assert.ok(RV.locked(p), "a released working revision is locked");
@@ -71,13 +79,30 @@ require("../support/async-suite.cjs")(async () => {
   const storeA = RV.storeStats(p);
   assert.equal(storeA.chunks, a.stored.chunks);
   assert.ok(storeA.chunks > 3, "the design is split into chunks");
-  // The snapshot reads back exactly (canonical), and is verified chunk by chunk.
-  assert.equal(RV.canon(RV.designOf(p, "A")), designBefore);
-  assert.equal(RV.canon(RV.designOf(p, a.id)), designBefore);
+  // The snapshot reads back as the design (its native files, read by the native reader), verified chunk by chunk.
+  assert.ok(same(RV.designOf(p, "A"), designBefore));
+  assert.ok(same(RV.designOf(p, a.id), designBefore));
+  {
+    const snap = RV.decode(p.revisionStore, a.root);
+    const kinds = [...snap.files.keys()].map(f => f.replace(/.*\./, "."));
+    assert.deepEqual([...new Set(kinds)].sort(), [".waffle", ".wlib", ".wpcb", ".wsch"], "a manifest, its documents and its libraries");
+    assert.equal(kinds.filter(k => k === ".wlib").length, p.library.length);
+    assert.ok(!new TextDecoder().decode(snap.files.get(snap.manifestPath)).includes("boardRevision."), "a snapshot holds no revision");
+  }
   assert.ok(!("revisions" in RV.designOf(p, "A")) && !("revisionStore" in RV.designOf(p, "A")), "snapshots hold the design only");
+  // A snapshot is read as a project of its own format version: a reader whose native format is a later minor raises it
+  // with the registered upgrades (format-2-upgrades.js), as it raises an old project's members.
+  {
+    const raised = WaffleFormat2Upgrades.create("2.1", [["2.0", value => ({...value,
+      records: value.records.map(row => row.kind === "part" && typeof row.ref === "string" ? {...row, ref: row.ref + "-up"} : row)})]]);
+    const snap = RV.decode(p.revisionStore, a.root);
+    const design = WaffleFormat2Model.projectOfFiles(snap.files, snap.manifestPath, {upgrades: raised});
+    assert.ok(part(design.documents.find(d => d.kind === "pcb"), "R1-up"), "the upgrade raised the board's parts");
+    assert.ok(part(RV.designOf(p, "A").documents.find(d => d.kind === "pcb"), "R1"), "this build reads its own version as it is");
+  }
   // Damage is reported, never shown as the design.
   {
-    const q = A.clone(p), h = Object.keys(q.revisionStore).find(k => q.revisionStore[k][0] === "v" && q.revisionStore[k].includes("R1"));
+    const q = A.clone(p), h = Object.keys(q.revisionStore).find(k => q.revisionStore[k][0] === "r" && q.revisionStore[k].includes("R1"));
     q.revisionStore[h] = q.revisionStore[h].replace("R1", "R9");
     assert.throws(() => RV.designOf(q, "A"), /damaged/);
     delete q.revisionStore[h];
@@ -96,15 +121,16 @@ require("../support/async-suite.cjs")(async () => {
   const boardR2 = part(p.documents[1], "R2"), sheetR2 = part(p.documents[0], "R2");
   boardR2.x += 2.54;
   sheetR2.value = "4.7k";
-  const afterEdit = RV.canon(RV.frozenDesign(p, date)), previousStore = {...p.revisionStore};
+  const afterEdit = A.clone(RV.frozenDesign(p, date)), previousStore = {...p.revisionStore};
   const bytesBefore = RV.storeStats(p).bytes;
   const rb = RV.freeze(p, {date});
   const added = RV.storeStats(p).bytes - bytesBefore;
   assert.ok(rb.stored.chunks < storeA.chunks, "Rev B stores only the chunks it changed (" + rb.stored.chunks + " of " + storeA.chunks + ")");
   assert.ok(added < storeA.bytes / 2, "Rev B adds " + added + " bytes, not a full copy (" + storeA.bytes + ")");
-  assert.equal(RV.canon(RV.designOf(p, "A")), designBefore);
-  assert.equal(RV.canon(RV.designOf(p, "B")), afterEdit);
-  assertArrayChunkReuse(p, previousStore, a, rb, [boardR2.id, sheetR2.id]);
+  assert.ok(same(RV.designOf(p, "A"), designBefore));
+  assert.ok(same(RV.designOf(p, "B"), afterEdit));
+  assert.ok(!same(RV.designOf(p, "A"), afterEdit), "Rev B has its own design");
+  assertRunReuse(p, previousStore, a, rb, [boardR2.id, sheetR2.id]);
   // Big boards: moving one track costs a few chunks.
   {
     const big = A.clone(p);
@@ -112,17 +138,17 @@ require("../support/async-suite.cjs")(async () => {
     for (let i = 0; i < 4000; i++) board.items.push({id: "t" + i, kind: "track", layer: "Top", width: 0.2, net: "N" + (i % 50), points: [[i * 0.1, 0], [i * 0.1, 5]]});
     delete big.revision; delete big.revisions; delete big.revisionStore;
     RV.start(big, {date});
-    const oldDesign = RV.canon(RV.frozenDesign(big, date)), r1 = RV.freeze(big, {date});
+    const oldDesign = A.clone(RV.frozenDesign(big, date)), r1 = RV.freeze(big, {date});
     const oldStore = {...big.revisionStore};
     RV.newFrom(big, null, {date});
     const track = board.items.find(item => item.id === "t2000");
     track.points = [[1, 1], [2, 2]];
-    const newDesign = RV.canon(RV.frozenDesign(big, date)), r2 = RV.freeze(big, {date});
+    const newDesign = A.clone(RV.frozenDesign(big, date)), r2 = RV.freeze(big, {date});
     assert.ok(r2.stored.chunks <= 8, "one changed track: " + r2.stored.chunks + " chunks (of " + r1.stored.chunks + ")");
     assert.ok(r2.stored.bytes < r1.stored.bytes / 20);
-    assert.equal(RV.canon(RV.designOf(big, r1.id)), oldDesign);
-    assert.equal(RV.canon(RV.designOf(big, r2.id)), newDesign);
-    assertArrayChunkReuse(big, oldStore, r1, r2, [track.id]);
+    assert.ok(same(RV.designOf(big, r1.id), oldDesign));
+    assert.ok(same(RV.designOf(big, r2.id), newDesign));
+    assertRunReuse(big, oldStore, r1, r2, [track.id]);
   }
 
   // ------------------------------------------------------------ status, obsolete, start from an older revision
@@ -144,6 +170,273 @@ require("../support/async-suite.cjs")(async () => {
   {
     const q = A.clone(p); q.revisions.pop(); assert.ok(RV.gc(q) > 0, "gc drops chunks only Rev B used"); RV.designOf(q, "A");
   }
+  // A folder project reads the chunks on demand: until then the revisions are valid, and reading or freezing one says so.
+  {
+    const q = A.clone(p); delete q.revisionStore;
+    RV.validate(q);
+    for (const f of [() => RV.designOf(q, "A"), () => RV.compare(q, "A"), () => RV.newFrom(q, "A", {replaceDraft: true}), () => RV.freeze(q), () => RV.packPlan(q)])
+      assert.throws(f, /not loaded yet/);
+  }
+  // What a save writes: the chunks no kept pack holds; a pack less than half live is dropped and its live chunks rewritten.
+  {
+    const line = (q, h) => h.length + q.revisionStore[h].length + 2;
+    const packOf = (q, hashes) => ({ref: {sha256: RV.sha256(hashes.join()), mediaType: "application/vnd.waffle.revision-chunks+gzip",
+      byteLength: hashes.reduce((n, h) => n + line(q, h), 0)}, hashes});
+    const kept = plan => ({chunks: plan.chunks, keep: plan.keep, drop: plan.drop});
+    const first = RV.packPlan(p);
+    const live = new Set(); for (const r of RV.list(p)) RV.reach(p.revisionStore, r.root, live);
+    assert.deepEqual(first.chunks.map(([h]) => h), [...live].sort());
+    assert.deepEqual([first.keep, first.drop], [[], []]);
+    const saved = packOf(p, first.chunks.map(([h]) => h));
+    assert.deepEqual(kept(RV.packPlan(p, [saved])), {chunks: [], keep: [saved.ref], drop: []}, "nothing new: the pack stays and nothing is written");
+    // Each revision is told the packs it reads.
+    assert.deepEqual(Object.values(RV.packPlan(p, [saved]).entries), RV.list(p).map(() => ({keep: [saved.ref.sha256], fresh: false})));
+    assert.deepEqual(Object.values(first.entries), RV.list(p).map(() => ({keep: [], fresh: true})));
+    // Rev B goes (its chunks die): the saved pack keeps more than half its bytes live, so it stays.
+    const q = A.clone(p); q.revisions.pop(); RV.gc(q);
+    assert.deepEqual(kept(RV.packPlan(q, [saved])), {chunks: [], keep: [saved.ref], drop: []});
+    // A pack that is mostly dead goes, and its live chunks move into the save's new pack.
+    const extra = Object.keys(p.revisionStore).slice(0, 3), withDead = A.clone(p), dead = [];
+    for (let i = 0; i < 40; i++) { const t = "v" + JSON.stringify("dead " + i + " ".repeat(2000)); const h = RV.chunkHash(t); withDead.revisionStore[h] = t; dead.push(h); }
+    const mostlyDead = packOf(withDead, [...extra, ...dead]);
+    const plan = RV.packPlan(withDead, [mostlyDead]);
+    assert.deepEqual([plan.keep, plan.drop], [[], [mostlyDead.ref]]);
+    assert.deepEqual(plan.chunks.map(([h]) => h), [...live].sort(), "every live chunk is in the new pack");
+    // A chunk a revision reaches but the store lacks: nothing is planned, so no manifest names a revision no pack holds.
+    const broken = A.clone(p); delete broken.revisionStore[RV.list(p)[0].root];
+    assert.throws(() => RV.packPlan(broken, [saved]), /missing a chunk/);
+  }
+
+  // ------------------------------------------------------------ the rule every writer keeps (review P1)
+  {
+    const before = A.clone(p.revisions), change = fn => { const after = A.clone(before); fn(after); return () => RV.checkHistory(before, after); };
+    assert.throws(change(x => x.splice(0)), /never deleted/, "a released revision cannot be removed");
+    assert.throws(change(x => { x[0].letter = "Q"; }), /frozen: only its status/);
+    assert.throws(change(x => { x[0].notes = "rewritten"; }), /frozen: only its status/);
+    assert.throws(change(x => { x[0].root = "f".repeat(32); }), /frozen: only its status/);
+    assert.throws(change(x => { x[0].status = "draft"; }), /frozen: only its status/);
+    change(x => { x[0].status = "obsolete"; })();
+    change(x => { x.push({id: "new", letter: "Z", status: "released", root: "0".repeat(32)}); })();
+    assert.throws(() => RV.checkChunks({["0".repeat(32)]: "v1"}), /not named by its content/);
+    RV.checkChunks({[RV.chunkHash("v1")]: "v1"});
+    // A proposal that deletes or rewrites one is refused before anything is written.
+    require(require("../support/app-source-paths.cjs").appFile("proposal.js")); const P = globalThis.WaffleProposal;
+    for (const edit of [q => { q.revisions = []; }, q => { q.revisions[0].letter = "Q"; }, q => { q.revisions[0].root = "f".repeat(32); }]) {
+      const q = A.clone(p), after = A.clone(p); edit(after);
+      const ops = P.diff(q, after);
+      assert.ok(ops.length, "the proposal has an edit");
+      assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops}), /never deleted|frozen: only its status/);
+      assert.equal(RV.canon(q.revisions), RV.canon(p.revisions), "nothing was written");
+    }
+    // ...even with the chunks not read yet (a folder project).
+    {
+      const q = A.clone(p); delete q.revisionStore;
+      const after = A.clone(q); after.revisions[0].root = "f".repeat(32);
+      assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /frozen: only its status/);
+    }
+    // #655: accepting just the status of a release must never lock a draft without its frozen copy.
+    {
+      const draft = A.clone(p), released = A.clone(p);
+      RV.freeze(released, {date});
+      const {proposal} = P.build(draft, released);
+      const status = proposal.ops.findIndex(o => o.path?.join(".") === "revision.status");
+      assert.ok(status >= 0);
+      const only = {...proposal, ops: [proposal.ops[status]]};
+      assert.throws(() => P.inspect(only, draft), /frozen copy/);
+      assert.throws(() => P.prepare(draft, only, A.validate), /frozen copy/);
+      assert.throws(() => P.applyChecked(draft, proposal, {select: [status], validate: A.validate}), /frozen copy/);
+      const fields = proposal.ops.flatMap((op, i) => op.path[0] === "revisionStore" ? [] : [i]);
+      assert.throws(() => P.apply(draft, proposal, {select: fields}), /missing a chunk/);
+      assert.throws(() => P.apply(draft, proposal, {select: fields.filter(i => i !== status)}), /missing a chunk/);
+      // A file chunk is reachable and has a valid hash, but it isn't a snapshot.
+      const wrong = A.clone(released);
+      wrong.revisions.at(-1).root = Object.keys(wrong.revisionStore).find(h => wrong.revisionStore[h][0] === "f");
+      assert.throws(() => P.applyChecked(draft, P.build(draft, wrong).proposal, {validate: A.validate}), /frozen copy/);
+      // A valid manifest and every reachable chunk still don't prove its board file is present.
+      const incomplete = A.clone(p), files = WaffleFormat2Model.revisionFiles(RV.frozenDesign(incomplete, date));
+      files.files = files.files.filter(file => !file.path.endsWith(".wpcb"));
+      const entry = RV.freeze(incomplete, {date, files});
+      assert.equal(RV.snapshotReadable(incomplete.revisionStore, entry.root), null);
+      const missing = P.build(draft, incomplete).proposal;
+      assert.throws(() => P.inspect(missing, draft), /\.wpcb is missing/);
+      assert.throws(() => P.applyChecked(draft, missing, {validate: A.validate}), /\.wpcb is missing/);
+      // Omitting just the status would leave a draft that can never be released under its own letter.
+      const select = proposal.ops.map((_, i) => i).filter(i => i !== status);
+      assert.throws(() => P.applyChecked(draft, proposal, {select, validate: A.validate}), /still a draft/);
+      const clash = A.clone(released);
+      clash.revision = {...draft.revision, letter: draft.revision.letter.toLowerCase()};
+      assert.throws(() => P.prepare(draft, P.build(draft, clash).proposal, A.validate), /still a draft/);
+      assert.deepEqual(draft, p);
+      // A proposal can release one revision and start the next draft.
+      const next = A.clone(released), other = A.clone(draft);
+      RV.newFrom(next, null, {date});
+      P.applyChecked(other, P.build(other, next).proposal, {validate: A.validate});
+      assert.deepEqual(other.revision, next.revision);
+      assert.ok(same(RV.designOf(other, released.revision.letter), released));
+      P.applyChecked(draft, proposal, {validate: A.validate});
+      assert.ok(same(RV.designOf(draft, draft.revision.letter), released));
+    }
+    // Deleting just the snapshot of a release would leave the same unreadable, locked project.
+    {
+      const draft = A.clone(p), broken = A.clone(p);
+      delete broken.revisionStore[broken.revisions[0].root];
+      const {proposal} = P.build(draft, broken);
+      assert.throws(() => P.applyChecked(draft, proposal, {validate: A.validate}), /missing a chunk/);
+      assert.deepEqual(draft, p);
+    }
+    // Obsolete through a proposal is allowed.
+    {
+      const q = A.clone(p), after = A.clone(p); after.revisions[0].status = "obsolete";
+      P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)});
+      assert.equal(q.revisions[0].status, "obsolete");
+    }
+  }
+  // What the window found unreadable, and bytes waiting for a save, are no proposal's to set (review 2, P1).
+  {
+    require(require("../support/app-source-paths.cjs").appFile("proposal.js"));
+    const P = globalThis.WaffleProposal;
+    for (const field of ["revisionsUnavailable", "revisionAssets"]) {
+      const q = A.clone(p), after = A.clone(p); after[field] = field === "revisionAssets" ? {"assets/x": {mediaType: "image/png", data: ""}} : [{key: "boardRevision.Z", value: {}}];
+      assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /protected field/, field);
+    }
+  }
+  // An edit that releases a revision seals Undo, so a proposal, a merge or a restore that would make one says so in its
+  // confirmation first: each finds the letters it releases (fourth review of #577, P3).
+  {
+    require(require("../support/app-source-paths.cjs").appFile("proposal.js"));
+    require(require("../support/app-source-paths.cjs").appFile("history-edits.js"));
+    const P = globalThis.WaffleProposal, H = globalThis.WaffleHistoryEdits;
+    const before = A.clone(p), after = A.clone(p), released = after.revisions.find(r => r.status === "released");
+    assert.ok(released, "the fixture holds a released revision");
+    after.revisions.push({...A.clone(released), id: "rev-merged", letter: "M"});
+    assert.deepEqual(RV.releasesAdded(before.revisions, after.revisions), ["M"]);
+    assert.deepEqual(RV.releasesAdded(after.revisions, after.revisions), [], "nothing new, nothing sealed");
+    assert.deepEqual(RV.releasesAdded(before.revisions, [...before.revisions, {...A.clone(released), id: "d", letter: "N", status: "draft"}]), [], "a draft seals nothing");
+    const proposal = {format: "atrium-ai", version: 2, project: before.name, ops: P.diff(before, after)};
+    assert.deepEqual(P.releasesAdded(before, proposal), ["M"], "a proposal that brings it");
+    assert.deepEqual(P.releasesAdded(before, proposal, []), [], "unless that change is left out");
+    assert.deepEqual(H.releasesAdded(before, H.plan(before, after)), ["M"], "a restore that brings it");
+    assert.deepEqual(H.releasesAdded(before, H.plan(before, before)), []);
+  }
+  // A native line longer than a chunk may be (a 9 Mi-character line): stored as pieces, read back as the line, and the
+  // store stays valid and packs (third review of #577).
+  {
+    let text = ""; for (let i = 0; text.length < 9 * 1048576; i++) text += i.toString(36) + " ";
+    const long = JSON.stringify({kind: "note", id: "n", text});
+    const file = {path: "Big.wsch", bytes: new TextEncoder().encode('{"kind":"schematic","id":"s"}\n' + long + "\nshort\n")};
+    const enc = RV.encode({manifestPath: "P.waffle", files: [file, {path: "P.waffle", bytes: new TextEncoder().encode("{}\n")}], refs: []}, {});
+    assert.ok([...enc.chunks.values()].every(t => t.length <= RV.LIMIT.chunk), "no chunk over the limit");
+    assert.ok([...enc.chunks.values()].filter(t => t[0] === "p").length >= 8, "the long line is in pieces");
+    const back = RV.decode(Object.fromEntries(enc.chunks), enc.root);
+    assert.equal(new TextDecoder().decode(back.files.get("Big.wsch")), new TextDecoder().decode(file.bytes));
+    const q = {revisions: [{id: "r", letter: "A", status: "released", root: enc.root}], revisionStore: Object.fromEntries(enc.chunks)};
+    RV.validate(q);
+    const plan = RV.packPlan(q, []), packs = WaffleFormat2Model.stageRevisionPacks({payloads: new Map(), models: new Map()}, plan.chunks);
+    assert.ok(packs.length >= 1, "it packs");
+  }
+  // Pieces are cut in UTF-16 code units, never between the halves of a surrogate pair: through a real pack (written as
+  // a save writes it, read back as a reader does), every line comes back byte for byte (fourth review of #577, P1).
+  {
+    const M = WaffleFormat2Model, PIECE = 1 << 20, utf8 = new TextEncoder(), emoji = "\u{1F600}";
+    const roundTrip = (label, text) => {
+      const bytes = utf8.encode(text), files = [{path: "P.waffle", bytes: utf8.encode("{}\n")}, {path: "Big.wsch", bytes}];
+      const enc = RV.encode({manifestPath: "P.waffle", files, refs: []}, {});
+      const state = {payloads: new Map(), models: new Map()}, packs = M.stageRevisionPacks(state, [...enc.chunks]), store = {};
+      for (const pack of packs) {
+        Object.assign(store, M.revisionPackChunks(state.payloads.get(M.assetPath(pack.ref)).bytes, pack.ref));
+      }
+      assert.deepEqual(Buffer.from(RV.decode(store, enc.root).files.get("Big.wsch")), Buffer.from(bytes), label + " comes back byte for byte");
+      return {enc, packs, state};
+    };
+    for (let at = PIECE - 3; at <= PIECE + 2; at++) {
+      roundTrip("an emoji at code unit " + at, "x".repeat(at) + emoji + "x".repeat(100) + "\n");
+      roundTrip("a line of emoji after " + (at - PIECE + 3) + " units", "x".repeat(at - PIECE + 3) + emoji.repeat(PIECE / 2 + 7) + "\n");
+    }
+    roundTrip("a 2-byte character at the cut", "x".repeat(PIECE - 1) + "\u00e9" + "x".repeat(100) + "\n");
+    // Packs are bounded in UTF-8 bytes, as a reader bounds them: 18 MB of 3-byte characters is under the code-unit
+    // bound and over the byte bound, so it is written as two packs, each of which a reader takes.
+    const wide = Array.from({length: 6}, (_, i) => String.fromCharCode(0x4e00 + i).repeat(1048576 - 2 * i)).join("\n") + "\n";
+    const {enc, packs} = roundTrip("18 MB of CJK text", wide);
+    assert.ok(packs.length >= 2, "it is written as more than one pack");
+    for (const pack of packs) assert.ok(pack.hashes.reduce((n, h) => n + 34 + utf8.encode(enc.chunks.get(h)).length, 0) <= 16 * 1048576, "each pack is at most 16 MiB of UTF-8");
+    // Record text bounded by length is cut the same way.
+    const q = Waffle.project("Notes", []);
+    RV.start(q, {letter: "A", notes: "n".repeat(RV.LIMIT.notes - 1) + emoji});
+    assert.equal(q.revision.notes, "n".repeat(RV.LIMIT.notes - 1), "a note is never cut inside a character");
+  }
+  // Start from puts a design back whole, as Undo does: a locked object goes back to the revision's state, which the
+  // lock rule (Waffle.locks) counts a restore, not an edit of a locked object.
+  {
+    const L = Waffle.locks, q = example(), lock = q.documents[0].items.find(i => i.kind === "part");
+    lock.locked = true;
+    RV.start(q, {date}); RV.freeze(q, {date}); RV.newFrom(q, null, {date});
+    lock.x += 2.54; // (moved while it was unlocked, then locked again)
+    const held = L.held(q);
+    L.begin();
+    RV.newFrom(q, "A", {replaceDraft: true, date});
+    assert.ok(L.changes(held, q).length > 0, "the locked part goes back");
+    assert.deepEqual(L.refused(L.changes(held, q)), [], "Start from is not refused by it");
+  }
+  // A snapshot saved by a newer Waffle (a newer major format) is listed as unavailable before anyone opens it.
+  {
+    const enc = (head) => RV.encode({manifestPath: "P.waffle", files: [{path: "P.waffle", bytes: new TextEncoder().encode(head + "\n")}], refs: []}, {});
+    const newer = enc('{"kind":"project","formatVersion":"3.0","id":"p","name":"P"}'), ours = enc('{"kind":"project","formatVersion":"2.0","id":"p","name":"P"}');
+    assert.match(RV.snapshotReadable(Object.fromEntries(newer.chunks), newer.root), /newer Waffle \(format 3\.0\)/);
+    assert.equal(RV.snapshotReadable(Object.fromEntries(ours.chunks), ours.root), null);
+    assert.match(RV.snapshotReadable({}, ours.root), /damaged or incomplete/);
+  }
+  // 500 releases, one save each, each changing one scattered track: no revision ever reads more packs than the writer's
+  // limit (32; the reader takes 64), and every revision reads back from its own packs (review 2, P1).
+  {
+    const q = Waffle.project("Fan-in", []), board = q.documents.find(d => d.kind === "pcb");
+    for (let i = 0; i < 400; i++) board.items.push({id: "t" + String(i).padStart(4, "0"), kind: "track", points: [[i, 0], [i + 1, 1]], width: 0.15, layer: "Top", net: "N" + (i % 20)});
+    RV.start(q, {letter: "1", date});
+    let packs = [], packsOf = {}, most = 0;
+    const M = WaffleFormat2Model;
+    for (let k = 0; k < 500; k++) {
+      if (k) { RV.newFrom(q, null, {date}); board.items[(k * 7919) % 400].width = 0.2 + k / 10000; }
+      RV.freeze(q, {date, time: k + 1});
+      const plan = RV.packPlan(q, packs), fresh = M.stageRevisionPacks({payloads: new Map(), models: new Map()}, plan.chunks), keep = new Set(plan.keep.map(r => r.sha256));
+      packs = [...packs.filter(x => keep.has(x.ref.sha256)), ...fresh];
+      const byId = new Map(packs.map(x => [x.ref.sha256, x]));
+      packsOf = M.revisionPacksOf(plan, fresh);
+      most = Math.max(most, ...Object.values(packsOf).map(x => x.length));
+      for (const [id, refs] of Object.entries(packsOf)) for (const ref of refs) assert.ok(byId.has(ref.sha256), "a revision reads only listed packs");
+    }
+    assert.ok(most <= 32 && most > 8, "at most 32 packs per revision, and the case reaches the limit (" + most + ")");
+    assert.equal(RV.list(q).length, 500);
+    assert.throws(() => { RV.newFrom(q, null, {date}); RV.freeze(q, {date}); }, /at most 500 revisions/, "the 501st revision is refused");
+    const chunksOf = new Map(packs.map(x => [x.ref.sha256, x.hashes]));
+    for (const r of RV.list(q).filter((_, i) => i % 50 === 0 || i === 499)) {
+      const own = {};
+      for (const ref of packsOf[r.id]) for (const h of chunksOf.get(ref.sha256)) own[h] = q.revisionStore[h];
+      RV.decode(own, r.root);
+    }
+  }
+  // A label longer than eight characters says so.
+  assert.throws(() => RV.newFrom(A.clone(p), null, {letter: "REVISION9", replaceDraft: true}), /longer than 8 characters/);
+  // Revisions this build cannot read: listed with the reason, their letters taken, never shown as a design.
+  {
+    const q = A.clone(p);
+    q.revisionsUnavailable = [{id: q.revisions[0].id, letter: "A", reason: "its frozen copy is missing."}, {letter: "K", reason: "Made by a newer Waffle (waffle-revision-9)."}];
+    assert.throws(() => RV.designOf(q, "A"), /Rev A is unavailable: its frozen copy is missing/);
+    assert.deepEqual(RV.summary(q).unavailable.map(x => x.letter), ["A", "K"]);
+    assert.throws(() => RV.newFrom(q, null, {letter: "K", replaceDraft: true}), /already exists/);
+    const plan = RV.packPlan(q, []);
+    assert.ok(!(q.revisions[0].id in plan.entries), "an unavailable revision keeps its saved packs");
+  }
+  // Recovery: the folder's frozen revisions stay as saved (a status change survives), one only the draft names whose
+  // chunks are gone is left out, and the rest is recovered.
+  {
+    const saved = A.clone(p.revisions), q = A.clone(p);
+    q.revisions[0].status = "obsolete"; q.revisions[0].notes = "tampered";
+    q.revisions.push({id: "lost", letter: "Z", status: "released", root: "e".repeat(32), date: "2026-12-01"});
+    assert.deepEqual(RV.recover(q, saved), ["Z"]);
+    assert.deepEqual(q.revisions.map(r => [r.letter, r.status, r.notes ?? null]), saved.map((r, i) => [r.letter, i ? r.status : "obsolete", r.notes ?? null]));
+    const r = A.clone(p); r.revisions.pop();
+    assert.deepEqual(RV.recover(r, saved), []);
+    assert.equal(r.revisions.length, saved.length, "a revision saved after the draft was written comes back");
+  }
 
   // ------------------------------------------------------------ validation
   for (const bad of [
@@ -152,7 +445,6 @@ require("../support/async-suite.cjs")(async () => {
     q => { q.revisions[0].root = "nope"; },
     q => { q.revisions[1].id = q.revisions[0].id; },
     q => { q.revisionStore = []; },
-    q => { delete q.revisionStore; },
     q => { q.revisionStore[q.revisions[0].root] = 5; },
   ]) { const q = A.clone(p); bad(q); assert.throws(() => RV.validate(q), /Board revisions/); }
   const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/kernel/model/model.js", "utf8"));
@@ -254,7 +546,7 @@ require("../support/async-suite.cjs")(async () => {
     const res = WaffleDiff.compare(c.before, c.after, {validate: false});
     const kinds = res.changes.map(x => x.kind);
     assert.ok(kinds.includes("part.moved") && kinds.includes("part.value"), "R1 moved and C1's value changed: " + kinds.join(", "));
-    assert.ok(WaffleDiff.compare(RV.designOf(r, "B"), RV.designOf(r, "working"), {validate: false}).summary.identical, "B equals the working design");
+    { const d = WaffleDiff.compare(RV.designOf(r, "B"), RV.designOf(r, "working"), {validate: false}); assert.ok(d.summary.identical, "B equals the working design: " + JSON.stringify(d.changes.slice(0, 3)).slice(0, 800)); }
     const h = WaffleCommandsHeadless.run(r, "compare_revisions", {before: "A", after: "B"});
     assert.equal(h.identical, false); assert.ok(h.total >= 2);
     assert.throws(() => RV.compare(r, "Q"), /no revision Q/);

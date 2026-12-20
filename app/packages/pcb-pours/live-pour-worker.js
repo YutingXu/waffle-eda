@@ -620,7 +620,8 @@
           running = 0;
           // Online and batch checks advance the engine to this revision.
           if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null; wasPos = position;}
-          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result});
+          // An editor that reads finding tables (m.tables) gets the lists as tables, their streams transferred.
+          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result}, m.tables && G.WaffleFindingTable ? G.WaffleFindingTable.pack(result) : []);
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);

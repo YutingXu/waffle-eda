@@ -292,3 +292,19 @@ if(process.argv.includes("--fixtures")){
   assert.deepEqual(runs.map(s=>[s.nets.join(),s.fromId,!!s.bridge]),[["A,B","n1",true],["B,C","n3",true]],"one short per run that joins nets nothing lesser joined");
   console.log("ok - one short per pair of nets in contact equals a reference that tests every pair ("+many+" boards with several, "+bridges+" through copper of no net)");
 }
+{
+  // Pour regions' links join their entities' islands (joinIslandLinks): the same joins, in the same order, as a
+  // map of every entity by key gives (the last entity of a key; links to keys no entity has are passed over).
+  let seed=0x1d7;const r=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296;};
+  const join=C.kit.joinIslandLinks;let joins=0;
+  for(let trial=0;trial<300;trial++){
+    const keys=Array.from({length:3+Math.floor(r()*30)},(_,k)=>["e",k%(2+Math.floor(r()*20))]);
+    const entities=keys.map(k=>({key:JSON.stringify(k)}));
+    const copper=Array.from({length:Math.floor(r()*6)},()=>({links:Array.from({length:Math.floor(r()*6)},()=>r()<.15?["missing",Math.floor(r()*9)]:keys[Math.floor(r()*keys.length)])}));
+    const want=[],got=[],byKey=new Map(entities.map((e,n)=>[e.key,n]));
+    for(const reg of copper){const nodes=reg.links.map(l=>byKey.get(JSON.stringify(l))).filter(n=>n!=null);for(let k=1;k<nodes.length;k++)want.push([nodes[0],nodes[k]]);}
+    join({join:(a,b)=>got.push([a,b])},entities,copper);
+    assert.deepEqual(got,want,"trial "+trial);joins+=got.length;
+  }
+  console.log("ok - pour links join the islands a map of every entity by key joins ("+joins+" joins)");
+}
