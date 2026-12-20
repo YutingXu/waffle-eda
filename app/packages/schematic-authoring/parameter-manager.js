@@ -470,7 +470,10 @@ globalThis.WaffleParameterManager = (() => {
       onClose: () => { disposeQF?.(); if (searchTimer) { clearTimeout(searchTimer); searchTimer = 0; } editWindow.dispose(); previewWindow.dispose(); }
     });
     dlg.dataset.grid = "";
-    previewCount = dlg.querySelector(".ui-tabs .ui-count");
+    const [parameters, preview] = dlg.querySelectorAll(":scope > .ui-tabs .ui-tab");
+    WaffleUI.labelBy(parameters, editTable);
+    WaffleUI.labelBy(preview, previewTable);
+    previewCount = preview.querySelector(".ui-count");
     render();
     return dlg;
   }

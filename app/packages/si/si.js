@@ -3006,7 +3006,7 @@ globalThis.WaffleSI = (() => {
             tr.onclick = () => onRow(row);
             tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow(row); } };
             return tr;
-          }, {wrapClass: "si-table-wrap", tableClass: "ui-table si-table", doc: tDoc()});
+          }, {wrapClass: "si-table-wrap", tableClass: "ui-table si-table", labelledBy: tabButtons[tab], doc: tDoc()});
           wrap.querySelector("table")?.setAttribute("data-flush", "");
           wrap.querySelectorAll("thead th").forEach((th, i) => { if (Array.isArray(cols[i]) && cols[i][1] === "num") th.classList.add("is-number"); });
           return wrap;

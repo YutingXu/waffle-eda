@@ -964,6 +964,7 @@ globalThis.WaffleVariants = (() => {
         return;
       }
       const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";
+      WaffleUI.labelBy(detailTitle, tbl);
       const thead = el("thead"), htr = el("tr"), thCb = el("th");
       thCb.style.width = "36px";
       thCb.append(checkbox("Select all components", false, e => {

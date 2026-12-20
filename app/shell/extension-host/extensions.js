@@ -1510,11 +1510,12 @@ globalThis.WaffleExtensions = (() => {
     const btn = (...a) => { if (++budget.n > VIEW_LIMITS.nodes) throw VIEW_FULL; return button(...a); };
     const frag = doc.createDocumentFragment();
     const nodes = Array.isArray(view) ? view : [view];
+    let heading;
     for (const v of nodes) {
       if (!v || typeof v !== "object") continue;
       const cmd = (v2, extra) => v2?.command ? () => run(v2.command, ...(v2.args ? [].concat(v2.args) : extra !== undefined ? [extra] : [])) : null;
       switch (v.type) {
-        case "heading": frag.append(mk("h3", String(v.text ?? ""), "ext-heading")); break;
+        case "heading": heading = mk("h3", String(v.text ?? ""), "ext-heading"); frag.append(heading); break;
         case "text": frag.append(mk("p", String(v.text ?? ""), "ext-text" + (v.muted ? " is-muted" : "") + (["info", "warn", "error"].includes(v.level) ? " is-" + v.level : ""))); break;
         case "code": frag.append(mk("pre", String(v.text ?? ""), "ext-code")); break;
         // {type:"chip", text, tone} and {type:"chips", items:[{text, tone}]}: status badges (no hover pop-ups).
@@ -1537,6 +1538,7 @@ globalThis.WaffleExtensions = (() => {
         case "table": {
           const wrap = mk("div", null, "ext-table-wrap"), t = mk("table", null, "ui-table ext-table"), head = mk("tr"), cols = (Array.isArray(v.columns) ? v.columns : []).slice(0, VIEW_LIMITS.columns);
           for (const c of cols) { const th = mk("th", String(c.title ?? c.key)); if (c.align) th.style.textAlign = c.align === "right" ? "right" : "left"; head.append(th); }
+          if (heading?.textContent.trim()) WaffleUI.labelBy(heading, t);
           if (v.layout === "details") t.classList.add("ext-detail-table");
           t.append(mk("thead"), mk("tbody")); t.tHead.append(head);
           const all = Array.isArray(v.rows) ? v.rows : [], rowCost = 1 + cols.length + cols.filter(c => c.type === "chip").length;
