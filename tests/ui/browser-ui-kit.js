@@ -267,7 +267,7 @@ module.exports = async function uiKit(browser) {
   for (const touch of [false, true]) assert.deepEqual(await toolEdges(browser, touch),
     {floating:{title:12, caption:12, toolbarLead:12, field:16, toolbarTrail:16, foot:16}, docked:{title:null, caption:8, toolbarLead:8, field:8, toolbarTrail:8, foot:8}},
     `E2: a tool's body, toolbar and foot keep its title's edges, floating and docked (${touch ? "touch" : "desktop"})`);
-  assert.deepEqual(await productListKeys(browser), {from:0, to:1}, "Drawing templates choose the next row on ArrowDown");
+  await productListKeys(browser);
   assert.deepEqual(await productEnter(browser), {align:{open:true, moved:false}, annotate:{open:true, renamed:false}},
     "Align objects and Positional re-annotate PCB: Enter after a number only commits it, as on main");
   console.log("PASS shared UI kit in Chromium · button themes and sizes, primary-last order, safe defaults, forms, keyboard selection, nested modal focus and the dialog standard's library parts");
@@ -1407,7 +1407,7 @@ async function pagerEscape(page) {
   return out;
 }
 
-// A caller that handles the arrows itself (Drawing templates: on each row) and the kit's list keys: ↓ moves one row.
+// Drawing templates follow focus in the editor and when the dialog belongs to a second host document.
 async function productListKeys(browser) {
   const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce"});
   try {
@@ -1423,12 +1423,23 @@ async function productListKeys(browser) {
       const drawing = WaffleNavHost.project().documents.find(d => d.kind === "drawing"); await WaffleNavHost.selectDocument(drawing.id);
       await WaffleLazy.need(WaffleLazy.forAction("drawing-templates", "drawing") || []); WaffleNavHost.act("drawing-templates");
     });
-    const rows = page.locator("dialog[open] .ui-list [data-template-id]"); await rows.first().waitFor();
-    const at = () => page.evaluate(() => [...document.querySelectorAll("dialog[open] .ui-list [data-template-id]")].indexOf(document.activeElement));
-    await rows.first().focus(); const from = await at();
-    await page.keyboard.press("ArrowDown"); await page.waitForTimeout(150);
-    assert.equal(await rows.nth(1).getAttribute("aria-selected"), "true", "the choice follows focus");
-    return {from, to:await at()};
+    const chooseNext = async scope => {
+      const rows = scope.locator("dialog[open] .ui-list [data-template-id]");
+      await rows.first().press("ArrowDown");
+      assert.ok(await focused(rows.nth(1)), "ArrowDown focuses the next drawing template");
+      assert.equal(await rows.nth(1).getAttribute("aria-selected"), "true", "the choice follows focus");
+    };
+    await chooseNext(page);
+    await page.keyboard.press("Escape");
+    await page.evaluate(async () => {
+      const frame = document.createElement("iframe");
+      frame.id = "drawing-window";
+      document.body.append(frame);
+      const other = frame.contentDocument;
+      WaffleHostDocuments.attach(other);
+      await WaffleDrawing.openTemplatesDialog({project:WaffleNavHost.project, doc:WaffleNavHost.doc, element:other.body});
+    });
+    await chooseNext(page.frameLocator("#drawing-window"));
   } finally { await page.close(); }
 }
 

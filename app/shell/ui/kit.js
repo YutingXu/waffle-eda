@@ -725,7 +725,7 @@ globalThis.WaffleUIKit = (() => {
       for (const o of items()) o.setAttribute("aria-selected", String(o === r));
       onSelect(r);
     };
-    keyedLists.set(l, {items, radio, multi, search, followFocus, settle, selectRows, range, toggle, mark:r => { anchor = r; }});
+    keyedLists.set(l, {items, radio, state, multi, search, followFocus, settle, selectRows, range, toggle});
     l.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.("[role=option],[role=radio]"); if (r?.parentElement === l) settle(r); });
     l.addEventListener("focusout", e => { if (!l.contains(/** @type {Node} */ (e.relatedTarget))) settle(); });
     l.addEventListener("click", e => {
@@ -742,47 +742,41 @@ globalThis.WaffleUIKit = (() => {
     });
     if (typeof G.MutationObserver === "function") new G.MutationObserver(() => settle()).observe(l, {childList:true});
     settle();
-    listKeys(docOf(l) || doc);
     search?.addEventListener("keydown", e => { if (e.key === "ArrowDown" && !e.altKey) { const at = stop(); if (at) { e.preventDefault(); at.focus(); } } });
   }
-  const keyedDocs = new WeakSet();
-  function listKeys(d) {
-    if (!d || keyedDocs.has(d)) return;
-    keyedDocs.add(d);
-    d.addEventListener("keydown", e => {
-      if (e.defaultPrevented || e.isComposing || e.altKey) return;
-      const row = /** @type {HTMLElement} */ (e.target), l = row.parentElement, api = l && keyedLists.get(l);
-      if (!api || !row.matches?.("[role=option],[role=radio]") || l.hasAttribute("tabindex") || "reorder" in l.dataset) return;
-      const all = api.items(), at = all.indexOf(row), mod = e.ctrlKey || e.metaKey;
-      if (at < 0) return;
-      const step = ({ArrowDown:1, ArrowUp:-1})[e.key] || 0;
-      const to = step ? (api.radio ? (at + step + all.length) % all.length : Math.max(0, Math.min(all.length - 1, at + step)))
-        : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -1;
-      const go = r => { api.settle(r); r.focus(); };
-      // Move before the browser delivers the typed character, preserving selection and native editing.
-      if (api.search && !mod && e.key.length === 1 && e.key !== " " && !api.search.disabled) {
-        api.search.focus();
-        return;
-      }
-      if (api.multi) {
-        if (to >= 0) { if (!mod) { if (e.shiftKey) api.selectRows(api.range(all[to]), true); else api.selectRows([all[to]]); } go(all[to]); }
-        else if (e.key === " " && !e.shiftKey) api.toggle(row);
-        else if (mod && !e.shiftKey && e.key.toLowerCase() === "a") api.selectRows(all, true);
-        else return;
-      } else if (e.shiftKey || mod) return;
-      else if (to >= 0) {
-        if (!api.radio && !api.followFocus) go(all[to]);
-        else {
-          all[to].click();
-          // The click's run may have redrawn the rows: the focus goes to the checked one, else the same place.
-          const live = api.items(), target = live.find(r => r.getAttribute(api.radio ? "aria-checked" : "aria-selected") === "true") || live[to];
-          if (target) go(target);
-        }
-      // A row that is a button (K.row with run) is clicked by Space and Enter natively.
-      } else if ((e.key === " " || (e.key === "Enter" && !api.radio)) && row.localName !== "button") row.click();
+  function onListKey(e) {
+    if (e.defaultPrevented || e.isComposing || e.altKey) return;
+    const row = /** @type {HTMLElement} */ (e.target), l = row.parentElement, api = l && keyedLists.get(l);
+    if (!api || !row.matches?.("[role=option],[role=radio]") || l.hasAttribute("tabindex") || "reorder" in l.dataset) return;
+    const all = api.items(), at = all.indexOf(row), mod = e.ctrlKey || e.metaKey;
+    if (at < 0) return;
+    const step = ({ArrowDown:1, ArrowUp:-1})[e.key] || 0;
+    const to = step ? (api.radio ? (at + step + all.length) % all.length : Math.max(0, Math.min(all.length - 1, at + step)))
+      : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -1;
+    const go = r => { api.settle(r); r.focus(); };
+    // Move before the browser delivers the typed character, preserving selection and native editing.
+    if (api.search && !mod && e.key.length === 1 && e.key !== " " && !api.search.disabled) {
+      api.search.focus();
+      return;
+    }
+    if (api.multi) {
+      if (to >= 0) { if (!mod) { if (e.shiftKey) api.selectRows(api.range(all[to]), true); else api.selectRows([all[to]]); } go(all[to]); }
+      else if (e.key === " " && !e.shiftKey) api.toggle(row);
+      else if (mod && !e.shiftKey && e.key.toLowerCase() === "a") api.selectRows(all, true);
       else return;
-      e.preventDefault();
-    });
+    } else if (e.shiftKey || mod) return;
+    else if (to >= 0) {
+      if (!api.radio && !api.followFocus) go(all[to]);
+      else {
+        all[to].click();
+        // The click may redraw the rows. Focus the chosen row, falling back to the same position.
+        const live = api.items(), target = live.find(r => r.getAttribute(api.state) === "true") || live[to];
+        if (target) go(target);
+      }
+    // A row that is a button (K.row with run) is clicked by Space and Enter natively.
+    } else if ((e.key === " " || (e.key === "Enter" && !api.radio)) && row.localName !== "button") row.click();
+    else return;
+    e.preventDefault();
   }
   /** Engineering result table. renderRow returns each data row. An empty list is one cell spanning
    *  every column. Null rows leave the body empty so the caller can fill it. */
@@ -1204,6 +1198,7 @@ globalThis.WaffleUIKit = (() => {
     d.addEventListener("focusin", onFocusIn, true);
     d.addEventListener("pointerdown", segmentPrime, true);
     d.addEventListener("keydown", segmentPrime, true);
+    d.addEventListener("keydown", onListKey);
     d.addEventListener("click", segmentSlide);
     d.addEventListener("change", segmentSlide);
     adoptFocused(d.activeElement);
@@ -1211,6 +1206,7 @@ globalThis.WaffleUIKit = (() => {
       d.removeEventListener("focusin", onFocusIn, true);
       d.removeEventListener("pointerdown", segmentPrime, true);
       d.removeEventListener("keydown", segmentPrime, true);
+      d.removeEventListener("keydown", onListKey);
       d.removeEventListener("click", segmentSlide);
       d.removeEventListener("change", segmentSlide);
     });
