@@ -35,12 +35,13 @@ globalThis.WaffleDRCWorker = (() => {
   // Every reply that carries findings is marked. The editor names the marked reply whose findings it
   // still holds (request.have); an online reply then leaves those out, since the editor fills them in
   // from its own copies by number. Any other request gets every finding. The editor drops a reply whose
-  // request an edit overtook, many times a second while editing, so it may hold a reply older than the
-  // last: the numbers of the last few replies are kept (as typed arrays), and the one it names is used.
-  const epoch = Math.random().toString(36).slice(2), KEPT_REPLIES = 4;
+  // request an edit overtook, many times a second while editing, and goes on holding the one it named:
+  // the worker keeps the numbers (as a typed array) of that reply and of its last, the one the editor
+  // names next if it takes it.
+  const epoch = Math.random().toString(36).slice(2);
   let marks = 0;
   function marked(state, request, out, lists, partial) {
-    const held = partial ? state.sent?.find(s => s.mark === request.have) : null, known = held ? new Set(held.numbers) : null, parts = [];
+    const named = request.have != null ? state.sent?.get(request.have) : null, known = partial && named ? new Set(named) : null, parts = [];
     for (const [list, serial] of lists) {
       if (!out[list] || !out[serial]) continue;
       parts.push(out[serial]);
@@ -49,7 +50,7 @@ globalThis.WaffleDRCWorker = (() => {
     const numbers = new Float64Array(parts.reduce((n, a) => n + a.length, 0));
     parts.reduce((at, a) => (numbers.set(a, at), at + a.length), 0);
     const mark = epoch + "/" + ++marks;
-    state.sent = [{mark, numbers}, ...(state.sent || [])].slice(0, KEPT_REPLIES);
+    state.sent = new Map([...(named ? [[request.have, named]] : []), [mark, numbers]]);
     return {...out, mark, partial:!!known};
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
