@@ -3,8 +3,9 @@
 // what Enter, Escape and the first focus do.
 //   - Suggested fixes: the rows preview, Enter or a click applies the chosen fix as one edit, Escape applies nothing.
 //   - Waive violation and DRC waivers: Waive stores the note, Cancel nothing; a row's Remove removes that waiver and
-//     keeps the dialog open; Remove all removes every one; Enter on a row removes nothing.
+//     keeps the dialog open; Enter on a row removes nothing.
 //   - Testpoint manager: Enter in the filter assigns nothing; Auto-assign assigns; Close closes.
+//   - Remove all and Clear all need confirmation on the same board and record one undoable edit.
 //   - Design rule sets: + names a set in place (Escape drops it, Enter creates it); Enter in the filter keeps the dialog.
 //   - Project options: Save stores a changed check, Cancel drops it; Restore defaults is off while nothing is overridden.
 //   - Rules and constraints: Apply stores and stays open, Save stores and closes, the tab's × asks when there are
@@ -56,6 +57,42 @@ async function walks(page, open, measure, most, name, {forward = 4, back: backwa
     if (after !== before) await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal(await measure(), before, name + ": the walk was undone");
   }
+}
+
+async function confirmBulk(page, owner, label, title, read, reopen) {
+  const action = owner.getByRole("button", {name: label, exact: true});
+  const ask = page.getByRole("dialog", {name: title, exact: true});
+  const accept = async () => {
+    await ask.getByRole("button", {name: label, exact: true}).click();
+    await ask.waitFor({state: "detached"});
+  };
+  const steps = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
+  const before = await read(), initial = await steps();
+  await action.click();
+  const cancel = ask.getByRole("button", {name: "Cancel"});
+  assert.ok(await focused(page, cancel), "Cancel has the opening focus");
+  await cancel.click();
+  await ask.waitFor({state: "detached"});
+  assert.deepEqual(await read(), before, label + " leaves the board unchanged on Cancel");
+  assert.equal(await steps(), initial);
+
+  // Another window refreshes the same board during confirmation. Neither board may be edited.
+  await action.click();
+  await ask.waitFor();
+  assert.ok(await page.evaluate(() => {
+    const h = WaffleNavHost;
+    return h.replaceProject(structuredClone(h.project()), {force: true, dirty: false, workspaceMirror: true, document: h.currentId()});
+  }));
+  await accept();
+  assert.deepEqual(await read(), before, label + " leaves the refreshed board alone");
+  assert.equal(await steps(), initial, label + " does not record an edit to the old board");
+  if (reopen) { await owner.waitFor({state: "detached"}); await reopen(); }
+  else assert.ok(await owner.isVisible(), "the manager follows the refresh");
+
+  await action.click();
+  await accept();
+  assert.equal(await steps(), initial + 1, label + " records one edit");
+  return before;
 }
 
 async function fixes(browser) {
@@ -132,7 +169,7 @@ async function waiving(browser) {
     await list.waitFor({state: "detached"});
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await manage();
-    await list.getByRole("button", {name: "Remove all", exact: true}).click();
+    await confirmBulk(page, list, "Remove all", "Remove all DRC waivers?", () => waivers(page), manage);
     await list.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), [], "Remove all removes every waiver");
     await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -157,6 +194,15 @@ async function waiving(browser) {
     await manage();
     const longNote = list.locator(".ui-row-detail").filter({hasText: "qa-w2"});
     assert.ok(await longNote.evaluate(n => getComputedStyle(n).whiteSpace !== "nowrap" && n.scrollWidth <= n.clientWidth + 1), "a long note wraps, read in full");
+    // An edit refused by the released revision must leave the rows and the refusal in view.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleRevisions");
+      WaffleNavHost.project().revision = {letter: "A", status: "released"};
+    });
+    await list.getByRole("button", {name: "Remove all", exact: true}).click();
+    await page.getByRole("dialog", {name: "Remove all DRC waivers?"}).getByRole("button", {name: "Remove all"}).click();
+    assert.match(await list.locator(".ui-dialog-status").textContent(), /read-only/);
+    assert.equal((await waivers(page)).length, three);
     await page.keyboard.press("Escape");
     assert.deepEqual(page.errors, []);
     console.log("PASS waivers: Waive and Cancel, Remove, Remove all, key walks, a long note wraps");
@@ -171,15 +217,16 @@ async function testpoints(browser) {
     await tpm.waitFor();
     const filter = tpm.getByRole("searchbox", {name: "Filter nets"});
     assert.ok(await focused(page, filter), "focus starts on the filter");
-    const before = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
+    const items = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
+    const before = await items();
     await page.keyboard.press("Enter");
-    assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "Enter in the filter assigns nothing");
+    assert.equal(await items(), before, "Enter in the filter assigns nothing");
     assert.ok(await tpm.isVisible());
     const summary = tpm.locator(".ui-dialog-status");
     assert.match(await summary.textContent(), /^0 of \d+ nets covered \(0 %\)/);
     await tpm.getByRole("button", {name: "Auto-assign", exact: true}).click();
     assert.match(await summary.textContent(), /^Assigned [1-9]\d* fabrication testpoint/, "Auto-assign assigns testpoints");
-    assert.notEqual(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before);
+    assert.notEqual(await items(), before);
     // Export CSV… writes the testpoints as main does: its header, then one line per assigned testpoint.
     await page.evaluate(() => { window.__exports = []; WaffleIO.exportFile = async (name, text) => { window.__exports.push({name, text}); return true; }; });
     await tpm.getByRole("button", {name: "Export CSV…", exact: true}).click();
@@ -189,11 +236,15 @@ async function testpoints(browser) {
     const lines = csv.text.split("\r\n");
     assert.equal(lines[0], "Net,Type,Object,Side,X (mm),Y (mm),Diameter (mm),Drill (mm)", "the CSV header");
     assert.ok(lines.length > 2 && lines.slice(1, -1).every(l => /^[^,]+,(Fabrication|Assembly),/.test(l)), "one comma-separated line per testpoint");
-    await tpm.getByRole("button", {name: "Clear all", exact: true}).click();
+    const assigned = await confirmBulk(page, tpm, "Clear all", "Clear all fabrication testpoints?", items);
     assert.match(await summary.textContent(), /^Cleared [1-9]\d* testpoint assignment/, "Clear all clears them");
-    assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "and the board is as it was");
+    assert.equal(await items(), before, "and the board is as it was");
     await tpm.getByRole("button", {name: "Close", exact: true}).click();
     await tpm.waitFor({state: "detached"});
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.equal(await items(), assigned, "Undo restores the assignments");
+    await page.evaluate(() => WaffleNavHost.act("redo"));
+    assert.equal(await items(), before, "Redo clears them");
     // With every net assigned, no key walk from the filter clears more than one net (main: a row's Clear); the row
     // actions are named for their net.
     const covered = () => page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); return WaffleTestpointManager.analyze(d, h.defs(), WaffleRules.effective(d, h.project()), {project: h.project()}).summary.fabCovered; });
