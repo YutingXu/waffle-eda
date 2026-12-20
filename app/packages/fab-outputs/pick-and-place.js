@@ -1440,7 +1440,7 @@ globalThis.WafflePickAndPlace = (() => {
           }
           return tr;
         },
-        {tableClass: "ui-table", empty: "No fitted components on this board.", doc: domDoc}
+        {tableClass: "ui-table", labelledBy: previewBox.querySelector(".ui-section-title"), empty: "No fitted components on this board.", doc: domDoc}
       );
       table.querySelectorAll("th").forEach((th, i) => { if (NUMBERS.includes(i)) th.className = "is-number"; });
       const summary = domDoc.createElement("p");

@@ -191,6 +191,7 @@ globalThis.WaffleMergeUI = (() => {
         cols.append(fig);
       }
       const t = el("table", null, "ui-table mg-fields"), hr = el("tr");
+      WaffleUI.labelBy(title, t);
       t.dataset.flush = "";
       ["Field", labels.base, labels.ours, labels.theirs].forEach((h, i) => { const th = el("th", h, i ? "is-number" : null); th.scope = "col"; hr.append(th); });
       const thead = el("thead"), tb = el("tbody");

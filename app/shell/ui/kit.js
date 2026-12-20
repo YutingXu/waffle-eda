@@ -480,13 +480,17 @@ globalThis.WaffleUIKit = (() => {
   function section(title, {actions = [], note, quiet, level = 3, collapsible, open = true, foot = []} = {}, ...content) {
     const s = el(collapsible ? "details" : "section", "ui-section");
     const head = el(collapsible ? "summary" : "div", "ui-section-head" + (collapsible ? " ui-disclosure-marker" : "")), h = el("h" + level, "ui-section-title", title);
-    if (collapsible) /** @type {HTMLDetailsElement} */ (s).open = open;
+    if (collapsible) {
+      /** @type {HTMLDetailsElement} */ (s).open = open;
+      G.WaffleUI.labelBy(h, s, head);
+    }
     if (quiet) head.dataset.quiet = "";
     head.append(h);
     if (actions.length) { const a = el("div", "ui-section-actions"); a.append(...actions); head.append(a); }
     s.append(head);
     if (note) s.append(el("p", "ui-section-note", note));
     s.append(...content);
+    G.WaffleUI.nameTables(s, h);
     if (foot.length) { const f = el("div", "ui-section-foot"); f.append(...foot); s.append(f); }
     return s;
   }
@@ -771,9 +775,10 @@ globalThis.WaffleUIKit = (() => {
   }
   /** Engineering result table. renderRow returns each data row. An empty list is one cell spanning
    *  every column. Null rows leave the body empty so the caller can fill it. */
-  function analysisTable(cols, rows, renderRow, {wrapClass, tableClass, empty = "Nothing to report.", emptyClass, doc: targetDoc = doc} = {}) {
+  function analysisTable(cols, rows, renderRow, {wrapClass, tableClass, labelledBy, empty = "Nothing to report.", emptyClass, doc: targetDoc = doc} = {}) {
     const d = targetDoc || doc;
     const host = el("div", wrapClass, null, d), table = el("table", tableClass, null, d), head = el("thead", null, null, d), hr = el("tr", null, null, d), body = el("tbody", null, null, d);
+    if (labelledBy) G.WaffleUI.labelBy(labelledBy, table);
     for (const label of cols) {
       const th = el("th", null, label, d);
       th.setAttribute("scope", "col");
@@ -1083,7 +1088,6 @@ globalThis.WaffleUIKit = (() => {
     r.append(dot("danger", {pulse: true, size}), el("span", null, text));
     return r;
   }
-  let popovers = 0;
   /** A popover: the head with its title and × (onClose runs on the × and on Escape inside it; an outside press is the
    *  feature's), the body, and for a popover that commits, the footer groups: status at the start, actions (its
    *  buttons, never a Cancel) at the end. table lets a popover whose body is a table grow from 340 to 480 px. The
@@ -1097,8 +1101,7 @@ globalThis.WaffleUIKit = (() => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault(); event.stopPropagation(); close(event);
     });
-    h.id = "ui-popover-" + ++popovers;
-    p.setAttribute("aria-labelledby", h.id);
+    G.WaffleUI.labelBy(h, p);
     if (table) p.dataset.table = "";
     // The caption column of its property rows, as the builder's labelWidth: 96, 120 or 160 px.
     if (labelWidth) { if (![96, 120, 160].includes(labelWidth)) throw Error(`labelWidth ${labelWidth} is not 96, 120 or 160`); p.dataset.labelWidth = String(labelWidth); }
@@ -1106,6 +1109,7 @@ globalThis.WaffleUIKit = (() => {
     tail.append(...headActions, closeButton(close, "Close " + title));
     head.append(h, tail);
     p.append(head, ...body);
+    G.WaffleUI.nameTables(p, h);
     if (actions.length || status) {
       const foot = el("div", "ui-dialog-actions"), start = el("div", "ui-split-foot-start"), end = el("div", "ui-split-foot-end");
       if (status) start.append(typeof status === "string" ? statusLine(status) : status);

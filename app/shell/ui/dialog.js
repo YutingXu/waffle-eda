@@ -113,6 +113,17 @@ globalThis.WaffleUI = (() => {
     if (order === "standard") orderActions(actions, buttons);
     return actions;
   }
+  // Keep the visible heading as the name, including after a rename or a language change.
+  function labelBy(title, ...nodes) {
+    title.id ||= "ui-heading-" + ++id;
+    for (const node of nodes) node.setAttribute("aria-labelledby", title.id);
+  }
+  // Inner builders run first. Leave their names, explicit labels and native captions intact.
+  function nameTables(root, title) {
+    for (const table of root.querySelectorAll("table:not([aria-label],[aria-labelledby])")) {
+      if (!table.caption) labelBy(title, table);
+    }
+  }
   function adoptDialog(d, {title = d.querySelector("h2"), body, actions = footerOf(d), sheet, modeless, initialFocus,
     order = "standard", defaultAction = true} = {}) {
     d.classList.add("ui-dialog");
@@ -120,10 +131,8 @@ globalThis.WaffleUI = (() => {
     if (modeless) d.dataset.uiModeless = "";
     if (title) {
       title.classList.add("ui-dialog-title");
-      if (!d.hasAttribute("aria-label") && !d.hasAttribute("aria-labelledby")) {
-        title.id ||= "ui-dialog-" + ++id;
-        d.setAttribute("aria-labelledby", title.id);
-      }
+      if (!d.hasAttribute("aria-label") && !d.hasAttribute("aria-labelledby")) labelBy(title, d);
+      nameTables(d, title);
     }
     for (const section of [].concat(body || [])) section?.classList?.add("ui-dialog-body");
     if (actions) adoptActions(actions, {order});
@@ -455,7 +464,7 @@ globalThis.WaffleUI = (() => {
       if (nextMeta !== undefined && nextMeta !== null && !banded) fail("meta needs the banded frame");
       const nextLine = nextStatus === undefined ? statusNode : statusOf(nextStatus);
       const active = targetDoc.activeElement, inside = d.contains(active);
-      if (nextBody) placeBody(nextBody);
+      if (nextBody) { placeBody(nextBody); nameTables(d, heading); }
       if (nextLine !== statusNode) placeStatus(nextLine);
       if (nextActions) { actions = nextActions; renderActions(); }
       syncFooter();
@@ -696,6 +705,6 @@ globalThis.WaffleUI = (() => {
     ]}).done.then(ok => ok === true);
   }
 
-  return {adoptDialog, adoptActions, orderActions, button, nativeButton, closeButton, badge, spinner, statusLine, dialog, confirm, openDialog,
+  return {labelBy, nameTables, adoptDialog, adoptActions, orderActions, button, nativeButton, closeButton, badge, spinner, statusLine, dialog, confirm, openDialog,
     setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
 })();
