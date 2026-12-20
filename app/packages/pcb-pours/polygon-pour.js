@@ -38,12 +38,18 @@ globalThis.WafflePolygonPour=(()=>{
   const curves=WaffleGeometryCurves;
   const pathArc=item=>!item.fill&&Waffle.pathArc(item);
   const placedArc=(edge,part)=>part?curves.placeEdge(edge,{at:([x,y])=>world(x,y,part),turn:part.angle||0,mirror:false}):edge;
-  function* pathRuns(item,parent,arc,box){
+  // The runs of a path (world points, finite only, two or more): a track's points as they are when
+  // every one is usable (no copy), else filtered; an arc's chords.
+  const usablePoint=p=>finite(p?.[0])&&finite(p?.[1]);
+  function pathRuns(item,parent,arc,box){
     const edge=arc&&curves.arcEdge(arc),runs=edge?curves.arcRuns(placedArc(edge,parent),TRACK_CHORD_ERROR,box,edge):[item.points||[]];
+    const out=[];
     for(const points of runs){
-      const pts=(parent?points.map(p=>world(p[0],p[1],parent)):points).filter(p=>finite(p?.[0])&&finite(p?.[1]));
-      if(pts.length>1)yield pts;
+      const placed=parent?points.map(p=>world(p[0],p[1],parent)):points;
+      const pts=placed.every(usablePoint)?placed:placed.filter(usablePoint);
+      if(pts.length>1)out.push(pts);
     }
+    return out;
   }
 
   // -------------------------------------------------------------- settings
@@ -3212,42 +3218,51 @@ globalThis.WafflePolygonPour=(()=>{
   // next ring, so the gather of a pour makes no array a shape. push() as an array's.
   const RING_SCRATCH=(()=>{
     let xy=new Float64Array(4096),ids=new Int32Array(2048),n=0,m=0;
-    const out={get length(){return n;},push(x,y){if(n+2>xy.length){const b=new Float64Array(2*xy.length);b.set(xy);xy=b;}xy[n++]=x;xy[n++]=y;}};
+    // push takes any number of values, as an array's (offsetRing's square corner pushes three points).
+    const out={get length(){return n;},push(){
+      const k=arguments.length;
+      if(n+k>xy.length){const b=new Float64Array(Math.max(2*xy.length,n+k));b.set(xy);xy=b;}
+      for(let i=0;i<k;i++)xy[n++]=arguments[i];
+    }};
     const av={get length(){return m;},push(id){if(m===ids.length){const b=new Int32Array(2*ids.length);b.set(ids);ids=b;}ids[m++]=id;}};
-    return {take(){n=m=0;return {out,av};},view(withAv){const v=xy.subarray(0,n);if(withAv)v.av=ids.subarray(0,m);return v;}};
+    const pair={out,av};
+    return {take(){n=m=0;return pair;},view(withAv){const v=xy.subarray(0,n);if(withAv)v.av=ids.subarray(0,m);return v;}};
   })();
   // into: RING_SCRATCH (the ring is a view of it until the next one), else a new array.
   function rounded(core,r,tol,mode,sink,into){
     const n=core.length;
-    if(n>=3&&signedArea(core.flat())<0)core=core.slice().reverse();
-    const outer=mode==="outer",scratch=into?.take(),done=withAv=>into?into.view(withAv):out;
+    let area=0;
+    if(n>=3)for(let i=0,j=n-1;i<n;j=i++)area+=core[j][0]*core[i][1]-core[i][0]*core[j][1];
+    if(area<0)core=core.slice().reverse();
+    const outer=mode==="outer",scratch=into?.take();
     /** @type {TaggedRing} */
     const out=scratch?scratch.out:[];
-    if(!(r>1e-9)){if(n<3)return null;for(const p of core)out.push(p[0],p[1]);return done(false);}
+    if(!(r>1e-9)){if(n<3)return null;for(const p of core)out.push(p[0],p[1]);return into?into.view(false):out;}
     const av=sink&&outer?scratch?scratch.av:[]:null,step=roundStep(r,tol,outer);
-    function arc(cx,cy,a0,sweep){
-      const full=sweep>=TAU-1e-9;
-      if(!full){out.push(cx+r*Math.cos(a0),cy+r*Math.sin(a0));if(av)av.push(-1);}
-      if(sweep<1e-9)return;
-      const before=out.length,R=roundEnvelope(out,cx,cy,r,a0,sweep,step,outer,full,full?256:128);
-      if(av){
-        const k=(out.length-before)>>1,id=full||k>=2?sink.length/3:-1;
-        if(id>=0)sink.push(cx,cy,R);
-        for(let j=0;j<k;j++)av.push(id);
-      }
-      if(!full){out.push(cx+r*Math.cos(a0+sweep),cy+r*Math.sin(a0+sweep));if(av)av.push(-1);}
-    }
-    if(n===1)arc(core[0][0],core[0][1],0,TAU);
+    if(n===1)roundedArc(out,av,sink,r,step,outer,core[0][0],core[0][1],0,TAU);
     else for(let i=0;i<n;i++){
       const p=core[(i+n-1)%n],v=core[i],q=core[(i+1)%n];
       const a0=Math.atan2(-(v[0]-p[0]),v[1]-p[1]),a1=Math.atan2(-(q[0]-v[0]),q[1]-v[1]);
       let sweep=a1-a0;while(sweep<0)sweep+=TAU;while(sweep>=TAU)sweep-=TAU;
       if(n===2)sweep=Math.PI;
-      arc(v[0],v[1],a0,sweep);
+      roundedArc(out,av,sink,r,step,outer,v[0],v[1],a0,sweep);
     }
     if(into)return into.view(!!av);
     if(av)out.av=av;
     return out;
+  }
+  // One corner of rounded's ring: the arc of radius r about (cx, cy) from angle a0 through sweep.
+  function roundedArc(out,av,sink,r,step,outer,cx,cy,a0,sweep){
+    const full=sweep>=TAU-1e-9;
+    if(!full){out.push(cx+r*Math.cos(a0),cy+r*Math.sin(a0));if(av)av.push(-1);}
+    if(sweep<1e-9)return;
+    const before=out.length,R=roundEnvelope(out,cx,cy,r,a0,sweep,step,outer,full,full?256:128);
+    if(av){
+      const k=(out.length-before)>>1,id=full||k>=2?sink.length/3:-1;
+      if(id>=0)sink.push(cx,cy,R);
+      for(let j=0;j<k;j++)av.push(id);
+    }
+    if(!full){out.push(cx+r*Math.cos(a0+sweep),cy+r*Math.sin(a0+sweep));if(av)av.push(-1);}
   }
   function padOnLayer(p,parent,layer){
     const L=WaffleResolvedLand,source=L.geometry(p,layer),via=p.kind==="via";
