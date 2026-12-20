@@ -727,6 +727,7 @@ globalThis.WaffleComponentClasses = (() => {
               return;
             }
             const tbl = cel("table", null, "ui-table"); tbl.dataset.flush = "";
+            WaffleUI.labelBy(name.firstElementChild, tbl);
             const thead = cel("thead"), htr = cel("tr");
             const cols = user ? ["Designator", "Value", "Footprint", "Layer", ""] : ["Designator", "Value", "Footprint", "Layer"];
             for (const h of cols) htr.append(cel("th", h));

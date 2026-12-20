@@ -98,6 +98,7 @@ namespace Waffle.Windows
         bool ready;
         bool discardApproved;
         string foreignImportId, foreignCloseRequested;
+        bool editorDirty;
         // Save chosen on the close prompt: runs once the page reports that save finished, clean.
         Action closeAfterSave;
         bool editorFailed;
@@ -170,7 +171,7 @@ namespace Waffle.Windows
         public void PageGone()
         {
             ready = false; pageGeneration++; ClearOpening(); importingProject = null; ButterDropEnabled=false; typedDrop=null; ResetImportedSave(); pendingImportTokens.Clear(); ClearFolders(); ClearNativeDocuments(); pickedHistory = gitSource = null;
-            closeAfterSave = null; foreignCloseRequested = foreignImportId = null;
+            closeAfterSave = null; foreignCloseRequested = foreignImportId = null; editorDirty = false;
             var updateSave = savedForUpdate; savedForUpdate = null; updateSave?.Invoke(false);
             // A reloaded or failed page has no session to share: after any lanStart still queued.
             var lan = Lan;
@@ -251,12 +252,12 @@ namespace Waffle.Windows
         {
             if (!Dirty || discardApproved || editorFailed) return true;
             if (this.closeAfterSave != null) return false;   // a save for closing is still running
-            if (foreignImportId != null)
+            if (foreignImportId != null || editorDirty)
             {
                 if (!ready) return false;
-                foreignCloseRequested = foreignImportId;
+                foreignCloseRequested = foreignImportId ?? "";
                 this.closeAfterSave = closeAfterSave;
-                ui.Post(Json.Write(new Dictionary<string, object> { { "command", "review-foreign-close" }, { "importId", foreignImportId } }));
+                ui.Post(Json.Write(new Dictionary<string, object> { { "command", "review-foreign-close" }, { "importId", foreignCloseRequested } }));
                 return false;
             }
             switch (ask())
@@ -381,6 +382,7 @@ namespace Waffle.Windows
                     importingProject = null; ClearOpening();
                     return;
                 case "dirty":
+                    editorDirty = True(request, "editors");
                     reportedImportId=Str(request,"importId");
                     object d;
                     Dirty = request.TryGetValue("dirty", out d) && d is bool && (bool)d;
@@ -397,7 +399,7 @@ namespace Waffle.Windows
                     if (expected == null || Str(request, "importId") != expected) return;
                     var close = closeAfterSave;
                     foreignCloseRequested = null; closeAfterSave = null;
-                    if (close != null && True(request, "approved") && (foreignImportId == expected || foreignImportId == null && !Dirty))
+                    if (close != null && True(request, "approved") && ((foreignImportId ?? "") == expected || foreignImportId == null && !Dirty))
                     { discardApproved = true; close(); }
                     return;
                 }
@@ -470,7 +472,7 @@ namespace Waffle.Windows
                     if(!handled) Reply(id,null,"Project source and archive integration is unavailable.");
                     return;
                 case "butterDropTake": TakeTypedDrop(id,request); return;
-                case "updateCapability": case "installUpdate": UpdateAction(id, action, request); return;
+                case "readUpdateFile": case "updateCapability": case "installUpdate": UpdateAction(id, action, request); return;
                 case "workspaceWindow":
                     if (!ready || WorkspaceMessage == null) throw new HostError("Project windows need a ready native editor.");
                     var page = pageGeneration;

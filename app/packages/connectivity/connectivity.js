@@ -666,12 +666,17 @@ globalThis.WaffleConnectivity = (() => {
     return [...by.values()].filter(c=>c.nets.size>1);
   }
   // Stored pour islands share this union. Full and incremental connectivity both call it after contactRegions.
+  // (only the entities a region links are looked up: the last of the board's entities with that key, as a map of
+  // every entity by key would give)
   function joinIslandLinks(union,entities,copper){
     if(!copper?.length)return;
-    const byKey=new Map(entities.map((e,n)=>[e.key,n]));
-    for(const r of copper){
-      const nodes=(r.links||[]).map(l=>byKey.get(JSON.stringify(l))).filter(n=>n!=null);
-      for(let k=1;k<nodes.length;k++)union.join(nodes[0],nodes[k]);
+    const keys=copper.map(r=>(r.links||[]).map(l=>JSON.stringify(l))),byKey=new Map();
+    for(const list of keys)for(const k of list)byKey.set(k,null);
+    if(!byKey.size)return;
+    for(let n=0;n<entities.length;n++){const k=entities[n].key;if(byKey.has(k))byKey.set(k,n);}
+    for(const list of keys){
+      let first=null;
+      for(const k of list){const n=byKey.get(k);if(n==null)continue;if(first==null)first=n;else union.join(first,n);}
     }
   }
   // The whole pass (connectivity-live.js, lazy, answers local edits incrementally, equal to it).

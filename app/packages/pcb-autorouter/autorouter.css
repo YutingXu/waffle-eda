@@ -1,9 +1,4 @@
 /* Autorouter and fanout dialogs (autorouter.js, fanout.js): what the library rows and rail do not draw. */
-/* Strategy descriptions wrap (a list row's detail ellipsises by default). */
-.ar-strategy .ui-row-detail {white-space:normal}
-/* The scope's segments fill the rail, as a segmented control fills a prop row's value column. */
-.ar-scope {display:flex}
-.ar-scope > .ui-segment {flex:1 1 0;min-inline-size:0}
 .ar-passes {margin:0;padding-inline-start:18px;font-size:var(--fs-12);line-height:1.6;color:var(--ink)}
 .ar-progress {flex:0 0 180px}
 .ar-warn {color:var(--accent-text)}

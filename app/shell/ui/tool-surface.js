@@ -356,6 +356,7 @@ globalThis.WaffleToolSurface = (() => {
             if (footerHidden === null) footEl.hidden = false;
           }
         }
+        G.WaffleUI.nameTables(contentEl, titleEl);
         if (spec.footer) {
           footEl.append(spec.footer);
           if (footerHidden === null) footEl.hidden = false;

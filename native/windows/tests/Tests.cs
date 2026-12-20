@@ -694,6 +694,13 @@ namespace Waffle.Windows.Tests
             Check(!host.OkayToClose(()=>CloseChoice.Cancel,close),"cancelled import review remains available");
             host.Receive(page,Msg("action","foreignCloseReviewed","importId","foreign-one","approved",true));
             Check(closed==2 && host.OkayToClose(()=>CloseChoice.Cancel,close),"explicit verified Keep permits the dirty import to close");
+            host.Receive(page, Msg("action","dirty","dirty",true,"editors",true,"projectName","Clean board"));
+            Check(!host.OkayToClose(() => { throw new Exception("project prompt for an unsaved editor tab"); },close) &&
+                  Equals(ui.Last["command"],"review-foreign-close") && Equals(ui.Last["importId"],""),"editor work goes to the page for review");
+            host.Receive(page,Msg("action","foreignCloseReviewed","importId","","approved",false));
+            Check(closed==2 && !host.OkayToClose(()=>CloseChoice.Cancel,close),"cancelled editor review keeps the window");
+            host.Receive(page,Msg("action","foreignCloseReviewed","importId","","approved",true));
+            Check(closed==3 && host.OkayToClose(()=>CloseChoice.Cancel,close),"explicit editor discard permits close");
             host.Closing();
         }
 

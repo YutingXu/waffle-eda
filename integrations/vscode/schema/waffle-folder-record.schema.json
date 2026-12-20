@@ -3107,6 +3107,9 @@
             }
           ]
         },
+        "modelTurned": {
+          "type": "boolean"
+        },
         "prefix": {
           "type": "string"
         },
@@ -3204,7 +3207,20 @@
           "$ref": "#/$defs/modelRef"
         },
         "offset": {
-          "$ref": "#/$defs/pointNm"
+          "type": "array",
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/lengthNm"
+            },
+            {
+              "$ref": "#/$defs/lengthNm"
+            },
+            {
+              "$ref": "#/$defs/lengthNm"
+            }
+          ],
+          "items": false,
+          "minItems": 3
         },
         "position": {
           "$ref": "#/$defs/pointNm"
@@ -6941,6 +6957,9 @@
                                 },
                                 "from": {
                                   "type": "string"
+                                },
+                                "fromId": {
+                                  "$ref": "#/$defs/id"
                                 },
                                 "root": {
                                   "type": "string",

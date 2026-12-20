@@ -1644,7 +1644,8 @@ globalThis.WaffleFormat2Model = (() => {
   // A snapshot's files read as a project of their own format version, as Open reads a folder: the manifest, then each
   // member, a document raised by the registered native upgrades (format-2-upgrades.js) when it is an older minor.
   // files: Map(path -> bytes). Returns the design as the editor model.
-  function projectOfFiles(files, manifestPath, {upgrades = G.WaffleFormat2Upgrades?.current} = {}) {
+  // onMember(ref, file): each member as read (its record, the file as parsed).
+  function projectOfFiles(files, manifestPath, {upgrades = G.WaffleFormat2Upgrades?.current, onMember} = {}) {
     const get = path => files.get(path) ?? fail("The revision's file " + path + " is missing.");
     const root = parse(get(manifestPath), {kind: "project"});
     if (root.readOnly) fail("This revision was saved by a newer Waffle and is read-only here.");
@@ -1658,6 +1659,7 @@ globalThis.WaffleFormat2Model = (() => {
       if (Object.hasOwn(F.documentSuffix, ref.kind)) {
         const file = parse(get(ref.path), {kind: ref.kind, id: ref.id});
         F.checkMemberVersion(root, file);
+        onMember?.(ref, file);
         project.documents.push(document(raise(file, ref.kind, ref.id), {name: ref.name, nativeAssets: true}));
       } else if (ref.kind === "library") project.library.push(library(parse(get(ref.path), {kind: "library", id: ref.id})));
       else if (ref.kind === "block") blocks.push(block(parse(get(ref.path), {kind: "block", id: ref.id})));

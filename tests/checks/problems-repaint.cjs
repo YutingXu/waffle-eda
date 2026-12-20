@@ -25,12 +25,13 @@ globalThis.WaffleNavCommon = {
 
 // A check store that publishes the findings given, and counts the reads of their objects and points.
 const listeners = new Set();
-let revision = 0, active = [], reads = 0;
+let revision = 0, active = [], reads = 0, stale = [], named = true;
 const focused = [];
 globalThis.WaffleChecks = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-  problemReport() { return {revision, stamp: "", active, waived: [], stale: []}; },
-  title: check => check === "layout.clearance" ? "Clearance" : "Width",
+  problemReport() { return {revision, stamp: "", active, waived: [], stale: stale.map(r => ({...r}))}; },
+  // (named false: the module that names the checks is not loaded, and a title is the check's id, as checks.js title())
+  title: check => !named ? check : check === "layout.clearance" ? "Clearance" : "Width",
   focus(_host, v) { focused.push(v); }
 };
 globalThis.WaffleNavHost = {on() {}};
@@ -156,6 +157,33 @@ test("a design rule finding's text is formatted once the module that formats it 
   publish([v]);
   assert.equal(M.problems()[0].text, "Clearance 0.1 mil", "formatted, in the unit");
   delete globalThis.WaffleDRC;
+});
+
+test("a waiver to review and a finding listed twice keep their rows while they show the same", () => {
+  stale = [{id: "w1", check: "layout.clearance", title: "Clearance", note: "", doc: "b", objects: [{doc: "b", id: "o1"}], record: {at: [1, 2]}}];
+  const list = base.slice(0, 100);
+  publish([...list.slice(0, 50), list[3], ...list.slice(50)]);
+  const rows = M.problems(), shown = M.shownRows();
+  assert.equal(rows.length, 102, "every finding, the one listed twice twice, and the waiver to review");
+  assert.equal(rows.filter(m => m.problem === list[3]).length, 2);
+  assert.notEqual(rows[3], rows[50], "a row for each place");
+  publish(active.slice());
+  assert.equal(M.problems(), rows, "the same rows");
+  assert.equal(M.shownRows(), shown, "no repaint");
+  stale = [];
+});
+
+test("a row made before its check had a title is made again once it has one", () => {
+  const v = {...finding(9101), check: "layout.ring"};
+  named = false;
+  publish([v]);
+  assert.equal(M.problems()[0].source, "layout.ring", "the id while nothing names the check");
+  named = true;
+  publish([v]);
+  assert.equal(M.problems()[0].source, "Width", "the title once the check is named");
+  const rows = M.problems();
+  publish([v]);
+  assert.equal(M.problems(), rows, "and kept from then on");
 });
 
 console.log(passed + " problems-repaint tests passed");

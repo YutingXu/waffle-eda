@@ -310,10 +310,6 @@ globalThis.WaffleFolderProjectUI = (() => {
         installDefinitions(project,apply,ids) {
           if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
         },
-        // The frozen revisions' chunks read on demand: the saved state, not an edit.
-        installRevisions(project,apply) {
-          if (ctx.project() === project) U.reconcile(project,apply,{fields:["revisionStore"]}); else apply();
-        },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
         uninstall(project,apply,ids) {
@@ -370,7 +366,18 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (event === "saving") ctx.saving?.(session.pendingWrites > 0);
         if (event === "write-start" || event === "write-stop") ctx.pending(event === "write-start");
         if (event === "loaded" && detail.purpose !== "idle") ctx.updated(detail);
+        // The project's fields read from disk may name another working revision: the status chip follows.
+        if (event === "loaded" && detail.kind === "project") globalThis.WaffleRevisionsUI?.sync?.(true);
         if (event === "diagnostic") ctx.info(detail.message);
+        // Another window opened another draft and this window followed it (folder-project.js followSwitch): Undo does
+        // not cross into the draft it had open, whose edits, if any, are a parked draft now.
+        // Another window's open draft followed here: what happened and where this window's work went.
+        if (event === "revision-switched") { globalThis.WaffleRevisionsUI?.sync?.(true); ctx.info(detail.message); }
+        // A follow keeps what was typed into a field and not committed yet: the field commits it first.
+        if (event === "commit-pending") {
+          const field = globalThis.document?.activeElement;
+          if (field && field !== globalThis.document.body && field.matches?.("input,textarea,select,[contenteditable]")) field.blur();
+        }
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {
           if (resolved && ctx.session() === session) session.synchronize(detail.paths || [],true);
         }).catch(error => ctx.info(label(error)));
@@ -458,7 +465,9 @@ globalThis.WaffleFolderProjectUI = (() => {
         more.onclick = () => { layout.limit += 48; session.onPaint?.(); };
       }
     }
-    if (!documents.some(d => d.id === session.activeId)) documents.push(session.document(session.activeId));
+    // (The active document is listed even past the limit, while it is still a document of the project.)
+    const active = session.document(session.activeId);
+    if (active && !documents.some(d => d.id === session.activeId)) documents.push(active);
     return {documents,more:hasMore ? layout.more : undefined};
   }
   function tabs(session, id) {
@@ -504,7 +513,13 @@ globalThis.WaffleFolderProjectUI = (() => {
   // change waits behind the open prompt, and a conflict the open prompt shows is never asked again while it is
   // open. A session in the background keeps its prompts until it shows again (setParked tells its conflicts again).
   const prompts = new WeakMap();
-  function outside(session, {notice, edited, conflicts: raised}, ctx) {
+  // read: in a project with board revisions, changes read from disk are recorded and Undo stops after them (one seal
+  // point, as Release has): an older step would bring back a design or a revision list another window replaced.
+  function outside(session, {notice, edited, conflicts: raised, read}, ctx) {
+    if (read && ctx.session() === session) {
+      ctx.host?.()?.sealHistory?.({read: true});
+      globalThis.WaffleRevisionsUI?.sync?.(true);
+    }
     let q = prompts.get(session);
     if (!q) prompts.set(session, q = {notices:[], edited:new Map(), conflicts:new Map(), open:new Set(), asking:false});
     if (notice) q.notices.push(notice);

@@ -375,6 +375,13 @@ globalThis.WaffleFolderProject = (() => {
     }
     async function hydrateWithin(reader, id, purpose, signal, seen = new Set()) {
       check(signal); check(readAbort.signal);
+      // A window that kept its draft (switchedAway) does not open a document it has not read: the folder's file is
+      // another draft's now, and would show under this draft's label.
+      if (switchedAway && !owners.has(id)) {
+        const name = [...membership.values()].find(ref => ref.id === id)?.name ?? "This document";
+        throw Error(name + " was not opened in this window before another window changed the project, so it can't be shown as part of Rev " +
+          switchedAway.here + ". Use Save a copy to keep your edits, then open the project again.");
+      }
       if (owners.has(id)) {
         if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
@@ -827,6 +834,14 @@ globalThis.WaffleFolderProject = (() => {
     }
     // name: the copy's project name when it differs from this project's (an untitled project saved to a named folder).
     async function copyTo(manifest,signal,name) {
+      // A window that kept its draft rather than follow another window's (switchedAway) follows now, its documents
+      // not read taken from the folder (said in the message), so the copy holds the project as saved with this window's
+      // work kept as a draft.
+      if (switchedAway) {
+        followAnyway = true;
+        try { await synchronize([],true); } finally { followAnyway = false; }
+        if (switchedAway) throw Error("This window's edits could not be kept as a draft, so no copy was made.");
+      }
       const changes = [...dirty.values()].map(row=>captureChange(row)), attachments = [...staged.values()];
       const settings = name ? {...(sharedEdit?.value ?? projectSettings(project)),name} : sharedEdit?.value, copySidecars = !!sidecarsDirty;
       return withLease({signal,purpose:"save as"},async reader => {
@@ -834,7 +849,7 @@ globalThis.WaffleFolderProject = (() => {
         const read = async path => (await reader.read([path],{signal,optional:true}))[0];
         const ignore = await read(".waffle/.gitignore");
         const sidecars = copySidecars ? await o.prepareSidecars({grant,prior:importIndexes(),read,signal}) : null;
-        if (settings && project.revisionStore) await revisionStore();
+        if (settings && (project.revisionStore || heldChunks || project.revisions?.length)) await revisionStore();
         const revisions = revisionPlan(settings);
         const stagedPlan = await worker.run("plan",{changes,attachments,manifest:settings,importIndexes:sidecars?.refs,revisions,
           revisionAssets:revisions && project.revisionAssets ? Object.entries(project.revisionAssets).map(([path,{data}]) => ({path,bytes:globalThis.WaffleBase64.decode(data)})) : undefined});
@@ -1073,6 +1088,10 @@ globalThis.WaffleFolderProject = (() => {
     function save({documentId = activeDoc, all = false, only, editorMs = 0, started = stamp()} = {}) {
       const selecting = stamp();
       const diagnostics = globalThis.WaffleDiagnostics?.performance;
+      if (switchedAway) {
+        diagnostics?.begin("save","save")?.end("failed");
+        return Promise.reject(Error("Rev " + switchedAway.letter + " was opened in another window. Save a copy to keep this window's edits."));
+      }
       if (readOnly) {
         diagnostics?.begin("save","save")?.end("failed");
         return Promise.reject(Error(formatDiagnostic || "This project is read-only. Save a copy to edit it."));
@@ -1121,13 +1140,25 @@ globalThis.WaffleFolderProject = (() => {
       const write = writeQueue.then(async () => {
         await Promise.all(readers);
         check(readAbort.signal);
+        // The project as this window read it: if another window saved the manifest since (its revisions, its open
+        // draft, a release), or a document while a change of the open revision made here is unsaved (a release, a draft
+        // opened or started, of the design this window read), this window reads the folder first (and follows it, as
+        // prepareFollow says), and the save is made again from there. (The written files' own bases are checked by the
+        // host as always.)
+        const stale = await withLease({purpose:"save",duringWrite:true}, async reader =>
+          (await reader.read([manifestPath]))[0]?.sha256 !== manifestHash || unsavedHere() && await documentsMoved(reader, new Set(), true));
+        if (stale) {
+          saveAgain = true;
+          queueMicrotask(() => { synchronize([],true).catch(error => notify("diagnostic",{path:manifestPath,message:located(error)})); });
+          throw Object.assign(Error("The project was saved from another window since this window read it. This window reads it now: save again."), {code:"followed"});
+        }
         timing?.start();
         const locks = globalThis.WaffleCollabLock;
         // The worker can prepare a plan while the host refreshes ownership. The plan is
         // still private, and a refusal must discard its token before the next queued write.
         const ownership = locks?.active() ? locks.beforeSave(api,selected).catch(error => ({error})) : null;
         const sidecars = sidecarEdit ? await takeSidecars(readAbort.signal) : null;
-        if (projectEdit && project.revisionStore) await revisionStore();
+        if (projectEdit && (project.revisionStore || heldChunks || project.revisions?.length)) await revisionStore({duringWrite:true});
         let slice = stamp();
         const revisions = revisionPlan(projectEdit?.value);
         // Bytes a revision names that the design held only in memory (revisions.js revisionAssets): written with it.
@@ -1220,7 +1251,7 @@ globalThis.WaffleFolderProject = (() => {
               else dirty.set(row.id, {...newer, put, remove, tableCells, settings, owner, name});
             }
           }
-          if (projectEdit) { savedSequences.set(project.id,projectEdit.seq); savedRevisions = clone(projectEdit.value.revisions || []); }
+          if (projectEdit) { savedSequences.set(project.id,projectEdit.seq); savedRevisions = clone(projectEdit.value.revisions || []); savedWorking = clone(projectEdit.value.revision ?? null); }
           if (projectEdit && sharedEdit?.seq === projectEdit.seq) sharedEdit = null;
           if (sidecars) {
             for (const ref of importIndexes()) membership.delete(ref.id);
@@ -1268,14 +1299,18 @@ globalThis.WaffleFolderProject = (() => {
     // to the chunks already in memory (a revision frozen before the read). The chunks are outside the undo journal
     // (undo-store.js UNTRACKED), so reading them is no edit. A pack that is missing or damaged leaves the revisions that
     // read it unavailable (project.revisionsUnavailable), with the reason; the project and the other revisions work.
-    function revisionStore() {
+    // duringWrite: called from inside a save (its write queue), which the lease must not wait for.
+    function revisionStore({duringWrite = false} = {}) {
       if (packIndex && (project.revisionStore || !revisionPacks.length)) return Promise.resolve(project.revisionStore);
-      return revisionLoad ||= (async () => {
-        try {
+      // (A save's own read does not join a read that may be waiting for that save.)
+      if (revisionLoad && !duringWrite) return revisionLoad;
+      // (Reset once it settles, not inside it: a read of no packs finishes before the assignment would see it.)
+      const load = (async () => {
+        {
           let refs, read;
           do {
             refs = revisionPacks;
-            read = refs.length ? await withLease({purpose:"revisions"},async reader => {
+            read = refs.length ? await withLease({purpose:"revisions",duringWrite},async reader => {
               // One pack at a time: a host refuses one that is missing or whose bytes are not its name, and that leaves
               // only the revisions that read it unavailable.
               const records = [], refused = [];
@@ -1304,7 +1339,8 @@ globalThis.WaffleFolderProject = (() => {
             if (closed) throw stopped();
           } while (refs !== revisionPacks); // the manifest changed during the read: read the new list
           packIndex = read.packs;
-          if (refs.length || project.revisionStore) project.revisionStore = {...read.store,...project.revisionStore};
+          if (refs.length || project.revisionStore || heldChunks) project.revisionStore = {...read.store,...heldChunks,...project.revisionStore};
+          heldChunks = null;
           const failed = new Map(read.failed.map(x => [x.ref.sha256, x.reason]));
           const away = (project.revisionsUnavailable || []).filter(x => !x.id);
           for (const r of project.revisions || []) {
@@ -1329,8 +1365,13 @@ globalThis.WaffleFolderProject = (() => {
           }
           if (away.length) project.revisionsUnavailable = away; else delete project.revisionsUnavailable;
           return project.revisionStore;
-        } finally { revisionLoad = null; }
+        }
       })();
+      if (duringWrite) return load;
+      revisionLoad = load;
+      const settle = () => { if (revisionLoad === load) revisionLoad = null; };
+      load.then(settle, settle);
+      return load;
     }
     // What Save all writes of the frozen revisions in settings (its saved revisions list): revisions.js packPlan, or null
     // when the saved packs stay as they are (no chunk was read or added in this session, or none is new or dropped).
@@ -1421,33 +1462,165 @@ globalThis.WaffleFolderProject = (() => {
       notify("dirty");
       return removed.length;
     }
-    function tell({removed, edited, conflicts: raised}) {
-      if (!removed.length && !edited.length && !raised.length) return;
-      const notice = !removed.length ? "" : removed.length === 1 ? removed[0] + " was removed from the project outside Waffle." :
-        removed.length + " documents were removed from the project outside Waffle: " + removed.join(", ") + ".";
-      notify("outside",{notice, edited, conflicts:raised});
+    // read: something saved elsewhere came into a project with board revisions (the editor seals Undo there).
+    function tell({removed, edited, conflicts: raised, read, followed, notes}) {
+      const again = saveAgain; if (!followed) saveAgain = false;
+      // (A changed file waiting for review is a change read from disk too: no step may move the design across it.)
+      const sealing = (!!read || raised.some(detail => detail.disk)) && !!(project.revision || project.revisions?.length || savedWorking || savedRevisions.length);
+      if (!removed.length && !edited.length && !raised.length && !sealing && !notes.length) return;
+      const notice = [!removed.length ? "" : removed.length === 1 ? removed[0] + " was removed from the project outside Waffle." :
+        removed.length + " documents were removed from the project outside Waffle: " + removed.join(", ") + ".", ...notes,
+        sealing && !followed ? "Changes saved in another window are open here. Undo starts again from this point." + (again ? " Save again to keep your changes." : "") : ""]
+        .filter(Boolean).join(" ");
+      notify("outside",{notice, edited, conflicts:raised, ...(sealing ? {read:true} : {})});
     }
     // One reload's outcome is told once (tell): the documents it removed, those removed with unsaved edits and
     // the conflicts that are new or changed.
     async function reload(paths, uncertain) {
       if (closed) return;
-      const outcome = {removed:[], edited:[], conflicts:[]};
+      const outcome = {removed:[], edited:[], conflicts:[], read:false, followed:false, notes:[]};
       try { await reloadInto(outcome, paths, uncertain); } finally { tell(outcome); }
+    }
+    // The open draft a saved manifest names (its revision setting), read here: another window may have opened another
+    // draft of this project and saved.
+    function savedOpenDraft(record) {
+      const bytes = record?.bytes ?? (typeof record?.data === "string" ? globalThis.WaffleBase64.decode(record.data) : null);
+      if (!bytes) return null;
+      const text = new TextDecoder().decode(bytes);
+      for (const line of text.split("\n")) {
+        if (!line.includes('"key":"revision"')) continue;
+        // (A damaged row fails this read, as it fails the manifest's own.)
+        const row = JSON.parse(line);
+        if (row.kind === "projectSetting" && row.key === "revision") return row.value;
+      }
+      return null;
+    }
+    // The open draft is a fact of the folder. When the folder's open revision is no longer the one this window has open
+    // (another window opened a parked draft, started one, started from a revision, released and started the next,
+    // deleted one, or anything else, and saved), this window follows it, always the same way: everything it holds that
+    // is not saved is kept as drafts (the open draft's unsaved edits, with its notes, and every draft it made or parked
+    // again and did not save, with its chunks); its unsaved relabels, status changes and deletes give way to the
+    // folder's list, and the message says so; nothing the folder holds is removed. Then it shows the folder's state as
+    // saved, Undo stops there, and one message says what happened and where each piece of its work went. A window that
+    // cannot plan its unsaved edits (a document not read yet) keeps its state and will not save over the folder's
+    // (switchedAway): Save a copy keeps the edits.
+    let switchedAway = null, savedWorking = null, heldChunks = null, saveAgain = false, followAnyway = false, leftOut = [];
+    const nameOf = path => [...membership.values()].find(ref => ref.path === path)?.name ?? path;
+    // (Key order aside: records read back from a manifest and made here list their fields in different orders.)
+    const stable = v => JSON.stringify(v ?? null, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
+    const differs = (a, b) => stable(a) !== stable(b);
+    const openHere = () => project.revision && typeof project.revision === "object" && project.revision.id ? project.revision : null;
+    // This window's open revision is not the one it last saw saved (a draft opened, started or released here, unsaved).
+    const unsavedHere = () => (openHere()?.id ?? null) !== (savedWorking?.id ?? null) || (openHere()?.status ?? null) !== (savedWorking?.status ?? null);
+    // The folder's own copy of a revision (its boardRevision setting and packs in this manifest record), as files: a
+    // follow takes from it the members this window has not read of the draft it had open.
+    async function folderCopy(reader, record, id) {
+      const R = globalThis.WaffleRevisions, bytes = record?.bytes ?? (typeof record?.data === "string" ? globalThis.WaffleBase64.decode(record.data) : null);
+      if (!R?.decode || !bytes || !id) return null;
+      const line = new TextDecoder().decode(bytes).split("\n").find(row => row.includes('"key":"boardRevision.') && row.includes(JSON.stringify(id)));
+      const value = line ? JSON.parse(line).value : null;
+      if (value?.entry?.id !== id) return null;
+      const records = [];
+      for (const ref of value.packs || []) records.push((await reader.read(["assets/" + ref.sha256]))[0]);
+      const {store} = await worker.run("revisionPacks",{refs:value.packs || [],records});
+      return R.decode(store, value.entry.root).files;
+    }
+    async function prepareFollow(there, reader, record) {
+      notify("commit-pending",{}); // (text typed into a field and not committed yet becomes an edit first)
+      const here = openHere();
+      // (An open draft the folder holds released, or as anything but this draft, is no longer this window's open draft;
+      // nor is a design without revisions here once the folder has them. An outside change of the design while this
+      // window has its own revision change unsaved is followed too: its documents cannot be merged with the folder's.)
+      const thereId = there && typeof there === "object" ? there.id ?? null : null, same = !unsavedHere() && (here?.id ?? null) === thereId &&
+        (!here || here.status !== "draft" || there.status === "draft");
+      if (same) { if (switchedAway) switchedAway = null; return null; }
+      // The open draft's unsaved work: edited documents, a record changed here (its notes), or a draft opened here.
+      const edited = dirty.size > 0 || !!sharedEdit && !here || !!here && (here.id !== savedWorking?.id || differs(here, savedWorking));
+      let files = null, unplanned = null;
+      if (edited && (!here || here.status === "draft")) {
+        try { files = await designFiles({}, {unread: async paths => {
+          const copy = await folderCopy(reader, record, here?.id), files = {};
+          for (const path of paths) if (copy?.has(path)) files[path] = {bytes: copy.get(path)};
+          // (Save a copy from a window that kept its draft: what it never read of it is nowhere now, and the folder's
+          // file of that name is another draft's: the kept draft leaves it out, and the message says so.)
+          const omit = followAnyway ? paths.filter(path => !files[path]) : [];
+          leftOut.push(...omit.map(nameOf));
+          return {files, omit};
+        }}); }
+        catch (error) { /* silent: probe (a document not read yet: this window keeps its state instead, said below) */ unplanned = error; }
+        if (!files) {
+          switchedAway = {letter: there?.letter ?? "?", here: here?.letter ?? "?"};
+          notify("diagnostic",{path:manifestPath,message:"Another window " + (there?.letter ? "opened Rev " + there.letter + " and saved" : "saved the project") +
+            ". This window still shows " + (here ? "Rev " + here.letter : "its design") + " with your unsaved edits, and will not save over the project: use Save a copy to keep them." +
+            (unplanned?.message ? " (" + unplanned.message + ")" : "")});
+          return {held: true};
+        }
+      }
+      // Back to the saved documents, which the folder's then replace: the edits are in the kept draft (and a changed
+      // file waiting for review is the folder's version now, read again below).
+      for (const [id, conflict] of conflicts) if (conflict.disk) conflicts.delete(id);
+      for (const id of [...dirty.keys()]) {
+        if (!saved.has(id)) { await drop([id]); continue; }
+        const result = await worker.run("savedOwner",{id});
+        dirty.delete(id);
+        if (result) { install(result,true); notify("loaded",{id,kind:result.kind,purpose:"disk"}); }
+      }
+      const local = {revision: here ? clone(here) : null, revisions: clone(project.revisions || [])};
+      sharedEdit = null;
+      switchedAway = null;
+      return {here: here ? clone(here) : null, there: thereId ? there : null, files, local, base: clone(savedRevisions)};
+    }
+    // The window's list of revisions against the folder's (revisions.js reconcile). Without the revisions model (a
+    // project with no revisions in this window) the folder's list, with any made here and not saved after it.
+    function reconcileLists(args) {
+      const R = globalThis.WaffleRevisions;
+      if (R?.reconcile) return R.reconcile(args);
+      const known = new Set([...args.base, ...args.disk].map(r => r.id));
+      return {list: [...args.disk, ...args.local.filter(r => !known.has(r.id))], kept: [], dropped: [], gone: []};
+    }
+    // Whether a document this window reads differs on disk from its saved copy (an outside change of the design).
+    async function documentsMoved(reader, wanted, uncertain) {
+      for (const ref of membership.values()) {
+        if ((!uncertain && !wanted.has(ref.path)) || (!docs.has(ref.kind) && ref.kind !== "library") || ref.unlisted || !owners.has(ref.id)) continue;
+        const base = saved.get(ref.id);
+        let record;
+        try { [record] = await reader.read([ref.path]); }
+        catch (error) { if (closed || error?.name === "AbortError") throw error; return true; } // (missing: the loop below says so)
+        if (record && (record.sha256 !== base?.sha256 || ref.path !== base?.path)) return true;
+      }
+      return false;
     }
     async function reloadInto(outcome, paths, uncertain) {
       const wanted = new Set(paths), manifestChanged = uncertain || wanted.has(manifestPath);
+      let switched = null;
       await withLease({purpose:"disk"}, async reader => {
-        if (manifestChanged) {
-          const [record] = await reader.read([manifestPath]);
-          if (record.sha256 !== manifestHash) {
+        let record = null;
+        if (manifestChanged) [record] = await reader.read([manifestPath]);
+        const moved = !!record && record.sha256 !== manifestHash;
+        if (moved || unsavedHere() && await documentsMoved(reader, wanted, uncertain)) switched = await prepareFollow(moved ? savedOpenDraft(record) : savedWorking, reader, record);
+        if (switched?.held) return;
+        if (switched) switched.moved = moved;
+        if (switched && !moved) {
+          // The folder's list and open revision are as this window last saw them: its own unsaved work is kept as drafts.
+          const merged = reconcileLists({base:savedRevisions,disk:savedRevisions,local:switched.local.revisions,follow:true,working:savedWorking,here:switched.here?.id});
+          if (savedWorking) project.revision = clone(savedWorking); else delete project.revision;
+          if (merged.list.length) project.revisions = merged.list; else delete project.revisions;
+          switched.kept = merged.kept; switched.dropped = merged.dropped; switched.unsaved = differs(merged.list, savedRevisions);
+          notify("loaded",{kind:"project",purpose:"disk"});
+        }
+        if (moved) {
             // Settings edited here, before or while the manifest is read, are kept: the disk's wait for a review.
-            const settingsEdited = () => {
-              if (sharedEdit) notify("diagnostic",{path:manifestPath,message:"Project settings changed on disk while you have unsaved settings. Review or save a copy."});
-              return !!sharedEdit;
+            // (Unsaved board revision changes here are merged with the folder's list below, reconcile.)
+            const settingsEdited = next => {
+              if (!sharedEdit) return false;
+              const rest = v => { const {documents, library, blobs, revision, revisions, revisionsUnavailable, revisionStore, revisionAssets, ...other} = v || {};
+                void documents; void library; void blobs; void revision; void revisions; void revisionsUnavailable; void revisionStore; void revisionAssets; return other; };
+              if (next && stable(rest(sharedEdit.value)) === stable(rest(next.project))) return false;
+              notify("diagnostic",{path:manifestPath,message:"Project settings changed on disk while you have unsaved settings. Review or save a copy."});
+              return true;
             };
-            if (settingsEdited()) return;
             const next = await worker.run("manifest",{record,held:Object.keys(project)});
-            if (settingsEdited()) return;
+            if (settingsEdited(next)) return;
             const refs = indexMembership(next.members), leaving = [];
             for (const prior of membership.values()) {
               const ref = refs.get(prior.id);
@@ -1457,8 +1630,10 @@ globalThis.WaffleFolderProject = (() => {
             }
             membership = refs; manifestHash = record.sha256; newer = next.newer; readOnly ||= next.readOnly;
             // Packs saved by someone else: the chunks read from the old list are read again from the new one.
+            // (Chunks made here and not saved are held, and join the store when it is read again.)
             if (JSON.stringify(next.revisionPacks) !== JSON.stringify(revisionPacks)) {
               revisionPacks = next.revisionPacks || []; revisionPacksOf = next.revisionPacksOf || {}; packIndex = null;
+              if (project.revisionStore) heldChunks = {...heldChunks,...project.revisionStore};
               delete project.revisionStore;
             }
             await unlist(leaving, refs, outcome);
@@ -1471,20 +1646,39 @@ globalThis.WaffleFolderProject = (() => {
             // The board revisions are the folder's: one saved before and gone from it (a checkout of an older commit, a
             // hand edit) leaves the window too, with a note; one made here and not saved yet stays. The records this build
             // cannot read are the folder's alone.
-            const folderRevisions = next.project.revisions || [], had = new Set(savedRevisions.map(r => r.id)), now = new Set(folderRevisions.map(r => r.id));
-            const gone = (project.revisions || []).filter(r => had.has(r.id) && !now.has(r.id));
-            const mine = (project.revisions || []).filter(r => !had.has(r.id) && !now.has(r.id));
+            const folderRevisions = next.project.revisions || [], merging = !switched && !!sharedEdit;
+            const localWorking = project.revision === undefined ? undefined : clone(project.revision), localList = switched ? switched.local.revisions : clone(project.revisions || []);
+            const R = globalThis.WaffleRevisions;
+            const merged = reconcileLists({base:savedRevisions,disk:folderRevisions,local:localList,follow:!!switched,working:merging ? localWorking : next.project.revision,
+              here:(switched ? switched.here : localWorking)?.id});
+            // A draft of this window that another window's save made take another label: said once, with its new label.
+            if (!switched) for (const k of merged.kept) if (k.entry.letter !== k.was)
+              outcome.notes.push("Your draft Rev " + k.was + " is Rev " + k.entry.letter + " now: another window saved a draft labelled " + k.was + ".");
+            // (A parked draft another window opened is the folder's open draft now, not gone.)
+            const gone = merged.gone.filter(r => r.id !== next.project.revision?.id);
             for (const key of next.removed) delete project[key];
             Object.assign(project,settings);
-            if (folderRevisions.length || mine.length) project.revisions = [...folderRevisions,...mine]; else delete project.revisions;
+            if (merging && localWorking) {
+              project.revision = localWorking;
+              // (A label given here to the open draft that the folder's list has meanwhile: the next label.)
+              const taken = (project.revisions || []).some(r => r.id !== localWorking.id && String(r.letter).toUpperCase() === String(localWorking.letter).toUpperCase());
+              if (taken && localWorking.status === "draft" && R?.nextLetter) project.revision = {...localWorking, letter: R.nextLetter({...project, revisions: merged.list})};
+            }
+            if (merged.list.length) project.revisions = merged.list; else delete project.revisions;
+            if (switched) { switched.kept = merged.kept; switched.dropped = merged.dropped; }
             const readable = new Set(folderRevisions.map(r => r.id));
             const away = [...(next.project.revisionsUnavailable || []),...(project.revisionStore ? unread.filter(x => readable.has(x.id)) : [])];
             if (away.length) project.revisionsUnavailable = away; else delete project.revisionsUnavailable;
-            savedRevisions = clone(folderRevisions);
-            if (gone.length) notify("diagnostic",{path:manifestPath,message:"The saved project no longer has Rev " + gone.map(r => r.letter).join(", Rev ") +
-              " (changed outside Waffle). " + (gone.length === 1 ? "It is" : "They are") + " gone from this window too."});
+            savedRevisions = clone(folderRevisions); savedWorking = clone(next.project.revision ?? null);
+            // Revisions or an open draft this window holds that the folder does not are this window's to save.
+            if (differs(project.revisions || [], folderRevisions) || differs(project.revision ?? null, savedWorking)) sharedEdit = {value:projectSettings(project),seq:++editSeq};
+            else if (merging) sharedEdit = null;
+            // (In a follow, said in its message: another window deleted it.)
+            if (gone.length && switched) switched.gone = gone;
+            else if (gone.length) outcome.notes.push("The saved project no longer has Rev " + gone.map(r => r.letter).join(", Rev ") +
+              " (removed in another window or outside Waffle). " + (gone.length === 1 ? "It is" : "They are") + " gone from this window too.");
             notify("loaded",{kind:"project",purpose:"disk"});
-          }
+            outcome.read = true;
         }
         for (const ref of membership.values()) {
           if ((!uncertain && !wanted.has(ref.path)) || (!docs.has(ref.kind) && ref.kind !== "library") || ref.unlisted) continue;
@@ -1502,8 +1696,9 @@ globalThis.WaffleFolderProject = (() => {
           // The file is back (a Git checkout, a copy put back): its missing conflict is over.
           if (prior && !prior.disk) { conflicts.delete(ref.id); delete ref.missing; }
           if (!record || record.sha256 === base?.sha256 && ref.path === base.path) continue;
-          // The disk version already waiting for review: a repeated event reads it again for nothing.
-          if (prior?.disk && prior.record?.sha256 === record.sha256 && prior.path === ref.path) continue;
+          // The disk version already waiting for review: a repeated event reads it again for nothing (while the edits
+          // it waits on are still there: once Undo took them back, the disk version is installed as any other).
+          if (prior?.disk && prior.record?.sha256 === record.sha256 && prior.path === ref.path && dirty.has(ref.id)) continue;
           if (parked) { changedPaths.add(ref.path); continue; }
           const disk = await worker.run("owner", {record, ref, install:false});
           if (parked) { changedPaths.add(ref.path); continue; }
@@ -1514,12 +1709,51 @@ globalThis.WaffleFolderProject = (() => {
           else {
             install(disk, true);
             await worker.run("acceptExternal",{id:ref.id});
+            if (conflicts.get(ref.id)?.disk) conflicts.delete(ref.id);
             delete ref.missing;
+            outcome.read = true;
             notify("loaded",{id:ref.id,kind:ref.kind,purpose:"disk"});
           }
         }
       });
+      if (!switched || switched.held) return;
+      outcome.read = outcome.followed = true;
+      // This window's work, kept as drafts: the open draft's unsaved edits, and the drafts it made or parked again.
+      const R = globalThis.WaffleRevisions, said = [];
+      let open = null;
+      try {
+        await revisionStore();
+        // (The folder's open design, as this window now shows it: a draft opened here and not edited is that design.)
+        let current = null;
+        try { current = switched.files ? await designFiles() : null; } catch (error) { /* silent: probe (a document of the folder's open draft not read yet: compared with the entries only) */ void error; }
+        if (switched.files && R?.keepDraft) open = R.keepDraft(project, switched.files, {record: switched.here, also: [current]});
+        for (const k of switched.kept || []) R?.raiseMark?.(project, k.entry.letter);
+      } catch (error) {
+        notify("diagnostic",{path:manifestPath,message:"Your unsaved edits" + (switched.here ? " to Rev " + switched.here.letter : "") + " could not be kept as a draft: " + error.message});
+      }
+      if (open || switched.kept?.length || switched.unsaved || differs(project.revisions || [], savedRevisions)) { sharedEdit = {value:projectSettings(project),seq:++editSeq}; notify("dirty"); }
+      const there = switched.there, before = savedRevisionsBefore(switched);
+      const event = !switched.moved ? "Another window saved changes to the design while your change of revision here was not saved yet. This window now shows the project as saved." :
+        !there ? "Another window saved the project with no revision open. This window now shows it as saved." :
+        "Another window " + (before.some(r => r.id === there.id) ? "opened Rev " + there.letter : there.status === "draft" ? "started Rev " + there.letter : "released Rev " + there.letter) +
+        " and saved. This window now shows Rev " + there.letter + ".";
+      if (open) said.unshift("Your unsaved edits" + (switched.here ? " to Rev " + switched.here.letter : "") +
+        (open.letter === switched.here?.letter ? " are kept in that draft, parked." : " are kept as a new draft, Rev " + open.letter + "."));
+      for (const k of switched.kept || []) said.push("Your " + (k.entry.status === "draft" ? "draft" : "revision") + " Rev " + k.was + (k.entry.letter === k.was ? " is kept." :
+        " is kept as Rev " + k.entry.letter + " (the Rev " + k.was + " in the list is the other window's)."));
+      if (switched.gone?.length) said.push("Another window deleted Rev " + switched.gone.map(r => r.letter).join(", Rev ") + ", so " + (switched.gone.length === 1 ? "it is" : "they are") + " gone here too.");
+      const undone = {delete: x => "Rev " + x.letter + " is back: deleting it here was not saved.", relabel: x => "Rev " + x.letter + " keeps its saved label: the new label here was not saved.",
+        "status change": x => "Rev " + x.letter + " keeps its saved status: the change here was not saved."};
+      for (const x of switched.dropped || []) said.push(undone[x.what](x));
+      if (saveAgain && (open || switched.kept?.length)) said.push("Save again to keep them in the project.");
+      if (leftOut.length) said.push("This window had not opened " + leftOut.join(", ") + ", and the project no longer has " +
+"its copy from your draft, so the kept draft does not include " + (leftOut.length === 1 ? "it." : "them."));
+      leftOut = [];
+      saveAgain = false;
+      notify("revision-switched",{opened:there?.letter ?? null,from:switched.here?.letter ?? null,kept:open?.letter ?? null,message:[event,...said].join(" ")});
     }
+    // The revisions this window knew saved before the follow (savedRevisions is the folder's after it).
+    const savedRevisionsBefore = switched => switched.base || [];
     function synchronize(paths, uncertain = false) {
       const timing = globalThis.WaffleDiagnostics?.performance?.queue("project","sync");
       const work = latestRead.then(() => writeQueue).then(() => {
@@ -1639,7 +1873,7 @@ globalThis.WaffleFolderProject = (() => {
       await host.folderClose?.({grant});
     }
     // The design's files as a save would leave them now (revisions.js: a revision's snapshot): planned, never written.
-    async function designFiles(override = {}) {
+    async function designFiles(override = {}, {unread} = {}) {
       // Every change as Save All captures it: the pour certification a save computes (captureSavedCopper), and the
       // compact table edits with the full ones as their fallback.
       const use = [...dirty.values()], copper = captureSavedCopper(use);
@@ -1656,8 +1890,19 @@ globalThis.WaffleFolderProject = (() => {
       if (result.missing) {
         const opaque = {};
         await withLease({purpose:"revisions"},async reader => { for (const path of result.missing) opaque[path] = (await reader.read([path]))[0]; });
-        result = await worker.run("designFiles",{...message,opaque:Object.fromEntries(Object.entries(opaque).map(([path,record]) => [path,{...record}]))});
+        message = {...message,opaque:Object.fromEntries(Object.entries(opaque).map(([path,record]) => [path,{...record}]))};
+        result = await worker.run("designFiles",message);
         if (result.missing) throw Error("A document of this project could not be read: " + result.missing[0] + ".");
+      }
+      // (Members this window has not read: from unread(paths), a revision's copy of them, when the caller has one; or
+      // left out, those unread(paths) names in omit.)
+      if (result.unread) {
+        const {files: given = {}, omit = []} = (unread ? await unread(result.unread) : null) || {};
+        const missing = result.unread.filter(path => !given[path] && !omit.includes(path));
+        if (missing.length) throw Error(nameOf(missing[0]) + " is not read in this window yet.");
+        const ids = [...membership.values()].filter(ref => omit.includes(ref.path)).map(ref => ref.id);
+        result = await worker.run("designFiles",{...message,unread:given,omit:ids});
+        if (result.unread || result.missing) throw Error("A document of this project could not be read: " + (result.unread || result.missing)[0] + ".");
       }
       return {manifestPath:result.manifestPath,files:result.files.map(f => ({path:f.path,bytes:f.bytes})),payloads:result.payloads};
     }
@@ -1707,7 +1952,7 @@ globalThis.WaffleFolderProject = (() => {
         const [info,state] = await Promise.all([worker.run("manifest",{record}),restore]);
         local = state?.state || state || folder.localState || {};
         project = info.project; manifestPath = info.manifestPath; manifestHash = info.sha256;
-        revisionPacks = info.revisionPacks || []; revisionPacksOf = info.revisionPacksOf || {}; savedRevisions = clone(info.project.revisions || []);
+        revisionPacks = info.revisionPacks || []; revisionPacksOf = info.revisionPacksOf || {}; savedRevisions = clone(info.project.revisions || []); savedWorking = clone(info.project.revision ?? null);
         newer = info.newer; readOnly ||= info.readOnly;
         formatDiagnostic = info.formatDiagnostic;
         if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});

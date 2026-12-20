@@ -85,6 +85,15 @@ that automatic junctioning placed, so it is pruned when its wires no longer need
 is manual, as every imported junction is. A 2.0 reader without the field keeps it as an ordinary item value and
 treats the junction as manual. [Physical project](../tests/fixtures/format-2/auto-junctions) · [Junctions](../app/packages/schematic-authoring/wire-edit.js)
 
+The immutable `flipped-models` project was written by 0.8.7, which drew the attached 3D model of a flipped part half a
+turn off its pads. The correction is a projection used for reading, so opening writes nothing: a model nobody placed is
+shown over its pads, and a pose placed by hand on a part, or stored on an older mirrored definition, is shown as it
+was. A part's pose that differs from its definition's only in height is a standoff and places nothing. Two optional
+fields are written since: `modelTurned` on a mirrored definition, and `placed` on the pose of a part's `model3d`, for
+one that may equal the definition's and is still placed by hand. A 2.0 reader without them keeps them as ordinary
+values, shows stored poses alike and shows the other models of flipped parts half a turn off, as it always did.
+[Physical project](../tests/fixtures/format-2/flipped-models) · [Models on flipped parts](../app/kernel/model/model.js)
+
 ## Board revisions
 
 Each board revision is one project setting, `boardRevision.<id>`, tagged `waffle-revision-2`, which names the deterministic-gzip chunk packs it reads ([Board revisions](format-2.md#board-revisions)). No 0.8.x reader is keyed to these names. They need no new record kind and leave the manifest at 2.0, so every released reader and native host writes the project. Releases 0.8.0 to 0.8.7 keep the settings as they are through their own edits and carry the packs in a ZIP; they show no frozen revision. A later Waffle that changes a revision's shape uses a new tag: this one then shows that revision as unavailable, keeps its letter and its setting, and opens the project. A revision's snapshot is the native files of its design, read as a project of the format version they were written in: the native upgrades ([Save-only minor upgrades](#save-only-minor-upgrades)) raise an older snapshot as they raise an older project. A release those versions saved is a `release` row with a snapshot asset: readers keep it byte for byte, read its letter only, never convert it, and no new revision takes its letter.
@@ -172,18 +181,9 @@ new key, so a rollback still finds its data.
 ## Updates
 
 `app/shell/workbench/update-check.js` (lazy `WaffleUpdate`, prefetched when idle) shows What’s new after an update
-and runs the opt-in update check (docs/upgrading.md). Release side:
-
-```sh
-# once, outside the repository; put the printed key in PUBLIC_KEY (64 lower-case hex digits)
-scripts/release-manifest.py keygen ~/waffle-release-signing.pem
-# each release: scripts/release-preview.sh --repository OWNER/REPO builds the manifest (docs/ci.md)
-WAFFLE_UPDATE_KEY=~/waffle-release-signing.pem scripts/release-manifest.py sign waffle-release.json
-scripts/release-manifest.py verify waffle-release.json
-```
-
-Keep the private key out of the repository and its backups; `*.pem` is ignored so it is never
-committed by accident. `PUBLIC_KEY` is committed. The macOS, Windows and Linux hosts read it from
+and runs the opt-in update check (docs/upgrading.md). Follow the [release signing instructions](ci.md#release-files-for-install-update)
+for key custody, signing and rotation. Only the public pin `PUBLIC_KEY` is committed.
+The macOS, Windows and Linux hosts read it from
 that one line to check Install update, and `scripts/compat-guard.py` checks its format and that it
 is a canonical key of prime order.
 

@@ -152,11 +152,10 @@ globalThis.WaffleReleasePreview = (() => {
     return box;
   };
   const urls = new Set();
-  function imgOf(markup, label, cls) {
+  function imgOf(markup, label) {
     const url = URL.createObjectURL(new Blob([markup], {type: "image/svg+xml"}));
     urls.add(url);
-    const img = el("img", null, cls || "rp-img", {alt: label, src: url, decoding: "async"});
-    return img;
+    return el("img", null, "rp-paper", {alt: label, src: url, decoding: "async"});
   }
   function revokeAll() { for (const u of urls) URL.revokeObjectURL(u); urls.clear(); }
   const note = t => el("div", t, "rp-note");
@@ -240,11 +239,11 @@ globalThis.WaffleReleasePreview = (() => {
       }
       if (kind === "assembly") {
         const f = all.find(x => /\.svg$/i.test(x.name));
-        return f ? imgOf(text(f.data), "Assembly drawing " + f.name, "rp-img rp-paper") : snippet(all);
+        return f ? imgOf(text(f.data), "Assembly drawing " + f.name) : snippet(all);
       }
       if (kind === "pdf" || kind === "drawing") {
         const svg = pdfPage(kind, env);
-        if (svg) return imgOf(svg, "First page", "rp-img rp-paper");
+        if (svg) return imgOf(svg, "First page");
         return stat((row.summary.match(/^(\d+)/) || [, String(all.length)])[1], kind === "drawing" ? "pages" : "PDF files");
       }
       if (kind === "drc" || kind === "erc") {

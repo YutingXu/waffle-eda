@@ -9,4 +9,3 @@
 .le-pads th:is(:nth-child(2),:nth-child(3)) {inline-size:60px}
 .le-pads th:is(:nth-child(4),:nth-child(5),:nth-child(6)) {inline-size:50px}
 .le-pads th:last-child {inline-size:36px}
-.le-pads :is(th,td):not(:first-child,:last-child) {padding-inline:var(--s-2)}

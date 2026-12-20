@@ -653,23 +653,18 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (ownerMirror && records.some(b => b.type === "step")) note("Component models of mirrored parts are placed at their mirrored position without mirroring the model.");
       const ownerPlacement = placement([owner.x, -owner.y, seatingZ(ownerBottom ? "Bottom" : "Top", i, footprint)], [0, 0, ownerBottom ? -1 : 1], [Math.cos(ownerAngle), Math.sin(ownerAngle), 0]);
       for (const raw of records) {
-        // Outlines (extruded bodies, and STEP bodies drawn as envelopes) reflect; a model keeps raw.at and raw.angle.
-        const b = ownerMirror ? {...raw, rings: raw.rings?.map(r => r.map(X)), contour: raw.contour?.map(g => g.kind === "arc" ?
-          {...g, c: X(g.c), start: 180 - g.start, end: 180 - g.end, ccw: !g.ccw} : {kind: "line", a: X(g.a), b: X(g.b)})} : raw;
-        const flipped = (ownerBottom ? "Bottom" : "Top") !== b.ownerSide, sign = flipped ? -1 : 1;
-        const side = flipped ? (b.side === "Bottom" ? "Top" : "Bottom") : b.side;
-        const bottom = side === "Bottom", originZ = seatingZ(side, i, footprint), theta = -(owner.angle || 0) * D2R;
+        // Outlines (extruded bodies, and STEP bodies drawn as envelopes) reflect; a model keeps its place and angle.
+        const on = globalThis.Waffle.pcbMirror.bodyOn(owner, raw);
+        const b = ownerMirror ? {...on, rings: on.rings?.map(r => r.map(X)), contour: on.contour?.map(g => g.kind === "arc" ?
+          {...g, c: X(g.c), start: 180 - g.start, end: 180 - g.end, ccw: !g.ccw} : {kind: "line", a: X(g.a), b: X(g.b)})} : on;
+        const side = b.side, bottom = side === "Bottom", originZ = seatingZ(side, i, footprint), theta = -(owner.angle || 0) * D2R;
         const dir = a => [Math.cos(a), Math.sin(a), 0];
         const color = b.color == null ? COLORS.dark : [b.color & 255, b.color >>> 8 & 255, b.color >>> 16 & 255].map(v => v / 255);
         const common = {...base, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
         const envelope = o.bodyEnvelopes && b.type === "step" && (bodyAssets.has(b.modelId) || !!fallbackAssets?.has(b.modelId));
         if (b.type === "extruded" || envelope) {
-          const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -sign * p[1]])));
-          if (b.contour?.length && rings.length) {
-            const mirror = p => [p[0], sign * p[1]];
-            rings[0] = shapeLoop(flipped ? b.contour.map(g => g.kind === "arc" ?
-              {...g, c: mirror(g.c), start: -g.start, end: -g.end, ccw: !g.ccw} : {kind: "line", a: mirror(g.a), b: mirror(g.b)}) : b.contour);
-          }
+          const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -p[1]])));
+          if (b.contour?.length && rings.length) rings[0] = shapeLoop(b.contour);
           if (!rings.length || rings.some(r => !r) || !(b.maxZ > b.minZ)) { note("A 3D body without a closed outline or positive thickness was omitted."); continue; }
           const pl = placement([owner.x, -owner.y, originZ], [0, 0, 1], dir(theta));
           parts.push({...common, source: envelope ? "envelope" : "extruded", height: b.maxZ - b.minZ, placement: pl, matrix: pl.matrix,
@@ -687,7 +682,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         const a = canonicalAsset(target, assetOwnerId);
         if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); continue; }
-        const angle = theta + sign * b.angle * D2R, at = globalThis.Waffle.world([b.at[0], sign * b.at[1]], owner);
+        const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
         const inner = eulerPlacement([0, 0, b.dz], b.rotation);
         let decoded = null;
@@ -725,9 +720,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         const defM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : (def.model3d || fp.model3d);
         const ownM3 = altDef ? null : i.model3d;
-        const ownPayload = !!(ownM3 && (ownM3.stepText || ownM3.sha256 || ownM3.model ||
-          (ownM3.file && (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(ownM3.file) || (!defM3?.model && !defM3?.stepText && !defM3?.sha256)))));
-        const m3 = ownM3 && defM3 && !ownPayload ? {...defM3, ...ownM3} : (ownM3 || defM3);
+        const m3 = globalThis.Waffle.pcbMirror.modelOn(altDef ? null : i, def, defM3, defs);
         let text = null, asset = null, decoded = null;
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
@@ -751,11 +744,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           let m = decoded?.data || models.get(text);
           if (text && m === undefined) { try { m = readModel(text); } catch (e) { m = null; note("A component model could not be read (" + e.message + "); a generated body was used."); } models.set(text, m); }
           if (m || asset) {
-            const flip = m3.flip === "y" ? "y" : "x";
-            const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || flip === "x" ? ref : [-ref[0], -ref[1], 0];
+            const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || m3.flip !== "y" ? ref : [-ref[0], -ref[1], 0];
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
             parts.push({...base, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
-              model: {text, data: m, placement: inner, flip, ...(asset && {asset})}, body: null});
+              model: {text, data: m, placement: inner, ...(asset && {asset})}, body: null});
             continue;
           }
         }
@@ -1634,7 +1626,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     };
     if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => {
       doc = boards.find(b => b.id === v); syncFold();
-      form.closest("dialog").querySelector(".ui-dialog-title").textContent = title(); // the builder's update() takes no title
+      form.closest("dialog").update({title: title()});
     }})));
     const fmt = K.select([["step", "STEP AP214 (.step)"], ["glb", "glTF binary (.glb)"]], {value: o.format === "glb" ? "glb" : "step", label: "Format", onChange: v => { o.format = v; }});
     rows.push(K.propRow("Format", fmt, {help: "STEP for MCAD; glTF for viewers and renderers."}));

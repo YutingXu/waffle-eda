@@ -596,6 +596,7 @@ async function main(){
     if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
     if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
     if(process.argv.includes("--board-transform-only")){await require("./pcb/browser-board-transform.cjs")(browser);return;}
+    if(process.argv.includes("--view3d-editing-only")){await require("./pcb/browser-view3d-editing.cjs")(browser);return;}
     if(process.argv.includes("--track-slide-only")){await require("./pcb/browser-track-slide.js")(browser);return;}
     if(process.argv.includes("--live-tools-only")){await require("./pcb/browser-live-tools.cjs")(browser);return;}
     if(process.argv.includes("--command-edits-only")){await require("./editor/browser-command-edits.cjs")(browser);return;}
@@ -931,6 +932,7 @@ async function main(){
     await require("./pcb/browser-pour-cutout.cjs")(browser);
     await require("./pcb/browser-waffle-icon.cjs")(browser);
     await require("./pcb/browser-board-transform.cjs")(browser);
+    await require("./pcb/browser-view3d-editing.cjs")(browser);
     await require("./pcb/browser-keepout-restrictions.cjs")(browser);
     await require("./pcb/browser-property-edits.cjs")(browser);
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
@@ -960,6 +962,7 @@ async function main(){
     await require("./library/browser-library-preview.js")(browser);
     await require("./library/browser-symbol-wizard.js")(browser);
     await require("./library/browser-library-editors.js")(browser);
+    await require("./project/browser-close-editors.js")(browser);
     await require("./library/browser-library-dialogs.js")(browser);
     await require("./library/browser-library-demand.js")(browser);
     await require("./library/browser-group-library.js")(browser);

@@ -32,9 +32,11 @@ Ad hoc signing makes the app's identity the hash of that exact build. macOS then
 - Create the identity once on the build Mac with `scripts/create-signing-identity.sh`. It writes its own keychain, a password-protected backup `.p12` in `~/Documents`, and both passwords in `~/Library/Application Support/waffle-release-signing`. Move the backup and its password to safe storage. Nothing goes into the checkout.
 - Build with `WAFFLE_SIGN_IDENTITY="Waffle EDA" scripts/release-preview.sh`. Without the variable, builds stay ad hoc. Each app carries its certificate's SHA-1 as `Resources/signing-leaf.txt`, and Install update on macOS accepts only a new app signed with that certificate, so an ad hoc build offers Download instead.
 - The certificate is not from Apple, so a browser download is still unnotarised and asks for **Open Anyway** on first launch. Developer ID signing and notarisation (`ATRIUM_SIGN_IDENTITY`, `ATRIUM_NOTARY_PROFILE`) would remove that prompt, but `build-dmg.sh` refuses them for now: they re-sign the app with a certificate other than the one it pins for Install update.
-- Replacing the certificate changes the app's identity once, like a move from ad hoc. Update `signing-leaf.txt` in the same commit.
+- Replacing the certificate changes the app's identity. Plan a [separate macOS handover](#rotate-the-update-key) before changing `signing-leaf.txt`.
 
 ## Release files for Install update
+
+The desktop hosts fetch release files from the configured GitHub repository because the webviews cannot read GitHub's download redirects. The hosts check each redirect and limit each response to the size requested by the page. The page and installer each verify the manifest signature and package checksum.
 
 Help › Check for updates… reads the latest release's `waffle-release.json` and its signature, and Install update downloads the package for the platform it runs on. So each release carries, beside the packages:
 
@@ -42,15 +44,70 @@ Help › Check for updates… reads the latest release's `waffle-release.json` a
 - `waffle-release.json`, which lists the macOS ZIP, the Windows ZIP and the Debian package with their sizes and SHA-256;
 - `waffle-release.json.sig`, its Ed25519 signature, made in a separate step with the update signing key. The preview build never reads the key.
 
-On the build Mac:
+On the trusted build Mac, run `WAFFLE_SIGN_IDENTITY="Waffle EDA" scripts/release-preview.sh --repository OWNER/REPO`. Transfer the release files as data to the [isolated signing account](#protect-the-update-key). Use a fresh, private staging directory. Check the version, repository, URLs, sizes and SHA-256 in the manifest against the approved build. Run only reviewed scripts from a trusted checkout.
+
+From that checkout, with `manifest` set to the staged `waffle-release.json` path, run
 
 ```sh
-WAFFLE_SIGN_IDENTITY="Waffle EDA" scripts/release-preview.sh --repository OWNER/REPO
-WAFFLE_UPDATE_KEY=<the update signing key> python3 scripts/release-manifest.py sign dist/preview-<version>/waffle-release.json
-python3 scripts/release-manifest.py verify dist/preview-<version>/waffle-release.json
+python3 scripts/release-manifest.py sign --key "$HOME/.waffle-signing/update.pem" "$manifest" &&
+python3 scripts/release-manifest.py verify "$manifest"
 ```
 
-`verify` checks the signature with the `PUBLIC_KEY` committed in `app/shell/workbench/update-check.js`, under the same rules as the app and the three hosts. Upload to the release tagged `v<version>` in that repository: the disk image and its `.sha256`, the macOS ZIP, the Windows ZIP, the Debian package, `Release-Notes.md` and `SHA256SUMS`, then `waffle-release.json` and `waffle-release.json.sig` last, so the feed never names a file that isn't there yet.
+Stop on any failure. Check the printed public key against the installed release's pin. `verify` defaults to `PUBLIC_KEY` in this checkout's `app/shell/workbench/update-check.js`. Use the explicit old pin [during rotation](#rotate-the-update-key). Return only the signature to the publishing machine and verify again against the exact manifest to upload.
+
+Upload to the release tagged `v<version>` in that repository: the disk image and its `.sha256`, the macOS ZIP, the Windows ZIP, the Debian package, `Release-Notes.md` and `SHA256SUMS`, then `waffle-release.json` and `waffle-release.json.sig` last, so the feed never names a file that isn't there yet.
+
+### Rehearse Install update
+
+Before shipping the first build with Install update, rehearse one install and one rollback on each platform. Use a disposable environment and disposable projects for every check. Both preview versions must include the installer and pin the same test key. Use a separate test feed, sign each manifest with that key and keep production signing material out of the rehearsal. On macOS, sign both apps with the same test certificate and pin its leaf in both builds.
+
+1. In the older preview, open a saved test project. Change the symbol’s **Name** in a Symbol editor tab and leave the field without saving. Choose **Install update** in that same window. Check that the refusal names the edited symbol, the tab keeps the edit and the project stays clean.
+2. On macOS only, leave that draft open and try the update from another window. Confirm the restart. Check that Waffle names the symbol and its window, keeps the edit and returns control to both windows.
+3. Discard the tab edit, try the update again and cancel the restart. Confirm the installed version is unchanged.
+4. On macOS and Windows, first offer a test package that fails to report ready. Confirm the older preview reopens and explains the rollback. Then offer the working package.
+5. On each platform, install the working preview from the Start screen. Check the new version in About and compare the saved project files. On Linux, [restore the previous package](upgrading.md#rolling-back) with the package manager.
+
+Record the OS, package hashes, versions before and after, any refusal or recovery message and the reason for each skipped check.
+
+| Platform | Automated coverage | Check on the release platform |
+| --- | --- | --- |
+| macOS | `sh native/tests/updater/run.sh` exercises worker swaps with short waits. Add `--host` in a logged-in session for the signed WebKit install, rollback and restart lock. | Try a translocated copy and an Applications folder the account cannot write. Both should offer Download. Leave a test editor running through the initial quit timeout and the worker's additional ten minutes. Check the alert and unchanged installation. |
+| Windows portable ZIP | `dotnet run --project native/windows/tests -c Release` exercises the shared core. | Run the packaged application on Windows with Smart App Control enabled. Record any prompt or block and check recovery, retained settings and WebView2 data. |
+| Linux Debian package | `python3 -B native/tests/self_update.py` on Linux with dpkg checks the sealed package and a private package database. | Use a desktop session with polkit. Dismiss the prompt once, then authorise the install. Check the installed version with `dpkg-query -W waffle-eda` after install and rollback. |
+
+### Protect the update key
+
+Use a passphrase-encrypted Ed25519 file on a dedicated signing account. Keep the signer off CI. Before provisioning and before each release, check repository and organisation runner registrations and local services, including launch agents. No runner should use the signing account, share its files or run on the signing machine. Keep PR code, builds, workflows, Actions secrets and shared backups away from the key. [GitHub warns that untrusted jobs can persist on self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). `keygen` and `sign` refuse nonempty `CI` or `GITHUB_ACTIONS` to catch accidental use. A job with account access can bypass that check.
+
+Use a trusted OpenSSL 3 or later with Ed25519. The script checks `PATH`, then Homebrew, or uses `WAFFLE_OPENSSL` when set. For the conversion below, set `WAFFLE_OPENSSL` to the absolute path of that executable. The macOS system LibreSSL cannot sign these manifests. Use a unique, randomly generated passphrase, entered only at the hidden prompt. `--key` and `WAFFLE_UPDATE_KEY` take a **file path**. Keep the key outside checkouts and synced folders, in a private directory (0700) with owner-only file access (0600). Check ACLs too.
+
+**Encrypt an existing key without changing the pin.** If exposure is suspected, follow the incident steps below. Otherwise, on the isolated signer, set `old` to the existing file path. Use a fresh directory and [OpenSSL PKCS#8 conversion](https://docs.openssl.org/3.0/man1/openssl-pkcs8/#examples). Stop if the directory exists or any step fails.
+
+```sh
+(
+  set -euC
+  umask 077
+  dir="$HOME/.waffle-signing"
+  mkdir "$dir"
+  "$WAFFLE_OPENSSL" pkcs8 -topk8 -v2 aes-256-cbc -iter 1000000 -in "$old" > "$dir/update.pem"
+  "$WAFFLE_OPENSSL" pkey -in "$old" -pubout -outform DER > "$dir/old.pub"
+  "$WAFFLE_OPENSSL" pkey -in "$dir/update.pem" -pubout -outform DER > "$dir/current.pub"
+  cmp "$dir/old.pub" "$dir/current.pub"
+)
+```
+
+Confirm that the public keys match. Test signing a private copy of the last approved manifest and verify against the installed pin. Keep an encrypted offline backup with recovery access held separately. Have the designated backup custodian restore and repeat the test before retiring any original. Account for all old plaintext copies, including snapshots and backups. Legacy unencrypted PKCS#8 files trigger a warning during migration. Re-encryption cannot undo prior disclosure.
+
+### Rotate the update key
+
+1. While the current key is trusted and available, record its public pin from a verified installed build. Agree on the handover release, how long it remains latest and the recovery channel. Create the next key with `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/next.pem"`. Back it up and test recovery. Commit only its printed public key on the exact `PUBLIC_KEY` line in `app/shell/workbench/update-check.js`. Run `python3 scripts/compat-guard.py --check`.
+2. Build a higher-version handover release with the **new pin** and the existing macOS identity. Inspect each package's embedded pin. Sign its manifest with the **old key**. Verify with `python3 scripts/release-manifest.py verify --public "$old_pin" "$manifest"`. The new checkout's default verification should reject this signature.
+3. Rehearse both hops before publication. An old installation must accept the handover, then the handover must accept a higher version signed with the new key and reject old-key signatures. Test on every supported host. The handover itself can report an invalid signature while the old-signed manifest is latest.
+4. Publish the handover, announce the deadline, then switch signing to the new file and verify with the new pin. The feed reads only `releases/latest`. Anyone who misses the handover or rolls back past it needs a manually installed, independently verified build. Preserve the handover downloads and instructions. Retire old key copies and access after the agreed recovery window. Record public pins, versions, custodians and restore-test dates separately from secrets.
+
+**Loss or suspected compromise.** Pause publication, isolate the signer and assess access to the key, backups, releases and signing identities. For loss alone restore a trusted backup and verify its pin. Without a trusted old key there is no safe in-app handover. Notify users independently to stop using the old feed, distribute a clean build with a new pin and authenticate it through an independent trusted channel. A compromised key cannot establish trust in its successor.
+
+**macOS certificate.** Install update separately requires the installed certificate leaf and designated requirement. A new manifest signature cannot authorise a different leaf. Plan a verified manual reinstall for a certificate change, including Developer ID, unless a separately reviewed transition is implemented and tested first. Current build scripts also block Developer ID re-signing.
 
 ## Release source privacy
 
@@ -407,6 +464,7 @@ Repository settings to apply:
 
 Recommendations:
 
+- [Keep signing machines and accounts off CI](#protect-the-update-key), including machines holding the macOS signing identity.
 - Prefer **ephemeral** runners (`--ephemeral`, one job per registration) or **containerised** jobs. The Linux job already runs every step in a container. The macOS job runs directly on the Mac in the runner user's account, so give the runner a dedicated macOS user without access to personal files or keychains if you can.
 - Keep the runners on a network segment that cannot reach other machines you care about.
 - Never add secrets to CI jobs that run on pull requests.

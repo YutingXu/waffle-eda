@@ -267,9 +267,7 @@ globalThis.WafflePDNView = (() => {
       pin.value = ld.pins.join(", "); pin.onchange = () => { ld.pins = pins(pin.value); updateHeadSummary(); };
       ref.onchange = () => { ld.ref = ref.value; ld.pins = []; pin.value = ""; updateHeadSummary(); paintMap(); };
       const amps = numInput(ld.current, v => { ld.current = Math.max(0, v ?? 0); updateHeadSummary(); }, {min: "0", unit: "A", label: "Load " + (i + 1) + " current (A)"});
-      // The unit sits inside the field's box only in a property row (the library has no cell face for it yet).
-      const amtRow = el("div", null, "ui-prop-row pdn-loads-amt");
-      amtRow.append(withUnit(amps, "A"));
+      const amtRow = withUnit(amps, "A");
       const mode = el("select", null, "ui-field", {"aria-label": "Load " + (i + 1) + " current applies to"});
       option(mode, "total", "Total", ld.mode !== "per-pin"); option(mode, "per-pin", "Each pin", ld.mode === "per-pin");
       mode.onchange = () => { ld.mode = mode.value; updateHeadSummary(); };
@@ -280,8 +278,7 @@ globalThis.WafflePDNView = (() => {
       tb.append(tr);
     });
     if (!N.loads.length) { const tr = el("tr"), td = el("td", "No loads yet — add parts that draw current.", "ui-tool-empty", {colspan: "5"}); tr.append(td); tb.append(tr); }
-    const loads = WaffleUIKit.section("Loads", {actions: [addLoadBtn, addSelBtn]}, lt);
-    loads.querySelector(".ui-section-title").append(" ", WaffleUIKit.count(N.loads.length));
+    const loads = WaffleUIKit.section("Loads", {count: N.loads.length, actions: [addLoadBtn, addSelBtn]}, lt);
     box.append(loads);
 
     // Section 3: Limits and model (collapsible), its limits on the head

@@ -350,6 +350,7 @@ globalThis.WaffleRuleGroups = (() => {
           return;
         }
         const table = el("table", null, "ui-table rset-table", {"data-flush": ""}), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+        WaffleUI.labelBy(left.firstElementChild, table);
         const allCb = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select all rules"});
         const thCb = el("th", null, null, {scope: "col"}); thCb.append(allCb);
         hr.append(thCb);

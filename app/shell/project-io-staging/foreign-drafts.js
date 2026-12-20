@@ -348,7 +348,7 @@ globalThis.WaffleForeignDrafts = (() => {
     const rev=()=>isInactive() ? session.revision : host.revision();
     if (!same() || !["save","keep","discard"].includes(choice)) return false;
     if (choice==="save") {
-      if (isInactive() && (!await host.activateProject?.(session.id) || host.activeProjectId?.()!==session.id)) return false;
+      if (isInactive()) return await LP.saveForClose(host,session) && (!session.imported || session.imported.id===pending.id);
       return await host.saveProject()!==false && !host.isDirty() && (!pendingOf(host) || pendingOf(host).id===pending.id);
     }
     const record=sessionRecord(pending);
