@@ -220,7 +220,8 @@ globalThis.WaffleLivePourClient = (() => {
           mirror = null; finish(request, Error(data.error));
         } else {
           request.span?.ready();
-          finish(request, null, {...data.result, rows:request.rows, runs:request.runs, request:request.id, receive:request.receive, bytes:request.bytes, worker:generation});
+          const result = WaffleFindingTable.unpack(data.result);
+          finish(request, null, {...result, rows:request.rows, runs:request.runs, request:request.id, receive:request.receive, bytes:request.bytes, worker:generation});
         }
         request.receive = Math.max(request.receive, performance.now() - t);
       };
@@ -446,8 +447,9 @@ globalThis.WaffleLivePourClient = (() => {
     }
     const refill = (doc, defs, project, journal, known, failed, still) =>
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
+    // (tables: the reply's findings come as finding tables, which this thread reads)
     const check = (doc, defs, project, journal, still, options) =>
-      send(doc,defs,project,journal,still,{type:"drc",...options});
+      send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
     return {refill, check, accept, cancel, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {

@@ -162,6 +162,7 @@ globalThis.WaffleAskUI = (() => {
       answer.append(K.section("Sources", {quiet:true}, list));
     }
     if (r.proposal) answer.append(proposalBlock(turn));
+    if (r.suggestionRefused) answer.append(K.section("Suggested change", {quiet:true}, K.notice({tone:"warning", title:"Left out.", text:r.suggestionRefused})));
     return out;
   }
   // A citation that is a Waffle link focuses the canvas once followed, as it did before links had one opener.

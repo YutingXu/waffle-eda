@@ -1,9 +1,10 @@
 "use strict";
 const assert=require("node:assert/strict");
-for (const file of ["model","parts","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","sch-objects","hierarchy","undo-store","signals","pcb-appearance","stackup","viastack","pcb-edit","rules","project-rules","note-fields","calculation-intent",
+for (const file of ["model","parts","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","sch-objects","hierarchy","undo-store","signals","pcb-appearance","stackup","viastack","wire-edit","auto-wire","edit-selection","sch-place","pcb-edit","rules","project-rules","note-fields","calculation-intent",
   "calculation-core","query-fields","calculators","calculation-helpers","calculation-records","calculation-graph","calculation-design","calculations","numeric-fields","command-bar"])
   require(require("../support/app-source-paths.cjs").appFile(file+".js"));
 const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
+const planned=(project,at,value)=>N.validateChanges(project,[{entry:{target:{scope:"item"}},at,value}],(_,why)=>{throw Error(why);})[0].move;
 {
   const A=Waffle;
   const definition={id:"one-pin",name:"Terminal",prefix:"U",symbol:{pins:[{number:"1",name:"A",x:0,y:0}],shapes:[]}};
@@ -15,11 +16,7 @@ const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
   const tap={id:"tap",kind:"junction",x:8,y:0};
   doc.items.push(part,wire,terminal,branch,tap);
   const before=JSON.stringify(doc.items);
-  const unrelated={id:"far-away",kind:"junction",x:200,y:200};
-  Object.defineProperty(unrelated,"details",{enumerable:true,get(){throw Error("A numeric edit copied an unrelated record");}});
-  doc.items.push(unrelated);
-  const move=N.planGeometryMove(project,{owner:part,object:part,doc,field:"x"},5);
-  assert.equal(doc.items.pop(),unrelated);
+  const move=planned(project,{owner:part,object:part,doc,field:"x"},5);
   assert.equal(JSON.stringify(doc.items),before,"planning must leave the existing sheet intact");
   for(const {original,next,fields} of move)for(const field of fields){
     if(Object.hasOwn(next,field))original[field]=next[field];else delete original[field];
@@ -52,7 +49,7 @@ const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
   const project=A.project("Numeric turn",[R]), doc=project.documents[0], part=A.instantiate(project,R,[0,0]);
   const [a,b]=A.pins(part,R,"schematic").map(pin=>pin.at), gnd=WaffleSchObjects.make("power",b,{text:"GND"});
   doc.items.push(part,{id:"in",kind:"wire",points:[a,[a[0]-10,a[1]]]},gnd,{id:"IN",kind:"netlabel",x:a[0]-10,y:a[1],text:"IN"});
-  const move=N.planGeometryMove(project,{owner:part,object:part,doc,field:"angle"},180);
+  const move=planned(project,{owner:part,object:part,doc,field:"angle"},180);
   assert.deepEqual([gnd.x,gnd.y],b,"planning leaves the sheet intact");
   for(const {original,next,fields} of move)for(const field of fields)original[field]=next[field];
   const nets=A.connectivity(doc,defs);

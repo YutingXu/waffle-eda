@@ -155,7 +155,8 @@ async function warmWorker(page) {
         const reply = e => {
           if (e.data.type !== "result" || e.data.id !== data.id) return;
           call.mode = e.data.result?.mode;
-          call.partial = e.data.result?.partial; call.sent = e.data.result?.violations?.length; call.all = e.data.result?.serials?.length;
+          // (the findings come as a table: finding-table.js)
+          call.partial = e.data.result?.partial; call.sent = e.data.result?.violations?.length ?? e.data.result?.violationsTable?.rows; call.all = e.data.result?.serials?.length;
           this.removeEventListener("message", reply);
         };
         this.addEventListener("message", reply);

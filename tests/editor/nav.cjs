@@ -6,6 +6,7 @@ require("../../app/kernel/model/model.js");require("../../app/packages/library/p
 require("../../app/packages/drc/rules.js");require("../../app/packages/drc/drc.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/packages/pcb-routing/length-tuning.js");
 require("../../app/shell/commands-keymap/keymap-editor.js");
 require("../../app/kernel/model/hierarchy.js");require("../../app/shell/workbench/nav-common.js");require("../../app/shell/palette-search/palette.js");require("../../app/shell/navigation/crossprobe.js");
+for(const m of ["sch-objects","wire-edit","auto-wire","edit-selection","sch-place"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 require("../../app/packages/drc/drc-view.js");require("../../app/shell/navigation/nets-panel.js");require("../../app/packages/pcb-editing/pcb-edit.js");require("../../app/packages/pcb-editing/pcb-list.js");
 require("../support/drc-geometry.cjs");
 const A=Waffle,C=WaffleNavCommon,P=WafflePalette,X=WaffleCrossProbe,N=WaffleNetsPanel,L=WafflePCBList,D=WaffleDRCView;

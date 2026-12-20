@@ -51,8 +51,8 @@ Open **Tools → Keyboard shortcuts…** to manage bindings.
 
 - Record chords or Altium-style sequences and choose where they apply.
 - See conflicts between bindings.
-- Switch among the seven built-in shortcut profiles.
-- Import or export a key map (`{"format": "atrium-keys", "version": 1, "preset", "bindings"}`).
+- Switch among the seven built-in shortcut profiles. Keys you added or removed stay so in every profile.
+- Import or export a key map (`{"format": "atrium-keys", "version": 1, "preset", "bindings", "changes"}`).
 
 The Mac interface uses the same modifier symbols as System Settings. For example, ⇧⌘P means Shift–Command–P and ⌃W means Control–W. Windows and Linux show modifier names joined with a plus sign. A comma separates the steps of a sequence. [All shortcut profiles](shortcuts.md)
 

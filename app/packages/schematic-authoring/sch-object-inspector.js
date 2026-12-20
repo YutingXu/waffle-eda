@@ -443,16 +443,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       case "part": {
         const {COMPONENT_KINDS, componentKind} = globalThis.WaffleSchObjects;
         const def = c.defs?.()?.get?.(item.def);
-        field(s, "Mirrored", !!item.mirror, v => {
-          let moved = [item];
-          edit(() => {
-            const d = c.doc(), defs = c.defs?.(), WE = globalThis.WaffleWireEdit;
-            const bp = WE?.wireSnapshot?.(d, defs, [item]) || [];
-            moved = A.transformPart(d, item, def, {mirror: !!v}, undefined, {defs, avoidPinShorts: true});
-            if (!item.mirror) delete item.mirror;
-            if (WE?.finish) moved = [...moved, ...WE.finish(d, defs, moved, {allowSplit: true, beforePolys: bp})];
-          }, () => moved);
-        }, {check:true});
+        field(s, "Mirrored", !!item.mirror, v => globalThis.WaffleNavHost.setField([item], "mirror", !!v, {doc: c.doc()}), {check:true});
         field(s, "Show designator", ...flag("showRef", true));
         field(s, "Show comment", ...flag("showValue", true));
         const kindNames = {standard:"Standard", mechanical:"Mechanical", graphical:"Graphical", netTie:"Net tie", netTieNoBom:"Net tie (no BOM)", standardNoBom:"Standard (no BOM)", jumper:"Jumper"};

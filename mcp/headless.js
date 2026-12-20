@@ -1536,7 +1536,7 @@ globalThis.WaffleHeadless = (() => {
     if (a.write) {
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
       Waffle.locks.automatic("checked");
-      P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, i, props) => Waffle.transformPart(d, i, defs.get(i.def), props)});
+      P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
       S.work = copy; touched(); return {};
     }
     let total, items;
