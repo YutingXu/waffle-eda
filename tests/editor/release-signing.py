@@ -78,6 +78,9 @@ class SigningTest(unittest.TestCase):
         public = output.getvalue().split()[-1]
         key = Path(self.key)
         self.assertTrue(key.read_bytes().startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+        params = release.openssl("asn1parse", "-in", self.key)
+        self.assertIn(b"PBKDF2", params)
+        self.assertRegex(params, rb"INTEGER\s*:0*F4240\b")  # 1,000,000 iterations, as in docs/ci.md.
         if os.name == "posix":
             self.signature.symlink_to(key)
             with self.assertRaisesRegex(SystemExit, "Unsafe signature"):
