@@ -645,9 +645,6 @@
   // revisions: a released revision is read-only. Direct edits (drags, placement) that checkpoint are
   // reverted at their change(); a project replaced meanwhile (Open) keeps its undo step.
   var lockRevert=null,scopeCheckpoint=false;function checkpoint(state=snapshot(),label,targets=[current],amend=false){const mirror=mirrorWorkspace();if(mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.WaffleCollabLock?.guard(id))||globalThis.WaffleRevisions?.guard?.(project,true)){lockRevert={state,label,project,mirror};return;}if(!amend)return checkpoint0(state,label);}
-  // After checkpoint(): false when the change() that follows puts the project back and says why, as it is a released
-  // revision, read-only, or held by another person. (An owner window's answer comes later.)
-  const accepted=()=>!lockRevert||!!lockRevert.mirror;
   function checkpoint0(state,label){scopeCheckpoint=true;if(UNDO)return UNDO.checkpoint(history,future,state,label);globalThis.WaffleLazy?.need?.("WaffleUndoStore");history.push(state);let size=state.project.length;for(let i=history.length-2;i>=0;i--){size+=history[i].project.length;if(size>16000000||history.length-i>45){history.splice(0,i+1);break;}}future=[];}
   function resetHistory(verifiedProject=null){
     history=[];future=[];lockRevert=null;scopeCheckpoint=false;
@@ -1261,9 +1258,7 @@
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
-    const stands=accepted();
     change({touched:hintOf(touched,d0,settle,retuned,chExtra)});
-    if(!stands)return false;
     chNote(chNotes.join(" "));
     if([...releasedIds(project)].some(id=>!frozenBefore.has(id)))sealHistory();
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
@@ -3017,10 +3012,11 @@
     }
     return null;
   }
-  // Records what a drag changed since `before`. Returns whether it was accepted.
+  // Records what a drag changed since `before`. Returns whether it stands: change() puts it back and says why when the
+  // project is a released revision, read-only or held by another person. (An owner window's answer comes later.)
   function recordMove(before,hint,undoRecorded){
     checkpoint(before);
-    const stands=accepted();
+    const stands=!lockRevert||!!lockRevert.mirror;
     change({undoRecorded,touched:hint});
     if(!stands&&folder()?.canEdit(current)===false)sayReadOnly();
     return stands;
@@ -3099,7 +3095,7 @@
             // (The move is done: an edit that follows from it is one of its own and does not put it back.)
             const was=clearing;let stands;clearing=true;
             try{stands=recordMove(d.before,hint,undoRecorded);}finally{clearing=was;}
-            const kept=stands?d.free.kept:"";
+            const kept=d.free.kept;
             if(!stands)d.says="";
             else if(kept)d.says=[movedText(d.items?.length,kept,d.meanders,d.resize?"Resized":d.done),d.says,d.routing].filter(Boolean).join(" ");
             else if(d.routing)d.says=[[d.done,d.routing].filter(Boolean).join(" · "),A.lostMeanders(d.meanders?.dropped)].filter(Boolean).join(" ");
