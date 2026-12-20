@@ -32,8 +32,9 @@ globalThis.WafflePCBSelectionInspector = (() => {
       let side = isBottom(item) ? "Bottom" : "Top", sides = null;
       if (placed) {
         const go = () => {
-          const doc = ctx.doc(), plan = transformPlan(doc, ctx.defs(), [item.id], {mirror:true}); let changed;
+          const doc = ctx.doc(); let plan, changed;
           ctx.edit(() => {
+            plan = transformPlan(doc, ctx.defs(), [item.id], {mirror:true});   // (a move in the hand is put back by now)
             changed = applyTransform(doc, ctx.project(), plan, ctx.defs());
             changed.push(...ctx.followDesignators(plan.parts));
           }, undefined, () => [hintOf(doc, changed, plan)]);

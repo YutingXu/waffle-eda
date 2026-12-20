@@ -263,6 +263,32 @@ module.exports = async function liveTools(browser) {
     assert.equal(await live(), false); assert.equal(await steps(), depth + 2); assert.equal(await size(), BOARD.length + 1);
   });
 
+  // (A panel need not know of live tools: tests/editor/browser-panel-edits.cjs goes through all of them with a move held.)
+  await check("an edit in any other panel finishes the route first, one undo for each", async () => {
+    await OPS.single.start(true); const depth = await steps(), classes = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project()).split("PANELCLASS").length - 1);
+    await act("component-classes", 400); await page.getByRole("button", {name:"New class", exact:true}).click();
+    const field = page.locator('[aria-label="New class name"]'); await field.fill("PANELCLASS"); await field.press("Enter"); await wait(150);
+    assert.equal(await live(), false); assert.equal(await steps(), depth + 2); assert.equal(await size(), BOARD.length + 1); assert.ok(await classes());
+    await page.evaluate(() => WaffleNavHost.canvas().focus()); await undo(); assert.equal(await classes(), 0); assert.equal(await size(), BOARD.length + 1, "the route stays"); await undo(); assert.equal(await size(), BOARD.length);
+    await page.evaluate(() => { if (WaffleDock.panels().some(p => p.id === "component-classes" && p.open)) WaffleDock.toggle("component-classes"); });
+  });
+  await check("an edit that lands by itself under a route leaves the route", async () => {
+    await OPS.single.start(true); const depth = await steps();
+    await page.evaluate(() => new Promise(done => setTimeout(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.grid = .25; d.items[0].value = "9k"; }, undefined, [d.items[0]]); done(); }))); await wait(80);
+    assert.ok(await live()); assert.equal(await steps(), depth + 1); assert.equal(await size(), BOARD.length);
+  });
+  await check("a fill that ends during a move waits for it: Escape does not take it away", async () => {
+    await setup([POUR, {...VIA, x:10, y:25, net:"GND"}, {...VIA, id:"w", net:"A"}], ["w"]);
+    const filled = () => page.evaluate(() => !!WaffleNavHost.doc().items.find(i => i.id === "p").copperBasis);
+    assert.equal(await filled(), false, "control: no copper yet");
+    // The refill starts with the object in the hand, as one a panel or a script asked for does.
+    await move([50, 30]); await page.mouse.down(); await move([47, 28]);
+    await page.evaluate(() => { const h = WaffleNavHost; void WafflePolygonPour.repour(h.doc(), h.defs(), {project:h.project()}, fn => h.edit(fn, undefined, () => WafflePolygonPour.repourHint(h.doc())), h.info); });
+    await wait(700); assert.ok(await live(), "the move goes on"); await key("Escape"); await page.mouse.up(); assert.equal(await point("w"), "[50,30]");
+    for (let k = 0; k < 40 && !await filled(); k++) await wait(100);
+    assert.ok(await filled(), "the pour is filled once the move has ended");
+  });
+
   // ------------------------------------------------------------ the project replaced beneath it by another window
   const refresh = (change, same) => page.evaluate(([change, same]) => { const h = WaffleNavHost, p = JSON.parse(JSON.stringify(h.project())), d = p.documents.find(d => (d.id === h.doc().id) === same);
     for (const c of change) Object.assign(p.documents.flatMap(d => d.items).find(i => i.id === c.id), c);

@@ -8637,7 +8637,8 @@ globalThis.WafflePolygonPour=(()=>{
     const H=live.host,A=globalThis.WafflePourAnim,token={};
     // options.signal (settle(): fabrication outputs waiting for the fill): an abort stops the run, nothing is committed.
     const signal=options.signal,stop=()=>stopRun(token.control);
-    let rev=H.revision();const still=()=>H.doc?.()===doc&&H.revision()===rev&&!signal?.aborted;
+    // A drag moves the copper as it goes, and Escape takes all of that back: the fill waits for its end.
+    let rev=H.revision();const still=()=>H.doc?.()===doc&&H.revision()===rev&&!signal?.aborted&&!H.drag?.()?.before;
     pooled=token;signal?.addEventListener?.("abort",stop,{once:true});
     const t0=now(),w0=pool?.stats?.().workerMs||0,s0={...REUSE.stats};let main=0,restarts=0;
     try{
@@ -8647,10 +8648,11 @@ globalThis.WafflePolygonPour=(()=>{
       const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),()=>H.doc?.()===doc);
       if(!up)return;
       if(up.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
-      main+=up.main;rev=H.revision();if(rev!==rev0)basis=null;
+      main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
+        await H.afterWorkspaceGesture?.(()=>{});
         if(H.doc?.()!==doc||signal?.aborted)return;
         const currentDefs=H.defs?.()||defs,opts={...options,project:H.project?.()||options.project};delete opts.signal;
         const ahead=planAhead(doc,currentDefs,opts,basis);basis=null;

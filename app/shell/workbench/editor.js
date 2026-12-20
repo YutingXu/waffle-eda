@@ -850,6 +850,36 @@
     if(live)noteEnded(live.finish(true));
     return !!live;
   }
+  // The event in which the user acts outside the canvases (a panel, a dialog, a menu), until its task and what it
+  // awaits are over. An edit made meanwhile is the user's own; any other lands by itself (a refill, a script).
+  let panelAct=null;
+  for(const type of ["pointerdown","pointerup","click","dblclick","change","input","submit","keydown","focusout","drop","paste","close","toggle"])addEventListener(type,e=>{
+    const t=e.target;
+    if(!e.isTrusted||!(t instanceof Element))return;
+    const canvas=t instanceof HTMLCanvasElement&&(panes.some(p=>p.canvas===t)||globalThis.WaffleCanvasInput?.surface(t));
+    panelAct=canvas||t===document.body||t===document.documentElement?null:e;
+    setTimeout(()=>{if(panelAct===e)panelAct=null;});
+  },true);
+  // Every edit passes here first, so a panel need not know what is live. A move in the hand is put back, because
+  // Escape would take the edit back with it; resume() takes a sticky one up again. For an edit of the user's in a
+  // panel, what is laid goes in first, as a step of its own (ended), as for a command (ready). A document setting,
+  // such as the grid, touches none of it, and in a second window the route goes on after the refresh (followTools).
+  let clearing=false;
+  function clearForEdit(touched){
+    const d=drag,setting=Array.isArray(touched)&&touched.length&&touched.every(t=>t.items&&!t.items.length);
+    let ended=false,resume=null;
+    if(clearing)return {ended,resume};
+    clearing=true;
+    try{
+      if(d?.before){
+        if(d.finishing)finalizeDrag(d,false);else dropDrag();
+        if(d.sticky&&!d.finishing)resume=()=>{if(!drag&&doc().items.includes(d.item))beginStickyMove(d.item,d.origin,{detach:d.detach});};
+        else if(!d.finishing)noteEnded("Move cancelled.");
+      }
+      if(panelAct&&!setting&&!mirrorWorkspace())ended=settleTool();
+    }finally{clearing=false;}
+    return {ended,resume};
+  }
   // Ends what is live on a document that is being replaced or left behind by another window: nothing is kept.
   function dropLive(){
     dropDrag();
@@ -866,6 +896,7 @@
   // copper in the document and has an undo step of its own. With nothing to act on it is refused and what is live goes on.
   // In a second window the copper goes to the writer first, and the command runs (run) on the refreshed project.
   function ready(a,run){
+    panelAct=null;
     const edits=globalThis.WaffleKeymap?.edits(a),live=edits&&liveTool();
     if(!live||live===held&&edits==="turn"||edits==="setting"&&!drag?.before)return true;
     if((edits==="selection"||edits==="turn")&&!selectedIds.size){info("Nothing is selected, and the "+live.name+" is still under way.");return false;}
@@ -1061,9 +1092,7 @@
     routeWidth:()=>routeWidth,routeNet:()=>routeNet,showUnrouted:()=>showUnrouted,
     highlight:()=>highlight,setHighlight,nets,
     documentItems,schCtx,info,
-    // What is laid goes in first, as a step of its own. (A document setting, such as the grid, touches none of it.)
-    edit:(fn,label,touched)=>{if(!(Array.isArray(touched)&&touched.length&&touched.every(t=>t.items&&!t.items.length)))settleTool();return edit(fn,label,touched);},
-    editTransform,nudgeSelection,
+    edit,editTransform,nudgeSelection,
     assignSelection,choose,selectDocument,
     pruneSelection,syncTools,syncLayerControl,draw,outlineDialog,pickPoint,
     onInspectStart:()=>{chromePanel=false;chromeReuse=true;},
@@ -1099,14 +1128,16 @@
     chromeLater("selection");draw();}
   function amend(fn,label,touched,scope){
     if(globalThis.WaffleRevisions?.guard?.(project))return false;
-    return applyEdit(fn,label,touched,true,scope);
+    const {ended,resume}=clearForEdit(touched);
+    try{return applyEdit(fn,label,touched,!ended,scope);}finally{resume?.();}
   }
   // A proposal supplies its exact write footprint before mutation. A checkpoint token is
   // issued to the host only and is valid for the current project, step and revision.
   function edit(fn,label,touched,scope){
     if(globalThis.WaffleRevisions?.guard?.(project))return false;
+    const {resume}=clearForEdit(touched);
     const prior=scope?.previous,amending=!!(prior&&prior.project===project&&prior.step===history.at(-1)&&prior.revision===revision&&!future.length);
-    return applyEdit(fn,label,touched,amending,scope);
+    try{return applyEdit(fn,label,touched,amending,scope);}finally{resume?.();}
   }
   // A second window's last edit: settles once the refresh that holds it shows, or false when it was refused.
   let submitted=null;
@@ -1660,6 +1691,7 @@
     return info(pcb()?"Track placed":"Wire placed");
   }
   function clickTool(p,opts){
+    panelAct=null;   // a typed point is the tool's own
     const own=liveTools.find(t=>t.enter&&(t.tool?t.tool===tool:t.live()));if(own)return own.enter(p);
     if(tool==="pick-point"){const r=pickResolve;pickResolve=null;setTool("select");r?.(p);return;}
     if(tool==="sch-place"){Promise.resolve(globalThis.WaffleSchObjects?.click(p)).catch(e=>info(e.message));return;}

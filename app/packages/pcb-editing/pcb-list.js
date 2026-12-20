@@ -472,7 +472,6 @@ globalThis.WafflePCBList = (() => {
   function set(targets, field, text) {
     const cur = host.doc(), rowsList = targets.map(t => typeof t === "string" ? {doc: cur, docId: cur.id, id: t} : {doc: t.doc || (t.docId === cur.id ? cur : null), ...t});
     let res = null;
-    host.settle?.();
     try {
       host.edit(() => {
         res = applyAcross(host.project?.(), host.defs(), rowsList, field, text, {unit: host.units()});
@@ -494,7 +493,6 @@ globalThis.WafflePCBList = (() => {
     e.preventDefault();
     const docs = new Map((host.project?.()?.documents || [host.doc()]).map(d => [d.id, d])), touchedByDoc = new Map();
     let changed = 0, failed = 0;
-    host.settle?.();
     try {
       host.edit(() => {
         lines.forEach((v, k) => {
