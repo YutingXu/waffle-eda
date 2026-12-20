@@ -27,7 +27,7 @@ if clipboard in text:
 # editor window (HarnessWindow) tells its page when it is key.
 for anchor, harness, count in (
         ('        window.makeKeyAndOrderFront(nil)\n        NSApp.activate(ignoringOtherApps: true)', '        HarnessScreen.present(window, web: web)', 1),
-        ('NSSound.beep()', 'HarnessScreen.beep()', 2),
+        ('NSSound.beep()', 'HarnessScreen.beep()', 7),
         ('"occluded": !window.occlusionState.contains(.visible)', '"occluded": HarnessScreen.occluded(window, web)', 1),
         ('        window = NSWindow(contentRect:', '        window = HarnessWindow(contentRect:', 1)):
     assert text.count(anchor) == count, anchor
