@@ -2353,7 +2353,14 @@ globalThis.Waffle = (() => {
     const list=board?.lengthTuning?.meanders;
     if(!Array.isArray(list)||!list.length)return 0;
     const gone=removedIds?(removedIds instanceof Set?removedIds:new Set(removedIds)):null;
-    const present=gone?null:new Set((board.items||[]).map(i=>i.id));
+    // (without removedIds: which of the ids the records name are on the board, read once, not a set of every item's)
+    let present=null;
+    if(!gone){
+      const named=new Set();
+      for(const def of list){const s=def?.source||{};if(s.trackId)named.add(s.trackId);if(s.partnerTrackId)named.add(s.partnerTrackId);if(Array.isArray(s.itemIds))for(const id of s.itemIds)named.add(id);}
+      present=new Set();
+      for(const i of board.items||[])if(named.has(i.id))present.add(i.id);
+    }
     const isGone=id=>gone?gone.has(id):!present.has(id);
     const next=list.filter(def=>{
       const s=def?.source||{};
