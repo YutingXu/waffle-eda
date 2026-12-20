@@ -8,6 +8,8 @@ import WebKit
 let work = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HARNESS_WORK"] ?? NSTemporaryDirectory() + "atrium-harness")
 let fm = FileManager.default
 let suite = ProcessInfo.processInfo.environment["HARNESS_SUITE"] ?? ""
+// A killed permission probe can leave the fixture search-only, blocking removal of the scratch folder.
+if suite == "legacy-folder" { _ = setRefusedFolderMode(0o700) }
 // The second recovery launch uses the same project and isolated WebKit profile.
 if !["kill2", "crash2", "import-quit2", "folder-drafts", "startup-reopen"].contains(suite) { try? fm.removeItem(at: work) }
 for d in ["support", "proj", "libs", "shots", "outside", "out"] {
