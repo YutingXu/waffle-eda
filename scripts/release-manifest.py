@@ -180,7 +180,10 @@ def keygen(args):
     if os.path.lexists(args.out):
         sys.exit(args.out + " exists; not replaced.")
     password = passphrase(new=True)
-    key = openssl("genpkey", "-algorithm", "ed25519", "-aes-256-cbc", "-pass", "stdin", data=password)
+    # Match the PKCS#8 migration in docs/ci.md. OpenSSL reads the passphrase line first,
+    # then the generated PEM from the same pipe. Only the encrypted result goes to disk.
+    key = openssl("pkcs8", "-topk8", "-v2", "aes-256-cbc", "-iter", "1000000", "-passout", "stdin",
+                  data=password + openssl("genpkey", "-algorithm", "ed25519"))
     if not key.startswith(ENCRYPTED_PEM):
         sys.exit("OpenSSL did not produce an encrypted key.")
     # Private from the first byte, even with a permissive umask.
