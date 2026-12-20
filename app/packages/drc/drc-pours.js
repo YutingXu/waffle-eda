@@ -79,27 +79,10 @@ globalThis.WaffleDRCPours = (() => {
   // edgeGrid's order, so every query inside the area visits the same edges in the same order. Its
   // containment test is the same crossing test as edgeBands(), over the rings that can cross the ray.
   // An online re-check near a few objects costs the rings near them, not the whole region.
-  const MARKED = 4096;
   function localGrid(rings, boxes, cell, area) {
     const m = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663;
-    // Whether cells x0..x1, y0..y1 meet the area's: read from the area's cells, marked by column (an area
-    // box of more than MARKED cells, or one not finite or inverted, is compared box by box).
-    const marked = new Map();
-    let wide = null;
-    for (const b of area) {
-      const x0 = Math.floor(b[0] / cell), y0 = Math.floor(b[1] / cell), x1 = Math.floor(b[2] / cell), y1 = Math.floor(b[3] / cell), n = (x1 - x0 + 1) * (y1 - y0 + 1);
-      if (!(x1 >= x0 && y1 >= y0 && n <= MARKED)) { (wide ??= []).push([x0, y0, x1, y1]); continue; }
-      for (let x = x0; x <= x1; x++) { let col = marked.get(x); if (!col) marked.set(x, col = new Set()); for (let y = y0; y <= y1; y++) col.add(y); }
-    }
-    const hits = (x0, y0, x1, y1) => {
-      if (wide?.some(c => x0 <= c[2] && x1 >= c[0] && y0 <= c[3] && y1 >= c[1])) return true;
-      if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 64) {
-        for (let x = x0; x <= x1; x++) { const col = marked.get(x); if (col) for (let y = y0; y <= y1; y++) if (col.has(y)) return true; }
-        return false;
-      }
-      for (const [x, col] of marked) if (x >= x0 && x <= x1) for (const y of col) if (y >= y0 && y <= y1) return true;
-      return false;
-    };
+    const cells = area.map(b => [Math.floor(b[0] / cell), Math.floor(b[1] / cell), Math.floor(b[2] / cell), Math.floor(b[3] / cell)]);
+    const hits = (x0, y0, x1, y1) => cells.some(c => x0 <= c[2] && x1 >= c[0] && y0 <= c[3] && y1 >= c[1]);
     for (let r = 0; r < rings.length; r++) {
       if (!hits(Math.floor(boxes[4 * r] / cell), Math.floor(boxes[4 * r + 1] / cell), Math.floor(boxes[4 * r + 2] / cell), Math.floor(boxes[4 * r + 3] / cell))) continue;
       const ring = rings[r], n = ring.length >> 1;
