@@ -1555,7 +1555,7 @@ globalThis.WaffleViaStack = (() => {
     const apply = () => {
       if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return false;}
       try {
-        ctx.edit(() => {
+        Waffle.editOrThrow(ctx, () => {
           for (const v of vias) {
             for (const k of [...FIELDS, "template"]) {if (k === "diameter" || k === "drill") {v[k] = state[k]; continue;} if (state[k] === undefined) delete v[k]; else v[k] = copy(state[k]);}
             if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));
@@ -1612,7 +1612,7 @@ globalThis.WaffleViaStack = (() => {
     }
     const sel = (ctx.selection?.() || []).map(id => doc.items.find(i => i.id === id)).filter(i => i?.kind === "via");
     const applyAction = {label:"Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), role:"utility", run:() => {
-      try {const tt = all().find(x => x.id === current); if (!tt) return false; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
+      try {const tt = all().find(x => x.id === current); if (!tt) return false; commit(); Waffle.editOrThrow(ctx, () => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
       catch (e) {ctx.info?.(e.message);}
       return false;
     }};

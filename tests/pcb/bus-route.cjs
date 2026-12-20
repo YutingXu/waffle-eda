@@ -360,6 +360,31 @@ test("re-route bus: after U2 moves, the bus is routed again from its pads' new p
   assert.deepEqual(drc(b, defs, BYTE).filter(x => x.type !== "matchedLengths").map(x => x.type + " " + (x.net || "")), []);
 });
 
+test("a bus with a locked track: tuning and re-routing leave it, work on the others and count it", () => {
+  const {board, defs, BYTE} = makeAtriumDDRBoard();
+  const s = B.begin(board, defs, {nets: BYTE, near: [18, 25], layer: "Top"});
+  s.move([26, 24.6]); s.click(); s.move([40, 24.6]); s.click(); s.complete([43, 25]);
+  const rec = s.record(), plan = s.commit(), b = applyAll(clone(board), plan);
+  rec.ids = plan.add.map(i => i.id);
+  const pairs = B.pairsOf(b, BYTE), single = BYTE.find(n => !pairs.get(n)), tracks = n => b.items.filter(i => i.kind === "track" && i.net === n);
+  for (const t of tracks(single)) t.locked = true;
+  const n = tracks(single).length, kept = JSON.stringify(tracks(single));
+  const t = B.tuneGroup(b, defs, BYTE);
+  assert.ok(t.plan.modify.length, "the others are tuned");
+  assert.ok(!t.plan.modify.some(c => tracks(single).some(x => x.id === c.id)));
+  assert.equal(t.locked, n); assert.ok(t.report.endsWith(" (" + n + " locked kept)"), t.report);
+  b.items.find(i => i.id === "U2").x += 0.6; R.invalidate(b);
+  const out = B.reroutePlan(b, defs, rec);
+  assert.equal(out.locked, n);
+  assert.deepEqual(new Set(out.r.plan.add.map(i => i.net)), new Set(BYTE.filter(x => x !== single)));
+  R.apply(b, {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify});
+  assert.equal(JSON.stringify(tracks(single)), kept);
+  B.updateRecord(b, rec, out.r.plan.add);
+  assert.ok(tracks(single).every(i => rec.ids.includes(i.id)), "it stays in the bus");
+  for (const x of BYTE) for (const i of tracks(x)) i.locked = true;
+  assert.throws(() => B.reroutePlan(b, defs, rec), /tracks are locked/);
+});
+
 test("Backspace removes the last ribbon segment, cancel clears everything; the board is never touched", () => {
   const {board, defs, BYTE} = makeAtriumDDRBoard();
   const items = JSON.stringify(board.items);
@@ -892,7 +917,10 @@ require("../support/async-suite.cjs")(async () => {
   // Select the bus by its copper: a zero-length stub on each source pad (as fanout would leave).
   const near = B.membersNear(board, defs, BYTE, [18, 25]).map((m, k) => ({id: "stub" + k, kind: "track", net: m.net, layer: m.layer || "Top", width: 0.1, points: [m.at.slice(), m.at.slice()]}));
   board.items.push(...near);
-  const host = {doc: () => board, defs: () => defs, project: () => project, selection: () => near.map(i => i.id), info() {}, redraw() {}, registerAction() {}, on() {},
+  require("../../app/packages/pcb-routing/route-feel.js");
+  let shown = board;
+  const netAt = p => ({net: near.find(i => i.points[0][0] === p[0] && i.points[0][1] === p[1] && shown.items.some(j => j.id === i.id))?.net || ""});
+  const host = {netAt, doc: () => shown, defs: () => defs, project: () => project, selection: () => near.map(i => i.id), info() {}, redraw() {}, registerAction() {}, on() {},
     activeLayer: () => "Top", startRoute: s => { session = s; }, edit: fn => { calls.push("edit"); fn(); }, derive: fn => { calls.push("derive"); fn(); }};
   {
     B.attach(host);
@@ -901,6 +929,11 @@ require("../support/async-suite.cjs")(async () => {
     session.cancel(); session = null; B.restart([18, 25]);  // the same bus again, from its pads
     assert.ok(session);
     session.move([26, 24.6]); session.click(); session.move([40, 24.6]); session.click();
+    // Read again after another window's edit: the same bus on the new board, or none when its start is gone.
+    { const copper = s => JSON.stringify(s.commit({makeId: () => "n"}).add), first = session; shown = structuredClone(board);
+      const again = first.restart(); assert.ok(again.whole); assert.equal(copper(again.session), copper(first));
+      shown = {...shown, items: shown.items.filter(i => i.id !== "stub3")}; assert.throws(() => first.restart());
+      shown = board; session = first.restart().session; }
     const done = session.complete([43, 25]); assert.equal(done.ok, true, done.message);
     const plan = session.commit();
     assert.ok(plan.swaps.length);

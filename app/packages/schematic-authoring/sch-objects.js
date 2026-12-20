@@ -1181,6 +1181,7 @@ globalThis.WaffleSchObjects = (() => {
   // entries that no longer match a port. Returns {added, unmatched}.
   // touched (optional): a list that receives the symbol and the wires that followed its entries.
   function syncEntries(symbol, child, parent, defs = new Map(), touched) {
+    A.locks.automatic("synced");
     const ports = portsOf(child), names = new Set(ports.map(p => p.name));
     let added = [];
     const changed = withEntryWires(parent, defs, symbol, () => {
@@ -1297,7 +1298,7 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
   N?.menuItem("design", "sch-sheet-template", "Sheet template…", opt());
   try {
     const K = globalThis.WaffleKeymap;
-    for (const [cmd, category, title, edits] of [
+    for (const [cmd, category, title, edits, needs] of [
       [id, "Place", "Place No ERC on unused pins (selected parts or sheet)", "document"],
       ["sch-directive-netclass", "Place", "Place Net Class directive"],
       ["sch-directive-diffpair", "Place", "Place Differential Pair directive"],
@@ -1309,10 +1310,10 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
       ["sch-signal-harness", "Place", "Place signal harness"],
       ["sch-auto-wire", "Place", "Place point-to-point auto-wire"],
       ["sch-smart-paste", "Edit", "Smart paste between ports, net labels and sheet entries"],
-      ["sch-move-detach", "Edit", "Move selection without dragging attached wires"],
+      ["sch-move-detach", "Edit", "Move selection without dragging attached wires", "", "some"],
       ["sch-parameter-manager", "Tools", "Parameter Manager (project-wide)"],
       ["sch-sheet-template", "Design", "Sheet templates and title block"]
-    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits});
+    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits, needs});
   } catch {}
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

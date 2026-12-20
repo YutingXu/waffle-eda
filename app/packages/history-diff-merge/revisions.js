@@ -529,6 +529,8 @@ globalThis.WaffleRevisions = (() => {
   function switchTo(p, ref, opts = {}) {
     const target = draftOf(p, ref), owners = new Map(), design = designOf(p, target.id, owners);
     park(p, opts);
+    // (The draft's design put back whole, as Undo does: its locked objects take their state there; Waffle.locks.)
+    G.Waffle?.locks?.automatic?.("restored");
     adopt(p, design);
     restored(p, owners);
     p.revisions = p.revisions.filter(r => r.id !== target.id);
@@ -548,7 +550,8 @@ globalThis.WaffleRevisions = (() => {
     // The label is checked before the open draft is parked: a refused label changes nothing.
     const letter = checkLetter(p, opts.letter || nextLetter(p), isDraft(w) ? undefined : "working"), mark = issuedWith(p, letter);
     park(p, opts);
-    if (design) { adopt(p, design); restored(p, owners); }
+    // (The design put back whole, as Undo does: a locked object takes the revision's state; Waffle.locks.)
+    if (design) { G.Waffle?.locks?.automatic?.("restored"); adopt(p, design); restored(p, owners); }
     const origin = src || (w && !w.legacy ? w : null);
     p.revision = {id: newId(), letter, status: "draft", date: today(opts.date), ...mark};
     if (origin) { p.revision.from = origin.letter; if (origin.id) p.revision.fromId = origin.id; }

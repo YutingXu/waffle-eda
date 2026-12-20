@@ -92,6 +92,20 @@ const doc=board([via("v1",25,20,"GND"),via("v2",15,15,"VCC"),gnd,vcc,bot,cut]),d
   M.setField(doc,bot.id,"enabled",true);assert.equal(bot.shelved,false);
   assert.equal(M.rows(doc,defs).find(x=>x.id===bot.id).state,"unpoured");
 }
+// A locked pour is numbered again with the others. Its place changes only past pours that take no copper from it.
+{
+  const pour=(name,layer,at,locked)=>({...PP.make(at,{name,net:name,layer}),...(locked?{locked:true}:{})});
+  const run=(items,id,step=-1)=>{const d=board(items),touched=[];M.move(d,[items[id].id],step,touched);return M.rows(d,defs).map(r=>r.name);};
+  const low=rect(2,2,20,20),high=rect(10,10,30,30),far=rect(32,2,48,20);
+  assert.deepEqual(run([pour("A","Top",low),pour("B","Top",high),pour("C","Bottom",low,true)],1),["B","A","C"],"imported pours all hold the same number");
+  assert.deepEqual(run([pour("A","Bottom",low,true),pour("B","Top",high)],1),["B","A"],"another layer");
+  assert.deepEqual(run([pour("A","Top",low,true),pour("B","Top",far)],1),["B","A"],"apart on one layer");
+  const both=[pour("A","Top",low,true),pour("B","Top",high)],was=JSON.stringify(both);
+  assert.throws(()=>run(both,1),/B overlaps it.*locked/,"B would take copper from A");
+  assert.throws(()=>run(both,0,1),/locked/,"nor does A move itself");
+  assert.equal(JSON.stringify(both),was,"a refused move writes nothing");
+  assert.deepEqual(run([pour("A","Top",low),pour("B","Top",high)],1),["B","A"]);
+}
 // Thumbnail and bounds.
 {
   assert.deepEqual(M.bounds(vcc),[10,10,20,20]);

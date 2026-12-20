@@ -83,8 +83,8 @@ globalThis.WaffleMCADPanel = (() => {
     const r = await exchange("idx", p, d, {date, mode:"baseline", captureBaseline:true});
     if (r.problems.length) say("IDX check: " + r.problems[0].message);
     if (!await host.exportFile(r.name, r.text)) return;
-    if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous)
-      host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX baseline", record(d));
+    if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous &&
+        host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX baseline", record(d)) === false) return say(host.lastInfo());
     say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX changes….");
     schedule();
   }
@@ -95,8 +95,8 @@ globalThis.WaffleMCADPanel = (() => {
     const date = nowISO(), r = await exchange("idx", p, d, {date, mode:"changes", captureBaseline:true});
     if (!r.stats.added && !r.stats.changed && !r.stats.removed) { notice("Export IDX changes", "Nothing changed since the last IDX baseline or change set.", null); return; }
     if (!await host.exportFile(r.name, r.text)) return;
-    if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous)
-      host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX changes", record(d));
+    if (host.project() === p && p.documents.includes(d) && MC().peek(d)?.baseline === previous &&
+        host.edit(() => { MC().store(d).baseline = r.baseline; }, "Export IDX changes", record(d)) === false) return say(host.lastInfo());
     say("Exported " + r.name + " · " + r.stats.changed + " changed, " + r.stats.added + " added, " + r.stats.removed + " removed.");
     schedule();
   }
@@ -121,7 +121,7 @@ globalThis.WaffleMCADPanel = (() => {
   function receive(design, file, source) {
     const p = host.project(), d = board();
     let r = null;
-    host.edit(() => { r = MC().receive(p, d, design, {file, at: nowISO(), source}); }, "Receive MCAD changes (" + file + ")", record(d));
+    if (host.edit(() => { r = MC().receive(p, d, design, {file, at: nowISO(), source}); }, "Receive MCAD changes (" + file + ")", record(d)) === false) return say(host.lastInfo());
     const n = r.proposals.filter(x => x.status === "pending").length;
     toggle(true);
     if (design.kind === "response") say(file + ": MCAD answered " + design.responses.filter(x => x.accepted).length + " accepted, " + design.responses.filter(x => !x.accepted).length + " rejected.");
@@ -207,7 +207,7 @@ globalThis.WaffleMCADPanel = (() => {
     try {
       // Rejecting writes the exchange record alone; accepting also changes what its result names.
       let r = null;
-      host.edit(() => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id, comment); }, (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, () => ok ? accepted(d, [r]) : record(d));
+      Waffle.editOrThrow(host, () => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id, comment); }, (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, () => ok ? accepted(d, [r]) : record(d));
       if (ok && x.kind === "place") { const part = d.items.find(i => i.id === x.key); if (part) motion()?.settle?.(d, [part]); }
       if (clear) runClearance();
     } catch (e) { say(e.message); }
@@ -217,8 +217,8 @@ globalThis.WaffleMCADPanel = (() => {
     const p = host.project(), d = board(), list = MC().pending(d);
     if (!list.length) return;
     const errors = [], results = [];
-    host.edit(() => { for (const x of list) { try { if (ok) results.push(MC().accept(p, d, x.id)); else MC().reject(p, d, x.id); } catch (e) { errors.push(x.label + ": " + e.message); } } },
-      (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d));
+    if (host.edit(() => { for (const x of list) { try { if (ok) results.push(MC().accept(p, d, x.id)); else MC().reject(p, d, x.id); } catch (e) { errors.push(x.label + ": " + e.message); } } },
+      (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d)) === false) return say(host.lastInfo());
     say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX response… sends the answer.");
     if (clear) runClearance();
     schedule();

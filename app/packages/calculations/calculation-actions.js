@@ -17,7 +17,7 @@ globalThis.WaffleCalculationActions = (() => {
   function selectedValue(project, doc, selection) {
     if (selection?.length !== 1) return null;
     const item = doc.items.find(i => i.id === selection[0]);
-    if (item?.kind !== "part" || item.locked || item.readOnly || globalThis.WafflePCBEdit?.isLocked?.(item)) return null;
+    if (item?.kind !== "part" || item.readOnly) return null;
     const binding = {scope:"item",docId:doc.id,itemId:item.id,field:"value"};
     const resolved = globalThis.WaffleNoteFields?.resolve(project,doc,item.ref + ".Value",binding);
     if (!resolved || resolved.broken || !resolved.defaultUnit) return null;

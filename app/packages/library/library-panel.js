@@ -769,7 +769,7 @@ globalThis.WaffleLibrary = (() => {
       const parts = byDoc.get(d);
       if (!parts) continue;
       const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [], repinned = [];
-      const changed = o.touched ? [] : null;
+      const changed = []; // the parts rewritten, and the wires that followed their pins
       const targets = parts.some(i => i.def === def.id || sources.has(i.def));
       const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs()) : null;
       // The parts' wires and pins as they were, read before a retargeted part takes the new definition.
@@ -779,7 +779,7 @@ globalThis.WaffleLibrary = (() => {
         if (item.kind !== "part" || (!mirrored && item.def !== def.id && !sources.has(item.def))) continue;
         const before = mirrored || item.def === def.id ? oldDef : defsById().get(item.def);
         if (!mirrored && item.def !== def.id) { item.def = def.id; report.retargeted++; }
-        report.parts++; touched.add(item.id); changed?.push(item);
+        report.parts++; touched.add(item.id); changed.push(item);
         if (d.kind === "schematic" && before?.symbol && def.symbol) {
           const pins = A.pins(item, def, "schematic");
           const identity = pin => pin.id ?? pin.nativeId;
@@ -828,7 +828,7 @@ globalThis.WaffleLibrary = (() => {
             if (dropAt.has(k) && A.implicitExclusive(d, beforeDefs(), o.points[0], touched, null, 0)) dropWires.add(o.id);
           }
           if (dropWires.size) {
-            changed?.push(...d.items.filter(i => dropWires.has(i.id)));
+            changed.push(...d.items.filter(i => dropWires.has(i.id)));
             d.items = d.items.filter(i => !dropWires.has(i.id));
           }
         }
@@ -841,15 +841,14 @@ globalThis.WaffleLibrary = (() => {
           const stub = {id: A.id(), kind: "wire", points: A.pathBetween(from, to)};
           d.items.push(stub); rewired.push(stub); report.stubs++;
         }
-        changed?.push(...rewired);
+        changed.push(...rewired);
       }
-      // Not inside changed?.push(...): with no undo hints the optional call would skip the finish itself.
       // The parts whose pins moved go too: a pin that moved onto a wire's interior joins it and gets its dot.
       if (WE && (rewired.length || beforePolys.length)) {
-        const finished = WE.finish(d, defsById(), [...rewired, ...repinned], {beforePolys});
-        changed?.push(...finished);
+        changed.push(...WE.finish(d, defsById(), [...rewired, ...repinned], {beforePolys}));
       }
-      if (changed?.length) o.touched.push({doc: d, items: changed});
+      A.locks.automatic("definitions", changed);
+      if (changed.length) o.touched?.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());
         for (const item of d.items) if (touched.has(item.id)) {
@@ -2263,16 +2262,6 @@ globalThis.WaffleLibrary = (() => {
     if (panel?.selected && panel.source === "project" && panel.node && !panel.node.hidden) return p.library.find(x => x.id === panel.selected) || null;
     return null;
   }
-  // Commands (palette and default keys) registered once the keymap is up.
-  function registerCommands() {
-    const K = globalThis.WaffleKeymap;
-    if (!K?.registerCommand || registerCommands.done) return;
-    registerCommands.done = true;
-    const cmds = [["library-panel", "Library panel", "Window", "T L"], ["library-workspace", "Library workspace tab", "Window", null], ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
-      ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y"],
-      ["library-sources", "Library sources (.atrlib files)…", "Tools", null]];
-    for (const [id, title, category, key] of cmds) try { K.registerCommand({id: "library:" + id, title, category, action: id, defaultKeys: key ? [key] : []}); } catch {}
-  }
   if (globalThis.WaffleLazy?.register) {
     WaffleLazy.register("WaffleLibraryView", {
       scripts: ["packages/library/library-workspace.js"],
@@ -2286,13 +2275,9 @@ globalThis.WaffleLibrary = (() => {
       globalThis.WaffleLazy?.need?.("WaffleLibraryView").then(v => v.open(), e => host.info?.(e.message));
     });
   });
-  if (globalThis.document) {
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", registerCommands, {once: true});
-    else setTimeout(registerCommands, 0);
-  }
 
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
-    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
+    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor});
 })();

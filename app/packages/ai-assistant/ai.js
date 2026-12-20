@@ -64,7 +64,7 @@ globalThis.WaffleAI=(()=>{
       requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
-    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(fn,label,touched,scope),
+    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(Waffle.locks.declared("checked",fn),label,touched,scope),
       transform:(d,i,props)=>{
         const WE=globalThis.WaffleWireEdit,beforePolys=WE?.wireSnapshot?.(d,ctx.defs,[i])||[];
         const moved=Waffle.transformPart(d,i,ctx.defs.get(i.def),props,undefined,{defs:ctx.defs});
