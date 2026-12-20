@@ -97,9 +97,83 @@ async function run(browser) {
     r = await netWide();
     assert.ok(afterOthers(r), "the edit after a Manual DRC: " + r.types.join(","));
     assert.deepEqual([...r.unrouted].sort(), [...await batchUnrouted()].sort(), "and its un-routed findings once");
+    await refillWindow(page);
     assert.deepEqual(errors, []);
     console.log("PASS online Un-Routed Net from the editor's connectivity: after the other net-wide findings, in order across edits");
   } finally { await page.close(); }
+}
+
+// Between an edit and its refill the editor's connectivity reads the copper as stored, so a pour join the refill
+// will make can show as an un-routed connection, as the ratsnest draws it, until the refill lands. Every net-wide
+// publication of the board's findings (not a pending one) then equals a fresh full check of the board at that
+// moment, whenever the refill lands, and the last has no un-routed finding: an edit moves track X out of a hole
+// of the GND pour and a GND track into it.
+async function refillWindow(page) {
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WafflePolygonPour", "WaffleDRC"]);
+    const h = WaffleNavHost, p = Waffle.project("Refill window", []), PP = WafflePolygonPour;
+    const t = (id, net, pts, width = .3) => ({id, kind: "track", layer: "Top", net, width, points: pts});
+    const board = {...Waffle.sheet("pcb", "Refill board"), id: "refill-board", outline: [[0, 0], [30, 0], [30, 20], [0, 20]],
+      items: [t("g1", "GND", [[3, 3], [6, 3]]), t("g2", "GND", [[3, 16], [6, 16]]), t("x", "N1", [[12, 10], [18, 10]], .6)]};
+    p.documents = [board];
+    WaffleDRCView.setEnabled(false);
+    await h.replaceProject(p, {force: true, dirty: false});
+    const b = h.doc();
+    h.edit(() => { b.items.push(PP.make([[1, 1], [29, 1], [29, 19], [1, 19]], {id: "gnd", net: "GND", layer: "Top", clearance: .5})); });
+    h.edit(() => PP.apply(b, h.defs(), {project: h.project()}));
+    // Each net-wide publication of this board, beside a fresh full check's un-routed findings at that moment.
+    const K = WaffleChecks, key = v => v.title + "|" + v.id + "|" + v.otherId;
+    window.windowLog = [];
+    globalThis.WaffleChecks = Object.freeze({...K, publish(scope, source, raw, ...rest) {
+      if (scope === "refill-board" && source === "drc-net") {
+        const d = h.doc(), fresh = WaffleDRC.batch(d, h.defs(), WaffleRules.stored(d, h.project()) || WaffleRules.defaults(), {project: h.project(), types: ["unrouted"]}).violations;
+        // (a publication while the board's check is on its way, pending, holds no net-wide finding)
+        if (!K.meta("refill-board", "drc")?.pending) windowLog.push({published: (raw || []).filter(v => v.type === "unrouted").map(key).sort(), fresh: fresh.map(key).sort()});
+      }
+      return K.publish(scope, source, raw, ...rest);
+    }});
+    window.restorePublish = () => { globalThis.WaffleChecks = K; };
+    WaffleDRCView.setEnabled(true);
+  });
+  const settled = () => page.waitForFunction(() => WaffleDRCView.status() === null && !WafflePolygonPour.live?.busy && !WafflePolygonPour.tiles?.busy &&
+    WaffleChecks.meta("refill-board", "drc")?.pending === false);
+  await settled();
+  // The edit: X leaves its hole in the pour and g2 moves into it; the stored copper has the hole until the refill.
+  await page.evaluate(() => { const h = WaffleNavHost, b = h.doc(); h.edit(() => {
+    b.items.find(i => i.id === "x").points = [[20, 4], [26, 4]];
+    b.items.find(i => i.id === "g2").points = [[13, 10], [17, 10]];
+  }); });
+  await settled();
+  await page.waitForTimeout(1500);
+  await settled();
+  const check = (log, what) => {
+    log.forEach((e, n) => assert.deepEqual(e.published, e.fresh, what + ": publication " + n + " equals a fresh full check of the board then"));
+    assert.deepEqual(log.at(-1).published, [], what + ": once the refill has landed no connection is un-routed");
+  };
+  let log = await page.evaluate(() => windowLog.splice(0));
+  assert.ok(log.length >= 2, "net-wide publications before and after the edit: " + log.length);
+  check(log, "live refill");
+  const early = log.filter(e => e.published.length).length;
+  // The same edit back with the refill held (pours refilled by hand): the window is there for certain. The
+  // findings of the stored copper are published, as the ratsnest shows them, and go when the refill lands.
+  await page.evaluate(() => { const h = WaffleNavHost, b = h.doc(); WafflePolygonPour.live.setMode("manual"); h.edit(() => {
+    b.items.find(i => i.id === "g2").points = [[3, 16], [6, 16]];
+    b.items.find(i => i.id === "x").points = [[12, 10], [18, 10]];
+  }); h.edit(() => WafflePolygonPour.apply(b, h.defs(), {project: h.project()})); });
+  await settled();
+  await page.evaluate(() => { const h = WaffleNavHost, b = h.doc(); windowLog.length = 0; h.edit(() => {
+    b.items.find(i => i.id === "x").points = [[20, 4], [26, 4]];
+    b.items.find(i => i.id === "g2").points = [[13, 10], [17, 10]];
+  }); });
+  await settled();
+  const held = await page.evaluate(() => windowLog.slice());
+  assert.ok(held.at(-1)?.published.some(k => k.startsWith("Net GND ")), "with the copper as stored, g2 is not yet joined: " + JSON.stringify(held.at(-1)));
+  await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => WafflePolygonPour.apply(h.doc(), h.defs(), {project: h.project()})); });
+  await settled();
+  log = await page.evaluate(() => { restorePublish(); WafflePolygonPour.live.setMode("live"); return windowLog; });
+  check(log, "refill by hand");
+  console.log("refill window: " + early + " un-routed publication(s) before the live refill landed; held refill: " +
+    log.filter(e => e.published.length).length + " of " + log.length + " publications showed the connection the refill then joined");
 }
 
 module.exports = run;
