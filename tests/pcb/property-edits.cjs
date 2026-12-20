@@ -273,6 +273,15 @@ check("the layers are read once for any number of vias", () => {
     ["stacked", (s, ids) => E.ruleCheck(s.d, s.p, ids, "drill", .7)], ["via", (s, ids) => E.ruleCheck(s.d, s.p, ids, "drill", .7)], ["track", (s, ids) => E.applyField(s.d, s.p, ids, "layer", "Bottom", s.defs)]])
     assert.equal(reads(60, name, edit), reads(3, name, edit), name);
 });
+check("a layer that only a component's chosen footprint draws on is one of the board's", () => {
+  const s = alone("part"), part = s.d.items.find(i => i.id === "own"), def = s.defs.get(part.def);
+  def.footprints = [{name: "Alternate", pads: A.clone(def.footprint.pads), shapes: [{type: "line", layer: "Courtyard notes", points: [[0, 0], [1, 0]], width: .1}]}];
+  s.d.items.push({id: "text", kind: "label", text: "T", x: 2, y: 2, layer: "Top Overlay", size: 1});
+  const set = () => E.applyField(s.d, s.p, ["text"], "layer", "Courtyard notes", s.defs).changed;
+  assert.equal(set(), 0, "not while the default footprint is placed");
+  part.footprintName = "Alternate";
+  assert.equal(set(), 1);
+});
 const flashes = text => (text.match(/D03\*/g) || []).length;
 check("a keep-out on one copper layer draws no copper", () => {
   for (const name of ["keepout", "keepline"]) {
