@@ -258,17 +258,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     // Results and errors go to the footer status.
     const status = text => dialog?.update({status: text});
 
-    // A picker list (the library's keys: one tab stop, Enter, Space or a click picks). On main the arrows, Home and End
-    // chose the template as they moved, where the library's only move the focus, so the list keeps that here.
-    const listEl = K.list([], {label: "Drawing templates", onSelect: row => { selectedId = row.dataset.templateId; }});
-    listEl.addEventListener("keydown", ev => {
-      const rows = [...listEl.children], at = rows.indexOf(ev.target);
-      const to = at < 0 ? null : {ArrowDown: rows[at + 1], ArrowUp: rows[at - 1], Home: rows[0], End: rows.at(-1)}[ev.key];
-      if (!to) return;
-      ev.preventDefault();
-      to.click();
-      to.focus();
-    });
+    const listEl = K.list([], {label: "Drawing templates", followFocus: true, onSelect: row => { selectedId = row.dataset.templateId; }});
     let renderedRows = [];
     const renderList = () => {
       listEl.replaceChildren();

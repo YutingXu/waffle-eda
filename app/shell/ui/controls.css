@@ -152,6 +152,10 @@
   inline-size:var(--field-number-width);
   font-variant-numeric:tabular-nums;
 }
+/* Chromium adds an inset to each date segment inside the normal field padding. */
+input.ui-field[type=date]::-webkit-datetime-edit-day-field,
+input.ui-field[type=date]::-webkit-datetime-edit-month-field,
+input.ui-field[type=date]::-webkit-datetime-edit-year-field {padding-inline-start:0}
 .ui-field-number:is([data-value-source=inherited],[data-value-source=override])::placeholder {color:var(--faint)}
 .ui-field-number[data-value-source=authored] {font-weight:600;border-color:var(--primary-line)}
 .ui-field-number[data-value-source=override] {border-color:var(--accent)}
@@ -687,10 +691,10 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 :where(dialog.ui-dialog[data-size=workspace]) {--ui-dialog-width:var(--dialog-avail-w);--ui-dialog-max-height:var(--dialog-avail-h);block-size:var(--dialog-avail-h)}
 /* The caption column of a dialog's, a popover's or a tool's property rows (labelWidth: 96, 120 or 160 px); captions wrap
    between words. A surface without labelWidth keeps the rows' own 42 % column. */
-:is(.shell-dialog,.ui-popover,.ui-tool-surface)[data-label-width] {--ui-prop-label:var(--ui-dialog-label,120px)}
-:is(.shell-dialog,.ui-popover,.ui-tool-surface)[data-label-width="96"] {--ui-dialog-label:96px}
-:is(.shell-dialog,.ui-popover,.ui-tool-surface)[data-label-width="160"] {--ui-dialog-label:160px}
-.shell-dialog[data-label-width] .ui-prop-row > :first-child {overflow-wrap:break-word}
+[data-label-width] {--ui-prop-label:var(--ui-dialog-label,120px)}
+[data-label-width="96"] {--ui-dialog-label:96px}
+[data-label-width="160"] {--ui-dialog-label:160px}
+[data-label-width] .ui-prop-row > :first-child {overflow-wrap:break-word}
 /* A plain dialog's head row, for state badges or the × of a dialog without a footer. */
 .shell-dialog > .ui-dialog-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);margin-block-end:var(--s-12)}
 .shell-dialog > .ui-dialog-head .ui-dialog-title {margin:0}

@@ -251,8 +251,8 @@ module.exports = async function uiKit(browser) {
     await page.keyboard.press("Escape");
     await details.waitFor({state:"detached"});
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-    assert.deepEqual(await page.evaluate(() => [window.kit.open, window.detailClosures, !!window.focusedDetachedOpener]),
-      [true,2,false]);
+    assert.deepEqual(await page.evaluate(() => [window.kit.open, window.detailClosures, !!window.focusedDetachedOpener, window.kit.contains(document.activeElement)]),
+      [true,2,false,true], "the parent keeps focus when a refresh removes the opener");
 
     await field.press("Enter");
     await form.waitFor();
@@ -267,7 +267,7 @@ module.exports = async function uiKit(browser) {
   for (const touch of [false, true]) assert.deepEqual(await toolEdges(browser, touch),
     {floating:{title:12, caption:12, toolbarLead:12, field:16, toolbarTrail:16, foot:16}, docked:{title:null, caption:8, toolbarLead:8, field:8, toolbarTrail:8, foot:8}},
     `E2: a tool's body, toolbar and foot keep its title's edges, floating and docked (${touch ? "touch" : "desktop"})`);
-  assert.deepEqual(await productListKeys(browser), {from:0, to:1}, "Drawing templates' own arrows and the kit's list keys move one row, not two");
+  await productListKeys(browser);
   assert.deepEqual(await productEnter(browser), {align:{open:true, moved:false}, annotate:{open:true, renamed:false}},
     "Align objects and Positional re-annotate PCB: Enter after a number only commits it, as on main");
   console.log("PASS shared UI kit in Chromium · button themes and sizes, primary-last order, safe defaults, forms, keyboard selection, nested modal focus and the dialog standard's library parts");
@@ -947,6 +947,8 @@ async function managerLayouts(page) {
     for (const head of dialog.querySelectorAll(".ui-section-head")) on(`head height lost under its top inset (${head.textContent.trim()})`, Math.max(0, bareBelow - below(head)), 0);
     const rowText = box(side.querySelector(".ui-row-title")).left, rowEnd = inkEdges(side.querySelector(".ui-row-actions > :last-child")).right;
     const firstHead = first.querySelector(".ui-section-head");
+    on("side row text on the dialog title", rowText, box(dialog.querySelector(".ui-dialog-title")).left);
+    on("group heading in the side list on the rows’ text", box(side.querySelector(".ui-manager-side-list .ui-section-title")).left, rowText);
     on("side heading noun on the rows' text", inkEdges(firstHead.querySelector(".ui-section-title")).left, rowText);
     on("side heading + ink on the rows' trailing edge", inkEdges(firstHead.querySelector(".ui-section-actions > :last-child")).right, rowEnd);
     on("side heading 8 px under the side's top", box(firstHead).top - box(side).top, 8);
@@ -965,6 +967,15 @@ async function managerLayouts(page) {
     // A main pane without a bar that pads itself (Customise Waffle's step pane): its sections take no rhythm margin.
     const barless = K.el("div", "ui-manager-main"), stepSection = K.section("Coming from", {}, K.propRow("Preset", "Altium")); barless.append(stepSection); main.after(barless);
     on("a main pane without a bar adds no margin to its sections", parseFloat(getComputedStyle(stepSection).marginLeft) + parseFloat(getComputedStyle(stepSection).marginTop), 0);
+    barless.remove();
+    side.replaceChildren(K.section("Branches", {}, sideList("Branches", Array.from({length:41}, (_, i) => "Branch " + i))), second);
+    side.scrollTop = side.scrollHeight;
+    on("the last row is reachable even after 41 branches", Math.max(0, box(second.querySelector(".ui-row")).bottom - box(side).bottom), 0);
+    main.classList.add("ui-manager-detail");
+    const perms = K.section("Permissions", {}, K.list([K.row({title:"Read design"})]));
+    main.replaceChildren(perms);
+    on("a detail without a bar takes the same inset", box(perms).left, edge);
+    on("a split detail list starts on its section heading", box(perms.querySelector(".ui-row-title")).left, edge);
     dialog.close();
     return out;
   });
@@ -1415,7 +1426,7 @@ async function pagerEscape(page) {
   return out;
 }
 
-// A caller that handles the arrows itself (Drawing templates: on each row) and the kit's list keys: ↓ moves one row.
+// Drawing templates follow focus in the editor and when the dialog belongs to a second host document.
 async function productListKeys(browser) {
   const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce"});
   try {
@@ -1431,11 +1442,23 @@ async function productListKeys(browser) {
       const drawing = WaffleNavHost.project().documents.find(d => d.kind === "drawing"); await WaffleNavHost.selectDocument(drawing.id);
       await WaffleLazy.need(WaffleLazy.forAction("drawing-templates", "drawing") || []); WaffleNavHost.act("drawing-templates");
     });
-    const rows = page.locator("dialog[open] .ui-list [data-template-id]"); await rows.first().waitFor();
-    const at = () => page.evaluate(() => [...document.querySelectorAll("dialog[open] .ui-list [data-template-id]")].indexOf(document.activeElement));
-    await rows.first().focus(); const from = await at();
-    await page.keyboard.press("ArrowDown"); await page.waitForTimeout(150);
-    return {from, to:await at()};
+    const chooseNext = async scope => {
+      const rows = scope.locator("dialog[open] .ui-list [data-template-id]");
+      await rows.first().press("ArrowDown");
+      assert.ok(await focused(rows.nth(1)), "ArrowDown focuses the next drawing template");
+      assert.equal(await rows.nth(1).getAttribute("aria-selected"), "true", "the choice follows focus");
+    };
+    await chooseNext(page);
+    await page.keyboard.press("Escape");
+    await page.evaluate(async () => {
+      const frame = document.createElement("iframe");
+      frame.id = "drawing-window";
+      document.body.append(frame);
+      const other = frame.contentDocument;
+      WaffleHostDocuments.attach(other);
+      await WaffleDrawing.openTemplatesDialog({project:WaffleNavHost.project, doc:WaffleNavHost.doc, element:other.body});
+    });
+    await chooseNext(page.frameLocator("#drawing-window"));
   } finally { await page.close(); }
 }
 
@@ -1457,6 +1480,14 @@ async function toolbarEdges(page) {
       const bar = K.toolbar([quiet("Options"), "->", quiet("Clear")], {label:"Find"});
       const d = WaffleShell.dialog({title:"Find text", body:[bar, K.propRow("Find", K.field({value:"R1", label:"Find"}))], actions:[{label:"Close", role:"dismiss"}, {label:"Find all", role:"primary"}]});
       out.body = ends(bar, inkEdges(d.querySelector(".ui-dialog-title")).left, footEnd(d)); d.close();
+    }
+    {
+      const detail = K.checkbox("Since the merge base", {detail:"Show only changes in the selected revision. ".repeat(6)});
+      const d = WaffleShell.dialog({title:"History", toolbar:[quiet("Before"), detail, quiet("After")]});
+      const bar = d.querySelector(".ui-sheet-toolbar");
+      out.band = ends(bar, inkEdges(d.querySelector(".ui-dialog-title")).left, footEnd(d));
+      out.band.overflow = bar.scrollWidth - bar.clientWidth;
+      d.close();
     }
     {
       const bar = K.toolbar([quiet("Expand all"), "->", quiet("Collapse all")], {label:"Results"});
@@ -1677,6 +1708,11 @@ async function pickerList(page) {
     selected:[...document.querySelectorAll(".ui-list[data-select] > [aria-selected=true] .ui-row-title")].map(n => n.textContent), picks:window.picks.splice(0),
     stops:[...document.querySelectorAll(".ui-list[data-select] > [role=option]")].filter(n => n.tabIndex === 0).length}));
   const steps = {};
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("kit");
+  const search = page.getByRole("searchbox", {name:"Find a variant"});
+  assert.ok(await focused(search));
+  assert.equal(await search.inputValue(), "kit", "typing on a picker row passes the first character to the search");
   await page.keyboard.press("ArrowDown"); steps.handIn = await state();
   await page.keyboard.press("ArrowDown"); steps.down = await state();
   await page.keyboard.press("End"); steps.end = await state();
@@ -2022,11 +2058,12 @@ async function kitContracts(page) {
     bar.style.cssText = "position:fixed;inset:40px auto auto 40px;inline-size:180px";
     document.body.append(bar);
     const buttons = [...bar.querySelectorAll(".ui-button")], tops = new Set(buttons.map(b => Math.round(b.getBoundingClientRect().top)));
-    const out = {lines:tops.size, oneLine:buttons.every(b => b.getBoundingClientRect().height === 20)};
+    const starts = [...tops].map(top => buttons.find(b => Math.round(b.getBoundingClientRect().top) === top).getBoundingClientRect().left);
+    const out = {lines:tops.size, aligned:new Set(starts).size === 1, oneLine:buttons.every(b => b.getBoundingClientRect().height === 20)};
     bar.remove();
     return out;
   });
-  assert.deepEqual(wrap, {lines:2, oneLine:true}, "K.toolbar({wrap}) still wraps its buttons, each on one line");
+  assert.deepEqual(wrap, {lines:2, aligned:true, oneLine:true}, "K.toolbar({wrap}) still wraps its buttons, each on one line");
 }
 
 // The parts the dialog standard adds to the library (docs/ui-library.md) and its library defects L1 to L7, measured in
@@ -2069,8 +2106,8 @@ async function libraryParts(browser, touch) {
     for (const [preset, faces] of Object.entries(await wellEmpties(page))) for (const [face, ratios] of Object.entries(faces))
       assert.ok(ratios.every(r => r >= 4.5), `an empty state's title and line in a ${face} well read at 4.5:1 (${preset}): ${ratios}`);
     assert.deepEqual(await page.evaluate(async () => { const K = await WaffleLazy.need("WaffleUIKit");
-      return [K.diff("1.27 mm", "0.95 mm"), K.diff(null, "0.95 mm"), K.diff("", "0.95 mm"), K.diff("—", "0.95 mm")].map(d => [...d.children].map(n => n.className)); }),
-      [["ui-diff-before", "ui-diff-arrow", "ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"]], "K.diff with no before value shows the after value alone");
+      return [K.diff("1.27 mm", "0.95 mm"), K.diff(null, "0.95 mm"), K.diff("", "0.95 mm"), K.diff("—", "0.95 mm"), K.diff("1.27 mm", null)].map(d => [...d.children].map(n => n.className)); }),
+      [["ui-diff-before", "ui-diff-arrow", "ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"], ["ui-diff-after"], ["ui-diff-before"]], "K.diff only marks the side that exists");
     assert.deepEqual(await page.evaluate(async () => {
       const K = await WaffleLazy.need("WaffleUIKit"), gap = (a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
       const q = K.section("Quiet", {quiet:true}, K.propRow("A", "1")), n = K.section("Next", {}, K.propRow("B", "2"));
@@ -2093,7 +2130,7 @@ async function libraryParts(browser, touch) {
       {positioned:true, labelInCorner:true, drawingReads:true, labelReads:true}]))])), "a CAD well holds an overlay label and gives its drawing the face's ink");
     {
       const edges = await toolbarEdges(page), near = v => Math.abs(v) <= .5;
-      assert.ok(near(edges.body.lead) && near(edges.body.trail) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),
+      assert.ok(near(edges.body.lead) && near(edges.body.trail) && Object.values(edges.band).every(near) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),
         `E1/E2: a toolbar's quiet ends sit on the title's text edge and the footer's trailing edge (body, section head, manager bar): ${JSON.stringify(edges)}`);
     }
     assert.deepEqual(await menuLeaves(page), {modal:{dialog:true, menus:0}, held:{portal:false, within:true}, early:{left:0, opened:1}, reopen:{menus:1, live:1}},
@@ -2486,6 +2523,20 @@ async function ownerDialog(browser) {
     await dlg.getByRole("button", {name:"Cancel"}).click();
     assert.equal(await page.evaluate(() => window.kit.done), "cancelled");
     await page.waitForFunction(() => document.activeElement?.id === "rename-opener");
+    // Like a Properties link, a pressed row can rebuild its own panel before the dialog's close frame.
+    await open();
+    assert.equal(await page.evaluate(async () => {
+      const closed = new Promise(resolve => window.kit.addEventListener("close", resolve, {once:true}));
+      window.kit.close();
+      const row = document.createElement("button");
+      document.body.append(row);
+      row.dispatchEvent(new PointerEvent("pointerdown", {bubbles:true}));
+      row.focus();
+      row.remove();
+      await closed;
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return document.activeElement === document.body;
+    }), true, "a closed dialog does not take focus back after another press");
     await open();
     await page.keyboard.press("Escape");
     assert.equal(await page.evaluate(() => window.kit.done), null, "Escape resolves null");
@@ -2656,6 +2707,24 @@ async function builderFrames(browser, platform) {
     assert.deepEqual([second.caption[0], second.height, second.tabs[1][1]], ["Drill", 480, "true"], platform + " a tab changes the body, not the frame");
     await page.keyboard.press("Escape");
     assert.equal(await done(), "Cancel");
+
+    // The extension console can finish reloading after the user returns to the canvas.
+    assert.deepEqual(await page.evaluate(async () => {
+      const K = WaffleUIKit, outside = K.button("Canvas"), pending = Promise.withResolvers();
+      const reload = {label:"Reload", role:"primary", run:() => pending.promise};
+      document.body.append(outside);
+      const d = WaffleShell.dialog({title:"Log", modeless:true, toolbar:[K.button("Clear")], tabs:{items:["Output"]}, actions:[reload]});
+      reload.button.focus();
+      reload.button.click();
+      outside.focus();
+      d.update({title:"Log · Updated"});
+      pending.resolve(false);
+      await pending.promise;
+      const result = [d.open, d.matches(":modal"), document.activeElement === outside, d.querySelector("h2").textContent,
+        ...[...d.querySelectorAll("[role=toolbar],[role=tablist]")].map(n => n.getAttribute("aria-label"))];
+      d.close(); outside.remove();
+      return result;
+    }), [true, false, true, "Log · Updated", "Log · Updated", "Log · Updated"], "a modeless action leaves focus in the workbench");
 
     // The footer's groups and order are the same on every platform: utilities and the status at the start;
     // alternatives, the dismiss, Back and the primary at the end, the primary at the far right.

@@ -32,7 +32,7 @@ globalThis.__uiProbes = {async run(only, input) {
   function mark(name) { action = name; trace.mark(name); void native("save", {name: "phase.txt", text: name}); }
   function inspectText() {
     // Only visible interface controls; component values and free-form design text are not audited as UI copy.
-    const candidates = document.querySelectorAll('button, [role="tab"], [role="status"], dialog[open] h2, .fab-warnings li');
+    const candidates = document.querySelectorAll('button, [role="tab"], [role="status"], dialog[open] h2, .ui-notice[data-tone=warning] li');
     for (const element of candidates) {
       if (!element.getClientRects().length) continue;
       const value = (element.innerText || "").trim();
@@ -154,7 +154,7 @@ globalThis.__uiProbes = {async run(only, input) {
       const {names, ...summary} = trace.timed("test-zip-crc", () => zipContents(bytes));
       const planned = [...dialog.querySelectorAll('[aria-label="Files"] .ui-row-title')].map(n => n.textContent);
       check(sameDesign(planned, names), "ZIP members match every planned filename and order");
-      const warnings = [...dialog.querySelectorAll(".fab-warnings li")].map(li => li.textContent);
+      const warnings = [...dialog.querySelectorAll(".ui-notice[data-tone=warning] li")].map(li => li.textContent);
       report.fabricationWarnings = input.private ? warnings.length : warnings;
       captured = summary; return true;
     };

@@ -869,7 +869,7 @@ globalThis.WaffleSymbolEditor = (() => {
           if (S && Array.isArray(source.footprints) && source.footprints.length) S.addFootprint(source, d.footprint, {activate: true, replace: true});
           else { source.footprint = clone(d.footprint); if (source.footprint.name) source.footprintName = source.footprint.name; }
         });
-      }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "None"], ...fps.map(d => [d.id, d.label])]});
+      }, {title: source.footprint?.name, values: [["", source.footprint ? "Keep current" : "None"], ...fps.map(d => [d.id, d.label])]});
       if (attached.length > 1 && S && globalThis.WaffleLibraryInspector?.buildFootprintList) {
         fpS.append(WaffleLibraryInspector.buildFootprintList(attached, activeFpName, {
           label: "Attached footprints",
@@ -1041,6 +1041,7 @@ globalThis.WaffleSymbolEditor = (() => {
     function pinTable() {
       const s = el("div", null, "ed-pin-table");
       const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr");
+      table.dataset.tight = "";
       table.dataset.checkboxCells = "";
       const cols = [
         ["number", "#"], ["name", "Name"], ["electrical", "Type"], ["orientation", "Side"], ["length", "Length"],

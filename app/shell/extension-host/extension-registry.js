@@ -267,7 +267,7 @@ globalThis.WaffleExtensionRegistry = (() => {
       bar.append(name);
       if (present?.origin === "builtin") bar.append(K.badge("Built-in"));
       else if (present && present.version === e.version) bar.append(K.badge("Installed", "success"));
-      const body = el("div", null, "ext-detail");
+      const body = el("div", null, "ui-manager-detail ext-detail");
       body.append(el("p", e.publisher + " · " + e.id + " · " + e.version + (e.license ? " · " + e.license : ""), "ui-section-note"));
       if (e.description) body.append(el("p", e.description));
       const perms = e.permissions.map(p => {
