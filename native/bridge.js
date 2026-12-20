@@ -570,13 +570,6 @@
       }
     };
     signal.addEventListener("abort",cancel,{once:true});
-    const decode = data => {
-      const binary = typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(data) : null;
-      if (binary) return binary;
-      const text = atob(data), bytes = new Uint8Array(text.length);
-      for (let i=0;i<text.length;i++) bytes[i] = text.charCodeAt(i);
-      return bytes;
-    };
     async function loadRaw(readSignal) {
       readSignal?.addEventListener("abort",cancel,{once:true});
       let transfer;
@@ -584,7 +577,7 @@
       finally {readSignal?.removeEventListener("abort",cancel);}
       if (signal.aborted || readSignal?.aborted || !transfer || typeof transfer.data !== "string")
         throw new DOMException("Drop cancelled","AbortError");
-      return {name:transfer.name || file.name, mime:transfer.mime || file.mime || "", bytes:decode(transfer.data)};
+      return {name:transfer.name || file.name, mime:transfer.mime || file.mime || "", bytes:decodeBytes(transfer.data)};
     }
     async function load(selected,readSignal) {
       readSignal?.addEventListener("abort",cancel,{once:true});
@@ -598,7 +591,7 @@
       if (actual.kind !== metadata.kind || actual.mime !== metadata.mime || !selected.virtual && metadata.name !== name ||
           typeof data !== "string" || data.length > Math.ceil(D.limits[actual.kind]/3)*4)
         throw Error("The dropped file changed while opening.");
-      const bytes = decode(data);
+      const bytes = decodeBytes(data);
       mediaTransfers?.set(selected,"drop");
       return bytes;
     }
@@ -658,6 +651,12 @@
     // Library files picked for reloading carry their canonical path (see readFile).
     if (typeof path === "string") Object.defineProperty(file,"path",{value:path,enumerable:true});
     return file;
+  }
+  function decodeBytes(data) {
+    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(data);
+    const text = atob(data), bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    return bytes;
   }
   function encodeBytes(bytes) {
     if(typeof bytes.toBase64==="function")return bytes.toBase64();
@@ -732,6 +731,10 @@
     capabilities: Object.freeze({ toolWindows: true, ...(window.__waffleUpdateInstall ? {installUpdate: true} : {}) }),
     ...(window.__waffleUpdateInstall ? {
       // Help › Check for Updates… (update-check.js). The host checks the signed manifest and the bytes itself.
+      async readUpdateFile(url, limit) {
+        const {status, data} = await request("readUpdateFile", {url, limit}, undefined, false);
+        return {status, ok: status === 200, bytes: data == null ? null : decodeBytes(data)};
+      },
       updateCapability(version){return request("updateCapability", {version});},
       installUpdate({manifest, signature, data}){
         return request("installUpdate", {manifest:encodeBytes(manifest), signature, data:encodeBytes(data)}, undefined, false);

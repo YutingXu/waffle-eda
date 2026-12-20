@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Installing an update from the Debian package (native/linux/self_update.py), without GTK, root or dpkg.
+"""Installing an update from the Debian package (native/linux/self_update.py), without GTK or root.
 
 The host's own checks: the manifest's Ed25519 signature against the installed key (the vectors and
 manifest rules in tests/fixtures/compat/release/ that update-check.js and the Windows host share),
 the version, the .deb asset, the size and SHA-256, the package's control fields, and the sealed
 in-memory copy dpkg reads. The flow: Cancel, Save All cancelled, the polkit prompt dismissed, dpkg
-failing, any exception on the way, and success with the relaunch. The sealed copy needs Linux;
-elsewhere it is skipped.
+failing, any exception on the way, and success with the relaunch. The sealed copy needs Linux.
+Where dpkg is installed it also reads the sealed copy into a private, temporary package database.
 """
 import base64
 import hashlib
@@ -72,7 +72,8 @@ def signed(m, seed=RELEASE):
 
 def deb(version, package="waffle-eda", depends="python3, gir1.2-webkit2-4.1", compress="gz"):
     """A minimal .deb: ar with debian-binary, control.tar.{gz,xz} and an empty data.tar."""
-    control = f"Package: {package}\nVersion: {version}\nArchitecture: all\nDepends: {depends}\nDescription: Waffle\n multi-line\n".encode()
+    control = (f"Package: {package}\nVersion: {version}\nArchitecture: all\nMaintainer: Waffle tests <test@localhost>\n"
+               f"Depends: {depends}\nDescription: Waffle\n multi-line\n").encode()
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:" + compress) as tar:
         info = tarfile.TarInfo("./control")
@@ -157,6 +158,8 @@ def test_offer():
     raises(lambda: su.check_package(offer, package[:-1] + b"x"), "signed checksum", "wrong hash")
     # The .sig and manifest rules the page and the Windows host apply identically.
     rules = json.loads((RELEASE_FIXTURES / "manifest-rules.json").read_text())
+    for case in rules["downloads"]:
+        assert su.release_url("o/r", case["url"], case["redirect"]) is case["ok"], case["url"]
     for case in rules["signatures"]:
         assert (su.signature_bytes(case["text"]) is not None) is case["ok"], "signature rule: " + case["name"]
     for case in rules["manifests"]:
@@ -186,6 +189,37 @@ def test_offer():
             except su.UpdateError:
                 read = False
             assert read is readable, "key line: " + what
+
+
+def test_download():
+    from unittest.mock import patch
+    from urllib.response import addinfourl
+
+    url = "https://github.com/o/r/releases/latest/download/waffle-release.json"
+    cdn = "https://release-assets.githubusercontent.com/file"
+    replies = []
+
+    def respond(handler, request):
+        expected, code, headers, data = replies.pop(0)
+        assert request.full_url == expected
+        response = addinfourl(io.BytesIO(data), headers, expected, code)
+        response.msg = "fixture"
+        return response
+
+    with tempfile.TemporaryDirectory() as folder, patch("urllib.request.HTTPSHandler.https_open", respond):
+        install_tree(Path(folder), "0.8.5")
+        def read(limit):
+            return su.read_update_file(folder, {"url": url, "limit": limit})
+
+        raises(lambda: read(3), "Invalid release", "no repository")
+        (Path(folder) / "app/shell/workbench/update-check.js").write_text('  const RELEASE_REPOSITORY = "o/r";\n')
+        raises(lambda: read(True), "Invalid release", "boolean length")
+        replies.extend([(url, 302, {"location": cdn}, b""), (cdn, 200, {}, b"abc")])
+        assert read(3) == {"status": 200, "data": "YWJj"}
+        replies.append((url, 200, {}, b"abcd"))
+        assert read(3) == {"status": 200}, "count the bytes even without Content-Length"
+        replies.append((url, 302, {"location": "https://example.org/x"}, b""))
+        raises(lambda: read(3), "Unexpected release", "untrusted redirect")
 
 
 def test_committed_key():
@@ -275,6 +309,40 @@ def test_sealed_copy():
     finally:
         os.close(fd)
     raises(lambda: su.sealed_copy(data[:-1] + b"x", offer), "signed checksum", "the copy is checked again")
+
+
+def test_dpkg():
+    """Exercise the actual /proc handoff. Only the package manager may roll back to an older build."""
+    if not su.SEALING or not all(os.access(tool, os.X_OK) for tool in (su.DPKG, su.DPKG_QUERY)):
+        print("self_update: package transaction skipped (needs Linux and dpkg)")
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        # Neither pkexec nor the system package database is used, even when CI runs as root.
+        install = [su.DPKG, "--root=" + folder, "--force-not-root", "--install"]
+
+        def version():
+            output = subprocess.check_output([su.DPKG_QUERY, "--admindir=" + folder + "/var/lib/dpkg", "-W",
+                                              "-f", "${db:Status-Abbrev} ${Version}", su.PACKAGE], text=True)
+            status, installed = output.split()
+            assert status == "ii", output
+            return installed
+
+        old = Path(folder) / "previous.deb"
+        old.write_bytes(deb("0.8.7", depends=""))
+        subprocess.run([*install, old], check=True, capture_output=True)
+        before = version()
+        assert before == "0.8.7"
+        data = deb("0.9.0", depends="")
+        m = manifest("0.9.0", asset("linux", su.package_name("0.9.0"), data))
+        offer = su.verify_offer(m, signed(m), KEY, before)
+        fd = su.sealed_copy(data, offer)
+        try:
+            assert su.install(fd, lambda cmd, **kw: subprocess.run([*install, cmd[-1]], **kw)) == "installed"
+        finally:
+            os.close(fd)
+        assert version() == offer["version"]
+        subprocess.run([*install, old], check=True, capture_output=True)
+        assert version() == before
 
 
 def test_install_codes():
@@ -447,6 +515,7 @@ def test_relaunch():
         assert marker.read_text().strip() == "started", "the relaunch starts the new version once the old process is gone"
 
 
-for test in (test_ed25519, test_offer, test_committed_key, test_control_and_plan, test_sealed_copy, test_install_codes, test_installer, test_question, test_relaunch):
+for test in (test_ed25519, test_offer, test_download, test_committed_key, test_control_and_plan, test_sealed_copy, test_dpkg,
+             test_install_codes, test_installer, test_question, test_relaunch):
     test()
 print("self_update: ok")

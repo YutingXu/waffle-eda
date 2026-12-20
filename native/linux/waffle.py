@@ -2884,6 +2884,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             if action == "recoverySession":
                 reply(request["id"], None)
                 return
+            if action == "readUpdateFile":
+                threading.Thread(target=answer, args=(request["id"], lambda: self_update.read_update_file(ROOT, request)),
+                                 daemon=True).start()
+                return
             if action == "updateCapability":
                 request_id = request["id"]
                 version = request.get("version")

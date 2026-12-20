@@ -8,6 +8,11 @@ import WebKit
 let work = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HARNESS_WORK"] ?? NSTemporaryDirectory() + "atrium-harness")
 let fm = FileManager.default
 let suite = ProcessInfo.processInfo.environment["HARNESS_SUITE"] ?? ""
+if suite == "update", CommandLine.arguments.dropFirst().first == "--waffle-update-worker" {
+    exit(MainActor.assumeIsolated {
+        UpdateRestart.complete(CommandLine.arguments, bundle: .main, reportFailure: { updateResult("FAIL  " + $0) })
+    })
+}
 // A killed permission probe can leave the fixture search-only, blocking removal of the scratch folder.
 if suite == "legacy-folder" { _ = setRefusedFolderMode(0o700) }
 // The second recovery launch uses the same project and isolated WebKit profile.
@@ -1002,6 +1007,7 @@ extension Desktop {
             let state = await js("return JSON.stringify({page:document.readyState, editor:!!globalThis.WaffleNavHost, starter:globalThis.WaffleNavHost?.isStarter(), start:!!globalThis.WaffleStartPage, status:document.getElementById('status')?.textContent, dialog:document.querySelector('dialog[open]')?.className, errors:await globalThis.WaffleDiagnostics?.entries()})")
             note("url=\(String(describing: d.web.url)) loading=\(d.web.isLoading) state=\(state ?? "nil")")
         }
+        if suite == "update" { await installUpdate(); return }
         if suite == "memory" { await NativeMemorySoak(self).run(); return finish() }
         if ProcessInfo.processInfo.environment["HARNESS_SUITE"] == "projects" { await projectWindows(); return finish() }
         if ProcessInfo.processInfo.environment["HARNESS_SUITE"] == "keys" { await keyboardProfiles(); return finish() }
