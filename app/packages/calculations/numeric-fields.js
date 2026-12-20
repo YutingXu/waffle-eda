@@ -334,45 +334,52 @@ globalThis.WaffleNumericFields = (() => {
       if(dest)dest.object[dest.field]=value;
     }
   }
-  // Sets fields of one board object on copies. Returns the rows in an order the writer takes (a hole and its land can
-  // change together) and the objects changed, or why a row is refused.
-  function boardPlan(project, doc, owner, rows) {
+  // Sets fields of objects on one board, rows of {row, owner, field, value}, on one copy of the board. Returns
+  // accepted, the rows with the objects they change (move), and refused, the reason of each object that keeps all its
+  // values. A pass sets one field of every object; a hole that waits for its land takes another.
+  function boardPlan(project, doc, rows) {
     const writer=G.WafflePCBEdit;
     if (!writer) throw Error("The board property writer is unavailable.");
-    const copies=new Map(), touched=new Set(), order=[], defs=new Map((project.library||[]).map(d=>[d.id,d]));
+    const owners=new Set(rows.map(r=>r.owner)), copies=new Map(), touched=new Set(), refused=new Map(), defs=new Map((project.library||[]).map(d=>[d.id,d]));
     const board={...doc,items:doc.items.map(i=>{
-      if(i!==owner && !i.dimension)return i;
-      const copy=G.Waffle.clone(i);copies.set(copy,i);return copy;
+      if(!owners.has(i) && !i.dimension?.refs)return i;
+      const copy=owners.has(i) ? G.Waffle.clone(i) : {...i};copies.set(copy,i);return copy;
     })};
-    while(rows.length) {
-      let why;
-      const left=rows.filter(row=>{
-        const [no]=writer.applyField(board,project,[owner.id],row.field,row.value,defs,{touched}).skipped;
-        if(no)why=no.reason;else order.push(row);
-        return no;
-      });
-      if(left.length===rows.length)return {why};
-      rows=left;
+    for(let left=rows;left.length;) {
+      const next=[];refused.clear();
+      for(const field of new Set(left.map(r=>r.field))) {
+        const some=left.filter(r=>r.field===field), values=new Map(some.map(r=>[r.owner.id,r.value ?? 0]));
+        const why=new Map(writer.applyField(board,project,new Set(values.keys()),field,undefined,defs,{values,touched}).skipped.map(s=>[s.id,s.reason]));
+        for(const r of some)if(why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
+      }
+      if(next.length===left.length)break;
+      left=next;
     }
-    return {order,move:[...touched].map(next=>{
+    const kept=rows.filter(r=>!refused.has(r.owner));
+    // The copy holds what a refused object took of its other values: plan the rest without it.
+    if(refused.size && kept.length+refused.size<rows.length)return {accepted:kept.length ? boardPlan(project,doc,kept).accepted : [],refused};
+    const moves=[...touched].map(next=>{
       const original=copies.get(next);
-      return {original,next,follows:original!==owner,
+      for(const r of kept)if(r.owner===original && r.value==null)delete next[r.field];  // a zero that is not stored
+      return {original,next,follows:!owners.has(original),
         fields:[...new Set([...Object.keys(original),...Object.keys(next)])].filter(k=>JSON.stringify(original[k])!==JSON.stringify(next[k]))};
-    })};
+    });
+    return {accepted:kept.map(r=>({...r.row,move:moves.filter(m=>m.follows || m.original===r.owner)})),refused};
   }
   // A live update has the same cross-field limits as a direct edit. Check coupled
   // values together before notifying the editor or touching an imported rule record.
+  // Returns the rows that may change; one of a board object holds its planned change (move).
   function validateChanges(project, changes, reject) {
-    const rules=new Map(), objects=new Map(), accepted=[];
+    const rules=new Map(), boards=new Map(), accepted=[];
     for(const row of changes){
-      const {entry,at}=row;
-      const group=entry.target.scope==="rule" ? rules : onBoard(at) ? objects : null;
+      const {entry,at}=row, rule=entry.target.scope==="rule", group=rule ? rules : onBoard(at) ? boards : null, by=rule ? at.owner : at.doc;
       if(!group){accepted.push(row);continue;}
-      let values=group.get(at.owner);if(!values)group.set(at.owner,values=[]);values.push(row);
+      let values=group.get(by);if(!values)group.set(by,values=[]);values.push(row);
     }
-    for(const [owner,rows] of objects){
-      const {order,why}=boardPlan(project,rows[0].at.doc,owner,rows.map(row=>({row,field:row.at.field,value:row.value})));
-      if(order)accepted.push(...order.map(({row})=>row));else reject(rows,why);
+    for(const [doc,rows] of boards){
+      const plan=boardPlan(project,doc,rows.map(row=>({row,owner:row.at.owner,field:row.at.field,value:row.entry.omitZero && row.value===0 ? undefined : row.value})));
+      accepted.push(...plan.accepted);
+      for(const [owner,why] of plan.refused)reject(rows.filter(row=>row.at.owner===owner),why);
     }
     for(const [rule,rows] of rules){
       try{
@@ -386,14 +393,6 @@ globalThis.WaffleNumericFields = (() => {
   function planGeometryMove(project, at, value) {
     const {owner,object,doc,field}=at, A=G.Waffle;
     if (owner!==object || !A) return null;
-    if (onBoard(at)) {
-      const {move,why}=boardPlan(project,doc,owner,[{field,value:value ?? 0}]);
-      if (why) throw Error(why);
-      // No value: a zero that is not stored.
-      const own=move.find(m=>m.original===owner);
-      if (own && value==null) {delete own.next[field];own.fields=[...new Set([...own.fields,field])];}
-      return move;
-    }
     if (!["x","y","angle"].includes(field)) return null;
     if (owner.kind==="part") {
       const defs=new Map(project.library?.map(d=>[d.id,d])), definition=defs.get(owner.def);
@@ -431,10 +430,10 @@ globalThis.WaffleNumericFields = (() => {
     return move.affected.map(next=>({original:originals.get(next.id),next,
       fields:next.points ? next.arc ? ["points","arc"] : ["points"] : ["x","y"]}));
   }
-  function applyNumber(project, entry, at, value, host) {
+  function applyNumber(project, {entry,at,value,move}, host) {
     if(at.write)return at.write(value) ? [at.owner] : null;
     const {object,field,doc,owner} = at;
-    const move=planGeometryMove(project,at,entry.omitZero && value===0 && onBoard(at) ? undefined : value);
+    move??=planGeometryMove(project,at,value);
     if (move) {
       if (move.some(({original,follows})=>!follows && !writeAllowed(project,original,doc,host))) return null;
       const defs=doc.kind==="schematic"?new Map((project.library||[]).map(d=>[d.id,d])):null;
@@ -572,7 +571,7 @@ globalThis.WaffleNumericFields = (() => {
               if(entry.target.scope==="rule")continue;
               let message="The addressed field could not accept the number.";
               try {
-                const items=applyNumber(project,entry,at,value,host);
+                const items=applyNumber(project,row,host);
                 if(items) {touched[position].items=items;applied.push({...row,items});continue;}
               } catch(e) {
                 if(!at.write)throw e;

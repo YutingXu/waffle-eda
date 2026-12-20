@@ -94,6 +94,18 @@ async function liveBoardValues() {
   assert.deepEqual([via.drill,via.diameter],[2.6,3],"a hole and its land grow together");
   await set([["part","x","25 mm"],["part","angle","90 deg"]]);
   assert.deepEqual([part.x,part.angle,doc.items.find(i=>i.id==="note").dimension.refs[0].at],[25,90,[25,22]]);
+  // A refused pad keeps all its values and takes nothing with it; the others in the batch change.
+  const twins=["a","b"].map(id=>({id,kind:"pad",x:0,y:40,w:2,h:2,drill:.8,layer:"Multi"})),tied={...A.clone(note),id:"tied",points:[[0,40],[9,40]],dimension:{type:"aligned",offset:2,refs:[{id:"a",local:[0,0],at:[0,40]},null]}};
+  doc.items.push(...twins,tied);
+  const said=await set([["a","x","5 mm"],["a","drill","2 mm"],["b","x","6 mm"],["b","drill","1 mm"]]);
+  assert.deepEqual(twins.map(p=>[p.x,p.drill]),[[0,.8],[6,1]]);assert.deepEqual(doc.items.find(i=>i.id==="tied").dimension.refs[0].at,[0,40]);
+  assert.deepEqual(said.map(text=>/must fit inside the pad/.test(text)),[true,true,false,false]);
+  // One batch walks the board's objects as often for eight live parts as for one.
+  const parts=Array.from({length:9},(_,k)=>({id:"p"+k,kind:"part",def:R.id,ref:"R"+(k+10),x:k*5,y:60}));let visits=0;
+  doc.items.push(...parts,{kind:"track",layer:"Top",width:.2,points:[[0,0],[1,0]],get id(){visits++;return "last";}});
+  const walk=async some=>{visits=0;await set(some.map(p=>[p.id,"x",p.x+1+" mm"]));return visits;};
+  const one=await walk(parts.slice(0,1));assert.ok(one>0);assert.equal(await walk(parts.slice(1)),one);
+  assert.deepEqual(parts.map(p=>p.x),parts.map((_,k)=>k*5+1));
 }
 async function main() {
   await liveBoardValues();
