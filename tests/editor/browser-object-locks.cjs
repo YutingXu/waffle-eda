@@ -11,13 +11,13 @@ const {actions} = require("../../docs/headless-parity.json");
 const ACTIONS = actions.filter(a => !/^view state only|^navigation between|^per-user editor/.test(a.reason || "") && !a.menus.includes("file")
   && !/^(save|open|new|close|export|import|print|quit|reopen|recover|doc-|selmem|tutorial|ui-gallery|mcp|preferences|update|crash|file-history|project-history|history)/.test(a.action)).map(a => a.action);
 // Locked objects are skipped, and the dialog or the status does not name the lock as the reason.
-const UNSAID = new Set(["cut", "autoplace-proposal", "diffpair-retrace", "route-retrace"]);
+const UNSAID = new Set(["autoplace-proposal", "diffpair-retrace", "route-retrace"]);
 // With some of the selection locked, these change the rest (or work on one object of it, here an unlocked one:
 // swap-library, polygon-subtract). Every other action changes nothing.
 const SKIPS = {pcb: new Set(["arrange-board", "autoplace-proposal", "delete-net-copper", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
   "swap-library", "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-grid", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more", "swap-library"])};
 // The locked wire on the pin of a part that these move follows it (Waffle.locks.AUTOMATIC, attached).
-const FOLLOWS = {"spacing-h-more": ["w1"]};
+const FOLLOWS = {"spacing-h-more": ["w1"], "spacing-h-less": ["w1"]};
 
 // These change only open fields (Waffle.locks.OPEN), and so locked objects too.
 const OPEN = {pcb: ["union-create"], schematic: ["annotate-reset", "union-create"]};

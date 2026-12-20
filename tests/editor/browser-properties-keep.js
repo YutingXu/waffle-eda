@@ -203,7 +203,7 @@ module.exports = async function propertiesKeep(browser) {
         const via = (id, x, y, net, more) => ({id, kind: "via", x, y, net, layer: "Multi", diameter: .6, drill: .3, ...more});
         const track = (id, pts, net, width, layer, more) => ({id, kind: "track", points: pts, width, layer, net, ...more});
         const items = [via("fv1", 4, 4, nets[0]), via("fv2", 5.5, 4.25, nets[1]), via("fv3", 6, 7, ""), via("fv4", 7, 4, nets[0], {diameter: .8}), via("fv5", 8, 4, nets[1], {locked: true}),
-          track("ft1", [[4, 9], [6, 9]], nets[0], .2, "Top"), track("ft2", [[4, 10], [6, 10], [7, 11]], nets[1], .35, "Bottom"), track("ft3", [[4, 11], [5, 11]], "", .2, "Top", {maskExpansion: .05, locked: true}),
+          track("ft1", [[4, 9], [6, 9]], nets[0], .2, "Top"), track("ft2", [[4, 10], [6, 10], [7, 11]], nets[1], .35, "Bottom", {locked: true}), track("ft3", [[4, 11], [5, 11]], "", .2, "Top", {maskExpansion: .05}),
           ...(inner ? [track("ft4", [[4, 12], [6, 12]], nets[0], .2, inner)] : [])];
         // A track that is an arc: its centre, radius and angles have fields of their own.
         const arc = {kind: "arc", c: [10, 10], r: 1, start: 0, end: 90, ccw: true};
@@ -275,9 +275,9 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r, {taken: [true, true, true, true], net: "FORMNET", moved: true, locked: true, inPad: true, untouched: true, back: true}, "the fields of a kept form change the via it shows, and no other");
       // Tracks.
       await to(["ft1"], false, "the first track: its form is built");
-      r = await to(["ft2"], true, "a track of another net, width, path and layer: the form stays");
+      r = await to(["ft2"], true, "a track of another net, width, path, layer and lock: the form stays");
       assert.ok(r.shown.includes("=" + made.nets[1] + ">") && r.shown.includes("=Bottom>"), "and shows its net and layer");
-      await to(["ft3"], true, "a locked track with a mask opening: the form stays");
+      await to(["ft3"], true, "a track with a mask opening: the form stays");
       if (made.inner) { await to(["ft4"], false, "a track on an inner layer has no mask openings: a form of its own"); await to(["ft1"], true, "and the outer tracks' form is put back after it"); }
       await to(["ft5"], false, "an arc has fields of its own: a form of its own"); await to(["ft3"], true, "and the straight tracks' form is put back after it");
       r = await to(["ft7"], true, "another curved track, of another net, width and side: the curved tracks' form is put back");
