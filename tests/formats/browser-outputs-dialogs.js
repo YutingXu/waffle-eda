@@ -69,7 +69,7 @@ module.exports = async function outputDialogs(browser) {
     assert.deepEqual((await written()).exports, [], "Enter in a field exports nothing");
     // The warnings: one list item per warning, the same texts as the analysis.
     const expected = await page.evaluate(() => WaffleFabOutputs.warnings(WaffleFabOutputs.analyse(WaffleNavHost.project(), WaffleNavHost.doc())));
-    assert.deepEqual(await d.locator(".ui-notice .fab-warnings li").allTextContents(), expected, "one item per warning");
+    assert.deepEqual(await d.locator(".ui-notice[data-tone=warning] li").allTextContents(), expected, "one item per warning");
     await d.getByRole("tab", {name: "Files"}).click();
     const file = d.getByRole("list", {name: "Files"}).locator(".ui-row").first();
     const name = await file.locator(".ui-row-title").textContent();
@@ -109,7 +109,8 @@ module.exports = async function outputDialogs(browser) {
       d = top();
       await d.getByRole("combobox", {name: "Format"}).selectOption("step");
       const box = d.getByRole("checkbox", {name: "Copper", exact: true});
-      if (await box.isChecked() !== copper) await box.click();
+      if (await box.isChecked() !== copper) await d.getByText("Copper", {exact: true}).click();
+      assert.equal(await box.isChecked(), copper, "the Copper caption toggles its checkbox");
       await foot(d).getByRole("button", {name: "Export…"}).click();
       await closed();
       const [file] = (await written()).exports;

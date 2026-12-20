@@ -895,9 +895,8 @@ globalThis.WaffleDatasheetReader = (() => {
     ]));
     const copy = K.button("Copy PNG", {disabled: true});
     const place = K.button("Place on sheet", {variant: "primary", disabled: true});
-    // A popover has no Cancel: its ×, Escape and a press outside the reader's pages close it. The More menu takes the
-    // footer's start group, which K.popover fills from its status slot.
-    const card = K.popover({title: "Snip", body: [well, meta], status: more, actions: [copy, place], onClose: () => {
+    // The ×, Escape and a press outside the reader's pages close the popover.
+    const card = K.popover({title: "Snip", body: [well, meta], footStart: [more], actions: [copy, place], onClose: () => {
       done({disarm: true});
       (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
     }});

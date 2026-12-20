@@ -2119,7 +2119,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
     const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board", ({target}) => {
       choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === target.value) || doc; options = null;
-      d.querySelector(".ui-dialog-title").textContent = title(); // the builder's update() takes no title
+      d.update({title: title()});
       load();
     });
     const title = () => "Fabrication outputs · " + doc.name;
@@ -2185,9 +2185,8 @@ globalThis.WaffleFabOutputs = (() => {
       stats = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
         (model.pours === "current" ? " · " + model.pourRegions + " pour regions" : model.pours === "pending" ? " · copper pours filling" : "");
       // The warnings: one notice holding a list, one item per warning.
-      const list = warnings(model), items = el("ul", null, "fab-warnings");
-      items.append(...list.map(text => el("li", text)));
-      warn.replaceChildren(...(list.length ? [K.notice({tone: "warning", text: items})] : []));
+      const items = warnings(model);
+      warn.replaceChildren(...(items.length ? [K.notice({tone: "warning", items})] : []));
       renderGerber(); renderDrill(); renderAssembly();
       show(current);
       say(message);
@@ -2215,7 +2214,8 @@ globalThis.WaffleFabOutputs = (() => {
       const layers = el("div", null, "fab-layers");
       for (const l of gerberLayers(model)) {
         const meta = el("span", null, "ui-row-meta fab-layer-meta");
-        meta.append(el("code", l.ext, "ui-code"), el("span", l.count ? l.count + " object" + (l.count === 1 ? "" : "s") : "Empty"));
+        const extension = el("code", l.ext, "ui-code"); extension.dataset.plain = "";
+        meta.append(extension, el("span", l.count ? l.count + " object" + (l.count === 1 ? "" : "s") : "Empty"));
         const box = K.checkbox(l.title, {checked: options.layers[l.ext] ?? plotByDefault(l), meta, onChange: (on, input) => change(() => { options.layers = {...options.layers, [l.ext]: on}; })({target: input})});
         box.querySelector("input").setAttribute("aria-label", "Plot " + l.title);
         layers.append(box);

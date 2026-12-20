@@ -452,7 +452,7 @@ globalThis.WaffleFabPresets = (() => {
   // stop, arrows, Enter or Space or a press picks).
   function manager(K, {heading} = {}) {
     const body = el("div", null, "ui-split-manager"), side = el("div", null, "ui-manager-side"), lists = el("div", null, "ui-manager-side-list");
-    const main = el("div", null, "ui-manager-main"), detail = el("div", null, "fps-detail");
+    const main = el("div", null, "ui-manager-main"), detail = el("div", null, "ui-manager-detail fps-detail");
     side.append(heading ? K.section(heading.title, {quiet: true, actions: heading.actions}, lists) : lists);
     main.append(detail); body.append(side, main);
     const selected = () => lists.querySelector(".ui-row[aria-selected=true]");
@@ -509,7 +509,7 @@ globalThis.WaffleFabPresets = (() => {
             const same = c.from && name({text: c.from}) === name(c);
             // A layer that is new or gone reads "—" on its missing side, as a rule field that was not set does.
             return [name(c), c.kind === "changed" && c.from ? K.diff(same ? rest(c.from) : c.from, same ? rest(c.text) : c.text)
-              : c.kind === "removed" ? K.diff(rest(c.text) || c.text, "—") : K.diff("—", rest(c.text) || c.text)];
+              : c.kind === "removed" ? K.diff(rest(c.text) || c.text, null) : K.diff(null, rest(c.text) || c.text)];
           }))];
         main.append(K.section("Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : ""), {}, ...stack));
       }

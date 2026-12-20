@@ -125,42 +125,39 @@ globalThis.WaffleExtensionDev = (() => {
     return await d.done === "Save scaffold…" ? input.value.trim() : null;
   }
   const consoles = new Map();
-  // The console stays open beside the canvas, so it is a modeless dialog: WaffleShell.dialog opens only modals, so this
-  // one is adopted by hand in the builder's plain frame (head with its badge, the log, the footer's two groups).
   /** @param {string} id @param {{onOpen?: () => void}} [options] */
   async function openConsole(id, {onOpen} = {}) {
     const X = await host(), K = await lazy("WaffleUIKit");
     const ext = () => X.list().find(e => e.id === id);
     if (!doc || !ext()) throw Error("Load the extension first.");
     if (consoles.has(id)) { onOpen?.(); consoles.get(id).focus(); return; }
-    const d = el("dialog", null, "shell-dialog ext-dev-console"), head = el("div", null, "ui-dialog-head"), main = el("div", null, "ui-split-head-main");
-    const title = el("h2"), badge = K.badge("Developer", "warning"), out = K.codeBlock("", {wrap: true}), status = K.statusLine("");
-    d.setAttribute("aria-label", "Extension console");
+    const badge = K.badge("Developer", "warning"), out = K.codeBlock("", {wrap: true}), status = K.statusLine("");
+    const title = e => t("extdev.console_title", {name: e.name, version: e.version});
     out.setAttribute("role", "log"); out.setAttribute("aria-live", "polite"); out.tabIndex = 0;
-    status.classList.add("ui-dialog-status");
-    main.append(title, badge); head.append(main);
     let since = 0, shown = "";
-    const say = text => { status.querySelector(".ui-status-text").textContent = text; };
+    const setStatus = text => { status.querySelector(".ui-status-text").textContent = text; };
     const paint = () => {
       const e = ext();
-      if (!e) { say("Unloaded."); return; }
-      title.textContent = t("extdev.console_title", {name: e.name, version: e.version});
+      if (!e) { setStatus("Unloaded."); return; }
+      d.update({title: title(e)});
       badge.hidden = !e.developer;
-      say(e.status.charAt(0).toUpperCase() + e.status.slice(1) + (e.hash ? " · " + e.hash : ""));
+      setStatus(e.status.charAt(0).toUpperCase() + e.status.slice(1) + (e.hash ? " · " + e.hash : ""));
       const text = X.logs(id).filter(l => l.time >= since).map(l => new Date(l.time).toLocaleTimeString() + "  " + l.level.toUpperCase().padEnd(5) + " " + l.text).join("\n") || t("extdev.no_output");
       if (text !== shown) { const end = out.scrollTop + out.clientHeight >= out.scrollHeight - 4; out.textContent = shown = text; if (end) out.scrollTop = out.scrollHeight; }
     };
-    const foot = el("div", null, "work-actions"), start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end");
-    start.append(K.button("Clear", {run: () => { since = Date.now(); paint(); }}), status);
-    end.append(K.button("Close", {run: () => d.close()}), K.button("Reload from folder", {variant: "primary", run: () => reload(id).then(paint, err => { say(err.message); })}));
-    foot.append(start, end);
-    d.append(head, out, foot);
-    WaffleShell.adoptDialog(d, {title, body:out, actions:foot, initialFocus:out, modeless:true});
-    doc.body.append(d);
+    const d = WaffleShell.dialog({title: title(ext()), label: "Extension console", className: "ext-dev-console",
+      modeless: true, initialFocus: out, badges: [badge], body: [out], status,
+      actions: [
+        {label: "Clear", role: "utility", run: () => { since = Date.now(); paint(); return false; }},
+        {label: "Close", role: "dismiss"},
+        {label: "Reload from folder", role: "primary", run: async () => {
+          try { await reload(id); paint(); } catch (err) { setStatus(err.message); }
+          return false;
+        }}
+      ], onClose: () => { clearInterval(timer); consoles.delete(id); }});
     const timer = setInterval(paint, 500);
-    d.addEventListener("close", () => { clearInterval(timer); consoles.delete(id); d.remove(); });
     consoles.set(id, {focus: () => out.focus()});
-    paint(); d.show(); onOpen?.(); out.focus();
+    paint(); onOpen?.(); out.focus();
   }
 
   // ------------------------------------------------------------------ preferences

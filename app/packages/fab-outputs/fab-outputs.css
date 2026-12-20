@@ -3,5 +3,3 @@
 .fab-layers {display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));column-gap:var(--s-24)}
 .fab-layer-meta {display:grid;grid-template-columns:4em 6em;justify-items:end}
 .fab-layer-meta > .ui-code {justify-self:start}
-/* The warnings list inside its notice: one line per warning (the library's notice holds a sentence, not a list). */
-.fab-warnings {margin:0;padding:0;list-style:none}

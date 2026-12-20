@@ -477,7 +477,7 @@ globalThis.WaffleUIKit = (() => {
   /** A section: heading row with its actions, hairline, then the content. collapsible makes the head a disclosure
    *  (details.ui-section, open unless open:false); foot holds small buttons that act on the selected rows of the list
    *  or table above them (.ui-section-foot). */
-  function section(title, {actions = [], note, quiet, level = 3, collapsible, open = true, foot = []} = {}, ...content) {
+  function section(title, {actions = [], count: total, note, quiet, level = 3, collapsible, open = true, foot = []} = {}, ...content) {
     const s = el(collapsible ? "details" : "section", "ui-section");
     const head = el(collapsible ? "summary" : "div", "ui-section-head" + (collapsible ? " ui-disclosure-marker" : "")), h = el("h" + level, "ui-section-title", title);
     if (collapsible) {
@@ -486,6 +486,7 @@ globalThis.WaffleUIKit = (() => {
     }
     if (quiet) head.dataset.quiet = "";
     head.append(h);
+    if (total != null) h.append(" ", isEl(total) ? total : count(total));
     if (actions.length) { const a = el("div", "ui-section-actions"); a.append(...actions); head.append(a); }
     s.append(head);
     if (note) s.append(el("p", "ui-section-note", note));
@@ -494,6 +495,7 @@ globalThis.WaffleUIKit = (() => {
     if (foot.length) { const f = el("div", "ui-section-foot"); f.append(...foot); s.append(f); }
     return s;
   }
+  let propertyIds = 0;
   /** A property row: caption and value or control. A string value is read-only text (one line with clip; cut short,
    *  its full text is the tooltip, tooltip.js). A field (with or without its unit) makes the row its label.
    *  help is one sentence about the field, under it in the value column (an error takes its place); top keeps the
@@ -506,7 +508,11 @@ globalThis.WaffleUIKit = (() => {
     if (top) row.dataset.top = "";
     if (typeof value === "string" && headline) control.dataset.headline = "";
     if (typeof value === "string" && code) control.dataset.code = "";
-    row.append(el("span", null, caption), control);
+    // A checkbox has its own label. Associate the caption too, without nesting labels.
+    const check = caption && isEl(control) && control.matches(".ui-checkbox-row") && control.querySelector("input");
+    const name = el(check ? "label" : "span", null, caption);
+    if (check) name.setAttribute("for", check.id ||= "ui-property-" + ++propertyIds);
+    row.append(name, control);
     if (error) { const e = el("span", "ui-prop-error", error); row.append(e); control.setAttribute?.("aria-invalid", "true"); }
     else if (help) row.append(el("span", "ui-prop-help", help));
     return row;
@@ -661,14 +667,14 @@ globalThis.WaffleUIKit = (() => {
   }
   /** A list container for rows (listbox or tree). It lends its rows its columns (data-columns), so their meta and
    *  actions line up. fixed gives a picker's list its fixed height of eight rows, which scrolls inside the dialog's body. */
-  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi} = {}) {
+  function list(rows, {label, role = "listbox", fixed, onSelect, search, multi, followFocus} = {}) {
     if (multi && role !== "listbox") throw Error(`K.list "${label || ""}": multi needs role listbox.`);
     const l = el("div", "ui-list"); l.setAttribute("role", role); if (label) l.setAttribute("aria-label", label);
     l.dataset.columns = "";
     if (fixed) l.dataset.fixed = "";
     if (multi) l.setAttribute("aria-multiselectable", "true");
     l.append(...rows);
-    if (role === "listbox" || role === "radiogroup") choices(l, {onSelect, search, multi});
+    if (role === "listbox" || role === "radiogroup") choices(l, {onSelect, search, multi, followFocus});
     return l;
   }
   /* The keyboard model of a K.list of choices (role listbox or radiogroup; a list, a tree or a group keeps its own).
@@ -687,9 +693,9 @@ globalThis.WaffleUIKit = (() => {
      (tabindex on the list, an active-descendant list) and a reorderable list (K.reorderable owns ↑/↓ there) keep
      their own keys and tab stops. A row being named (K.nameRow) keeps its keys in its field; keys on a row's own
      controls are theirs; the context-menu key still opens a row's menu. No type-ahead: no library list has one.
-     search: a field above the list whose ArrowDown hands the focus in. */
+     search: ArrowDown hands the focus in, typing returns to the field. followFocus picks as the arrows move. */
   const keyedLists = new WeakMap();
-  function choices(l, {onSelect, search, multi}) {
+  function choices(l, {onSelect, search, multi, followFocus}) {
     l.dataset.keys = "";
     if (onSelect && !multi) l.dataset.select = "";
     const radio = l.getAttribute("role") === "radiogroup", state = radio ? "aria-checked" : "aria-selected";
@@ -719,7 +725,7 @@ globalThis.WaffleUIKit = (() => {
       for (const o of items()) o.setAttribute("aria-selected", String(o === r));
       onSelect(r);
     };
-    keyedLists.set(l, {items, radio, multi, settle, selectRows, range, toggle, mark:r => { anchor = r; }});
+    keyedLists.set(l, {items, radio, multi, search, followFocus, settle, selectRows, range, toggle, mark:r => { anchor = r; }});
     l.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.("[role=option],[role=radio]"); if (r?.parentElement === l) settle(r); });
     l.addEventListener("focusout", e => { if (!l.contains(/** @type {Node} */ (e.relatedTarget))) settle(); });
     l.addEventListener("click", e => {
@@ -753,6 +759,11 @@ globalThis.WaffleUIKit = (() => {
       const to = step ? (api.radio ? (at + step + all.length) % all.length : Math.max(0, Math.min(all.length - 1, at + step)))
         : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -1;
       const go = r => { api.settle(r); r.focus(); };
+      // Move before the browser delivers the typed character, preserving selection and native editing.
+      if (api.search && !mod && e.key.length === 1 && e.key !== " " && !api.search.disabled) {
+        api.search.focus();
+        return;
+      }
       if (api.multi) {
         if (to >= 0) { if (!mod) { if (e.shiftKey) api.selectRows(api.range(all[to]), true); else api.selectRows([all[to]]); } go(all[to]); }
         else if (e.key === " " && !e.shiftKey) api.toggle(row);
@@ -760,11 +771,11 @@ globalThis.WaffleUIKit = (() => {
         else return;
       } else if (e.shiftKey || mod) return;
       else if (to >= 0) {
-        if (!api.radio) go(all[to]);
+        if (!api.radio && !api.followFocus) go(all[to]);
         else {
           all[to].click();
           // The click's run may have redrawn the rows: the focus goes to the checked one, else the same place.
-          const live = api.items(), target = live.find(r => r.getAttribute("aria-checked") === "true") || live[to];
+          const live = api.items(), target = live.find(r => r.getAttribute(api.radio ? "aria-checked" : "aria-selected") === "true") || live[to];
           if (target) go(target);
         }
       // A row that is a button (K.row with run) is clicked by Space and Enter natively.
@@ -809,7 +820,7 @@ globalThis.WaffleUIKit = (() => {
     return t;
   }
   /** An inline notice. tone: info, success, warning, danger or none. */
-  function notice({tone: toneName, title, text, actions = [], live, floating, doc: targetDoc = doc} = {}) {
+  function notice({tone: toneName, title, text, items, actions = [], live, floating, doc: targetDoc = doc} = {}) {
     const d = targetDoc || doc;
     const n = tone(el("div", "ui-notice", null, d), toneName);
     if (floating) n.dataset.floating = ""; // a banner over the canvas: solid surface under the tint, --elev-2
@@ -818,6 +829,11 @@ globalThis.WaffleUIKit = (() => {
     const body = el("div", "ui-notice-text", null, d);
     if (title) body.append(el("span", "ui-notice-title", title, d), text ? d.createTextNode(" ") : "");
     if (text) body.append(text);
+    if (items?.length) {
+      const list = el("ul", null, null, d);
+      for (const item of items) list.append(el("li", null, item, d));
+      body.append(list);
+    }
     n.append(body);
     if (actions.length) { const a = el("div", "ui-notice-actions", null, d); a.append(...actions); n.append(a); }
     return n;
@@ -958,14 +974,18 @@ globalThis.WaffleUIKit = (() => {
     if (wrap) pre.dataset.wrap = "";
     return pre;
   }
-  /** A before → after value pair. */
+  /** A change, addition or removal. An absent side needs neither an arrow nor a placeholder. */
   function diff(before, after) {
-    const d = el("span", "ui-diff"), a = el("ins", "ui-diff-after", after);
-    // A value that did not exist before shows the after value alone with its tint, never a struck "—" (STANDARD v3).
-    if (before == null || String(before).trim() === "" || String(before).trim() === "—") { d.append(a); return d; }
-    const b = el("del", "ui-diff-before", before), arrow = el("span", "ui-diff-arrow", "→");
-    arrow.setAttribute("aria-hidden", "true");
-    d.append(b, arrow, a);
+    const d = el("span", "ui-diff");
+    const missing = v => ["", "—"].includes(String(v ?? "").trim());
+    if (!missing(before)) {
+      d.append(el("del", "ui-diff-before", before));
+      if (missing(after)) return d;
+      const arrow = el("span", "ui-diff-arrow", "→");
+      arrow.setAttribute("aria-hidden", "true");
+      d.append(arrow);
+    }
+    d.append(el("ins", "ui-diff-after", after));
     return d;
   }
   /** A splitter between two panes. onResize(deltaPx) runs during the drag and for arrow keys. */
@@ -1093,7 +1113,7 @@ globalThis.WaffleUIKit = (() => {
    *  buttons, never a Cancel) at the end. table lets a popover whose body is a table grow from 340 to 480 px. The
    *  feature places it. Without onClose, closing removes it and gives the focus back to its opener: the element that
    *  had the focus when it was built, or opener. */
-  function popover({title, body = [], headActions = [], actions = [], status, table, labelWidth, onClose, opener = doc.activeElement} = {}) {
+  function popover({title, badge, body = [], headActions = [], actions = [], footStart = [], status, table, labelWidth, onClose, opener = doc.activeElement} = {}) {
     const p = el("div", "ui-popover"), head = el("div", "ui-section-head ui-popover-head"), h = el("h2", "ui-section-title", title);
     const close = onClose || (() => { p.remove(); if (opener?.isConnected) opener.focus({preventScroll: true}); });
     p.setAttribute("role", "dialog");
@@ -1107,11 +1127,14 @@ globalThis.WaffleUIKit = (() => {
     if (labelWidth) { if (![96, 120, 160].includes(labelWidth)) throw Error(`labelWidth ${labelWidth} is not 96, 120 or 160`); p.dataset.labelWidth = String(labelWidth); }
     const tail = el("div", "ui-section-actions");
     tail.append(...headActions, closeButton(close, "Close " + title));
-    head.append(h, tail);
+    head.append(h);
+    if (badge) head.append(badge);
+    head.append(tail);
     p.append(head, ...body);
     G.WaffleUI.nameTables(p, h);
-    if (actions.length || status) {
+    if (actions.length || status || footStart.length) {
       const foot = el("div", "ui-dialog-actions"), start = el("div", "ui-split-foot-start"), end = el("div", "ui-split-foot-end");
+      start.append(...footStart);
       if (status) start.append(typeof status === "string" ? statusLine(status) : status);
       end.append(...actions);
       foot.append(...[start, end].filter(group => group.childNodes.length));

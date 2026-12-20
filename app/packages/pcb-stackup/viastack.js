@@ -1594,7 +1594,7 @@ globalThis.WaffleViaStack = (() => {
       saveText(ctx, (doc.name || "board").replace(/[\\/:*?"<>|]/g, "-") + ".waffle-vias", JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(lib)}, null, 2)).catch(e => ctx.info?.(e.message));
     }});
     // The template tree beside the editor; the splitter on the side list's edge resizes it.
-    const side = el("div", null, "ui-manager-side vs-nav"), tree = el("div", null, "ui-list ui-manager-side-list vs-tree", {role:"tree", "aria-label":"Via templates"});
+    const side = el("div", null, "ui-manager-side vs-nav"), tree = el("div", null, "ui-list ui-manager-side-list", {role:"tree", "data-wrap":"", "aria-label":"Via templates"});
     const search = K.search({placeholder:"Filter templates", label:"Filter via templates", onInput:value => {query = value.trim().toLowerCase(); paintList();}});
     const main = el("div", null, "ui-manager-main"), body = el("div", null, "ui-split-manager vs-lib-body");
     let navW = 244;

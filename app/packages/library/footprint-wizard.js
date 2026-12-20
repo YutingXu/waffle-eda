@@ -964,15 +964,14 @@ globalThis.WaffleFootprintWizard = (() => {
     const generate = () => {
       let error = "";
       try { rows = batch(ta.value); } catch (e) { rows = []; error = e.message; }
-      const count = K.count(rows.length), table = K.analysisTable(["Line", "Footprint", "Status"], error ? null : rows, r => {
+      const table = K.analysisTable(["Line", "Footprint", "Status"], error ? null : rows, r => {
         const tr = el("tr"), line = el("td", String(r.row), "is-number");
         tr.append(line, el("td", r.ok ? r.name : r.error), el("td"));
         tr.lastChild.append(r.ok ? K.badge("Ready", "success") : K.badge("Error", "danger"));
         return tr;
       }, {tableClass: "ui-table"});
       table.querySelector("th").classList.add("is-number");
-      const section = K.section("Results", {}, table);
-      section.querySelector(".ui-section-title").append(" ", count);
+      const section = K.section("Results", {count: rows.length}, table);
       results.replaceChildren(section, ...(error ? [K.statusLine(error, {tone: "danger"})] : []));
       addAll.button.disabled = !rows.some(r => r.ok);
       return false;

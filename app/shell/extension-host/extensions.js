@@ -2668,7 +2668,7 @@ globalThis.WaffleExtensions = (() => {
       {label: "Install folder…", run: () => folderInput.click()},
       ...(developerMode() ? [{label: "Load unpacked…", run: () => devUI("load")}] : [])]);
     // A picker list: one tab stop; the arrows move the focus, Enter, Space or a click shows that extension.
-    const list = K.list([], {label: "Extensions", onSelect: r => { selected = r.dataset.extension; render(); }}), detail = el("div", null, "ext-detail");
+    const list = K.list([], {label: "Extensions", onSelect: r => { selected = r.dataset.extension; render(); }}), detail = el("div", null, "ui-manager-detail ext-detail");
     list.classList.add("ui-manager-side-list");
     const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main"), split = el("div", null, "ui-split-manager");
     side.append(K.section("Extensions", {quiet: true}, list));
