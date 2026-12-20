@@ -30,7 +30,9 @@
 globalThis.WaffleDRCCerts = (() => {
   const VERSION = 1;
   const K = () => globalThis.WaffleRules.kit, AR = () => globalThis.WaffleRules;
-  const EXACT = 1, DEAD = 2;
+  // Pair flags: exact (its distance stored), dead, and its closest point held (AT), measured with the pair's
+  // features the other way round (SWAP), or none found (NO_POINT).
+  const EXACT = 1, DEAD = 2, AT = 4, SWAP = 8, NO_POINT = 16;
   class Grow {
     constructor(T, n = 1024) {this.T = T; this.a = new T(n); this.n = 0;}
     push(v) {if (this.n === this.a.length) {const b = new this.T(this.a.length * 2); b.set(this.a); this.a = b;} this.a[this.n++] = v; return this.n - 1;}
@@ -82,13 +84,38 @@ globalThis.WaffleDRCCerts = (() => {
     let drcReach = Math.max(0, ...CR.map(X.clearanceMax));
     // Per feature: the feature, its item id, its place in the item, its object (pad, track: the batch
     // DRC reports one result per object pair), its pairs, and whether it is current.
-    const feats = [], featItem = [], featOrd = [], featObj = [], featPairs = [], alive = [];
+    const feats = [], featItem = [], featOrd = [], featObj = [], alive = [];
     let objects = 0;
     const byItem = new Map(), drift = new Map(), seq = new Map();
     let nextSeq = 0;
     // Pairs (structure of arrays): feature indices (lower board order first when certified), distance
-    // lower bound, required gap, rule index, flags; the closest point of exact pairs.
-    const PA = new Grow(Int32Array), PB = new Grow(Int32Array), PL = new Grow(Float64Array), PG = new Grow(Float64Array), PR = new Grow(Uint16Array), PF = new Grow(Uint8Array), PAT = [];
+    // lower bound, required gap, rule index, flags; for a pair measured exactly, the place (PQ) of its
+    // closest point and distance in QX, QY, QD (taken when it is first measured, kept with the pair).
+    const PA = new Grow(Int32Array), PB = new Grow(Int32Array), PL = new Grow(Float64Array), PG = new Grow(Float64Array), PR = new Grow(Uint16Array), PF = new Grow(Uint8Array);
+    const PQ = new Grow(Int32Array), QX = new Grow(Float64Array), QY = new Grow(Float64Array), QD = new Grow(Float64Array);
+    // Each feature's pairs, a list threaded through the pairs: its first pair (HEAD), and each pair's next
+    // pair of its first feature (NA) and of its second (NB). A dead pair is taken out of a list when the
+    // list is next walked.
+    const HEAD = new Grow(Int32Array), NA = new Grow(Int32Array), NB = new Grow(Int32Array);
+    const nextOf = (p, f) => PA.a[p] === f ? NA.a[p] : NB.a[p];
+    const setNext = (p, f, n) => {if (PA.a[p] === f) NA.a[p] = n; else NB.a[p] = n;};
+    // fn(p) for each live pair of feature f, in the list's order; true from fn stops.
+    function pairsOf(f, fn) {
+      for (let prev = -1, p = HEAD.a[f]; p >= 0;) {
+        const next = nextOf(p, f);
+        if (PF.a[p] & DEAD) {if (prev < 0) HEAD.a[f] = next; else setNext(prev, f, next);}
+        else {if (fn(p)) return true; prev = p;}
+        p = next;
+      }
+      return false;
+    }
+    function holdAt(p, m, swapped) {
+      let q = PQ.a[p];
+      if (q < 0) {q = PQ.a[p] = QX.push(0); QY.push(0); QD.push(0);}
+      if (m.at) {QX.a[q] = m.at[0]; QY.a[q] = m.at[1];}
+      QD.a[q] = m.d;
+      PF.a[p] = PF.a[p] & ~(SWAP | NO_POINT) | AT | (swapped ? SWAP : 0) | (m.at ? 0 : NO_POINT);
+    }
     let ruleIndex = new Map(CR.map((r, k) => [r, k]));
     const stats = {narrow: 0, boxOnly: 0, requeries: 0, advanced: 0, rechecked: 0, arithmetic: 0, resolved: 0};
     let out = null; // cached violations()
@@ -125,7 +152,8 @@ globalThis.WaffleDRCCerts = (() => {
     // The exact distance (and closest point, in the stored orientation) of pair p.
     function exact(p, a, b) {
       const m = X.pieceGap(a, b, band);
-      PL.a[p] = Math.min(m.d, band); PF.a[p] = m.d < band ? EXACT : 0; PAT[p] = m.d < band ? {at: m.at, d: m.d, swapped: false} : null;
+      PL.a[p] = Math.min(m.d, band); PF.a[p] = m.d < band ? EXACT : 0;
+      if (m.d < band) holdAt(p, m, false);
     }
     // Certify one candidate pair: store it unless its boxes alone prove a margin of SLACK. A pair no rule
     // matches is kept too (gap -Infinity, never a violation), so a rule edit that matches it later is
@@ -137,16 +165,15 @@ globalThis.WaffleDRCCerts = (() => {
       const bg = boxGap(a.box, b.box);
       if (bg >= band) return; // no certificate: distance >= reach + SLACK
       const n = need(a, b);
-      const p = PA.push(i); PB.push(j); PL.push(0); PG.push(n ? n.g : -Infinity); PR.push(n ? ruleIndex.get(n.r) : NONE); PF.push(0); PAT[p] = null;
+      const p = PA.push(i); PB.push(j); PL.push(0); PG.push(n ? n.g : -Infinity); PR.push(n ? ruleIndex.get(n.r) : NONE); PF.push(0); PQ.push(-1); NA.push(HEAD.a[i]); NB.push(HEAD.a[j]); HEAD.a[i] = HEAD.a[j] = p;
       if (!n || bg >= n.g) {PL.a[p] = Math.max(0, bg); stats.boxOnly++;} // the box gap is a proof, not exact
       else {exact(p, a, b); stats.narrow++; if (bad(p)) out = null;}
-      featPairs[i].push(p); featPairs[j].push(p);
     }
     function recheck(p) {exact(p, feats[PA.a[p]], feats[PB.a[p]]); stats.narrow++; stats.rechecked++;}
     function kill(p) {if (bad(p)) out = null; PF.a[p] |= DEAD;}
     function killPairs(f) {
-      for (const p of featPairs[f]) if (!(PF.a[p] & DEAD)) {kill(p); const o = PA.a[p] === f ? PB.a[p] : PA.a[p], l = featPairs[o], k = l.indexOf(p); if (k >= 0) {l[k] = l[l.length - 1]; l.pop();}}
-      featPairs[f] = [];
+      pairsOf(f, kill);
+      HEAD.a[f] = -1;
     }
     // Local broad phase for an item's features against the grid.
     function query(fs) {
@@ -163,7 +190,7 @@ globalThis.WaffleDRCCerts = (() => {
       const obj = new Map();
       const fs = list.map((f, k) => {
         const n = feats.length; let o = obj.get(f.obj); if (o === undefined) obj.set(f.obj, o = objects++);
-        feats.push(f); featItem.push(id); featOrd.push(k); featObj.push(o); featPairs.push([]); alive.push(true); return n;
+        feats.push(f); featItem.push(id); featOrd.push(k); featObj.push(o); HEAD.push(-1); alive.push(true); return n;
       });
       byItem.set(id, fs); drift.set(id, 0);
       if (indexed) for (const f of fs) gridAdd(f);
@@ -232,13 +259,13 @@ globalThis.WaffleDRCCerts = (() => {
         }
         if (unchanged && !scoped) {
           // Results are reported in board order, which can change even when copper does not.
-          if (out && old.some(f => featPairs[f].some(bad))) out = null;
+          if (out && old.some(f => pairsOf(f, bad))) out = null;
           continue;
         }
         // An authored field can change the winning rule without moving copper.
         // A moved feature also updates the distance bound. Keep exact distances for unchanged pairs.
         const touched = new Set();
-        for (const f of old) for (const p of featPairs[f]) touched.add(p);
+        for (const f of old) pairsOf(f, p => {touched.add(p);});
         for (const p of touched) {
           const a = feats[PA.a[p]], b = feats[PB.a[p]], n = need(a, b), was = bad(p);
           stats.resolved++;
@@ -334,10 +361,10 @@ globalThis.WaffleDRCCerts = (() => {
     function violationsFor(ids) {
       if (tiesChanged) return null;
       const hits = [], seen = new Set();
-      for (const id of ids) for (const f of byItem.get(id) || []) for (const p of featPairs[f]) {
-        if (seen.has(p)) continue; seen.add(p);
+      for (const id of ids) for (const f of byItem.get(id) || []) pairsOf(f, p => {
+        if (seen.has(p)) return; seen.add(p);
         if (bad(p) && !(ties && ties.skip(feats[PA.a[p]], feats[PB.a[p]]))) hits.push(p);
-      }
+      });
       return format(hits);
     }
     function format(hits) {
@@ -353,23 +380,22 @@ globalThis.WaffleDRCCerts = (() => {
         // The batch DRC's visit: a big feature first when only one is big, else board order.
         const swap = bi !== bj ? bj : order(j) < order(i);
         if (swap) [i, j] = [j, i];
-        if (!PAT[p] || PAT[p].swapped !== swap) {
+        if (!(PF.a[p] & AT) || !(PF.a[p] & SWAP) !== !swap) {
           // Measured in the other orientation: measure again as the batch DRC does (location, last bits).
-          const m = X.pieceGap(feats[i], feats[j], PG.a[p]);
-          PAT[p] = {at: m.at, d: m.d, swapped: swap};
+          holdAt(p, X.pieceGap(feats[i], feats[j], PG.a[p]), swap);
         }
-        const m = PAT[p];
-        if (!(m.d + X.EPS < PG.a[p])) continue;
+        const q = PQ.a[p], d = QD.a[q];
+        if (!(d + X.EPS < PG.a[p])) continue;
         // One result per object pair (a pad, a whole track): the closest, the first visited on a tie.
         const oa = featObj[i], ob = featObj[j], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob);
         const v1 = (bi || bj ? 1 : 0), v2 = order(i), v3 = order(j), v = best.get(k);
-        if (!v || m.d < v.d || m.d === v.d && (v1 < v.v1 || v1 === v.v1 && (v2 < v.v2 || v2 === v.v2 && v3 < v.v3))) best.set(k, {p, i, j, d: m.d, at: m.at, v1, v2, v3});
+        if (!v || d < v.d || d === v.d && (v1 < v.v1 || v1 === v.v1 && (v2 < v.v2 || v2 === v.v2 && v3 < v.v3))) best.set(k, {p, i, j, d, v1, v2, v3});
       }
       const list = [...best.values()].sort((x, y) => x.v1 - y.v1 || x.v2 - y.v2 || x.v3 - y.v3);
       const ruleSets = !!set.ruleSets, ruleSetOf = AR().ruleSetOf;
       const out = new Array(list.length);
       for (let n = 0; n < list.length; n++) {
-        const {p, i, j, d, at} = list[n], a = feats[i], b = feats[j], r = CR[PR.a[p]];
+        const {p, i, j, d} = list[n], a = feats[i], b = feats[j], r = CR[PR.a[p]], q = PQ.a[p], at = PF.a[p] & NO_POINT ? null : [QX.a[q], QY.a[q]];
         // WaffleRules.drc's fields, in its order.
         const o = {type: r.type, ruleId: r.id, ruleName: r.name, source: r.label || r.name};
         if (ruleSets) o.ruleSet = ruleSetOf(r);
@@ -403,8 +429,8 @@ globalThis.WaffleDRCCerts = (() => {
     }
     function memory() {
       let live = 0, adj = 0; for (let p = 0; p < PA.n; p++) if (!(PF.a[p] & DEAD)) live++;
-      for (const l of featPairs) adj += l.length;
-      return {pairs: PA.n, live, features: feats.length, packedBytes: live * 15 + adj * 4 + feats.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PG.bytes + PR.bytes + PF.bytes};
+      for (let f = 0; f < feats.length; f++) pairsOf(f, () => {adj++;});
+      return {pairs: PA.n, live, features: feats.length, packedBytes: live * 15 + adj * 4 + feats.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PG.bytes + PR.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes};
     }
     return {update, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => feats.length, pairs: () => PA.n};
   }
