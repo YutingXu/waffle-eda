@@ -12,7 +12,7 @@ const {resolve} = require("node:path");
 const app = resolve(__dirname, "../../app");
 const {appFileFrom} = require("../support/app-source-paths.cjs");
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
-for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
 
 const bootstrap = `
