@@ -9,7 +9,7 @@ const {appFileFrom} = require("../support/app-source-paths.cjs");
 const {nativeRoundTrip} = require(resolve(app,"../tests/support/native-cad.cjs"));
 const source = readFileSync(resolve(app,"translator-worker-modules.js"),"utf8");
 new Function(source)();
-for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "live-pour-client.js", "diagnostics.js",
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js",
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
 

@@ -60,5 +60,7 @@ assert.ok(out.pidp11.n > 0 && out.bench.n > 0, "both boards have findings: " + J
 assert.ok(out.pidp11.arrows + out.bench.arrows > 0, "pair titles with an arrow are covered: " + JSON.stringify(out));
 // An empty list, and the values a finding can carry that JSON would not keep.
 roundTrip([], "empty");
+// A finding's own "__proto__" field (structured clone keeps it as a field).
+roundTrip([JSON.parse('{"type":"width","title":"t","__proto__":{"a":1}}')], "own __proto__ field");
 roundTrip([{type: "width", title: "a ↔ b ↔ c", actual: -0, required: NaN, limit: undefined, at: [1, 2], otherAt: [1, 2, 3], subject: {nets: ["A"]}, warning: true, waived: null}], "odd values");
 console.log("ok - findings read back from their tables equal, with the same Problems rows: " + JSON.stringify(out));

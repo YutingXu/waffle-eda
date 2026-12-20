@@ -153,11 +153,14 @@ globalThis.WaffleMessages = (() => {
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
     } catch {return v.text;}
   }
-  // A finding's text, object and point for the view are read from the finding when the view reads them (it
-  // keeps a row for every finding and paints the few in view): accessors the rows share, which a write turns
-  // into the row's own field.
-  const rowField = (name, read) => ({enumerable:true, configurable:true, get() {return read(this);},
-    set(value) {Object.defineProperty(this, name, {value, writable:true, enumerable:true, configurable:true});}});
+  // A finding's text, object and point for the view are read from the finding when the view first reads them
+  // (it keeps a row for every finding and paints the few in view): accessors the rows share, which a read or a
+  // write turns into the row's own field. (The rows are made again once the module that formats design rule
+  // messages has loaded.)
+  const rowField = (name, read) => {
+    const own = (m, value) => (Object.defineProperty(m, name, {value, writable:true, enumerable:true, configurable:true}), value);
+    return {enumerable:true, configurable:true, get() {return own(this, read(this));}, set(value) {own(this, value);}};
+  };
   const TEXT_UNIT = new WeakMap();
   const ROW_FIELDS = {
     text:rowField("text", m => {const v = m.problem; return (v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, TEXT_UNIT.get(m));}),
@@ -197,12 +200,14 @@ globalThis.WaffleMessages = (() => {
     const C = K();
     if (!C) return [];
     const p = project(), unit = unitOf(), report = C.problemReport(p);
-    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length].join("|");
+    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length, !!globalThis.WaffleDRC?.message].join("|");
     if (problemCache.key === key && problemCache.project === p) return problemCache.rows;
     const prior = problemCache.project === p ? problemCache : null;
     if (!prior) {state.expandedPairs.clear(); state.selectedPair = null;}
     const names = (p?.documents || []).map(d => d.id + "\u0001" + d.name).join("\u0002");
-    if (rowCache?.unit !== unit || rowCache.names !== names || rowCache.project !== p) rowCache = {unit, names, project:p, active:new WeakMap(), waived:new WeakMap(), sources:new Map()};
+    const formats = !!globalThis.WaffleDRC?.message;
+    if (rowCache?.unit !== unit || rowCache.names !== names || rowCache.project !== p || rowCache.formats !== formats)
+      rowCache = {unit, names, project:p, formats, active:new WeakMap(), waived:new WeakMap(), sources:new Map()};
     const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), kept = rowCache;
     const inDomain = v => !state.domain || v.domain === state.domain;
     const all = state.domain || state.fab ? report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab)) : report.active;

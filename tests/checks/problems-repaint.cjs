@@ -146,4 +146,16 @@ test("the rows follow a change of unit and of a document's name", () => {
   assert.ok(M.problems().every((m, n) => m !== named[n] && m.problem === named[n].problem), "rows made again in the new unit");
 });
 
+test("a design rule finding's text is formatted once the module that formats it has loaded, whichever came first", () => {
+  const v = {...finding(9000), source: "drc", raw: {type: "clearance", actual: 0.1}, text: "Clearance: stored"};
+  Object.defineProperty(v, "objects", {get: () => [{doc: "b", id: "o9000"}]});
+  Object.defineProperty(v, "at", {get: () => []});
+  publish([v]);
+  assert.equal(M.problems()[0].text, "Clearance: stored", "the stored text while nothing formats it");
+  globalThis.WaffleDRC = {message: (raw, u) => "Clearance " + raw.actual + " " + u};
+  publish([v]);
+  assert.equal(M.problems()[0].text, "Clearance 0.1 mil", "formatted, in the unit");
+  delete globalThis.WaffleDRC;
+});
+
 console.log(passed + " problems-repaint tests passed");

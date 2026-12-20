@@ -178,8 +178,10 @@ globalThis.WaffleChecks = (() => {
   }
   // A DRC finding's Problems row. A board holds one for every finding, and most are only counted (check,
   // severity, document: plain fields), so its derived fields (key, objects, points, text, subject, measure, the
-  // other keys) are read from the finding when asked, through accessors the rows share. A row has the fields
-  // make() gives, in the same order, with the same values; one written to becomes a plain field.
+  // other keys) are read from the finding when first asked, through accessors the rows share, and are the row's
+  // own fields from then on, in their place among the others (a sort or a filter reads a row's fields many
+  // times; the rows never read hold their finding alone). A row has the fields make() gives, in the same
+  // order, with the same values; one written to becomes a plain field too.
   const NET_TITLE = /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/;
   // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
   const drcNet = x => x.net || (NET_KEYED.has(x.type) ? NET_TITLE.exec(x.title || "")?.[1] : null);
@@ -220,8 +222,10 @@ globalThis.WaffleChecks = (() => {
       {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"}; },
     keys: v => drcKeys(v.raw).keys
   };
-  const DRC_ACCESSORS = Object.fromEntries(Object.entries(DRC_FIELDS).map(([k, read]) => [k, {enumerable: k !== "keys", configurable: true,
-    get() { return read(this); }, set(value) { Object.defineProperty(this, k, {value, writable: true, enumerable: k !== "keys", configurable: true}); }}]));
+  const DRC_ACCESSORS = Object.fromEntries(Object.entries(DRC_FIELDS).map(([k, read]) => {
+    const own = (row, value) => (Object.defineProperty(row, k, {value, writable: true, enumerable: k !== "keys", configurable: true}), value);
+    return [k, {enumerable: k !== "keys", configurable: true, get() { return own(this, read(this)); }, set(value) { own(this, value); }}];
+  }));
   const present = val => val != null && val !== "";
   function fromDRC(x, doc) {
     if (!x || !x.type) return null;

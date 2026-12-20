@@ -30,6 +30,7 @@ load([
   "board-shape",
   "polygon-pour",
   "undo-store",
+  "finding-table",
   "live-pour-client",
   "adaptive-stats",
   "adaptive",
