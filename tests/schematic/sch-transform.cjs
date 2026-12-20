@@ -222,6 +222,19 @@ assert.ok(done > 1.5 * refusals, "most steps are carried out: " + done + " done,
     assert.ok(s.doc.items.find(i => i.id === "a").angle === 90 && A.sameGroups(before, groups(s)));
     assert.equal(found.length, routes, "carrying it out checks nothing again");
   }
+
+  // Aligned with many that have no way but the long one, the last still gets the one route it needs.
+  {
+    const s = sheet(), stuck = 16, ids = Array.from({length:stuck + 1}, (_, n) => "m" + n);
+    s.doc.grid = G;
+    s.doc.items.push(part("ruler", R, -10, 8, 90), ...ids.flatMap((id, n) => [part(id, R, 8 + 20 * n, 1, 90), part("to " + id, R, 14 + 20 * n, 3), wire("w " + id, [8 + 20 * n, 3], [12 + 20 * n, 3]),
+      ...walls((n < stuck ? maze : maze.slice(0, 1)).map(line => line.map(([x, y]) => [x + 20 * n, y]))).map(i => ({...i, id:id + " " + i.id}))]));
+    const before = groups(s);
+    found.length = 0;
+    const done = run(s.p, "align", {document_id:s.doc.id, ids:["ruler", ...ids], mode:"bottom"});
+    assert.deepEqual([done.moves.map(m => m.id), done.skipped], [ids.slice(-1), ids.slice(0, -1)]);
+    assert.ok(found.length <= 1200 && A.sameGroups(before, groups(s)), found.length + " routes");
+  }
   globalThis.WaffleAutoWire = Auto;
 }
 

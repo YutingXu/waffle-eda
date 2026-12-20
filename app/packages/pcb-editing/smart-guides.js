@@ -432,29 +432,35 @@ globalThis.WaffleGuides = (() => {
       return d;
     });
   }
+  const ROUTES = 1000;
   /**
    * Applies a plan in place; on a sheet attached wires follow, and an object whose move would change a net stays
    * where it is. opts.trial: leaves the document as it was, for apply(touched) to carry out.
    * -> {moves: those made, left: the ids that stayed, why: the first reason one did, apply}
    */
   function applyPlan(doc, defs, p, touched, {query = null, trial = false} = {}) {
-    const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null, routes = {}, units = new Map(), taken = [], left = [];
+    const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null, units = new Map(), taken = [], rest = [];
     for (const m of p.moves) {const key = m.unit ?? m.id; if (!units.has(key)) units.set(key, []); units.get(key).push(m);}
+    // How many wires each may route afresh: sets share one allowance, and each unit has its own part of ROUTES, so one
+    // that can't move uses up nobody else's.
+    const shared = {}, own = new Map([...units.values()].map(unit => [unit, {left: Math.min(200, Math.floor(ROUTES / units.size))}]));
     let done = null, why = "";
     // Takes the units that can move with those taken so far, halving a set that can't go whole.
     const take = list => {
       const steps = new Map([...taken, ...list].flat().map(m => [m.id, [m.dx, m.dy]])), items = doc.items.filter(i => steps.has(i.id));
-      const move = WaffleEditSelection.translation(doc, defs, items, {apart: true, query, routes, labels: p.labels});
+      const move = WaffleEditSelection.translation(doc, defs, items, {apart: true, query, routes: list.length > 1 ? shared : own.get(list[0]), labels: p.labels});
       const beforePolys = WE?.wireSnapshot?.(doc, defs, move.affected, query) || [];
       move.apply(item => steps.get(item.id));
       const refused = move.conflict();
       move.restore();
       if (!refused) {taken.push(...list); done = {move, items, beforePolys};}
       else if (list.length > 1) {const half = list.length >> 1; take(list.slice(0, half)); take(list.slice(half));}
-      else {why ||= refused; left.push(...list[0].map(m => m.id));}
+      else {why ||= refused; rest.push({unit: list[0], among: taken.length});}
     };
     if (units.size) take([...units.values()]);
-    const result = {moves: taken.flat(), left, why, apply(touched) {
+    // One left behind may have a place now that others have moved.
+    for (const one of rest.splice(0)) if (taken.length > one.among) take([one.unit]); else rest.push(one);
+    const result = {moves: taken.flat(), left: rest.flatMap(({unit}) => unit.map(m => m.id)), why, apply(touched) {
       if (!done) return;
       const {move, items, beforePolys} = done;
       move.settle(); move.finish();
