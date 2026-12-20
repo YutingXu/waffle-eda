@@ -155,8 +155,8 @@ globalThis.WaffleDRCPours = (() => {
             return;
           }
         }
-        for (const [u, v] of p.edges) {
-          const c = G.WaffleGeometry.closestSegments(u, v, a, b), d = Math.max(0, c.d - p.radius);
+        for (let e = 0, ne = K.sideCount(p); e < ne; e++) {
+          const c = G.WaffleGeometry.closestSegments(K.sideA(p, e), K.sideB(p, e), a, b), d = Math.max(0, c.d - p.radius);
           if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};
         }
       });

@@ -66,17 +66,17 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Alt+Shift+H` | Distribute horizontally | Something selected | Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts). |
 | `Alt+Shift+V` | Distribute vertically | Something selected | Distribute vertically. |
 | `Alt+G` | Align to grid | Something selected | Align to grid. |
-| `R` | Rotate anticlockwise | Selection can rotate, not routing, either while placing or while dragging | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
-| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, either while placing or while dragging | Rotate the other way while placing; routing conflict mode while routing. |
+| `R` | Rotate anticlockwise | Selection can rotate, not routing, while moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
+| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, while moving or placing objects | Rotate the other way while placing; routing conflict mode while routing. |
 | `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
-| `F` | Flip component to other side | On boards, outside 3D view, either something selected or while placing or while dragging | KiCad: F flips a part to the other side. In 3D, flip the view. |
+| `F` | Flip to other side | On boards, outside 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view. |
 | `Shift+H` | Mirror horizontally | On schematics, either something selected or while placing or while dragging | Figma: flip horizontal (schematic mirror X). |
 | `Shift+V` | Mirror vertically | On schematics, either something selected or while placing or while dragging | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
 | `V` | Select tool | Not routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
 | `H` | Pan tool | Always | Figma: H is the hand tool. |
-| `R` | Route | Not placing, not dragging | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
-| `W` | Route | Not placing, not dragging | Wire (both editors run the route tool). While routing, W chooses the track width. |
+| `R` | Route | Not placing, not moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
+| `W` | Route | Not placing, not moving or placing objects | Wire (both editors run the route tool). While routing, W chooses the track width. |
 | `P` | Place component | Not placing | Place a component from the library. |
 | `Shift+P` | Place polygon pour… | On boards, not placing | Boards: polygon pour. Sheets: power port. |
 | `Shift+P` | Place power port… | On schematics, not placing | Boards: polygon pour. Sheets: power port. |

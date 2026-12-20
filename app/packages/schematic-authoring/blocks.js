@@ -8,7 +8,7 @@ globalThis.WaffleBlocks = (() => {
   const v1Types=new Set(["part","track","via","pad","graphic","label"]);
   const rectangle=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
   const finitePoint=p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<1e8);
-  let gesture=null;
+  let gesture=null;   // capturing an area: {ctx, start}
 
   function validate(block) {
     const isV2 = block?.format==="waffle-block" && block.version===2;
@@ -179,7 +179,15 @@ globalThis.WaffleBlocks = (() => {
     ctx.edit(()=>store(ctx.project,copy),undefined,[{fields:["layoutBlocks"]}]);
     return copy;
   }
-  function arm(ctx,mode,values={}) {gesture={ctx,mode,...values};}
+  // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
+  function placement(project,doc,defs,block,mapping) {
+    const {items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
+    return {items,library,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
+      project.library.push(...library);
+      for(const i of items){A.moveItem(i,at[0],at[1]);doc.items.push(i);}
+      return items.map(i=>i.id);
+    }};
+  }
   // A banded dialog (the list grows with every capture): the two commands on the Blocks head, the stored blocks as
   // rows with Place and Export… as row actions, and import errors in the footer status.
   async function open(ctx) {
@@ -189,7 +197,7 @@ globalThis.WaffleBlocks = (() => {
     let dlg=null;
     const quiet=(label,run)=>K.button(label,{variant:"quiet",size:"sm",run});
     const capture=quiet("Capture area",()=>{
-      dlg.close();arm(ctx,"capture");ctx.info("Choose the first corner of the area to copy. Escape cancels.");
+      dlg.close();gesture={ctx};ctx.info("Choose the first corner of the area to copy. Escape cancels.");
     });
     const importBlock=quiet("Import block…",async()=>{
       try{
@@ -243,32 +251,25 @@ globalThis.WaffleBlocks = (() => {
     const r=footer(dlg);button(r,"Cancel",()=>dlg.close());
     primary(button(r,"Choose position",()=>{
       if(new Set(mapping.values()).size!==mapping.size){ctx.info("Each block net needs a separate destination.");say(dlg,"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net.");return;}
-      dlg.close();arm(ctx,"place",{block,mapping});ctx.info("Click to place the block’s top-left corner. Escape cancels.");
+      dlg.close();
+      try{ctx.placePlan(placement(ctx.project,ctx.doc,ctx.defs,block,mapping));}catch(error){ctx.info(error.message);return;}
+      ctx.info("Click to place the block’s top-left corner. Escape cancels.");
     }));show(dlg);
   }
   function canvasClick(point) {
     if(!gesture)return false;
     const g=gesture,{ctx}=g;
     try{
-      if(g.mode==="capture"){
-        if(!g.start){g.start=[...point];ctx.info("Choose the opposite corner. Only complete objects are copied.");return true;}
-        const block=capture(ctx.doc,ctx.defs,g.start,point,uniqueName(ctx.project,"Layout block"));
-        gesture=null;ctx.refresh();captureDialog(ctx,block);
-      }else{
-        const plan=prepare(ctx.project,g.block,point,g.mapping);
-        gesture=null;
-        ctx.edit(()=>{for(const d of plan.library)ctx.project.library.push(d);for(const i of plan.items)ctx.doc.items.push(i);},undefined,[{doc:ctx.doc,items:plan.items},{library:plan.library}]);
-        ctx.info("Placed "+g.block.name+" · "+plan.items.length+" objects");
-      }
+      if(!g.start){g.start=[...point];ctx.info("Choose the opposite corner. Only complete objects are copied.");return true;}
+      const block=capture(ctx.doc,ctx.defs,g.start,point,uniqueName(ctx.project,"Layout block"));
+      gesture=null;ctx.refresh();captureDialog(ctx,block);
     }catch(error){ctx.info(error.message);}
     return true;
   }
   function cancel(){const was=!!gesture;gesture=null;return was;}
   function overlay(cursor) {
-    const g=gesture;if(!g||!finitePoint(cursor))return null;
-    let a,b;if(g.mode==="capture"){if(!g.start)return null;a=g.start;b=cursor;}
-    else {a=cursor;b=[a[0]+g.block.size[0],a[1]+g.block.size[1]];}
-    const [x,y,x1,y1]=rectangle(a,b);
+    if(!gesture?.start||!finitePoint(cursor))return null;
+    const [x,y,x1,y1]=rectangle(gesture.start,cursor);
     return {kind:"graphic",layer:"Mechanical",width:.12,closed:true,points:[[x,y],[x1,y],[x1,y1],[x,y1]]};
   }
   return {open,canvasClick,cancel,overlay,capture,prepare,validate,find,store,netNames};

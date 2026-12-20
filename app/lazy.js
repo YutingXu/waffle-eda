@@ -7,6 +7,7 @@
 //   WaffleLazy.need("WaffleBOM")            -> Promise<WaffleBOM>  (array in, array out)
 //   WaffleLazy.has("WaffleBOM")             -> true when the global exists
 //   WaffleLazy.pending("WaffleBOM")         -> true while a load is in flight
+//   WaffleLazy.release("WaffleXSource")     -> lets a data-only module (a worker's source text) go; need() loads it again
 //   WaffleLazy.prefetch(["WaffleRouter"])   -> loads one module per idle period, never blocks
 //   WaffleLazy.forAction("bom","pcb")       -> globals an editor action needs, or null
 //   WaffleLazy.register("WaffleX",{scripts:["x.js"],css:["x.css"],deps:[]}, ["action-id"])
@@ -131,7 +132,7 @@ globalThis.WaffleLazy = (() => {
     // (validatorsFor), with the outputs that plot text, and on such a text's first draw.
     WaffleVectorize: {scripts: ["shared/geometry-graphics/vectorize.js"]},
     WafflePCBTextRich: {scripts: ["packages/pcb-editing/pcb-text-rich.js"], deps: ["WaffleVectorize", "WafflePCBText"]},
-    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"]},
+    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleStackup"]},
     WaffleFindSimilarDialog: {scripts: ["packages/editor-tools/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["packages/pcb-editing/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
     WafflePCBPours: {scripts: ["packages/pcb-pours/pcb-pours.js"], deps: ["WaffleBase64"]},
@@ -158,7 +159,7 @@ globalThis.WaffleLazy = (() => {
     WaffleLibraryImportDbLib: {scripts: ["packages/library/library-import-dblib.js"], deps: ["WaffleLibrary", "WaffleImport", "WaffleImportFormats", "WaffleReleasePreview", "WaffleXML", "WaffleUIKit"]},
     WaffleLibrarySourcesUI: {scripts: ["packages/library/library-sources.js", "packages/library/library-sources-ui.js"], deps: ["WaffleLibrary", "WaffleImportFormats", "WaffleCatalogue", "WaffleWorkerPool"]},
     WaffleSymbols: {scripts: ["packages/library/symbols.js"], css: ["packages/library/symbols.css"]},
-    WaffleBlocks: {scripts: ["packages/schematic-authoring/blocks.js"], deps:["WafflePlacement"]},
+    WaffleBlocks: {scripts: ["packages/schematic-authoring/blocks.js"], deps:["WafflePastePlan"]},
     WaffleStackupMaterials: {scripts: ["packages/pcb-stackup/stackup-materials.js"]},
     WaffleImpedance: {scripts: ["packages/impedance/impedance.js"], deps: ["WaffleStackupMaterials"]},
     WaffleRigidFlex: {scripts: ["packages/pcb-stackup/rigid-flex.js"], deps: ["WaffleRules"]},
@@ -353,7 +354,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCalculationDisplay: {scripts: ["packages/calculations/calculation-display.js"], deps: ["WaffleCalculationRecords"]},
     WaffleCalculationSheet: {scripts: ["packages/calculations/calculation-sheet.js"], css: ["packages/calculations/calculation-sheet.css"],
       deps: ["WaffleCalculations", "WaffleCalculationDisplay", "WaffleRules"]},
-    WaffleSwap: {scripts: ["packages/library/component-swap.js"]},
+    WaffleSwap: {scripts: ["packages/library/component-swap.js"], deps: ["WafflePCBEdit"]},
     WaffleExtensionPaletteDeclarations: {scripts:["shell/extension-host/extension-palette-declarations.js"]},
     WaffleExtensionPalette: {scripts:["shell/extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
     WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64"]},
@@ -671,6 +672,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleSwap"], "swap-components", "swap-components-origin", "swap-library", "swap-variant", "swap-variant-back", "swap-variant-pick");
   on(["WaffleSymbols"], "symbols");
   on(["WafflePCBEdit", "WaffleTeardrops"], "teardrops");
+  on({pcb: ["WafflePCBEdit"]}, "rotate-cw", "rotate-ccw");
   on(["WafflePCBEdit"], "flip-side", "flip-board", "lock", "unlock", "union-create", "union-break", "union-add", "snap-object", "snap-options", "hud");
   on({pcb: ["WafflePCBLayerBar"]}, "layer-controls");
   on({pcb: ["WafflePCBLayerBar", "WaffleViewConfig"]}, "view-config");
@@ -797,6 +799,18 @@ globalThis.WaffleLazy = (() => {
     }, e => { loads.delete(n); flight.span?.end("failed"); throw e; });
     loads.set(n, flight);
     return flight.promise;
+  }
+  // A module that only holds data, such as a worker's source text, can be let go once it is used: its global and
+  // script element go, and the next need() runs its script again (from the browser's cache).
+  function release(n) {
+    const m = MODULES[n];
+    if (!m || loads.has(n) || globalThis[n] == null) return false;
+    for (const src of m.scripts) {
+      scripts.delete(src); done.delete(src);
+      for (const s of doc()?.querySelectorAll?.("script[src]") || []) if (s.getAttribute("src") === src) s.remove();
+    }
+    delete globalThis[n];
+    return true;
   }
   let engineMissing = false;
   function need(names, options) {
@@ -1527,6 +1541,6 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

@@ -48,7 +48,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ...["left","right","up","down"].flatMap(d=>{const K=d[0].toUpperCase()+d.slice(1);
       return [[K,"cursor-"+d,"canvas"],["Shift+"+K,"cursor-"+d+"-10","canvas"]];}),
     ...G.deleteZoom,
-    ["L","flip-side","pcb && (moving || tool == place || dragging || view3d && selection)"],["L","view-config","pcb && !placing && !dragging && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Ctrl+F","flip-board","pcb && canvas"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
+    ["L","flip-side","pcb && (carrying || view3d && selection)"],["L","view-config","pcb && !placing && !carrying && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Ctrl+F","flip-board","pcb && canvas"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
     ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing"],["R","rotate","!moving"],["R","rotate-cw","moving && rotatable"],
     ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],["+","zoom-in"],["-","zoom-out"]
   ];
@@ -183,12 +183,12 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Alt+A","align-left","selection"],["Alt+D","align-right","selection"],["Alt+W","align-top","selection"],["Alt+S","align-bottom","selection"],
     ["Alt+H","align-hcenter","selection"],["Alt+V","align-vcenter","selection"],["Alt+Shift+H","distribute-h","selection"],["Alt+Shift+V","distribute-v","selection"],["Alt+G","align-grid","selection"],
     // Rotate and flip.
-    ["R","rotate-ccw","rotatable && !routing && (placing || dragging)"],["Shift+R","rotate-cw","rotatable && !routing && (placing || dragging)"],
+    ["R","rotate-ccw","rotatable && !routing && carrying"],["Shift+R","rotate-cw","rotatable && !routing && carrying"],
     ["Mod+R","rotate-ccw","rotatable && !routing"],["Mod+Shift+R","rotate-cw","rotatable && !routing"],
-    ["F","flip-side","pcb && !view3d && (selection || placing || dragging)"],
+    ["F","flip-side","pcb && !view3d && (selection || carrying)"],
     ["Shift+H","mirror-x","schematic && (selection || placing || dragging)"],["Shift+V","mirror-y","schematic && (selection || placing || dragging)"],
     // Tools: one letter each, as in Figma (V move, H hand).
-    ["V","select","!routing","Select"],["H","pan","","Hand (pan)"],["R","route","!placing && !dragging","Route"],["W","route","!placing && !dragging","Wire"],
+    ["V","select","!routing","Select"],["H","pan","","Hand (pan)"],["R","route","!placing && !carrying","Route"],["W","route","!placing && !carrying","Wire"],
     ["P","library","!placing","Place part"],["Shift+P","polygon-pour",PCB_IDLE,"Polygon pour"],["Shift+P","sch-power",SCH_IDLE,"Power port"],
     ["N","label",SCH_IDLE,"Net label"],["N","unrouted",PCB_IDLE,"Unrouted connections"],["T","sch-text",SCH_IDLE,"Text"],["T","label",PCB_IDLE,"Text (string)"],
     ["J","junction",SCH_IDLE,"Junction"],["B","sch-bus",SCH_IDLE,"Bus"],["Shift+V","via",PCB_IDLE,"Via"],["D","route-diffpair",PCB_IDLE,"Differential pair"],

@@ -9,12 +9,17 @@
 //   planVariant(doc, defs, id, defId, opts) switch to another footprint size (0402/0603/...)
 //   planLibrary(doc, defs, id, defId, opts) replace with another library part, same pin count
 //
+// Side and definition change together, through the shared transform and mirrored definitions (pcb-edit.js).
 // Boards keep their copper as it is: tracks stay put and the ratsnest follows the moved
 // pads (Altium's behaviour). Schematics stay connected: wire ends, labels and junctions at
 // moved pins follow them, with an elbow as when a part is dragged.
 globalThis.WaffleSwap = (() => {
   const A=()=>globalThis.Waffle;
   const round=v=>Math.round(v*1e6)/1e6+0;
+  const PE=()=>globalThis.WafflePCBEdit||(()=>{throw Error("Changing a component's side needs the PCB editing module.");})();
+  const sideOf=item=>item.layer==="Bottom"?"Bottom":"Top";
+  // The library's own definition behind a mirrored one.
+  const primaryDef=(d,defs)=>d?.mirrorOf&&defs?.get?defs.get(d.mirrorOf)||d:d;
   const geom=(def,kind,item)=>kind==="pcb"?A().resolveFootprint(def,item):def?.symbol;
   const terminals=(def,kind,item)=>{const g=geom(def,kind,item);return g?.pads||g?.pins||[];};
   const signature=(def,kind,item)=>terminals(def,kind,item).map(p=>String(p.number)).sort().join(",");
@@ -114,16 +119,15 @@ globalThis.WaffleSwap = (() => {
     }
     parts.sort(natural);
     const anchor=opts.anchor==="origin"?"origin":"centroid";
-    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,layer:p.layer,refAt:p.refAt,valueAt:p.valueAt,
+    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),refAt:p.refAt,valueAt:p.valueAt,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
-      const def=defs.get(p.def),q=places[(i+1)%parts.length],set={angle:q.angle};
+      const def=defs.get(p.def),q=places[(i+1)%parts.length],set={angle:q.angle},flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
-      else{const r=A().rotate(localCentre(def,kind,p),q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
-      if(kind==="pcb"&&opts.side!==false&&(q.layer||"Top")!==(p.layer||"Top"))set.layer=q.layer??null;
+      else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
       if(opts.text){set.refAt=q.refAt?q.refAt.slice():null;set.valueAt=q.valueAt?q.valueAt.slice():null;}
-      ops.push({doc:doc.id,id:p.id,set});
+      ops.push({doc:doc.id,id:p.id,...(flips&&{side:q.side}),set});
       if(kind==="schematic")moves.push(...pinMoves(p,def,kind,set));
     });
     // Schematic wiring (opts.wiring): "follow" drags wire ends with the pins and fails
@@ -176,11 +180,11 @@ globalThis.WaffleSwap = (() => {
   // with the same pad numbers. Two-pad chip families include standard sizes not yet in
   // the library; they are created when chosen.
   function variants(doc,defs,id){
-    const part=doc.items.find(i=>i.id===id&&i.kind==="part"),def=part&&defs.get(part.def);
+    const part=doc.items.find(i=>i.id===id&&i.kind==="part"),def=part&&primaryDef(defs.get(part.def),defs);
     if(!def?.footprint)return [];
     const sig=signature(def,"pcb"),name=fpName(def),code=codeOf(name),fam=familyOf(name),out=[];
     for(const d of defs.values()){
-      if(!d.footprint||signature(d,"pcb")!==sig)continue;
+      if(!d.footprint||primaryDef(d,defs)!==d||signature(d,"pcb")!==sig)continue;
       const n=fpName(d),c=codeOf(n),family=!!(code&&c&&familyOf(n)===fam);
       out.push({id:d.id,name:d.name,footprint:n,code:family?c:null,family,current:d.id===def.id,synthetic:false});
     }
@@ -200,8 +204,8 @@ globalThis.WaffleSwap = (() => {
     return fam[(at+dir+fam.length)%fam.length].id;
   }
   function resolveDef(doc,defs,id,defId){
-    if(defs.has(defId))return {def:defs.get(defId),added:null};
-    const part=doc.items.find(i=>i.id===id),def=defs.get(part?.def),code=/@(\d{4})$/.exec(defId)?.[1];
+    if(defs.has(defId))return {def:primaryDef(defs.get(defId),defs),added:null};
+    const part=doc.items.find(i=>i.id===id),def=primaryDef(defs.get(part?.def),defs),code=/@(\d{4})$/.exec(defId)?.[1];
     if(def&&code&&CHIP[code]&&baseId(defId)===baseId(def.id)&&def.footprint?.pads.length===2){const made=synthesize(def,code);return {def:made,added:made};}
     return {def:null,added:null};
   }
@@ -240,14 +244,14 @@ globalThis.WaffleSwap = (() => {
     }
     return {ops,wires};
   }
-  // Parts that follow: the part, other ids given in opts.ids with the same def, and with
+  // Parts that follow: the part, other ids given in opts.ids with the same def (on either side), and with
   // opts.project, linked parts (same link and def) in other documents.
-  function targets(doc,part,opts){
+  function targets(doc,defs,part,opts){
     const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),out=[];
-    const links=new Set();
-    for(const i of doc.items)if(ids.has(i.id)&&i.kind==="part"&&i.def===part.def){out.push(i);if(i.link)links.add(i.link);}
+    const links=new Set(),def=primaryDef(defs.get(part.def),defs),same=i=>i.kind==="part"&&primaryDef(defs.get(i.def),defs)===def;
+    for(const i of doc.items)if(ids.has(i.id)&&same(i)){out.push(i);if(i.link)links.add(i.link);}
     if(opts.project&&opts.linked!==false)for(const d of docs)for(const i of d.items)
-      if(i.kind==="part"&&i.def===part.def&&i.link&&links.has(i.link)&&!out.includes(i))out.push(i);
+      if(same(i)&&i.link&&links.has(i.link)&&!out.includes(i))out.push(i);
     return {docs,items:out};
   }
   // Switch a placed component (and optionally its linked counterpart) to another named footprint
@@ -262,13 +266,7 @@ globalThis.WaffleSwap = (() => {
     const current=A().placedFootprint(defs,part,doc);
     if(current&&String(current.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase())
       return fail(part.ref+" already uses "+target.name+".");
-    const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),items=[];
-    const links=new Set(),canon=def.mirrorOf||def.id;
-    const sameDef=item=>{const d=defs.get(item.def);return d&&(d.id===canon||d.mirrorOf===canon);};
-    for(const i of doc.items)if(ids.has(i.id)&&i.kind==="part"&&sameDef(i)){items.push(i);if(i.link)links.add(i.link);}
-    if(opts.project&&opts.linked!==false)for(const d of docs)for(const i of d.items)
-      if(i.kind==="part"&&sameDef(i)&&i.link&&links.has(i.link)&&!items.includes(i))items.push(i);
-    const ops=[];
+    const {docs,items}=targets(doc,defs,part,opts),ops=[];
     for(const d of docs){
       for(const item of items){
         if(!d.items.includes(item))continue;
@@ -287,13 +285,13 @@ globalThis.WaffleSwap = (() => {
   }
   function planVariant(doc,defs,id,defId,opts={}){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
-    const from=defs.get(part.def),placed=Waffle.placedFootprint(defs,part,doc);if(!placed)return fail(part.ref+" has no footprint.");
+    const from=primaryDef(defs.get(part.def),defs),placed=Waffle.placedFootprint(defs,part,doc);if(!placed)return fail(part.ref+" has no footprint.");
     const {def:target,added}=resolveDef(doc,defs,id,defId);
     if(!target?.footprint)return fail("Footprint "+defId+" is not available.");
     if(target.footprint.pads.length!==placed.pads.length)return fail(fpName(target)+" has a different pad count.");
     if(target.id===from.id)return fail(part.ref+" already uses "+fpName(target)+".");
     const all=new Map(defs);if(added)all.set(added.id,added);
-    const {docs,items}=targets(doc,part,opts),edit=retarget(docs,all,items,target,false);
+    const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,all,items,target,false);
     if(edit.error)return fail(edit.error);
     const refs=[...new Set(items.map(i=>i.ref))];
     return {ok:true,action:"variant",ops:edit.ops,wires:edit.wires,addDefs:added?[added]:[],def:target.id,
@@ -301,7 +299,6 @@ globalThis.WaffleSwap = (() => {
   }
 
   // ------------------------------------------------------------ library replacement
-  const primaryDef=(d,defs)=>d?.mirrorOf&&defs?.get?defs.get(d.mirrorOf)||d:d;
   const isPlaceableDef=(d,defs)=>{
     const p=primaryDef(d,defs);
     return globalThis.WaffleLibraryStore?.isPlaceable?WaffleLibraryStore.isPlaceable(p):String(p?.state||"").trim().toLowerCase()!=="obsolete";
@@ -311,7 +308,7 @@ globalThis.WaffleSwap = (() => {
     return globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(p):(p?.name||p?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
   };
   function libraryCandidates(doc,defs,id){
-    const part=doc.items.find(i=>i.id===id&&i.kind==="part"),def=part&&defs.get(part.def);if(!def)return [];
+    const part=doc.items.find(i=>i.id===id&&i.kind==="part"),def=part&&primaryDef(defs.get(part.def),defs);if(!def)return [];
     const n=terminals(def,doc.kind).length,out=[];
     for(const d of defs.values())if(d.id!==def.id&&!d.mirrorOf&&isPlaceableDef(d,defs)&&geom(d,doc.kind)&&terminals(d,doc.kind).length===n)
       out.push({id:d.id,name:d.name,footprint:fpName(d),category:d.category||"",exact:signature(d,doc.kind)===signature(def,doc.kind)});
@@ -319,18 +316,19 @@ globalThis.WaffleSwap = (() => {
   }
   function planLibrary(doc,defs,id,defId,opts={}){
     const part=doc.items.find(i=>i.id===id&&i.kind==="part");if(!part)return fail("Select a component.");
-    const from=defs.get(part.def),target=defs.get(defId);
+    const from=defs.get(part.def),target=primaryDef(defs.get(defId),defs);
     if(!target||!geom(target,doc.kind))return fail("That part has no "+(doc.kind==="pcb"?"footprint":"symbol")+".");
     if(!isPlaceableDef(target,defs))return fail(obsoleteMessage(target,defs));
     if(terminals(target,doc.kind).length!==terminals(from,doc.kind).length)return fail(target.name+" has a different pin count.");
-    const {docs,items}=targets(doc,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true);
+    const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true);
     if(edit.error)return fail(edit.error);
     return {ok:true,action:"library",ops:edit.ops,wires:edit.wires,addDefs:[],def:target.id,
       message:[...new Set(items.map(i=>i.ref))].join(", ")+": "+from.name+" → "+target.name+"."};
   }
 
   // ------------------------------------------------------------ apply
-  // Performs a plan on a project ({documents, library}). null in a `set` removes the field.
+  // Performs a plan on a project ({documents, library}). null in a `set` removes the field; an op with a `side`
+  // puts a board part on that side, at the angle and place in its `set`.
   // touched (optional): a list that receives what the call changed, as the undo journal's hints.
   function apply(project,plan,touched){
     if(!plan?.ok)return project;
@@ -339,9 +337,21 @@ globalThis.WaffleSwap = (() => {
     const find=(docId,id)=>{
       const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return found(d,hit);
       for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return found(x,i);}return null;};
+    const flips=new Map();
+    for(const op of plan.ops)if(op.side){if(!flips.has(op.doc))flips.set(op.doc,[]);flips.get(op.doc).push({id:op.id,to:{side:op.side,...op.set}});}
+    for(const [id,moves] of flips){
+      const doc=docs.get(id),defs=new Map(project.library.map(d=>[d.id,d])),side=PE().placePlan(doc,defs,moves);
+      for(const item of PE().applyTransform(doc,project,side,defs))found(doc,item);
+      touched?.push({library:side.library},...(side.fields.length?[{doc,items:[],fields:side.fields}]:[]));
+    }
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
-      for(const [k,v] of Object.entries(op.set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
+      let set=op.set;
+      if(set.def&&docs.get(op.doc)?.kind==="pcb"){
+        const library=[],def=PE().definitionOn(docs.get(op.doc),project,project.library.find(d=>d.id===set.def),sideOf(item),library);
+        set={...set,def:def.id};if(library.length)touched?.push({library});
+      }
+      for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
     }
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}
     if(touched)for(const [doc,items] of owners)touched.push({doc,items:[...items]});
@@ -361,7 +371,7 @@ globalThis.WaffleSwap = (() => {
       ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched);ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":""));return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
-    const part=parts[0],same=parts.filter(p=>p.def===part.def).map(p=>p.id);
+    const part=parts[0],same=parts.map(p=>p.id);
     if(action==="swap-variant"||action==="swap-variant-back"){
       const next=nextVariant(doc,defs,part.id,action==="swap-variant-back"?-1:1);
       if(!next){ctx.info("No other sizes of "+fpName(defs.get(part.def))+" for "+part.ref+". Use Change footprint… for other footprints.");return false;}
@@ -374,9 +384,10 @@ globalThis.WaffleSwap = (() => {
         id=>commit(planVariant(doc,defs,part.id,id,{project,ids:same})),{verb:"Use footprint"});
     }
     if(action==="swap-library"){
+      const also=targets(doc,defs,part,{ids:same}).items.length-1;
       const list=libraryCandidates(doc,defs,part.id);
       if(!list.length){ctx.info("No library parts with "+terminals(defs.get(part.def),doc.kind).length+" pins.");return false;}
-      return pick("Replace "+part.ref+(same.length>1?" and "+(same.length-1)+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
+      return pick("Replace "+part.ref+(also?" and "+also+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
         id=>commit(planLibrary(doc,defs,part.id,id,{project,ids:same})),{verb:"Replace",icon:"chip"});
     }
     return false;

@@ -131,7 +131,7 @@ globalThis.WaffleKeymap = (() => {
     busRouting:s=>!!s.busRouting,
     selection:s=>!!s.selected||s.selectionCount>0,"selection.count":s=>s.selectionCount??(s.selected?1:0),
     tuning:s=>!!s.tuning&&typeof s.tool==="string"&&s.tool.startsWith("length-tune"),
-    rotatable:s=>!!s.rotatable,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,dragging:s=>!!s.dragging,
+    rotatable:s=>!!s.rotatable,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,carrying:s=>!!s.carrying,dragging:s=>!!s.dragging,
     suggestion:s=>s.suggestion??!!globalThis.WaffleRouteSuggest?.visible?.(),suggestTab:s=>s.suggestTab??!!globalThis.WaffleRouteSuggest?.tabAccepts?.(),
     focus:s=>s.focus||"",
     true:()=>true,false:()=>false
@@ -218,7 +218,7 @@ globalThis.WaffleKeymap = (() => {
     routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
     rotatable:"selection can rotate","!rotatable":"nothing to rotate",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
-    suggestion:"route ghost shown",suggestTab:"Tab accepts the route ghost",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",
+    suggestion:"route ghost shown",suggestTab:"Tab accepts the route ghost",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",
     view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
   // Lists that run their own keymap commands (registerCommand `focus`).
@@ -281,7 +281,7 @@ globalThis.WaffleKeymap = (() => {
     ["make-row","Make row at pitch…","Edit"],["make-column","Make column at pitch…","Edit"],
     ["lasso-select","Lasso select","Edit",{short:"Lasso"}],["pin-swap","Interactive pin/gate swap","Tools",{when:"pcb",short:"Pin swap"}],
     ["gate-swap","Interactive gate (part) swap","Tools",{when:"pcb",short:"Gate swap"}],["swap-optimise","Automatic net/pin optimiser…","Tools",{when:"pcb",short:"Pin optimiser"}],
-    ["flip-side","Flip component to other side","Edit",{when:"pcb",short:"Flip side"}],["find-similar","Find similar objects…","Edit",{when:"pcb || schematic"}],
+    ["flip-side","Flip to other side","Edit",{when:"pcb",short:"Flip side"}],["find-similar","Find similar objects…","Edit",{when:"pcb || schematic"}],
     ["lock","Lock selection","Edit",{when:"pcb"}],["unlock","Unlock selection","Edit",{when:"pcb"}],
     ["union-create","Create union from selection","Edit",{when:"pcb"}],["union-add","Add selection to union","Edit",{when:"pcb"}],["union-break","Break union","Edit",{when:"pcb"}],
     ["flip-board","Flip board view","View",{when:"pcb",short:"Flip board"}],["hud","Toggle heads-up display","View",{when:"pcb"}],
@@ -557,7 +557,7 @@ globalThis.WaffleKeymap = (() => {
     ["PageUp","zoom-in-pointer"],["PageDown","zoom-out-pointer"],
     ["Shift+PageUp","zoom-in-pointer","!pcb"],["Shift+PageDown","zoom-out-pointer","!pcb"],
     ["Shift+PageUp","zoom-in-pointer-fine","pcb"],["Shift+PageDown","zoom-out-pointer-fine","pcb"],
-    ["L","flip-side","pcb && (moving || tool == place || dragging || view3d && selection)"],["L","view-config","pcb && !placing && !dragging && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
+    ["L","flip-side","pcb && (carrying || view3d && selection)"],["L","view-config","pcb && !placing && !carrying && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
     ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing"],
     ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],
     // ---- Altium chord pass (the Waffle Classic preset, keymap-presets.js, keeps the table from before it)
@@ -851,11 +851,12 @@ globalThis.WaffleKeymap = (() => {
     for(const kind of ["pcb","schematic"])for(const tool of tools)for(const count of [0,1,2])for(const rotatable of [false,true])
       for(const canvas of [false,true])for(const cursorAt of [false,true])for(const view3d of kind==="pcb"&&tool==="select"?[false,true]:[false]){
         const routing=tool==="route"||tool==="route-diffpair";
-        const state={kind,tool,interactive:!["select","pan"].includes(tool),selected:count>0,selectionCount:count,rotatable,canvas,cursorAt,view3d,
+        const carrying=["place","move-object","paste"].includes(tool);
+        const state={kind,tool,carrying,interactive:!["select","pan"].includes(tool),selected:count>0,selectionCount:count,rotatable,canvas,cursorAt,view3d,
           canProperties:kind==="pcb"?routing||tool==="via":["place","label"].includes(tool),tuning:tool==="length-tune",documentId:"d",__assume:true,
           dragging:false,sticky:false,suggestion:false,suggestTab:false,busRouting:false};
         samples.push(state);
-        if(tool==="select"&&!view3d&&count>0&&!rotatable)samples.push({...state,dragging:true},{...state,dragging:true,sticky:true});
+        if(tool==="select"&&!view3d&&count>0)samples.push({...state,carrying:true,sticky:true},{...state,carrying:true,dragging:true},{...state,carrying:true,dragging:true,sticky:true});
         if(routing&&canvas&&kind==="pcb")samples.push({...state,suggestion:true},{...state,suggestion:true,suggestTab:true});
         if(tool==="route"&&kind==="pcb")samples.push({...state,busRouting:true});
       }
@@ -901,12 +902,13 @@ globalThis.WaffleKeymap = (() => {
   // ---------------------------------------------------------------- queries
   const IDLE={};
   for(const kind of ["pcb","schematic","drawing","panel"])IDLE[kind]={kind,tool:"select",interactive:false,selected:true,selectionCount:2,rotatable:false,canvas:true,cursorAt:false,canProperties:false,documentId:"d",suggestion:false,suggestTab:false};
-  // A menu action may be implemented by a command with its own (namespaced) id.
-  function hintKey(action,kind="schematic"){
+  // A menu action may be implemented by a command with its own (namespaced) id. state: what differs from an idle
+  // editor with a selection, for a key that is bound only then.
+  function hintKey(action,kind="schematic",state){
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
-    const s=IDLE[kind]||IDLE.schematic;
+    const s={...(IDLE[kind]||IDLE.schematic),...state};
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){
@@ -924,7 +926,7 @@ globalThis.WaffleKeymap = (() => {
     }
     return "";
   }
-  const hintFor=(action,kind)=>display(hintKey(action,kind));
+  const hintFor=(action,kind,state)=>display(hintKey(action,kind,state));
   // Parameterized menu entries and menu-only commands can have their own bindings.
   function menuHintKey(button,kind){
     const {action,powerNet}=button.dataset;

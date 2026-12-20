@@ -60,6 +60,7 @@ globalThis.WaffleContextMenu = (() => {
   // refusal (keymap.js NEEDS). `borrowed`: the entry does something else than its action, so it shows no key.
   const net = ctx => !!ctx.net;
   const EDIT = [SEP, ["Cut", "cut"], ["Copy", "copy"], ["Duplicate", "duplicate"], ["Delete", "delete"]];
+  const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ["Rotate selection", "rotate"]];
   // Git (blame.js): who changed the object under the pointer, every change listed.
   const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
   // Filter panel (query.js): the query that matches this object and objects like it.
@@ -103,8 +104,7 @@ globalThis.WaffleContextMenu = (() => {
       SEP,
       ["Lock", "lock", {kind:"pcb", when:ctx => !ctx.item.locked}],
       ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item.locked}],
-      ["Flip to other side", "flip-side", {kind:"pcb"}],
-      ["Rotate selection", "rotate"],
+      ...TURN,
       ["Mirror horizontally", "mirror-x", {kind:"schematic"}],
       sub("Swap", [["Swap components", "swap-components"], ["Next footprint size", "swap-variant", {kind:"pcb"}], ["Change footprint…", "swap-variant-pick"],
         ["Replace component…", "swap-library"], ["Pin swap", "pin-swap", {when:hasAction}], ["Gate swap", "gate-swap", {when:hasAction}]]),
@@ -133,6 +133,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Timing vision", "timing-vision", {kind:"pcb", check:checked}],
       ["Fence selected…", "fence-selected", {kind:"pcb"}],
       ["Teardrops…", "teardrops", {kind:"pcb"}],
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     via: [
@@ -146,6 +147,7 @@ globalThis.WaffleContextMenu = (() => {
       FILTER,
       ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
       ["Fence selected…", "fence-selected", {kind:"pcb"}],
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     pour: [
@@ -162,6 +164,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
       ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
       FILTER,
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     frame: [
@@ -192,7 +195,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Rules…", "rules"], ["Run design rule check", "drc"], ["Clear DRC markers", "drc-clear"],
       ["DRC markers", "drc-markers", {check:checked}]
     ],
-    object: [...NET, FILTER, ["Rotate selection", "rotate"], ...EDIT, ...TAIL],
+    object: [...NET, FILTER, ...TURN, ...EDIT, ...TAIL],
     canvas: [
       ["Paste", "paste"],
       sub("Place", [
