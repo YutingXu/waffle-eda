@@ -4,9 +4,10 @@
 // catalogue starts a tool or moves the 2D view behind the 3D one. Then the 2D view flipped and turned: nudge,
 // keyboard cursor and marquee follow the screen. Last, what a 3D drag holds, and that 3D shows the document after it.
 const assert = require("node:assert/strict");
-const path = require("node:path");
+const fs = require("node:fs"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {appFile} = require("../support/app-source-paths.cjs");
+const {openProjectZIP, saveProjectZIP} = require("../support/browser-native-project.cjs");
 
 const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const DEF = {id: "d1", name: "R", prefix: "R", symbol: {pins: [], shapes: []}, footprint: {name: "R", pads: [
@@ -387,6 +388,31 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
       await open([part("a", 20, 20, {angle, layer: side})], ["a"], [def]); await open3D(); if (side === "Bottom") await turnView(90, -90); await flip?.();
       const s = await state(); assert.equal((s.items[0].layer || "Top") === side, !flip, s.status); assert.ok(await off() < .02, String(flip) + " " + await off());
     }
+  });
+
+  // The exports and the flips of this board are in tests/formats/mirrored-part-exports.cjs.
+  await check("a board saved by 0.8.7: models nobody placed are put right, the others stay, and an edit of a track is only that", async () => {
+    const dir = path.join(__dirname, "../fixtures/format-2/flipped-models"), files = new Map(fs.readdirSync(dir, {recursive: true}).filter(p => fs.statSync(path.join(dir, p)).isFile()).map(p => [p, new Uint8Array(fs.readFileSync(path.join(dir, p)))])), read = p => files.get(p);
+    files.set(WaffleImportSidecars.IGNORE, new TextEncoder().encode(WaffleImportSidecars.ignoreText));
+    const {name, bytes} = await WaffleProjectArchive.archive({...await WaffleProjectArchive.verifyClosure({manifestPath: "Flipped Models.waffle", read}), read});
+    const board = JSON.parse(new TextDecoder().decode(read("Board layout.wpcb")).split("\n")[0]).id;
+    const boxes = async () => Object.fromEntries(await page.evaluate(() => [...Waffle3D.viewers.values()][0].scene().parts.map(i => [i.ref, [...i.box].map(v => +v.toFixed(2) + 0)])));
+    const show = async file => {
+      await page.evaluate(() => { globalThis.Waffle3D?.close(); globalThis.__old = WaffleNavHost.project(); });
+      await openProjectZIP(page, file); await page.waitForFunction(() => WaffleNavHost.project() !== globalThis.__old);
+      await page.evaluate(id => WaffleNavHost.selectDocument(id), board); await page.waitForFunction(id => WaffleNavHost.doc()?.id === id, board); await open3D(); await drawn(); return boxes();
+    };
+    const rest = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project(), (k, v) => k === "width" && v === .3 ? .25 : v));
+    const want = {top: [10.6, 11.4], flipped: [22.27, 23.46], twice: [30.6, 31.4], hand: [42.6, 43.4], raised: [50.6, 51.4], snapped: [38.4, 39.4], wall: [40.6, 41.4], "lib-top": [12.6, 13.4], "lib-flipped": [22.6, 23.4]};
+    const across = b => Object.fromEntries(Object.keys(want).map(k => [k, [b[k][0], b[k][3]]]));
+    const first = await show({name, mimeType: "application/zip", buffer: Buffer.from(bytes)}); assert.deepEqual(across(first), want);
+    const was = await rest();
+    await page.evaluate(() => { const t = WaffleNavHost.doc().items.find(i => i.kind === "track"); WaffleNavHost.edit(() => { t.width = .3; }, "Track width", [t]); }); await drawn();
+    assert.equal((await state()).steps, 1); assert.equal(await rest(), was, "only the track"); assert.deepEqual(await boxes(), first);
+    for (const a of ["bom", "connectivity"]) { await act(a); await frame(); assert.equal((await state()).steps, 1, a); await key("Escape"); }
+    await act("undo"); await drawn(); assert.equal((await state()).steps, 0); assert.equal(await rest(), was); assert.deepEqual(await boxes(), first);
+    await act("redo"); assert.deepEqual(await show(await saveProjectZIP(page)), first, "saved and opened again");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.kind === "track").width), .3);
   });
 
   for (const [whose, own] of [["its footprint's", {}], ["its own", {bodies3d: BODY.footprint.bodies3d}]]) for (const angle of [0, 30]) await check("a flipped part keeps " + whose + " body over its pads, at " + angle + "°", async () => {
