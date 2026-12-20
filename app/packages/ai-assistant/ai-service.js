@@ -121,7 +121,12 @@ globalThis.WaffleAIProviders = (() => {
         const output = {status:"answered", text:redact(reply.text), citations:picked, tools:calls,
           ...(cited.length > picked.length && {citationsOmitted:cited.length - picked.length})};
         if (reply.suggestion !== undefined && decision.mayPropose?.(input.provider) === true) {
-          const {ops} = draft(reply.suggestion,{...context,selection});
+          let ops = [];
+          try { ({ops} = draft(reply.suggestion,{...context,selection})); }
+          catch (error) {
+            if (!error.code) throw error;
+            output.suggestionRefused = error.message; // the answer stands without it
+          }
           if (ops.length) {
             output.proposal = G.WaffleButter.proposal(context.project,"butter.ai.draft",ops);
             output.proposalRevision = initial.revision;
@@ -248,26 +253,13 @@ globalThis.WaffleAIProviders = (() => {
       fail("invalid_arguments", "The proposed value has the wrong type.");
     const result = {componentId,field}, ops = [];
     if (part[field] === value) return {result,ops};
-    const set = (item, name, after) => ({op:"set", target:"item", document:doc.id, id:item.id,
-      path:[name], ...(item[name] !== undefined ? {before:item[name]} : {}), after});
-    ops.push(set(part,field,value));
-    if (doc.kind === "schematic" && ["x","y","angle"].includes(field)) {
-      const model = G.Waffle, definition = project.library.find(entry => entry.id === part.def);
-      const pins = new Set(model.pins(part,definition,doc.kind).map(pin => model.pointKey(pin.at)));
-      const originals = new Map(doc.items.filter(item => item.kind === "wire" &&
-        [item.points[0],item.points.at(-1)].some(point => pins.has(model.pointKey(point))))
-        .map(item => [item.id,item]));
-      // A turn carries a power port or label sitting alone on a pin (Waffle.pinTags).
-      const defs = new Map(project.library.map(d => [d.id,d]));
-      if (field === "angle") for (const tag of model.pinTags(doc,defs,part)) originals.set(tag.id,tag);
-      const moved = model.transformPart(doc,{...part},definition,{[field]:value},
-        [...originals.values()].map(item => ({...item})),{defs});
-      for (const item of moved.slice(1)) {
-        const original = originals.get(item.id);
-        if (item.kind === "wire") ops.push(set(original,"points",item.points));
-        else ops.push(set(original,"x",item.x),set(original,"y",item.y));
-      }
-    }
+    if (["x","y","angle"].includes(field)) {
+      // Through the one writer, on a copy: what it changes is the proposal.
+      const after = {...doc, items:doc.items.map(item => ({...item}))};
+      try { G.WafflePCBEdit.placeAll(after,project,new Map([[part.id,{[field]:value}]]),new Map(project.library.map(d => [d.id,d]))); }
+      catch (error) { fail("invalid_arguments", error.message); }
+      ops.push(...G.WaffleProposal.diff({documents:[doc]},{documents:[after]}));
+    } else ops.push({op:"set", target:"item", document:doc.id, id:part.id, path:[field], ...(part[field] !== undefined ? {before:part[field]} : {}), after:value});
     return {result,ops};
   }
 

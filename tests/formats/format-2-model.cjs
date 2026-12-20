@@ -491,11 +491,128 @@ async function main() {
     }
   }
 
-  const release = M.manifest(root.manifest).releases[0];
-  const frozenRoot = M.parse(read(M.assetPath(release.snapshot)), {kind: "snapshot"});
-  const frozen = M.snapshot(frozenRoot);
-  assert.ok(frozen.members.some(member => member.fileKind === "pcb"));
-  assert.ok(verified.members.some(member => member.kind === "snapshot"));
+  // A board revision is its own setting, boardRevision.<id> {format, order, entry, packs}: the entry (root included) and
+  // the chunk packs it reads, deterministic gzip assets. The manifest stays 2.0, the packs are optional members of the
+  // closure, and the reader gives the packs beside the project, not in it.
+  {
+    const saved = M.manifest(root.manifest), entry = project.revisions[0];
+    const rows = [...root.manifest.records()].filter(row => row.kind === "projectSetting"), settings = rows.map(row => row.key);
+    assert.equal(root.manifest.header.formatVersion, "2.0", "revisions leave the manifest at 2.0");
+    assert.ok(settings.includes("boardRevision." + entry.id) && !settings.some(key => /^revision(s|Entries|Packs)$/.test(key)), settings.join());
+    const value = rows.find(row => row.key === "boardRevision." + entry.id).value;
+    assert.deepEqual([value.format, typeof value.order, value.entry.root], ["waffle-revision-2", "string", entry.root]);
+    assert.deepEqual(saved.project.revisions, [entry]);
+    assert.ok(!("revisionPacks" in saved.project) && !("revisionStore" in saved.project));
+    assert.equal(saved.releases.length, 0, "a new save writes no release snapshot");
+    const [pack] = saved.revisionPacks, path = M.assetPath(pack);
+    assert.deepEqual(saved.revisionPacksOf, {[entry.id]: [pack]});
+    assert.equal(pack.mediaType, "application/vnd.waffle.revision-chunks+gzip");
+    const member = verified.members.find(member => member.path === path);
+    assert.ok(member && !member.unavailable, "the closure holds the pack");
+    const bytes = root.assets.find(a => a.path === path).bytes;
+    assert.deepEqual([...bytes.subarray(0, 10)], [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255], "the model codec's deterministic gzip");
+    const chunks = M.revisionPackChunks(bytes, pack);
+    assert.deepEqual(Object.keys(chunks), Object.keys(project.revisionStore).sort(), "the pack holds every chunk the revision reaches");
+    const snap = WaffleRevisions.decode(chunks, entry.root);
+    assert.deepEqual(snap.files, WaffleRevisions.decode(project.revisionStore, entry.root).files, "the saved revision reads back as frozen");
+    // A snapshot is a project: its files pass the same closure verifier (its assets are the project's, by digest).
+    const snapRoot = M.parse(snap.files.get(snap.manifestPath), {kind: "project"});
+    const snapVersion = await C.verify(snapRoot, p => snap.files.get(p) ?? read(p), {verifyModel: bytes => bytes});
+    assert.ok(snapVersion.members.some(m => m.path.endsWith(".wpcb")) && snapVersion.members.every(m => !m.unavailable));
+    // Every asset and model its files name is a member of the project's closure while the revision exists.
+    assert.ok(entry.assets.length > 0, "the fixture's revision names assets");
+    for (const ref of entry.assets) assert.ok(verified.members.some(m => m.path.endsWith(ref.sha256) || m.path.includes(ref.sha256)), "the closure keeps " + ref.sha256);
+    for (const damaged of [bytes.slice(0, -1), Uint8Array.from([...bytes].map((b, i) => i === 40 ? b ^ 1 : b))])
+      assert.throws(() => M.revisionPackChunks(damaged, pack), /does not match/);
+    // A missing or damaged pack leaves the version as it is and the member marked, never the project refused.
+    for (const [why, swap] of [["missing", () => null], ["damaged", raw => Uint8Array.from(raw, (b, i) => i === 40 ? b ^ 1 : b)]]) {
+      const changed = await C.verify(root.manifest, p => p === path ? swap(read(p)) : read(p), {verifyModel: bytes => bytes});
+      assert.equal(changed.sha256, verified.sha256, why + ": the version is the same");
+      assert.equal(changed.members.find(m => m.path === path).unavailable, why);
+    }
+    const skipped = C.steps(root.manifest, {skipOptional: true});
+    let state = skipped.next();
+    while (!state.done) {
+      assert.notEqual(state.value.ref.path, path, "skipOptional reads no pack");
+      const {model} = state.value;
+      state = skipped.next(model ? {length: model.length, sha256: F.sha256(model)} : read(state.value.ref.path));
+    }
+    assert.equal(state.value.sha256, verified.sha256, "the same version without reading the packs");
+    // Tolerant reading: a format tag, a status or a pack media type this build does not know, or more revisions than it
+    // reads, leave those revisions unavailable with the reason, and every save writes their records back as they are.
+    const row = rows.find(row => row.key === "boardRevision." + entry.id);
+    for (const [why, value, reason] of [
+      ["tag", {...row.value, format: "waffle-revision-9"}, /newer Waffle \(waffle-revision-9\)/],
+      ["v1", {...row.value, format: "waffle-revision-1"}, /\(waffle-revision-1\)/],
+      ["status", {...row.value, entry: {...row.value.entry, status: "approved"}}, /status approved is from a newer Waffle/],
+      ["media", {...row.value, packs: [{...row.value.packs[0], mediaType: "application/vnd.waffle.revision-chunks+zstd"}]}, /newer Waffle reads/],
+    ]) {
+      const future = F.edit(root.manifest, {put: [{...row, value}]}), got = M.manifest(future);
+      assert.equal(got.project.revisions, undefined, why);
+      assert.match(got.project.revisionsUnavailable[0].reason, reason, why);
+      assert.equal(got.project.revisionsUnavailable[0].letter, entry.letter);
+      assert.ok((await C.verify(future, read, {verifyModel: bytes => bytes})).sha256, why + ": the project opens");
+      const kept = M.manifestEdits(future, {...got.project, name: got.project.name, notes: "x"});
+      assert.ok(!kept.remove.includes(row.id) && !kept.put.some(r => r.id === row.id), why + ": an edit keeps the record as it is");
+      assert.throws(() => WaffleRevisions.newFrom({...got.project, revisionStore: {}}, null, {letter: entry.letter, replaceDraft: true}), /already exists/, why + ": its letter stays taken");
+    }
+    const many = F.edit(root.manifest, {put: Array.from({length: 501}, (_, i) => ({...row, id: "r" + i, key: "boardRevision.x" + i,
+      value: {...row.value, order: String(i).padStart(4, "0"), entry: {...row.value.entry, id: "x" + i, letter: "L" + i}}}))});
+    const crowd = M.manifest(many).project;
+    assert.deepEqual([crowd.revisions.length, crowd.revisionsUnavailable.length], [500, 2], "more than 500: the rest are unavailable");
+    // A value that is no record at all (a string, a number, null) is damage, not a newer Waffle's.
+    for (const garbage of ["text", 7, null]) {
+      const got = M.manifest(F.edit(root.manifest, {put: [{...row, value: garbage}]})).project;
+      assert.match(got.revisionsUnavailable[0].reason, /damaged/, JSON.stringify(garbage));
+    }
+    // The records this build cannot read come from the saved manifest, never from the project: a project that drops,
+    // forges or doubles them changes nothing (review 2, P1).
+    {
+      const future = F.edit(root.manifest, {put: [{...row, value: {...row.value, format: "waffle-revision-9"}}]}), got = M.manifest(future).project;
+      for (const unavailable of [[], [{key: "boardRevision.Z", value: {format: "waffle-revision-2", order: "z", entry: {id: "Z", letter: "Z", status: "released", root: "0".repeat(32)}, packs: []}}],
+        [...got.revisionsUnavailable, {...got.revisionsUnavailable[0], key: "boardRevision.forged"}]]) {
+        const edit = M.manifestEdits(future, {...got, notes: "x", revisionsUnavailable: unavailable});
+        assert.ok(!edit.remove.includes(row.id) && !edit.put.some(r => r.key?.startsWith("boardRevision.")), "the saved records stay, and none is added");
+      }
+    }
+    // A revision's bad pack reference harms only that revision: another revision's reference to the same pack stays in
+    // the closure (review 2, P2).
+    {
+      const other = {...row, id: "other-row", key: "boardRevision.other", value: {...row.value, order: "zz", entry: {...row.value.entry, id: "other", letter: "Z"}}};
+      const wrong = {...row, value: {...row.value, packs: [{...row.value.packs[0], byteLength: row.value.packs[0].byteLength + 1}]}};
+      for (const rows of [[wrong, other], [other, wrong]]) {
+        const both = F.edit(root.manifest, {put: rows}), refs = M.dependencies(both);
+        assert.ok(refs.some(r => r.path === M.assetPath(row.value.packs[0])), "the shared pack stays a member");
+        const checked = await C.verify(both, read, {verifyModel: bytes => bytes});
+        assert.ok(!checked.members.find(m => m.path === M.assetPath(row.value.packs[0])).unavailable, "and reads by its digest");
+        const got = M.manifest(both);
+        assert.throws(() => M.revisionPackChunks(read(M.assetPath(row.value.packs[0])), got.revisionPacksOf[entry.id][0]), /does not match/, "the wrong length is that revision's");
+        M.revisionPackChunks(read(M.assetPath(row.value.packs[0])), got.revisionPacksOf.other[0]);
+      }
+    }
+    // Packs: any valid gzip stream reads (another compressor's header fields), and a truncated one is damaged.
+    {
+      const zlib = require("node:zlib"), bytes = read(M.assetPath(row.value.packs[0]));
+      const plain = zlib.gunzipSync(bytes), other = zlib.gzipSync(plain, {level: 1});
+      const named = Buffer.concat([other.subarray(0, 3), Buffer.from([8]), other.subarray(4, 10), Buffer.from("name\0"), other.subarray(10)]);
+      for (const stream of [other, named])
+        assert.deepEqual(M.revisionPackChunks(stream, {sha256: F.sha256(stream), byteLength: stream.length, mediaType: "application/vnd.waffle.revision-chunks+gzip"}),
+          M.revisionPackChunks(bytes, row.value.packs[0]));
+      const cut = bytes.slice(0, bytes.length - 20);
+      assert.throws(() => M.revisionPackChunks(cut, {sha256: F.sha256(cut), byteLength: cut.length, mediaType: "application/vnd.waffle.revision-chunks+gzip"}), /damaged/);
+    }
+  }
+  // A release an older Waffle saved with its own frozen copy reads as its letter only and stays as it is.
+  {
+    const dir = require("node:path").join(__dirname, "../fixtures/format-2/instrument"), fs = require("node:fs");
+    const legacy = M.parse(fs.readFileSync(dir + "/Instrument.waffle")), read = M.manifest(legacy);
+    assert.deepEqual(M.releaseDescriptors(read.releases).map(r => r.letter), ["A"]);
+    assert.deepEqual([read.project.revisions, read.revisionPacks], [undefined, []]);
+    const frozen = M.snapshot(M.parse(fs.readFileSync(dir + "/" + M.assetPath(read.releases[0].snapshot)), {kind: "snapshot"}));
+    assert.ok(frozen.members.some(member => member.fileKind === "pcb"));
+    const edit = M.manifestEdits(legacy, {...read.project, revision: {...read.project.revision, notes: "edited"}});
+    assert.ok(edit.put.every(row => row.kind === "projectSetting") && !edit.remove.length, "an edit keeps the release row as it is");
+  }
   const working = root.files.find(member => member.file === board);
   {
     const library = root.files.find(member => member.file.header.kind === "library");
@@ -528,7 +645,7 @@ async function main() {
   files.set(working.path, F.serialize(current));
   const moved = await C.verify(root.manifest, read, {verifyModel: bytes => bytes});
   assert.notEqual(moved.sha256, verified.sha256);
-  for (const member of frozen.members) assert.equal(F.sha256(read(member.path)), member.sha256);
+  for (const pack of M.manifest(root.manifest).revisionPacks) assert.equal(F.sha256(read(M.assetPath(pack))), pack.sha256, "a working edit leaves the chunk pack as it is");
   const futureRef = {kind: "document", id: "wave", docKind: "waveform", name: "Scope", path: "Scope.wwave"};
   const futureManifest = F.create({...root.manifest.header, formatVersion: "2.1"}, [...root.manifest.records(), futureRef]);
   const opaqueBytes = utf8('{"kind":"waveform","formatVersion":"2.1","id":"wave"}\n{"kind":"trace","id":"future"}\n');

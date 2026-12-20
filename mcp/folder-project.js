@@ -24,8 +24,11 @@ globalThis.WaffleMCPFolder = (() => {
     const docs = manifest.members.filter(ref => DOCS.has(ref.kind) || ref.kind === "opaque").map(ref =>
       ref.kind === "opaque" ? {...ref, kind: ref.fileKind, read_only: true} : ref);
     if (full) {
-      opened.cursor = C.steps(root, {
+      // A revision's chunk packs are read only when a command reads a revision (revisionPack below).
+      opened.cursor = C.steps(root, {skipOptional: true,
         onNative(file, ref) { files.set(ref.path, file); },
+        // A member of a kind this build does not know: its bytes, which a revision's snapshot carries as they are.
+        onOpaque(ref, raw) { (opened.opaque ||= new Map()).set(ref.path, Uint8Array.from(raw)); },
         onBinding(binding) { opened.bindings.push(binding); },
       });
       return next(opened.cursor.next());
@@ -135,8 +138,35 @@ globalThis.WaffleMCPFolder = (() => {
       ...(formatDiagnostics.length && {format_diagnostics:formatDiagnostics}),
       ...(opened.unreadable?.length && {import_notes:opened.unreadable.map(lost => globalThis.WaffleImportSidecars.unreadableNote(lost).text)}),
       opaque_documents: manifest.members.filter(ref => ref.kind === "opaque").map(({id, fileKind, name}) => ({id, kind: fileKind, name, read_only: true})),
+      ...(manifest.revisionPacks.length && {revision_packs: manifest.revisionPacks.map(ref => ({...ref, path: M.assetPath(ref)}))}),
+      ...(revisionAssetPaths().length && {revision_assets: revisionAssetPaths()}),
       ...(version && {members: opened.members.map(({path, sha256}) => [path, sha256]),
         manifest_sha256: F.sha256(F.serialize(opened.root))})}, JSON.stringify(result)];
+  }
+  // The frozen revisions' chunk packs, read on demand (automation.py revision_store): one pack per call, checked against
+  // the manifest's reference. Their chunks wait in revisionStore until the session adopts them (headless.js
+  // adopt_revision_store); the chunks each pack holds stay as packIndex, which the folder writer plans against.
+  // missing: the host could not read the pack. A missing or damaged pack leaves the revisions that read it unavailable
+  // (opened.unavailable, which the session adopts), never the project.
+  function revisionPack({sha256, missing}, body) {
+    const ref = opened?.manifest.revisionPacks.find(pack => pack.sha256 === sha256);
+    if (!ref) throw Error("The saved project lists no such revision chunk pack.");
+    let chunks;
+    try { if (missing || body == null) throw Error("missing"); chunks = M.revisionPackChunks(bytes(body), ref); }
+    catch {
+      const reason = typeof missing === "string" ? missing : missing || body == null ? "missing" : "damaged";
+      opened.packIndex ||= [];
+      for (const [id, refs] of Object.entries(opened.manifest.revisionPacksOf)) if (refs.some(r => r.sha256 === sha256)) {
+        const r = opened.manifest.project.revisions.find(x => x.id === id);
+        (opened.unavailable ||= []).push({id, letter: r?.letter, reason: "its frozen copy (assets/" + sha256.slice(0, 12) + "…) is " + reason +
+          ". Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
+      }
+      return [{chunks: 0, unavailable: reason}];
+    }
+    const hashes = Object.keys(chunks);
+    opened.revisionStore = Object.assign(opened.revisionStore || {}, chunks);
+    opened.packIndex = [...(opened.packIndex || []).filter(pack => pack.ref.sha256 !== sha256), {ref, hashes}];
+    return [{chunks: hashes.length}];
   }
 
   // After the native transaction, only installed bytes with their actual
@@ -219,7 +249,19 @@ globalThis.WaffleMCPFolder = (() => {
     return [{}, JSON.stringify(project)];
   }
 
-  const actions = {start, feed, owner, project, refresh, version:()=>({source_sha256:opened?.version}),
+  // The assets and models only a revision names: read with its packs (automation.py revision_store), so a revision
+  // whose asset is gone is unavailable rather than restored with a reference the project cannot find.
+  function revisionAssetPaths() {
+    const paths = new Set();
+    for (const r of opened?.manifest.project.revisions || []) for (const a of r.assets || []) paths.add(a.mediaType === "model/step" ? M.modelPath(a) : M.assetPath(a));
+    return [...paths].sort();
+  }
+  function revisionAsset({path}) {
+    for (const r of opened?.manifest.project.revisions || []) if ((r.assets || []).some(a => (a.mediaType === "model/step" ? M.modelPath(a) : M.assetPath(a)) === path))
+      (opened.unavailable ||= []).push({id: r.id, letter: r.letter, reason: "an asset it names (" + path.slice(0, 19) + "…) is missing. Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
+    return [{missing: path}];
+  }
+  const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
     read_rules: readRules, export_provenance: exportProvenance, initial, template};
   function run(args, body) {
     const action = actions[args.action];

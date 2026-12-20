@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise real MCP query receipts, project grants, refusals and revocation."""
+import json
 from pathlib import Path
 import runpy
 import tempfile
@@ -8,7 +9,7 @@ from time import monotonic
 import sys as _test_sys
 from pathlib import Path as _TestPath
 _test_sys.path.insert(0, str((_TestPath(__file__).resolve().parent / "../support").resolve()))
-from native_sample import authored_files, write_design
+from native_sample import authored_files, read_design, write_design
 
 
 HERE = Path(__file__).resolve().parents[1]
@@ -57,6 +58,39 @@ def erc_paging(root):
     assert authored_files(root) == original
 
 
+def placements(root):
+    """A proposed place is the one a typed place gives: the wires follow, or it is refused."""
+    def part(name, x, y):
+        return {"kind": "part", "id": name, "def": "r", "ref": name.upper(), "value": "", "x": x, "y": y, "pinNets": {}}
+
+    pins = [{"number": str(n), "name": str(n), "x": x, "y": 0} for n, x in ((1, -5.08), (2, 5.08))]
+    manifest = write_design(root / "Placed.waffle", {
+        "name": "Placed", "id": "placed-project",
+        "library": [{"id": "r", "name": "R", "prefix": "R", "symbol": {"pins": pins, "shapes": []}, "footprint": {"pads": [], "shapes": []}}],
+        "documents": [{"kind": "schematic", "id": "sheet", "name": "Sheet", "grid": 1.27, "items": [
+            part("a", 25.4, 25.4), part("b", 50.8, 25.4), part("c", 25.4, 50.8), part("d", 50.8, 50.8),
+            {"kind": "wire", "id": "ab", "points": [[30.48, 25.4], [45.72, 25.4]]},
+            {"kind": "wire", "id": "cd", "points": [[30.48, 50.8], [45.72, 50.8]]}]}],
+    })
+    with Stdio(server(manifest, "--enable-butter", "ai", "--allow-write")) as client:
+        move = {"documentId": "sheet", "componentId": "a", "field": "y"}
+        drafted = json.loads(Path(command(client, "draft", {**move, "value": 35.56}, mode="proposal")["proposal_file"]).read_text())
+        assert {(op["id"], op["path"][0]) for op in drafted["ops"] if op["target"] == "item"} == {("a", "y"), ("ab", "points")}, drafted
+        refusal = command(client, "draft", {**move, "value": 50.8}, mode="plan", denied=True)
+        assert "would be joined" in json.dumps(refusal), refusal
+
+        def version_1(value):
+            old = {key: drafted[key] for key in ("format", "project", "source_sha256", "format2_base")}
+            change = {"document": "sheet", "id": "a", "field": "y", "before": 25.4, "after": value}
+            (root / "Old.waffle-ai").write_text(json.dumps({**old, "version": 1, "changes": [change]}))
+            review = client.check_tool("apply_proposal", {"file": "Old.waffle-ai"})
+            return {"file": "Old.waffle-ai", "mode": "write", "proposal_sha256": review["proposal_sha256"], "source_sha256": review["source_sha256"]}
+        assert "would be joined" in json.dumps(client.check_tool("apply_proposal", version_1(50.8), denied=True))
+        client.check_tool("apply_proposal", version_1(35.56))
+    items = {item["id"]: item for item in read_design(manifest)["documents"][0]["items"]}
+    assert items["a"]["y"] == 35.56 and items["ab"]["points"][0] == [30.48, 35.56] and items["ab"]["points"][-1] == [45.72, 25.4], items["ab"]
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="waffle-ai-mcp-") as temporary:
         root = Path(temporary)
@@ -100,6 +134,7 @@ def main():
         assert authored_files(study.parent) == original
         assert authored_files(unrelated.parent) == original
         erc_paging(root / "erc")
+        placements(root / "placements")
     print("AI MCP local query, cited result, independent project consent, revocation and document-first ERC paging passed.")
     print(f"One verified local MCP query round trip: {latency_ms:.1f} ms.")
 

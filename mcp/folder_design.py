@@ -75,6 +75,7 @@ class FolderProject:
         self.files = files
         self.runner = runner
         self.last = None
+        self.revisions_read = False  # the engine's reader holds the bound version's chunk pack index (revision_store)
 
     def run(self, action, data=None, **args):
         encoded = base64.b64encode(data) if data is not None else None
@@ -83,6 +84,7 @@ class FolderProject:
 
     def start(self, read, **args):
         raw = read(self.files.path.name)
+        self.revisions_read = False
         return self.run("start", raw, **args)[0]
 
     def list_documents(self):
@@ -188,6 +190,34 @@ class FolderProject:
         self.last = {**head, "read_set": read_set, "local_members": local, "loaded_models": models}
         return body, head["source_sha256"]
 
+    def revision_store(self, packs, assets=()):
+        """Feed the verified version's frozen revision chunk packs to the engine. Opening reads none of them (each is named
+        by its content, so the manifest read with the version fixes them). A pack that is missing or fails its digest
+        leaves the revisions that read it unavailable, not the project (folder-project.js revisionPack)."""
+        manifest = self.files.path.name
+        with self.files.snapshot() as (read, seen):
+            read(manifest)
+            if seen[manifest] != self.last["read_set"].get(manifest):
+                raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [manifest])
+            for ref in packs:
+                try:
+                    raw = read(ref["path"])
+                except FolderError as error:
+                    # A host refuses an asset whose bytes are not the ones its name gives (a conflict on that path).
+                    if error.state == "conflict" and list(error.paths) != [ref["path"]]:
+                        raise
+                    self.run("revision_pack", sha256=ref["sha256"], missing="damaged" if error.state == "conflict" else "missing")
+                    continue
+                self.run("revision_pack", raw, sha256=ref["sha256"])
+            for path in assets:
+                try:
+                    read(path)
+                except FolderError as error:
+                    if error.state == "conflict" and list(error.paths) != [path]:
+                        raise
+                    self.run("revision_asset", path=path)
+        self.revisions_read = True
+
     def unchanged(self, source, models, *, writing=False):
         """Check the previous complete disk closure under a fresh native lease."""
         last = self.last
@@ -236,6 +266,7 @@ class FolderProject:
         return head["source_sha256"], body
 
     def project_bytes(self, manifest, read, models=False):
+        self.revisions_read = False
         part = self.run("start", manifest, full=True, models=models)[0]
         raw = None
         while part.get("request"):
