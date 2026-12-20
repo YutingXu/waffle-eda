@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Write and sign the release manifest that Help › Check for updates… reads (app/shell/workbench/update-check.js,
-docs/upgrading.md). Uses only the Python standard library and the openssl command (Ed25519).
+docs/upgrading.md). Uses only the Python standard library and an openssl command that signs with Ed25519: OpenSSL 3
+or later, found on PATH or in Homebrew, or named by $WAFFLE_OPENSSL. macOS's own openssl (LibreSSL) cannot.
 
   scripts/release-manifest.py keygen <private.pem>
       Make a signing key. Prints the public key (64 hex digits) to put in app/shell/workbench/update-check.js
@@ -33,6 +34,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,8 +48,42 @@ MAX_ASSET_BYTES = 2_000_000_000
 APP_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 
 
+def signs_ed25519(command):
+    """Whether this openssl makes an Ed25519 key and signs raw bytes with it (a throwaway key in a temporary folder)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        key, message = Path(tmp) / "probe.pem", Path(tmp) / "probe"
+        message.write_bytes(b"probe")
+        try:
+            made = subprocess.run([command, "genpkey", "-algorithm", "ed25519", "-out", str(key)], capture_output=True, timeout=20)
+            if made.returncode != 0:
+                return False
+            signed = subprocess.run([command, "pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(message)],
+                                    capture_output=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return signed.returncode == 0 and len(signed.stdout) == 64
+
+
+OPENSSL = []
+
+
+def openssl_command():
+    """An openssl that signs with Ed25519: $WAFFLE_OPENSSL when set, else the first on PATH or in Homebrew that can.
+    macOS's own /usr/bin/openssl is LibreSSL, which cannot, and would call a good signature invalid."""
+    if not OPENSSL:
+        named = os.environ.get("WAFFLE_OPENSSL")
+        found = [named] if named else [shutil.which("openssl"), "/opt/homebrew/bin/openssl", "/usr/local/bin/openssl",
+                                       "/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl"]
+        usable = next((c for c in dict.fromkeys(found) if c and os.path.isfile(c) and signs_ed25519(c)), None)
+        if not usable:
+            sys.exit("No openssl here signs with Ed25519 (macOS's own is LibreSSL, which cannot). Install OpenSSL 3 "
+                     "(brew install openssl@3) or set WAFFLE_OPENSSL to the path of one.")
+        OPENSSL.append(usable)
+    return OPENSSL[0]
+
+
 def openssl(*args, data=None):
-    return subprocess.run(["openssl", *args], input=data, capture_output=True, check=True).stdout
+    return subprocess.run([openssl_command(), *args], input=data, capture_output=True, check=True).stdout
 
 
 def public_hex(private_pem):
@@ -149,7 +185,7 @@ def verify(args):
             pub, sig = Path(tmp) / "pub.der", Path(tmp) / "sig"
             pub.write_bytes(DER_PREFIX + bytes.fromhex(public))
             sig.write_bytes(signature)
-            ok = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub), "-rawin",
+            ok = subprocess.run([openssl_command(), "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub), "-rawin",
                                  "-in", str(manifest), "-sigfile", str(sig)], capture_output=True).returncode == 0
     print(("signature OK (public key %s)" if ok else "signature INVALID (public key %s)") % public)
     return 0 if ok else 1
