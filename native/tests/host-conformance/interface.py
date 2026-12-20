@@ -28,7 +28,9 @@ DISPATCH = {
                r"\n    private func chooseExternal\(")],
     "windows": [("native/windows/src/Core/Host.cs", r"public void Receive\(string source, string body\)",
                  r"\n        void Open\(int id, string action"),
-                ("native/windows/src/Win/MainWindow.cs", r"core\.WebMessageReceived \+=", r"host\.Receive\(a\.Source, text\);")],
+                ("native/windows/src/Win/MainWindow.cs", r"core\.WebMessageReceived \+=", r"host\.Receive\(a\.Source, text\);"),
+                # MainWindow.cs hands every message to the updater's readiness check first.
+                ("native/windows/src/Core/SelfUpdate.cs", r"public static bool IsReport\(string source, string text\)", r"\n")],
     "linux": [("native/linux/waffle.py", r"\n    def on_message\(_manager, result\):", r"\n    def policy\(_editor, decision, kind\):")],
 }
 

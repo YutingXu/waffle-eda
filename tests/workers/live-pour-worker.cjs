@@ -514,10 +514,19 @@ async function main() {
     globalThis.WafflePower = power;
   }
 
+  // The page keeps no reuse book for a board whose pours the worker refills (polygon-pour.js
+  // releaseReuse): a Repour All here lets go of it once it commits. Where the page refills the live
+  // pours itself, the book is their reuse state and stays.
+  host.edit(() => P.apply(board, defs, {project}));
+  assert.equal(P.reuse.stats.entries, 0, "a Repour All on the page keeps no reuse book while the worker refills");
+  await settle("Repour All on the page");
   P.live.useWorker(false);
   const last = commits;
   move(12);
   await settle("worker-disabled fallback");
+  host.edit(() => P.apply(board, defs, {project}));
+  assert.equal(P.reuse.stats.entries, board.items.filter(i => i.kind === "polygon").length, "the page's own live refills keep the book");
+  await settle("Repour All on the page, no worker");
   assert.equal(workers,1);
   assert.equal(commits,last+1);
 
@@ -544,7 +553,7 @@ async function main() {
   assert.ok(remote.cancelled >= 1 && remote.failed === 1, "an obsolete reply and a crashed worker have distinct outcomes");
   assert.equal(counts("publish").completed, commits, "only actual derived copper publications are recorded");
   assert.equal(counts("fallback").completed, 1, "the real fallback completes after the worker crash");
-  assert.equal(counts("build").completed, 1, "a deliberately disabled worker uses the ordinary local path");
+  assert.equal(counts("build").completed, 2, "a deliberately disabled worker uses the ordinary local path (the edit and the Repour All after it)");
   console.log("live pour mirror: cold and one-row refill, cancelled reply, undo/redo, scoped save, crash recovery, fresh output and native copper");
 }
 async function dormantScope() {

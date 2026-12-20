@@ -86,7 +86,7 @@ globalThis.WaffleFormat2Closure = (() => {
   function* steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead = 0, skipOptional = false} = {}) {
     if (manifest.header.kind !== "project") fail("invalid-member", "Expected a project manifest.");
     const required = new Map(), used = new Set([manifest.header.id]), available = new Map(), archives = [];
-    const members = [], pending = [], legacyAliases = new Set();
+    const members = [], pending = [], legacyAliases = new Set(), unreadable = [];
     function enqueue(ref) {
       const path = F.memberPath(ref.path), key = F.pathKey(path);
       const previous = required.get(key);
@@ -147,13 +147,23 @@ globalThis.WaffleFormat2Closure = (() => {
       } else if (ref.kind === "import-index") {
         const I = G.WaffleImportSidecars;
         if (!I) fail("unsupported-feature", "The import provenance reader is unavailable.");
-        const binding = I.parse(raw, {kind: "importIndex", id: ref.id, path: ref.path});
-        onBinding?.(binding);
-        sha256 = provenanceDigest(raw, physicalSha256);
-        for (const required of I.dependencies(binding)) {
-          const input = binding.inputs.find(input => input.sha256 === required.sha256);
+        let binding, inputs;
+        try {
+          binding = I.parse(raw, {kind: "importIndex", id: ref.id, path: ref.path});
+          sha256 = provenanceDigest(raw, physicalSha256);
+          inputs = binding.inputs;
+        } catch (error) { // silent: probe (the open reports it: unreadable)
+          // An import record is provenance beside the design. One this reader cannot use stays in the folder
+          // byte for byte with its originals, and the project opens without it (import-sidecars.js unreadable).
+          const lost = I.unreadable(raw, ref, error);
+          unreadable.push(lost);
+          inputs = lost.inputs;
+        }
+        if (binding) onBinding?.(binding);
+        for (const required of I.dependencies({inputs})) {
+          const input = inputs.find(input => input.sha256 === required.sha256);
           if (!input?.id) fail("invalid-member", "The import binding lacks the input " + required.path + ".");
-          enqueue({...required, kind: "source", bindingPath: binding.ref.path, inputId: input.id});
+          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id});
         }
       } else {
         const archived = ref.kind === "archived", opaque = ref.kind === "opaque";
@@ -183,7 +193,7 @@ globalThis.WaffleFormat2Closure = (() => {
     members.sort((a, b) => F.compare(a.path, b.path));
     // An optional member (named by a revision only) is outside the version: the manifest names it by digest, and whether
     // it was read, is missing or is damaged leaves the version as it is.
-    return {sha256: F.projectDigest(manifest, members.filter(member => !member.optional)), members};
+    return {sha256: F.projectDigest(manifest, members.filter(member => !member.optional)), members, unreadable};
   }
   async function verify(manifest, read, {signal, verifyModel, loadModels, onNative, onBinding, nativeCache, readBatch, proveModels, accelerateDigests} = {}) {
     const cursor = steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead:readBatch ? 8 : 0});

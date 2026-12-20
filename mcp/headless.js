@@ -789,7 +789,7 @@ globalThis.WaffleHeadless = (() => {
       if (!ids) fail("Name the pours to change (polygon_ids).");
       for (const [k, v] of Object.entries(a.settings)) {
         const key = POUR_SETTINGS[k] || fail("Unknown pour setting " + k + ". Settings: " + Object.keys(POUR_SETTINGS).join(", ") + ".");
-        for (const id of ids) { M.setField(doc, id, key, key === "enabled" ? !v : v); changed++; }
+        for (const id of ids) { M.setField(doc, id, key, key === "enabled" ? !v : v, undefined, defs); changed++; }
       }
     }
     if (action === "list") return {document_id: doc.id, polygons: polygons.length, pours: summary()};

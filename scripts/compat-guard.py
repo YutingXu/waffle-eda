@@ -3,6 +3,7 @@
 import argparse
 import ast
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -89,6 +90,25 @@ def folder_problems(recorded, now):
     return errors
 
 
+def release_key_problems(source):
+    """The macOS, Windows and Linux hosts read PUBLIC_KEY from this exact line (Install update). A committed
+    key must be one openssl makes: canonical and of prime order. The verifiers refuse only small-order
+    keys, so this is where a key with a small-order part is caught, once."""
+    exact = re.findall(r'^  const PUBLIC_KEY = "([0-9a-f]{64})?";$', source, re.M)
+    if len(exact) != 1 or source.count("const PUBLIC_KEY") != 1:
+        return ['update-check.js must declare PUBLIC_KEY once, exactly as `  const PUBLIC_KEY = "<64 lower-case hex digits, or empty>";`.']
+    if exact[0]:
+        spec = importlib.util.spec_from_file_location("waffle_self_update", ROOT / "native/linux/self_update.py")
+        ed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ed)
+        key = bytes.fromhex(exact[0])
+        point = ed._decode(key)
+        if (point is None or ed._encode(point) != key or ed._encode(ed._times(point, 8)) == ed.IDENTITY or
+                ed._encode(ed._times(point, ed.L)) != ed.IDENTITY):
+            return ["update-check.js PUBLIC_KEY is not a canonical Ed25519 public key of prime order. Use the key scripts/release-manifest.py keygen prints."]
+    return []
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -99,7 +119,7 @@ def main(argv):
     recorded = json.loads(GUARD.read_text())
     folder, files = folder_state(), corpus_files()
     previous = recorded["folder"]
-    errors = folder_problems(previous, folder)
+    errors = folder_problems(previous, folder) + release_key_problems(DESKTOP_RELEASE.read_text())
     for name, expected in recorded["files"].items():
         if files.get(name) != expected:
             errors.append("Immutable compatibility fixture changed or disappeared: " + name)

@@ -1374,11 +1374,11 @@ test("dragSession exposes alive getter across restart() and cancel()", () => {
     {id:"U1", kind:"part", def:"d1", x:0, y:0, angle:0, pinNets:{1:"A"}},
     {id:"t1", kind:"track", layer:"Top", width:.2, net:"A", points:[[0, 0], [5, 0]]}
   ]};
-  const s = R.dragSession(board, defs, ["U1"], {});
-  assert.equal(s.alive, true);
-  s.move([1, 0]);
-  s.restart(board, defs);
-  assert.equal(s.alive, true, "alive stays true after restart()");
+  const first = R.dragSession(board, defs, ["U1"], {});
+  assert.equal(first.alive, true);
+  first.move([1, 0]);
+  const s = first.restart(board, defs);
+  assert.equal(first.alive, false, "restart() ends the session it continues"); assert.equal(s.alive, true);
   s.cancel();
   assert.equal(s.alive, false, "alive becomes false after cancel()");
 });

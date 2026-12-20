@@ -50,7 +50,7 @@ require("../support/async-suite.cjs")(async()=>{
   assert.equal(await run(kept),1);
   assert.deepEqual(messages.map(m=>m.type),["run"]);
   // A refill replaces some poured regions and no object: the worker is sent the board's fields and
-  // the new regions only. Each region's copper is read (as text) once, when the region is first sent.
+  // the new regions only. No region's copper is read or sent: no reader of the mirror decodes it.
   let reads=0;
   const region=name=>Object.defineProperty({net:name},"data",{enumerable:true,get() {reads++;return "copper of "+name;}});
   const poured=host(), board=poured.project().documents[0], [a,b,c]=["a","b","c"].map(region);
@@ -60,8 +60,9 @@ require("../support/async-suite.cjs")(async()=>{
   await run(poured);
   // A stand-in for the structured clone postMessage makes.
   const posted=type=>JSON.parse(JSON.stringify(messages.filter(m=>m.type===type)));
-  assert.equal(posted("document")[0].fields.pcbDrawing.pours.length,3);
-  assert.equal(reads,3);
+  assert.deepEqual(posted("document")[0].fields.pcbDrawing.pours,[{net:"a",data:null},{net:"b",data:null},{net:"c",data:null}]);
+  assert.equal(board.pcbDrawing.pours[0],a,"the board keeps its own regions");
+  assert.equal(reads,0);
   messages.length=0;reads=0;
   const b2=region("b2"), d=region("d");
   board.pcbDrawing={pours:[c,b2,a,d],pourSignatures:{p:"s2"}};
@@ -69,10 +70,10 @@ require("../support/async-suite.cjs")(async()=>{
   await run(poured);
   assert.deepEqual(messages.map(m=>m.type),["begin","fields","commit","run"],"no object is sent again");
   const [fields]=posted("fields");
-  assert.equal(reads,2,"only the new regions' copper is read");
+  assert.equal(reads,0,"no copper is read");
   assert.equal(fields.pours,3);
   assert.deepEqual(Object.values(fields.regions.keep),[2,-1,0,-1],"kept regions are named by their place in the last stream");
-  assert.deepEqual(fields.regions.fresh,[{net:"b2",data:"copper of b2"},{net:"d",data:"copper of d"}]);
+  assert.deepEqual(fields.regions.fresh,[{net:"b2",data:null},{net:"d",data:null}]);
   assert.deepEqual(fields.fields.pcbDrawing,{pours:null,pourSignatures:{p:"s2"}});
   assert.equal(Object.hasOwn(fields.fields,"items"),false);
   // The next stream names places in the list just sent.

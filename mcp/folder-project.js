@@ -43,6 +43,7 @@ globalThis.WaffleMCPFolder = (() => {
     opened.cursor = null;
     opened.version = state.value.sha256;
     opened.members = state.value.members;
+    opened.unreadable = state.value.unreadable;
     return {source_sha256: opened.version};
   }
 
@@ -93,8 +94,10 @@ globalThis.WaffleMCPFolder = (() => {
   function readRules({path,documentId}, body) {
     const ref = opened.manifest.members.find(member => member.path === path && member.kind === "import-index");
     if (!ref) throw Error("The project does not reference the selected import binding.");
-    const binding = globalThis.WaffleImportSidecars.parse(bytes(body),ref);
-    return {rules:sourceRules(binding,documentId)};
+    // A record the project opened without answers with its note; the readable ones answer with their rules.
+    const I = globalThis.WaffleImportSidecars, data = bytes(body), lost = I.probe(data, ref);
+    if (lost) return {note:I.unreadableNote(lost).text};
+    return {rules:sourceRules(I.parse(data,ref),documentId)};
   }
 
   function project() {
@@ -131,6 +134,7 @@ globalThis.WaffleMCPFolder = (() => {
     return [{source_rule_counts: counts, source_sha256: version, project_id: opened.root.header.id, project_format: opened.root.header.formatVersion,
       ...(modelDiagnostics.size && {model_diagnostics: [...modelDiagnostics]}),
       ...(formatDiagnostics.length && {format_diagnostics:formatDiagnostics}),
+      ...(opened.unreadable?.length && {import_notes:opened.unreadable.map(lost => globalThis.WaffleImportSidecars.unreadableNote(lost).text)}),
       opaque_documents: manifest.members.filter(ref => ref.kind === "opaque").map(({id, fileKind, name}) => ({id, kind: fileKind, name, read_only: true})),
       ...(manifest.revisionPacks.length && {revision_packs: manifest.revisionPacks.map(ref => ({...ref, path: M.assetPath(ref)}))}),
       ...(version && {members: opened.members.map(({path, sha256}) => [path, sha256]),
@@ -202,7 +206,8 @@ globalThis.WaffleMCPFolder = (() => {
     const I = globalThis.WaffleImportSidecars;
     const entries = opened.bindings.map(I.restore).filter(entry => !documentId || entry.documents.includes(documentId));
     const groups = entries.map(I.exportProvenance);
-    const head = {source_sha256: opened.version};
+    const lacking = I.exportNotes(entries, opened.unreadable, documentId ? new Set([documentId]) : null);
+    const head = {source_sha256: opened.version, ...(lacking.length && {import_notes: lacking})};
     if (originals) head.originals = entries.flatMap(({index}) => index.inputs.map(input => ({
       kind: "source", path: I.logical(input.sha256), bindingPath: index.ref.path, inputId: input.id,
       sha256: input.sha256, byteLength: input.byteLength})));
@@ -231,7 +236,7 @@ globalThis.WaffleMCPFolder = (() => {
     members.set(I.IGNORE, encoder.encode(I.ignoreText));
     const files = Array.from(members, ([path, data]) => ({path, data: base64(data)}));
     return [{manifest: converted.manifestPath, version, bytes: [...members.values()].reduce((n, data) => n + data.length, 0),
-      retained_inputs: inputs.length}, JSON.stringify(files)];
+      retained_inputs: retained.refs.length ? inputs.length : 0, ...(retained.notes.length && {notes: retained.notes})}, JSON.stringify(files)];
   }
 
   // open_project create: the editor's template, validated, for initial() to write.

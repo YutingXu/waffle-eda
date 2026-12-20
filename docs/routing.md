@@ -31,6 +31,8 @@ Choose **Route › Interactive routing** (`P` `T`, `Ctrl+W`, or `U` `T`), or pic
 | `Tab` | Open routing properties (when no route suggestion is active, or always if **Preferences › Route Suggestions › Tab key** is set to Altium). |
 | `Backspace` / `Delete` | Retract the last anchored corner or via, undoing its shoves. |
 | `Esc` / right-click | Commit anchored segments as one undo step and end the current route. |
+| `Ctrl+Z` | Retract the last corner, as `Backspace` does. With none left it ends the route, and the next one undoes the last edit. |
+| Another tool, document or command that edits the board | End the route as `Esc` does, then go on. |
 
 ### Conflict modes
 

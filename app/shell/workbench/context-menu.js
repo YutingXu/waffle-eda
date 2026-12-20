@@ -15,7 +15,7 @@
 //
 // Every entry names an action id, the same one the menus, palette and keymap use, so the menu
 // shows the key hint and scripts/reachability.py can list it. A few net and DRC actions are
-// registered here (select-net, highlight-net, net-properties, delete-net-copper, drc-fix,
+// registered here (highlight-net, net-properties, drc-fix,
 // drc-explain, drc-ignore, drc-waive); the rest dispatch through the editor (host.act).
 // Repour runs repour-selected (polygon-pour.js) on the pour under the pointer, which the
 // trigger has selected.
@@ -43,11 +43,8 @@ globalThis.WaffleContextMenu = (() => {
     "ctx.repour": "Repour {name}",
     "ctx.head_drc": "DRC · {rule}",
     "ctx.filter": "Filter: {query}",
-    "ctx.net_selected": "Net {net}: {count} objects selected.",
     "ctx.net_highlight": "Highlighting net {net}.",
-    "ctx.net_no_copper": "Net {net} has no unlocked tracks or vias.",
-    "ctx.net_deleted_one": "Deleted 1 track and via object on net {net}. Undo restores them.",
-    "ctx.net_deleted": "Deleted {count} track and via objects on net {net}. Undo restores them.",
+    "ctx.net_highlight_one": "Highlighting net {net}. One net is highlighted at a time, so {rest} is not.",
     "ctx.signal_show": "Show signal {name}",
     "ctx.signal_declare": "Declare signal from {net}",
     "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})"
@@ -62,6 +59,10 @@ globalThis.WaffleContextMenu = (() => {
   const EDIT = [SEP, ["Cut", "cut", {enabled:has}], ["Copy", "copy", {enabled:has}], ["Duplicate", "duplicate", {enabled:has}], ["Delete", "delete", {enabled:has}]];
   // Git (blame.js): who changed the object under the pointer, every change listed.
   const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
+  // On a sheet, what can't turn is greyed out: a text frame, an embedded image, a lone junction.
+  const turns = ctx => ctx.kind !== "schematic" || WaffleSchObjects.turnable(ctx.doc.items.filter(i => ctx.sel.includes(i.id) || i === ctx.item));
+  const SHEET_TURN = [["Rotate selection", "rotate", {enabled:turns}], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
+  const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Filter panel (query.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -71,9 +72,10 @@ globalThis.WaffleContextMenu = (() => {
     if (id) globalThis.WaffleLength?.setContextTarget?.(id, ctx.point);
     return ctx.host.act(action);
   };
+  const EDIT_OUTLINE = ["Edit outline", "board-edit-vertices", {kind:"pcb", borrowed:true, label:() => "Edit outline", run:editOutline}];
   const NET = [
     ["Select net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
-      run:ctx => {if (ctx.host.doc() === ctx.doc) selectNet(ctx.host, ctx.net);}}],
+      run:ctx => globalThis.WaffleLazy.need("WaffleAltiumKeys").then(K => {if (ctx.host.doc() === ctx.doc) K.selectNet(ctx.net);}, e => ctx.host.info(e.message))}],
     ["Highlight net", "highlight-net", {when:net, check:ctx => ctx.host.highlight() === ctx.net}],
     ["Net properties", "net-properties", {when:net}],
     ["Show net history", "object-history", {when:net, label:ctx => t("ctx.net_history", {net:ctx.net}), run:ctx => objectHistory(ctx, {net:ctx.net, label:t("ctx.net_label", {net:ctx.net})})}],
@@ -89,6 +91,10 @@ globalThis.WaffleContextMenu = (() => {
     ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
       run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}), SIGNALS)); }}],
   ];
+  const LOCK = [
+    ["Lock", "lock", {kind:"pcb", when:ctx => !!ctx.item && !ctx.item.locked}],
+    ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item?.locked}]
+  ];
   const TYPES = {
     part: [
       ["Properties", "toggle-right", {run:showProperties}],
@@ -100,11 +106,8 @@ globalThis.WaffleContextMenu = (() => {
       ["Edit symbol…", "edit-symbol", {kind:"schematic"}],
       ["Dynamic connector pins…", "dynamic-connector-pins", {kind:"schematic", when:ctx => !!ctx.def?.dynamic || /conn/i.test(ctx.def?.name || "")}],
       SEP,
-      ["Lock", "lock", {kind:"pcb", when:ctx => !ctx.item.locked}],
-      ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item.locked}],
-      ["Flip to other side", "flip-side", {kind:"pcb"}],
-      ["Rotate selection", "rotate"],
-      ["Mirror horizontally", "mirror-x", {kind:"schematic"}],
+      ...LOCK,
+      ...TURN,
       sub("Swap", [["Swap components", "swap-components"], ["Next footprint size", "swap-variant", {kind:"pcb"}], ["Change footprint…", "swap-variant-pick"],
         ["Replace component…", "swap-library"], ["Pin swap", "pin-swap", {when:hasAction}], ["Gate swap", "gate-swap", {when:hasAction}]]),
       SEP,
@@ -127,11 +130,13 @@ globalThis.WaffleContextMenu = (() => {
       ["Retrace differential pair…", "diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
       ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
       SEP,
+      ...LOCK,
       ["Constraint manager…", "constraints"],
       ["Signal integrity analysis…", "si-analysis", {kind:"pcb"}],
       ["Timing vision", "timing-vision", {kind:"pcb", check:checked}],
       ["Fence selected…", "fence-selected", {kind:"pcb"}],
       ["Teardrops…", "teardrops", {kind:"pcb"}],
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     via: [
@@ -145,13 +150,15 @@ globalThis.WaffleContextMenu = (() => {
       FILTER,
       ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
       ["Fence selected…", "fence-selected", {kind:"pcb"}],
+      ...LOCK,
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     pour: [
       ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour this pour"), run:repourThis}],
       ["Repour all", "repour", {kind:"pcb"}],
-      ["Edit outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit outline", run:editOutline}],
-      ["Pour properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
+      EDIT_OUTLINE,
+      ["Pour properties…", "polygon-pour", {kind:"pcb", borrowed:true, when:ctx => !ctx.item?.cutout, run:pourProperties}],
       SEP,
       ["Slice polygon pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
       ["Combine selected polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
@@ -161,6 +168,8 @@ globalThis.WaffleContextMenu = (() => {
       ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
       ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
       FILTER,
+      ...LOCK,
+      SEP, ...TURN,
       ...EDIT, ...TAIL
     ],
     frame: [
@@ -174,6 +183,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}],
       ["Find similar objects…", "find-similar", {kind:"schematic"}],
       FILTER,
+      ...SHEET_TURN.map(([label, action, options]) => [label, action, {...options, kind:"schematic"}]),
       ["Cross probe", "cross-probe", {label:() => "Show on board", run:ctx => XP()?.probe(ctx.target), enabled:ctx => !!ctx.target}],
       ...EDIT, ...TAIL
     ],
@@ -191,7 +201,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Rules…", "rules"], ["Run design rule check", "drc"], ["Clear DRC markers", "drc-clear"],
       ["DRC markers", "drc-markers", {check:checked}]
     ],
-    object: [...NET, FILTER, ["Rotate selection", "rotate"], ...EDIT, ...TAIL],
+    object: [...NET, FILTER, ...TURN, ...LOCK, ...EDIT, ...TAIL],
     canvas: [
       ["Paste", "paste"],
       sub("Place", [
@@ -216,7 +226,7 @@ globalThis.WaffleContextMenu = (() => {
     ]
   };
   TYPES.pad = TYPES.via;
-  TYPES.region = TYPES.pour;
+  TYPES.region = [EDIT_OUTLINE, SEP, ...TYPES.object];
 
   // ------------------------------------------------------------------ helpers
   // A toggle's state is the one the menu bar shows (the editor and modules keep those in sync).
@@ -285,7 +295,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   // touched: what fn changes, for the undo journal. A Signals action writes the Signals store (project.signals).
   const SIGNALS = [{fields:["signals"]}];
-  function edit(ctx, fn, touched) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
+  function edit(ctx, fn, touched) { let msg = ""; ctx.host.settle?.(); try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
   // Rules and Constraints Editor (rules.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
     const L = globalThis.WaffleLazy, i = ctx.item;
@@ -355,7 +365,7 @@ globalThis.WaffleContextMenu = (() => {
     if (k === "track" || k === "arc") return "track";
     if (k === "via" || k === "pad") return "via";
     if (k === "polygon") return "pour";
-    if (k === "region" || k === "fill" || k === "keepout") return "region";
+    if (k === "graphic" && !item.dimension && item.points?.length > 2 && (item.fill || item.closed)) return "region";
     if (k === "wire" || k === "bus" || globalThis.Waffle.isNetTag(item)) return "wire";
     return "object";
   }
@@ -386,7 +396,7 @@ globalThis.WaffleContextMenu = (() => {
       const [label, action, o = {}] = e;
       if (o.kind && o.kind !== ctx.kind) continue;
       if (o.when && ctx.item !== undefined && !o.when(ctx, action)) continue;
-      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, keepInactive:!!o.keepInactive, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
+      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, borrowed:o.borrowed, keepInactive:!!o.keepInactive, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
         checked:o.check && ctx.item !== undefined ? !!o.check(ctx, action) : null});
     }
     return trim(out);
@@ -503,7 +513,7 @@ globalThis.WaffleContextMenu = (() => {
       // it is the entry's description. A title that only repeats the label adds nothing and is not shown.
       if (e.title && e.title.trim() !== String(e.label).trim()) { b.dataset.tooltip = e.title; b.dataset.tooltipDescribe = ""; b.setAttribute("aria-description", e.title); }
       // The key comes only from the keymap: a command shows its `action`'s binding (tests/maintenance/shortcut_lint.py).
-      NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
+      NC().shortcutBadge(b, e.action && !e.borrowed && K?.hintKey(e.action, kind));
       b.onclick = () => {
         close();
         const run = async () => {
@@ -964,30 +974,16 @@ globalThis.WaffleContextMenu = (() => {
     if (lastCtx?.marker) return lastCtx.marker;
     return globalThis.WaffleDRCView?.violations?.(host.currentId())?.[0] || null;
   }
-  function selectNet(host, n = netNow(host)) {
-    if (!n) {host.info("Select an object on a net first."); return;}
-    const doc = host.doc(), found = XP()?.netObjects?.(doc, host.defs(), n), ids = found?.ids || [];
-    const selectable = host.selectable ? new Set(doc.items.filter(item => host.selectable(item)).map(item => item.id)) : null;
-    const selected = selectable ? ids.filter(id => selectable.has(id)) : ids;
-    host.select(selected); host.info(t("ctx.net_selected", {net:n, count:selected.length}));
-  }
   function highlightNet(host) {
     const n = netNow(host); if (!n) {host.info("Select an object on a net first."); return;}
-    const on = host.highlight() !== n; host.setHighlight(on ? n : ""); host.info(on ? t("ctx.net_highlight", {net:n}) : tx("Net highlight cleared."));
+    const on = host.highlight() !== n; host.setHighlight(on ? n : "");
+    const rest = XP().netsOf(host.doc(), host.defs(), host.selection()).filter(other => other !== n).join(", ");
+    host.info(!on ? tx("Net highlight cleared.") : rest ? t("ctx.net_highlight_one", {net:n, rest}) : t("ctx.net_highlight", {net:n}));
   }
   function netProperties(host) {
     const n = netNow(host); if (!n) {host.info("Select an object on a net first."); return;}
     const N = globalThis.WaffleNetsPanel;
     if (N?.reveal) N.reveal(n); else host.act("nets-panel");
-  }
-  function deleteNetCopper(host) {
-    const n = netNow(host), d = host.doc();
-    if (!n || d.kind !== "pcb") {host.info("Select a track or via on a net first."); return;}
-    const copper = new Set(["track", "arc", "via"]), gone = d.items.filter(i => copper.has(i.kind) && i.net === n && !i.locked);
-    if (!gone.length) {host.info(t("ctx.net_no_copper", {net:n})); return;}
-    const ids = new Set(gone.map(i => i.id));
-    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id)); globalThis.Waffle.pruneOrphanMeanders(d, ids);}, undefined, gone);
-    host.select([]); host.info(gone.length === 1 ? t("ctx.net_deleted_one", {net:n}) : t("ctx.net_deleted", {count:gone.length, net:n}));
   }
   async function drcFix(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to fix it."); return;}
@@ -1034,10 +1030,8 @@ globalThis.WaffleContextMenu = (() => {
   }
   function attach(host) {
     host.registerAction("drc-waive", () => drcWaive(host));
-    host.registerAction("select-net", () => selectNet(host));
     host.registerAction("highlight-net", () => highlightNet(host));
     host.registerAction("net-properties", () => netProperties(host));
-    host.registerAction("delete-net-copper", () => deleteNetCopper(host));
     host.registerAction("drc-fix", () => drcFix(host));
     host.registerAction("drc-explain", () => drcExplain(host));
     host.registerAction("drc-ignore", () => drcIgnore(host));

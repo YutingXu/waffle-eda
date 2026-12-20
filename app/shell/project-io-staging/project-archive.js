@@ -132,7 +132,7 @@ globalThis.WaffleProjectArchive = (() => {
       finally{await reader.cancel().catch(()=>{});}
       check(pos===byteLength,"Model length differs from its native reference.");return result;
     }});
-    return {manifestPath,manifest,files,members:checked.members,version:checked.sha256,indexes:[...indexes.values()],read:async path=>files.get(path)};
+    return {manifestPath,manifest,files,members:checked.members,version:checked.sha256,indexes:[...indexes.values()],unreadable:checked.unreadable,read:async path=>files.get(path)};
   }
   function logicalMember(path) {
     portable(path);check(!ignored.test(path) && path!==side().IGNORE,"Private workspace state appeared in the project closure: "+path);return path;

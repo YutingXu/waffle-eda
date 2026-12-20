@@ -13,6 +13,14 @@ globalThis.WaffleFolderProjectUI = (() => {
   // Workflows that read the whole project: each waits for every member and definition before it opens.
   const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
+  // A field as clone(object) would copy it (undefined where JSON leaves the field out), and an object's fields as
+  // field(key, value) gives them, in their order.
+  const jsonField = value => { const s = JSON.stringify(value); return s === undefined ? undefined : JSON.parse(s); };
+  const fields = (object, field) => {
+    const out = {};
+    for (const k of Object.keys(object)) { const v = field(k, object[k]); if (v !== undefined) out[k] = v; }
+    return out;
+  };
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
   const conflicts = new Map();
@@ -38,8 +46,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     };
     function settings(change, doc) {
       // Owner settings do not carry its placed objects. The worker retains their saved rows.
-      const {items, ...rest} = doc; void items;
-      change.settings = clone(rest);
+      // Poured regions are replaced, never edited in place (polygon-pour.js; undo-store.js shares them the same
+      // way), so the settings hold the board's regions by reference: a JSON copy would keep a second copy of all
+      // poured copper and join every region's copper as text. The message to the worker copies them when sent.
+      change.settings = fields(doc, (k, v) => k === "items" ? undefined :
+        k === "pcbDrawing" && Array.isArray(v?.pours) ? fields(v, (j, x) => j === "pours" ? x.slice() : jsonField(x)) : jsonField(v));
       change.name = doc.name;
     }
     function step(r) {
@@ -411,6 +422,13 @@ globalThis.WaffleFolderProjectUI = (() => {
         })().finally(() => { reports = null; });
       };
       ctx.info(session.initialDiagnostic || (session.readOnly ? "This Waffle folder is read-only." : "Opened " + session.project.name));
+      // Say now, not when the import reports first load, if the project opens without one of its import records.
+      if (session.hasImportIndexes()) (async () => {
+        const archive = await WaffleLazy.need("WaffleProjectArchiveUI");
+        const lease = await session.readLease({purpose:"import records"});
+        try { await archive.checkSidecars({host:ctx.host(),refs:session.importIndexes(),lease}); }
+        finally { await lease.release(); }
+      })().catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
       outcome = "completed";
       return true;
     } catch (error) {

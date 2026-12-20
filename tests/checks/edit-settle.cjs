@@ -262,7 +262,7 @@ test("mirrored footprints stand over an edit that names its objects, as a settle
     const parts = doc.items.filter(i => i.kind === "part").slice(0, 4), first = project.library.find(d => d.id === parts[0].def);
     first.footprint.shapes = [...(first.footprint.shapes || []), {kind: "line", layer: "Inner 1", points: [[0, 0], [1, 0]], width: .1}];
     doc.items.push({id: "deep", kind: "track", layer: "Inner 2", points: [[1, 1], [2, 1]], width: .2, net: ""});
-    PE.applyFlip(doc, project, PE.flipPlan(doc, defsOf(project), parts.map(p => p.id), {about: "each"}), defsOf(project));
+    PE.applyTransform(doc, project, PE.transformPlan(doc, defsOf(project), parts.map(p => p.id), {mirror: true, about: "each"}), defsOf(project));
     const stack = n => { const t = S.derive({...doc, items: [{layer: "Inner " + n}]}, defsOf(project)); delete t.derived; return t; };
     if (stored) doc.stackup = stack(2);
     assert.equal(!!S.stored(doc), stored, "seed " + seed + ": the stackup is stored");

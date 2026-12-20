@@ -34,18 +34,25 @@ globalThis.WaffleDRCWorker = (() => {
   }
   // Every reply that carries findings is marked. The editor names the marked reply whose findings it
   // still holds (request.have); an online reply then leaves those out, since the editor fills them in
-  // from its own copies by number. Any other request gets every finding.
+  // from its own copies by number. Any other request gets every finding. The editor drops a reply whose
+  // request an edit overtook, many times a second while editing, and goes on holding the one it named:
+  // the worker keeps the numbers (as typed arrays) of that reply and of its last, the one the editor
+  // names next if it takes it.
   const epoch = Math.random().toString(36).slice(2);
   let marks = 0;
   function marked(state, request, out, lists, partial) {
-    const known = partial && state.sent && request.have === state.sent.mark ? state.sent.numbers : null, numbers = new Set();
+    const named = request.have != null ? state.sent?.get(request.have) : null, known = partial && named ? new Set(named) : null, parts = [];
     for (const [list, serial] of lists) {
       if (!out[list] || !out[serial]) continue;
-      for (const n of out[serial]) numbers.add(n);
+      parts.push(out[serial]);
       if (known) {const all = out[serial]; out[list] = out[list].filter((v, k) => !known.has(all[k]));}
     }
-    state.sent = {mark:epoch + "/" + ++marks, numbers};
-    return {...out, mark:state.sent.mark, partial:!!known};
+    const numbers = new Float64Array(parts.reduce((n, a) => n + a.length, 0));
+    parts.reduce((at, a) => (numbers.set(a, at), at + a.length), 0);
+    const mark = epoch + "/" + ++marks;
+    // (a request that names no reply, such as a Manual DRC's, keeps what the editor may still hold)
+    state.sent = new Map([...(named ? [[request.have, named]] : [...(state.sent || [])].slice(-2)), [mark, numbers]]);
+    return {...out, mark, partial:!!known};
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.

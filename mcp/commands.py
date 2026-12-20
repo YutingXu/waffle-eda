@@ -29,13 +29,15 @@ def _mod(name, *deps, optional=True):
 
 
 MODULES.update({
-    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model", "wire-edit"),
-    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects", "wire-edit"),
+    "auto-wire": _mod("packages/schematic-authoring/auto-wire", "model", "sch-objects"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "pcb-edit", "teardrops"),
+    "sch-harness": _mod("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy"),
+    "sch-place": _mod("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
     "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place", "fab-presets-jlcpcb"),  # the preset's minimum text
-    "component-swap": _mod("packages/library/component-swap", "model"),
+    "component-swap": _mod("packages/library/component-swap", "model", "pcb-edit"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw"),
     "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
@@ -74,6 +76,8 @@ WHERE = S(2000, minLength=1, description="Design query selecting the objects ins
           "named by document_id, which it requires; the result lists resolved_ids. Run with mode plan first to see what it selects.")
 EXPECT = {"type": "integer", "minimum": 1, "maximum": 5000, "description": "With where: refuse unless it selects exactly this many objects."}
 WHERE_MODULES = ("query", "dfa", "viastack")  # as the query command: the Filter's measurement providers
+# What an authoring tool needs besides sch-author: a moved or deleted object takes its teardrops, wires and channel copies along.
+AUTHOR_MODULES = {"set_board_outline": ("board-shape", "board-shape-editing"), "move_component": ("teardrops",), "delete_items": ("edit-selection", "channels", "teardrops")}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS, "where": WHERE, "expect_count": EXPECT}
 TARGETS = ("ids", "designators", ("where", "document_id"))  # the objects a command acts on: needs(*TARGETS)
 
@@ -141,7 +145,7 @@ COMMANDS = {
                              criteria={"type": "object", "maxProperties": 16,
                              "additionalProperties": {"enum": ["same", "different", "any"]}}, within_ids=IDS), ["id"]),
     "find_replace": cmd("Find and Replace Text in designators, comments, labels, parameters and text. Without replacement it only lists the matches.", "edit",
-                        ("find-replace",),
+                        ("find-replace", "pcb-edit"),
                         dict(query=S(1000, minLength=1), replacement=S(1000), scope={"enum": ["project", "document", "selection"]}, document_id=DOC, ids=IDS,
                              match_case=BOOL, whole_word=BOOL, regex=BOOL,
                              fields={"type": "object", "additionalProperties": False, "properties": {k: BOOL for k in ("designators", "comments", "labels", "parameters", "text")}}),
@@ -157,11 +161,11 @@ COMMANDS = {
     "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides",),
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch", needs(*TARGETS)], group="move and align"),
-    "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit", "teardrops"),
+    "rotate": cmd("Rotate objects (default 90 degrees clockwise; negative is counterclockwise). On a board every object turns, several about their shared centre; on a sheet the selection turns as one about its centre, attached wires follow, and nothing turns if a net would change.", "edit", ("pcb-edit", "teardrops", "sch-place"),
                   dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)], group="move and align"),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
                   dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)], group="move and align"),
-    "flip_side": cmd("Flip components to the other board side (mirrored footprints).", "edit", ("pcb-edit",), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
+    "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("pcb-edit", "teardrops"), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
     "set_locked": cmd("Lock or unlock objects.", "edit", ("pcb-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)], group="move and align"),
     "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("pcb-edit",),
                  dict(SEL, op={"enum": ["create", "add", "break"]}, primary=S()), ["op", needs(*TARGETS)], group="move and align"),
@@ -203,7 +207,8 @@ COMMANDS = {
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
-                           "component_id, designator or where selects the component; ref renames it. "
+                           "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
+                           "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
                            "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
                            "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
                            "show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "
@@ -357,9 +362,9 @@ COMMANDS = {
                      component_class=S(200, minLength=1), channel=S(), empty=BOOL),
                 ["action", needs(({"action": "add"}, "points"), ({"action": "set_points"}, "room_id", "points"), ({"action": "delete"}, "room_id"),
                                  ({"action": "delete"}, "room_ids"), ({"action": "arrange"}, "room_id"))], group="rooms and channels"),
-    "swap_components": cmd("Swap the positions of two or more components.", "edit", ("component-swap",),
+    "swap_components": cmd("Swap the positions of two or more components.", "edit", ("component-swap", "teardrops"),
                            dict(SEL, anchor={"enum": ["centroid", "origin"]}, swap_text=BOOL), [needs(*TARGETS)], group="place and edit items"),
-    "swap_footprint": cmd("Change a component's footprint: the next or previous size in its family, or a library definition.", "edit", ("component-swap",),
+    "swap_footprint": cmd("Change a component's footprint: the next or previous size in its family, or a library definition.", "edit", ("component-swap", "teardrops"),
                           dict(SEL, def_id=S(), direction={"enum": ["next", "previous"]}, all_same=BOOL), [needs(*TARGETS)], group="place and edit items"),
     # HDI build-up (viastack.js WaffleViaStack.hdi, hdi.js); hdi-mcp
     "hdi_report": cmd("HDI build-up of a board: lamination stages, the drill pairs it offers and the fabrication notes for its vias.", "read", ("hdi",),

@@ -1,9 +1,9 @@
 "use strict";
-// PCB editing tools: flip to the other side, lock and unions, multi-object Properties,
+// PCB editing tools: rotate and flip to the other side, lock and unions, multi-object Properties,
 // Find Similar and the selection filter, object snap, the heads-up display and the
 // flipped board view's helpers. Units are mm, Y down.
 //
-// The model functions are DOM-free and return plans: flipPlan / applyFlip, lockPlan,
+// The model functions are DOM-free and return plans: transformPlan / applyTransform, lockPlan,
 // unionPlan, sharedFields / applyField, similarProps / findSimilar, objectSnap, hudLines.
 // install(ctx) wires them into the editor (editor.js passes accessors; see the patch).
 //
@@ -25,6 +25,8 @@
 // as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
 // mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
 // top-view X in both. Assemblers must be told which one a file uses.
+// @ts-ignore Node loads the layer stack, which says what a flip swaps, with this module.
+if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
@@ -35,14 +37,7 @@ globalThis.WafflePCBEdit = (() => {
   const INNER = /^Inner \d+$/;
   const usesInner = fp => [...(fp?.pads || []), ...(fp?.shapes || [])].some(p => INNER.test(p.layer || "") ||
     INNER.test(p.fromLayer || "") || INNER.test(p.toLayer || "") || Object.keys(p.padStack||{}).some(k=>INNER.test(k)));
-  // Inner copper layers of a board: its stackup, else the inner layers it uses.
-  function innerCount(doc, defs) {
-    try { const l = globalThis.WaffleStackup?.copperLayers?.(doc, defs); if (Array.isArray(l) && l.length >= 2) return l.filter(k => INNER.test(typeof k === "string" ? k : k?.name || k?.key || "")).length; } catch {}
-    let n = 0;
-    const note = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) n = Math.max(n, +m[1]); };
-    for (const i of doc?.items || []) { note(i.layer); note(i.fromLayer); note(i.toLayer); }
-    return n;
-  }
+  const innerCount = (doc, defs) => WaffleStackup.copperLayers(doc, defs).filter(l => INNER.test(l)).length;
   const nm = v => { const r = Math.round(v * 1e6) / 1e6; return Math.abs(r - v) < 1e-9 ? r + 0 : v; };
   const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
   const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
@@ -55,7 +50,7 @@ globalThis.WafflePCBEdit = (() => {
     const pads=rest.footprint?.pads||[];
     const allFps=Array.isArray(rest.footprints)?rest.footprints:[];
     const hasInner=usesInner(def?.footprint)||allFps.some(usesInner);
-    const version=pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
+    const version=[rest.footprint,...allFps].some(fp=>fp?.pads?.some(A().pcbMirror.namesSide))?"p4:":pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
     return version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
   }
   const sigInner = sig => { const m = /\/i(\d+)$/.exec(sig || ""); return m ? +m[1] : null; };
@@ -89,6 +84,13 @@ globalThis.WafflePCBEdit = (() => {
     } else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
     return fresh;
   }
+  // The definition that puts `def`'s copper on `side` of a board: itself, or its counterpart. library collects
+  // what the library gained or changed.
+  function definitionOn(doc, project, def, side, library = []) {
+    const pads = def.footprint?.pads || [], marks = (pads.some(p => /^(Top|Bottom)$/.test(p.layer || "")) ? pads : def.footprint?.shapes || []).map(p => p.layer || "");
+    const faces = marks.some(l => /^Bottom/.test(l)) && !marks.some(l => /^(Top|Silk)/.test(l)) ? "Bottom" : "Top";
+    return faces === side ? def : counterpart(project, def, null, {inner: innerCount(doc, new Map(project.library.map(d => [d.id, d]))), library});
+  }
   /**
    * Regenerate every mirrored definition whose original changed since it was made.
    * Returns the regenerated definitions; parts using them keep the same def id. o.library
@@ -102,66 +104,148 @@ globalThis.WafflePCBEdit = (() => {
     }
     return refreshed;
   }
-  // Transient mirrored definition for ghosts while placing (never stored).
-  const previews = new WeakMap();
-  function previewDef(def) {
-    if (!def) return def;
-    let m = previews.get(def);
-    if (!m) { m = {...def, id: "mirror-preview:" + def.id, footprint: mirrorFootprint(def.footprint), ...(Array.isArray(def.footprints) ? {footprints: def.footprints.map(fp => mirrorFootprint(fp))} : {}), mirrorOf: def.id}; previews.set(def, m); }
-    return m;
+  // ------------------------------------------------------------------ rotate and flip
+  // Every gesture that turns a board object (menu, keys, a drag, the object on the cursor, the 3D view, the
+  // headless commands, Copy Room Formats) is a plan of one rigid placement (Waffle.boardTransform) per object
+  // and one call of applyTransform, whatever the object is.
+  const anchorsOf = i => {
+    if (Number.isFinite(i.x) && Number.isFinite(i.y)) return [[i.x, i.y]];
+    const points = i.points || [], arc = A().pathArc(i);
+    return !arc ? points : A().same(points[0], points.at(-1)) ? [arc.c] : [points[0], points.at(-1)];
+  };
+  /**
+   * The point objects turn about: the middle of their anchors' box. A 90° turn keeps the grid only about a grid
+   * point or the middle of a grid cell, so it is the nearest of those. A tie goes to the one nearest the first
+   * anchor, then the next: that choice turns with the objects, so four turns put everything back.
+   * @param {Point[][]} groups each object's anchors  @param {number} grid the lattice on-grid objects stand on
+   */
+  function turnCentre(groups, grid) {
+    const on = v => Math.abs(v / grid - Math.round(v / grid)) < 1e-6;
+    const step = (grid > 0 && groups.some(g => g.every(q => q.every(on))) ? grid : 1e-6) / 2;
+    const all = groups.flat().map(q => [q[0] / step, q[1] / step]), b = A().bounds(all), middle = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+    // How much farther p is from `at` than q, as a difference of squares that keeps its digits far from the origin.
+    const farther = (at, p, q) => (q[0] - p[0]) * (2 * at[0] - p[0] - q[0]) + (q[1] - p[1]) * (2 * at[1] - p[1] - q[1]);
+    const [x, y] = middle.map(Math.floor), near = [];
+    for (let i = x - 1; i <= x + 2; i++) for (let j = y - 1; j <= y + 2; j++) if ((i + j) % 2 === 0) near.push([i, j]);
+    const order = [middle, ...all];
+    return near.reduce((best, q) => { const at = order.find(a => Math.abs(farther(a, best, q)) > 1e-4); return at && farther(at, best, q) > 0 ? q : best; }).map(v => v * step);
   }
-  function mirrorRows(rows) {
-    return rows.map(a => ({...a, at: [-a.at[0], a.at[1]], angle: norm(-a.angle), layer: mirrorLayer(a.layer), mirrored: !a.mirrored}));
+  const standsOn = d => [...(d.refs || []), d.circle].filter(Boolean).map(r => r.id);
+  // Why an object of the selection cannot be transformed with it, or null.
+  function keptFor(doc, defs, item, set, mirror, turn) {
+    if (item.dimension?.type === "linear" && turn % 90 && !A().alongAxis(item.dimension, item.points)) return "axis";
+    if (item.dimension && standsOn(item.dimension).some(id => !set.has(id) && doc.items.some(i => i.id === id))) return "attached";
+    return mirror && item.kind === "part" && !A().placedFootprint(defs, item, doc) ? "footprint" : null;
   }
   /**
-   * Plan a flip of the parts among `ids`. opts.about: "each" (each part about its origin,
-   * the default for one part) or "center" (mirror positions about the selection centre so
-   * relative placement is kept). Returns {parts:[{id, from:{…}, to:{…}}], about, center}.
+   * Plan a turn (degrees, +90 clockwise on screen) or a flip to the other side (mirror, about a vertical line)
+   * of the objects among `ids`, or both, the flip first. opts.about: a point, "each" (every object about its
+   * own origin), or by default one shared centre (turnCentre; a flip's line runs through the middle of the
+   * anchors). Returns {steps: [{id, T}], parts: [ids of the components], kept: [{id, kind, why}],
+   * problem: why this board cannot take the flip, or null, turn, mirror}. riders: tracks between the objects, which
+   * go along without a say in the centre or in problem; plan.riders has those that can.
    */
-  function flipPlan(doc, defs, ids, opts = {}) {
-    const set = ids instanceof Set ? ids : new Set(ids || []);
-    const parts = doc.items.filter(i => i.kind === "part" && set.has(i.id) && Waffle.placedFootprint(defs, i, doc));
-    const about = opts.about || (parts.length > 1 ? "center" : "each");
-    let cx = 0;
-    if (parts.length) { const xs = parts.map(p => p.x); cx = (Math.min(...xs) + Math.max(...xs)) / 2; }
-    // Positions snap back to the nanometre grid, so flipping twice restores them exactly.
-    return {about, center: cx, parts: parts.map(p => ({id: p.id, def: p.def, to: {
-      side: isBottom(p) ? "Top" : "Bottom", angle: norm(-(p.angle || 0)), x: about === "center" ? nm(2 * cx - p.x) : p.x, y: p.y}}))};
+  function transformPlan(doc, defs, ids, {turn = 0, mirror = false, about, riders = []} = /** @type {{turn?: number, mirror?: boolean, about?: Point | "each", riders?: string[]}} */ ({})) {
+    const set = ids instanceof Set ? ids : new Set(ids || []), items = [], kept = [];
+    for (const i of doc.items) {
+      if (!set.has(i.id)) continue;
+      const why = keptFor(doc, defs, i, set, mirror, turn);
+      if (why) kept.push({id: i.id, kind: i.dimension ? "dimension" : i.kind, why}); else items.push(i);
+    }
+    const inner = mirror && items.length ? innerCount(doc, defs) : 0, groups = items.map(anchorsOf);
+    const centre = groups => {
+      if (turn || groups.flat().length === 1) return groups.length === 1 && groups[0].length === 1 ? groups[0][0] : turnCentre(groups, A().snapStep(doc));
+      const xs = groups.flat().map(q => q[0]);
+      return [(Math.min(...xs) + Math.max(...xs)) / 2, groups[0][0][1]];
+    };
+    const place = at => A().boardTransform(at, at, turn, mirror, inner);
+    const shared = about === "each" || !items.length ? null : place(Array.isArray(about) ? about : centre(groups));
+    const along = !shared ? [] : doc.items.filter(i => riders.includes(i.id)), rides = !mirror || !mirrorProblem(doc, defs, along);
+    return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [], parts: items.filter(i => i.kind === "part").map(i => i.id),
+      kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror, dropped: 0};
+  }
+  // A plan that puts objects on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}]. What `to`
+  // leaves out stays as it is; without an angle, a change of side is the flip's own.
+  function placePlan(doc, defs, moves) {
+    const inner = innerCount(doc, defs), byId = new Map(doc.items.map(i => [i.id, i]));
+    return {steps: moves.map(({id, to}) => {
+      const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
+      const turn = to.angle == null ? 0 : to.angle + (mirror ? angle : -angle);
+      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, inner)};
+    })};
+  }
+  // Why the layer stack cannot take these objects' copper on the other side (stackup.js), or null. A component's
+  // own inner copper goes with its mirrored definition.
+  function mirrorProblem(doc, defs, items) {
+    const copper = items.filter(i => i.kind !== "part" && /^(Top|Bottom|Inner \d+)$/.test(i.layer || "") || i.fromLayer || i.backdrill), vias = copper.filter(i => i.kind === "via");
+    if (!copper.length) return null;
+    return WaffleStackup.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
+      spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)});
   }
   /**
-   * Apply a flip plan in place (call inside the editor's edit()). Returns the parts changed.
-   * plan.refreshed lists stale mirrored definitions regenerated on the way (other parts on
-   * those definitions change with them: report it); plan.library every library definition the
-   * flip changed (added, restamped, or regenerated: old and new), for the undo journal.
+   * Apply a plan in place (call inside the editor's edit()). Returns the objects changed: those of the plan and
+   * the dimensions attached to them. plan.refreshed lists stale mirrored definitions regenerated on the way (other
+   * parts on those definitions change with them: report it); plan.library every library definition the flip changed
+   * (added, restamped, or regenerated: old and new) and plan.fields the board's fields, for the undo journal;
+   * plan.dropped counts the meander records that lost some of their tracks.
    */
-  function applyFlip(doc, project, plan, defs) {
-    const lookup = defs || new Map(project.library.map(d => [d.id, d])), done = [], refreshed = [], library = [], inner = innerCount(doc, lookup);
-    for (const step of plan.parts) {
-      const part = doc.items.find(i => i.id === step.id);
-      let def = part && (lookup.get(part.def) || project.library.find(d => d.id === part.def));
-      if (!def?.footprint) continue;
-      // Use the library's current object (lookup may hold one replaced by a refresh).
-      def = project.library.find(d => d.id === def.id) || def;
-      const other = counterpart(project, def, null, {inner, refreshed, library});
-      lookup.set?.(other.id, other);
-      part.def = other.id; part.angle = step.to.angle; part.x = step.to.x; part.y = step.to.y;
-      // Top is the default side: leave `layer` unset there, so flipping twice is exact.
-      if (step.to.side === "Top") delete part.layer; else part.layer = step.to.side;
-      for (const k of ["refAt", "valueAt"]) if (Array.isArray(part[k])) part[k] = [-part[k][0], part[k][1]];
-      if (part.designator && Number.isFinite(part.designator.x)) part.designator = {...part.designator, x: -part.designator.x, angle: norm(-(part.designator.angle || 0))};
-      const key = part.sourceRecord, rows = key && doc.pcbDrawing?.annotations?.[key];
-      if (Array.isArray(rows)) doc.pcbDrawing.annotations[key] = mirrorRows(rows);
-      for (const field of ["boardLabels","hiddenBoardLabels"]) if (Array.isArray(part[field])) part[field] = mirrorRows(part[field]);
-      done.push(part);
+  function applyTransform(doc, project, plan, defs) {
+    const lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = new Map(doc.items.map(i => [i.id, i]));
+    const refreshed = [], library = [], fields = new Set(), placed = new Map();
+    for (const {id, T} of [...plan.steps, ...plan.riders || []]) {
+      const item = byId.get(id), out = item && A().transformItem(item, T, globalThis.WafflePCBAppearance.boardLayer);
+      if (!item) continue;
+      if (T.mirror && item.kind === "part") {
+        // The library's current object (lookup may hold one replaced by a refresh).
+        const def = project.library.find(d => d.id === item.def) || lookup.get(item.def);
+        if (!def?.footprint) continue;
+        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), rows = doc.pcbDrawing?.annotations, key = item.sourceRecord;
+        lookup.set?.(other.id, other); out.def = other.id;
+        if (key && Array.isArray(rows?.[key])) { rows[key] = A().pcbMirror.labelRows(rows[key], T.inner); fields.add("pcbDrawing"); }
+      }
+      for (const k of Object.keys(item)) if (!(k in out)) delete item[k];
+      placed.set(id, T); Object.assign(item, out);
+    }
+    const done = [...placed.keys()].map(id => byId.get(id));
+    // A dimension that stays keeps hold of the same points of the objects that turned.
+    for (const i of doc.items) if (i.dimension?.refs && !placed.has(i.id) && i.dimension.refs.some(r => r && placed.has(r.id))) {
+      i.dimension = {...i.dimension, refs: i.dimension.refs.map(r => r && placed.has(r.id) ? A().transformRef(r, placed.get(r.id)) : r)};
+      done.push(i);
     }
     for (const d of refreshed) lookup.set?.(d.id, d);
-    plan.refreshed = refreshed; plan.library = library;
+    const tuned = A().transformMeanders(doc, placed);
+    if (tuned) fields.add("lengthTuning");
+    Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
     return done;
   }
-  /** One-call helper: flip `ids` in `doc` (headless API). */
-  function flip(doc, project, ids, opts) {
-    const defs = new Map(project.library.map(d => [d.id, d]));
-    return applyFlip(doc, project, flipPlan(doc, defs, ids, opts), defs);
+  /** One call without the editor: plan, refuse what the board cannot take, apply, and settle as an edit does. */
+  function transform(doc, project, ids, op) {
+    const defs = new Map(project.library.map(d => [d.id, d])), plan = transformPlan(doc, defs, ids, op);
+    if (plan.problem) throw Error(transformText(doc, plan));
+    const items = applyTransform(doc, project, plan, defs);
+    if (items.length) settle(doc, project, defs);
+    return {items, plan};
+  }
+  const flip = (doc, project, ids, op) => transform(doc, project, ids, {...op, mirror: true}).items;
+  // What an applied plan changed, for the undo journal.
+  const hintOf = (doc, items, plan) => ({doc, items, library: plan.library.length ? plan.library : false, ...(plan.fields.length && {fields: plan.fields})});
+  const KEPT = {attached: ["it is attached to objects outside the selection", "they are attached to objects outside the selection"], footprint: ["it has no footprint", "they have no footprint"],
+    axis: ["it measures along one axis only", "they measure along one axis only"]};
+  // "1 dimension kept: it is attached to objects outside the selection."
+  function keptText(kept) {
+    return Object.entries(KEPT).map(([why, text]) => {
+      const n = kept.filter(k => k.why === why).length;
+      return n ? plural(n, why === "footprint" ? "component" : "dimension") + " kept: " + text[n === 1 ? 0 : 1] + "." : "";
+    }).filter(Boolean).join(" ");
+  }
+  const droppedText = ({dropped: n}) => n ? plural(n, "meander") + " can no longer be retuned: some of " + (n === 1 ? "its" : "their") + " tracks stayed." : "";
+  // What a plan did, or why it does nothing, for the status bar.
+  function transformText(doc, plan) {
+    if (plan.problem) return "This board cannot take the flip: " + plan.problem;
+    if (!plan.steps.length) return keptText(plan.kept) || (plan.mirror ? "Select objects to flip." : "Select objects to rotate.");
+    const n = plan.steps.length, all = plan.parts.length === n, side = all && n && isBottom(doc.items.find(i => i.id === plan.parts[0])) ? "bottom" : "top";
+    return [n ? plural(n, all ? "component" : "object") + (!plan.mirror ? " rotated" + (plan.turn % 90 ? " by " + plan.turn + "°." : ".") : all ? " flipped to the " + side + " side." : " flipped.") : "",
+      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), droppedText(plan)].filter(Boolean).join(" ");
   }
 
   // ------------------------------------------------------------------ lock and unions
@@ -176,6 +260,13 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of doc.items) if (s.has(i.id)) { if (plan.value) i.locked = true; else delete i.locked; }
     return plan.ids.length;
   }
+  function objectName(item) {
+    if (item.ref) return item.ref;
+    if (item.kind === "via") return item.net ? item.net + " via" : "Via";
+    const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
+    return item.net ? k + " (" + item.net + ")" : k;
+  }
+  const lockedText = items => items.length === 1 ? objectName(items[0]) + " is locked — unlock in Inspector" : plural(items.length, "object") + " are locked — unlock in Inspector";
   // Unions live in their own field, `unionId`, so they never touch the `groupId` of a via
   // fence, a logo or teardrops: breaking a union leaves those groups whole. Documents from
   // earlier builds stored a union as groupId "union:…"; that form is still read and broken.
@@ -271,11 +362,12 @@ globalThis.WafflePCBEdit = (() => {
   const FIELDS = {
     track: [["width", "Width", "length"], ["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
     via: [["diameter", "Diameter", "length"], ["drill", "Drill", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    pad: [["net", "Net", "text"], ["locked", "Locked", "bool"]],
+    pad: [["net", "Net", "text"], ["slotLength", "Slot length", "length"], ["slotAngle", "Slot angle (°)", "number"], ["plated", "Plated", "bool"], ["locked", "Locked", "bool"]],
     part: [["value", "Comment", "text"], ["angle", "Rotation (°)", "number"], ["side", "Side", "side"], ["locked", "Locked", "bool"]],
     label: [["size", "Text height", "length"], ["layer", "Layer", "anylayer"], ["locked", "Locked", "bool"]],
     graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]]
+    polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
+    keepout: [["layer", "Layer", "keepout"], ["width", "Width", "length"], ["locked", "Locked", "bool"]]
   };
   const SCH_ROT_OPTS = [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]];
   const SCH_IO_OPTS = [["unspecified", "Unspecified"], ["input", "Input"], ["output", "Output"], ["bidirectional", "Bidirectional"]];
@@ -341,28 +433,14 @@ globalThis.WafflePCBEdit = (() => {
     return i[key];
   }
   const bucketKind = (doc, i) => doc?.kind === "schematic" ? (globalThis.WaffleSchObjects?.isFrame?.(i) ? "frame" : A()?.isNoteTextFrame?.(i) ? "note" : i.kind) : i.kind;
-  function padSharedDefs(items) {
-    const out = [["net", "Net", "text"]];
-    if (items.some(i => i.drill > 0)) {
-      out.push(["slotLength", "Slot length", "length"]);
-      if (items.some(i => i.drill > 0 && i.slotLength > i.drill)) out.push(["slotAngle", "Slot angle (°)", "number"]);
-      out.push(["plated", "Plated", "bool"]);
-    }
-    out.push(["locked", "Locked", "bool"]);
-    return out;
-  }
-  function keepoutSharedDefs(items) {
-    const out = [["layer", "Layer", "keepout"]];
-    if (items.some(i => !i.fill)) out.push(["width", "Width", "length"]);
-    out.push(["locked", "Locked", "bool"]);
-    return out;
-  }
-  function polygonSharedDefs(items) {
-    const allCutout = items.every(i => i.cutout);
-    const out = [["layer", "Layer", allCutout ? "cutoutlayer" : "layer"]];
-    if (!allCutout) out.push(["net", "Net", "text"]);
-    out.push(["locked", "Locked", "bool"]);
-    return out;
+  // Why a board object has no such property: no Net off copper, no Width on a fill, no slot without a hole.
+  const isCopper = l => globalThis.WafflePCBAppearance.index(l) >= 0;
+  function lacks(i, key) {
+    if (key === "net") return i.kind === "part" || i.kind === "label" || i.cutout || isKeepout(i) || i.kind === "graphic" && !isCopper(i.layer) ? "Only copper has a net." : "";
+    if (key === "width") return i.fill ? "A filled shape has no line width." : "";
+    if (key === "plated" || key === "slotLength") return i.drill > 0 ? "" : "The pad has no hole.";
+    if (key === "slotAngle") return i.drill > 0 && i.slotLength > i.drill ? "" : "The pad has no slot.";
+    return "";
   }
   /** Kinds in the selection and, when they share one kind, the shared fields (VARIES when mixed). A caller that
    *  holds the selected objects gives them (given), in the order they were selected, and the list is not read. */
@@ -377,26 +455,20 @@ globalThis.WafflePCBEdit = (() => {
     const allKeepout = doc?.kind !== "schematic" && items.length > 0 && items.every(isKeepout);
     const single = kinds.size === 1 || allKeepout;
     const kind = single ? (kinds.size === 1 ? [...kinds.keys()][0] : "keepout") : null;
+    const board = doc?.kind !== "schematic", tables = board ? FIELDS : SCH_FIELDS, table = k => tables[k] || [LOCK];
     let defs = [];
-    if (single) {
-      const table = doc?.kind === "schematic" ? SCH_FIELDS : FIELDS;
-      defs = allKeepout ? keepoutSharedDefs(items)
-        : doc?.kind !== "schematic" && kind === "pad" ? padSharedDefs(items)
-        : doc?.kind !== "schematic" && kind === "polygon" ? polygonSharedDefs(items)
-        : (table[kind] || [LOCK]);
-    } else if (doc?.kind === "schematic" && items.length > 1) {
+    if (single) defs = table(allKeepout ? "keepout" : kind);
+    else if (!board && items.length > 1) {
       // On schematics, also expose common fields shared across every selected kind (e.g. X, Y, Locked).
-      const defsList = [...kinds.keys()].map(k => SCH_FIELDS[k] || [LOCK]);
+      const defsList = [...kinds.keys()].map(table);
       defs = defsList[0].filter(([key, , type]) => defsList.every(d => d.some(f => f[0] === key && f[2] === type)));
     }
-    const fields = defs.map(([key, label, type, options]) => {
-      const scope = single && allKeepout && key === "width" ? items.filter(i => !i.fill)
-        : single && doc?.kind !== "schematic" && kind === "pad" && (key === "plated" || key === "slotLength") ? items.filter(i => i.drill > 0)
-        : single && doc?.kind !== "schematic" && kind === "pad" && key === "slotAngle" ? items.filter(i => i.drill > 0 && i.slotLength > i.drill)
-        : single && doc?.kind !== "schematic" && kind === "polygon" && key === "net" ? items.filter(i => !i.cutout)
-        : items;
+    const fields = defs.flatMap(([key, label, type, options]) => {
+      const scope = board ? items.filter(i => !lacks(i, key)) : items;
+      if (!scope.length) return [];
+      if (key === "layer" && kind === "polygon" && items.every(i => i.cutout)) type = "cutoutlayer";
       const first = read(scope[0], key, doc), same = scope.every(i => { const v = read(i, key, doc); return v === first || typeof v === "number" && Math.abs(v - first) < 1e-9; });
-      return {key, label, type, ...(options ? {options} : {}), value: same ? first : VARIES};
+      return [{key, label, type, ...(options ? {options} : {}), value: same ? first : VARIES}];
     });
     return {kinds, byKind, kind, ...(allKeepout ? {keepout: true} : {}), items, fields};
   }
@@ -411,6 +483,7 @@ globalThis.WafflePCBEdit = (() => {
     const Rr = globalThis.WaffleRules;
     if (!Rr?.resolver || !Number.isFinite(value) || !["width", "diameter", "drill"].includes(key)) return out;
     let q; try { q = Rr.resolver(doc, {project}); } catch { return out; }
+    const layers = boardLayers(doc, new Map(project.library.map(d => [d.id, d])));
     const EPS = 1e-9, flag = (i, what, required, limit, rule, fix) => { out.issues.push({id: i.id, what, actual: value, required, limit, rule}); out.values.set(i.id, fix); };
     for (const i of doc.items) {
       if (!s.has(i.id)) continue;
@@ -423,7 +496,7 @@ globalThis.WafflePCBEdit = (() => {
         const st = q("viaStyle", {net}), ring = q("annularRing", {net})?.min || 0, RING = "Minimum Annular Ring";
         const limits = key === "diameter"
           ? [[st?.diameterMin, "min", "Via diameter", st?.ruleName], [(i.drill || 0) + 2 * ring, "min", "Annular ring", RING], [st?.diameterMax, "max", "Via diameter", st?.ruleName]]
-          : [[st?.holeMin, "min", "Via hole", st?.ruleName], [st?.holeMax, "max", "Via hole", st?.ruleName], [(i.diameter || 0) - 2 * ring, "max", "Annular ring", RING]];
+          : [[st?.holeMin, "min", "Via hole", st?.ruleName], [st?.holeMax, "max", "Via hole", st?.ruleName], [smallestLand(i, layers) - 2 * ring, "max", "Annular ring", RING]];
         let fix = value, first = null;
         for (const [lim, kind, what, rule] of limits) {
           if (lim == null || !Number.isFinite(lim) || (kind === "min" ? fix >= lim - EPS : fix <= lim + EPS)) continue;
@@ -434,118 +507,271 @@ globalThis.WafflePCBEdit = (() => {
     }
     return out;
   }
+  // ------------------------------------------------------------------ setting a property
+  const NOT_HERE = "The object does not have this property.";
+  const setOrDelete = (i, key, value) => { if (value) i[key] = value; else delete i[key]; };
+  const quarterTurn = v => norm(Math.round(v / 90) * 90);
+  // The board's layers, read when first asked for and once per edit: without a stored stack-up they are derived
+  // from every object. key: the board's name for a layer, null when the board has no such layer.
+  function boardLayers(doc, defs) {
+    let copper = null, drawn = null; const keys = new Map();
+    const read = () => copper ??= WaffleStackup.copperLayers(doc, defs);
+    const others = () => drawn ??= new Set(doc.items.flatMap(i => {
+      const f = defs.get(i.def)?.footprint;
+      return [i, ...f?.shapes || [], ...f?.pads || []].map(x => x.layer).filter(l => !isCopper(l));
+    }));
+    const find = name => globalThis.WafflePCBAppearance.canonicalLayer(name, read()) ?? (others().has(name) ? name : null);
+    return {get copper() { return read(); }, key(name) { if (!keys.has(name)) keys.set(name, find(name)); return keys.get(name); }};
+  }
+  // A via's smallest land.
+  const smallestLand = (via, layers) => via.stackMode && globalThis.WaffleViaStack ? WaffleViaStack.minDiameter(via, layers.copper) : via.diameter || 0;
+  // The rows of a pad with a size or shape per layer.
+  const padRows = p => p.stackMode && p.stackMode !== "simple" ? Object.values(p.padStack || {}) : [];
+  // How far a pad's hole reaches past its smallest land. A layer with a land of no size has none.
+  const overhang = p => p.drill - Math.min(...[p, ...padRows(p)].map(r => Math.min(r.w ?? p.w, r.h ?? p.h)).filter(s => s > 0));
+  // A plated hole keeps a ring on every layer; one that is not plated may be as large as its land.
+  const unplated = p => p.plated === false || !!p.holeOnly;
+  const holeFits = p => !(p.drill > 0) || (unplated(p) ? overhang(p) <= 1e-9 : overhang(p) < -1e-9);
+  // Grows every land of a via or pad that is smaller than `size`, on each layer that has one.
+  function raiseLands(i, size) {
+    for (const row of [i, ...Object.values(i.padStack || {})]) for (const k of ["diameter", "w", "h"]) if (row[k] > 0 && row[k] < size) row[k] = size;
+  }
+  // A board object's new place, angle and side join one placement of them all (applyTransform, in applyField). On a
+  // sheet a part moves through the model, which carries its wires along.
+  function poseOf(c, i, pose) {
+    const {doc, defs} = c;
+    if (doc.kind !== "schematic") {
+      if (pose.mirror) return "A component on a board is not mirrored in place. Change its side (layer) instead.";
+      if ("mirror" in pose) delete i.mirror;
+      c.moves.push({id: i.id, to: pose});
+      return;
+    }
+    const moved = A().transformPart(doc, i, defs.get(i.def), pose, undefined, {defs});
+    if ("mirror" in pose && !i.mirror) delete i.mirror;
+    c.wires.moved.push(...moved);
+    for (const o of moved) c.touched?.add(o);
+  }
+  // A land's size once the size shown goes from `was` to `now`. A smaller land stays, unless it would be the larger
+  // now, and a larger one is not cut by making the others larger.
+  const landSize = (land, was, now) => land < was ? Math.min(land, now) : now > was && land > now ? land : now;
+  function viaSize(c, i, key, value) {
+    if (key === "drill") {
+      if (!(value > 0)) return "A via needs a drill size above 0.";
+      if (!(value < smallestLand(i, c.layers))) return "Drill size must be smaller than the smallest land.";
+      if (value > i.drill && A().backdrillsOf(i).some(b => b.diameter <= value)) return "Drill size must be smaller than the back-drill.";
+      i.drill = value;
+    } else {
+      if (!(value > (i.drill || 0))) return "Diameter must exceed drill size.";
+      for (const row of Object.values(i.padStack || {})) row.diameter = landSize(row.diameter, i.diameter, value);
+      i.diameter = value;
+    }
+    delete i.template;
+  }
+  function padSize(i, change) {
+    // A hole without copper is its own outline.
+    if (i.holeOnly && change.drill > 0) change = {...change, w: Math.max(i.w, change.drill), h: Math.max(i.h, change.drill)};
+    let next = {...i, ...change};
+    if (padRows(i).length) next.padStack = A().clone(i.padStack);
+    for (const row of padRows(next)) for (const k of ["w", "h"]) if (k in change && row[k] != null) row[k] = landSize(row[k], i[k], change[k]);
+    // A pad whose hole already does not fit takes an edit that makes that no worse, so it can be repaired.
+    if (!holeFits(next) && (holeFits(i) || overhang(next) > overhang(i) + 1e-9)) return unplated(next) ? "The hole must fit inside the pad." : "The hole must fit inside the pad, with a ring on every layer.";
+    // The hole is judged: padDimensions has no land to cut it down to.
+    const {w, h} = next;
+    for (const key of /** @type {any[]} */ (["drill", "slotLength", "slotAngle"])) if (key in change) next = {...A().padDimensions({...next, w: Infinity, h: Infinity}, key, change[key]), w, h};
+    for (const key of [...Object.keys(change), "padStack", ...globalThis.WafflePCBAppearance.PAD_DIM_FIELDS]) if (Object.hasOwn(next, key)) i[key] = next[key]; else delete i[key];
+  }
+  // A pad's shape or corner, on every layer that has the one the pad shows.
+  function padOutline(i, key, value) {
+    const was = i[key] ?? (key === "shape" ? "round" : undefined);
+    for (const row of padRows(i)) if (row[key] != null && row[key] === was) row[key] = value;
+    i[key] = value;
+  }
+  function setLayer(c, i, name) {
+    const value = c.layers.key(name);
+    if (!value) return "The board has no layer “" + name + "”.";
+    if (isKeepout(i)) {
+      const all = value === "Keepout";
+      if (!all && !isCopper(value)) return "A keep-out covers copper layers only.";
+      i.layer = value;
+      if (all) delete i.keepout; else i.keepout = true;
+      delete i.net;
+      return;
+    }
+    if (["track", "pad", "polygon"].includes(i.kind) && !isCopper(value) && !(value === "Multi" && (i.kind === "pad" || i.cutout))) return "The object must stay on a copper layer.";
+    if (i.kind === "pad" && i.drill > 0 && value !== "Multi" && (i.layer || "Multi") === "Multi") c.notes.add("The land on the other side is removed; the hole stays");
+    // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
+    if (i.kind === "polygon" && i.powerPlane) setOrDelete(i, "powerPlane", globalThis.WafflePolygonPour?.planeOnLayer(c.doc, i, value, c.defs));
+    i.layer = value;
+    if (i.keepout) delete i.keepout;
+    if (i.kind === "graphic" && !isCopper(value)) delete i.net;
+  }
+  // Sets one property of one object. Returns why it could not be set.
+  function setOne(c, i, key, value) {
+    const {doc, defs} = c, sheet = doc.kind === "schematic", part = i.kind === "part";
+    if (!sheet) { const why = lacks(i, key); if (why) return why; }
+    if (key.startsWith("parameters.")) { i.parameters[key.slice(11)] = value; return; }
+    if (key.startsWith("entries.")) { i.entries[key.split(".")[1]].name = value; return; }
+    switch (key) {
+      case "pose": return poseOf(c, i, value);
+      case "side":
+        if (!part || sheet) return NOT_HERE;
+        if (value !== "Top" && value !== "Bottom") return "A component is on the Top or the Bottom side.";
+        return A().placedFootprint(defs, i, doc) ? poseOf(c, i, {side: value}) : "The component has no footprint.";
+      case "x": case "y": case "angle": case "mirror": {
+        if (key !== "mirror" && !Number.isFinite(value = Number(value))) return "Enter a number.";
+        if (key === "angle") value = sheet ? quarterTurn(value) : norm(value);
+        if (part || !sheet && key !== "mirror" && Number.isFinite(i.x)) return poseOf(c, i, {[key]: key === "mirror" ? !!value : value});
+        if (key === "mirror") return NOT_HERE;
+        if (key === "angle") i.angle = value + (sheet && i.kind === "offsheet" && i.schPaint?.offSheet ? (i.schPaint.direction || 0) * 90 : 0);
+        else if (i.kind === "blanket" && i.points?.length >= 3) A().moveItem(i, key === "x" ? value - i.points[0][0] : 0, key === "y" ? value - i.points[0][1] : 0);
+        else if (key in i) i[key] = value;
+        else return NOT_HERE;
+        return;
+      }
+      case "diameter": return viaSize(c, i, key, value);
+      case "drill": return i.kind === "via" ? viaSize(c, i, key, value) : padSize(i, {drill: value});
+      case "slotLength": case "slotAngle": return padSize(i, {[key]: value});
+      case "size":
+        if (i.kind === "via") return viaSize(c, i, "diameter", value);
+        // One size for a pad keeps its proportions.
+        if (i.kind === "pad") return padSize(i, {w: value, h: Number(((i.h || value) * (value / (i.w || value))).toFixed(6))});
+        break;
+      case "w": case "h":
+        if (i.kind === "pad") return padSize(i, {[key]: value});
+        if (!(value > 0)) return "Enter a size above 0.";
+        if (i.kind === "sheetsymbol" || i.kind === "harnessconnector") { for (const o of globalThis.WaffleSchObjects.resizeBox(doc, defs, i, key, value)) c.touched?.add(o); return; }
+        break;
+      case "minLand": raiseLands(i, value); delete i.template; return;
+      case "shape": case "roundrectRadiusRatio": if (i.kind === "pad") return padOutline(i, key, value); break;
+      case "layer": return part ? setOne(c, i, "side", value) : setLayer(c, i, value);
+      case "net": if (sheet && i.kind === "graphic") return NOT_HERE; setOrDelete(i, "net", value); return;
+      case "text":
+        if (i.role === "frame" && String(value).length > 300) return "A frame holds up to 300 characters.";
+        if (i.kind === "netlabel") delete i.autoName;
+        break;
+      case "direction": if (!([0, 1, 2, 3].includes(value = Number(value)))) return NOT_HERE; break;
+      case "polarity": setOrDelete(i, key, +value); return;
+      case "tags": { const t = [...new Set(String(value).split(",").map(x => x.trim()).filter(Boolean))]; setOrDelete(i, key, t.length && t); return; }
+      case "plated": case "showRef": case "showValue": case "showName": case "border": case "enabled": if (value) delete i[key]; else i[key] = false; return;
+      case "note": case "closed": setOrDelete(i, key, !!value); return;
+      case "fill": if (i.kind === "graphic") { setOrDelete(i, key, !!value); return; } break;
+      case "componentKind": setOrDelete(i, key, value !== "standard" && value); return;
+      case "symbol": setOrDelete(i, key, value !== "cross" && value); return;
+      case "io": setOrDelete(i, key, !(i.kind === "offsheet" && value === "unspecified") && value); return;
+      case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": case "footprintName": setOrDelete(i, key, String(value ?? "").trim()); return;
+      case "number": setOrDelete(i, key, value); return;
+      case "name": if (i.kind === "polygon") { setOrDelete(i, key, value); return; } break;
+    }
+    i[key] = value;
+  }
+  // Designators are set together and judged on the result, so a set of parts can trade names. Every part whose new
+  // name would clash keeps its old one. Returns why each of those was refused.
+  function setRefs(c, items, valueOf) {
+    const was = new Map(items.map(i => [i, {ref: i.ref, link: i.link}])), refused = new Map();
+    for (const i of items) i.ref = String(valueOf(i) ?? "").trim();
+    for (let clashes = items; clashes.length;) {
+      clashes = items.filter(i => {
+        if (refused.has(i) || i.ref === was.get(i).ref || i.ref.includes("?")) return false;
+        const share = A().canShareDesignator(c.doc, i, i.ref, c.defs);
+        if (i.ref && share.ok && share.link) i.link = share.link;
+        return !i.ref || !share.ok;
+      });
+      for (const i of clashes) {
+        refused.set(i, i.ref ? "This designator is already in use." : "Enter a designator.");
+        i.ref = was.get(i).ref; setOrDelete(i, "link", was.get(i).link);
+      }
+    }
+    return refused;
+  }
   /**
-   * Set `key` to `value` on every selected object of the shared kind (call inside edit()).
-   * o.values: per-object values (from ruleCheck) that replace `value`. o.library: a list that
-   * receives the library definitions a side change made or regenerated (mirrored footprints).
+   * The one writer of object properties: sets `key` to `value` on `ids` (call inside edit()). Properties, the
+   * List, Find and Replace and the MCP commands all come here. Returns {changed, skipped: [{id, reason}],
+   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped, except to lock or unlock them.
+   * o.values: per-object values (Map id → value) that replace `value`. o.touched: a Set that receives every
+   * object changed. o.library, o.fields: lists that receive the footprints and board fields a side change changed.
+   * o.includeLocked: write locked objects too. o.wires: {moved, beforePolys} of a batch that finishes its
+   * schematic wires itself.
    */
   function applyField(doc, project, ids, key, value, defs, o = {}) {
-    const s = ids instanceof Set ? ids : new Set(ids), items = doc.items.filter(i => s.has(i.id));
+    const s = ids instanceof Set ? ids : new Set(ids), skipped = [], notes = new Set();
+    let items = doc.items.filter(i => s.has(i.id));
     defs = defs || new Map(project.library.map(d => [d.id, d]));
-    let n = 0;
-    const base = value;
-    if (key === "side") {
-      const flipIds = items.filter(i => i.kind === "part" && (isBottom(i) ? "Bottom" : "Top") !== value).map(i => i.id);
-      const plan = flipPlan(doc, defs, flipIds, {about: "each"}), flipped = applyFlip(doc, project, plan, defs).length;
-      o.library?.push(...plan.library);
-      return flipped;
+    if (key === "locked") {
+      for (const i of items) { setOrDelete(i, "locked", !!value); o.touched?.add(i); }
+      return {changed: items.length, skipped, notes: []};
     }
-    const WE = doc?.kind === "schematic" && ["angle", "mirror", "x", "y"].includes(key) ? globalThis.WaffleWireEdit : null;
-    const beforePolys = WE?.wireSnapshot ? WE.wireSnapshot(doc, defs, items.filter(i => i.kind === "part")) : [];
-    const schMoved = [];
+    const locked = o.includeLocked ? [] : items.filter(isLocked);
+    if (locked.length) {
+      const reason = lockedText(locked);
+      for (const i of locked) skipped.push({id: i.id, reason, locked: true});
+      items = items.filter(i => !isLocked(i));
+    }
+    let changed = 0;
+    const done = i => { changed++; o.touched?.add(i); };
+    const valueOf = i => o.values?.has(i.id) ? o.values.get(i.id) : value;
+    const WE = !o.wires && doc.kind === "schematic" && ["pose", "x", "y", "angle", "mirror"].includes(key) ? globalThis.WaffleWireEdit : null;
+    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], wires: o.wires || {moved: [], beforePolys: WE?.wireSnapshot(doc, defs, items.filter(i => i.kind === "part")) || []}};
+    const refused = key === "ref" ? setRefs(c, items, valueOf) : null;
     for (const i of items) {
-      value = o.values?.has(i.id) ? o.values.get(i.id) : base;
-      if (key === "locked") { if (value) i.locked = true; else delete i.locked; n++; continue; }
-      if (key === "plated" && i.kind === "pad") { if (!(i.drill > 0)) continue; if (value) delete i.plated; else i.plated = false; n++; continue; }
-      if ((key === "slotLength" || key === "slotAngle") && i.kind === "pad") {
-        if (!(i.drill > 0)) continue;
-        const next = A().padDimensions(i, key, value);
-        for (const f of globalThis.WafflePCBAppearance.PAD_DIM_FIELDS) {
-          if (Object.hasOwn(next, f)) i[f] = next[f]; else delete i[f];
-        }
-        n++; continue;
-      }
-      if (key === "angle" && i.kind === "part") {
-        const num = Number(value);
-        if (!Number.isFinite(num)) continue;
-        const deg = doc?.kind === "schematic" ? norm(Math.round(num / 90) * 90) : norm(num);
-        const moved = A().transformPart(doc, i, defs.get(i.def), {angle: deg}, undefined, {defs});
-        if (WE) schMoved.push(...moved);
-        if (o.touched) for (const obj of moved) o.touched.add(obj);
-        n++; continue;
-      }
-      if (doc?.kind === "schematic") {
-        if (key === "angle") {
-          const num = Number(value); if (!Number.isFinite(num)) continue;
-          const deg = norm(Math.round(num / 90) * 90);
-          if (i.kind === "offsheet" && i.schPaint?.offSheet) i.angle = deg + (i.schPaint.direction || 0) * 90;
-          else i.angle = deg;
-          n++; continue;
-        }
-        if (key === "direction" && i.kind === "power") {const d = Number(value); if ([0, 1, 2, 3].includes(d)) {i.direction = d; n++;} continue;}
-        if (key === "mirror" && i.kind === "part") {
-          const moved = A().transformPart(doc, i, defs.get(i.def), {mirror: !!value}, undefined, {defs, avoidPinShorts: true});
-          if (!i.mirror) delete i.mirror;
-          if (WE) schMoved.push(...moved);
-          if (o.touched) for (const obj of moved) o.touched.add(obj);
-          n++; continue;
-        }
-        if (key === "x" || key === "y") {
-          if (!Number.isFinite(value)) continue;
-          if (i.kind === "part") {
-            const moved = A().transformPart(doc, i, defs.get(i.def), {[key]: value}, undefined, {defs});
-            if (WE) schMoved.push(...moved);
-            if (o.touched) for (const obj of moved) o.touched.add(obj);
-          } else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3) {
-            const dx = key === "x" ? value - (i.x || 0) : 0, dy = key === "y" ? value - (i.y || 0) : 0;
-            A().moveItem(i, dx, dy);
-          } else if (key in i) i[key] = value;
-          n++; continue;
-        }
-        if ((key === "w" || key === "h") && (i.kind === "sheetsymbol" || i.kind === "harnessconnector")) {
-          if (!(value > 0)) continue;
-          const affected = globalThis.WaffleSchObjects?.resizeBox?.(doc, defs, i, key, value) || (i[key] = value, [i]);
-          if (o.touched) for (const obj of affected) o.touched.add(obj);
-          n++; continue;
-        }
-        if (key === "showRef" || key === "showValue" || key === "showName" || key === "border" || key === "enabled") {
-          if (value) delete i[key]; else i[key] = false;
-          n++; continue;
-        }
-        if (key === "note" || key === "closed" || (key === "fill" && i.kind === "graphic")) {
-          if (value) i[key] = true; else delete i[key];
-          n++; continue;
-        }
-        if (key === "componentKind" && i.kind === "part") {if (value === "standard") delete i.componentKind; else i.componentKind = value; n++; continue;}
-        if (key === "io" && (i.kind === "port" || i.kind === "offsheet")) {if (i.kind === "offsheet" && value === "unspecified") delete i.io; else i.io = value; n++; continue;}
-        if (key === "symbol" && i.kind === "noerc") {if (value === "cross") delete i.symbol; else i.symbol = value; n++; continue;}
-        if (key === "polarity") {if (!value) delete i.polarity; else i.polarity = +value; n++; continue;}
-        if (key === "tags") {const t = [...new Set(String(value).split(",").map(x => x.trim()).filter(Boolean))]; if (t.length) i.tags = t; else delete i.tags; n++; continue;}
-        if (["signal", "netClass", "diffPair", "url", "file", "harnessType"].includes(key)) {const s = String(value ?? "").trim(); if (s) i[key] = s; else delete i[key]; n++; continue;}
-        if (key === "text" && i.kind === "netlabel" && i.autoName) delete i.autoName;
-      }
-      if (doc?.kind === "schematic" && key === "net" && i.kind === "graphic") continue;
-      if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
-      if (key === "layer" && isKeepout(i)) {
-        const all = !value || value === "all" || value === "Keepout" || /^keep-?out/i.test(value);
-        i.layer = all ? "Keepout" : value;
-        if (all) delete i.keepout; else i.keepout = true;
-        delete i.net;
-        n++; continue;
-      }
-      if (key === "width" && isKeepout(i) && i.fill) continue;
-      if (key === "net" && i.kind === "polygon" && i.cutout) continue;
-      if (key === "net" && !value) { delete i.net; n++; continue; }
-      // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
-      const PP = key === "layer" && i.kind === "polygon" && i.powerPlane ? globalThis.WafflePolygonPour : null;
-      if (PP) { const plane = PP.planeOnLayer(doc, i, value, defs); if (plane) i.powerPlane = plane; else delete i.powerPlane; }
-      i[key] = value; n++;
+      const reason = refused ? refused.get(i) : setOne(c, i, key, valueOf(i));
+      if (reason) skipped.push({id: i.id, reason}); else done(i);
     }
-    if (WE?.finish && (schMoved.length || beforePolys.length)) {
-      const wired = WE.finish(doc, defs, schMoved, {allowSplit: s.size === 1, beforePolys});
-      if (o.touched) for (const obj of wired) o.touched.add(obj);
+    if (c.moves.length) {
+      const plan = placePlan(doc, defs, c.moves);
+      for (const i of applyTransform(doc, project, plan, defs)) o.touched?.add(i);
+      o.library?.push(...plan.library); o.fields?.push(...plan.fields);
     }
-    return n;
+    if (WE && (c.wires.moved.length || c.wires.beforePolys.length)) {
+      for (const w of WE.finish(doc, defs, c.wires.moved, {allowSplit: s.size === 1, beforePolys: c.wires.beforePolys})) o.touched?.add(w);
+    }
+    return {changed, skipped, notes: [...notes]};
+  }
+  /** What a person is told of applyField's result beyond the change itself: "" when every object took the value. */
+  function resultText({changed, skipped, notes}) {
+    const why = new Map();
+    for (const {reason, locked} of skipped) why.set(reason, locked || !changed ? 0 : (why.get(reason) || 0) + 1);
+    return [...[...why].map(([reason, n]) => (n ? n + " skipped: " : "") + reason), ...notes].join(" · ");
+  }
+
+  // ------------------------------------------------------------------ property edits by a person
+  /** Sets one property of `items` as one undo step and says what could not be set. o.doc: the document they are
+   *  on (the one on screen when left out). o.values: per-object values, as applyField takes them.
+   *  host: the editor's context (install).
+   *  @param {{doc?: any, values?: Map<string, any>}} [o] */
+  function setField(host, items, key, value, o = {}) {
+    const {doc = host.doc(), values} = o;
+    const touched = new Set(), library = [], fields = [], widths = key === "width" && new Map(items.map(i => [i, i.width]));
+    let r = null;
+    host.settle?.();
+    try {
+      const done = host.edit(() => {
+        r = applyField(doc, host.project(), items.map(i => i.id), key, value, host.defs(), {values, touched, library, fields});
+        const flipped = key === "side" || key === "layer" ? [...touched].filter(i => i.kind === "part").map(i => i.id) : [];
+        if (flipped.length) for (const i of host.followDesignators(flipped)) touched.add(i);
+        if (!r.changed && r.skipped.length) throw Object.assign(Error(resultText(r)), {quiet: true});
+      }, undefined, () => [hintOf(doc, [...touched], {library, fields})]);
+      if (done === false) return false;
+    } catch (e) {
+      if (!e.quiet) throw e;
+      host.info(e.message); host.inspect?.();
+      return false;
+    }
+    const text = resultText(r);
+    if (text) host.info(text);
+    if (widths) recordWidths(host, doc, widths);
+    return true;
+  }
+  // A track width a person set, as macro steps: on the selection when that is what changed, else by id.
+  function recordWidths(host, doc, before) {
+    const groups = new Map(), here = host.doc() === doc, selected = new Set(host.selection());
+    for (const [i, width] of before) if (i.kind === "track" && !isKeepout(i) && i.width !== width) {
+      if (!groups.has(i.width)) groups.set(i.width, []);
+      groups.get(i.width).push(i.id);
+    }
+    for (const [width, ids] of groups) {
+      const whole = here && ids.length === selected.size && ids.every(id => selected.has(id));
+      globalThis.WaffleMacros?.recordCurrent("butter.macros.set-track-width", whole ? {width} : {width, ids, ...(here ? {} : {documentId: doc.id})}, {changed: ids.length}, "write");
+    }
   }
 
   // ------------------------------------------------------------------ Find Similar
@@ -803,11 +1029,6 @@ globalThis.WafflePCBEdit = (() => {
     if (removed > 0) notes.push(plural(removed, "stale teardrop") + " removed");
     return notes.join("; ");
   }
-  // A stand-in drag re-route session that leaves every track where it is.
-  function idleReroute() {
-    const out = {preview: [], pushed: [], hidden: [], vias: [], status: "ok", mode: "drag", modeName: "Drag re-route", statusName: "Off", statusText: "", routed: 0, rubber: 0, rigid: 0, locked: [], connections: 0, plan: {add: [], remove: [], modify: []}};
-    return {move: () => out, commit: () => ({add: [], remove: [], modify: [], routed: 0, rubber: 0, rigid: 0, status: "ok"}), cancel() {}, setEnabled: () => false, setMaxConnections: n => n, get state() { return {enabled: false}; }};
-  }
 
   // ------------------------------------------------------------------ editor integration (DOM)
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
@@ -819,13 +1040,13 @@ globalThis.WafflePCBEdit = (() => {
   function install(ctx) {
     // ctx: doc, defs, project, pcb, view, canvas, stage, selection, primary, select(ids,primary),
     // edit, info, draw, inspect, refreshDefs, unit, len, parseLength, layers, layerName, mode, drag, revision, hit(p), netAt(p)
-    let ghostFlip = false, hud = globalThis.WafflePref?.get("pcb.hud", false) === true, lastPointer = null, origin = null, snapMark = null, overlay = null, overlayCanvas = null;
+    let held = null, hud = globalThis.WafflePref?.get("pcb.hud", false) === true, lastPointer = null, origin = null, snapMark = null, overlay = null, overlayCanvas = null;
     let lockCue = null, lockCueTimer = 0, modHeld = false;
     // Ctrl (Cmd on macOS) held suspends object snap everywhere, as it does while dragging.
     const modifiers = e => { modHeld = !!(e.ctrlKey || e.metaKey); };
     for (const type of ["keydown", "keyup", "pointermove", "pointerdown"]) globalThis.addEventListener?.(type, modifiers, true);
     globalThis.addEventListener?.("blur", () => { modHeld = false; });
-    const st = {get ghostFlip() { return ghostFlip; }, get hud() { return hud; }};
+    const st = {get held() { return held; }, get hud() { return hud; }};
 
     // ---------- overlay canvas (HUD + snap mark); redrawn alone, never the board
     function ensureOverlay() {
@@ -907,13 +1128,6 @@ globalThis.WafflePCBEdit = (() => {
     function pointerDown(p) { origin = p; }
 
     // ---------- locks
-    function lockedItemLabel(item) {
-      if (!item) return "Object";
-      if (item.ref) return item.ref;
-      if (item.kind === "via") return item.net ? item.net + " via" : "Via";
-      const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
-      return item.net ? k + " (" + item.net + ")" : k;
-    }
     function lockedAnchor(item) {
       if (!item) return null;
       if (Number.isFinite(item.x) && Number.isFinite(item.y)) return [item.x, item.y];
@@ -963,68 +1177,80 @@ globalThis.WafflePCBEdit = (() => {
       const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
       if (!locked.length) return true;
       showLockCue(locked);
-      const msg = locked.length === 1 ?
-        lockedItemLabel(locked[0]) + " is locked — unlock in Inspector" :
-        plural(locked.length, "object") + " are locked — unlock in Inspector";
-      ctx.info(msg);
+      ctx.info(lockedText(locked));
       return false;
     }
 
-    // ---------- flip
-    function flipSelection() {
-      const d = ctx.doc(), ids = ctx.selection(), mode = ctx.mode();
-      if (mode === "place" || mode === "move-object") { ghostFlip = !ghostFlip; ctx.info(ghostFlip ? "Placing on the bottom side. L flips back." : "Placing on the top side."); ctx.draw(); return; }
-      const plan = flipPlan(d, ctx.defs(), ids, {about: mode === "drag" ? "each" : undefined});
-      if (!plan.parts.length) { ctx.info("Select components to flip."); return; }
-      if (mode === "drag") {
-        // Mid-drag: change the model now; the drag commits it as one undo step.
-        const parts = applyFlip(d, ctx.project(), plan, ctx.defs()), dr = ctx.drag();
-        if (dr) {
-          (dr.flipLibrary ??= []).push(...plan.library);   // the mirrored definitions the flip made or regenerated
-          dr.mirrorItems ??= new Set();
-          for (const part of parts) dr.mirrorItems.add(part);
-        }
-        ctx.refreshDefs();
-        // Drag re-route was planned for the old pads: restart it on the flipped pads, or
-        // (without the restart hook) leave the tracks alone for the rest of this drag.
-        if (dr?.reroute) {
-          let restarted = false;
-          try { if (typeof dr.reroute.restart === "function") { dr.reroute.restart(ctx.doc(), ctx.defs()); restarted = true; } } catch { restarted = false; }
-          if (!restarted) { try { dr.reroute.cancel(); } catch {} dr.reroute = idleReroute(); ctx.info("Drag re-route is off for the rest of this drag: the part changed side."); }
-        }
-        ctx.view().invalidate(); ctx.draw(); ctx.onDragMove?.(); return;
+    // ---------- rotate and flip
+    function transformSelection(op) {
+      const d = ctx.doc(), mode = ctx.mode(), ids = ctx.selection(), drag = ctx.drag();
+      if (mode === "hand") { hold(op); return; }
+      if (mode === "select" && drag) return;   // another gesture holds the pointer
+      // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it.
+      if (mode === "drag" && drag.reroutePending) {
+        ctx.info("Loading…");
+        drag.rerouteLoad.then(() => { if (ctx.drag() === drag) transformSelection(op); });
+        return;
       }
-      if (!guardLocked(plan.parts.map(p => p.id))) return;
-      run();
-      function run() {
-        let refreshed = [], changed = [], library = [];
+      let plan = transformPlan(d, ctx.defs(), ids, op);
+      if (plan.problem || !plan.steps.length) { ctx.info(transformText(d, plan)); return; }
+      if (!guardLocked(ids)) return;
+      let left = "";
+      if (mode === "drag") left = ctx.turnDrag(riders => {
+        plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
+        return hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
+      });
+      else {
+        let changed;
         ctx.edit(() => {
-          const p = flipPlan(d, ctx.defs(), ids), parts = applyFlip(d, ctx.project(), p, ctx.defs());
-          refreshed = p.refreshed || []; library = p.library || [];
-          changed = parts.concat(ctx.afterFlip?.(parts.map(part => part.id)) || []);
-        }, undefined, () => [{doc:d, items:changed, library}]);
-        ctx.info(plan.parts.length + (plan.parts.length === 1 ? " component" : " components") + " flipped to the " + plan.parts[0].to.side.toLowerCase() + " side." + (refreshed.length ? " " + settleText({mirrors: refreshed, teardrops: []}) + "." : ""));
+          changed = applyTransform(d, ctx.project(), plan, ctx.defs());
+          changed.push(...ctx.followDesignators(plan.parts));
+        }, undefined, () => [hintOf(d, changed, plan)]);
       }
+      ctx.info(transformText(d, plan) + left);
     }
-    // Ghost while placing or moving with move-object: defs to render with, and the ghost item.
-    let ghostDefs = null;
-    function renderDefs(defs, ghost) {
-      if (!ghostFlip || !ghost || ghost.kind !== "part") return defs;
-      const def = defs.get(ghost.def); if (!Waffle.placedFootprint(defs, ghost)) return defs;
-      const m = def.mirrorOf && defs.get(def.mirrorOf) || previewDef(def);
-      if (!ghostDefs || ghostDefs.base !== defs || ghostDefs.id !== m.id) { const map = new Map(defs); map.set(m.id, m); ghostDefs = {base: defs, id: m.id, map}; }
-      ghost.def = m.id; ghost.layer = isBottom(ghost) ? "Top" : "Bottom"; ghost.angle = norm(-(ghost.angle || 0));
-      return ghostDefs.map;
+    // The objects on the cursor are untouched until the click. What R and L did to them is kept as one transform
+    // {turn, mirror}, the flip first: shown by pose, applied where they land by commitHeld.
+    let posed = null;
+    function hold(op) {
+      const was = held, {turn, mirror} = held || {turn: 0, mirror: false};
+      held = op.mirror ? {turn: norm(-turn), mirror: !mirror} : {turn: norm(turn + op.turn), mirror};
+      if (!held.turn && !held.mirror) held = null;
+      const {plan} = pose();
+      if (plan && (plan.problem || !plan.steps.length)) { held = was; ctx.info(transformText(ctx.doc(), plan)); return; }
+      if (op.mirror || plan?.kept.length) ctx.info([op.mirror ? held?.mirror ? flippedText() : "Flipped back." : "", plan ? keptText(plan.kept) : ""].filter(Boolean).join(" "));
+      ctx.draw();
     }
-    // After a placed or moved part commits (inside the same undo step). Returns the library definitions
-    // the flip changed (a mirrored definition made or regenerated), or false when the part was not flipped.
-    function commitGhost(part) {
-      if (!ghostFlip || part?.kind !== "part") return false;
-      const plan = flipPlan(ctx.doc(), ctx.defs(), [part.id], {about: "each"});
-      applyFlip(ctx.doc(), ctx.project(), plan, ctx.defs());
-      ghostFlip = false; return plan.library;
+    function flippedText() {
+      const key = globalThis.WaffleKeymap?.hintFor("flip-side", "pcb", {carrying: true});
+      return "Flipped to the other side." + (key ? " Press " + key + " to flip it back." : "");
     }
-    const reset = () => { ghostFlip = false; snapMark = null; paintOverlay(); };
+    // The objects in the hand as they would land: {items, defs, bounds}.
+    function pose() {
+      const hand = ctx.inHand(), {source, items, defs, about} = hand;
+      if (!held) return hand;
+      if (posed?.source === source && posed.held === held && posed.base === defs) return posed;
+      // On copies: the mirrored definitions a flip would add or bring up to date are the click's to change.
+      const doc = {...ctx.doc(), items: items.map(i => ({...i}))}, lookup = new Map(defs), library = [...defs.values()].map(d => ({...d}));
+      const plan = transformPlan(doc, defs, items.map(i => i.id), {...held, about});
+      applyTransform(doc, {library}, plan, lookup);
+      return posed = {source, held, base: defs, items: doc.items, defs: lookup, plan, bounds: A().docBounds({...doc, outline: []}, lookup)};
+    }
+    // Applies it to the objects as they are placed, inside their edit. Returns the undo journal's hints.
+    function commitHeld(ids, about) {
+      if (!held) return [];
+      const d = ctx.doc(), plan = transformPlan(d, ctx.defs(), ids, {...held, about});
+      const hint = hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
+      if (plan.dropped) ctx.info(droppedText(plan));
+      return [hint];
+    }
+    // Whether R would turn anything: of what is in the hand, else of the selection.
+    function turns() {
+      const hand = ctx.mode() === "hand", items = hand ? ctx.inHand().items : ctx.selectedItems(), ids = new Set(items.map(i => i.id));
+      return items.some(i => !keptFor(hand && ctx.inHand().about ? {items} : ctx.doc(), ctx.defs(), i, ids, false));
+    }
+    // keep: a turn that stays in the hand (the next copy of a rubber stamp).
+    const reset = (keep = null) => { held = keep; posed = null; snapMark = null; paintOverlay(); };
 
     let properties;
     const installProperties = ui => properties ??= ui.install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap});
@@ -1144,7 +1370,9 @@ globalThis.WafflePCBEdit = (() => {
     function act(a) {
       const d = ctx.doc();
       switch (a) {
-        case "flip-side": if (ctx.pcb()) flipSelection(); return true;
+        case "flip-side": case "rotate-cw": case "rotate-ccw":
+          if (!ctx.pcb()) return a === "flip-side";
+          transformSelection(a === "flip-side" ? {mirror: true} : {turn: a === "rotate-cw" ? 90 : -90}); return true;
         case "flip-board": {
           if (!ctx.pcb()) return true;
           const v = ctx.view(); if (!v.setFlipped) { ctx.info("This build cannot flip the board."); return true; }
@@ -1176,14 +1404,14 @@ globalThis.WafflePCBEdit = (() => {
     };
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, snap, pointerMove, pointerDown, guardLocked, renderDefs, commitGhost, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
+    return {act, snap, pointerMove, pointerDown, guardLocked, setField: (items, key, value, o) => setField(ctx, items, key, value, o), pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;
   const guardLocked = ids => installedGuardLocked ? installedGuardLocked(ids) : true;
 
-  return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, previewDef, flipPlan, applyFlip, flip, settle, recorded,
+  return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, definitionOn, transform, transformPlan, placePlan, applyTransform, hintOf, transformText, keptReason: why => KEPT[why][0], flip, settle, recorded,
     isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
-    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, ruleCheck,
+    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();

@@ -801,4 +801,31 @@ assert.equal(store.layoutBlocks.length, 3);
   assert.ok(placed.items.some(i => i.kind === "netlabel" && i.text === r.untrusted_design_text.net_mapping.D0), "the label follows the net's new name");
 }
 
+// 12. A created part on the other side is the source's part put through the placement: its own X mirror, mask cover and
+// testpoint marks included, on a mirrored definition linked to the library's, so a later flip goes back to that one.
+{
+  const board = (name, items) => {
+    const p = A.project(name, [{id: "d", name: "d", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "F", shapes: [], pads: [
+      {number: "1", x: 1, y: .5, w: 1, h: .5, angle: 30, shape: "rect", layer: "Top"}, {number: "2", x: -2, y: 0, w: 1, h: 1, drill: .5, shape: "round", layer: "Multi", tent: {top: true}}]}}]);
+    const d = p.documents.find(x => x.kind === "pcb");
+    Object.assign(d, {outline: [[0, 0], [60, 0], [60, 60], [0, 60]], stackup: WaffleStackup.preset(4), items});
+    return {p, d, pads: i => {
+      const placed = A.placedFootprint(new Map(p.library.map(x => [x.id, x])), i, d);
+      return placed.pads.map(q => ({number: q.number, at: A.world([q.x, q.y], i), layer: q.layer, tent: q.tent}));
+    }};
+  };
+  for (const mirror of [false, true]) {
+    const a = board("From", [{id: "x", kind: "part", def: "d", ref: "U1", value: "", x: 20, y: 20, angle: 15, pinNets: {}, padFabTestpoints: {1: "Top"}, ...(mirror && {mirror: true})}]), b = board("To", []);
+    b.p.library = [];
+    LT.transplant(b.p, LT.extract(a.p, {document_id: a.d.id, region: [0, 0, 60, 60], include_rules: false}), {document_id: b.d.id, side: "Bottom", rotation: 30, at: [30, 30], repour: false, import_rules: false, verify: false, lock: false});
+    const part = b.d.items.find(i => i.kind === "part"), T = A.boardTransform([20, 20], [part.x, part.y], 30, true, 2), def = b.p.library.find(x => x.id === part.def);
+    const got = b.pads(part), want = a.pads(a.d.items[0]).map(q => ({...q, at: T.at(q.at), layer: T.layer(q.layer), tent: q.tent && {bottom: true}})), rest = ({at, ...q}) => q;
+    assert.deepEqual(got.map(rest), want.map(rest), "own mirror: " + mirror);
+    for (const [k, q] of got.entries()) assert.ok(Math.hypot(q.at[0] - want[k].at[0], q.at[1] - want[k].at[1]) < 1e-3, "own mirror: " + mirror + ", pad " + q.number + " at " + q.at);
+    assert.equal(part.layer, "Bottom"); assert.deepEqual(part.padFabTestpoints, {1: "Bottom"});
+    assert.ok(def.mirrorOf && def.mirrorSig, "linked to the library's definition");
+    WafflePCBEdit.flip(b.d, b.p, [part.id]); assert.equal(part.def, def.mirrorOf);
+  }
+}
+
 console.log("PASS layout-transplant: extract, ECO bind, instantiate+schematic, rotation/flip, 4L->2L mapping, repour, impedance/IPC-2152/DRC verification, and autoplace/autoroute lock protection");

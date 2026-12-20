@@ -125,6 +125,8 @@ class FolderProject:
             if source_rules:
                 for ref in manifest["imports"]:
                     found = self.run("read_rules", read(ref["path"]), path=ref["path"], documentId=document_id)[0]
+                    if "note" in found:  # A record the project opened without (folder-project.js readRules).
+                        head.setdefault("source_rule_notes", []).append(found["note"])
                     if "rules" in found:
                         head["source_rules"] = found["rules"]
                         break

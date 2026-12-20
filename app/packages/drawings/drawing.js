@@ -1169,8 +1169,10 @@ globalThis.WaffleDrawing = (() => {
   }
 
   // ---------------------------------------------------------------- editing
+  let editing = false;
   function edit(fn, message) {
     if (!liveDoc()) return false;
+    editing = true;
     try {
       // A drawing edit writes the drawing document's own fields: its drawing, its sheet and its name.
       const d = H.doc(), changed = H.edit(() => fn(d), undefined, [{doc: d, items: [], fields: ["drawing", "sheet", "name"]}]);
@@ -1178,6 +1180,7 @@ globalThis.WaffleDrawing = (() => {
       else if (message) H.info(message);
       return changed;
     } catch (e) { H.info(e.message || String(e)); return false; }
+    finally { editing = false; }
   }
   function update(list, id, fields) {
     return edit(d => {
@@ -1222,6 +1225,7 @@ globalThis.WaffleDrawing = (() => {
     const t = TOOLS[action];
     if (t[0] === "callout" && !d.drawing.notes.length) { H.info("Add a note first (Properties › Notes)."); return; }
     if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing view…)."); return; }
+    H.settle();
     setTool(t[0], t[1]);
   }
   function pointerSheet(e, d) {
@@ -1301,6 +1305,33 @@ globalThis.WaffleDrawing = (() => {
       H.info(P.points.length < 2 ? "Click the next point." : P.points.length + " points. Double-click or press Enter to finish.");
     }
   }
+  // The tool in hand, as a live operation (editor.js liveTools). Only a line is complete before its last click.
+  const live = {
+    get name() { return TOOLS[ACTION_OF[state.tool]][2].toLowerCase(); },
+    live: () => !editing && !!state.tool && !!liveDoc(),
+    back() {
+      const P = state.pending;
+      if (!P.points.length) { setTool(null, "Ready"); return; }
+      if (P.radius) P.radius = undefined;
+      else { P.points.pop(); if (!P.points.length) P.view = undefined; }
+      P.ready = false;
+      H.info(P.points.length ? "Went back one point." : TOOLS[ACTION_OF[state.tool]][1]); H.redraw();
+    },
+    finish() {
+      const P = state.pending;
+      if (state.tool !== "line" || P.points.length < 2) return live.cancel();
+      commitLine(); return "Line placed.";
+    },
+    cancel() {
+      const text = state.pending.points.length ? "The unfinished " + live.name + " was discarded." : "";
+      setTool(null, text || "Ready"); return text;
+    },
+    enter(p) {
+      const at = locate(liveDoc().drawing, p);
+      if (!at) { H.info("That point is not on a sheet."); return false; }
+      toolClick({...at, tol: .8}, {}); H.redraw();
+    }
+  };
   function commitLine() {
     const P = state.pending;
     if (P?.points.length >= 2) place("line", [{op: "add_line", sheet: P.sheet, points: P.points, weight: P.weight || "medium"}], "Line placed.");
@@ -1444,10 +1475,10 @@ globalThis.WaffleDrawing = (() => {
   }
   function onKey(e) {
     if (!H || !liveDoc() || e.target !== H.canvas?.()) return;
-    if (e.key === "Escape" && (state.tool || state.sel)) { e.preventDefault(); e.stopPropagation(); if (state.tool) setTool(null, "Ready"); else { state.sel = null; refreshInspector(); } return; }
+    if (e.key === "Escape" && state.sel && !state.tool) { e.preventDefault(); e.stopPropagation(); state.sel = null; refreshInspector(); return; }
     if (e.key === "Enter" && state.tool === "ordinate" && state.pending?.points.length > 1) { e.preventDefault(); e.stopPropagation(); state.pending.ready = true; H.info("Click where the ordinate line goes (above the view for X, left of it for Y)."); return; }
     if (e.key === "Enter" && state.tool === "line" && state.pending?.points.length >= 2) { e.preventDefault(); e.stopPropagation(); commitLine(); return; }
-    if (e.key === "Backspace" && state.tool === "line" && state.pending?.points.length) { e.preventDefault(); e.stopPropagation(); state.pending.points.pop(); H.redraw(); return; }
+    if (e.key === "Backspace" && state.tool) { e.preventDefault(); e.stopPropagation(); if (state.pending.points.length) live.back(); return; }
     if ((e.key === "Delete" || e.key === "Backspace") && state.sel && !state.tool) { e.preventDefault(); e.stopPropagation(); removeSelection(); }
   }
 
@@ -1823,6 +1854,7 @@ globalThis.WaffleDrawing = (() => {
     N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
+      host.addLiveTool?.(live);
       host.registerAction("add-drawing", () => addDrawing(host));
       host.registerAction("drawing-view", () => addView(host));
       host.registerAction("drawing-table", () => addView(host, null, true));

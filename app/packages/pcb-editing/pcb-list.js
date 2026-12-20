@@ -32,7 +32,6 @@ globalThis.WafflePCBList = (() => {
     return globalThis.WaffleSchObjects?.rotatable ? WaffleSchObjects.rotatable(i) : (i.kind === "image" && !!i.asset) || ["port", "offsheet", "busentry"].includes(i.kind);
   };
   const parseBool = raw => /^(1|y|yes|true|t|on)$/i.test(raw) ? true : /^(0|n|no|false|f|off)$/i.test(raw) ? false : null;
-  const setOrDel = (obj, k, val) => { if (val) obj[k] = val; else delete obj[k]; };
   const schNetOf = (i, doc, ctx) => doc?.kind !== "schematic" ? "" : i.kind === "bus" ? (i.net || "") : A().itemNet(doc, i, ctx?.nets);
 
   const FIELDS = [
@@ -65,6 +64,12 @@ globalThis.WafflePCBList = (() => {
   ];
   const FIELD = Object.fromEntries(FIELDS.map(f => [f.key, f]));
 
+  // The property (WafflePCBEdit.applyField) a column sets, where the two are named differently.
+  const KEYS = {footprint: "footprintName", lineWidth: "width", schSize: "size", mirrored: "mirror", rotation: "angle"};
+  const keyOf = (field, i) => field === "name" ? i.kind === "part" ? "ref" : i.kind === "sheetsymbol" ? "name" : "text"
+    : field === "schNet" ? i.kind === "bus" ? "net" : "text"
+    : field === "style" && i.kind === "noerc" ? "symbol" : field === "w" && i.kind === "port" ? "width" : KEYS[field] || field;
+
   const fieldAllowed = (f, doc) => !!f && !(f.pcb && doc?.kind === "schematic") && !(f.sch && doc?.kind === "pcb");
   function editable(field, item, doc) {
     const f = FIELD[field];
@@ -95,8 +100,10 @@ globalThis.WafflePCBList = (() => {
     for (const d of project?.documents || []) if (d.kind === "schematic" && (!allowed || allowed.has(d.id))) out.push(...rows(d, defs, {kinds, ids, project}));
     return out;
   }
-  function apply(doc, defs, ids, field, text, {unit = "mm", layers = null, touched = null} = {}) {
-    const f = FIELD[field], U = A().units, want = new Set(ids), res = {changed: 0, skipped: 0, errors: []};
+  // Sets a column on `ids` from typed text. Returns {changed, skipped: [{id, reason}], notes} (applyField) and
+  // errors: why the text itself was refused.
+  function apply(doc, defs, ids, field, text, {unit = "mm", touched = null} = {}) {
+    const E = globalThis.WafflePCBEdit, f = FIELD[field], U = A().units, want = new Set(ids), res = {changed: 0, skipped: [], notes: [], errors: []};
     const err = m => { res.errors.push(m); return res; };
     if (!f?.edit || !fieldAllowed(f, doc)) return err("“" + (f?.label || field) + "” cannot be edited.");
     const raw = String(text ?? "").trim();
@@ -125,91 +132,21 @@ globalThis.WafflePCBList = (() => {
       const validCK = globalThis.WaffleSchObjects?.COMPONENT_KINDS || ["standard", "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
       if (!validCK.includes(raw)) return err("Component type must be one of: " + validCK.join(", ") + ".");
     }
-    if (field === "layer" && layers && !layers.includes(raw)) return err("Unknown layer “" + raw + "”. Use one of: " + layers.join(", ") + ".");
     if ((field === "name" || field === "schNet") && !raw) return err(field === "schNet" ? "Enter a net name." : "Enter a designator or text.");
 
-    const refs = field === "name" ? new Set(doc.items.filter(i => i.kind === "part" && !want.has(i.id)).map(i => i.ref)) : null;
-    const targets = doc.items.filter(i => want.has(i.id));
-    const WE = doc.kind === "schematic" && ["mirrored", "x", "y", "rotation"].includes(field) ? globalThis.WaffleWireEdit : null;
-    const beforePolys = WE?.wireSnapshot ? WE.wireSnapshot(doc, defs, targets.filter(i => i.kind === "part")) : [];
-    const schMoved = [];
-    for (const i of targets) {
-      if (!editable(field, i, doc)) { res.skipped++; continue; }
-      const def = defs?.get?.(i.def);
-      let moved;
-      switch (field) {
-        case "name":
-          if (i.kind === "part") { if (refs.has(raw) || want.size > 1) { res.skipped++; continue; } i.ref = raw; }
-          else if (i.kind === "sheetsymbol") i.name = raw;
-          else { if (i.role === "frame" && raw.length > 300) { res.skipped++; continue; } i.text = raw; if (i.kind === "netlabel" && i.autoName) delete i.autoName; }
-          break;
-        case "value": i.value = raw; break;
-        case "schNet":
-          if (i.kind === "bus") i.net = raw;
-          else { i.text = raw; if (i.kind === "netlabel" && i.autoName) delete i.autoName; }
-          break;
-        case "footprint": setOrDel(i, "footprintName", raw); break;
-        case "io": { const io = raw.toLowerCase(); setOrDel(i, "io", i.kind === "offsheet" && io === "unspecified" ? "" : io); break; }
-        case "style":
-          if (i.kind === "power") {
-            if (!Object.hasOwn(globalThis.WaffleSchObjects?.POWER || {gnd: 4, signal: 5, earth: 6, bar: 2, arrow: 1, circle: 0, wave: 3}, raw)) { res.skipped++; continue; }
-            i.style = raw;
-          } else if (i.kind === "noerc") {
-            if (!(globalThis.WaffleSchObjects?.NOERC_SYMBOLS || ["cross", "thinCross", "triangle", "circle", "checkbox"]).includes(raw)) { res.skipped++; continue; }
-            setOrDel(i, "symbol", raw === "cross" ? "" : raw);
-          }
-          break;
-        case "w": case "h":
-          if (i.kind === "port") { if (field === "w") i.width = num; else { res.skipped++; continue; } }
-          else if (i.kind === "sheetsymbol" || i.kind === "harnessconnector") moved = globalThis.WaffleSchObjects?.resizeBox?.(doc, defs, i, field, num) || (i[field] = num, [i]);
-          else i[field] = num;
-          break;
-        case "lineWidth": case "width": i.width = num; break;
-        case "schSize": i.size = num; break;
-        case "mirrored":
-          moved = A().transformPart(doc, i, def, {mirror: boolVal}, undefined, {defs, avoidPinShorts: true});
-          if (!i.mirror) delete i.mirror;
-          if (WE) schMoved.push(...moved);
-          break;
-        case "componentKind": setOrDel(i, "componentKind", raw === "standard" ? "" : raw); break;
-        case "netClass": setOrDel(i, "netClass", raw); break;
-        case "locked": setOrDel(i, "locked", boolVal ? true : ""); break;
-        case "net": i.net = raw; break;
-        case "layer": i.layer = raw; break;
-        case "drill":
-          if (i.kind === "via" && num >= i.diameter) { res.skipped++; continue; }
-          if (i.kind === "pad") {
-            if (num >= Math.min(i.w, i.h) && num > 0) { res.skipped++; continue; }
-            const next = A().padDimensions(i, "drill", num);
-            for (const k of ["drill", "layer", "slotLength", "slotAngle", "holeOnly", "plated"]) if (Object.hasOwn(next, k)) i[k] = next[k]; else delete i[k];
-            break;
-          }
-          i.drill = num; break;
-        case "size":
-          if (i.kind === "via") { if (num <= (i.drill || 0)) { res.skipped++; continue; } i.diameter = num; }
-          else if (i.kind === "pad") {
-            const height = Number(((i.h || num) * (num / (i.w || num))).toFixed(6));
-            if (i.drill > 0 && i.drill >= Math.min(num, height)) { res.skipped++; continue; }
-            i.w = num; i.h = height;
-          } else i.size = num;
-          break;
-        case "x": case "y":
-          if (i.kind === "part") { moved = A().transformPart(doc, i, def, {[field]: num}, undefined, {defs}); if (WE) schMoved.push(...moved); }
-          else if (i.kind === "blanket" && Array.isArray(i.points) && i.points.length >= 3)
-            A().moveItem(i, field === "x" ? num - i.points[0][0] : 0, field === "y" ? num - i.points[0][1] : 0);
-          else i[field] = num;
-          break;
-        case "rotation":
-          if (i.kind === "part") { moved = A().transformPart(doc, i, def, {angle: num}, undefined, {defs}); if (WE) schMoved.push(...moved); } else i.angle = num;
-          break;
-        default: res.skipped++; continue;
-      }
-      if (touched) for (const item of moved || [i]) touched.add(item);
-      res.changed++;
+    const value = num ?? boolVal ?? (field === "io" ? raw.toLowerCase() : raw), byKey = new Map(), S = globalThis.WaffleSchObjects;
+    const styles = i => i.kind === "power" ? Object.keys(S.POWER) : S.NOERC_SYMBOLS;
+    for (const i of doc.items) {
+      if (!want.has(i.id)) continue;
+      const why = !editable(field, i, doc) ? E.NOT_HERE : field === "style" && !styles(i).includes(raw) ? "Use one of: " + styles(i).join(", ") + "." : "";
+      if (why) { res.skipped.push({id: i.id, reason: why}); continue; }
+      const key = keyOf(field, i);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(i.id);
     }
-    if (WE?.finish && (schMoved.length || beforePolys.length)) {
-      const wired = WE.finish(doc, defs, schMoved, {allowSplit: want.size === 1, beforePolys});
-      if (touched) for (const item of wired) touched.add(item);
+    for (const [key, some] of byKey) {
+      const r = E.applyField(doc, null, some, key, value, defs, {touched});
+      res.changed += r.changed; res.skipped.push(...r.skipped); res.notes.push(...r.notes);
     }
     return res;
   }
@@ -220,10 +157,10 @@ globalThis.WafflePCBList = (() => {
       const d = t.doc || docs.get(t.docId); if (!d) continue;
       let ids = byDoc.get(d); if (!ids) byDoc.set(d, ids = []); ids.push(t.id);
     }
-    const out = {changed: 0, skipped: 0, errors: [], touchedScopes: []};
+    const out = {changed: 0, skipped: [], notes: [], errors: [], touchedScopes: []};
     for (const [d, ids] of byDoc) {
       const touched = new Set(), r = apply(d, defs, ids, field, text, {...opts, touched});
-      out.changed += r.changed; out.skipped += r.skipped;
+      out.changed += r.changed; out.skipped.push(...r.skipped); out.notes.push(...r.notes);
       for (const e of r.errors) if (!out.errors.includes(e)) out.errors.push(e);
       if (touched.size) out.touchedScopes.push({doc: d, items: [...touched]});
     }
@@ -465,20 +402,23 @@ globalThis.WafflePCBList = (() => {
   }
   function layerChoices(item) {
     const copper = globalThis.WaffleCanvas?.routingLayers?.(host.doc(), host.defs()) || ["Top", "Bottom"];
+    if (globalThis.WafflePCBAppearance?.isKeepout(item)) return ["Keepout", ...copper];
     if (item.kind === "track" || (item.kind === "polygon" && !item.cutout)) return copper;
     if (item.kind === "pad" || (item.kind === "polygon" && item.cutout)) return [...copper, "Multi"];
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];
   }
   function set(targets, field, text) {
     const cur = host.doc(), rowsList = targets.map(t => typeof t === "string" ? {doc: cur, docId: cur.id, id: t} : {doc: t.doc || (t.docId === cur.id ? cur : null), ...t});
+    const told = () => globalThis.WafflePCBEdit.resultText(res);
     let res = null;
+    host.settle?.();
     try {
       host.edit(() => {
         res = applyAcross(host.project?.(), host.defs(), rowsList, field, text, {unit: host.units()});
-        if (res.errors.length || !res.changed) throw Object.assign(Error(res.errors[0] || "Nothing changed."), {quiet: !res.errors.length});
+        if (res.errors.length || !res.changed) throw Object.assign(Error(res.errors[0] || told() || "Nothing changed."), {quiet: true});
       }, undefined, () => res?.touchedScopes || []);
     } catch (e) { host.info(e.message); return res; }
-    host.info(FIELD[field].label + " set on " + res.changed + " object" + (res.changed === 1 ? "" : "s") + (res.skipped ? " · " + res.skipped + " skipped" : "") + " (one undo step)");
+    host.info(FIELD[field].label + " set on " + res.changed + " object" + (res.changed === 1 ? "" : "s") + (told() ? " · " + told() : "") + " (one undo step)");
     return res;
   }
   function bulk() {
@@ -492,7 +432,9 @@ globalThis.WafflePCBList = (() => {
     if (!f?.edit) { host.info("“" + (f?.label || "This column") + "” is read-only."); return; }
     e.preventDefault();
     const docs = new Map((host.project?.()?.documents || [host.doc()]).map(d => [d.id, d])), touchedByDoc = new Map();
-    let changed = 0, failed = 0;
+    const res = {changed: 0, skipped: [], notes: []}, told = () => globalThis.WafflePCBEdit.resultText(res);
+    let failed = 0;
+    host.settle?.();
     try {
       host.edit(() => {
         lines.forEach((v, k) => {
@@ -500,12 +442,12 @@ globalThis.WafflePCBList = (() => {
           const d = docs.get(row.docId) || host.doc();
           let t = touchedByDoc.get(d); if (!t) touchedByDoc.set(d, t = new Set());
           const r = apply(d, host.defs(), [row.id], f.key, v, {unit: host.units(), touched: t});
-          changed += r.changed; if (r.errors.length) failed++;
+          res.changed += r.changed; res.skipped.push(...r.skipped); res.notes.push(...r.notes); if (r.errors.length) failed++;
         });
-        if (!changed) throw Error("Nothing pasted.");
+        if (!res.changed) throw Object.assign(Error(told() || "Nothing pasted."), {quiet: true});
       }, undefined, () => [...touchedByDoc.entries()].filter(([, s]) => s.size).map(([doc, s]) => ({doc, items: [...s]})));
     } catch (err) { host.info(err.message); return; }
-    host.info("Pasted " + changed + " " + f.label.toLowerCase() + " value" + (changed === 1 ? "" : "s") + (failed ? " · " + failed + " rejected" : "") + " (one undo step)");
+    host.info("Pasted " + res.changed + " " + f.label.toLowerCase() + " value" + (res.changed === 1 ? "" : "s") + (failed ? " · " + failed + " rejected" : "") + (told() ? " · " + told() : "") + " (one undo step)");
   }
 
   function toggle(show) {

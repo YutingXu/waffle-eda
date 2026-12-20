@@ -108,11 +108,19 @@ assert.equal(run("anchor",{kind:"net",documentId:board.id,ownerId:track.id},"pro
   const parity = () => {
     const full = L.fromProject(project);
     for (const target of probes) {
+      // Backlinks read from the project with no index are the index's (link records and URLs in text alike).
+      assert.deepEqual(L.backlinkPage(project,target),full.backlinkPage(target));
+      assert.deepEqual(L.backlinkPage(project,target,{offset:1,limit:1}),full.backlinkPage(target,{offset:1,limit:1}));
       assert.deepEqual(L.resolve(project,target),L.resolve(project,target,full));
       assert.deepEqual(L.resolve(project,target,undefined,{complete:false}),L.resolve(project,target,full,{complete:false}));
     }
   };
   parity();
+  const linked = L.backlinkPage(project,address).total;
+  duplicateText.text = "See " + url;
+  parity();
+  assert.equal(L.backlinkPage(project,address).total,linked + 1,"a URL in a note is a backlink too");
+  duplicateText.text = "Unrelated";
   assert.equal(L.resolve(project,address).target.label,L.resolve(project,probes.at(-1)).target.label);
   duplicateName.id = part.id;
   parity();
@@ -219,6 +227,20 @@ L.update(largeIndex,large,[{t:"e",node:{path:"items",doc:{ref:largeDoc}},ref:fir
 const editMs = performance.now()-start, after = largeIndex.stats();
 assert.equal(after.records-before.records,1);
 assert.equal(largeIndex.backlinks(address).length,99);
+// Backlinks read with no index cost nothing for an object that holds no reference (a track, a via): selecting
+// an object on a large board with no links must not allocate per object of the board.
+{
+  require("node:v8").setFlagsFromString("--expose-gc");
+  const gc = require("node:vm").runInNewContext("gc");
+  const plain = A.project("Plain board", []), plainBoard = plain.documents[1];
+  for (let i = 0; i < 50000; i++) plainBoard.items.push({id:A.id(),kind:"track",net:"N",layer:"Top",width:.2,points:[[i,0],[i + 1,0]]});
+  const target = {projectId:plain.id,objectId:plainBoard.items[7].id};
+  for (let i = 0; i < 3; i++) L.backlinkPage(plain,target);
+  gc();
+  const heap = process.memoryUsage().heapUsed, page = L.backlinkPage(plain,target), grown = process.memoryUsage().heapUsed - heap;
+  assert.equal(page.total,0);
+  assert.ok(grown < 1 << 20, "the backlinks of a board with no references allocated " + grown + " bytes for 50,000 objects");
+}
 console.log(`Links passed: address, edit/Undo/move, ambiguous/missing, pins/nets and 50,000 sources in ${buildMs.toFixed(2)} ms, one touched row in ${editMs.toFixed(3)} ms.`);
 
 async function authoredBacklinkParity() {
