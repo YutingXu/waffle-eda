@@ -253,6 +253,12 @@ module.exports = async function run(browser) {
       await open([r("R1", 20, {locked: true})]); await open3D(); await key("Space"); await key("l"); const s = await state(); await act("view-2d");
       assert.equal(s.steps, 0); assert.equal(s.items[0].angle, 0);
     });
+    for (const k of Object.keys(KEYS)) await check("a part and an arc track turned on the way, " + k + ": the arc stays true", async () => {
+      await open([{...KINDS.component[0], id: "r"}, {...KINDS["arc track"][0], arc: {...arc, kind: "arc"}, id: "bend"}]);
+      await GESTURES.drag.run([20, 20], k);
+      const a = (await state()).items.find(i => i.id === "bend"); assert.notDeepEqual(a.arc.c, arc.c);
+      for (const p of a.points) assert.ok(Math.abs(Math.hypot(p[0] - a.arc.c[0], p[1] - a.arc.c[1]) - arc.r) < 2e-3, "centre " + a.arc.c + ", point " + p);
+    });
     // A tuned track, its record, and a part on each end (issue 621).
     const bumps = [[12, 20], [18, 20], [18, 18], [20, 18], [20, 20], [28, 20]], tuned = {id: "t", kind: "track", layer: "Top", width: .4, net: "S", points: bumps};
     const meander = {id: "m", kind: "single", net: "S", layer: "Top", width: .4, source: {origin: "waffle", trackId: "t", a: [16, 20], b: [22, 20]}, params: {}};
@@ -284,3 +290,10 @@ module.exports = async function run(browser) {
     console.log("ok board transform: " + Object.keys(KINDS).length + " kinds × " + Object.keys(GESTURES).length + " gestures × rotate and flip, shared centre, locks, kept dimensions, pan, shortcut sets, 3D");
   } finally { await page.close(); }
 };
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"},
+    browser => module.exports(browser),
+    error => {console.error(error.message); process.exitCode = 1;});
+}

@@ -3882,13 +3882,10 @@ globalThis.WaffleRouter = (() => {
   // pin's present pad, or its free pad or via, while that is still on the track's layer. Otherwise the
   // track stays where it was (an open the ratsnest shows), never on another pin. Returns the undo of it.
   function atDragStart(board, defs, ids, [dx, dy], ends) {
-    const PCB = globalThis.WafflePCBAppearance, byId = new Map(board.items.map(i => [i.id, i])), saved = [];
-    const put = (it, k, v) => { saved.push([it, k, it[k]]); it[k] = v; }, back = p => [round6(p[0] - dx), round6(p[1] - dy)];
-    for (const id of ids) {
-      const it = byId.get(id);
-      if (finite(it?.x)) { const [x, y] = back([it.x, it.y]); put(it, "x", x); put(it, "y", y); }
-      if (Array.isArray(it?.points)) put(it, "points", it.points.map(back));
-    }
+    const PCB = globalThis.WafflePCBAppearance, byId = new Map(board.items.map(i => [i.id, i])), saved = new Map();
+    // Put back by the move itself, so whatever a move changes goes back, and kept whole for the return.
+    const keep = it => { if (!saved.has(it)) saved.set(it, {...it}); };
+    for (const id of ids) { const it = byId.get(id); if (it) { keep(it); Waffle.moveItem(it, -dx, -dy); } }
     for (const {item, reversed, layer, pad} of ends) {
       const owner = pad && byId.get(pad.part), part = owner?.kind === "part" ? owner : null;
       const land = part ? Waffle.placedFootprint(defs, part, board)?.pads?.find(p => String(p.number) === String(pad.number)) : owner;
@@ -3897,9 +3894,9 @@ globalThis.WaffleRouter = (() => {
       if (on !== layer && !(on === "Multi" && span && span[0] <= at && at <= span[1])) continue;
       const it = byId.get(item.id) || item, pts = it.points.map(p => [p[0], p[1]]);
       pts[reversed ? pts.length - 1 : 0] = part ? Waffle.world([land.x, land.y], part) : [land.x, land.y];
-      put(it, "points", pts);
+      keep(it); it.points = pts;
     }
-    return () => { for (const [it, k, v] of saved.reverse()) it[k] = v; };
+    return () => { for (const [it, was] of saved) { for (const k of Object.keys(it)) if (!(k in was)) delete it[k]; Object.assign(it, was); } };
   }
   const trackNow = t => ({id:t.id, points:t.points.map(p => [p[0], p[1]]), arc:t.arc});
   // The plan row of a track moved whole: its points and, for an arc track, its centre. t: {id, points, arc} before the move.

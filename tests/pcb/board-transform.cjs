@@ -328,6 +328,28 @@ for (const [way, go] of Object.entries(WAYS)) test("a meander's record moves wit
   assert.deepEqual(go(b, ["o"]).lengthTuning.meanders, [elsewhere], "a move of something else leaves it");
   const c = pairBoard(); assert.equal(go(c, ["m1"]).lengthTuning?.meanders, undefined, "without one of its tracks it no longer describes its copper");
 });
+test("a turn in the hand starts from where the drag began: every field a move changes goes back, and returns", () => {
+  const bend = {id: "bend", kind: "track", layer: "Top", width: .2, net: "N", points: nm(A.arcProjection(tip)), arc: tip};
+  const items = clone([...Object.values(KINDS).flat(), bend]), b = board(items), ids = b.doc.items.map(i => i.id), began = clone(b.doc.items);
+  for (const i of b.doc.items) A.moveItem(i, ...STEP);
+  const moved = clone(b.doc.items), back = WaffleRouter.core.atDragStart(b.doc, b.defs(), ids, STEP, []);
+  const same = (x, y, what) => {
+    if (typeof y === "number") assert.ok(Math.abs(x - y) < 1e-9, what + ": " + x + ", began at " + y);
+    else if (y && typeof y === "object") { assert.deepEqual(Object.keys(x), Object.keys(y), what); for (const k in y) same(x[k], y[k], what + "." + k); }
+    else assert.equal(x, y, what);
+  };
+  for (const [k, i] of b.doc.items.entries()) same(i, began[k], i.id);
+  back(); assert.deepEqual(clone(b.doc.items), moved);
+});
+test("finding the meanders a move concerns reads the board once, however many nets are tuned", () => {
+  const reads = (objects, meanders) => {
+    let n = 0;
+    const items = Array.from({length: objects}, (_, k) => ({kind: "track", get id() { n++; return "t" + k; }, get groupId() { n++; return k % 9 ? undefined : "meander:m" + k; }}));
+    const doc = {items, lengthTuning: {meanders: Array.from({length: meanders}, (_, k) => ({id: "m" + k, source: {trackId: "t" + k, a: [0, 0], b: [1, 0]}}))}};
+    assert.deepEqual(A.moveMeanders(doc, [["t0", 1, 0]]), {dropped: 0}); assert.deepEqual(doc.lengthTuning.meanders[0].source.a, [1, 0]); return n;
+  };
+  assert.ok(reads(1000, 1) <= 2000); assert.equal(reads(1000, 200), reads(1000, 1));
+});
 test("a script's move that is declined leaves the record of the open project alone", () => {
   const b = pairBoard(), before = clone(b.project);
   WaffleAPI.headless(b.project, {extension: {id: "script", permissions: {"read:project": true, "propose:edits": true}}, approve: () => false}).api.transaction("Move", tx => { for (const id of ["m1", "m2"]) tx.move(id, ...STEP); });
