@@ -3207,13 +3207,24 @@ globalThis.WafflePolygonPour=(()=>{
   // two vertices of one arc can be carried through the overlay as true arcs.
   const {step: roundStep, envelope: roundEnvelope} = WaffleGeometryCurves.roundProjection;
   /** @typedef {number[] & {av?: number[]}} TaggedRing */
-  function rounded(core,r,tol,mode,sink){
+  // Scratch for a ring a gather makes and hands on at once (obstacle, then put, which copies it into
+  // the preparation's pages or its integer shape): its vertices and arc ids, written again for the
+  // next ring, so the gather of a pour makes no array a shape. push() as an array's.
+  const RING_SCRATCH=(()=>{
+    let xy=new Float64Array(4096),ids=new Int32Array(2048),n=0,m=0;
+    const out={get length(){return n;},push(x,y){if(n+2>xy.length){const b=new Float64Array(2*xy.length);b.set(xy);xy=b;}xy[n++]=x;xy[n++]=y;}};
+    const av={get length(){return m;},push(id){if(m===ids.length){const b=new Int32Array(2*ids.length);b.set(ids);ids=b;}ids[m++]=id;}};
+    return {take(){n=m=0;return {out,av};},view(withAv){const v=xy.subarray(0,n);if(withAv)v.av=ids.subarray(0,m);return v;}};
+  })();
+  // into: RING_SCRATCH (the ring is a view of it until the next one), else a new array.
+  function rounded(core,r,tol,mode,sink,into){
     const n=core.length;
     if(n>=3&&signedArea(core.flat())<0)core=core.slice().reverse();
+    const outer=mode==="outer",scratch=into?.take(),done=withAv=>into?into.view(withAv):out;
     /** @type {TaggedRing} */
-    const out=[];
-    if(!(r>1e-9)){if(n<3)return null;for(const p of core)out.push(p[0],p[1]);return out;}
-    const outer=mode==="outer",av=sink&&outer?[]:null,step=roundStep(r,tol,outer);
+    const out=scratch?scratch.out:[];
+    if(!(r>1e-9)){if(n<3)return null;for(const p of core)out.push(p[0],p[1]);return done(false);}
+    const av=sink&&outer?scratch?scratch.av:[]:null,step=roundStep(r,tol,outer);
     function arc(cx,cy,a0,sweep){
       const full=sweep>=TAU-1e-9;
       if(!full){out.push(cx+r*Math.cos(a0),cy+r*Math.sin(a0));if(av)av.push(-1);}
@@ -3234,6 +3245,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(n===2)sweep=Math.PI;
       arc(v[0],v[1],a0,sweep);
     }
+    if(into)return into.view(!!av);
     if(av)out.av=av;
     return out;
   }
@@ -3272,7 +3284,8 @@ globalThis.WafflePolygonPour=(()=>{
   // the union discards. Along a fine concave arc the detours cross each other
   // by the thousand; mitred, they do not cross at all.
   /** @returns {TaggedRing | null} */
-  function offsetRing(flat,d,tol,sink){
+  // into: RING_SCRATCH for a ring its caller hands on at once (as rounded's).
+  function offsetRing(flat,d,tol,sink,into){
     const pts=[];
     for(let i=0;i<flat.length;i+=2){
       const x=+flat[i],y=+flat[i+1],k=pts.length;
@@ -3282,9 +3295,10 @@ globalThis.WafflePolygonPour=(()=>{
     while(pts.length>=4&&Math.abs(pts[0]-pts[pts.length-2])<1e-9&&Math.abs(pts[1]-pts[pts.length-1])<1e-9)pts.length-=2;
     const n=pts.length>>1;if(n<3)return null;
     if(!(d>0))return pts;
+    const scratch=into?.take();
     /** @type {TaggedRing} */
-    const out=[];
-    const step=roundStep(d,tol,true),av=sink?[]:null,mark=(id,c)=>{if(av)for(let j=0;j<c;j++)av.push(id);};
+    const out=scratch?scratch.out:[];
+    const step=roundStep(d,tol,true),av=sink?scratch?scratch.av:[]:null,mark=(id,c)=>{if(av)for(let j=0;j<c;j++)av.push(id);};
     const len=new Float64Array(n);
     for(let i=0;i<n;i++){const q=(i+1)%n;len[i]=Math.hypot(pts[2*q]-pts[2*i],pts[2*q+1]-pts[2*i+1]);}
     for(let i=0;i<n;i++){
@@ -3312,6 +3326,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       out.push(vx+n2x*d,vy+n2y*d);mark(-1,1);
     }
+    if(into)return into.view(!!av);
     if(av)out.av=av;
     return out;
   }
@@ -4219,13 +4234,17 @@ globalThis.WafflePolygonPour=(()=>{
     // Don't Pour Over Same Net Objects). A relief spoke still crosses it, as Altium's spoke tracks do.
     function obstacle(core,radius,c,cls=CLS.O){
       if(trace)return;
-      const flat=rounded(core,radius+c+safe,tol,"outer",arcSink);
+      const flat=rounded(core,radius+c+safe,tol,"outer",arcSink,RING_SCRATCH);
       if(flat){const b=boxOf(flat);if(near(b))add(cls,flat,b);}
     }
     function anchor(core,radius,link,raw){
       if(trace)return;
-      const flat=raw||rounded(core,radius+.002,tol,"outer");
-      if(flat&&near(boxOf(flat))){if(contrib&&cur!=="*")contrib.add(cur);anchors.push({flat,link,key:cur});}
+      let flat=raw||rounded(core,radius+.002,tol,"outer",null,RING_SCRATCH);
+      if(flat&&near(boxOf(flat))){
+        // An anchor is kept to the end of the preparation: the scratch ring goes into a page.
+        if(!raw){const kept=floats(flat.length);kept.set(flat);flat=kept;}
+        if(contrib&&cur!=="*")contrib.add(cur);anchors.push({flat,link,key:cur});
+      }
     }
     function path(item,itemNet,link,keepout,parent){
       const arc=pathArc(item),{fill}=item,closed=!!item.closed&&!arc,w=Math.max(0,+item.width||0);
@@ -4248,7 +4267,7 @@ globalThis.WafflePolygonPour=(()=>{
         let flat=pts.flat();if(same)anchor(null,0,link,flat);
         if(!avoid)continue;
         if(signedArea(flat)<0)flat=reversed(flat);
-        const ring=offsetRing(flat,radius+c+safe,tol,arcSink);
+        const ring=offsetRing(flat,radius+c+safe,tol,arcSink,RING_SCRATCH);
         if(ring&&near(boxOf(ring)))put({cls,flat:ring,av:ring.av,oriented:true});
       }
     }
@@ -4831,9 +4850,9 @@ globalThis.WafflePolygonPour=(()=>{
     };
     let rebuilt=0,reused=0;
     const offsetShape=(ring,k,c,cls,sink)=>{
-      let flat=Array.from(ring);
+      let flat=ring;
       if((signedArea(flat)<0)!==(k>0))flat=reversed(flat);
-      const out=offsetRing(flat,c+(c>0?Math.max(SAFE,1.5/job.S):0),tol,sink);
+      const out=offsetRing(flat,c+(c>0?Math.max(SAFE,1.5/job.S):0),tol,sink,RING_SCRATCH);
       const cut=out&&clipRing(out,out.av,box);
       return cut&&intShape({cls,flat:cut.flat,av:cut.av,oriented:true},job.S,job.ox,job.oy);
     };
