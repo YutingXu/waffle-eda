@@ -68,6 +68,12 @@ globalThis.WaffleLinksDesktop = (() => {
     }
     return cached.index;
   }
+  // Backlinks of one target: from the index this window keeps for the project (it holds imported commits too),
+  // else read from the project itself, so that showing an object's backlinks indexes nothing.
+  function backlinkPage(project, target, options) {
+    const held = cached?.project === project && cached.index && G.WaffleNavHost.project() === project ? currentIndex(project.id) : null;
+    return held ? held.backlinkPage(target, options) : L.backlinkPage(project, target, options);
+  }
   function resolveTargets(project, targets, {complete = true} = {}) {
     const entry = cached, editor = G.WaffleNavHost;
     if (complete && entry && entry.editor === editor && entry.project === project && !entry.invalid &&
@@ -284,5 +290,5 @@ globalThis.WaffleLinksDesktop = (() => {
     return result;
   }
   const receive = url => open(url).then(result => result.status === "found");
-  return Object.freeze({index:currentIndex, covered, complete, resolveTargets, gitPage, reveal, follow, open, message, copyLink, copyTarget, receive});
+  return Object.freeze({index:currentIndex, backlinkPage, covered, complete, resolveTargets, gitPage, reveal, follow, open, message, copyLink, copyTarget, receive});
 })();
