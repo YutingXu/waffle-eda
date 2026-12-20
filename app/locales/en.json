@@ -4627,6 +4627,7 @@
   "status.the_bus_width_is_fixed_once_it_has_left_its_star": "The bus width is fixed once it has left its start.",
   "status.the_component_library_could_not_be_loaded": "The component library could not be loaded.",
   "status.the_router_did_not_load_so_the_track_was_not_mov": "The router did not load, so the track was not moved.",
+  "status.the_project_changed_in_another_window_and_part_o": "The project changed in another window, and part of the route no longer fits. It goes on from the part that does.",
   "status.the_via_stack_module_is_not_loaded": "The via stack module is not loaded.",
   "status.the_working_design_has_no_document_for_this_chan": "The working design has no document for this change, so it cannot hold a comment.",
   "status.this_designator_is_already_in_use": "This designator is already in use.",

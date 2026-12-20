@@ -291,13 +291,39 @@ module.exports = async function liveTools(browser) {
 
   // ------------------------------------------------------------ the project replaced beneath it by another window
   const refresh = (change, same) => page.evaluate(([change, same]) => { const h = WaffleNavHost, p = JSON.parse(JSON.stringify(h.project())), d = p.documents.find(d => (d.id === h.doc().id) === same);
-    for (const c of change) Object.assign(p.documents.flatMap(d => d.items).find(i => i.id === c.id), c);
+    for (const c of change) { const in_ = p.documents.find(d => d.items.some(i => i.id === c.id)) || d, k = in_.items.findIndex(i => i.id === c.id); if (c.gone) in_.items.splice(k, 1); else if (k < 0) in_.items.push(c); else Object.assign(in_.items[k], c); }
     return h.replaceProject(p, {force:true, dirty:false, workspaceMirror:true, document:d.id}); }, [change || [], same]);
   for (const op of ["single", "pair", "bus", "region", "line"]) await check(op + ": a refresh that shows another document drops it and says so", async () => {
     await OPS[op].start(true); const n = await size(), depth = await steps();
     await refresh(null, false); await wait(150);
     assert.equal(await size(), n, "nothing is written to either document"); assert.equal(await steps(), depth); assert.equal(await live(), false);
     assert.match(await status(), /was cancelled: the project changed in another window/);
+  });
+  const copper = () => page.evaluate(had => { const d = WaffleNavHost.doc(), n = v => +v.toFixed(4); return d.items.filter(i => !had.includes(i.id)).map(i => [i.kind, i.net, i.layer, i.width || i.diameter, (i.points || [[i.x, i.y]]).map(p => p.map(n)).join(" ")].join()).sort(); }, [...BOARD.map(i => i.id), "far"]);
+  const FAR = track("far", "X", [[50, 35], [55, 35]]);
+  // Each goes on from what was laid, as if nothing had happened: with a width, a via and another layer too.
+  const LAID = {single:async () => {}, pair:async () => {}, bus:async () => {},
+    "single with a via":async () => { await page.evaluate(() => { WaffleNavHost.executeKey("route-width"); }); await move([32, 20]); await page.evaluate(() => WaffleNavHost.executeKey("route-layer-next")); await wait(80); await click([34, 22]); },
+    "pair with a corner taken back":async () => { await click([30, 24]); await key("Backspace"); }};
+  for (const [name, more] of Object.entries(LAID)) await check(name + ": a refresh of the same document keeps the corners laid", async () => {
+    const end = async () => { await click([36, 26]); const depth = await steps(); await act("select"); assert.equal(await live(), false); assert.equal(await steps(), depth + 1); return copper(); };
+    const start = async () => { await OPS[name.split(" ")[0]].start(true); await more(); };
+    await start(); const want = await end(); assert.ok(want.length, "control: copper is laid");
+    if (/via/.test(name)) assert.ok(want.some(c => /^via/.test(c)) && new Set(want.map(c => c.split(",")[2])).size > 2, "control: " + want.join("; "));
+    await start(); const before = await held(), layer = await page.evaluate(() => WaffleNavHost.activeLayer());
+    await refresh([FAR], true); await wait(150);
+    assert.ok(await live(), "the route goes on: " + await status()); assert.equal(await page.evaluate(() => WaffleNavHost.activeLayer()), layer);
+    assert.equal(JSON.parse(await held()).flatMap(d => d[0]).length, JSON.parse(before).flatMap(d => d[0]).length + 1, "the refresh places nothing of the route");
+    assert.deepEqual(await end(), want); assert.equal(await size(), BOARD.length + 1 + want.length);
+  });
+  await check("a refresh that walls in the start keeps the route and says what is gone", async () => {
+    const wall = {id:"far", kind:"track", width:.4, layer:"Top", net:"X", points:[[9, 9], [11.2, 9], [11.2, 10.6], [9, 10.6], [9, 9]]};
+    await OPS.single.start(true); await refresh([wall], true); await wait(150);
+    assert.ok(await live()); assert.match(await status(), /part of the route no longer fits/); await act("select");
+  });
+  for (const op of ["single", "pair", "bus"]) await check(op + ": a refresh that takes away what the route starts from ends it and says so", async () => {
+    await OPS[op].start(true); await refresh([{id:op === "bus" ? "s1" : "j1", gone:true}], true); await wait(150);
+    assert.equal(await live(), false); assert.match(await status(), /^Route cancelled: the project changed in another window/); assert.deepEqual(await copper(), []);
   });
   await check("second window: a command under a route waits for the route to reach the writer", async () => {
     BOARD.push(track("old", "D1", [[5, 30], [15, 30]])); try { await OPS.single.start(true); } finally { BOARD.pop(); }

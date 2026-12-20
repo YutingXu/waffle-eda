@@ -916,8 +916,8 @@
   // names and options (the route net, an object being placed). What the tool reads from the document is read again
   // by id, and it ends when that is gone: the definition being placed, the linked part, a rubber stamp's next copy.
   // A tool holding the old document's objects ends, as on any reset: a drag or move, a tuning session, a plain
-  // paste's plan, a point pick, a placement waiting for its script, a router still loading. A route in progress
-  // ends with its session and the route tool stays.
+  // paste's plan, a point pick, a placement waiting for its script, a router still loading. A route in progress is
+  // laid again on the new document (resumeRoute).
   const FOLLOWED_TOOLS=new Set(["select","pan","measure","route","route-diffpair","place","paste","junction","split-wire","via","label","sch-place"]);
   function followTools(){
     if(!FOLLOWED_TOOLS.has(tool)||drag||movingObject||lengthSession||routeArm||pickResolve||schPlacementClicks)return false;
@@ -927,7 +927,7 @@
     const stamp=paste&&paste.again?.();if(paste&&!stamp)return false;
     if(paste){paste.cancel?.();paste=stamp;}
     pending=def||null;focusedPart=part;
-    if(routeSession){dropRoute();info("Route cancelled: the project changed in another window.");}
+    if(routeSession)resumeRoute();
     globalThis.WaffleBlocks?.cancel();
     return true;
   }
@@ -1767,14 +1767,22 @@
   // each click anchors, Ctrl+click auto-completes, Escape or right-click commits as one undo step.
   function routerClick(p){
     if(!routeSession){
-      const at=routeStart(p),o={net:at.net,layer,start:at.point,revision,project,...routePrefs,...WaffleRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode)};
+      const F=WaffleRouteFeel,at=routeStart(p),from=pointer,o={net:at.net,layer,start:at.point,...routePrefs,...F.routeOptions(routePrefs.corner,routePrefs.mode)};
       if(routeFromNet&&!routeFromNet.includes(at.net)){info("Choose a pad or track of "+routeFromNet.join(" or ")+".");return;}
       if(routeCornerOverride)o.corner=routeCornerOverride;
       if(routeModeOverride)o.mode=routeModeOverride;
       if(routeWidthSet)o.width=routeWidth;
       try{
-        if(tool==="route-diffpair"){if(!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");routeSession=WaffleDiffPair.begin(doc(),defs,o);}
-        else{if(corridorLost())return;routeSession=WaffleRouter.begin(doc(),defs,corridorHere()?{...o,corridor:corridorNow()?.points}:o);}
+        const pair=tool==="route-diffpair";
+        if(pair&&!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");
+        if(!pair&&corridorLost())return;
+        // (Run again by resumeRoute: from the same copper, on the net it has then.)
+        routeSession=F.restartable(()=>{
+          layer=o.layer;const now=routeStart(p,from);
+          if(!A.same(now.point,o.start)||o.net&&!now.net)throw Error();
+          Object.assign(o,{net:now.net,revision,project});
+          return pair?WaffleDiffPair.begin(doc(),defs,o):WaffleRouter.begin(doc(),defs,corridorHere()?{...o,corridor:corridorNow()?.points}:o);
+        });
       }catch(e){routeSession=null;info(e.message);return;}
       routeCornerOverride=null;routeModeOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
@@ -1783,7 +1791,7 @@
     if(r?.done)finishRoute();else{routeStatus();draw();}
   }
   // Altium starts a route from the pad or track under the cursor (route-feel.js start).
-  function routeStart(p){return WaffleRouteFeel.start(p,{netAt,pointer,opts:lineOpts(),view,doc:doc(),defs});}
+  function routeStart(p,at=pointer){return WaffleRouteFeel.start(p,{netAt,pointer:at,opts:lineOpts(),view,doc:doc(),defs});}
   // Places what the route has laid, as one undo step. Returns what was placed, "" with nothing laid.
   function finishRoute(){
     const s=routeSession,pre=routePreview,st=s.state||{};routeSession=null;routePreview=null;routePointer=null;
@@ -1797,6 +1805,15 @@
     return info(text);
   }
   function dropRoute(){routeSession.cancel();routeSession=null;routePreview=null;routePointer=null;draw();return "";}
+  // The document was read again with a route under way: the route goes on from the corners and vias laid so far.
+  function resumeRoute(){
+    const s=routeSession,was=layer;dropRoute();
+    try{
+      const {session,whole}=s.restart();
+      routeSession=session;layer=session.state?.layer||layer;
+      if(!whole)info("The project changed in another window, and part of the route no longer fits. It goes on from the part that does.");
+    }catch(e){layer=was;if(e.message)info(e.message);else info("Route cancelled: the project changed in another window.");}
+  }
   function routeBack(){
     if(!routeSession.back()){dropRoute();return;}
     routePointer=null;const l=routeSession.state?.layer;if(l&&l!==layer){layer=l;syncTools();inspect();}draw();
