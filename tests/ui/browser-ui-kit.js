@@ -703,12 +703,16 @@ async function touchTargets(page) {
   });
   const row = page.locator('.keymap-dialog [data-command="save"]'), add = row.locator(".km-add");
   await add.scrollIntoViewIfNeeded();
+  assert.equal(await page.locator(".km-scroll").evaluate(n => n.scrollWidth - n.clientWidth), 0, "lone Add targets fit the scrolling table");
   const box = await add.boundingBox();
   await page.touchscreen.tap(mid(box), box.y + box.height / 2);
   assert.equal(await row.getAttribute("data-state"), "recording", "the centre of Add starts recording and leaves the user binding intact");
   await page.keyboard.press("Escape");
   await row.getByRole("button", {name:"Reset Save project"}).tap();
   assert.equal(await page.evaluate(() => WaffleKeymap.isModified("save")), false);
+  await row.locator(".km-ctx").tap();
+  assert.equal((await row.boundingBox()).height, 44, "an inline field grows even a two-line row");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 }
 
