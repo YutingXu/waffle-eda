@@ -76,6 +76,8 @@ WHERE = S(2000, minLength=1, description="Design query selecting the objects ins
           "named by document_id, which it requires; the result lists resolved_ids. Run with mode plan first to see what it selects.")
 EXPECT = {"type": "integer", "minimum": 1, "maximum": 5000, "description": "With where: refuse unless it selects exactly this many objects."}
 WHERE_MODULES = ("query", "dfa", "viastack")  # as the query command: the Filter's measurement providers
+# What an authoring tool needs besides sch-author: a moved or deleted object takes its teardrops, wires and channel copies along.
+AUTHOR_MODULES = {"set_board_outline": ("board-shape", "board-shape-editing"), "move_component": ("teardrops",), "delete_items": ("edit-selection", "channels", "teardrops")}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS, "where": WHERE, "expect_count": EXPECT}
 TARGETS = ("ids", "designators", ("where", "document_id"))  # the objects a command acts on: needs(*TARGETS)
 
@@ -143,7 +145,7 @@ COMMANDS = {
                              criteria={"type": "object", "maxProperties": 16,
                              "additionalProperties": {"enum": ["same", "different", "any"]}}, within_ids=IDS), ["id"]),
     "find_replace": cmd("Find and Replace Text in designators, comments, labels, parameters and text. Without replacement it only lists the matches.", "edit",
-                        ("find-replace",),
+                        ("find-replace", "pcb-edit"),
                         dict(query=S(1000, minLength=1), replacement=S(1000), scope={"enum": ["project", "document", "selection"]}, document_id=DOC, ids=IDS,
                              match_case=BOOL, whole_word=BOOL, regex=BOOL,
                              fields={"type": "object", "additionalProperties": False, "properties": {k: BOOL for k in ("designators", "comments", "labels", "parameters", "text")}}),
@@ -205,7 +207,8 @@ COMMANDS = {
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
-                           "component_id, designator or where selects the component; ref renames it. "
+                           "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
+                           "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
                            "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
                            "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
                            "show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "

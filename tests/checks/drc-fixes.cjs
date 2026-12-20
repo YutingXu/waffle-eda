@@ -238,6 +238,18 @@ test("annular ring: enlarge the via within the rule", () => {
   assert.equal(drc(b, defs, ["annularRing"]).length, 0);
 });
 
+test("annular ring: a stacked via and pad grow every land that is too small, and keep the larger ones", () => {
+  const b = board([{...via("v", "A", 0, 0, 1.6, .6), stackMode: "tmb", padStack: {Top: {diameter: 1.6}, Mid: {diameter: .7}, Bottom: {diameter: 1.6}}},
+    {id: "p", kind: "pad", x: 9, y: 0, w: 1.6, h: 1.6, drill: .6, layer: "Multi", net: "A", number: "1", stackMode: "tmb", padStack: {Top: {w: 1.6, h: 1.6}, Mid: {w: .7, h: .9}, Bottom: {w: 0, h: 0}}}]);
+  for (const id of ["v", "p"]) { const [fix] = F.fixesFor(b, defs, {}, {type: "annularRing", id, required: .15, at: [0, 0]}); F.apply(b, {library: []}, fix); }
+  const [v, p] = b.items;
+  assert.deepEqual([v.diameter, v.padStack.Top.diameter, v.padStack.Mid.diameter, v.padStack.Bottom.diameter], [1.6, 1.6, .902, 1.6]);
+  assert.deepEqual([p.w, p.padStack.Top.w, p.padStack.Mid, p.padStack.Bottom], [1.6, 1.6, {w: .902, h: .902}, {w: 0, h: 0}]);
+  v.locked = true; v.padStack.Mid.diameter = .7;
+  const [fix] = F.fixesFor(b, defs, {}, {type: "annularRing", id: "v", required: .15, at: [0, 0]});
+  assert.throws(() => F.apply(b, {library: []}, fix), /is locked/);
+});
+
 test("annular ring: enlarge the footprint pad", () => {
   const small = JSON.parse(JSON.stringify(tht)); small.footprint.pads[0].w = small.footprint.pads[0].h = .9; small.footprint.pads[0].drill = .8;
   const d = new Map([["tht", small]]);

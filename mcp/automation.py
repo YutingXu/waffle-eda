@@ -3211,7 +3211,8 @@ class Automation:
         mode = self.author_mode(a)
         if mode == "write":
             self.check_source(dict(a, mode=mode))
-        modules = ("sch-author", "board-shape", "board-shape-editing") if name == "set_board_outline" else ("sch-author",)
+        extra = __import__("commands").AUTHOR_MODULES.get(name, ())
+        modules = ("sch-author", *extra)
         if "where" in a:
             modules += __import__("commands").WHERE_MODULES
         if mode == "plan":  # delete_items: what would be removed, on a copy; nothing is kept
