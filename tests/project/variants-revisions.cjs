@@ -436,6 +436,15 @@ require("../support/async-suite.cjs")(async () => {
     RV.newFrom(q, "A", {replaceDraft: true, date});
     assert.ok(L.changes(held, q).length > 0, "the locked part goes back");
     assert.deepEqual(L.refused(L.changes(held, q)), [], "Start from is not refused by it");
+    // Opening a parked draft is the same: its locked part goes back to where that draft has it.
+    const d = example(), pin = d.documents[0].items.find(i => i.kind === "part");
+    pin.locked = true;
+    RV.start(d, {date}); RV.newFrom(d, null, {date});
+    d.documents[0].items.find(i => i.id === pin.id).x += 2.54;
+    const kept = L.held(d);
+    L.begin();
+    RV.switchTo(d, "A");
+    assert.ok(L.changes(kept, d).length > 0 && L.refused(L.changes(kept, d)).length === 0, "Open is not refused by a locked part either");
   }
   // A snapshot saved by a newer Waffle (a newer major format) is listed as unavailable before anyone opens it.
   {
