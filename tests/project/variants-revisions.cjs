@@ -234,6 +234,36 @@ require("../support/async-suite.cjs")(async () => {
       const after = A.clone(q); after.revisions[0].root = "f".repeat(32);
       assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /frozen: only its status/);
     }
+    // #655: accepting just the status of a release must never lock a draft without its frozen copy.
+    {
+      const draft = A.clone(p), released = A.clone(p);
+      RV.freeze(released, {date});
+      const {proposal} = P.build(draft, released);
+      const status = proposal.ops.findIndex(o => o.path?.join(".") === "revision.status");
+      assert.ok(status >= 0);
+      const only = {...proposal, ops: [proposal.ops[status]]};
+      assert.throws(() => P.inspect(only, draft), /frozen copy/);
+      assert.throws(() => P.prepare(draft, only, A.validate), /frozen copy/);
+      assert.throws(() => P.applyChecked(draft, proposal, {select: [status], validate: A.validate}), /frozen copy/);
+      const fields = proposal.ops.flatMap((op, i) => op.path[0] === "revisionStore" ? [] : [i]);
+      assert.throws(() => P.apply(draft, proposal, {select: fields}), /missing a chunk/);
+      assert.throws(() => P.apply(draft, proposal, {select: fields.filter(i => i !== status)}), /missing a chunk/);
+      // A file chunk is reachable and has a valid hash, but it isn't a snapshot.
+      const wrong = A.clone(released);
+      wrong.revisions.at(-1).root = Object.keys(wrong.revisionStore).find(h => wrong.revisionStore[h][0] === "f");
+      assert.throws(() => P.applyChecked(draft, P.build(draft, wrong).proposal, {validate: A.validate}), /frozen copy/);
+      assert.deepEqual(draft, p);
+      P.applyChecked(draft, proposal, {validate: A.validate});
+      assert.ok(same(RV.designOf(draft, draft.revision.letter), released));
+    }
+    // Deleting just the snapshot of a release would leave the same unreadable, locked project.
+    {
+      const draft = A.clone(p), broken = A.clone(p);
+      delete broken.revisionStore[broken.revisions[0].root];
+      const {proposal} = P.build(draft, broken);
+      assert.throws(() => P.applyChecked(draft, proposal, {validate: A.validate}), /missing a chunk/);
+      assert.deepEqual(draft, p);
+    }
     // Obsolete through a proposal is allowed.
     {
       const q = A.clone(p), after = A.clone(p); after.revisions[0].status = "obsolete";
