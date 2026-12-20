@@ -267,12 +267,12 @@ globalThis.WaffleSchPlace = (() => {
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // Turns or mirrors the objects among `ids` as one group about `pivot` (default: centreOf). Wires that are not among
   // them keep their ends on what moved, and a net tag alone on a pin goes with it. Nothing changes when a net
-  // would (refused says why). Locked objects stay. split:true lets a lone part cut a wire it lands across.
+  // would (refused says why). Locked objects stay, unless locked:true. split:true lets a lone part cut a wire it lands across.
   // trial:true leaves the sheet as it was, for apply(touched) to carry out.
   // -> {items: the objects that change, kept: why others do not, refused, wired: what the wire finish changed, apply}
-  function transformItems(doc, defs, ids, by, pivot, touched, {split = false, trial = false, query = null} = {}) {
+  function transformItems(doc, defs, ids, by, pivot, touched, {split = false, locked = false, trial = false, query = null} = {}) {
     const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), wired = [];
-    const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), items = chosen.filter(i => !i.locked);
+    const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), items = locked ? chosen : chosen.filter(i => !A.locks.is(i));
     if (items.length < chosen.length) kept.add("locked objects stay");
     const result = {items:[], kept, refused:"", wired, apply(touched) {}};
     if (!items.length) return result;
@@ -566,7 +566,6 @@ globalThis.WaffleSchPlace = (() => {
       info(report({items:items.filter(i => differs(before.get(i), i)), kept}, by)); draw();
       return;
     }
-    if (!selection.size) {info("Select objects to rotate or mirror, or press the key while placing or dragging."); return;}
     if (!guardLocked(selection)) return;
     const result = transformItems(doc(), defs(), selection, by, undefined, undefined, {trial:true, query});
     if (result.items.length) {const touched = new Set(); edit(() => result.apply(touched), undefined, touched);}
@@ -575,7 +574,7 @@ globalThis.WaffleSchPlace = (() => {
 
   return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate,
     power, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
-    transformItems, transformCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
+    transformItems, transformCommand, report, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
 // Edit › Auto-increment toggle, registered once the navigation host exists.
 globalThis.WaffleNavHost?.registerAction?.("sch-auto-increment", () => {

@@ -150,7 +150,7 @@ Stored values from a newer build retain their original data when this build cann
 | Project transaction and private draft | independently versioned | Bound to a native project and its saved member hashes. |
 | Preferences | `atrium-prefs` 1 | newer files refused on import; a stored value this build can't read (a new choice) is not used but kept on save until this build sets that key |
 | Settings bundle | `atrium-settings` 1 | reads preferences-only files too; newer refused |
-| Key map | `atrium-keys` 1 | unversioned files read as 1 |
+| Key map | `atrium-keys` 1 | Unversioned files read as 1. `bindings` holds each changed command's whole key list in the chosen set, as Waffle 0.8.7 and earlier read it. `changes` holds the keys added and removed, which apply in every set, and counts while its copy of the list still equals `bindings`. Opening a file never writes it. A newer version's file is refused on import and left unchanged in the store. |
 | Theme | `atrium-theme` 1 | files without the key read as 1; newer refused |
 | Workspace layouts | `v: 1` in each layout | unversioned layouts normalised to 1 |
 | Library folder index | 4 | Version 1 remains readable offline. Versions 1 to 3 are rescanned into version 4, which keeps each definition’s lifecycle state. Rescanning a folder rebuilds its search metadata and commits the new index atomically. A newer index stays intact. |

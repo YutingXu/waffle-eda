@@ -301,7 +301,7 @@ globalThis.WaffleRuleSets = (() => {
     const saveBtn = K.button("Save board rules…", {size: "sm", title: "Store the board's current rules as a named set in this project", run: safe(() => {
       const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");
       if (!name) return;
-      ctx.edit(() => save(project(), fromBoard(project(), board(), name.trim())), undefined, SETS);
+      Waffle.editOrThrow(ctx, () => save(project(), fromBoard(project(), board(), name.trim())), undefined, SETS);
       selected = name.trim(); paint(); say("Saved rule set " + selected + ".");
     })});
     const libFoot = el("div", null, "ui-manager-side-foot"); libFoot.append(saveBtn);
@@ -317,7 +317,7 @@ globalThis.WaffleRuleSets = (() => {
           if (!f) return;
           const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
           const got = importText(text, f.name || "");
-          ctx.edit(() => { for (const x of got) save(project(), x); }, undefined, SETS);
+          Waffle.editOrThrow(ctx, () => { for (const x of got) save(project(), x); }, undefined, SETS);
           selected = got[0].name; paint(); say(got.length + " rule set" + (got.length === 1 ? "" : "s") + " imported.");
         })},
         {label: "Export…", enabled: !!s, run: safe(async () => {
@@ -328,7 +328,7 @@ globalThis.WaffleRuleSets = (() => {
         "-",
         {label: "Delete", enabled: !!s && !s.builtin, run: safe(() => {
           if (!s || s.builtin) { say("Starter sets cannot be deleted."); return; }
-          ctx.edit(() => remove(project(), s.name), undefined, SETS);
+          Waffle.editOrThrow(ctx, () => remove(project(), s.name), undefined, SETS);
           selected = list(project())[0]?.name || null; paint(); say("Deleted " + s.name + ".");
         })}
       ];
@@ -343,12 +343,12 @@ globalThis.WaffleRuleSets = (() => {
         const s = selected && get(project(), selected);
         if (!s) return;
         let x = null;
-        ctx.edit(() => { x = F.edit(board(), project(), r => F.addSet(r, s)); }, undefined, rulesTouched(project()));
+        Waffle.editOrThrow(ctx, () => { x = F.edit(board(), project(), r => F.addSet(r, s)); }, undefined, rulesTouched(project()));
         paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules).");
       })}] : []),
       {label: "Make active", role: "primary", default: false, title: "Copy the selected set into the board rules", run: keepOpen(() => {
         if (!selected) return;
-        ctx.edit(() => activate(project(), board(), selected), undefined, [...rulesTouched(project()), ...SETS]);
+        Waffle.editOrThrow(ctx, () => activate(project(), board(), selected), undefined, [...rulesTouched(project()), ...SETS]);
         paint(); say(selected + " is now the active rule set of " + (board().name || "the board") + ". Run the design rule check to see its violations.");
       })}];
     const pane = tab => tab === "board" ? boardPane : libSplit;

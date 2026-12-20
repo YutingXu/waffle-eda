@@ -766,6 +766,7 @@ globalThis.WaffleWireEdit = (() => {
     if(postWs.length||beforePolys.length){
       out.push(...pruneJunctions(doc,defMap,postWs,beforePolys,{query,passOver,extraItems:[...list,...out]}));
     }
+    A.locks.automatic("attached",out.filter(x=>x.kind==="junction"));
     return out;
   }
   function finishForHost(doc,host,items=[],opts={}){

@@ -214,10 +214,11 @@ globalThis.WaffleViaStubs = (() => {
     limit.onchange = () => { const v = Number(limit.value); if (v >= 0) { max = v; paint(); } };
     const filter = K.checkbox("Only vias that need attention", {onChange: on => { onlyIssues = on; paint(); }});
     const backdrillAll = K.button("Back-drill all flagged", {variant: "quiet", title: "Set back-drills from the exposed outer stub side(s) to the nearest used layer on every flagged via", run: () => {
-      const flagged = rep.rows.filter(r => r.status === "over" && r.recommend);
-      if (!flagged.length) { say("No via needs back-drilling."); return; }
-      ctx.edit(() => { for (const r of flagged) { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, r.recommend); } }, undefined, [{doc: ctx.doc, items: flagged.map(r => r.id)}]);
-      say(paint() + " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added.");
+      const byId = new Map(ctx.doc.items.map(i => [i.id, i])), locks = globalThis.Waffle.locks;
+      const over = rep.rows.filter(r => r.status === "over" && r.recommend), flagged = over.filter(r => !locks.is(byId.get(r.id))), kept = locks.kept(over.length - flagged.length);
+      if (!flagged.length) { say("No via needs back-drilling." + kept); return; }
+      if (ctx.edit(() => { for (const r of flagged) setBackdrill(byId.get(r.id), r.recommend); }, undefined, [{doc: ctx.doc, items: flagged.map(r => r.id)}]) === false) { say(globalThis.WaffleNavHost.lastInfo()); return; }
+      say(paint() + " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added" + kept + ".");
     }});
     const table = el("table", "ui-table vstub-table"), tbody = el("tbody"), hr = el("tr");
     for (const [h, number] of [["Via", 1], ["Net"], ["Span"], ["Used layers"], ["Top stub", 1], ["Bottom stub", 1], ["Residual", 1], ["Back-drill"], ["Status"], ["", 0]]) {
@@ -236,8 +237,8 @@ globalThis.WaffleViaStubs = (() => {
         bd.type = "checkbox"; bd.setAttribute("aria-label", "Back-drill via " + (n + 1) + " on " + r.net);
         bd.checked = !!r.backdrill; bd.disabled = !r.backdrill && !r.recommend;
         bd.onchange = () => {
-          ctx.edit(() => { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, bd.checked ? r.recommend || {from: "bottom", toLayer: r.used.at(-1)} : null); }, undefined, [{doc: ctx.doc, items: [r.id]}]);
-          say(paint());
+          const accepted = ctx.edit(() => { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, bd.checked ? r.recommend || {from: "bottom", toLayer: r.used.at(-1)} : null); }, undefined, [{doc: ctx.doc, items: [r.id]}]) !== false, counts = paint();
+          say(accepted ? counts : globalThis.WaffleNavHost.lastInfo());
         };
         const cell = el("td"); cell.append(bd);
         if (r.backdrills?.length) cell.append(" " + r.backdrills.map(b => b.side + " → " + b.stopLayer).join(", "));

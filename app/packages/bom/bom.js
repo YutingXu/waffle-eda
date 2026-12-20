@@ -1852,7 +1852,7 @@ globalThis.WaffleBOM = (() => {
         const keys = targetParts(f).flatMap(p => [p.item, p.mate?.item].filter(Boolean).map(V.keyOf));
         try {
           const touched = [], run = () => V.setParts(live(), collected.variant.id, keys, {fitted: !on}, touched);
-          if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
+          Waffle.editOrThrow(ctx, run, undefined, () => touched);
         } catch (e) { say(e.message || String(e)); return; }
         say((on ? "Not fitted" : "Fitted") + " in " + collected.variant.name + ": " + count(targetParts(f).length, "part") + ".");
         recollect();
@@ -1865,7 +1865,7 @@ globalThis.WaffleBOM = (() => {
       if (!changes.length) return;
       try {
         const touched = [], run = () => applyChanges(live(), changes, touched);
-        if (typeof ctx.edit === "function") ctx.edit(run, undefined, () => touched); else run();
+        Waffle.editOrThrow(ctx, run, undefined, () => touched);
       } catch (e) { say(e.message || String(e)); return; }
       const parts = new Set(changes.map(x => x.ref)).size;
       say("Set " + what + " on " + count(parts, "part") + ".");
@@ -1935,7 +1935,7 @@ globalThis.WaffleBOM = (() => {
         try {
           let saved;
           const run = () => { saved = saveView(live(), v); };
-          if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
+          Waffle.editOrThrow(ctx, run, undefined, [{fields: ["bomViews"]}]);
           state.viewName = saved.name; paintViews(); remember(); paintPanel();
           say("Saved view " + saved.name + " in the project.");
         } catch (e) { say(e.message); }
@@ -1943,7 +1943,7 @@ globalThis.WaffleBOM = (() => {
       const del = button("Delete", () => {
         const n = state.viewName; if (!n) return;
         const run = () => deleteView(live(), n);
-        if (typeof ctx.edit === "function") ctx.edit(run, undefined, [{fields: ["bomViews"]}]); else run();
+        if (typeof ctx.edit !== "function") run(); else if (ctx.edit(run, undefined, [{fields: ["bomViews"]}]) === false) { say(globalThis.WaffleNavHost.lastInfo()); return; }
         state.viewName = ""; Object.assign(state, viewState(prefsView())); paintViews(); recollect(true);
         say("Deleted view " + n + ".");
       });
@@ -2066,8 +2066,7 @@ globalThis.WaffleBOM = (() => {
         };
         const touched = () => [...(useDef ? [{library: true}] : []), ...[...byDoc.entries()].map(([doc, items]) => ({doc, items: [...items]}))];
         try {
-          if (typeof ctx.edit === "function") ctx.edit(run, "Update part choices: " + what, touched);
-          else run();
+          Waffle.editOrThrow(ctx, run, "Update part choices: " + what, touched);
           say("Saved part choices (" + what + ").");
           recollect();
         } catch (err) { say(err.message || String(err)); }
