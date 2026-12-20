@@ -47,7 +47,7 @@ globalThis.WaffleKeymap = (() => {
     const m=(e.ctrlKey?CTRL:0)|(e.shiftKey?SHIFT:0)|(e.altKey?ALT:0)|(e.metaKey?META:0);
     return i>=0&&shifted[i]?m&~SHIFT:m;
   }
-  const byPosition=e=>!e.altKey&&(e.ctrlKey||e.metaKey)&&/^Digit\d$/.test(e.code);
+  const held=e=>!e.altKey&&(e.ctrlKey||e.metaKey);
   // The chord by what the layout types, or -1 where that is no other: / is Shift+7 on a German keyboard, 3 is Shift+3
   // on a French one, and Ctrl+Alt+Z is pressed on the key a US keyboard calls Y. (With ⌘ held some engines leave Shift
   // out of e.key: a character on its US key is then no other chord.)
@@ -58,10 +58,10 @@ globalThis.WaffleKeymap = (() => {
     return chord===k*16+eventMask(e,k)||(e.ctrlKey||e.metaKey)&&fromCode.get(e.code)===i?-1:chord;
   }
   // The node of `map` for one keydown. A key of the user's own is first looked up as Waffle 0.8.7 and earlier read and
-  // recorded it. Ctrl or ⌘ with a digit key is that digit first, and then what it types.
+  // recorded it. So is any key with Ctrl or ⌘ and no Alt: Ctrl+Shift+7 is the digit first, and then what it types.
   function nodeFor(map,e,s,c,accept){
     const k=eventKey(e),at=k<0?undefined:map.get(k*16+eventMask(e,k)),typed=typedChord(e);
-    if(typed<0||at&&at.any.some(r=>(r.source==="user"||byPosition(e))&&(!accept||accept(r))&&r.test(s,c)))return at;
+    if(typed<0||at&&at.any.some(r=>(r.source==="user"||held(e))&&(!accept||accept(r))&&r.test(s,c)))return at;
     return map.get(typed);
   }
 
@@ -128,7 +128,7 @@ globalThis.WaffleKeymap = (() => {
   // Recorder text for one keydown, or null for a lone modifier. `before`: as 0.8.7 reads the same press.
   function chordFromEvent(e,before=false){
     let i=eventKey(e);if(i<0)return null;
-    let m=eventMask(e,i);const parts=[],primary=mac?META:CTRL,typed=before||byPosition(e)?-1:typedChord(e);
+    let m=eventMask(e,i);const parts=[],primary=mac?META:CTRL,typed=before||held(e)?-1:typedChord(e);
     // A press that already is one of the user's keys keeps that key's name, so the two show as a conflict.
     if(typed>=0&&!table().root.get(i*16+m)?.any.some(r=>r.source==="user")){i=typed>>4;m=typed&15;}
     if(m&primary){parts.push("Mod");m&=~primary;}
@@ -685,8 +685,9 @@ globalThis.WaffleKeymap = (() => {
   // ---------------------------------------------------------------- state
   const STORE="atrium-keymap-v1";
   let storage=null;try{storage=globalThis.localStorage||null;}catch{}
-  // What the user changed, by command: {add, remove} rows, which hold in every set, or the whole `list` as an older
-  // file has it, made in `set`.
+  // What the user changed, by command: {add, remove} rows, which hold in every set (with `clear`, none of a set's own
+  // keys count), or the whole `list` as an older file has it, made in `set`. Until the command is edited here, all its
+  // keys in that set rank as the user's, as they did there.
   let presetName="altium",user=new Map(),newer=false,compiled=null,bindingRevision=0;
   const listeners=new Set();
   function load(){
@@ -707,7 +708,7 @@ globalThis.WaffleKeymap = (() => {
     const bindings={},changes={};
     for(const [id,own] of user){
       const whole=own.list&&!own.add,change=changeOf(id),list=bindings[id]=listed(own.list&&(whole&&own.set===presetName||!known(id))?own.list:effective(id));
-      if(!whole||own.set!==presetName)changes[id]=change?{list,add:change.add,remove:change.remove}:{list,set:own.set};
+      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set};
     }
     return {format:"atrium-keys",version:VERSION,preset:presetName,bindings,...(Object.keys(changes).length?{changes}:{})};
   }
@@ -731,7 +732,7 @@ globalThis.WaffleKeymap = (() => {
         }catch(e){problems.push(id+": "+e.message);return [];}
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
-      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove)});
+      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined});
       // Only an explicit empty list clears the command's binding.
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
@@ -754,18 +755,24 @@ globalThis.WaffleKeymap = (() => {
   // Whether a set's own keys for a command are there to compare with: its lazy module may not have loaded yet.
   const known=(id,preset=presetName)=>commands.has(id)&&!!PRESETS[preset];
   // `next` against `from`: the keys added, each with its place when others follow it, and the keys removed.
-  const difference=(from,next)=>({add:next.flatMap((x,i)=>has(from,x)?[]:[{...x,...(without(next.slice(i+1),without(next,from)).length?{at:i}:{})}]),
-    remove:without(from,next).map(x=>({key:keyText(x.key),when:x.when||""}))});
+  function difference(from,next){
+    const add=without(next,from),last=next.findLastIndex(x=>!add.includes(x));
+    return {add:add.map(x=>next.indexOf(x)<last?{...x,at:next.indexOf(x)}:x),remove:without(from,next).map(x=>({key:keyText(x.key),when:x.when||""}))};
+  }
   // A command's changes, or null while a whole list cannot be compared with the set it was made in.
   function changeOf(id){
     const own=user.get(id);
-    return !own||own.add?own||{add:[],remove:[]}:known(id,own.set)?difference(base(id,own.set).list,own.list):null;
+    if(!own||own.add)return own||{add:[],remove:[]};
+    // An empty list cleared the command in every set.
+    return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(base(id,own.set).list,own.list):null;
   }
   // A command's keys now: the set's own without those removed, and those added. `source` says where each comes from.
+  // A removed key that the set has only in other contexts is removed there too.
   function effective(id){
-    const {source,list}=base(id),change=user.has(id)?changeOf(id):null;
-    if(!change)return user.has(id)?user.get(id).list.map(x=>({...x,source:"user"})):list.map(x=>({...x,source}));
-    const out=list.filter(x=>!has(change.remove,x)||has(change.add,x)).map(x=>({...x,source}));
+    const own=user.get(id),change=own&&changeOf(id),{source:from,list}=base(id),source=own?.set===presetName?"user":from;
+    if(!change)return (own?.list||list).map(x=>({...x,source:own?"user":from}));
+    const gone=x=>change.clear||change.remove.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
+    const out=list.filter(x=>!gone(x)||has(change.add,x)).map(x=>({...x,source}));
     for(const x of without(change.add,list).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
     return out;
   }
@@ -1038,7 +1045,7 @@ globalThis.WaffleKeymap = (() => {
       if(own){
         const {add,remove}=difference(now,next),set=base(id).list;
         own.add=[...without(own.add,remove),...add];own.remove=[...own.remove,...without(remove.filter(x=>has(set,x)),own.remove)];
-        if(own.add.length||own.remove.length)user.set(id,{list:next,add:own.add,remove:own.remove});else user.delete(id);
+        if(own.add.length||own.remove.length||own.clear)user.set(id,{list:next,add:own.add,remove:own.remove,clear:own.clear});else user.delete(id);
       }else user.set(id,{list:next,set:presetName});
     }
     changed();
