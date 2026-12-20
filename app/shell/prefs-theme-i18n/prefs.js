@@ -519,7 +519,7 @@ globalThis.WafflePrefs = (() => {
       applied.push("preferences");
     }
     if (data.theme) try { globalThis.WaffleTheme.importJSON(JSON.stringify(data.theme)); applied.push("appearance"); } catch (e) { skipped.push("appearance (" + e.message + ")"); }
-    if (data.keymap) try { const p = globalThis.WaffleKeymap.importJSON(data.keymap); applied.push("key map"); if (p?.length) skipped.push(...p); } catch (e) { skipped.push("key map (" + e.message + ")"); }
+    if (data.keymap) try { const p = globalThis.WaffleKeymap.importJSON(data.keymap); applied.push("key map"); notes.push(...p); } catch (e) { skipped.push("key map (" + e.message + ")"); }
     if (data.layout && typeof data.layout === "object") {
       let n = 0;
       for (const [k, key] of Object.entries(LAYOUT)) if (k in data.layout) try { storage?.setItem(key, JSON.stringify(data.layout[k])); n++; } catch {}

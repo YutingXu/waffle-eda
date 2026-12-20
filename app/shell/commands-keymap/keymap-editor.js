@@ -1,7 +1,7 @@
 "use strict";
 // Keyboard shortcuts editor (Preferences › Keyboard Shortcuts), loaded on first use by
 // WaffleKeymap.open() in keymap.js. open(api, internals, ctx): api is WaffleKeymap; internals are
-// the key map's preset name and title, user-binding count, effective(id) and the open-dialog slot.
+// the key map's preset name and title, user-binding count and the open-dialog slot.
 // A searchable, category-filtered table of every command. Defaults to Bound shortcuts so the
 // dialog opens populated; searching automatically widens across all commands. Click a key chip
 // to record a chord or sequence (Enter or a pause finishes, Esc cancels).
@@ -123,7 +123,7 @@ globalThis.WaffleKeymapEditor = (() => {
       const entries=[];
       let boundTotal=0,allTotal=0,modTotal=0;
       for(const cmd of api.commands()){
-        const all=t.byCommand.get(cmd.id)||[],src=I.effective(cmd.id).source;
+        const all=t.byCommand.get(cmd.id)||[],modified=api.isModified(cmd.id);
         const recs=kind==="all"?all:all.filter(r=>api.kinds(r)[kind]);
         if(kind!=="all"&&!recs.length&&(all.length||cmd.when&&!cmd.when.includes(kind)))continue;
         const flagged=recs.map(r=>problems.get(cmd.id+"\u0000"+r.key+"\u0000"+r.when)||null);
@@ -131,8 +131,8 @@ globalThis.WaffleKeymapEditor = (() => {
         const titleText=cmd.titles?.[kind]||cmd.title;
         allTotal++;
         if(recs.length)boundTotal++;
-        if(src==="user")modTotal++;
-        entries.push({cmd,recs,src,flagged,hasConflict,title:titleText});
+        if(modified)modTotal++;
+        entries.push({cmd,recs,modified,flagged,hasConflict,title:titleText});
       }
       modeBtns.bound.textContent="Bound ("+boundTotal+")";
       modeBtns.all.textContent="All ("+allTotal+")";
@@ -141,7 +141,7 @@ globalThis.WaffleKeymapEditor = (() => {
 
       // Mode filter (searching in Bound mode automatically widens to All so unbound commands are discoverable).
       const effectiveMode=q&&mode==="bound"?"all":mode;
-      const modeMatches=e=>effectiveMode==="all"?true:effectiveMode==="bound"?e.recs.length>0:e.src==="user";
+      const modeMatches=e=>effectiveMode==="all"?true:effectiveMode==="bound"?e.recs.length>0:e.modified;
       const queryMatches=e=>{
         if(!q)return true;
         const hay=[e.title,e.cmd.title,e.cmd.id,e.cmd.category,e.cmd.when,api.describeWhen(e.cmd.when),
@@ -176,7 +176,7 @@ globalThis.WaffleKeymapEditor = (() => {
           category=e.cmd.category;
           const g=el("tr",null,"km-group"),th=el("th",category);th.colSpan=4;g.append(th);body.append(g);
         }
-        body.append(row(e.cmd,e.recs,e.title,e.src,e.flagged));
+        body.append(row(e.cmd,e.recs,e.title,e.modified,e.flagged));
       }
       if(!matching.length){
         const tr=el("tr"),td=el("td"),box=K.empty({text:activeCat==="__conflicts__"?"No shortcut conflicts.":"No commands match.",centred:true});
@@ -191,7 +191,7 @@ globalThis.WaffleKeymapEditor = (() => {
     }
     // One row per command: its name over its id, each binding a library .ui-shortcut-chip (click to re-record, × to
     // remove), each context one quiet button that edits it (muted static text when unbound), then its actions.
-    function row(cmd,recs,title,src,flagged){
+    function row(cmd,recs,title,modified,flagged){
       const tr=el("tr");tr.dataset.command=cmd.id;
       const name=el("td",null,"km-name"),nameText=el("span",null,"ui-row-text");
       nameText.append(el("span",title,"ui-row-title"),el("span",cmd.id,"ui-row-detail"));
@@ -227,15 +227,15 @@ globalThis.WaffleKeymapEditor = (() => {
       whenCell.append(whenWrap);
       // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
       const act=el("td",null,"km-actions"),reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
-      if(src==="user")act.append(K.badge("User","accent"));
+      if(modified)act.append(K.badge("User","accent"));
       const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
       add.classList.add("km-add");reveal.append(add);act.append(reveal);
-      if(src==="user"){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
+      if(modified){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
       tr.append(name,keyCell,whenCell,act);return tr;
     }
     function record(tr,cell,cmd,index,rec){
       stopRecording();
-      const chords=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
+      const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
       const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
       help.append("Press keys · ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
       help.id="km-recording-help";
@@ -248,8 +248,8 @@ globalThis.WaffleKeymapEditor = (() => {
         stopRecording();
         try{
           if(!chords.length){render();return;}
-          const text=chords.join(" ");
-          if(index>=0)api.replaceBinding(cmd.id,index,text,rec?.when);else api.addBinding(cmd.id,text,rec?.when??"");
+          const text=chords.join(" "),press=presses.join(" ");
+          if(index>=0)api.replaceBinding(cmd.id,index,text,rec?.when,press);else api.addBinding(cmd.id,text,rec?.when??"",press);
           const mine=api.conflicts().filter(c=>c.a.command===cmd.id&&c.a.key===api.normalize(text)||c.b.command===cmd.id&&c.b.key===api.normalize(text));
           status((mine.length?"⚠ ":"")+title+": "+api.display(text,true)+(mine.length?". "+mine.map(c=>c.message).join(" "):"."));
         }catch(e){status(e.message);render();}
@@ -265,7 +265,7 @@ globalThis.WaffleKeymapEditor = (() => {
         if(e.key==="Enter"&&chords.length&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){finish();return;}
         if(e.repeat)return;
         const c=api.chordFromEvent(e);if(!c)return;
-        chords.push(c);keysOut.replaceChildren(WaffleShortcut.render(chords.join(" ")));
+        chords.push(c);presses.push(api.chordFromEvent(e,true));keysOut.replaceChildren(WaffleShortcut.render(chords.join(" ")));
         clearTimeout(timer);
         // A chord with Ctrl/Cmd/Alt usually stands alone; plain keys wait for more of a sequence.
         timer=setTimeout(finish,chords.length>=4?0:/^(Mod|Ctrl|Alt|Meta)\+/.test(c)&&chords.length===1?900:1300);
@@ -288,7 +288,7 @@ globalThis.WaffleKeymapEditor = (() => {
         const file=ctx.pickFile?await ctx.pickFile([".waffle-keys",".json"]):await pick();
         if(!file)return;
         const problems=api.importJSON(typeof file==="string"?file:await file.text());
-        presetPick.value=I.presetName();status(problems.length?"Imported with "+problems.length+" skipped: "+problems.join("; "):"Key bindings imported.");
+        presetPick.value=I.presetName();status(problems.length?"Key bindings imported. "+problems.join(" "):"Key bindings imported.");
       }catch(e){status("Import failed: "+e.message);}
     }
     function pick(){

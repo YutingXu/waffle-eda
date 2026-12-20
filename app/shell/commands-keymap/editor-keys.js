@@ -46,7 +46,7 @@ globalThis.WaffleEditorKeys = (() => {
       return true;
     }
     function formBinding(e,s,t,k,accept){
-      const n=k<0?null:t.root.get(k*16+KM.eventMask(e,k)),rec=n&&KM.firstPass(n.bindings,s,false,accept);
+      const n=k<0?null:KM.nodeFor(t.root,e,s,false,accept),rec=n&&KM.firstPass(n.bindings,s,false,accept);
       return rec?{n,rec}:null;
     }
     // Preserve normal text editing while a saved preset loads. Possible in-form shortcuts
@@ -62,7 +62,7 @@ globalThis.WaffleEditorKeys = (() => {
       }
       const m=KM.eventMask(e,k),canvas=!!(!s.docView&&(s.canvas||e.target?.tagName==="BODY"));
       if(place>=REACH.tools){
-        const n=KM.table().root.get(k*16+m);
+        const n=KM.nodeFor(KM.table().root,e,s,false,accept);
         return !!n&&KM.live(n,s,false,accept);
       }
       if(k===SPACE&&!canvas&&e.target?.closest?.("button,summary,[role=button]"))return false;
@@ -70,7 +70,7 @@ globalThis.WaffleEditorKeys = (() => {
       const tab=e.key==="Tab"&&!(m&MODS)&&!s.canProperties&&!s.tuning&&!s.dragging&&!s.sticky;
       const activate=k===KM.ENTER&&!canvas&&e.target?.closest?.("a[href],button,summary,[role=button],[role^=menuitem]");
       if(!tab&&!activate)return true;
-      const n=KM.table().root.get(k*16+m);
+      const n=KM.nodeFor(KM.table().root,e,s,canvas);
       return !!n&&KM.live(n,s,canvas);
     }
     function sameBindings(before,after){
@@ -109,7 +109,7 @@ globalThis.WaffleEditorKeys = (() => {
       }
       if(prefix){
         if(e.repeat && !e.shiftKey && !(m&MODS)){e.preventDefault();return true;}
-        const child=k>=0&&prefix.children.get(k*16+m);
+        const child=k>=0&&KM.nodeFor(prefix.children,e,s,canvas,accept);
         if(child && KM.live(child,s,canvas,accept)){
           if(KM.isPrefix(child,s,canvas,accept))return begin(e,s,canvas,child,t,accept);
           const rec=KM.firstPass(child.bindings,s,canvas,accept);
@@ -123,7 +123,7 @@ globalThis.WaffleEditorKeys = (() => {
       }
       if(k<0)return false;
       if(k===SPACE && !canvas && e.target?.closest?.("button,summary,[role=button]"))return false;
-      const n=t.root.get(k*16+m);
+      const n=KM.nodeFor(t.root,e,s,canvas,accept);
       if(!n)return false;
       if(KM.isPrefix(n,s,canvas,accept))return begin(e,s,canvas,n,t,accept);
       const rec=KM.firstPass(n.bindings,s,canvas,accept);
