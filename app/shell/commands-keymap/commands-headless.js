@@ -922,7 +922,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     try {
       const result = COMMANDS[name].run(project, args || {});
       const locked = L.refused(L.changes(held, project));
-      if (locked.length) fail(L.named(locked) + ". Unlock with set_locked first. Nothing was changed.");
+      if (locked.length) fail(L.headlessMessage(locked)); // the project given is changed; the caller discards its copy
       // A selector the command did not read would leave it acting on more than the query chose.
       if (args?.where != null && !active.resolved.length) fail("These arguments do not use a selection, so the where query would be ignored. Nothing was changed.");
       if (!active.resolved.length || Array.isArray(result)) return result;

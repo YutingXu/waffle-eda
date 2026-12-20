@@ -1,7 +1,8 @@
 "use strict";
 // Locked objects in the editor. Every editing action of the command inventory (docs/headless-parity.json) runs on a
 // board and on a sheet, unlocked as the control and then with every object locked: whatever the action does to the
-// unlocked objects, the locked ones stay as they were and the status says why. Where it changes something, it runs
+// unlocked objects, the locked ones keep every field a lock holds (Waffle.locks.holds) and the status says why, or
+// take the change when it is only to open fields, as a designator's. Where it changes something, it runs
 // again with every second object locked: it changes nothing, or the unlocked ones in one undo step. Then gestures,
 // history and the refused edit itself, which starts no check and no pour refill. tests/core/object-locks.cjs has the rule; tests/automation/headless-parity.py the MCP commands.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
@@ -9,16 +10,17 @@ const {actions} = require("../../docs/headless-parity.json");
 
 const ACTIONS = actions.filter(a => !/^view state only|^navigation between|^per-user editor/.test(a.reason || "") && !a.menus.includes("file")
   && !/^(save|open|new|close|export|import|print|quit|reopen|recover|doc-|selmem|tutorial|ui-gallery|mcp|preferences|update|crash|file-history|project-history|history)/.test(a.action)).map(a => a.action);
-// Waffle.locks.AUTOMATIC: numbering reaches locked parts (a designator has its own lock).
-const AUTOMATIC = new Set(["annotate", "annotate-force", "annotate-reset"]);
 // Locked objects are skipped, and the dialog or the status does not name the lock as the reason.
 const UNSAID = new Set(["cut", "autoplace-proposal", "diffpair-retrace", "route-retrace"]);
 // With some of the selection locked, these change the rest (or work on one object of it, here an unlocked one:
 // swap-library, polygon-subtract). Every other action changes nothing.
-const SKIPS = {pcb: new Set(["arrange-board", "autoplace-proposal", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
+const SKIPS = {pcb: new Set(["arrange-board", "autoplace-proposal", "delete-net-copper", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
   "swap-library", "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-grid", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more", "swap-library"])};
 // The locked wire on the pin of a part that these move follows it (Waffle.locks.AUTOMATIC, attached).
 const FOLLOWS = {"spacing-h-more": ["w1"]};
+
+// These change only open fields (Waffle.locks.OPEN), and so locked objects too.
+const OPEN = {pcb: ["union-create"], schematic: ["annotate-reset", "union-create"]};
 
 const def = (id, prefix) => ({id, name: prefix, category: prefix, prefix, value: "1k",
   symbol: {pins: [{number: "1", name: "1", x: -5.08, y: 0}, {number: "2", name: "2", x: 5.08, y: 0}], shapes: [{kind: "path", points: [[-2.54, -1], [2.54, -1], [2.54, 1], [-2.54, 1]], closed: true}]},
@@ -82,11 +84,11 @@ async function open(browser) {
         await host.openProject(project); await host.selectDocument(doc.id);
         host.view().restoreCamera({...host.view().camera(), cx: 30, cy: 20, scale: 14}); host.redraw();
       },
-      // What changed since `before` (its items): the ids of changed and removed objects, less the lock and what a
-      // repour derives (Waffle.locks.DERIVED).
-      changed(before, items) {
-        const now = new Map(items.map(i => [i.id, i]));
-        return before.filter(was => { const is = now.get(was.id); return !is || Object.keys({...was, ...is}).some(k => k !== "locked" && k !== "copperBasis" && !same(was[k], is[k])); }).map(i => i.id);
+      // What changed since `before` (its items): the ids of changed and removed objects, less the lock itself.
+      // held: only changes to the fields a lock holds; otherwise all but what a repour derives.
+      changed(before, items, held) {
+        const now = new Map(items.map(i => [i.id, i])), counts = held ? Waffle.locks.holds : k => k !== "copperBasis";
+        return before.filter(was => { const is = now.get(was.id); return !is || Object.keys({...was, ...is}).some(k => k !== "locked" && counts(k) && !same(was[k], is[k])); }).map(i => i.id);
       },
       // Runs one action as its menu item does, or as its key when that does nothing, and the main button of the dialog it opens.
       async act(action, kind, items, locked) {
@@ -100,7 +102,7 @@ async function open(browser) {
         const button = [...([...document.querySelectorAll("dialog[open]")].at(-1)?.querySelectorAll("button") || [])].filter(b => !b.disabled && b.offsetParent && b.matches(".primary,[data-variant=primary],[class*=primary]")).at(-1);
         if (button) { button.click(); await frames(6); }
         const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
-        const result = {changed: this.changed(before, host.docById(id)?.items || []), said: status.textContent + (dialog ? "\n" + dialog.textContent : ""),
+        const after = host.docById(id)?.items || [], result = {changed: this.changed(before, after, true), open: this.changed(before, after), said: status.textContent + (dialog ? "\n" + dialog.textContent : ""),
           steps: host.undoSteps().history.length - steps, edits: edits - edited,
           lost: /unlock in Inspector$/.test(status.textContent) && host.undoSteps().history.length === steps && host.selection().length !== items.length};
         if (!locked.length && !dialog && host.currentId() === id && host.undoSteps().history.length === steps && same(this.items(), before)) this.clean = {kind, project: host.project()};
@@ -117,7 +119,7 @@ async function open(browser) {
 // Every action on one document kind. Returns how many changed the unlocked objects.
 const EDITS = {pcb: ["delete", "cut", "swap-components", "swap-library", "union-create", "designators-place", "testpoint-manager"], schematic: ["delete", "cut", "annotate-reset"]};
 async function everyAction(browser, kind) {
-  const items = ITEMS[kind], all = items.map(i => i.id), some = all.filter((_, k) => k % 2), faults = [], changing = [], skipping = new Set();
+  const items = ITEMS[kind], all = items.map(i => i.id), some = all.filter((_, k) => k % 2), faults = [], changing = [], skipping = new Set(), openOnly = new Set();
   let page = await open(browser);
   // An action without an answer in 30 s is tried once more in a new page, and is then a fault: it was not tested.
   const run = async (action, locked) => {
@@ -132,15 +134,19 @@ async function everyAction(browser, kind) {
   try {
     for (const action of ACTIONS) {
       const control = await run(action, []);
-      if (!control?.changed.length) continue;
+      if (!control?.open.length) continue;
       changing.push(action);
       const locked = await run(action, all);
       if (!locked) continue;
-      if (locked.changed.length && !AUTOMATIC.has(action)) faults.push(action + " changed " + locked.changed.join(", "));
+      if (locked.changed.length) faults.push(action + " changed " + locked.changed.join(", "));
+      else if (!control.changed.length) {
+        openOnly.add(action);
+        if (String(locked.open) !== String(control.open)) faults.push(action + " changed open fields of " + control.open.join(", ") + ", and locked of " + locked.open.join(", "));
+        continue;
+      }
       else if (locked.lost) faults.push(action + " lost the selection");
       else if (/unlock in Inspector/.test(locked.said) && (locked.steps || locked.edits)) faults.push(action + " was refused and made " + locked.steps + " undo steps, " + locked.edits + " edits");
-      else if (!/lock/i.test(locked.said) && !AUTOMATIC.has(action) && !UNSAID.has(action)) faults.push(action + " gave no reason: " + JSON.stringify(locked.said));
-      if (AUTOMATIC.has(action)) continue;
+      else if (!/lock/i.test(locked.said) && !UNSAID.has(action)) faults.push(action + " gave no reason: " + JSON.stringify(locked.said));
       const mixed = await run(action, some);
       if (!mixed) continue;
       const broken = mixed.changed.filter(id => some.includes(id) && !(kind === "schematic" && FOLLOWS[action]?.includes(id)));
@@ -151,6 +157,7 @@ async function everyAction(browser, kind) {
   } finally { await page.close(); }
   // The control runs must really edit, or the table says nothing.
   for (const action of EDITS[kind]) if (!changing.includes(action)) faults.push(action + " changed nothing unlocked");
+  assert.deepEqual([...openOnly].sort(), OPEN[kind], kind + ": actions that change open fields only");
   for (const action of changing) if (skipping.has(action) !== SKIPS[kind].has(action)) faults.push(action + (skipping.has(action) ? " changed the unlocked objects of a partly locked selection" : " changed nothing of a partly locked selection"));
   assert.deepEqual(faults, [], kind + ": locked objects hold against every action");
   return changing.length;
@@ -180,11 +187,11 @@ async function journeys(browser) {
       await page.evaluate(() => WaffleNavHost.select(["p2", "p1"], "p2"));
       const before = await state();
       assert.equal(before.redo, 1);
-      assert.deepEqual(await edit("p1", {value: "9k"}), [false, "R1 is locked — unlock in Inspector"]);
+      assert.deepEqual(await edit("p1", {value: "9k", x: 33}), [false, "R1 is locked — unlock in Inspector"]);
       assert.deepEqual(await state(), before, kind + ": a refused edit leaves nothing behind");
       // Unlocking, and unlocking or locking along with another change.
-      assert.notEqual((await edit("p1", {locked: undefined, value: "3k"}))[0], false);
-      assert.notEqual((await edit("p1", {locked: true, value: "4k"}))[0], false);
+      assert.notEqual((await edit("p1", {locked: undefined, value: "3k", angle: 90}))[0], false);
+      assert.notEqual((await edit("p1", {locked: true, value: "4k", angle: 0}))[0], false);
       assert.equal((await item("p1")).value, "4k");
       // Undo and redo pass over a lock in both directions.
       await act("undo"); assert.deepEqual([(await item("p1")).value, (await item("p1")).locked], ["3k", undefined]);
@@ -294,4 +301,4 @@ async function run(browser, {kinds = ["pcb", "schematic"]} = {}) {
 
 if (require.main === module) require("../support/standalone-chromium.cjs")({channel: "chrome"}, run, error => { console.error(error); process.exitCode = 1; });
 module.exports = run;
-Object.assign(run, {everyAction, journeys, aftermath});
+Object.assign(run, {open, part, DEFS, ITEMS, everyAction, journeys, aftermath});

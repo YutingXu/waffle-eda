@@ -752,7 +752,6 @@ globalThis.WaffleLibrary = (() => {
   // or an older copy changed, and the component families when a removed copy leaves one.
   function updateParts(project, def, o = {}) {
     const report = {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], lostNets: [], joinedNets: []};
-    A.locks.automatic("definitions");
     // The definitions by id, made when a document's connections or an older copy are read.
     let indexed = null;
     const defsById = () => indexed ??= new Map(project.library.map(d => [d.id, d]));
@@ -770,7 +769,7 @@ globalThis.WaffleLibrary = (() => {
       const parts = byDoc.get(d);
       if (!parts) continue;
       const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), branches = new Map(), droppedPins = [], repinned = [];
-      const changed = o.touched ? [] : null;
+      const changed = []; // the parts rewritten, and the wires that followed their pins
       const targets = parts.some(i => i.def === def.id || sources.has(i.def));
       const before = targets && d.kind === "schematic" ? A.connectivity(d, beforeDefs()) : null;
       // The parts' wires and pins as they were, read before a retargeted part takes the new definition.
@@ -780,7 +779,7 @@ globalThis.WaffleLibrary = (() => {
         if (item.kind !== "part" || (!mirrored && item.def !== def.id && !sources.has(item.def))) continue;
         const before = mirrored || item.def === def.id ? oldDef : defsById().get(item.def);
         if (!mirrored && item.def !== def.id) { item.def = def.id; report.retargeted++; }
-        report.parts++; touched.add(item.id); changed?.push(item);
+        report.parts++; touched.add(item.id); changed.push(item);
         if (d.kind === "schematic" && before?.symbol && def.symbol) {
           const pins = A.pins(item, def, "schematic");
           const identity = pin => pin.id ?? pin.nativeId;
@@ -829,7 +828,7 @@ globalThis.WaffleLibrary = (() => {
             if (dropAt.has(k) && A.implicitExclusive(d, beforeDefs(), o.points[0], touched, null, 0)) dropWires.add(o.id);
           }
           if (dropWires.size) {
-            changed?.push(...d.items.filter(i => dropWires.has(i.id)));
+            changed.push(...d.items.filter(i => dropWires.has(i.id)));
             d.items = d.items.filter(i => !dropWires.has(i.id));
           }
         }
@@ -842,15 +841,14 @@ globalThis.WaffleLibrary = (() => {
           const stub = {id: A.id(), kind: "wire", points: A.pathBetween(from, to)};
           d.items.push(stub); rewired.push(stub); report.stubs++;
         }
-        changed?.push(...rewired);
+        changed.push(...rewired);
       }
-      // Not inside changed?.push(...): with no undo hints the optional call would skip the finish itself.
       // The parts whose pins moved go too: a pin that moved onto a wire's interior joins it and gets its dot.
       if (WE && (rewired.length || beforePolys.length)) {
-        const finished = WE.finish(d, defsById(), [...rewired, ...repinned], {beforePolys});
-        changed?.push(...finished);
+        changed.push(...WE.finish(d, defsById(), [...rewired, ...repinned], {beforePolys}));
       }
-      if (changed?.length) o.touched.push({doc: d, items: changed});
+      A.locks.automatic("definitions", changed);
+      if (changed.length) o.touched?.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());
         for (const item of d.items) if (touched.has(item.id)) {

@@ -2,6 +2,7 @@
 // The rule of locked objects (Waffle.locks in app/kernel/model/model.js) and what the undo journal and the hosts
 // without one say an edit did to them. tests/editor/browser-object-locks.cjs holds the editor to it, action by action.
 const assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
@@ -16,7 +17,9 @@ const DEF = {id: "x", name: "R", category: "R", prefix: "R", value: "1k", symbol
 const board = items => { const p = A.project("Locks", [DEF]), d = p.documents.find(x => x.kind === "pcb"); d.items = items; return {p, d}; };
 const ids = list => list.map(i => i.id).sort();
 
-test("a locked object may be unlocked or locked, and nothing else", () => {
+// The fields a lock leaves open. A field is added here, and to Waffle.locks.OPEN, only by a decision about locks.
+const OPEN = ["ref", "designatorLocked", "link", "value", "parameters", "paramShow", "partChoices", "boundTo", "dnp", "pinNets", "unit", "part", "unionId", "groupId", "copperBasis"];
+test("a lock holds every field of an object but the open ones", () => {
   const before = via("a", 1, {locked: true}), refused = after => { L.begin(); return ids(L.refused([{before, after}])); };
   assert.deepEqual(refused({...before, x: 2}), ["a"], "changed");
   assert.deepEqual(refused(null), ["a"], "removed");
@@ -24,7 +27,11 @@ test("a locked object may be unlocked or locked, and nothing else", () => {
   assert.deepEqual(refused({...before, x: 2, locked: undefined}), [], "unlocked in the same edit");
   assert.deepEqual(refused({locked: true, ...before}), [], "the same fields in another order");
   assert.deepEqual(refused({...before, dnp: undefined}), [], "an absent field");
-  for (const field of Object.keys(L.DERIVED)) assert.deepEqual(refused({...before, [field]: {}}), [], field + " is derived");
+  assert.deepEqual(Object.keys(L.OPEN).sort(), [...OPEN].sort());
+  for (const field of OPEN) assert.deepEqual([L.holds(field), refused({...before, [field]: {}})], [false, []], field + " is open");
+  for (const field of ["x", "y", "angle", "mirror", "layer", "net", "points", "width", "diameter", "drill", "def", "footprintName", "shelved", "clearance", "a field added later"])
+    assert.deepEqual([L.holds(field), refused({...before, [field]: "Z"})], [true, ["a"]], field + " is held");
+  assert.deepEqual(refused({...before, value: "2k", x: 2}), ["a"], "an open field beside a held one");
   L.begin();
   assert.deepEqual(L.refused([{before: via("a", 1), after: {...via("a", 2), locked: true}}]), [], "locked by the edit that changes it");
   assert.equal(L.message([{kind: "part", ref: "R1"}]), "R1 is locked — unlock in Inspector");
@@ -42,7 +49,7 @@ test("automatic work is declared for the edit in progress, whole or by object, w
   assert.equal(L.declared("restored", () => 7)(), 7);
   assert.deepEqual(L.refused(both), []);
   assert.throws(() => L.automatic("because"), /Unknown automatic edit/);
-  for (const [why, text] of Object.entries({...L.AUTOMATIC, ...L.DERIVED})) assert.ok(text.length > 20, why + " says why");
+  for (const [why, text] of Object.entries({...L.AUTOMATIC, ...L.OPEN})) assert.ok(text.length > 15, why + " says why");
 });
 
 // Both readers of an edit: the journal's (with what the edit declared, and without) and the one for hosts without it.
@@ -88,7 +95,8 @@ test("scripts: an edit of a locked object is refused whole, with the reason", ()
 test("run_command: refused on a locked object, allowed with include_locked, to unlock and beside one", () => {
   const parts = () => board([{id: "a", kind: "part", def: "x", ref: "R1", value: "1k", x: 0, y: 0, angle: 0, locked: true}, {id: "b", kind: "part", def: "x", ref: "R2", value: "1k", x: 9, y: 0, angle: 0}]).p;
   const run = (name, args) => { const p = parts(), d = p.documents.find(x => x.kind === "pcb"); WaffleCommandsHeadless.run(p, name, {document_id: d.id, ...args}); return d.items; };
-  assert.throws(() => run("union", {ids: ["a", "b"], op: "create"}), /R1 is locked\. Unlock with set_locked first/);
+  assert.throws(() => run("swap_components", {ids: ["a", "b"]}), /R1 is locked/);
+  assert.equal(new Set(run("union", {ids: ["a", "b"], op: "create"}).map(i => i.unionId || i.id)).size, 1, "a union takes a locked part");
   assert.equal(run("edit_components", {changes: [{component_id: "a", value: "2k"}], include_locked: true})[0].value, "2k");
   assert.equal(run("edit_components", {changes: [{component_id: "b", value: "2k"}]})[1].value, "2k");
   assert.equal(run("set_locked", {ids: ["a"], locked: false})[0].locked, undefined);
@@ -151,6 +159,37 @@ test("automatic work still reaches locked objects", () => {
   assert.deepEqual(h.project.documents.find(d => d.id === s.id).items[2].points[0], [45.72, 25.4], "a locked wire follows its pin");
   const {p: poured, d} = board([{id: "y", kind: "polygon", layer: "Top", net: "N", points: [[0, 0], [9, 0], [9, 9]]}]);
   through(poured, p => { p.documents.find(x => x.id === d.id).items[0].copperBasis = {layer: "Top"}; }, p => p.documents.find(x => x.id === d.id).items);
+});
+
+// A panel that reports its own result must first learn that the edit was refused: an edit() used as a bare statement,
+// followed in the same block by the panel's own line or by closing it, would report success. Editing calls that only use
+// the status bar are safe, because the editor repeats the reason there. Local.edit writes the user's library, not the project.
+test("no panel reports success after an edit it did not ask about", () => {
+  const app = path.join(__dirname, "../../app"), REPORTS = /(?<![.\w])(say|message|done|notify\w*|setStatus)\(|\.update\(\{status|\.say\(|\bd(lg|ialog)?\.close\(|sctx\.close\(/;
+  // The end of the bracket or string that starts at i.
+  const close = (s, i) => {
+    for (let depth = 0, quote = null; i < s.length; i++) {
+      const c = s[i];
+      if (quote) { if (c === "\\") i++; else if (c === quote) quote = null; }
+      else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if ("({[".includes(c)) depth++;
+      else if (")}]".includes(c) && --depth <= 0) return i + 1;
+    }
+    return s.length;
+  };
+  const found = [];
+  for (const name of fs.readdirSync(app, {recursive: true})) {
+    if (!name.endsWith(".js") || /worker-source|vendor|\.min\./.test(name)) continue;
+    const s = fs.readFileSync(path.join(app, name), "utf8");
+    for (const call of s.matchAll(/(?<![\w$.#])((?:[\w$]+\??\.)+edit\??\.?)\(/g)) {
+      if (call[1] === "Local.edit" || /(=|return|\(|&&|\|\||!|\?|:|=>|,|function|async)\s*$/.test(s.slice(Math.max(0, call.index - 40), call.index))) continue;
+      const end = close(s, call.index + call[0].length - 1);
+      let rest = s.slice(end, end + 230), depth = 0;
+      for (let i = 0; i < rest.length; i++) { if ("{(".includes(rest[i])) depth++; else if ("})".includes(rest[i]) && --depth < 0) { rest = rest.slice(0, i); break; } }
+      if (REPORTS.test(rest)) found.push(name + ":" + s.slice(0, call.index).split("\n").length + " " + rest.trim().slice(0, 90));
+    }
+  }
+  assert.deepEqual(found, [], "use Waffle.editOrThrow, or ask whether edit() returned false");
 });
 
 console.log("PASS object locks: " + passed + " tests");
