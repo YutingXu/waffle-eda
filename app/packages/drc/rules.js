@@ -2284,18 +2284,30 @@ globalThis.WaffleRules = (() => {
         subject:{nets:s.nets,...(s.island?{island:s.island}:null),...(s.bridge?{bridge:true}:null)}});
     }
   }
-  // WaffleRules.shortFindings(board, defs, rules?, connections, {project, compiled, limit}): the
-  // Short-Circuit findings drc() makes from a connectivity result (WaffleConnectivity.inspect), without
-  // reading the board's geometry: online DRC takes the whole board's shorts from the editor's connectivity.
-  function shortFindings(doc,defs,rules,conn,options={}){
+  // An Un-Routed Net finding for each airwire of a net in netSet (every net without one), under the first
+  // rule for the net. Its points are copies: a result read from the editor's connectivity is not held.
+  function unroutedFlags(R,conn,flag,netSet=null){
+    for(const a of conn.airwires){
+      if(netSet&&!netSet.has(a.net))continue;
+      const r=R.first("unrouted",netSubject(a.net));
+      if(r)flag(r,{id:a.fromId,otherId:a.toId,net:a.net,title:"Net "+a.net+" between "+a.fromLabel+" and "+a.toLabel,detail:"Un-routed connection",actual:a.distance,at:a.from?.slice(),otherAt:a.to?.slice()});
+    }
+  }
+  // WaffleRules.shortFindings and unroutedFindings(board, defs, rules?, connections, {project, compiled, limit}):
+  // the Short-Circuit and Un-Routed Net findings drc() makes from a connectivity result (WaffleConnectivity.inspect),
+  // without reading the board's geometry: online DRC takes the whole board's from the editor's connectivity.
+  // They read the result only.
+  function connectionFindings(flags,doc,defs,rules,conn,options){
     const compiled=options.compiled??compiledRules(doc,{rules:rules??undefined,defs,project:options.project}),set=compiled.set;
     const cap=options.limit??2000,tallies=new Map(),out=[];
-    shortFlags(compiled,conn,(r,v)=>{
+    flags(compiled,conn,(r,v)=>{
       let t=tallies.get(r.id);if(!t)tallies.set(r.id,t={count:0});
       if(++t.count<=cap)out.push({type:r.type,ruleId:r.id,ruleName:r.name,source:r.label||r.name,...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null),...v});
     });
     return out;
   }
+  const shortFindings=(doc,defs,rules,conn,options={})=>connectionFindings(shortFlags,doc,defs,rules,conn,options);
+  const unroutedFindings=(doc,defs,rules,conn,options={})=>connectionFindings(unroutedFlags,doc,defs,rules,conn,options);
   // Which net(s) a board's items and DRC violations belong to: shared by net-scoped DRC and incremental cache updates.
   function updateNetIndex(idx,objects){if(idx&&objects?.size)for(const [id,o] of objects)idx.file(id,o.now?o.live:null);return idx;}
   function itemNetIndex(doc){
@@ -2699,11 +2711,7 @@ globalThis.WaffleRules = (() => {
       else{
         if(active("short"))shortFlags(R,conn,flag);
         for(const t of conn.ties||[])notes.push("Net tie "+(t.ref||t.id)+" joins "+t.nets.join(" and ")+" (allowed short).");
-        if(active("unrouted"))for(const a of conn.airwires){
-          if(netSet&&!netSet.has(a.net))continue;
-          const r=R.first("unrouted",netSubject(a.net));
-          if(r)flag(r,{id:a.fromId,otherId:a.toId,net:a.net,title:"Net "+a.net+" between "+a.fromLabel+" and "+a.toLabel,detail:"Un-routed connection",actual:a.distance,at:a.from,otherAt:a.to});
-        }
+        if(active("unrouted"))unroutedFlags(R,conn,flag,netSet);
       }
     }
     // Return path vias (via-fence.js): layer-changing signal vias need a reference via nearby.
@@ -4851,7 +4859,7 @@ globalThis.WaffleRules = (() => {
   }
   const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
-    create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
+    create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceLayerOf,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,

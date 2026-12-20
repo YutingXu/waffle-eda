@@ -455,7 +455,8 @@ test("pour and plane clearance preservation during drag preview and hosted mid-d
   assert.ok(rPrev.violations.includes(basePour) && rPrev.violations.includes(basePlane), "Pour & Plane clearance preserved across evaluatePreview");
 
   const hProj = makeBoardProject("HostedMidDrag", [makePadDef()], {
-    ruleCheckSelection: {batch: [], online: ["short"]},
+    // (Short-Circuit and Un-Routed Net come from the editor's connectivity, which this host has not: left out online.)
+    ruleCheckSelection: {batch: [], online: ["short", "unrouted"]},
     items: [track("t1", "N1", [[0, 0], [6, 0]]), track("t2", "N2", [[0, 4], [6, 4]])]
   }, R.defaults());
   const host = makeHost({project: hProj.project, doc: hProj.doc, defs: hProj.defs, selection: new Set(["t1"])});

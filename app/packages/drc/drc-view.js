@@ -121,7 +121,7 @@ globalThis.WaffleDRCView = (() => {
   // Markers for a board: active violations, plus its waived ones (drawn as quiet dashed markers).
   // online: the list is the board worker's online reply, which holds no shorts (its requests leave them out).
   function show(d, list, batch = false, online = false) {
-    const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key), shorts = boardShorts(d);
+    const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key), shorts = boardShorts(d), connected = shorts || boardUnrouted(d);
     // The findings without the board's shorts (rest): the worker's online reply is that already, the published
     // list brings back the rest kept with it, and any other list (a batch check's, which holds its own shorts)
     // is read for them. A publication after an edit then costs one copy of the list at most, not two passes.
@@ -138,8 +138,8 @@ globalThis.WaffleDRCView = (() => {
       if (!S()?.pending?.("pour-drc", d) && !S()?.running?.("pour-drc")) S()?.plan?.("pour-drc");
       return;
     }
-    // As poured copper, the findings wait for the shorts of this revision (shortsClient).
-    if (!batch && shorts && state.shortsAt !== key) {
+    // As poured copper, the findings wait for the shorts and un-routed nets of this revision (connectionsClient).
+    if (!batch && connected && state.connectedAt !== key) {
       if (!held) pending(d);
       if (!S()?.pending?.("drc-shorts", d) && !S()?.running?.("drc-shorts")) S()?.plan?.("drc-shorts");
       return;
@@ -152,7 +152,7 @@ globalThis.WaffleDRCView = (() => {
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
     const pours = state.pours?.length && R().checkSelected(d,"clearance",onlineMode) ? state.pours : EMPTY;
-    const found = shorts ? (state.shortsAt === key && state.shorts || EMPTY) : EMPTY;
+    const found = shorts ? (state.connectedAt === key && state.shorts || EMPTY) : EMPTY;
     if (shorts) list = pours.length || found.length ? rest.concat(pours, found) : rest;
     else if (pours.length) list = list.concat(pours);
     applyMarkerLists(d, list, () => current(d));
@@ -229,11 +229,20 @@ globalThis.WaffleDRCView = (() => {
     }
     return a;
   }
+  // The board's online net-wide findings: the board worker's, then (hosted) the un-routed nets of the editor's
+  // connectivity at this revision, in its airwires' order. The same list while neither changed.
+  function onlineNetWide(d) {
+    const state = checks.get(d), nw = state?.netWide, un = hosted() && state?.connectedAt === stamp(d) ? state.unrouted : null;
+    if (!un?.length) return nw;
+    const c = state.netWideOnline;
+    if (c?.nw === nw && c.un === un) return c.list;
+    return (state.netWideOnline = {nw, un, list: (nw || EMPTY).concat(un)}).list;
+  }
   function publishNetWide(d, pending = false, a = adapterFor(d)) {
     const K = globalThis.WaffleChecks;
     if (!K || !a) return;
     // Net-wide results come from batch DRC when current, else incrementally updated net-wide findings (batch: false keeps batch-only waivers non-stale).
-    const batch = !pending && batchCurrent(d), raw = batch ? last.result : (!pending ? checks.get(d)?.netWide : null);
+    const batch = !pending && batchCurrent(d), raw = batch ? last.result : (!pending ? onlineNetWide(d) : null);
     const key = batch ? raw : raw?.length ? raw : null;
     if (!key) { netWide.delete(d); K.publish(d.id, "drc-net", EMPTY, a, {batch}); return; }
     let held = netWide.get(d);
@@ -313,7 +322,7 @@ globalThis.WaffleDRCView = (() => {
       }
       const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };
@@ -577,10 +586,13 @@ globalThis.WaffleDRCView = (() => {
         state.pours = pours;
         state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
-        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); state.shortsAt = versionAtStart; list = list.filter(v => v.type !== "short").concat(state.shorts);}
+        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); list = list.filter(v => v.type !== "short").concat(state.shorts);}
+        // (and its un-routed nets, which the editor keeps apart from the board worker's net-wide findings)
+        if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
+        if (boardShorts(d) || boardUnrouted(d)) state.connectedAt = versionAtStart;
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
-        adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type)), v);
+        adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && x.type === "unrouted")), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
         if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
@@ -669,7 +681,7 @@ globalThis.WaffleDRCView = (() => {
         } finally {work.connections?.return();}
       }});
     if (!hosted()) pourClient();
-    else shortsClient();
+    else connectionsClient();
     certsClient();
     S()?.client?.({id: "drc-preview", key: d => "drc-preview:" + d.id, phase: () => "rules",
       delay: () => PREVIEW_SETTLE_MS,
@@ -715,14 +727,17 @@ globalThis.WaffleDRCView = (() => {
   // Online Short-Circuit in the editor: the board worker leaves it out (its requests say shorts: false),
   // and the findings come from the editor's connectivity of the whole board (connectivity-live.js, the
   // graph the ratsnest keeps), brought up to date in slices after each edit: a short is one pair of nets
-  // on one island, which a check of the objects near an edit cannot tell.
+  // on one island, which a check of the objects near an edit cannot tell. Un-Routed Net, the same way (its
+  // requests say unrouted: false): its findings are the connectivity's airwires, which the editor has
+  // anyway, and they follow the board worker's net-wide findings (onlineNetWide). The pass runs for either.
   const boardShorts = d => hosted() && !!R()?.checkSelected?.(d, "short", onlineMode);
+  const boardUnrouted = d => hosted() && !!R()?.checkSelected?.(d, "unrouted", onlineMode);
   let shortsLoad = null;
-  function shortsClient() {
+  function connectionsClient() {
     S()?.client?.({id:"drc-shorts", key:d => "drc-shorts:" + d.id, phase:() => "rules", unrecorded:"sync",
       enabled:() => enabled, docs:() => visibleBoards(),
       due:d => {
-        if (!R() || !boardShorts(d) || stateFor(d).shortsAt === stamp(d)) return false;
+        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || stateFor(d).connectedAt === stamp(d)) return false;
         if (globalThis.WaffleConnectivityLive) return true;
         const L = globalThis.WaffleLazy;
         if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))
@@ -738,11 +753,14 @@ globalThis.WaffleDRCView = (() => {
           if (!r.value) {work = live.stages(d, defs, U, new WeakMap(), {project}); for (r = work.next(); !r.done; r = work.next()) yield r.value ? S().WAIT : undefined;}
         } finally {work.return();}
         if (revision !== stamp(d) || !r.value) return null;
-        const state = stateFor(d);
-        state.shorts = R().shortFindings(d, defs, rulesOf(d, project), r.value, {project});
-        state.shortsAt = revision;
+        // (the result may be the one the ratsnest holds: it is read, and the findings keep nothing of it)
+        const state = stateFor(d), rules = rulesOf(d, project), compiled = R().compiled(d, {rules, defs, project});
+        state.shorts = boardShorts(d) ? R().shortFindings(d, defs, rules, r.value, {project, compiled}) : null;
+        // (no limit: as the board worker's online engine, which keeps every net-wide finding)
+        state.unrouted = boardUnrouted(d) ? R().unroutedFindings(d, defs, rules, r.value, {project, compiled, limit:Infinity}) : null;
+        state.connectedAt = revision;
         if (state.publishedAt === revision && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
-        return state.shorts;
+        return state.shorts || state.unrouted || EMPTY;
       }});
   }
   // The certificate store for Clearance (drc-certs.js), built in idle slices once a board is checked
@@ -1559,7 +1577,7 @@ globalThis.WaffleDRCView = (() => {
     refresh, setEnabled, enabled: () => enabled, budget: () => budget,
     setBudget(ms) { budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) { checks = new WeakMap(); schedule(); } },
     retype, violations: docId => liveMap(shown, docId), waived: docId => liveMap(waivedShown, docId),
-    netWide: docId => { const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId); return !d ? EMPTY : batchCurrent(d) ? netWideOf(d) : unwaived(d, checks.get(d)?.netWide || EMPTY); },
+    netWide: docId => { const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId); return !d ? EMPTY : batchCurrent(d) ? netWideOf(d) : unwaived(d, onlineNetWide(d) || EMPTY); },
     published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),
     focused: () => focused, focus(v) { focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate(); },
     markerAt, groupAt, status, get NET_WIDE() { return netWideSet(); }, attach};
