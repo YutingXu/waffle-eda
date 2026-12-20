@@ -2544,12 +2544,13 @@ globalThis.Waffle = (() => {
       copperBasis: "what a pour's copper was last calculated from, written with every repour",
     });
     const holds = field => !Object.hasOwn(OPEN, field);
-    let all = false, exempt = new Set();
-    function begin() { all = false; exempt = new Set(); }
+    // checked: the locked objects that followed what they are attached to in the edit checked last.
+    let all = false, exempt = new Set(), attached = new Set(), checked = [];
+    function begin() { all = false; exempt = new Set(); attached = new Set(); }
     function automatic(why, items) {
       if (!Object.hasOwn(AUTOMATIC, why)) throw Error("Unknown automatic edit " + why + ".");
       if (!items) all = true;
-      else for (const i of items) exempt.add(i.id);
+      else for (const i of items) { exempt.add(i.id); if (why === "attached") attached.add(i.id); }
     }
     const declared = (why, fn) => () => { automatic(why); return fn(); };
     // For hosts without the undo journal: the locked objects of a project (held: their text, by document), and later
@@ -2566,12 +2567,13 @@ globalThis.Waffle = (() => {
     // The locked objects, as they were, that the edit in progress may not have changed. changes: [{before, after}],
     // after null for an object that was removed.
     function refused(changes) {
-      if (all) return [];
-      return changes.filter(({before, after}) => is(before) && (!after || is(after)) && !exempt.has(before.id) && !(after && sameFields(before, after))).map(c => c.before);
+      const changed = changes.filter(({before, after}) => is(before) && (!after || is(after)) && !(after && sameFields(before, after)));
+      checked = changed.filter(c => c.after && attached.has(c.before.id)).map(c => c.after);
+      return all ? [] : changed.filter(c => !exempt.has(c.before.id)).map(c => c.before);
     }
     const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
     function label(item) {
-      if (item.ref) return item.ref;
+      if (item.ref || isNetTag(item) && item.text) return item.ref || item.text;
       if (item.kind === "via") return item.net ? item.net + " via" : "Via";
       const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
       return item.net ? k + " (" + item.net + ")" : k;
@@ -2579,19 +2581,28 @@ globalThis.Waffle = (() => {
     const named = items => (items.length === 1 ? label(items[0]) + " is" : items.length + " objects are") + " locked";
     const message = items => named(items) + " — unlock in Inspector";
     const headlessMessage = items => named(items) + ". Unlock with set_locked first. Nothing was changed.";
-    // What a command over many objects adds to its report of the locked ones it left alone, and of the routed
-    // connections to them that it opened.
-    const kept = (n, opened = 0) => n ? " (" + n + " locked kept" + (opened ? ", " + opened + (opened === 1 ? " connection" : " connections") + " opened" : "") + ")" : "";
-    // What an edit of several objects changes: the unlocked ones, and what it adds to its report (kept). Every such edit by
-    // a person asks here. refusal: why it changes nothing, when all are locked or when a union or group, which moves and
-    // goes together (inPlace: the edit does neither), has a locked object among the others.
-    function group(items, {inPlace = false} = {}) {
-      const held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId;
-      const unions = new Set(inPlace ? [] : free.map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
-      const refusal = tied.length ? "Grouped objects stay together. " + message(tied) : held.length && !free.length ? message(held) : null;
-      return {items: refusal ? [] : free, held, kept: kept(held.length), refusal};
+    // What a command over many objects adds to its report: the locked ones it left alone, the routed connections to
+    // them that it opened (opened) and the locked ones that went along with what moved (followed).
+    function kept(n, {opened = 0, followed = []} = {}) {
+      const some = (n, one) => n + " " + one + (n === 1 ? "" : "s"), wires = followed.every(i => i.kind === "wire");
+      const said = [n && n + " locked kept", opened && some(opened, "connection") + " opened", followed.length && some(followed.length, wires ? "locked wire" : "locked object") + " followed"].filter(Boolean);
+      return said.length ? " (" + said.join(", ") + ")" : "";
     }
-    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, group});
+    // What an edit of several objects changes: the unlocked ones (items). Every such edit by a person asks here.
+    // refusal: why it changes nothing, when all are locked or when a union or group, which moves and goes together, has
+    // a locked object among those that would move (moves: their ids; all when left out).
+    // kept, read after the edit, is what it adds to its report. opened: a function that counts the opened connections.
+    // blame: what it adds when the sheet's nets stopped it, as a locked object that stayed behind may be why.
+    function group(items, {moves = null} = {}) {
+      const held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId, before = checked;
+      const unions = new Set(free.filter(i => !moves || moves.has(i.id)).map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
+      const refusal = tied.length ? "Grouped objects stay together. " + message(tied) : held.length && !free.length ? message(held) : null;
+      return {items: refusal ? [] : free, held, refusal, blame: held.length ? " " + message(held) + "." : "", opened: () => 0, get kept() {
+        const followed = checked === before ? [] : checked, gone = new Set(followed.map(i => i.id));
+        return kept(held.filter(i => !gone.has(i.id)).length, {opened: this.opened(), followed});
+      }};
+    }
+    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, group, followed: () => checked});
   })();
   /** host.edit for a panel that reports its own result. edit() returns false when the change was refused (a locked
    *  object, a read-only document, a collaborator's hold) and the status bar says why; this throws that reason

@@ -299,8 +299,8 @@ globalThis.WaffleSchPlace = (() => {
   function transformItems(doc, defs, ids, by, pivot, touched, {split = /** @type {boolean | null} */ (null), locked = false, trial = false, query = null} = {}) {
     const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), stay = new Map(), wired = [];
     const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), poses = by instanceof Map ? new Map() : null;
+    const held = locked ? [] : chosen.filter(A.locks.is).map(i => [i, {...i}]);
     let items = locked ? chosen : chosen.filter(i => !A.locks.is(i));
-    if (items.length < chosen.length) kept.add("locked objects stay");
     if (poses) {
       for (const i of items) {
         const pose = posing(i, by.get(i.id)), why = stays(i, pose.turns[1]?.by);
@@ -308,8 +308,10 @@ globalThis.WaffleSchPlace = (() => {
       }
       items = [...poses.keys()];
     }
-    const result = {items:[], kept, stay, refused:"", wired, inserted:null, apply(touched) {}};
-    if (!items.length) return result;
+    // (A locked wire follows the pins it is on.)
+    const heldStay = () => {if (held.some(([i, was]) => !differs(was, i))) kept.add("locked objects stay");};
+    const result = {items:[], kept, stay, refused:"", wired, inserted:null, apply(touched) {heldStay();}};
+    if (!items.length) {heldStay(); return result;}
     const before = items.map(i => ({...i})), all = poses && [...poses.values()], routes = {};
     const group = poses ? null : {by, to:pointMap(by, pivot || centreOf(doc, items, by))};
     const shift = i => {const origin = WaffleEditSelection.originOf(i); return poses.get(i).at.map((v, k) => r6(v - origin[k]));};
@@ -352,6 +354,7 @@ globalThis.WaffleSchPlace = (() => {
       wired.push(...WE?.finish?.(doc, defs, changed, {allowSplit:(!!split || insert) && items.length === 1, forceSplit:!!split, beforePolys, query}) || []);
       result.inserted = wired.find(i => i.kind === "part") || null;
       for (const item of [...changed, ...wired]) touched?.add(item);
+      heldStay();
     };
     if (trial) session.restore(); else result.apply(touched);
     return result;
@@ -618,8 +621,8 @@ globalThis.WaffleSchPlace = (() => {
     }
     const free = unlocked(); if (!free) return;
     const result = transformItems(doc(), defs(), free.items.map(i => i.id), by, undefined, undefined, {trial:true, query});
-    if (result.items.length) {const touched = new Set(); edit(() => result.apply(touched), undefined, touched);}
-    info(report(result, by) + free.kept);
+    if (result.items.length) {const touched = new Set(); if (edit(() => result.apply(touched), undefined, touched) === false) return;}
+    info(report(result, by) + (result.refused ? free.blame : free.kept));
   }
 
   return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate,

@@ -290,6 +290,9 @@ async function journeys(browser) {
         if (union) await page.evaluate(() => { WaffleNavHost.edit(() => { for (const id of ["p1", "p2"]) lockTest.item(id).unionId = "union:1"; }); });
         await page.evaluate(() => { WaffleNavHost.select(["p1", "p2", "p3"], "p2"); WaffleNavHost.canvas().focus(); });
         const was = await state(); await run(); await page.waitForTimeout(150);
+        if (union && ["align-left", "spacing-h-more"].includes(name)) { // The union is the leftmost, so only C1 would move.
+          const now = await state(); assert.deepEqual(now.items.filter((i, k) => !isDeepStrictEqual(i, was.items[k])).map(i => i.id), ["p3"]); assert.match(await page.evaluate(() => lockTest.status()), /\(1 locked kept\)/); continue;
+        }
         assert.deepEqual([(await state()).items, (await state()).steps], [was.items, was.steps], name + (union ? " of a union" : " of locked parts"));
         assert.match(await page.evaluate(() => lockTest.status()), union ? /^Grouped objects stay together\. R1 is locked/ : name === "drag" ? /^R2 is locked/ : /^3 objects are locked/, name);
       }
@@ -305,7 +308,7 @@ async function journeys(browser) {
       // (The first part is already at the left edge.)
       assert.deepEqual(same, union ? ["s1", "s2", "s3"] : name === "align-left" ? ["s1", "s3"] : ["s3"], label);
       assert.equal(now.steps - was.steps, union ? 0 : 1, label);
-      assert.match(await page.evaluate(() => lockTest.status()), union ? /^Grouped objects stay together\. R3 is locked/ : /\(1 locked kept\)/, label);
+      assert.match(await page.evaluate(() => lockTest.status()), !union ? /\(1 locked kept\)/ : name === "align-left" ? /^Nothing to move\.$/ : /^Grouped objects stay together\. R3 is locked/, label);
     }
     // A cut holds what it took, so that a paste puts back just that.
     await start("pcb", ["p1"], ["p1", "p2"]); await act("cut"); await act("paste");
@@ -331,6 +334,8 @@ async function journeys(browser) {
       if (refused) { assert.deepEqual(after.items, before.items, label); assert.match(await page.evaluate(() => lockTest.status()), /^Nothing moved: /, label); }
       else assert.notDeepEqual(after.items[0], before.items[0], label);
       if (locked === "b") assert.deepEqual(after.items[1], before.items[1], label + ": R2 stays");
+      // A locked wire between the moved pins did not stay: it is said, and not counted as kept.
+      if (!refused) assert.match(await page.evaluate(() => lockTest.status()), locked === "b" ? / \(1 locked kept\)/ : / \(1 locked wire followed\)/, label);
     }
     // Another library part goes to the unlocked components, of a union too: nothing moves.
     for (const locked of [["a"], ["a", "b"]]) {
@@ -353,7 +358,57 @@ async function journeys(browser) {
       }, [key, String(value)]); await page.waitForTimeout(100);
       const after = await state();
       assert.deepEqual(after.items[0], before.items[0], key); assert.equal(key === "side" ? after.items[1].layer : after.items[1].angle, value);
-      assert.equal(after.steps, before.steps + 1); assert.match(await page.evaluate(() => lockTest.status()), /lock/i);
+      assert.equal(after.steps, before.steps + 1); assert.equal(await page.evaluate(() => lockTest.status()), "1 object changed (1 locked kept)");
+    }
+    // A released revision takes no edit: the status says so and reports no success, with or without a locked part.
+    const released = {...several, "align-grid": () => act("align-grid"), "flip-side": () => act("flip-side")}, releasedSheet = {drag: onSheet.drag, nudge: several.nudge, rotate: onSheet.rotate, "mirror-x": onSheet["mirror-x"], "align-left": several["align-left"]};
+    for (const [kind, items, locks, commands] of [["pcb", ITEMS.pcb.slice(0, 3), "p1", released], ["schematic", sheet, "s3", releasedSheet]]) for (const locked of [[], [locks]]) for (const [name, run] of Object.entries(commands)) {
+      const chosen = items.map(i => i.id);
+      await page.evaluate(a => lockTest.openNew(...a), [kind, items, locked]);
+      await page.evaluate(async ids => {
+        const host = WaffleNavHost, project = JSON.parse(JSON.stringify(host.project())), id = host.currentId(), camera = host.view().camera();
+        project.revision = {letter: "A", status: "released", date: "2026-12-20"};
+        await host.openProject(project); await WaffleLazy.need("WaffleRevisions"); await host.selectDocument(id); host.view().restoreCamera(camera);
+        for (let n = 0; n < 8; n++) { host.select(ids, ids[1]); await lockTest.wait(10); }
+        host.canvas().focus(); document.querySelector("#status").textContent = "";
+        const now = Date.now; Date.now = () => now() + 2000; // the notice shows at most every 1.5 s
+      }, chosen);
+      const before = await state(); await run(); await page.waitForTimeout(150);
+      const after = await state(), label = name + " in a released " + kind + (locked.length ? " with a locked part" : "");
+      assert.deepEqual([after.items, after.steps], [before.items, before.steps], label);
+      assert.match(await page.evaluate(() => lockTest.status()), /^Rev A is released and read-only/, label + ": " + await page.evaluate(() => lockTest.status()));
+    }
+    // A drag says what became of the tracks, a locked one left behind included, beside the count of the locked objects.
+    const row = [part("a", "R1", 10, 10, {pinNets: {1: "X", 2: "A"}}), part("b", "R2", 20, 12, {pinNets: {1: "A", 2: "B"}}), part("c", "R3", 32, 15, {pinNets: {1: "B", 2: "Y"}}),
+      {id: "ab", kind: "track", layer: "Top", width: .3, net: "A", points: [[11.5, 10], [15, 10], [15, 12], [19, 12]]}, {id: "bc", kind: "track", layer: "Top", width: .3, net: "B", points: [[21.5, 12], [26, 12], [26, 15], [31, 15]]}];
+    for (const [locked, select, kept] of [[["ab"], ["a", "c"], ""], [["ab", "b"], ["a", "b", "c"], "2 objects moved (1 locked kept). "], [["ab"], ["a", "c", "ab"], "2 objects moved (1 locked kept, 1 connection opened). "]]) {
+      await page.evaluate(a => lockTest.open(...a), ["pcb", row, locked, select]); await drag([10, 10], [12, 25]); await page.waitForTimeout(100);
+      const said = await page.evaluate(() => lockTest.status());
+      assert.equal(said, kept + "Re-routed 1 connection · 1 track left behind");
+    }
+    // What stops an alignment is named: the only objects that would move are locked. A union that stays put stops nothing.
+    const [left, right] = [part("a", "R1", 10, 10), part("b", "R2", 20, 14)];
+    for (const [items, locked, moved, said] of [[[left, right], ["a"], [], "R1 is locked — unlock in Inspector"], [[left, right, part("c", "R3", 30, 14, {unionId: "u"}), part("d", "R4", 40, 14, {unionId: "u"})], ["d"], ["a"], "1 object moved (1 locked kept)"]]) {
+      await page.evaluate(a => lockTest.open(...a), ["pcb", items, locked]); await act("align-bottom");
+      assert.deepEqual(await page.evaluate(a => lockTest.changed(a, lockTest.items(), true), items), moved);
+      assert.equal(await page.evaluate(() => lockTest.status()), said);
+    }
+    // So is a locked net label that keeps the parts on its wire from moving.
+    const down = () => page.evaluate(() => WaffleNavHost.executeKey("nudge", [0, 1]));
+    for (const [name, run, select, x] of [["nudge", down, ["a", "b", "w", "n"], 50.8], ["drag", () => drag([25.4, 24.4], [25.4, 34.56]), ["a", "b", "w", "n"], 50.8], ["mirror", onWire["mirror-x"], ["a", "n"], 30.48]]) {
+      const items = [...joined, {id: "n", kind: "netlabel", x, y: 25.4, text: "SIG"}];
+      await page.evaluate(a => lockTest.open(...a), ["schematic", items, ["n"], select]); await page.evaluate(() => WaffleNavHost.canvas().focus());
+      await run(); await page.waitForTimeout(100);
+      assert.deepEqual((await state()).items.slice(0, 3), joined, name); assert.match(await page.evaluate(() => lockTest.status()), /^Not m.*SIG is locked — unlock in Inspector\./, name);
+    }
+    // Resized by a corner, a sheet symbol takes the wire on its entry along, a locked one too.
+    const symbol = [{id: "s", kind: "sheetsymbol", name: "S", x: 20.32, y: 20.32, w: 25.4, h: 15.24, entries: [{name: "IN", side: "right", offset: 5.08}]}, {id: "w", kind: "wire", points: [[45.72, 25.4], [60.96, 25.4]]}];
+    for (const locked of [[], ["w"]]) {
+      await page.evaluate(a => lockTest.open(...a), ["schematic", symbol, locked, ["s"]]); await page.waitForTimeout(50);
+      const before = await state(); await drag([45.72, 35.56], [50.8, 40.64]); await page.waitForTimeout(100);
+      const after = await state();
+      assert.deepEqual([after.items[0].w, after.items[1].points[0], after.steps - before.steps], [30.48, [50.8, 25.4], 1], "a resized sheet symbol");
+      assert.match(await page.evaluate(() => lockTest.status()), locked.length ? /^Resized \(1 locked wire followed\)/ : /^Size /);
     }
     await start("pcb", ["p1"], ["p1", "p2"]);
     const still = await state(); await drag([10, 10], [15, 14]);

@@ -789,7 +789,9 @@ globalThis.WafflePCBEdit = (() => {
       host.info(e.message); host.inspect?.();
       return false;
     }
-    const text = resultText(r);
+    // What was locked stayed while the others took the value.
+    const stayed = r.skipped.filter(s => s.locked).length, kept = Waffle.locks.kept(stayed, {followed: Waffle.locks.followed()});
+    const text = [kept && r.changed + (r.changed === 1 ? " object changed" : " objects changed") + kept, resultText({...r, skipped: r.skipped.filter(s => !s.locked)})].filter(Boolean).join(" · ");
     if (text) host.info(text);
     if (widths) recordWidths(host, doc, widths);
     return true;
@@ -1218,13 +1220,13 @@ globalThis.WafflePCBEdit = (() => {
       return false;
     }
     // The objects of `ids` that an edit of them together changes ({items, kept}: Waffle.locks.group), or null, said why.
-    // kept, read after the edit, counts the connections it opened to the locked ones.
-    function unlocked(ids) {
-      const g = Waffle.locks.group(itemsOf(ids));
+    // On a board its kept counts the connections the edit opened to the locked ones.
+    function unlocked(ids, options) {
+      const g = Waffle.locks.group(itemsOf(ids), options);
       if (g.held.length) showLockCue(g.held);
       if (g.refusal) { ctx.info(g.refusal); return null; }
-      const opened = connections(g);
-      return {...g, get kept() { return Waffle.locks.kept(g.held.length, opened()); }};
+      g.opened = connections(g);
+      return g;
     }
     // Counts, when called, how many of the routed connections there are now between `items` and `held` have opened.
     function connections({items, held}) {
@@ -1264,10 +1266,10 @@ globalThis.WafflePCBEdit = (() => {
       }, () => transformSelection(op));
       else {
         let changed;
-        ctx.edit(() => {
+        if (ctx.edit(() => {
           changed = applyTransform(d, ctx.project(), plan, ctx.defs());
           changed.push(...ctx.followDesignators(plan.parts));
-        }, undefined, () => [hintOf(d, changed, plan)]);
+        }, undefined, () => [hintOf(d, changed, plan)]) === false) return;
       }
       ctx.info(transformText(d, plan) + free.kept + left);
     }

@@ -45,8 +45,24 @@ test("an edit of several objects takes the unlocked ones and counts the rest", (
   assert.deepEqual(says([free, held]), [["a"], " (1 locked kept)", null]);
   assert.deepEqual(says([held]), [[], " (1 locked kept)", "N via is locked — unlock in Inspector"]);
   assert.deepEqual(says(tied([via("c", 3)])), [[], " (1 locked kept)", "Grouped objects stay together. N via is locked — unlock in Inspector"]);
-  assert.deepEqual(says(tied([]), {inPlace: true}), [["a"], " (1 locked kept)", null], "an edit that moves nothing may part a union");
-  assert.deepEqual([L.kept(0, 2), L.kept(2, 1), L.kept(2, 3)], ["", " (2 locked kept, 1 connection opened)", " (2 locked kept, 3 connections opened)"]);
+  assert.deepEqual(says(tied([]), {moves: new Set()}), [["a"], " (1 locked kept)", null], "an edit that moves nothing may part a union");
+  assert.deepEqual(says(tied([via("c", 3)]), {moves: new Set(["c"])}), [["a", "c"], " (1 locked kept)", null], "so may one that moves other objects");
+  assert.deepEqual([L.kept(0), L.kept(2, {opened: 1}), L.kept(2, {opened: 3})], ["", " (2 locked kept, 1 connection opened)", " (2 locked kept, 3 connections opened)"]);
+  assert.deepEqual([L.kept(1, {followed: [{kind: "wire"}]}), L.kept(0, {followed: [{kind: "wire"}, {kind: "dimension"}]})], [" (1 locked kept, 1 locked wire followed)", " (2 locked objects followed)"]);
+  assert.equal(L.message([{kind: "netlabel", text: "SIG"}]), "SIG is locked — unlock in Inspector");
+});
+
+test("what is kept is counted after the edit, without the locked objects that followed in it", () => {
+  const wire = (id, x) => ({id, kind: "wire", points: [[0, 0], [x, 0]], locked: true}), w = wire("w", 1), z = wire("z", 1), all = [via("a", 1), w, z];
+  const edit = (...moved) => { L.begin(); L.automatic("attached", [w]); return L.refused(moved.map(i => ({before: i, after: wire(i.id, 2)}))); };
+  const before = L.group(all), parts = L.group([all[0]]);
+  assert.deepEqual([before.kept, parts.kept], [" (2 locked kept)", ""], "no edit yet");
+  assert.deepEqual(edit(w), []);
+  assert.deepEqual([before.kept, parts.kept, ids(L.followed())], [" (1 locked kept, 1 locked wire followed)", " (1 locked wire followed)", ["w"]]);
+  assert.equal(L.group(all).kept, " (2 locked kept)", "an earlier edit's followers do not count for the next one");
+  assert.deepEqual([ids(edit(w, z)), ids(L.followed())], [["z"], ["w"]], "only what is attached may follow");
+  const idle = L.group(all);
+  assert.deepEqual([edit(), idle.kept], [[], " (2 locked kept)"], "attached, but it stayed");
 });
 
 test("automatic work is declared for the edit in progress, whole or by object, with a reason from the list", () => {

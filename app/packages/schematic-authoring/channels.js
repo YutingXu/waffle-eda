@@ -2606,13 +2606,23 @@ globalThis.WaffleSchChannels = (() => {
 
   // Deleting or cutting objects of a linked channel: change every channel through the master, or unlink
   // this channel and change only it. Cancel has the focus, so Enter changes nothing.
-  async function showDeleteGuard(doc, targets, linkedOwners, {cut = false} = {}) {
+  // free: what goes and what it says of the locked objects that stay (Waffle.locks.group).
+  async function showDeleteGuard(doc, free, linkedOwners, {cut = false} = {}) {
     closeGroupPopover();
     if (!G.WaffleShell?.dialog || !HOST) return;
     const first = linkedOwners[0];
     const master = first.group.channels.find(c => c.role === "master"), masterLabel = master?.label || "CH1", chLabel = first.channel.label;
     const verb = cut ? "Cut" : "Delete";
-    const copy = () => { if (cut) HOST.act?.("copy"); };
+    const targets = free.items, targetIds = new Set(targets.map(t => t.id));
+    // Removes `gone` (ids) as one edit, after copying what is cut. What stays of the selection stays selected.
+    const remove = (fn, label, gone, where = "") => {
+      const chosen = [...HOST.selection()];
+      if (cut) { HOST.select([...targetIds], null); HOST.act?.("copy"); }
+      const done = HOST.edit(fn, label) !== false, here = new Set(HOST.doc().items.map(i => i.id));
+      HOST.select(chosen.filter(id => here.has(id)), null);
+      const n = gone.size, kept = done ? free.kept : "";
+      if (kept || done && cut) HOST.info(n + (n === 1 ? " object " : " objects ") + (cut ? "cut" : "deleted") + where + kept);
+    };
     let choice = null;
     const p = G.document.createElement("p");
     p.textContent = chLabel + " follows " + masterLabel + ". " + verb + " in every channel, or unlink " + chLabel + " and " + verb.toLowerCase() + " only here.";
@@ -2623,9 +2633,7 @@ globalThis.WaffleSchChannels = (() => {
         {label: "Cancel", role: "dismiss", focus: true},
         {label: "Unlink and " + verb.toLowerCase() + " here", role: "alternative", run: () => {
           choice = () => {
-            copy();
-            const targetIds = new Set(targets.map(t => t.id));
-            HOST.edit(() => {
+            remove(() => {
               for (const own of linkedOwners) {
                 unlinkChannel(doc, own.group.id, own.channel.id);
                 if (own.isFrame && own.channel.frameId && targetIds.has(own.channel.frameId)) delete own.channel.frameId;
@@ -2633,13 +2641,11 @@ globalThis.WaffleSchChannels = (() => {
               const before = wiresBefore(doc, HOST.defs(), targets);
               doc.items = doc.items.filter(i => !targetIds.has(i.id));
               finishWires(doc, HOST.defs(), before, []);
-            }, "Unlink " + chLabel + " and " + verb.toLowerCase());
-            HOST.select?.([], null);
+            }, "Unlink " + chLabel + " and " + verb.toLowerCase(), targetIds);
           };
         }},
         {label: verb + " in all channels", role: "primary", variant: "danger", run: () => {
           choice = () => {
-            copy();
             // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.
             const dropIds = new Set();
             for (const own of linkedOwners) {
@@ -2651,13 +2657,12 @@ globalThis.WaffleSchChannels = (() => {
               const o = findOwner(doc, t.id);
               if (!o?.channel || o.channel.role !== "linked") dropIds.add(t.id);
             }
-            HOST.edit(() => {
+            remove(() => {
               const before = wiresBefore(doc, HOST.defs(), doc.items.filter(i => dropIds.has(i.id)));
               doc.items = doc.items.filter(i => !dropIds.has(i.id));
               finishWires(doc, HOST.defs(), before, []);
               settle(HOST.project(), doc, HOST.defs());
-            }, verb + " across linked channels");
-            HOST.select?.([], null);
+            }, verb + " across linked channels", dropIds, " in all channels");
           };
         }}
       ],
@@ -2667,10 +2672,10 @@ globalThis.WaffleSchChannels = (() => {
 
   // The linked channels that hold any of `targets`: their master decides what they hold.
   const linkedOwners = (doc, targets) => doc?.channelGroups?.length ? (targets || []).map(i => findOwner(doc, i.id)).filter(own => own?.channel.role === "linked") : [];
-  function guardDelete(doc, targets, opts) {
-    const owners = linkedOwners(doc, targets);
+  function guardDelete(doc, free, opts) {
+    const owners = linkedOwners(doc, free.items);
     if (!owners.length) return false;
-    showDeleteGuard(doc, targets, owners, opts);
+    showDeleteGuard(doc, free, owners, opts);
     return true;
   }
 

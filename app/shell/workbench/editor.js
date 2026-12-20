@@ -642,6 +642,9 @@
   // revisions: a released revision is read-only. Direct edits (drags, placement) that checkpoint are
   // reverted at their change(); a project replaced meanwhile (Open) keeps its undo step.
   var lockRevert=null,scopeCheckpoint=false;function checkpoint(state=snapshot(),label,targets=[current],amend=false){const mirror=mirrorWorkspace();if(mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.WaffleCollabLock?.guard(id))||globalThis.WaffleRevisions?.guard?.(project,true)){lockRevert={state,label,project,mirror};return;}if(!amend)return checkpoint0(state,label);}
+  // After checkpoint(): false when the change() that follows puts the project back and says why, as it is a released
+  // revision, read-only, or held by another person. (An owner window's answer comes later.)
+  const accepted=()=>!lockRevert||!!lockRevert.mirror;
   function checkpoint0(state,label){scopeCheckpoint=true;if(UNDO)return UNDO.checkpoint(history,future,state,label);globalThis.WaffleLazy?.need?.("WaffleUndoStore");history.push(state);let size=state.project.length;for(let i=history.length-2;i>=0;i--){size+=history[i].project.length;if(size>16000000||history.length-i>45){history.splice(0,i+1);break;}}future=[];}
   function resetHistory(verifiedProject=null){
     history=[];future=[];lockRevert=null;scopeCheckpoint=false;
@@ -1188,7 +1191,7 @@
   // undo store has loaded, the snapshot's own text has the objects as they were.
   function lockBroken(before,hint){
     const changes=UNDO?UNDO.lockedChanges(hint):before.project.includes('"locked":true')?A.locks.changes(A.locks.held(JSON.parse(before.project)),project):[];
-    return changes.length?A.locks.refused(changes):[];
+    return A.locks.refused(changes);
   }
   // Says which locked objects refused an edit, once it is back as it was, and again when the command that made the
   // edit has finished: most commands report what they did without asking whether it was accepted.
@@ -1202,6 +1205,7 @@
     const broken=lockBroken(before,hint);if(!broken.length)return false;
     project=UNDO?UNDO.reject(before):revive(before);refreshDefs();invalidateViews(doc());refresh();sayLocked(broken);return true;
   }
+  const sayReadOnly=()=>info("This Waffle document is read-only.");
   // A second window's last edit: settles once the refresh that holds it shows, or false when it was refused.
   let submitted=null;
   function applyEdit(fn,label,touched,amending,scope){
@@ -1215,7 +1219,7 @@
       submitted=mirror.submit(project,after,label).then(sent=>sent!==false&&shown,e=>{info(e.message);return false;});return true;
     }
     const targets=scope?.documents?.length?scope.documents:[current];
-    if(folder()&&targets.some(id=>!folder().canEdit(id))){info("This Waffle document is read-only.");return false;}
+    if(folder()&&targets.some(id=>!folder().canEdit(id))){sayReadOnly();return false;}
     if(targets.some(id=>globalThis.WaffleCollabLock?.guard(id)))return false;
     const live=globalThis.WaffleCollabLive;
     if(scope&&live?.guardObjects?.(scope.items))return false;
@@ -1254,7 +1258,9 @@
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
+    const stands=accepted();
     change({touched:hintOf(touched,d0,settle,retuned,chExtra)});
+    if(!stands)return false;
     chNote(chNotes.join(" "));
     if([...releasedIds(project)].some(id=>!frozenBefore.has(id)))sealHistory();
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
@@ -1579,12 +1585,12 @@
     if(r?.dropped)info(A.lostMeanders(r.dropped));
     return r;
   }
-  // What a move of several objects says when locked ones stayed (kept: Waffle.locks.group).
+  // What a move says when locked objects stayed or went along (kept: Waffle.locks.group).
   const movedText=(n,kept,meanders,done)=>[(done||n+(n===1?" object moved":" objects moved"))+kept+".",A.lostMeanders(meanders?.dropped)].filter(Boolean).join(" ");
   // What a wire finish that set a part into a wire says: it returns the part with the wires it cut.
   const insertedText=changed=>{const part=changed.find(i=>i.kind==="part");return part?(part.ref||"The part")+" inserted into the wire.":"";};
   // The objects (the selected ones) an edit of them together changes, with what it says of the locked ones it leaves. Null, said why, when it changes none.
-  const unlocked=(ids=selectedIds)=>pcbEdit?pcbEdit.unlocked(ids):{items:ids===selectedIds?selectedItems():ids.map(id=>({id})),kept:""};
+  const unlocked=(ids=selectedIds,options)=>pcbEdit?pcbEdit.unlocked(ids,options):{items:ids===selectedIds?selectedItems():ids.map(id=>({id})),held:[],blame:"",kept:""};
   // onward: on a sheet, a step that would land on another net goes on to the next free grid point.
   const NUDGE_ONWARD=8;
   function nudgeSelection(dx,dy,onward=false){
@@ -1601,12 +1607,13 @@
       if(insert)why="";else while(why&&on<NUDGE_ONWARD){on++;go();}
     }
     t.restore();
-    if(why){info("Not moved: "+near+". Edit › Move without wires leaves the wires behind.");return;}
+    if(why){info("Not moved: "+near+"."+free.blame+" Edit › Move without wires leaves the wires behind.");return;}
     let moved=[],inserted="",meanders;
-    edit(()=>{t.settle();t.finish();meanders=carryMeanders(t.affected.map(i=>[i.id,dx,dy]));const schAuto=schWireFinish(d,t.affected,insert,beforePolys);inserted=insertedText(schAuto);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
-    if(free.kept)info(movedText(free.items.length,free.kept,meanders));
-    if(inserted)info(inserted+free.kept);
-    if(on)info("Moved on "+on+(on===1?" grid point":" grid points")+" to the next free place: before it, "+near+"."+free.kept);
+    if(edit(()=>{t.settle();t.finish();meanders=carryMeanders(t.affected.map(i=>[i.id,dx,dy]));const schAuto=schWireFinish(d,t.affected,insert,beforePolys);inserted=insertedText(schAuto);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved)===false)return;
+    const kept=free.kept;
+    if(kept)info(movedText(free.items.length,kept,meanders));
+    if(inserted)info(inserted+kept);
+    if(on)info("Moved on "+on+(on===1?" grid point":" grid points")+" to the next free place: before it, "+near+"."+kept);
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -1630,7 +1637,7 @@
   // What a deletion or a cut takes ({items, kept}), or null when a lock or a linked channel stops it, which says so.
   function deletable(how){
     const free=selectedIds.size>0&&unlocked();
-    return free&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),free.items,how))?free:null;
+    return free&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),free,how))?free:null;
   }
   // Returns whether objects went: a lock, a linked channel or a read-only document keeps them.
   function deleteSelection(){
@@ -2348,7 +2355,7 @@
   function liftDrag(e={}){
     // A locked object is not a handle to drag the others by.
     if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
-    const free=drag.segment?{items:[drag.item],kept:""}:unlocked();if(!free){drag=null;return false;}
+    const free=drag.segment?A.locks.group([drag.item]):unlocked();if(!free){drag=null;return false;}
     drag.items=free.items;drag.free=free;
     if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());
     drag.before=snapshot();
@@ -2869,7 +2876,7 @@
       drawPointer();return;
     }
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.before=snapshot();}
+      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
       const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
       const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
       drag.resize.move(p,step);
@@ -2994,19 +3001,26 @@
         const plan=d.reroute.commit();
         const touched=[];
         if(plan.modify.length||plan.add.length||plan.remove.length)WaffleRouter.apply(doc(),plan,touched);
-        if(plan.message)info([d.done,plan.message].filter(Boolean).join(" · "));
+        d.routing=plan.message;
         return touched;
-      }catch(error){info(error.message);return false;}
+      }catch(error){d.routing=error.message;return false;}
     }
     if(!globalThis.WaffleRouter?.dragSession&&needsDragReroute(d)){
       const touched=stretchAttachedTracks(d);
       if(touched?.length){
-        const message="Moved; tracks stretched (router unavailable)";
-        invalidateViews(doc(),touched);info(message);
+        invalidateViews(doc(),touched);d.routing="Moved; tracks stretched (router unavailable)";
       }
       return touched;
     }
     return null;
+  }
+  // Records what a drag changed since `before`. Returns whether it was accepted.
+  function recordMove(before,hint,undoRecorded){
+    checkpoint(before);
+    const stands=accepted();
+    change({undoRecorded,touched:hint});
+    if(!stands&&folder()?.canEdit(current)===false)sayReadOnly();
+    return stands;
   }
   function finalizeDrag(d,cancel){
     if(d?.kind==="meander-resize"){
@@ -3026,7 +3040,7 @@
           // Settled first, so the check for no change (which records the step) sees what settling changed.
           chSettle(hint);const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
           if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
-          else{checkpoint(d.before);change({undoRecorded,touched:hint});info((d.t.key?SF().label(d.t.key):"Label")+" moved.");}
+          else if(recordMove(d.before,hint,undoRecorded))info((d.t.key?SF().label(d.t.key):"Label")+" moved.");
         }
       }
       navEmit("move-end");syncTools();inspect();draw();return;
@@ -3038,7 +3052,7 @@
       // A sheet's move that would change which pins share a net goes back.
       const why=!cancel&&!pcb()&&d.translation?d.translation.conflict({joins:true}):"";
       if(!why&&!cancel&&!pcb()&&d.translation?.rerouted)d.says="Wires rerouted to keep the nets.";
-      if(why){cancel=true;d.says="Not moved: "+why+". Ctrl+drag moves objects without their wires.";}
+      if(why){cancel=true;d.says="Not moved: "+why+"."+d.free.blame+" Ctrl+drag moves objects without their wires.";}
       if(cancel){
         if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else d.translation.restore();
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
@@ -3068,7 +3082,8 @@
         const moved=[...follow,...schAuto];
         if(d.segment)A.locks.automatic("attached",(d.segment.followers||[]).map(f=>f.wire));
         const named=routed===false?undefined:dragHint(routed,moved,{},d);
-        if(!rejectLocked(d.before,named)){
+        if(rejectLocked(d.before,named))d.says="";
+        else{
           const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
           const ch=chSettle(hint);
           if(ch.length)invalidateViews(doc(),ch);
@@ -3079,10 +3094,12 @@
           if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
           else{
             // (The move is done: an edit that follows from it is one of its own and does not put it back.)
-            const was=clearing;clearing=true;
-            try{checkpoint(d.before);change({undoRecorded,touched:hint});}finally{clearing=was;}
-            const kept=d.free.kept;
-            if(kept)d.says=[movedText(d.items.length,kept,d.meanders,d.done),d.says].filter(Boolean).join(" ");
+            const was=clearing;let stands;clearing=true;
+            try{stands=recordMove(d.before,hint,undoRecorded);}finally{clearing=was;}
+            const kept=stands?d.free.kept:"";
+            if(!stands)d.says="";
+            else if(kept)d.says=[movedText(d.items?.length,kept,d.meanders,d.resize?"Resized":d.done),d.says,d.routing].filter(Boolean).join(" ");
+            else if(d.routing)d.says=[[d.done,d.routing].filter(Boolean).join(" · "),A.lostMeanders(d.meanders?.dropped)].filter(Boolean).join(" ");
           }
         }
       }

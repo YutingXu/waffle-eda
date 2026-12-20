@@ -160,6 +160,33 @@ class LockedObjects(unittest.TestCase):
                         elif expected == "deleted":
                             self.assertTrue(any(o.get("op") == "remove" and o.get("target") == "document" for o in ops), text[:400])
 
+    def test_a_locked_wire_that_goes_along_is_listed_as_followed(self):
+        ensure_native_host()
+        with tempfile.TemporaryDirectory() as temp:
+            path, design = Path(temp) / "S.waffle", json.loads(sample_project())
+            sheet = next(d for d in design["documents"] if d["id"] == S)
+            xs = sorted(pin["x"] for pin in next(d for d in design["library"] if d["id"] == "std-r")["symbol"]["pins"])
+            part = {"kind": "part", "def": "std-r", "value": "1k", "y": 25.4, "angle": 0, "pinNets": {}}
+            sheet["items"] = [{**part, "id": "a", "ref": "R1", "x": 25.4}, {**part, "id": "b", "ref": "R2", "x": 60.96}, {**part, "id": "c", "ref": "R3", "x": 60.96, "y": 101.6, "locked": True},
+                              {"id": "w", "kind": "wire", "points": [[25.4 + xs[-1], 25.4], [60.96 + xs[0], 25.4]], "locked": True}]
+            write_design(path, design)
+            server = Server(self, path, ["--allow-write"])
+            # The wire joins the two parts that move, so it goes with them: it is neither skipped nor kept, named or not.
+            for ids, skipped in (["a", "b"], []), (["a", "b", "w"], []), (["a", "b", "c", "w"], ["c"]):
+                for command, args in ("rotate", {"angle": 180}), ("mirror", {"axis": "x"}):
+                    with self.subTest(command=command, ids=ids):
+                        failed, text = server.call("run_command", {"command": command, "args": {"document_id": S, "ids": ids, **args}, "mode": "proposal"})
+                        self.assertFalse(failed, text)
+                        result = json.loads(text)["untrusted_design_text"]
+                        self.assertEqual((result["followed"], result.get("skipped", []), result.get("kept", [])), (["w"], skipped, ["locked objects stay"] if skipped else []), text)
+            changes = [{"component_id": i, "y": 35.56} for i in ("a", "b")]
+            failed, text = server.call("run_command", {"command": "edit_components", "args": {"document_id": S, "changes": changes}, "mode": "proposal"})
+            self.assertFalse(failed, text)
+            self.assertEqual(json.loads(text)["untrusted_design_text"]["followed"], ["w"], text)
+            failed, text = server.call("run_command", {"command": "rotate", "args": {"document_id": S, "ids": ["c"], "include_locked": True}, "mode": "proposal"})
+            self.assertFalse(failed, text)
+            self.assertNotIn("followed", json.loads(text)["untrusted_design_text"])
+
 
 if __name__ == "__main__":
     unittest.main()

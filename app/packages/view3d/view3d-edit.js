@@ -272,8 +272,8 @@ globalThis.WaffleView3DEdit = (() => {
     const doc = docOf(ctx), defs = defsOf(ctx);
     const chosen = selectedParts(doc, ids);
     if (!chosen.length) return {ok: false, changed: [], message: "Select a component with a 3D model."};
-    const {items: parts, kept, refusal} = G.Waffle.locks.group(chosen);
-    if (refusal) return {ok: false, changed: [], message: refusal};
+    const free = G.Waffle.locks.group(chosen), parts = free.items;
+    if (free.refusal) return {ok: false, changed: [], message: free.refusal};
     if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
       return {ok: false, updated: 0, changed: [], message: NO_STANDOFF};
     }
@@ -281,7 +281,7 @@ globalThis.WaffleView3DEdit = (() => {
     const ok = runEdit(ctx, () => { done = applyStandoff(doc, defs, parts.map(p => p.id), +standoffZ || 0, opts.absolute !== false); },
       opts.label || "Adjust 3D standoff", () => [{doc, ...done, library: false}]);
     const changed = ok && done?.items || [];
-    return {ok: changed.length > 0, updated: changed.length, changed, kept};
+    return {ok: changed.length > 0, updated: changed.length, changed, kept: free.kept};
   }
 
   // ------------------------------------------------------------------ STEP planar face extraction
