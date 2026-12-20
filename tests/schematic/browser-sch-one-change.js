@@ -174,6 +174,28 @@ module.exports = async function oneChange(browser) {
     await drag(at(10, 6), at(10, 11));
     check((await state()).status === "A inserted into the wire.", "says " + (await state()).status);
 
+    // A command during a held move puts the objects back first, and the pointer then no longer moves them.
+    const HOLDS = {
+      "a drag":[async () => {await move(at(10, 10)); await page.mouse.down(); await move(at(12, 13));}, () => page.mouse.up()],
+      "Move object":[async () => {await act("move-object"); await move(at(10, 10)); await page.mouse.down(); await page.mouse.up(); await move(at(12, 13));}, async () => {await page.mouse.down(); await page.mouse.up();}],
+    };
+    for (const [name, run] of Object.entries({nudge:() => nudge(0, 1), "align-top":() => act("align-top"), "swap-components":() => act("swap-components")})) {
+      const ids = name === "nudge" ? ["a"] : ["a", "b"], items = () => [part("a", 10, 10), part("b", 24, 14, {angle:90}), part("c", 10, 20), wire("w", [8, 10], [8, 20])];
+      const loaded = () => page.waitForFunction(() => globalThis.WaffleSwap && globalThis.WaffleGuides);
+      await page.evaluate(() => WaffleLazy.need("WaffleSwap", "WaffleGuides")); await loaded();
+      await open(items(), ids); await run(); await page.waitForTimeout(80);
+      const want = await state();
+      what = name + " at rest"; check(want.steps === 1, want.steps + " steps, says " + want.status);
+      for (const [how, [hold, release]] of Object.entries(HOLDS)) {
+        if (how === "Move object" && name !== "nudge") continue;
+        what = name + " during " + how;
+        await open(items(), ids); await hold(); await run(); await page.waitForTimeout(80);
+        await move(at(16, 18)); await release(); await page.waitForTimeout(60);
+        const got = await state();
+        check(got.items === want.items && got.steps === 1, got.steps + " steps, says " + got.status + ": " + got.items);
+      }
+    }
+
     what = "a nudge with no way on";
     await open([part("a", 10, 10), ...Array.from({length:12}, (_, n) => [part("t" + n, 32, 11 + n), wire("x" + n, [11, 11 + n], [30, 11 + n])]).flat()], ["a"]);
     await nudge(0, 1);

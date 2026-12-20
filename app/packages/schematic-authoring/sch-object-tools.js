@@ -280,16 +280,15 @@ globalThis.WaffleSchObjectTools = (() => {
         break;
     }
   }
-  // Escape / right-click: finish a multi-click object. True when something was finished.
+  // Ends a multi-click object (editor.js liveTools). Returns what became of it.
   function finish() {
-    if (!state || !state.points.length) return false;
     const s = state, P = s.points;
     s.points = [];
     if ((s.mode === "bus" || s.mode === "signalharness") && P.length > 1) push(make(s.mode, P[0], {points:P}));
     else if (s.mode === "line" && P.length > 1) push({id:A.id(), kind:"graphic", points:P});
     else if (s.mode === "polygon" && P.length > 2) push({id:A.id(), kind:"graphic", points:[...P, P[0]], closed:true, fill:true});
-    else ctx.draw();
-    return true;
+    else {ctx.draw(); return "The unfinished shape was discarded.";}
+    return "Placed";
   }
   const cancel = () => {++formRequest; state = null;};
   const active = () => !!state;

@@ -190,7 +190,7 @@ globalThis.WaffleDragReroute = (() => {
     }
     const carried = rigidChains.flatMap(c => c.items.map(x => x.item));
     const ends = o.ends || [...conns.map(c => ({item:c.items[0].item, reversed:c.items[0].rev, layer:c.layer, pad:c.pad})), ...carried.map(item => ({item}))];
-    const left = C.leftBehind(ends, new Set([...conns.flatMap(c => c.items.map(x => x.item.id)), ...carried.map(i => i.id)]));
+    const left = C.leftBehind([...ends, ...locked.map(id => ({item:{id}}))], new Set([...conns.flatMap(c => c.items.map(x => x.item.id)), ...carried.map(i => i.id)]));
     // Kill the copper that moves or is replaced; it is re-added, shifted or re-routed, on each plan.
     const killed = [];
     const kill = k => { const r = W.owners[k]; for (let f = r.first, e = f + r.count; f < e; f++) if (!(W.dead[f] & 5)) { W.dead[f] |= 4; killed.push(f); } };
@@ -592,7 +592,6 @@ globalThis.WaffleDragReroute = (() => {
       if (stale) parts.push(stale + " updating");
       if (on && rubber) parts.push(rubber + " as connection lines" + (units.some(u => !u.live) ? " (live limit " + cap + "; routed on drop)" : ""));
       if (rigidChains.length) parts.push(rigidChains.length + " moved with parts");
-      if (locked.length) parts.push(locked.length + " locked");
       if (shoves.size) parts.push(shoves.size + " shoved");
       if (bad) parts.push(bad + " with violations");
       if (stopped) parts.push(stopped + " " + C.STOPPED + ": this machine is too slow for them");

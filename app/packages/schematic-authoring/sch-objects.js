@@ -1297,8 +1297,8 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
   N?.menuItem("design", "sch-sheet-template", "Sheet template…", opt());
   try {
     const K = globalThis.WaffleKeymap;
-    for (const [cmd, category, title] of [
-      [id, "Place", "Place No ERC on unused pins (selected parts or sheet)"],
+    for (const [cmd, category, title, edits] of [
+      [id, "Place", "Place No ERC on unused pins (selected parts or sheet)", "document"],
       ["sch-directive-netclass", "Place", "Place Net Class directive"],
       ["sch-directive-diffpair", "Place", "Place Differential Pair directive"],
       ["sch-directive-rule", "Place", "Place PCB Rule directive"],
@@ -1312,7 +1312,7 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
       ["sch-move-detach", "Edit", "Move selection without dragging attached wires"],
       ["sch-parameter-manager", "Tools", "Parameter Manager (project-wide)"],
       ["sch-sheet-template", "Design", "Sheet templates and title block"]
-    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category});
+    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits});
   } catch {}
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

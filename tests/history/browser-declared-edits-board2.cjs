@@ -139,6 +139,8 @@ const sections = {
     const after = JSON.parse(placed.after.json).documents[1].items, before = JSON.parse(placed.before.json).documents[1].items;
     assert.equal(after.find(i => i.id === "c1").layer, "Bottom", "the capacitor went behind its pin");
     assert.equal(after.length, before.length + 1, "a ground via was added");
+    // The step before ended with a redo, which leaves its pours to refill: that copper must not land inside this step.
+    await page.waitForFunction(() => { const h = WaffleNavHost; return !WafflePolygonPour.stale(h.doc(), h.defs()).length; });
     await select(page, ["c1"]);
     await step(page, "set a placement role by hand", () => page.locator("#inspector .spc-section select").first().selectOption("none"));
   },
