@@ -105,9 +105,11 @@ globalThis.WaffleFootprintEditor = (() => {
     btn.disabled = obsolete;
     btn.title = obsolete ? "Obsolete components cannot be placed." : "";
   }
-  function validateSave(def, place, hint, L) {
-    const v = L.validateDef(def, {footprintWarnings: false}), S = globalThis.WaffleLibraryStore;
+  function saveEditor(ctx, def, place, hint) {
     const fail = msg => { hint.textContent = msg; hint.classList.add("bad"); return false; };
+    try { if (ctx.reconcile) def = ctx.reconcile(def); }
+    catch (e) { return fail(e.message); }
+    const v = WaffleLibrary.validateDef(def, {footprintWarnings: false}), S = globalThis.WaffleLibraryStore;
     if (!v.ok) return fail(v.errors[0]);
     if (def.state === "released" && S?.canTransition) {
       const chk = S.canTransition(def, "released");
@@ -115,7 +117,7 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     if (place && isObsolete(def)) return fail(S?.obsoleteMessage ? S.obsoleteMessage(def) : "Obsolete components cannot be placed.");
     hint.classList.remove("bad");
-    return true;
+    return ctx.commit?.(def, place) !== false;
   }
   const sameProp = (items, k) => items.every(p => JSON.stringify(p[k]) === JSON.stringify(items[0][k])) ? items[0][k] : undefined;
   const makeRowBox = (el, parent, cls = "fe-pair") => { const d = el("div", null, cls); parent.append(d); return d; };
@@ -2574,8 +2576,7 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     function save(place) {
       const def = build();
-      if (!validateSave(def, place, hint, WaffleLibrary)) return false;
-      if (ctx.commit?.(def, place) === false) return false;
+      if (!saveEditor(ctx, def, place, hint)) return false;
       hist.markSaved();
       dlg.close();
       if (stepTranslation && (def.footprint.model3d?.stepText === stepTranslation.text || def.footprint.bodyModels?.some(m => m.stepText === stepTranslation.text)))
@@ -2626,6 +2627,6 @@ globalThis.WaffleFootprintEditor = (() => {
     arcFrom3Points, arcFromCenter, arcShape, filledPolygonShape,
     hexToBgr, bgrToHex, createExtrudedBody, createStepBody, listBodies3d, addBody3d, updateBody3d, removeBody3d,
     defaultCamera3D, build3DScene, project3DPoint, project3DScene, render3DPreview,
-    _shared: Object.freeze({localPoint, tracePath, createHistory, lifecycleOptions, isObsolete, syncPlaceButton, validateSave, renderChecksSection, checkSummary, sameProp, makeRowBox, inspectorSection, buildToolbar, editorFrame, abortDrag, bindEditorKeys, undoCommands})
+    _shared: Object.freeze({localPoint, tracePath, createHistory, lifecycleOptions, isObsolete, syncPlaceButton, saveEditor, renderChecksSection, checkSummary, sameProp, makeRowBox, inspectorSection, buildToolbar, editorFrame, abortDrag, bindEditorKeys, undoCommands})
   });
 })();

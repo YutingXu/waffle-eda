@@ -1186,9 +1186,7 @@ globalThis.WaffleSymbolEditor = (() => {
       return d;
     }
     function save(place) {
-      const d = build();
-      if (!SH.validateSave(d, place, hint, L)) return false;
-      if (ctx.commit?.(d, place) === false) return false;
+      if (!SH.saveEditor(ctx, build(), place, hint)) return false;
       hist.markSaved(); dlg.close();
     }
     ui.paletteSurface(dlg, "symbol", canvas, stage, {

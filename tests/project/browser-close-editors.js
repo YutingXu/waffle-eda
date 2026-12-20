@@ -46,9 +46,9 @@ module.exports = async function closeEditors(browser) {
       await page.addScriptTag({path: path.resolve(__dirname, "../../native/bridge.js")});
       await page.evaluate(() => WaffleNavHost.syncHostDirty());
       const answer = async (name, cls = "doc-tabs-dialog") => {
-        const prompt = page.locator("dialog." + cls + "[open]");
+        const prompt = page.locator("dialog." + cls + "[open]"), current = await prompt.elementHandle();
         await prompt.getByRole("button", {name, exact: true}).click();
-        await prompt.waitFor({state: "detached"});
+        await current.waitForElementState("hidden"); // the next tab can already be asking
       };
       const start = () => page.evaluate(() => { window.closing = quit(); });
       const result = async () => {
@@ -155,14 +155,22 @@ async function parkedProjects(page, answer, start, result) {
   await start();
   await answer("Cancel");
   assert.equal(await result(), false, "a peer cancel leaves the draft available for a new quit");
-  // Save the restored editor into its own project, then read the reopened folder.
-  await page.evaluate(() => { window.destination = WaffleBrowserProject.create("Sensor interface.waffle", new Map(), {temporary:false}); });
+  // Two tabs started with the same component. Both saves must survive reopening the folder.
+  await page.evaluate(() => {
+    const h = WaffleNavHost;
+    const fp = WaffleLibrary.openFootprintEditor({currentProject:h.project, edit:h.edit, info:h.info},
+      owner.project.library.find(d => d.symbol && d.footprint), {asTab:true});
+    fp.change(() => { fp.draft.footprint.name = "Renamed 0603"; });
+    window.destination = WaffleBrowserProject.create("Sensor interface.waffle", new Map(), {temporary:false});
+  });
   await start();
+  await answer("Save");
   await answer("Save");
   await answer("Save", "close-project-dialog");
   assert.equal(await result(), true);
-  assert.equal(await page.evaluate(() => !tab.open && !owner.isDirty() && owner.project.library.some(d => d.value === draftValue) &&
-    !parked.project.library.some(d => d.value === draftValue)), true, "the restored Symbol saved only into its own project");
+  assert.equal(await page.evaluate(() => !tab.open && !owner.isDirty() &&
+    owner.project.library.some(d => d.value === draftValue && d.footprint?.name === "Renamed 0603") &&
+    !parked.project.library.some(d => d.value === draftValue)), true, "both edits saved only into their own project");
 
   // A parked import can be reviewed without switching projects. Save still needs its journal.
   const source = fs.readFileSync(path.join(__dirname, "../fixtures/import/demo.kicad_pcb"), "utf8");
