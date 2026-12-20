@@ -158,15 +158,18 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
     return [...out];
   }
-  const moved = (doc, plan) => ({document_id: doc.id, moved: plan.moves.length, moves: plan.moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
-    locked_moved: plan.locked || []});
+  const moved = (doc, {moves, left, why}, locked) => ({document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
+    locked_moved: (locked || []).filter(id => !left.includes(id)), ...(left.length ? {skipped: left, kept: [why]} : {})});
+  const unmoved = why => fail("Nothing changed: " + why + ".");
   function guided(fn) {
     return (p, a) => {
       const G = need("WaffleGuides", "packages/pcb-editing/smart-guides.js"), doc = docOf(p, a), defs = defsOf(p);
-      const plan = fn(G, doc, defs, a);
+      const PE = doc.kind === "pcb" ? need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js") : null, plan = fn(G, doc, defs, a);
       if (plan.locked?.length && !a.include_locked) fail("Locked objects would move: " + plan.locked.slice(0, 10).join(", ") + ". Pass include_locked or unlock them.");
-      G.applyPlan(doc, defs, plan);
-      return moved(doc, plan);
+      const done = G.applyPlan(doc, defs, plan);
+      if (done.left.length && !done.moves.length) unmoved(done.why);
+      if (done.moves.length) PE?.settle(doc, p, defs);
+      return moved(doc, done, plan.locked);
     };
   }
   // Rotate or flip board objects through the shared transform (pcb-edit.js), which settles the board.
@@ -175,6 +178,18 @@ globalThis.WaffleCommandsHeadless = (() => {
   // What an edit leaves behind on a board: stale teardrops and mirrored definitions.
   function settleBoard(p, doc) {
     if (doc?.kind === "pcb" && globalThis.WafflePCBEdit?.settle) try { WafflePCBEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }
+  }
+  // rotate (by degrees) and mirror (by "x" or "y") on a schematic sheet.
+  function transformSheet(p, a, by) {
+    const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic"), ids = new Set(targets(doc, a));
+    const open = a.include_locked ? doc.items.filter(i => ids.has(i.id) && i.locked === true) : [];
+    for (const i of open) i.locked = false;
+    const {items, kept, refused, wired} = S.transformItems(doc, defsOf(p), ids, by, a.pivot, undefined, {split: !!a.split_wire});
+    for (const i of open) i.locked = true;
+    if (refused) unmoved(refused);
+    const done = new Set(items.map(i => i.id)), turned = typeof by === "number", skipped = [...ids].filter(id => !done.has(id));
+    return {document_id: doc.id, ...(turned ? {rotated: [...done], angle: by} : {mirrored: done.size, axis: by}), ...(turned || skipped.length ? {skipped} : {}),
+      ...(kept.size ? {kept: [...kept]} : {}), ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
   }
   const itemRow = i => {
     const r = {id: i.id, kind: i.kind};
@@ -253,31 +268,14 @@ globalThis.WaffleCommandsHeadless = (() => {
     align_to_grid: {run: guided((G, doc, defs, a) => G.alignToGrid(doc, defs, targets(doc, a), a.grid ?? doc.grid))},
     make_array: {run: guided((G, doc, defs, a) => G.array(doc, defs, targets(doc, a, {min: 2}), a.axis, a.pitch, {ref: a.ref || "origin", align: a.align !== false}))},
     rotate: {run(p, a) {
-      const doc = docOf(p, a), defs = defsOf(p), ids = new Set(targets(doc, a)), step = a.angle ?? 90;
-      if (doc.kind === "pcb") {
-        const free = doc.items.filter(i => ids.has(i.id) && (i.locked !== true || a.include_locked)).map(i => i.id), {plan} = transformed(p, doc, free, {turn: step});
-        const rotated = plan.steps.map(s => s.id), done = new Set(rotated);
-        return {document_id: doc.id, rotated, skipped: [...ids].filter(id => !done.has(id)), ...keptOf(plan), angle: step};
-      }
-      const WE = globalThis.WaffleWireEdit;
-      const rotated = [], skipped = [], movedAll = [];
-      const candidates = doc.items.filter(i => ids.has(i.id) && i.kind === "part" && (i.locked !== true || a.include_locked));
-      const beforePolys = WE?.wireSnapshot?.(doc, defs, candidates) || [];
-      for (const i of doc.items) {
-        if (!ids.has(i.id)) continue;
-        if (i.kind !== "part") { skipped.push(i.id); continue; }
-        if (i.locked === true && !a.include_locked) { skipped.push(i.id); continue; }
-        movedAll.push(...A().transformPart(doc, i, defs.get(i.def), {angle: ((((i.angle || 0) + step) % 360) + 360) % 360}, undefined, {defs}));
-        rotated.push(i.id);
-      }
-      // split_wire: a lone two-pin part that lands across a wire cuts it (as place_part); never by default.
-      const split = !!a.split_wire && rotated.length === 1, wired = WE?.finish && rotated.length ? WE.finish(doc, defs, movedAll, {allowSplit: split, forceSplit: split, beforePolys}) : [];
-      return {document_id: doc.id, rotated, skipped, angle: step, ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
+      if (docOf(p, a).kind === "schematic") return transformSheet(p, a, a.angle ?? 90);
+      const doc = docOf(p, a, "pcb"), ids = new Set(targets(doc, a)), step = a.angle ?? 90;
+      const free = doc.items.filter(i => ids.has(i.id) && (i.locked !== true || a.include_locked)).map(i => i.id), {plan} = transformed(p, doc, free, {turn: step});
+      const rotated = plan.steps.map(s => s.id), done = new Set(rotated);
+      return {document_id: doc.id, rotated, skipped: [...ids].filter(id => !done.has(id)), ...keptOf(plan), angle: step};
     }},
     mirror: {run(p, a) {
-      const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic");
-      const wired = [], n = S.mirrorItems(doc, defsOf(p), new Set(targets(doc, a)), a.axis, a.pivot || undefined, undefined, {split: !!a.split_wire, wired});
-      return {document_id: doc.id, mirrored: n, axis: a.axis, ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
+      return transformSheet(p, a, a.axis);
     }},
     flip_side: {run(p, a) {
       const doc = docOf(p, a, "pcb"), ids = targets(doc, a);

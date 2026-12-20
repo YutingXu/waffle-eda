@@ -57,9 +57,12 @@ globalThis.WaffleContextMenu = (() => {
   const has = ctx => ctx.sel.length > 0;
   const net = ctx => !!ctx.net;
   const EDIT = [SEP, ["Cut", "cut", {enabled:has}], ["Copy", "copy", {enabled:has}], ["Duplicate", "duplicate", {enabled:has}], ["Delete", "delete", {enabled:has}]];
-  const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ["Rotate selection", "rotate"]];
   // Git (blame.js): who changed the object under the pointer, every change listed.
   const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
+  // On a sheet, what can't turn is greyed out: a text frame, an embedded image, a lone junction.
+  const turns = ctx => ctx.kind !== "schematic" || WaffleSchObjects.turnable(ctx.doc.items.filter(i => ctx.sel.includes(i.id) || i === ctx.item));
+  const SHEET_TURN = [["Rotate selection", "rotate", {enabled:turns}], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
+  const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Filter panel (query.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -105,7 +108,6 @@ globalThis.WaffleContextMenu = (() => {
       SEP,
       ...LOCK,
       ...TURN,
-      ["Mirror horizontally", "mirror-x", {kind:"schematic"}],
       sub("Swap", [["Swap components", "swap-components"], ["Next footprint size", "swap-variant", {kind:"pcb"}], ["Change footprint…", "swap-variant-pick"],
         ["Replace component…", "swap-library"], ["Pin swap", "pin-swap", {when:hasAction}], ["Gate swap", "gate-swap", {when:hasAction}]]),
       SEP,
@@ -181,6 +183,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}],
       ["Find similar objects…", "find-similar", {kind:"schematic"}],
       FILTER,
+      ...SHEET_TURN.map(([label, action, options]) => [label, action, {...options, kind:"schematic"}]),
       ["Cross probe", "cross-probe", {label:() => "Show on board", run:ctx => XP()?.probe(ctx.target), enabled:ctx => !!ctx.target}],
       ...EDIT, ...TAIL
     ],
