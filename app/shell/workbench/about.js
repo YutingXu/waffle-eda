@@ -67,10 +67,9 @@ SOFTWARE.`;
   }
   async function licenses() {
     const K = await WaffleLazy.need("WaffleUIKit");
-    // The licence file's place in the source tree is the licence cell's tooltip.
     const table = K.analysisTable(["Component", "Version", "Licence"], THIRD_PARTY, ([name, version, license, file]) => {
       const row = el("tr"), cell = el("td", license);
-      cell.title = file;
+      cell.title = license + "\n" + file;
       row.append(el("td", name), el("td", version || "—"), cell);
       return row;
     }, {wrapClass:"about-third-party", tableClass:"ui-table"});

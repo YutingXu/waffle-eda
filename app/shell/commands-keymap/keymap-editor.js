@@ -197,14 +197,16 @@ globalThis.WaffleKeymapEditor = (() => {
       nameText.append(el("span",title,"ui-row-title"),el("span",cmd.id,"ui-row-detail"));
       name.append(nameText);
       const keyCell=el("td",null,"km-key"),chips=el("div",null,"km-chips");
+      // A long set of bindings may run past the visible column. Each chip can reveal the whole set.
+      const bindings=recs.map(rec=>api.display(rec.key,true)),summary=bindings.length>1?bindings.join(" · ")+"\n":"";
       recs.forEach((rec,n)=>{
         const expr=api.contextOf(cmd.when,rec.when),words=api.describeWhen(expr);
         const chip=el("span",null,"ui-chip ui-shortcut-chip"),keys=el("button",null,"ui-shortcut-edit");keys.type="button";
         keys.dataset.binding=String(rec.index);
-        const spoken=api.display(rec.key,true);
+        const spoken=bindings[n];
         keys.append(WaffleShortcut.render(rec.key, {variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
-        keys.title=(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
+        keys.title=summary+(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
         keys.onclick=()=>record(tr,keyCell,cmd,rec.index,rec);
         chip.append(keys,button("×",()=>{api.removeBinding(cmd.id,rec.index);status("Removed "+spoken+" from "+title+".");},"ui-chip-remove","Remove "+spoken+" for "+title));
         if(flagged[n]){const why=flagged[n].map(c=>c.message).join("\n");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
@@ -221,7 +223,7 @@ globalThis.WaffleKeymapEditor = (() => {
       for(const [w,rec] of contexts){
         const expr=api.contextOf(cmd.when,w),words=api.describeWhen(expr);
         const label="Edit the context of "+api.display(rec.key,true)+": "+(expr||"always");
-        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:label,run:()=>editWhen(whenCell,cmd,rec)});
+        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:words?words+"\n"+label:label,run:()=>editWhen(whenCell,cmd,rec)});
         b.setAttribute("aria-label",label);b.classList.add("km-ctx");whenWrap.append(b);
       }
       whenCell.append(whenWrap);

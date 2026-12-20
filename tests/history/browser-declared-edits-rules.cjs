@@ -46,7 +46,12 @@ async function waivers(browser) {
     await violations(page);
     await step(page, "remove a waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open] .ui-row"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
-    await step(page, "remove all waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove all", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove all waivers", async () => {
+      await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); });
+      await press(page, "Remove all", "dialog.drc-waivers-dialog[open]");
+      await press(page, "Remove all");
+      await page.locator("dialog.drc-waivers-dialog[open]").waitFor({state: "detached"});
+    });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     // The violation inspector removes the waiver of a waived violation.
     await violations(page);

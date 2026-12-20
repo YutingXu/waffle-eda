@@ -122,6 +122,7 @@ case $step in
     run "waffle.py imports" python3 -c "import importlib.util as u; s=u.spec_from_file_location('waffle','native/linux/waffle.py'); m=u.module_from_spec(s); s.loader.exec_module(m); assert callable(m.main)"
     run "waffle.py --version" python3 native/linux/waffle.py --version
     run "standalone native member recovery" python3 native/tests/folder-transaction/linux-standalone.py
+    run "Revision packs survive interruption during a folder save" python3 -B tests/formats/revision-pack-journal.py
     run "host conformance: Linux backend and browser double" python3 -B native/tests/host-conformance/run.py --only linux,double --require linux,double
     for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
@@ -222,6 +223,7 @@ case $step in
     run "After outside changes the open window equals a fresh open of the folder, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-live-equals-cold-open.cjs
     run "Chosen, stored and shown project names agree, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-name-agrees.cjs
     run "A released revision survives Save all and a fresh window, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-release-saved.cjs
+    run "Released revisions keep staged assets and unknown members, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-revision-assets.cjs
     run "Whole-project commands wait for every sheet and definition, in Chromium" timeout "${NODE_BROWSER_GROUP_TIMEOUT:-900}" node tests/project/browser-consumers-wait-for-members.cjs
     run "Multi-project window support in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-multi-project.js
     run "A closed project is released in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-close-releases-project.js
