@@ -68,7 +68,7 @@ async function run() {
   assert.ok(ready.result?.ok,JSON.stringify(ready)); assert.deepEqual(ready.actions,["copy","insert","apply"]);
   const pure=await C.answer({queryId:2,text:"10k || 4.7k",documentId:doc.id,projectRevision:4,selection:[part.id]},{host,project});
   assert.deepEqual(pure.actions,["copy","insert"]); assert.equal(pure.display,"3.197 k");
-  part.locked=true; assert.deepEqual(actions.eligibleActions(ready,{host}),["copy","insert"]); delete part.locked;
+  part.locked=true; assert.deepEqual(actions.eligibleActions(ready,{host}),["copy","insert","apply"],"a lock does not hold the value"); delete part.locked;
   project.atriumCompat={readOnly:"2"}; assert.deepEqual(actions.eligibleActions(ready,{host}),["copy"]); delete project.atriumCompat;
   assert.ok(!C.resolvePaletteAnswer({...ready,resultKey:"fake"}));
   const originalLength=doc.items.length; let writes=0;

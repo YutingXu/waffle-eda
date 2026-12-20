@@ -125,15 +125,12 @@ function hasCodeFieldOp(ops) {
   return null;
 }
 
-function findLockedItemOp(ops, proj) {
-  const docs = new Map((proj?.documents || []).map(d => [d.id, d]));
-  for (const o of ops || []) {
-    if (!o || o.target !== "item") continue;
-    const doc = docs.get(o.document);
-    const item = doc?.items?.find(i => i.id === o.id);
-    if (item?.locked === true) return o.id;
-  }
-  return null;
+// Why the locked objects of `project` refuse `ops`, by the rule of every other edit (Waffle.locks), or null.
+function lockRefusal(ops, project) {
+  const L = globalThis.Waffle.locks, docs = new Map(project.documents.map(d => [d.id, d])), items = (ops || []).filter(o => o?.target === "item");
+  const opened = new Set(items.filter(o => o.path?.[0] === "locked" && o.after !== true).map(o => o.id));
+  const held = items.filter(o => !opened.has(o.id) && (o.op === "remove" || L.holds(o.path?.[0]))).map(o => docs.get(o.document)?.items.find(i => i.id === o.id)).filter(L.is);
+  return held.length ? L.headlessMessage([...new Set(held)]) : null;
 }
 
 function collectManifestSurfaces(manifests, idsOut, cmdsOut, widgetsOut) {
@@ -347,6 +344,8 @@ async function run() {
         const ops = P.diff(real, trial);
         const codeField = hasCodeFieldOp(ops);
         if (codeField) throw Object.assign(Error("Extensions cannot modify code-bearing field " + codeField + "."), {code: "invalid_arguments"});
+        const locked = lockRefusal(ops, real);
+        if (locked) throw Object.assign(Error(locked), {code: "invalid_arguments"});
         if (ops.length) proposedEdits.push({label: "edit", total: ops.length, ops: ops.slice(0, 100)});
       } finally {
         project = real;
@@ -360,8 +359,8 @@ async function run() {
       const ops = P.diff(before, project);
       const codeField = hasCodeFieldOp(ops);
       if (codeField) throw Object.assign(Error("Extensions cannot modify code-bearing field " + codeField + "."), {code: "invalid_arguments"});
-      const lockedId = findLockedItemOp(ops, before);
-      if (lockedId) throw Object.assign(Error("Item " + lockedId + " is locked."), {code: "invalid_arguments"});
+      const locked = lockRefusal(ops, before);
+      if (locked) throw Object.assign(Error(locked), {code: "invalid_arguments"});
       if (ops.length) {
         projectChanged = true;
         revision++;
@@ -417,13 +416,13 @@ async function run() {
         blockedReason = "Proposals cannot change " + codeField + ": it holds code the editor runs.";
         return req.kind === "write" ? "never" : false;
       }
-      if (readOnly) {
-        proposedEdits.push({label: req.label || "Proposed edit", total: req.total ?? req.rows?.length ?? 0, rows: (req.rows || []).slice(0, 100)});
+      const locked = lockRefusal(ops, project);
+      if (locked) {
+        blockedReason = locked;
         return req.kind === "write" ? "never" : false;
       }
-      const lockedId = findLockedItemOp(ops, project);
-      if (lockedId) {
-        blockedReason = "Item " + lockedId + " is locked.";
+      if (readOnly) {
+        proposedEdits.push({label: req.label || "Proposed edit", total: req.total ?? req.rows?.length ?? 0, rows: (req.rows || []).slice(0, 100)});
         return req.kind === "write" ? "never" : false;
       }
       return req.kind === "write" ? "once" : true;

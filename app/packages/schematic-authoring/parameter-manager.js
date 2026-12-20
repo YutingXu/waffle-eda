@@ -348,7 +348,10 @@ globalThis.WaffleParameterManager = (() => {
     const applyChanges = {label: "Apply changes", role: "primary", run: () => {
       if (!session.preview().summary.accepted) return;
       let res = null;
-      host.edit(() => { res = session.apply({acceptedOnly: true}); }, "Parameter manager", () => res?.touchedScopes || []);
+      if (host.edit(() => { res = session.apply({acceptedOnly: true}); }, "Parameter manager", () => res?.touchedScopes || []) === false) {
+        dlg.update({status: K.statusLine(host.lastInfo(), {tone: "danger"})});
+        return false;   // the staged changes stay
+      }
       host.info?.("Applied " + (res?.applied || 0) + " parameter change" + (res?.applied === 1 ? "" : "s") + " (one undo step).");
     }};
     // The toolbar band holds the Parameters tab's controls; Change preview has none.

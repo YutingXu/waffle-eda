@@ -23,8 +23,9 @@ if (!globalThis.WaffleEditSummary && typeof require === "function") require("../
 //            (a moved stitching via, changed copper under a track); change is {edits: [{id, was,
 //            now}], dirty, kinds, copper}, was and now the object as it was and as it is
 //            (WaffleEditSummary's sides: {item, kind, nets, box("extent")}; null when it was not
-//            there) and copper {before, after, boxes} when poured regions were replaced (boxes:
-//            where the copper differs, null when that is not known)
+//            there) and copper {before, after, boxes, layers} when poured regions were replaced
+//            (boxes: where the copper differs, null when that is not known; layers: the same
+//            boxes by layer, [{layer, boxes}])
 //            dirtyKinds (optional): the check runs only when an object of one of these kinds changed
 //     area   run(ctx, {boxes}) re-checks objects whose boxes meet the edited region grown by reach
 //            areaInput(ctx, dirty, kinds) may invalidate the whole area check via its stamp or changed flag
@@ -629,9 +630,10 @@ globalThis.WaffleInsights = (() => {
     let paced = 0;
     const due = () => { const t = now(); if (t - paced < PACE) return false; paced = t; return true; };
     // The poured regions of a board as one pass saw them, and where they differ from the next
-    // pass's: null when they are the same regions, else {before, after, boxes}. boxes is where
-    // the copper itself differs: none when regions were replaced by ones of the same shape (what
-    // a region links to may still differ), null when the pour module cannot say where.
+    // pass's: null when they are the same regions, else {before, after, boxes, layers}. boxes is
+    // where the copper itself differs: none when regions were replaced by ones of the same shape
+    // (what a region links to may still differ), null when the pour module cannot say where;
+    // layers the same boxes by layer ([{layer, boxes}]).
     const poursOf = doc => doc.kind === "pcb" ? (doc.pcbDrawing?.pours || []).slice() : null;
     function copperChange(before, after) {
       if (!before || !after) return null;
@@ -640,7 +642,7 @@ globalThis.WaffleInsights = (() => {
       if (same) return null;
       let found = null;
       try { found = G.WafflePCBPours?.copperChange?.(before, after) ?? null; } catch { found = null; }
-      return {before, after, boxes: found ? found.changes.flatMap(c => c.boxes) : null};
+      return {before, after, boxes: found ? found.changes.flatMap(c => c.boxes) : null, layers: found ? found.changes.map(c => ({layer: c.layer, boxes: c.boxes})) : null};
     }
     // nets: the summary's ("" stands for no net, which no check asks about).
     function netIndex(ix, s, nets, add) {

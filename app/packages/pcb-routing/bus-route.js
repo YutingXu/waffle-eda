@@ -1728,8 +1728,10 @@ globalThis.WaffleBusRoute = (() => {
     const byMod = new Map(), zonesUsed = [], pairs = pairsOf(board, nets, {project: o.project, rules: o.rules}), notes = [];
     let work = board, workProject = o.project;
     const hopSets = Array.isArray(o.hops) && o.hops.length > 1 ? o.hops.map(ids => new Set(ids)) : null;
-    const scopes = hopSets ? hopSets.map((set, h) => ({h, keep: t => set.has(t.id), measure: b => nets.map(n => ({net: n, length: b.items.filter(t => t.kind === "track" && t.net === n && set.has(t.id)).reduce((a, t) => a + plen(t.points), 0)}))}))
-      : [{h: null, keep: null, measure: (b, proj) => measureNets(b, defs, nets, {project: proj ?? o.project, rules: o.rules})}];
+    // A locked track is left as it is: no zone takes it, and the length engine passes it over.
+    const locked = board.items.filter(i => i.kind === "track" && i.locked && nets.includes(i.net)).length;
+    const scopes = hopSets ? hopSets.map((set, h) => ({h, keep: t => !t.locked && set.has(t.id), measure: b => nets.map(n => ({net: n, length: b.items.filter(t => t.kind === "track" && t.net === n && set.has(t.id)).reduce((a, t) => a + plen(t.points), 0)}))}))
+      : [{h: null, keep: t => !t.locked, measure: (b, proj) => measureNets(b, defs, nets, {project: proj ?? o.project, rules: o.rules})}];
     const hopReport = [];
     for (const sc of scopes) {
       for (let round = 0; round < 5; round++) {
@@ -1822,7 +1824,8 @@ globalThis.WaffleBusRoute = (() => {
     const inTol = hopSets ? hopReport.filter(h => h.ok).length : after.length - shortOnes.length;
     const report = hopSets ? inTol + " of " + hopReport.length + " hops matched within ±" + grp.tolerance + " mm" + (notes.length ? " · " + notes.join("; ") : "")
       : inTol + " of " + after.length + " within ±" + grp.tolerance + " mm of " + tgt.toFixed(3) + " mm" + (shortOnes.length ? " · " + shortOnes.join(", ") : "") + (notes.length && shortOnes.length ? " · " + notes.join("; ") + ": lengthen a straight run or give the bus room" : "");
-    return {ok: within, target: r6(tgt), tolerance: grp.tolerance, group: grp.name, before, after, hops: hopSets ? hopReport : null, zone: zoneUsed, report, plan: {add: [], remove: [], modify}, fixed, failed, ms: Math.round(now() - t0)};
+    return {ok: within, target: r6(tgt), tolerance: grp.tolerance, group: grp.name, before, after, hops: hopSets ? hopReport : null, zone: zoneUsed, locked,
+      report: report + Waffle.locks.kept(locked), plan: {add: [], remove: [], modify}, fixed, failed, ms: Math.round(now() - t0)};
   }
 
   // ---------------------------------------------------------------- headless
@@ -2186,7 +2189,9 @@ globalThis.WaffleBusRoute = (() => {
   }
   function updateRecord(d, rec, add, hops) {
     if (!rec) return null;
-    rec.ids = (add || []).map(i => i.id);
+    // (Members left as they were, with their locked tracks, stay in the bus.)
+    const added = new Set((add || []).map(i => i.net)), own = new Set(rec.ids);
+    rec.ids = [...d.items.filter(i => own.has(i.id) && !added.has(i.net)), ...(add || [])].map(i => i.id);
     if (hops !== undefined) rec.hops = hops;
     rec.sig = null;
     return rec;
@@ -2232,9 +2237,15 @@ globalThis.WaffleBusRoute = (() => {
     for (const m of rec.members) if (!m.part) out.push(m.net + ":" + m.at.map(v => v.toFixed(3)).join(","));
     return out.join(";");
   }
+  // A member with a locked track (and the other half of its pair) keeps its copper; the others are routed again. locked: how many tracks that kept.
   function reroutePlan(d, defs, rec, opts = {}) {
-    const members = rec.members.map(m => ({...m, at: padNow(d, defs, m)}));
-    const sh = RT().core.shadowBoard(d, d.items.filter(i => !rec.ids.includes(i.id)), opts?.project ?? host?.project?.());
+    const project = opts?.project ?? host?.project?.(), own = d.items.filter(i => rec.ids.includes(i.id)), locked = own.filter(i => i.locked);
+    const keep = new Set(locked.map(i => i.net));
+    if (keep.size) { const pairs = pairsOf(d, rec.nets, {project, rules: opts.rules}); for (const n of rec.nets) if (keep.has(n) && pairs.get(n)) for (const x of [pairs.get(n).positive, pairs.get(n).negative]) keep.add(x); }
+    const members = rec.members.filter(m => !keep.has(m.net)).map(m => ({...m, at: padNow(d, defs, m)}));
+    if (keep.size && members.length < 2) fail(locked.length + " of its tracks " + (locked.length === 1 ? "is" : "are") + " locked.");
+    const remove = own.filter(i => !keep.has(i.net)).map(i => i.id);
+    const sh = RT().core.shadowBoard(d, d.items.filter(i => !remove.includes(i.id)), project);
     const without = sh.board;
     const visitSteps = (rec.clicks || []).filter(c => c.kind === "visit"), lastVisit = visitSteps[visitSteps.length - 1];
     const events = (rec.clicks || []).map(c => {
@@ -2247,9 +2258,9 @@ globalThis.WaffleBusRoute = (() => {
     const r = route(without, defs, {members, layer: rec.layer, mode: rec.mode, corner: rec.corner,
       ...(typeof rec.bend === "boolean" ? {bend: rec.bend} : {}), ...(finite(rec.arcRadius) ? {arcRadius: rec.arcRadius} : {}),
       width: rec.width ?? undefined, gap: rec.gap ?? undefined, ...(rec.via ? {viaStyle: rec.via} : {}),
-      ...(rec.viaPattern ? {viaPattern: rec.viaPattern} : {}), ...(rec.order ? {order: rec.order} : {}),
+      ...(rec.viaPattern ? {viaPattern: rec.viaPattern} : {}), ...(rec.order ? {order: rec.order.filter(n => !keep.has(n))} : {}),
       neck: !!rec.neck, events, swap: false, project: sh.project});
-    return {r, remove: rec.ids.filter(id => d.items.some(i => i.id === id))};
+    return {r, remove, locked: locked.length};
   }
   function reroute(id) {
     const d = host?.doc?.(); if (d?.kind !== "pcb") return;
@@ -2260,7 +2271,7 @@ globalThis.WaffleBusRoute = (() => {
     const touched = []; host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched)); RT().invalidate?.(d);
     updateRecord(d, rec, plan.add, out.r.hops);
     rec.sig = padSig(d, rec);
-    host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
+    host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + Waffle.locks.kept(out.locked) + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
   let offered = "";

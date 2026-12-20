@@ -1509,7 +1509,7 @@ globalThis.WafflePickAndPlace = (() => {
       };
       if (prevConv !== state.bottomConvention) delete next.bottomOffsetSign;
       if (typeof ctx.edit === "function") {
-        ctx.edit(() => setProjectSettings(ctx.project, next), "Update pick-and-place settings");
+        ctx.edit(() => setProjectSettings(ctx.project, next), "Update pick-and-place settings", [{fields: ["pickAndPlace"]}]);
       } else {
         setProjectSettings(ctx.project, next);
       }

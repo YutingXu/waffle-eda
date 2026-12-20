@@ -825,7 +825,7 @@ globalThis.WaffleDRCFixes = (() => {
   function run(v, f) {
     const d = host.doc(), project = host.project();
     closePop();
-    try { host.edit(() => apply(d, project, f), undefined, touchedBy(d, f)); } catch (e) { host.info(e.message); return; }
+    try { if (host.edit(() => apply(d, project, f), undefined, touchedBy(d, f)) === false) return; } catch (e) { host.info(e.message); return; }
     // Re-check locally (online DRC) at once, then report.
     let r = null; try { r = globalThis.WaffleDRCView?.check?.(); } catch { r = null; }
     const still = (globalThis.WaffleDRCView?.violations?.(d.id) || []).some(x => x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.at || !x.at || dist(x.at, v.at) < 1.5));
