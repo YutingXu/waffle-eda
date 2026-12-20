@@ -61,7 +61,7 @@ async function editingCommandDemand(browser) {
   try {
     await page.addInitScript(() => {
       const pending = new Map(), append = Element.prototype.append;
-      const held = new Set(["packages/pcb-editing/smart-guides.js","packages/schematic-authoring/sch-place.js","shell/workbench/context-menu.js"]);
+      const held = new Set(["packages/pcb-editing/smart-guides.js","shell/workbench/context-menu.js"]);
       globalThis.releaseCommandModule = name => {
         const load = pending.get(name);
         if (!load) return false;
@@ -109,17 +109,11 @@ async function editingCommandDemand(browser) {
       await h.selectDocument(sheet); h.select([symbol]);
     },fixture);
     const mirrored = () => page.evaluate(id => !!WaffleNavHost.doc().items.find(item => item.id === id).mirror,fixture.symbol);
-    const mirrorCold = await page.evaluate(() => {
-      const cold = !globalThis.WaffleSchPlace;
-      WaffleNavHost.act("mirror-x");
-      return cold;
-    });
-    assert.equal(mirrorCold,true,"the first mirror dispatch waits for schematic placement");
-    assert.equal(await mirrored(),false);
-    await page.waitForFunction(() => releaseCommandModule("packages/schematic-authoring/sch-place.js"));
-    await page.waitForFunction(id => WaffleNavHost.doc().items.find(item => item.id === id)?.mirror === true,fixture.symbol);
-    await page.evaluate(() => WaffleNavHost.act("mirror-x"));
-    assert.equal(await mirrored(),false,"the warm command mirrors a second time");
+    // The property writer brings the sheet transform, so a sheet's first mirror does not wait.
+    for (const want of [true,false]) {
+      await page.evaluate(() => WaffleNavHost.act("mirror-x"));
+      assert.equal(await mirrored(),want);
+    }
     await page.evaluate(id => {
       const h = WaffleNavHost;
       if (!h.placeDef(h.defs().get(id),"schematic")) throw Error("Library placement did not start");
