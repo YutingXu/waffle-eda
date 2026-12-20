@@ -506,8 +506,6 @@ globalThis.WaffleImportSidecars = (() => {
     for (const group of Array.isArray(groups) ? groups : [groups]) {
       const scope = group?.precision;
       const reduced={};
-      if (group?.exactNote && (!documentId || !group.exactDocuments?.length || group.exactDocuments.includes(documentId)))
-        Object.assign(reduced,{exactNote:group.exactNote,exactDocuments:group.exactDocuments});
       if (scope?.version === 1 && Array.isArray(scope.documents) && Array.isArray(scope.rows)) {
         const documents = scope.documents.filter(id => !documentId || id === documentId);
         const owners = new Set(documents);
@@ -527,7 +525,7 @@ globalThis.WaffleImportSidecars = (() => {
             Number.isSafeInteger(row[1]) && row[1]>=0) marks.push([row[0],row[1]]);
         if (marks.length) (reduced.drillDrawings ||= []).push({documentId:drawing.documentId,size:drawing.size,marks});
       }
-      if (reduced.precision || reduced.drillDrawings || reduced.exactNote) result.push(reduced);
+      if (reduced.precision || reduced.drillDrawings) result.push(reduced);
     }
     return result;
   }

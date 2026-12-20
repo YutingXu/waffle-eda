@@ -37,8 +37,8 @@ const restored = S.restore(reread), groups = [S.exportProvenance(restored)];
 const leftOut = "Board.PcbDoc: 1000 exact source values were left out when it was imported. This output uses them rounded to 1 nm.";
 assert.deepEqual(S.exportNotes(groups, new Set(["doc-1"])), [leftOut]);
 assert.deepEqual(S.exportNotes(groups, new Set(["doc-2"])), []);
-assert.deepEqual(S.manufacturingProvenance(groups, "doc-1").map(g => g.exactNote), [leftOut], "fabrication outputs of the board say so too");
-assert.deepEqual(S.manufacturingProvenance(groups, "doc-2"), []);
+// The files sent to a fabricator do not repeat it: a rounding of at most 1 nm is the designer's to know.
+assert.deepEqual(S.manufacturingProvenance(groups, "doc-1"), [], "fabrication outputs carry no note");
 assert.deepEqual(record(S.prepareSync([restored])).metadata.omitted, {exactValues:1000}, "a later save keeps the marker");
 // An import with a grid rule loses the rule and its witness with its rows: over the limit it exports as on main.
 const grid = {unit:"nm", numerator:127, denominator:50};

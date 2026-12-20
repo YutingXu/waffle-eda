@@ -2570,7 +2570,7 @@ class Automation:
                          for f, meta in zip(head["files"], plan["files"])]
                 result = {"files": files}
             return dict(result, document_id=plan["document_id"], variant=plan.get("variant"), output_dir=str(folder),
-                        warnings=plan["warnings"], options=plan["options"], ms=round((time.perf_counter() - started) * 1000),
+                        warnings=plan["warnings"] + head.get("import_notes", []), options=plan["options"], ms=round((time.perf_counter() - started) * 1000),
                         file_revision=self.server.digest, report=head["report"], untrusted_design_text=True)
 
     def tool_generate_bom(self, a):
