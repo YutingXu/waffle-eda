@@ -381,6 +381,15 @@ async function in3D(h) {
     await page.waitForFunction(was => {const i = WaffleNavHost.doc().items.find(i => i.id === "part2"); return [i.angle || 0, i.layer || "Top"].join() !== was;}, before, {timeout:3000})
       .catch(async () => assert.fail(what + ": " + await page.evaluate(() => document.querySelector("#status").textContent)));
   };
+  // A command in the same frame as a new selection acts on that one, not on what the 3D view last drew.
+  await ready("select");
+  const turned = await page.evaluate(async () => {
+    const H = WaffleNavHost, angles = () => ["part", "part2"].map(id => H.doc().items.find(i => i.id === id).angle || 0);
+    H.select(["part"], "part"); for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
+    const was = angles(); H.select(["part2"], "part2"); H.act("rotate"); const now = angles();
+    return now.map((a, i) => a !== was[i]);
+  });
+  assert.deepEqual(turned, [false, true], "Rotate in 3D right after another part is selected");
   for (const tool of ["select", "route"]) {
     for (const action of TURNS) for (const way of ["act", "executeKey"]) {
       assert.deepEqual(await ready(tool), [tool, true]);
