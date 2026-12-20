@@ -2566,7 +2566,6 @@ globalThis.WafflePCBDraw = (() => {
     if (a === "measure-selected") {
       if (!ensureBoard()) return;
       const m = measureSelected(H.doc(), H.selection());
-      if (!m.count) { H.info("Select tracks or lines to measure their length."); return; }
       const text = "Total length " + fmt(m.length) + " (" + fmt(m.length, "other") + ")";
       result = {pa: [m.box[0], m.box[1]], pb: [m.box[0], m.box[1]], text};
       H.info(m.count + " track" + (m.count === 1 ? "" : "s") + (m.nets.length ? " on " + m.nets.join(", ") : "") + " · " + text + ". Esc clears.");

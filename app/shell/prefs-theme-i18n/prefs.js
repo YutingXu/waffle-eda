@@ -519,7 +519,7 @@ globalThis.WafflePrefs = (() => {
       applied.push("preferences");
     }
     if (data.theme) try { globalThis.WaffleTheme.importJSON(JSON.stringify(data.theme)); applied.push("appearance"); } catch (e) { skipped.push("appearance (" + e.message + ")"); }
-    if (data.keymap) try { const p = globalThis.WaffleKeymap.importJSON(data.keymap); applied.push("key map"); if (p?.length) skipped.push(...p); } catch (e) { skipped.push("key map (" + e.message + ")"); }
+    if (data.keymap) try { const p = globalThis.WaffleKeymap.importJSON(data.keymap); applied.push("key map"); notes.push(...p); } catch (e) { skipped.push("key map (" + e.message + ")"); }
     if (data.layout && typeof data.layout === "object") {
       let n = 0;
       for (const [k, key] of Object.entries(LAYOUT)) if (k in data.layout) try { storage?.setItem(key, JSON.stringify(data.layout[k])); n++; } catch {}
@@ -834,12 +834,12 @@ globalThis.WafflePrefs = (() => {
       for (const k in values) if (k !== "schematic.hopOvers" && LIVE.test(k)) apply(k, values[k]);
       for (const k of Object.keys(SNAP)) if (k in values && globalThis.WafflePCBEdit?.snapPrefs?.[SNAP[k]] !== values[k]) apply(k, values[k]);
       const K = globalThis.WaffleKeymap;
-      const add = (id, title, run, defaultKeys) => {
+      const add = (id, title, run, defaultKeys, reach) => {
         if (id === "preferences") h?.registerAction?.("preferences-page", run);
         else h?.registerAction?.(id, run);
-        try { if (!K?.command?.(id)) K?.registerCommand?.({id, title, run, defaultKeys, category: "File"}); } catch {}
+        try { if (!K?.command?.(id)) K?.registerCommand?.({id, title, run, defaultKeys, reach, category: "File"}); } catch {}
       };
-      add("preferences", "Preferences…", () => open(), ["Mod+,", "T P"]);
+      add("preferences", "Preferences…", () => open(), ["Mod+,", "T P"], "views");
       add("start-page", "Start page", () => openStartPage());
       add("new-from-template", "New project from template…", newProject);
       add("import-vscode-theme", "Import VS Code theme…", () => vscode("themeDialog"));

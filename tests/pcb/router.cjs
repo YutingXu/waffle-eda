@@ -8,6 +8,7 @@ require("../../app/kernel/model/model.js");
 require("../../app/packages/library/parts.js");
 require("../../app/packages/pcb-routing/router.js");
 require("../../app/packages/pcb-routing/diffpair.js");
+require("../../app/packages/pcb-routing/route-feel.js");
 require("./dense-board.js");
 const {now: timer} = require("../analysis/timing-check.js");
 // Work spent by fn, read on the router's work clock (milliseconds of work at its reference rate).
@@ -2091,6 +2092,50 @@ test("staggered HDI switchLayer avoids existing route vias, checks linkLayer rul
     const isAfter = {...bIntraStag, items:[...bIntraStag.items, ...sIS.commit().add]};
     assert.deepEqual(WaffleRules.drc(isAfter, new Map(), WaffleRules.effective(isAfter), {types:["hdiVias"]}).violations, [], "intra-route switch respects minStagger=0.5 with 0 hdiVias violations");
   }
+});
+
+// Another window's edit reads the board again: the route is laid again on the new one (WaffleRouteFeel.restartable).
+test("a route restarted on a copy of its board commits the same copper, whatever was done in it", () => {
+  let seed = 7; const rnd = n => (seed = seed * 16807 % 2147483647) % n;
+  const board = {id:"B", kind:"pcb", layers:["Top", "Bottom"], outline:[[-5, -15], [40, -15], [40, 15], [-5, 15]], items:[
+    ...[-.5, .5].map((y, k) => ({id:"s" + k, kind:"pad", x:0, y, w:.6, h:.6, shape:"round", layer:"Top", net:k ? "USB_N" : "USB_P"})), {id:"sig", kind:"pad", x:0, y:-5, w:.5, h:.5, layer:"Top", net:"SIG"},
+    ...Array.from({length:24}, (_, k) => k % 3 ? {id:"v" + k, kind:"via", x:3 + k % 8 * 4.2, y:-11 + (k * 5) % 23, diameter:.8, drill:.4, layer:"Multi", net:"N" + k}
+      : {id:"t" + k, kind:"track", width:.2, layer:k % 2 ? "Top" : "Bottom", net:"N" + k, points:[[4 + k, -10], [4 + k, -6 + k % 5]]})]};
+  const CALLS = [["click"], ["click"], ["click"], ["switchLayer", "Bottom"], ["switchLayer", "Top"], ["addVia"], ["back"], ["cycleCorner", 1], ["toggleBend"], ["toggleFollow"], ["cycleMode", 1], ["setWidth", .3],
+    ["nextVia", 1], ["complete", [20, 3]], ["cycleGloss", 1], ["toggleAutoShrink"]];
+  const copper = (s, n = 0) => { const p = s.commit({makeId:() => "n" + n++}); return JSON.stringify([p.add, p.modify, [...p.remove].sort()]); };
+  const laid = {SIG:0, USB_P:0};
+  for (const [begin, net, y] of [[R.begin, "SIG", -5], [WaffleDiffPair.begin, "USB_P", -.5]]) for (let run = 0; run < 40; run++) {
+    let now = structuredClone(board), writes = JSON.stringify(now);
+    const s = WaffleRouteFeel.restartable(() => begin(now, new Map(), {net, layer:"Top", start:[0, y], width:.2, gap:.2, rules:{clearance:.2}})), done = [];
+    for (let k = 0, x = 0; k < 10; k++) {
+      for (let m = rnd(3) + 1; m; m--) s.move([x = Math.min(36, x + rnd(20) / 10), y + (rnd(120) - 60) / 10]);
+      const [name, ...a] = CALLS[rnd(CALLS.length)]; if (s[name]) { done.push(name); s[name](...a); }
+    }
+    const old = now; now = structuredClone(board);
+    const again = s.restart(), twice = again.session.restart();
+    assert.equal(again.whole, true, done.join()); assert.equal(twice.whole, true);
+    const want = copper(s); laid[net] += want.length > 12;
+    assert.equal(copper(again.session), want, net + " " + done.join()); assert.equal(copper(twice.session), want);
+    assert.ok(JSON.stringify(old) === writes && JSON.stringify(now) === writes, "neither board is written");
+  }
+  assert.ok(Math.min(...Object.values(laid)) > 10, "control: copper laid " + JSON.stringify(laid));
+});
+test("a restarted route stops at the corner that no longer fits, and says so", () => {
+  let wall = [];
+  const s = WaffleRouteFeel.restartable(() => R.begin({kind:"pcb", outline:[[-20, -20], [20, -20], [20, 20], [-20, 20]], items:wall}, new Map(), {net:"S", layer:"Top", start:[0, 0], mode:"stop", width:.2, rules:{clearance:.2}}));
+  for (const p of [[5, 0], [5, 5], [10, 5]]) { s.move(p); assert.ok(s.click().anchored); }
+  wall = [{id:"w", kind:"track", net:"X", width:.2, layer:"Top", points:[[7, -20], [7, 20]]}];
+  const {session, whole} = s.restart(), end = session.commit().add[0].points.at(-1);
+  assert.equal(whole, false); assert.ok(end[0] < 7 && end[1] === 5, JSON.stringify(end));
+});
+
+test("a long way of the pointer is thinned, and its last place kept", () => {
+  let moves = 0; const board = () => ({kind:"pcb", outline:[[-20, -20], [20, -20], [20, 20], [-20, 20]], items:[]});
+  const s = WaffleRouteFeel.restartable(() => { const b = R.begin(board(), new Map(), {net:"S", layer:"Top", start:[0, 0], width:.2}), move = b.move; b.move = p => { moves++; return move(p); }; return b; });
+  for (let k = 0; k <= 3000; k++) s.move([k / 300, Math.sin(k / 50)]);
+  s.click(); moves = 0;
+  const {session, whole} = s.restart(); assert.ok(whole); assert.ok(moves <= 64, moves + " moves"); assert.deepEqual(session.commit().add[0].points.at(-1), s.commit().add[0].points.at(-1));
 });
 
 let failed = 0;

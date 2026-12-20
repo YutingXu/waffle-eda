@@ -209,6 +209,7 @@ globalThis.WafflePCBEdit = (() => {
     const done = [...placed.keys()].map(id => byId.get(id));
     // A dimension that stays keeps hold of the same points of the objects that turned.
     for (const i of doc.items) if (i.dimension?.refs && !placed.has(i.id) && i.dimension.refs.some(r => r && placed.has(r.id))) {
+      A().locks.automatic("attached", [i]);
       i.dimension = {...i.dimension, refs: i.dimension.refs.map(r => r && placed.has(r.id) ? A().transformRef(r, placed.get(r.id)) : r)};
       done.push(i);
     }
@@ -238,18 +239,17 @@ globalThis.WafflePCBEdit = (() => {
       return n ? plural(n, why === "footprint" ? "component" : "dimension") + " kept: " + text[n === 1 ? 0 : 1] + "." : "";
     }).filter(Boolean).join(" ");
   }
-  const droppedText = ({dropped: n}) => n ? plural(n, "meander") + " can no longer be retuned: some of " + (n === 1 ? "its" : "their") + " tracks stayed." : "";
   // What a plan did, or why it does nothing, for the status bar.
   function transformText(doc, plan) {
     if (plan.problem) return "This board cannot take the flip: " + plan.problem;
     if (!plan.steps.length) return keptText(plan.kept) || (plan.mirror ? "Select objects to flip." : "Select objects to rotate.");
     const n = plan.steps.length, all = plan.parts.length === n, side = all && n && isBottom(doc.items.find(i => i.id === plan.parts[0])) ? "bottom" : "top";
     return [n ? plural(n, all ? "component" : "object") + (!plan.mirror ? " rotated" + (plan.turn % 90 ? " by " + plan.turn + "°." : ".") : all ? " flipped to the " + side + " side." : " flipped.") : "",
-      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), droppedText(plan)].filter(Boolean).join(" ");
+      plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), A().lostMeanders(plan.dropped)].filter(Boolean).join(" ");
   }
 
   // ------------------------------------------------------------------ lock and unions
-  const isLocked = i => i?.locked === true;
+  const isLocked = Waffle.locks.is;
   function lockedIn(doc, ids) { const s = ids instanceof Set ? ids : new Set(ids); return doc.items.filter(i => s.has(i.id) && isLocked(i)); }
   function lockPlan(doc, ids, value) {
     const s = ids instanceof Set ? ids : new Set(ids);
@@ -260,20 +260,13 @@ globalThis.WafflePCBEdit = (() => {
     for (const i of doc.items) if (s.has(i.id)) { if (plan.value) i.locked = true; else delete i.locked; }
     return plan.ids.length;
   }
-  function objectName(item) {
-    if (item.ref) return item.ref;
-    if (item.kind === "via") return item.net ? item.net + " via" : "Via";
-    const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
-    return item.net ? k + " (" + item.net + ")" : k;
-  }
-  const lockedText = items => items.length === 1 ? objectName(items[0]) + " is locked — unlock in Inspector" : plural(items.length, "object") + " are locked — unlock in Inspector";
   // Unions live in their own field, `unionId`, so they never touch the `groupId` of a via
   // fence, a logo or teardrops: breaking a union leaves those groups whole. Documents from
   // earlier builds stored a union as groupId "union:…"; that form is still read and broken.
   const isUnion = g => typeof g === "string" ? g.startsWith("union:") : !!unionOf(g);
   const unionOf = i => i?.unionId || (typeof i?.groupId === "string" && i.groupId.startsWith("union:") ? i.groupId : null);
   /**
-   * Everything clicking `item` selects: its group and union, and transitively the groups and
+   * Everything picking these objects selects: their groups and unions, and transitively the groups and
    * unions of those members (a union holding one via of a fence selects the whole fence).
    */
   function closure(doc, seeds) {
@@ -287,7 +280,7 @@ globalThis.WafflePCBEdit = (() => {
     }
     return out;
   }
-  const mates = (doc, item) => closure(doc, [item]);
+  const mates = (doc, items) => closure(doc, [].concat(items));
   /** op "create" | "break" | "add". Returns {set:[[id, unionId|null]], unionId, groupId (same), message}. */
   function unionPlan(doc, ids, op, primary) {
     const s = ids instanceof Set ? ids : new Set(ids), chosen = doc.items.filter(i => s.has(i.id));
@@ -517,7 +510,7 @@ globalThis.WafflePCBEdit = (() => {
     let copper = null, drawn = null; const keys = new Map();
     const read = () => copper ??= WaffleStackup.copperLayers(doc, defs);
     const others = () => drawn ??= new Set(doc.items.flatMap(i => {
-      const f = defs.get(i.def)?.footprint;
+      const f = i.kind === "part" ? A().placedFootprint(defs, i, doc) : null;
       return [i, ...f?.shapes || [], ...f?.pads || []].map(x => x.layer).filter(l => !isCopper(l));
     }));
     const find = name => globalThis.WafflePCBAppearance.canonicalLayer(name, read()) ?? (others().has(name) ? name : null);
@@ -686,7 +679,8 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * The one writer of object properties: sets `key` to `value` on `ids` (call inside edit()). Properties, the
    * List, Find and Replace and the MCP commands all come here. Returns {changed, skipped: [{id, reason}],
-   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped, except to lock or unlock them.
+   * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped for a
+   * property their lock holds (Waffle.locks.holds).
    * o.values: per-object values (Map id → value) that replace `value`. o.touched: a Set that receives every
    * object changed. o.library, o.fields: lists that receive the footprints and board fields a side change changed.
    * o.includeLocked: write locked objects too. o.wires: {moved, beforePolys} of a batch that finishes its
@@ -700,9 +694,9 @@ globalThis.WafflePCBEdit = (() => {
       for (const i of items) { setOrDelete(i, "locked", !!value); o.touched?.add(i); }
       return {changed: items.length, skipped, notes: []};
     }
-    const locked = o.includeLocked ? [] : items.filter(isLocked);
+    const locked = o.includeLocked || !Waffle.locks.holds(key.split(".")[0]) ? [] : items.filter(isLocked);
     if (locked.length) {
-      const reason = lockedText(locked);
+      const reason = Waffle.locks.message(locked);
       for (const i of locked) skipped.push({id: i.id, reason, locked: true});
       items = items.filter(i => !isLocked(i));
     }
@@ -742,7 +736,6 @@ globalThis.WafflePCBEdit = (() => {
     const {doc = host.doc(), values} = o;
     const touched = new Set(), library = [], fields = [], widths = key === "width" && new Map(items.map(i => [i, i.width]));
     let r = null;
-    host.settle?.();
     try {
       const done = host.edit(() => {
         r = applyField(doc, host.project(), items.map(i => i.id), key, value, host.defs(), {values, touched, library, fields});
@@ -1177,7 +1170,7 @@ globalThis.WafflePCBEdit = (() => {
       const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
       if (!locked.length) return true;
       showLockCue(locked);
-      ctx.info(lockedText(locked));
+      ctx.info(Waffle.locks.message(locked));
       return false;
     }
 
@@ -1199,7 +1192,7 @@ globalThis.WafflePCBEdit = (() => {
       if (mode === "drag") left = ctx.turnDrag(riders => {
         plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
         return hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
-      });
+      }, () => transformSelection(op));
       else {
         let changed;
         ctx.edit(() => {
@@ -1241,7 +1234,7 @@ globalThis.WafflePCBEdit = (() => {
       if (!held) return [];
       const d = ctx.doc(), plan = transformPlan(d, ctx.defs(), ids, {...held, about});
       const hint = hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
-      if (plan.dropped) ctx.info(droppedText(plan));
+      if (plan.dropped) ctx.info(A().lostMeanders(plan.dropped));
       return [hint];
     }
     // Whether R would turn anything: of what is in the hand, else of the selection.
@@ -1388,13 +1381,13 @@ globalThis.WafflePCBEdit = (() => {
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());
-          if (plan.set.length) { ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)); if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
+          if (plan.set.length) { if (ctx.edit(() => applyUnion(ctx.doc(), plan), undefined, plan.set.map(([id]) => id)) === false) return true; if (plan.unionId) ctx.select(ctx.doc().items.filter(i => unionOf(i) === plan.unionId).map(i => i.id)); }
           ctx.info(plan.message); return true;
         }
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;
         case "snap-object": changeSnap("objects", !snapPrefs.objects); ctx.info("Object snap " + (snapPrefs.objects ? "on" : "off") + "."); return true;
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
-        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + " (Shift+H)."); return true;
+        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); { const key = globalThis.WaffleKeymap?.hintFor("hud", "pcb"); ctx.info("Heads-up display " + (hud ? "on" : "off") + (key ? " (" + key + ")" : "") + "."); return true; }
         case "teardrops": if (globalThis.WaffleTeardrops) WaffleTeardrops.open({doc: ctx.doc(), defs: ctx.defs(), project: ctx.project(), selection: [...ctx.selection()], edit: ctx.edit, info: ctx.info}); else ctx.info("This feature is unavailable in this build."); return true;
       }
       return false;

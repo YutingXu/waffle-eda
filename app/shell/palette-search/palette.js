@@ -318,7 +318,7 @@ globalThis.WafflePalette = (() => {
       const name = menu.querySelector("summary")?.textContent.trim() || "";
       for (const b of menu.querySelectorAll(".menu-items [data-action]")) {
         const a = b.dataset.action;
-        const hidden = b.hidden || b.disabled || !!b.closest(".submenu[hidden]");
+        const hidden = b.hidden || !!b.closest(".submenu[hidden]");
         if (out.has(a) && !out.get(a).hidden) continue;
         const icon = b.querySelector("svg use")?.getAttribute("href")?.replace(/^#/, "");
         // Submenu items read "Polygon pours: Repour all", their path "Tools › Polygon pours".
@@ -354,11 +354,13 @@ globalThis.WafflePalette = (() => {
       const title = m && !m.hidden ? m.label : cmd.titles?.[k] || cmd.title;
       seen.add(cmd.action); seen.add(cmd.id);
       out.push({key:"cmd:" + cmd.id, kind:"command", label:title, detail:m ? m.path + " › " + m.own : cmd.category, alias:cmd.id + " " + cmd.category,
-        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k), run:() => runCommand(cmd)});
+        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k),
+        get disabled() {return m?.node.disabled || !!host?.refusal?.(cmd.action);}, run:() => runCommand(cmd)});
     }
     for (const [a, m] of menus) {
       if (seen.has(a) || m.hidden) continue;
-      out.push({key:"menu:" + a, kind:"command", label:m.label, detail:m.path, alias:a, previewText:m.node.dataset.tooltipLabel || m.node.title, icon:m.icon, category:m.category, action:a, keywords:KEYWORDS[a] || "", hint:KM?.menuHintKey?.(m.node,k) || "", run:() => m.node.click()});
+      out.push({key:"menu:" + a, kind:"command", label:m.label, detail:m.path, alias:a, previewText:m.node.dataset.tooltipLabel || m.node.title, icon:m.icon, category:m.category, action:a, keywords:KEYWORDS[a] || "", hint:KM?.menuHintKey?.(m.node,k) || "",
+        get disabled() {return m.node.disabled;}, run:() => m.node.click()});
     }
     // Place › Power port › GND, VCC…: one entry per net, so "vcc" or "gnd" finds them.
     for (const n of k === "schematic" && typeof document !== "undefined" ? document.querySelectorAll('.menubar [data-power-net]:not([data-power-net=""])') : []) {
@@ -1328,6 +1330,8 @@ globalThis.WafflePalette = (() => {
     }
     if (newQuery || !results.length || isEmptyBrowse) results = next;
     else appendFreshLocal(next);
+    // Browsing starts on a command that can act; typed text keeps its best match, able or not.
+    if (newQuery && !q) active = Math.max(0,results.findIndex(e => !e.disabled));
     render(newQuery);
     if (newQuery && !mode && q) {
       if (query.answer) quickAnswer();
@@ -1392,7 +1396,8 @@ globalThis.WafflePalette = (() => {
   function report(error,signal) {if (!signal?.aborted) host?.info?.(error?.message || String(error));}
   function run(i, values, modifier) {runEntry(results[i],values,modifier);}
   function runEntry(e, values = {}, modifier) {
-    if (!e?.run || e.disabled) return;
+    // A command the selection does not suit still runs: it says what it needs.
+    if (!e?.run || e.disabled && !host?.refusal?.(e.action)) return;
     const req = requestOf(e,values), apply = modifier && e.answer;
     if (e.answer) {
       const liveInstance = host.instanceId || globalThis.WaffleConnectionPreview ? C.paletteInstance(host,session.docId) : session.instanceId;

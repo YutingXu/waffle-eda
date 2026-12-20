@@ -298,6 +298,7 @@ globalThis.WaffleRooms = (() => {
     room.points = room.points.map(([x, y]) => [x + dx, y + dy]);
     let polygons = [];
     for (const i of doc.items) if (ids.has(i.id)) {A().moveItem(i, dx, dy); if (i.kind === "polygon") polygons.push(i.id);}
+    plan.dropped = A().moveMeanders(doc, [...ids].map(id => [id, dx, dy]))?.dropped || 0;
     if (polygons.length) repour(doc, defs, polygons);
     return ids.size;
   }
@@ -443,8 +444,8 @@ globalThis.WaffleRooms = (() => {
     const plan = movePlan(doc, room, d.delta[0], d.delta[1]);
     // The room, the objects that move with it and the pours refilled after them.
     H.edit(() => applyMove(doc, plan, H.defs()), undefined, [{doc, items:[...plan.parts, ...plan.copper], fields:["rooms", "pcbDrawing", "sourcePourSignature"]}]);
-    H.info("Moved room " + room.name + " with " + plan.parts.length + " component" + (plan.parts.length === 1 ? "" : "s") + " and " + plan.copper.length + " copper object" + (plan.copper.length === 1 ? "" : "s") +
-      (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + ".");
+    H.info(("Moved room " + room.name + " with " + plan.parts.length + " component" + (plan.parts.length === 1 ? "" : "s") + " and " + plan.copper.length + " copper object" + (plan.copper.length === 1 ? "" : "s") +
+      (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + ". " + A().lostMeanders(plan.dropped)).trim());
   }
   // Esc cancels a tab drag; picks (pickRoom, Move Room's destination) are the editor's pickPoint, which
   // Esc, a tool change, another command and a document switch all cancel.

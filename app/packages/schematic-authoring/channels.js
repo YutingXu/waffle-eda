@@ -1150,6 +1150,7 @@ globalThis.WaffleSchChannels = (() => {
     if (!mItem || !cItem) return false;
     const copies = group.channels.map(ch => ch.role === "linked" && doc.items.find(i => i.id === ch.members?.[masterId])).filter(Boolean);
     const before = wiresBefore(doc, defs, [mItem, ...copies]);
+    A().locks.automatic("synced", copies);
     if (field === "pos") {
       writeField(mItem, "pos", [(cItem.x ?? 0) - channel.dx, (cItem.y ?? 0) - channel.dy]);
     } else if (field === "points") {
@@ -1206,6 +1207,7 @@ globalThis.WaffleSchChannels = (() => {
     ch.role = "linked";
     delete ch.overrides;
     const own = Object.values(ch.members || {}).map(id => itemById.get(id)).filter(Boolean), before = wiresBefore(doc, defs, own);
+    A().locks.automatic("synced", own);
     const nextMembers = {}, missing = [];
     for (const [mId, masterItemId] of Object.entries(master.members || {})) {
       const mItem = itemById.get(masterItemId);
@@ -2389,19 +2391,11 @@ globalThis.WaffleSchChannels = (() => {
     return true;
   }
 
-  function toggleSelectedGroupCollapse() {
-    const doc = HOST?.doc?.();
-    if (!doc || doc.kind !== "schematic") return false;
-    const groups = channelGroupsOf(doc);
-    if (!groups.length) return false;
-    const sel = HOST.selection?.() || [];
-    for (const id of sel) {
-      const own = findOwner(doc, id);
-      if (own && own.group.channels.length > 1) return toggleGroupCollapse(own.group.id);
-    }
-    if (groupPopover?.groupId) return toggleGroupCollapse(groupPopover.groupId);
-    if (groups.length === 1 && groups[0].channels.length > 1) return toggleGroupCollapse(groups[0].id);
-    return false;
+  // The group Stack or expand channels acts on: a selected channel's, the open popover's, or the sheet's only one.
+  function groupToStack() {
+    const doc = HOST.doc(), groups = doc?.kind === "schematic" ? channelGroupsOf(doc) : [];
+    const own = groups.length && HOST.selection().map(id => findOwner(doc, id)?.group).find(g => g?.channels.length > 1);
+    return own ? own.id : groups.length && groupPopover?.groupId || (groups.length === 1 && groups[0].channels.length > 1 ? groups[0].id : "");
   }
 
   const FIELD_LABELS = {
@@ -2692,6 +2686,7 @@ globalThis.WaffleSchChannels = (() => {
     const sec = ui.section(panel, "Channel");
     ui.row(sec, channel.label, roleText(group, channel) + (channel.role === "master" ? " of " + plural(group.channels.length, "channel") : "") + (stacked ? " · stacked" : ""));
 
+    const onSheet = () => [{doc, items: doc.items, fields: true}]; // a channel and the wires on it: this sheet only
     const ovrFields = channel.role === "linked" && masterId ? (channel.overrides?.[masterId] || []) : [];
     const mItem = master && masterId ? doc.items.find(i => i.id === master.members?.[masterId]) : null;
     if (ovrFields.length && mItem) {
@@ -2709,8 +2704,8 @@ globalThis.WaffleSchChannels = (() => {
         title.textContent = field + " overridden";
         sub.textContent = detail;
         acts.append(
-          B("Reset", () => host.edit(() => resetOverride(host.project(), doc, defs, item.id, f), "Reset channel override"), null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
-          B("Push", () => host.edit(() => pushOverrideToAll(host.project(), doc, defs, item.id, f), "Push override to all channels"), null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push}));
+          B("Reset", () => host.edit(() => resetOverride(host.project(), doc, defs, item.id, f), "Reset channel override", onSheet), null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
+          B("Push", () => host.edit(() => pushOverrideToAll(host.project(), doc, defs, item.id, f), "Push override to all channels", onSheet), null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push}));
         text.append(title, sub);
         row.append(text, acts);
         list.append(row);
@@ -2722,9 +2717,9 @@ globalThis.WaffleSchChannels = (() => {
     actions.className = "inspect-actions";
     if (channel.role === "linked") {
       if (mItem) actions.append(ui.button("Select " + masterLabel + " object", () => host.select?.([mItem.id], mItem.id)));
-      actions.append(ui.button("Unlink " + channel.label, () => host.edit(() => unlinkChannel(doc, group.id, channel.id), "Unlink " + channel.label)));
+      actions.append(ui.button("Unlink " + channel.label, () => host.edit(() => unlinkChannel(doc, group.id, channel.id), "Unlink " + channel.label, [{doc, items: [], fields: true}])));
     } else if (channel.role === "unlinked") {
-      actions.append(ui.button("Relink to " + masterLabel, () => host.edit(() => relinkChannel(host.project(), doc, defs, group.id, channel.id), "Relink " + channel.label)));
+      actions.append(ui.button("Relink to " + masterLabel, () => host.edit(() => relinkChannel(host.project(), doc, defs, group.id, channel.id), "Relink " + channel.label, onSheet)));
     }
     if (group.channels.length > 1) actions.append(ui.button(group.collapsed ? "Expand channels" : "Stack channels", () => toggleGroupCollapse(group.id)));
     actions.append(ui.button("Manage channel group…", () => openGroupPopover(group.id, channel.id)));
@@ -3122,28 +3117,7 @@ globalThis.WaffleSchChannels = (() => {
   function install(host) {
     HOST = host;
     host.registerAction("sch-repeat-channels", () => openDialog());
-    host.registerAction("sch-toggle-channel-collapse", () => toggleSelectedGroupCollapse());
-
-    if (G.WaffleKeymap?.registerCommand) {
-      try {
-        G.WaffleKeymap.registerCommand({
-          id: "channels:repeat",
-          title: "Repeat selection as channels…",
-          category: "Edit",
-          when: "schematic",
-          action: "sch-repeat-channels",
-          defaultKeys: []
-        });
-        G.WaffleKeymap.registerCommand({
-          id: "channels:toggle-collapse",
-          title: "Stack or expand channels",
-          category: "View",
-          when: "schematic",
-          action: "sch-toggle-channel-collapse",
-          defaultKeys: []
-        });
-      } catch {}
-    }
+    host.registerAction("sch-toggle-channel-collapse", () => toggleGroupCollapse(groupToStack()));
 
     if (unbindEvents) return;
     // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
@@ -3376,6 +3350,7 @@ globalThis.WaffleSchChannels = (() => {
     relayoutGroup,
     setGroupCollapsed,
     toggleGroupCollapse,
+    groupToStack,
     hiddenItems,
     hiddenIds,
     openGroupPopover,

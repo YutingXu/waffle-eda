@@ -171,16 +171,17 @@ module.exports = async function liveTools(browser) {
   // ------------------------------------------------------------ general commands under a live operation
   for (const op of ["single", "pair", "bus"]) {
     const o = OPS[op], mod = "ControlOrMeta+";
-    for (const [name, run] of Object.entries({cut:() => key(mod + "x"), "menu cut":() => act("cut"), delete:() => act("delete"), duplicate:() => act("duplicate"), "align top":() => act("align-top", 200), lock:() => act("lock")}))
+    for (const [name, run] of Object.entries({cut:() => key(mod + "x"), "menu cut":() => act("cut"), delete:() => act("delete"), duplicate:() => act("duplicate"), "align top":() => act("align-top", 200), lock:() => act("lock"), "delete net copper":() => act("delete-net-copper", 200)}))
       await check(op + ": " + name + " with nothing selected is refused", async () => {
         await o.start(true); const before = await held();
         await run();
         assert.equal(await held(), before, "the board is as it was"); assert.ok(await live(), "the route goes on");
-        assert.match(await status(), /^Nothing is selected, and the route is still under way/);
+        assert.match(await status(), /^Select (?:an object first|two or more objects|a track or via on a net first)\. The route is still under way/);
       });
     for (const [name, gone] of [["unroute-all", true], ["delete-net-copper", false]])
       await check(op + ": " + name + " finishes the route first", async () => {
         await o.start(true); const before = await held(), n = await size(), depth = await steps();
+        await page.evaluate(() => WaffleNavHost.setHighlight("GND")); // (the net whose copper goes: it has none)
         await act(name, 400);
         assert.equal(await live(), false);
         if (gone) { assert.equal(await size(), 2, "all the copper went, the new included"); await undo(); }
@@ -263,15 +264,67 @@ module.exports = async function liveTools(browser) {
     assert.equal(await live(), false); assert.equal(await steps(), depth + 2); assert.equal(await size(), BOARD.length + 1);
   });
 
+  // (A panel need not know of live tools: tests/editor/browser-panel-edits.cjs goes through all of them with a move held.)
+  await check("an edit in any other panel finishes the route first, one undo for each", async () => {
+    await OPS.single.start(true); const depth = await steps(), classes = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project()).split("PANELCLASS").length - 1);
+    await act("component-classes", 400); await page.getByRole("button", {name:"New class", exact:true}).click();
+    const field = page.locator('[aria-label="New class name"]'); await field.fill("PANELCLASS"); await field.press("Enter"); await wait(150);
+    assert.equal(await live(), false); assert.equal(await steps(), depth + 2); assert.equal(await size(), BOARD.length + 1); assert.ok(await classes());
+    await page.evaluate(() => WaffleNavHost.canvas().focus()); await undo(); assert.equal(await classes(), 0); assert.equal(await size(), BOARD.length + 1, "the route stays"); await undo(); assert.equal(await size(), BOARD.length);
+    await page.evaluate(() => { if (WaffleDock.panels().some(p => p.id === "component-classes" && p.open)) WaffleDock.toggle("component-classes"); });
+  });
+  await check("an edit that lands by itself under a route leaves the route", async () => {
+    await OPS.single.start(true); const depth = await steps();
+    await page.evaluate(() => new Promise(done => setTimeout(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.grid = .25; d.items[0].value = "9k"; }, undefined, [d.items[0]]); done(); }))); await wait(80);
+    assert.ok(await live()); assert.equal(await steps(), depth + 1); assert.equal(await size(), BOARD.length);
+  });
+  await check("a fill that ends during a move waits for it: Escape does not take it away", async () => {
+    await setup([POUR, {...VIA, x:10, y:25, net:"GND"}, {...VIA, id:"w", net:"A"}], ["w"]);
+    const filled = () => page.evaluate(() => !!WaffleNavHost.doc().items.find(i => i.id === "p").copperBasis);
+    assert.equal(await filled(), false, "control: no copper yet");
+    // The refill starts with the object in the hand, as one a panel or a script asked for does.
+    await move([50, 30]); await page.mouse.down(); await move([47, 28]);
+    await page.evaluate(() => { const h = WaffleNavHost; void WafflePolygonPour.repour(h.doc(), h.defs(), {project:h.project()}, fn => h.edit(fn, undefined, () => WafflePolygonPour.repourHint(h.doc())), h.info); });
+    await wait(700); assert.ok(await live(), "the move goes on"); await key("Escape"); await page.mouse.up(); assert.equal(await point("w"), "[50,30]");
+    for (let k = 0; k < 40 && !await filled(); k++) await wait(100);
+    assert.ok(await filled(), "the pour is filled once the move has ended");
+  });
+
   // ------------------------------------------------------------ the project replaced beneath it by another window
   const refresh = (change, same) => page.evaluate(([change, same]) => { const h = WaffleNavHost, p = JSON.parse(JSON.stringify(h.project())), d = p.documents.find(d => (d.id === h.doc().id) === same);
-    for (const c of change) Object.assign(p.documents.flatMap(d => d.items).find(i => i.id === c.id), c);
+    for (const c of change) { const in_ = p.documents.find(d => d.items.some(i => i.id === c.id)) || d, k = in_.items.findIndex(i => i.id === c.id); if (c.gone) in_.items.splice(k, 1); else if (k < 0) in_.items.push(c); else Object.assign(in_.items[k], c); }
     return h.replaceProject(p, {force:true, dirty:false, workspaceMirror:true, document:d.id}); }, [change || [], same]);
   for (const op of ["single", "pair", "bus", "region", "line"]) await check(op + ": a refresh that shows another document drops it and says so", async () => {
     await OPS[op].start(true); const n = await size(), depth = await steps();
     await refresh(null, false); await wait(150);
     assert.equal(await size(), n, "nothing is written to either document"); assert.equal(await steps(), depth); assert.equal(await live(), false);
     assert.match(await status(), /was cancelled: the project changed in another window/);
+  });
+  const copper = () => page.evaluate(had => { const d = WaffleNavHost.doc(), n = v => +v.toFixed(4); return d.items.filter(i => !had.includes(i.id)).map(i => [i.kind, i.net, i.layer, i.width || i.diameter, (i.points || [[i.x, i.y]]).map(p => p.map(n)).join(" ")].join()).sort(); }, [...BOARD.map(i => i.id), "far"]);
+  const FAR = track("far", "X", [[50, 35], [55, 35]]);
+  // Each goes on from what was laid, as if nothing had happened: with a width, a via and another layer too.
+  const LAID = {single:async () => {}, pair:async () => {}, bus:async () => {},
+    "single with a via":async () => { await page.evaluate(() => { WaffleNavHost.executeKey("route-width"); }); await move([32, 20]); await page.evaluate(() => WaffleNavHost.executeKey("route-layer-next")); await wait(80); await click([34, 22]); },
+    "pair with a corner taken back":async () => { await click([30, 24]); await key("Backspace"); }};
+  for (const [name, more] of Object.entries(LAID)) await check(name + ": a refresh of the same document keeps the corners laid", async () => {
+    const end = async () => { await click([36, 26]); const depth = await steps(); await act("select"); assert.equal(await live(), false); assert.equal(await steps(), depth + 1); return copper(); };
+    const start = async () => { await OPS[name.split(" ")[0]].start(true); await more(); };
+    await start(); const want = await end(); assert.ok(want.length, "control: copper is laid");
+    if (/via/.test(name)) assert.ok(want.some(c => /^via/.test(c)) && new Set(want.map(c => c.split(",")[2])).size > 2, "control: " + want.join("; "));
+    await start(); const before = await held(), layer = await page.evaluate(() => WaffleNavHost.activeLayer());
+    await refresh([FAR], true); await wait(150);
+    assert.ok(await live(), "the route goes on: " + await status()); assert.equal(await page.evaluate(() => WaffleNavHost.activeLayer()), layer);
+    assert.equal(JSON.parse(await held()).flatMap(d => d[0]).length, JSON.parse(before).flatMap(d => d[0]).length + 1, "the refresh places nothing of the route");
+    assert.deepEqual(await end(), want); assert.equal(await size(), BOARD.length + 1 + want.length);
+  });
+  await check("a refresh that walls in the start keeps the route and says what is gone", async () => {
+    const wall = {id:"far", kind:"track", width:.4, layer:"Top", net:"X", points:[[9, 9], [11.2, 9], [11.2, 10.6], [9, 10.6], [9, 9]]};
+    await OPS.single.start(true); await refresh([wall], true); await wait(150);
+    assert.ok(await live()); assert.match(await status(), /part of the route no longer fits/); await act("select");
+  });
+  for (const op of ["single", "pair", "bus"]) await check(op + ": a refresh that takes away what the route starts from ends it and says so", async () => {
+    await OPS[op].start(true); await refresh([{id:op === "bus" ? "s1" : "j1", gone:true}], true); await wait(150);
+    assert.equal(await live(), false); assert.match(await status(), /^Route cancelled: the project changed in another window/); assert.deepEqual(await copper(), []);
   });
   await check("second window: a command under a route waits for the route to reach the writer", async () => {
     BOARD.push(track("old", "D1", [[5, 30], [15, 30]])); try { await OPS.single.start(true); } finally { BOARD.pop(); }
@@ -286,6 +339,64 @@ module.exports = async function liveTools(browser) {
       await act("unroute-all", 900);
       assert.deepEqual(await page.evaluate(() => __sent), [[4, 5], [5, 0]], "the route, then the command on the refreshed project");
     } finally { await page.evaluate(() => { globalThis.WaffleProjectWindowClient = __client; }); }
+  });
+  await check("single: a refresh that puts another net's pad under the start ends the route and says so", async () => {
+    await OPS.single.start(true); await refresh([{id:"j1", y:10 - 1.27}], true); await wait(150);
+    assert.equal(await live(), false); assert.match(await status(), /^Route cancelled: the project changed in another window/); assert.deepEqual(await copper(), []);
+  });
+  // ------------------------------------------------------------ an edit while an object is held, and a turn made before it
+  const pose = () => page.evaluate(() => { const i = WaffleNavHost.doc().items.find(i => i.id === "j2"); return [i.x, i.y, i.angle || 0, i.layer, i.value]; });
+  const late = () => page.evaluate(() => new Promise(done => setTimeout(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.id === "j2"); h.edit(() => { i.value = "LATE"; }, undefined, [i]); done(); })));
+  const TURNS = {none:[null, 0, "Top"], turn:["Space", 270, "Top"], flip:["l", 0, "Bottom"]};
+  for (const [name, [k, angle, side]] of Object.entries(TURNS)) {
+    await check("an edit that lands by itself during a mouse drag leaves it going: " + name, async () => {
+      await setup(BOARD, ["j2"]); await move([45, 10]); await page.mouse.down(); await move([42, 15]); if (k) await key(k);
+      const depth = await steps(), [x, y, ...held] = await pose(); assert.deepEqual(held, [angle, side, "C"]); assert.notEqual(x, 45);
+      await late(); assert.ok(await live(), "the drag goes on: " + await status()); assert.deepEqual(await pose(), [x, y, angle, side, "LATE"]);
+      await page.mouse.up(); await wait(150); assert.deepEqual(await pose(), [x, y, angle, side, "LATE"]);
+      assert.equal(await steps(), depth + 2); await undo(); assert.deepEqual(await pose(), [45, 10, 0, "Top", "LATE"]); await undo(); assert.deepEqual(await pose(), [45, 10, 0, "Top", "C"]);
+    });
+    if (k) await check("an edit in Properties under a held move puts back its " + name + " and says so", async () => {
+      await setup(BOARD, ["j2"]); await act("move-selection", 250); if (await tool() === "pick-point") await click([45, 10]); await move([40, 20]); await key(k);
+      const depth = await steps(); assert.deepEqual((await pose()).slice(2, 4), [angle, side], "control: turned in the hand");
+      const field = page.locator('#inspector [aria-label="Comment"]').first(); await field.fill("NEW"); await field.press("Enter"); await wait(150);
+      assert.ok(await live()); assert.match(await status(), /turn or flip made during the move was put back/);
+      await click([38, 22]); await wait(150); assert.deepEqual(await pose(), [38, 22, 0, "Top", "NEW"]); assert.equal(await steps(), depth + 2);
+    });
+  }
+  await check("a schematic part turned in the hand keeps the turn through an edit that lands by itself", async () => {
+    await setup([part("j2", "J2", 10, 10)], ["j2"], "schematic"); await act("move-selection", 250); if (await tool() === "pick-point") await click([10, 10]); await move([15, 15]); await key("Space");
+    const depth = await steps(), turned = (await pose())[2]; assert.notEqual(turned, 0, "control"); await late(); assert.ok(await live());
+    await click([20, 15]); await wait(150); assert.deepEqual((await pose()).slice(2), [turned, "Top", "LATE"]); assert.equal(await steps(), depth + 2);
+  });
+  await check("an edit made as the drop is announced keeps the drop", async () => {
+    await setup([...BOARD, VIA], ["v"]);
+    await page.evaluate(() => { const h = WaffleNavHost; let once = 0; h.on("change", () => { if (once++) return; const i = h.doc().items.find(i => i.id === "j2"); h.edit(() => { i.value = "AFTER"; }, undefined, [i]); }); });
+    const depth = await steps(); await move([50, 30]); await page.mouse.down(); await move([45, 28]); await page.mouse.up(); await wait(200);
+    assert.equal(await point("v"), "[45,28]"); assert.equal((await pose())[4], "AFTER"); assert.equal(await steps(), depth + 2);
+    await undo(); assert.equal(await point("v"), "[45,28]"); assert.equal((await pose())[4], "C");
+  });
+  await check("Via on a silkscreen layer says which layer it changed to; on a sheet it asks for a board", async () => {
+    await setup(BOARD); await page.evaluate(() => WaffleNavHost.setLayer("Silk")); await act("via"); assert.match(await status(), /^Vias go on copper: the layer is now Top/); assert.equal(await tool(), "via");
+    await setup([], [], "schematic"); await act("via"); assert.match(await status(), /^Open a board layout first/); assert.equal(await tool(), "select");
+  });
+  await check("a rubber stamp keeps how it was mirrored and turned for the next copy", async () => {
+    await setup([part("a", "J1", 10, 10)], ["a"], "schematic"); await act("copy"); await act("rubber-stamp", 200); await move([20, 12]); await key("x");
+    await click([20, 12]); await click([30, 12]); await click([40, 12]); await key("Escape");
+    const made = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part" && i.id !== "a").map(({id, ref, x, y, link, ...i}) => JSON.stringify(i)));
+    assert.equal(made.length, 3); assert.equal(new Set(made).size, 1, made.join(" ")); assert.match(made[0], /"mirror(?:ed)?":true/, "control: " + made[0]);
+  });
+  await check("L while a schematic move is held does not start the net label", async () => {
+    await setup([part("a", "J1", 10, 10)], ["a"], "schematic"); await act("move-selection", 200); if (await tool() === "pick-point") await click([10, 10]); await move([14, 12]);
+    assert.ok(await live()); await key("l"); assert.ok(await live(), "the move goes on"); assert.equal(await tool(), "select"); await key("Escape");
+  });
+  await check("Delete with the keyboard in a panel leaves the picked panel tab", async () => {
+    await setup([VIA]); await page.evaluate(() => WaffleLazy.need(["WafflePanel", "WafflePanelUI"]));
+    const at0 = await page.evaluate(() => { const h = WaffleNavHost, p = h.project(), doc = WafflePanel.create(p, {cols:2}); p.documents.push(doc); h.selectDocument(doc.id); h.view().fit(doc, h.defs(), "all"); h.redraw();
+      const t = WafflePanel.layout(p, doc).tabs[0].rect; return [(t[0] + t[2]) / 2, (t[1] + t[3]) / 2]; });
+    await wait(200); const tabs = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().panel.tabs)), before = await tabs();
+    await click(at0); await page.evaluate(() => { const b = document.querySelector('[data-dock-panel] button'); b.focus(); }); await key("Delete"); assert.equal(await tabs(), before, "the key is the panel's");
+    await page.evaluate(() => WaffleNavHost.canvas().focus()); await key("Delete"); assert.notEqual(await tabs(), before, "control: on the drawing it removes the tab");
   });
   for (const t of ["via", "route"]) await check("the net typed for " + t + " goes with the tool", async () => {
     await setup([{...VIA, net:""}]); await act(t, 200);

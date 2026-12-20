@@ -634,8 +634,9 @@ globalThis.WaffleMessages = (() => {
         return;
       }
     }
-    // Keep single-key editor shortcuts out of the panel; Ctrl/Cmd commands and browser shortcuts still reach the editor/shell.
-    if (!e.ctrlKey && !e.metaKey && !globalThis.WaffleShell?.browserShortcut?.(e)) e.stopPropagation();
+    // Keep single-key editor shortcuts out of the panel; Ctrl/Cmd commands and browser shortcuts still reach the editor/shell,
+    // and so does Delete, which says there that it leaves the drawing alone.
+    if (!/^(?:Delete|Backspace)$/.test(e.key) && !e.ctrlKey && !e.metaKey && !globalThis.WaffleShell?.browserShortcut?.(e)) e.stopPropagation();
   }
   const selectedMessage = () => state.selected == null ? undefined : ui?.rows.find(m => m.no === state.selected);
   function syncActions(selected = selectedMessage()) {
