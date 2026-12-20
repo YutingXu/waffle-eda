@@ -1065,7 +1065,6 @@
     documentItems,schCtx,info,
     // What is laid goes in first, as a step of its own. (A document setting, such as the grid, touches none of it.)
     edit:(fn,label,touched)=>{if(!(Array.isArray(touched)&&touched.length&&touched.every(t=>t.items&&!t.items.length)))settleTool();return edit(fn,label,touched);},
-    editTransform,nudgeSelection,
     assignSelection,choose,selectDocument,
     pruneSelection,syncTools,syncLayerControl,draw,outlineDialog,pickPoint,
     onInspectStart:()=>{chromePanel=false;chromeReuse=true;},
@@ -1186,16 +1185,6 @@
   }
   // The wire paths and terminals of `items` before an edit, for schWireFinish to prune orphaned junctions along.
   const schSnapshot=(d,items)=>pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,items,b=>view.query(d,defs,b))||[];
-  // A part transform reports its attached wires as well as the part; following designators may move neighbours.
-  function editTransform(item,props,follow=false){
-    const d=doc();let moved=[];
-    edit(()=>{
-      const beforePolys=schSnapshot(d,[item]);
-      moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
-      moved.push(...schWireFinish(d,moved,!drag,beforePolys));
-      if(follow)moved.push(...followDesignators([item.id]));
-    },undefined,()=>[{doc:d,items:moved,library:false}]);
-  }
   function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
     if(structure)renderExplorer();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();

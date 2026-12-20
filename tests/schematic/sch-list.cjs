@@ -3,7 +3,7 @@
 // bus entries, No-ERC markers, graphics, images — enumeration, filtering, editability and bulk apply.
 const assert = require("node:assert/strict");
 const {load, defsOf, appFile, miniNode} = require("./support/helpers.cjs");
-load(["model", "parts", "sch-objects", "nav-common", "pcb-appearance", "pcb-edit", "pcb-list"]);
+load(["model", "parts", "sch-objects", "nav-common", "pcb-appearance", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "pcb-list"]);
 const tally = r => [r.changed, r.skipped.length, r.errors];
 
 const A = Waffle, S = WaffleSchObjects, L = WafflePCBList;

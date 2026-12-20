@@ -113,7 +113,7 @@ MODULES = ModuleTable({
     "calculation-graph": _app("packages/calculations/calculation-graph", "calculation-core", "calculation-design", "calculation-helpers"),
     "calculation-checks": _app("packages/calculations/calculation-checks", "calculation-graph", "design-query-record"),
     "calculations": _app("packages/calculations/calculations", "calculation-intent", "calculation-checks"),
-    "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "edit-selection", "pcb-edit"),
+    "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "pcb-edit", "sch-place"),
     "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
     "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
@@ -376,7 +376,7 @@ MODULES = ModuleTable({
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", optional=True),
     "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "fanout", optional=True),
     "autorouter-v2": _app("packages/pcb-autorouter/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
-    "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", "sch-appearance", optional=True),  # sch-appearance: setDocument sheet
+    "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", "sch-appearance", "pcb-edit", "sch-place", optional=True),  # sch-appearance: setDocument sheet
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),

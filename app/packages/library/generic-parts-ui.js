@@ -162,9 +162,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     if (!host.placeDef(def, "schematic")) { drop(); return; }
     if (added) { const watch = () => host.tool?.() === "place" ? setTimeout(watch, 400) : drop(); setTimeout(watch, 400); }
     // Schematic placement (sch-place.js) carries the value and ratings onto each placed copy.
-    const template = () => globalThis.WaffleSchPlace?.setTemplate?.({value, parameters: probe.parameters});
-    if (globalThis.WaffleSchPlace) template();
-    else { try { Promise.resolve(globalThis.WaffleLazy?.need?.("WaffleSchPlace")).then(template, () => {}); } catch { /* not a lazy module in this build */ } }
+    WaffleSchPlace.setTemplate({value, parameters: probe.parameters});
     rememberSpec({...spec, family: def.generic.family, package: def.generic.package, style: def.generic.style, subtype: def.generic.subtype, value});
     host.info("Click to place a " + (GP().FAMILIES[def.generic.family]?.short || GP().FAMILIES[def.generic.family]?.title.toLowerCase() || (def.generic.role === "placeholder" ? def.name : "connector")) + " (" + value + ", " + (def.generic.package || def.footprint?.name) + "). Tab edits the value; Escape ends.");
   }

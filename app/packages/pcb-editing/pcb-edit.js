@@ -510,7 +510,6 @@ globalThis.WafflePCBEdit = (() => {
   // ------------------------------------------------------------------ setting a property
   const NOT_HERE = "The object does not have this property.";
   const setOrDelete = (i, key, value) => { if (value) i[key] = value; else delete i[key]; };
-  const quarterTurn = v => norm(Math.round(v / 90) * 90);
   // The board's layers, read when first asked for and once per edit: without a stored stack-up they are derived
   // from every object. key: the board's name for a layer, null when the board has no such layer.
   function boardLayers(doc, defs) {
@@ -536,20 +535,31 @@ globalThis.WafflePCBEdit = (() => {
   function raiseLands(i, size) {
     for (const row of [i, ...Object.values(i.padStack || {})]) for (const k of ["diameter", "w", "h"]) if (row[k] > 0 && row[k] < size) row[k] = size;
   }
-  // A board object's new place, angle and side join one placement of them all (applyTransform, in applyField). On a
-  // sheet a part moves through the model, which carries its wires along.
+  // An object's new place, angle and side (on a sheet, mirror) join one placement of them all (place, in applyField).
   function poseOf(c, i, pose) {
-    const {doc, defs} = c;
-    if (doc.kind !== "schematic") {
+    if (c.doc.kind !== "schematic") {
       if (pose.mirror) return "A component on a board is not mirrored in place. Change its side (layer) instead.";
       if ("mirror" in pose) delete i.mirror;
-      c.moves.push({id: i.id, to: pose});
-      return;
+      if (pose.side != null && pose.side !== "Top" && pose.side !== "Bottom") return "A component is on the Top or the Bottom side.";
+      if (pose.side != null && !A().placedFootprint(c.defs, i, c.doc)) return "The component has no footprint.";
     }
-    const moved = A().transformPart(doc, i, defs.get(i.def), pose, undefined, {defs});
-    if ("mirror" in pose && !i.mirror) delete i.mirror;
-    c.wires.moved.push(...moved);
-    for (const o of moved) c.touched?.add(o);
+    c.moves.push({id: i.id, to: pose});
+  }
+  // Carries out the poses: a board's objects take them as they are, a sheet's keep their wires and their nets
+  // (WaffleSchPlace.transformItems). Returns why an object kept its place, by id.
+  function place(c, project, o) {
+    const {doc, defs, moves, notes, touched} = c;
+    if (doc.kind !== "schematic") {
+      const plan = placePlan(doc, defs, moves);
+      for (const i of applyTransform(doc, project, plan, defs)) touched?.add(i);
+      o.library?.push(...plan.library); o.fields?.push(...plan.fields);
+      return new Map();
+    }
+    const S = globalThis.WaffleSchPlace;
+    if (!S) throw Error("Moving objects on a sheet is unavailable in this build.");
+    const poses = new Map(moves.map(m => [m.id, m.to])), {stay, refused, inserted} = S.transformItems(doc, defs, poses.keys(), poses, undefined, touched, {split: o.split, includeLocked: !!o.includeLocked});
+    if (inserted) { c.inserted = inserted; notes.add((inserted.ref || "The part") + " inserted into the wire"); }
+    return refused ? new Map(moves.map(m => [m.id, "Nothing moved: " + refused + "."])) : new Map([...stay].map(([id, why]) => [id, why[0].toUpperCase() + why.slice(1) + "."]));
   }
   // A land's size once the size shown goes from `was` to `now`. A smaller land stays, unless it would be the larger
   // now, and a larger one is not cut by making the others larger.
@@ -614,19 +624,12 @@ globalThis.WafflePCBEdit = (() => {
     switch (key) {
       case "pose": return poseOf(c, i, value);
       case "side":
-        if (!part || sheet) return NOT_HERE;
-        if (value !== "Top" && value !== "Bottom") return "A component is on the Top or the Bottom side.";
-        return A().placedFootprint(defs, i, doc) ? poseOf(c, i, {side: value}) : "The component has no footprint.";
+        return part && !sheet ? poseOf(c, i, {side: value}) : NOT_HERE;
       case "x": case "y": case "angle": case "mirror": {
         if (key !== "mirror" && !Number.isFinite(value = Number(value))) return "Enter a number.";
-        if (key === "angle") value = sheet ? quarterTurn(value) : norm(value);
-        if (part || !sheet && key !== "mirror" && Number.isFinite(i.x)) return poseOf(c, i, {[key]: key === "mirror" ? !!value : value});
-        if (key === "mirror") return NOT_HERE;
-        if (key === "angle") i.angle = value + (sheet && i.kind === "offsheet" && i.schPaint?.offSheet ? (i.schPaint.direction || 0) * 90 : 0);
-        else if (i.kind === "blanket" && i.points?.length >= 3) A().moveItem(i, key === "x" ? value - i.points[0][0] : 0, key === "y" ? value - i.points[0][1] : 0);
-        else if (key in i) i[key] = value;
-        else return NOT_HERE;
-        return;
+        if (key === "angle") value = norm(value);
+        if (part || key !== "mirror" && (Number.isFinite(i.x) || i.kind === "blanket")) return poseOf(c, i, {[key]: key === "mirror" ? !!value : value});
+        return NOT_HERE;
       }
       case "diameter": return viaSize(c, i, key, value);
       case "drill": return i.kind === "via" ? viaSize(c, i, key, value) : padSize(i, {drill: value});
@@ -689,8 +692,10 @@ globalThis.WafflePCBEdit = (() => {
    * notes: [what else changed]}. "minLand" grows the lands of a via or pad that are smaller. Locked objects are skipped, except to lock or unlock them.
    * o.values: per-object values (Map id → value) that replace `value`. o.touched: a Set that receives every
    * object changed. o.library, o.fields: lists that receive the footprints and board fields a side change changed.
-   * o.includeLocked: write locked objects too. o.wires: {moved, beforePolys} of a batch that finishes its
-   * schematic wires itself.
+   * o.includeLocked: write locked objects too. "pose" sets {x, y, angle, side, mirror} together. On a sheet the
+   * wires of what moves follow, and nothing moves when a net would change. A lone part without connections that lands
+   * on a wire in line goes into it (inserted, in the result); o.split: true lets a connected one cut a wire too,
+   * false keeps every wire whole.
    */
   function applyField(doc, project, ids, key, value, defs, o = {}) {
     const s = ids instanceof Set ? ids : new Set(ids), skipped = [], notes = new Set();
@@ -709,22 +714,14 @@ globalThis.WafflePCBEdit = (() => {
     let changed = 0;
     const done = i => { changed++; o.touched?.add(i); };
     const valueOf = i => o.values?.has(i.id) ? o.values.get(i.id) : value;
-    const WE = !o.wires && doc.kind === "schematic" && ["pose", "x", "y", "angle", "mirror"].includes(key) ? globalThis.WaffleWireEdit : null;
-    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], wires: o.wires || {moved: [], beforePolys: WE?.wireSnapshot(doc, defs, items.filter(i => i.kind === "part")) || []}};
+    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], inserted: null};
     const refused = key === "ref" ? setRefs(c, items, valueOf) : null;
     for (const i of items) {
       const reason = refused ? refused.get(i) : setOne(c, i, key, valueOf(i));
       if (reason) skipped.push({id: i.id, reason}); else done(i);
     }
-    if (c.moves.length) {
-      const plan = placePlan(doc, defs, c.moves);
-      for (const i of applyTransform(doc, project, plan, defs)) o.touched?.add(i);
-      o.library?.push(...plan.library); o.fields?.push(...plan.fields);
-    }
-    if (WE && (c.wires.moved.length || c.wires.beforePolys.length)) {
-      for (const w of WE.finish(doc, defs, c.wires.moved, {allowSplit: s.size === 1, beforePolys: c.wires.beforePolys})) o.touched?.add(w);
-    }
-    return {changed, skipped, notes: [...notes]};
+    if (c.moves.length) for (const [id, reason] of place(c, project, o)) { skipped.push({id, reason}); changed--; }
+    return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted})};
   }
   /** What a person is told of applyField's result beyond the change itself: "" when every object took the value. */
   function resultText({changed, skipped, notes}) {

@@ -209,11 +209,11 @@ COMMANDS = {
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
                            "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
                            "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
-                           "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
+                           "On a sheet attached wires follow, and nothing changes if a net would. Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
                            "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
                            "show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "
                            "A schematic part moved off the sheet grid stays at the exact mm given, with a warning naming its off-grid pins.",
-                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc"),
+                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc", "sch-place"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {

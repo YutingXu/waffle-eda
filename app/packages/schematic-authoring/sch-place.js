@@ -194,7 +194,7 @@ globalThis.WaffleSchPlace = (() => {
 
   // ------------------------------------------------------------------ turn and mirror
   // `by` is degrees clockwise, or "x" / "y" to mirror about the vertical / horizontal line through the centre.
-  const norm = a => ((Math.round(a) % 360) + 360) % 360, r6 = v => +v.toFixed(6);
+  const r6 = v => +v.toFixed(6), norm = a => r6((a % 360 + 360) % 360) % 360;
   const pointMap = (by, [cx, cy]) => by === "x" ? ([x, y]) => [r6(2 * cx - x), y] : by === "y" ? ([x, y]) => [x, r6(2 * cy - y)]
     : ([x, y]) => {const q = Waffle.rotate([x - cx, y - cy], by); return [r6(cx + q[0]), r6(cy + q[1])];};
   // The angle of what points along +x at 0°.
@@ -204,11 +204,17 @@ globalThis.WaffleSchPlace = (() => {
   const powerDirection = (d, by) => [0, 90, 180, 270].findIndex(a => a === norm(-turned(-90 * d, by)));
   const SIDES = ["right", "bottom", "left", "top"], sideOf = (side, by) => SIDES[turned(90 * SIDES.indexOf(side), by) / 90];
   const setAngle = (i, angle) => {if (norm(i.angle || 0) !== angle) i.angle = angle;};
+  // Why an object cannot turn by `by`, or "".
+  function stays(i, by) {
+    const S = globalThis.WaffleSchObjects;
+    if (typeof by !== "number") return "";
+    if (by % 90 && i.kind !== "part") return "only components turn by other than 90°";
+    return !S?.upright(i) ? "" : i.kind === "image" ? "an embedded image can't turn" : S.isFrame(i) ? "a frame can't turn" : "a text frame can't turn";
+  }
   // Turns or mirrors one object, its points mapped by `to`; returns what it could not do.
   function transformItem(i, by, to) {
-    const S = globalThis.WaffleSchObjects, turn = typeof by === "number";
-    if (turn && by % 90 && i.kind !== "part") return "only components turn by other than 90°";
-    if (turn && S?.upright(i)) return i.kind === "image" ? "an embedded image can't turn" : S.isFrame(i) ? "a frame can't turn" : "a text frame can't turn";
+    const S = globalThis.WaffleSchObjects, turn = typeof by === "number", why = stays(i, by);
+    if (why) return why;
     if (i.points) {
       const o = to([0, 0]), along = v => to(v).map((n, k) => r6(n - o[k]));
       i.points = i.points.map(to);
@@ -265,42 +271,78 @@ globalThis.WaffleSchPlace = (() => {
     return best[0];
   }
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
-  // Turns or mirrors the objects among `ids` as one group about `pivot` (default: centreOf). Wires that are not among
-  // them keep their ends on what moved, and a net tag alone on a pin goes with it. Nothing changes when a net
-  // would (refused says why). Locked objects stay. split:true lets a lone part cut a wire it lands across.
+  // What puts an object at `pose` ({x, y, angle, mirror}; what is left out stays): its turns about its own origin, the
+  // mirror first, and where the origin goes.
+  function posing(i, pose) {
+    const origin = WaffleEditSelection.originOf(i);
+    const was = i.kind === "offsheet" ? Waffle.offsheetAngle(i) : i.angle || 0, flips = "mirror" in pose && !!pose.mirror !== !!i.mirror;
+    const axis = norm(was) % 180 === 90 ? "y" : "x", by = norm((pose.angle ?? was) - (flips ? partAngle(was, axis) : was));
+    return {turns:[flips && axis, by].map(by => by ? {by, to:pointMap(by, origin)} : null), at:[pose.x ?? origin[0], pose.y ?? origin[1]]};
+  }
+  // The one way objects turn, mirror or take a typed place on a sheet. `by` turns or mirrors the objects among `ids`
+  // as one group about `pivot` (default: centreOf); a Map of id -> pose (posing) gives each object its own instead
+  // (stay: id -> why it cannot take it), and a frame that moves takes its contents.
+  // Wires that are not among the objects keep their ends on what moved, and a net tag alone on a pin goes with it.
+  // Nothing changes when a net would (refused says why), but a lone part without connections that gets a place on a
+  // wire in line goes into it, as one dropped there does (inserted). Locked objects stay unless includeLocked.
+  // split:true lets a lone part cut a wire it lands across; false keeps every wire whole.
   // trial:true leaves the sheet as it was, for apply(touched) to carry out.
-  // -> {items: the objects that change, kept: why others do not, refused, wired: what the wire finish changed, apply}
-  function transformItems(doc, defs, ids, by, pivot, touched, {split = false, trial = false, query = null} = {}) {
-    const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), wired = [];
-    const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), items = chosen.filter(i => !i.locked);
+  // -> {items: the objects that change, kept: why others do not, stay, refused, wired: what the wire finish changed, inserted, apply}
+  function transformItems(doc, defs, ids, by, pivot, touched, {split = /** @type {boolean | null} */ (null), trial = false, query = null, includeLocked = false} = {}) {
+    const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), stay = new Map(), wired = [];
+    const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), poses = by instanceof Map ? new Map() : null;
+    let items = chosen.filter(i => includeLocked || !i.locked);
     if (items.length < chosen.length) kept.add("locked objects stay");
-    const result = {items:[], kept, refused:"", wired, apply(touched) {}};
+    if (poses) {
+      for (const i of items) {
+        const pose = posing(i, by.get(i.id)), why = stays(i, pose.turns[1]?.by);
+        if (why) stay.set(i.id, why); else poses.set(i, pose);
+      }
+      items = [...poses.keys()];
+    }
+    const result = {items:[], kept, stay, refused:"", wired, inserted:null, apply(touched) {}};
     if (!items.length) return result;
-    const to = pointMap(by, pivot || centreOf(doc, items, by)), before = items.map(i => ({...i}));
-    const routes = {};
-    let session, beforePolys, count = -1;
+    const before = items.map(i => ({...i})), all = poses && [...poses.values()], routes = {};
+    const group = poses ? null : {by, to:pointMap(by, pivot || centreOf(doc, items, by))};
+    const shift = i => {const origin = WaffleEditSelection.originOf(i); return poses.get(i).at.map((v, k) => r6(v - origin[k]));};
+    const together = !poses || items.length === 1 || all.every(p => !p.turns.some(Boolean)) && new Set(items.map(i => shift(i) + "")).size === 1;
+    const lone = poses && split == null && items.length === 1 && !!WE?.loose?.(doc, defs, items[0]);
+    let session, beforePolys, count = -1, insert = false;
     // A net tag where a wire ends on the pin stays, unless that would change a net.
     for (const wiredTags of [false, true]) {
-      const tags = items.flatMap(i => i.kind === "part" ? A.pinTags(doc, defs, i, set, query, wiredTags) : []);
-      if (tags.length === count) break;
-      count = tags.length;
-      session = WaffleEditSelection.translation(doc, defs, [...items, ...tags], {frameOnly:true, query, routes});
+      const tags = new Map(items.flatMap(i => i.kind === "part" ? A.pinTags(doc, defs, i, set, query, wiredTags).map(t => [t, i]) : []));
+      if (tags.size === count) break;
+      count = tags.size;
+      session = WaffleEditSelection.translation(doc, defs, [...items, ...tags.keys()], {frameOnly:!poses, apart:!together, query, routes});
       beforePolys = WE?.wireSnapshot?.(doc, defs, session.affected, query) || [];
-      session.turn(i => {
-        if (tags.includes(i)) [i.x, i.y] = to([i.x, i.y]);
-        else {const why = transformItem(i, by, to); if (why) kept.add(why);}
-      }, to);
-      result.refused = session.conflict({joins:split});
+      const turn = find => session.turn(i => {
+        const t = find(i);
+        if (!t) return;
+        if (tags.has(i)) [i.x, i.y] = t.to([i.x, i.y]);
+        else {const why = transformItem(i, t.by, t.to); if (why) kept.add(why);}
+      }, (at, i) => find(i)?.to(at) ?? at);
+      if (poses) {
+        // Wires between the pins of what moves as one go along with it.
+        const leader = i => poses.has(i) ? i : tags.get(i) || (together ? items[0] : null);
+        for (const n of [0, 1]) if (all.some(p => p.turns[n])) turn(i => poses.get(leader(i))?.turns[n]);
+        const steps = new Map(items.map(i => [i, shift(i)]));
+        session.apply(i => steps.get(leader(i)));
+      } else turn(() => group);
+      result.refused = session.conflict({joins:!!split});
+      insert = lone && session.landed && !session.conflict({joins:true}) && WE.inserts(doc, defs, session.affected, beforePolys);
+      if (insert) result.refused = "";
       if (!result.refused) break;
       session.restore();
     }
     if (result.refused) return result;
+    if (poses) for (const [i, p] of poses) if (!i.points) [i.x, i.y] = p.at;
     result.items = items.filter((i, n) => differs(before[n], i));
     result.apply = touched => {
       if (trial) session.settle();
       session.finish();
       const changed = [...result.items, ...session.affected.filter(i => !items.includes(i))];
-      wired.push(...WE?.finish?.(doc, defs, changed, {allowSplit:split && items.length === 1, forceSplit:split, beforePolys, query}) || []);
+      wired.push(...WE?.finish?.(doc, defs, changed, {allowSplit:(!!split || insert) && items.length === 1, forceSplit:!!split, beforePolys, query}) || []);
+      result.inserted = wired.find(i => i.kind === "part") || null;
       for (const item of [...changed, ...wired]) touched?.add(item);
     };
     if (trial) session.restore(); else result.apply(touched);
