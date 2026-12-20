@@ -1217,14 +1217,19 @@ globalThis.WaffleSchObjects = (() => {
     return WaffleLazy.need("WaffleSchObjectTools").then(t => (!target || c.doc() === doc) && t.command(a, c, target));
   }
   const click = p => T()?.click(p), preview = p => T()?.preview(p) ?? null, finish = () => T()?.finish() ?? false;
-  const rotate = step => T()?.rotate(step) ?? false, cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;
+  const cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;
   const descend = (symbol, entry, c) => command("sch-hierarchy-down", c, {symbol, entry}).catch(e=>c.info(e.message));
   const toolHost = {el, button, descend, grid:GRID};
   const rotatable = i => (i?.kind==="image" && !!i.asset) || ["power", "port", "offsheet", "busentry", "directive", "label", "netlabel"].includes(i?.kind);
-  function rotateItem(i, step) {
-    if (i.kind === "power") i.direction = ((i.direction || 0) + (step < 0 ? 1 : 3)) % 4;
-    else i.angle = ((i.angle || 0) + (step < 0 ? 270 : 90)) % 360;
-  }
+  // Text frames and embedded images can't turn.
+  const upright = i => i.kind === "textframe" || i.kind === "image" && !i.asset;
+  // Whether a quarter turn of `items` changes anything (WaffleSchPlace.transformItems): a lone junction or No ERC
+  // marker has no direction.
+  const turnable = items => {
+    const free = items.filter(i => !upright(i));
+    return free.length > 1 || free.some(i => i.kind === "part" || rotatable(i) || !!i.points || Number.isFinite(i.w));
+  };
+  const floatingTurns = () => {const mode = floating()?.mode; return rotatable({kind:mode === "text" ? "label" : mode});};
   // Double-click: a sheet symbol (or one of its entries) opens the child sheet; a port on a
   // child sheet goes up to the parent's matching entry.
   function dblclick(item, p, c) {
@@ -1271,7 +1276,7 @@ globalThis.WaffleSchObjects = (() => {
   return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
-    fitSymbol, syncEntries, handles, command, click, preview, finish, rotate, rotatable, rotateItem, cancel, active, dblclick, inspector,
+    fitSymbol, syncEntries, handles, command, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
@@ -1292,8 +1297,8 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
   N?.menuItem("design", "sch-sheet-template", "Sheet template…", opt());
   try {
     const K = globalThis.WaffleKeymap;
-    for (const [cmd, category, title] of [
-      [id, "Place", "Place No ERC on unused pins (selected parts or sheet)"],
+    for (const [cmd, category, title, edits] of [
+      [id, "Place", "Place No ERC on unused pins (selected parts or sheet)", "document"],
       ["sch-directive-netclass", "Place", "Place Net Class directive"],
       ["sch-directive-diffpair", "Place", "Place Differential Pair directive"],
       ["sch-directive-rule", "Place", "Place PCB Rule directive"],
@@ -1307,7 +1312,7 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
       ["sch-move-detach", "Edit", "Move selection without dragging attached wires"],
       ["sch-parameter-manager", "Tools", "Parameter Manager (project-wide)"],
       ["sch-sheet-template", "Design", "Sheet templates and title block"]
-    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category});
+    ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits});
   } catch {}
   N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

@@ -405,7 +405,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["WaffleNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["WaffleWireEdit"]}, "route", "junction", "split-wire");
-  on(["WaffleCrossProbe", "WaffleContextMenu"], "select-net", "highlight-net", "net-properties", "delete-net-copper");
+  on(["WaffleCrossProbe", "WaffleContextMenu"], "select-net", "highlight-net", "net-properties");
+  on(["WaffleCrossProbe", "WaffleContextMenu", "WaffleAltiumKeys"], "delete-net-copper");
   on(["WaffleContextMenu"], "drc-fix", "drc-explain", "drc-ignore", "drc-waive", "close-project", "add-existing", "reveal-project");
   on(["WaffleInputDiagnostics"],"input-diagnostics");
   on(["WaffleFrameMonitor"],"frame-monitor");
@@ -567,7 +568,7 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["WaffleDesignatorPlan"]}, "designators-place");
   on(["WafflePalette"], "command-palette", "goto-object", "goto-location");
   on(["WaffleKeymapEditor"], "keyboard-shortcuts");
-  on(["WaffleAltiumKeys"], "net-click", "highlight-filter-clear", "select-net-pick", "move-selection", "drag-object", "board-properties", "layer-next", "layer-prev",
+  on(["WaffleAltiumKeys"], "net-click", "highlight-filter-clear", "select-net-pick", "move-selection", "drag-object", "board-properties",
     "layer-signal-next", "delete-pick", "select-inside", "select-outside", "unroute-all", "unroute-connection", "unroute-component", "unroute-room", "route-width-pick", "route-via-pick");
   // Altium chords part 2, split-pane tab strips (loaded on split), Design › Simulate.
   register("WaffleAltiumTools", {scripts: ["packages/schematic-authoring/altium-tools.js"], css: ["packages/schematic-authoring/altium-tools.css"], deps: ["WaffleAltiumKeys", "WaffleGuides"]},
@@ -688,7 +689,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleParameterManager", {scripts: ["packages/schematic-authoring/parameter-manager.js"], css: ["shell/ui/spreadsheet.css", "packages/schematic-authoring/parameter-manager.css"], deps: ["WaffleUIKit", "WaffleWindowedTable"]}, ["sch-parameter-manager"]);
   register("WaffleAutoWire", {scripts: ["packages/schematic-authoring/auto-wire.js"], deps: ["WaffleWireEdit"]}, ["sch-auto-wire"]);
   register("WaffleSchTemplates", {scripts: ["packages/schematic-authoring/sch-templates.js"], css: ["shell/ui/spreadsheet.css"], deps: ["WaffleUIKit"]}, ["sch-sheet-template"]);
-  register("WaffleSchPlace", {scripts: ["packages/schematic-authoring/sch-place.js"], css: ["packages/schematic-authoring/sch-place.css"], deps: ["WaffleWireEdit"]});
+  register("WaffleSchPlace", {scripts: ["packages/schematic-authoring/sch-place.js"], css: ["packages/schematic-authoring/sch-place.css"], deps: ["WaffleAutoWire"]});
   register("WafflePasteSpecial", {scripts: ["packages/editor-tools/paste-special.js"], css: ["packages/schematic-authoring/sch-place.css"], deps: ["WaffleSchPlace"]}, ["sch-smart-paste"]);
   on(["WaffleAltiumKeys"], "sch-move-detach");
 
@@ -978,10 +979,10 @@ globalThis.WaffleLazy = (() => {
     WaffleMultichannel: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
       ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
     WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"]],
-    WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb"],
-      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb"]],
-    WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
-      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"]),
+    WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb", "document"],
+      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb", "document"]],
+    WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F", "document"], ["rooms-lock", "Lock or unlock rooms", null, "document"],
+      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null, "document"]].map(([id, t, k, edits]) => ["rooms:" + id, id, t, "Design", k, "pcb", edits]),
     WafflePCBAnnotate: [["pcb-annotate", "pcb-annotate", "Positional re-annotate PCB…", "Tools", null, "pcb"],
       ["board-channel-overrides", "board-channel-overrides", "Board-level channel designators…", "Tools", null]]
   };
@@ -1035,8 +1036,8 @@ globalThis.WaffleLazy = (() => {
     if (!K?.registerCommand) return;
     for (const [name, list] of Object.entries(COMMANDS)) {
       if (globalThis[name] != null) continue;
-      for (const [id, action, title, category, key, when] of list) {
-        try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
+      for (const [id, action, title, category, key, when, edits] of list) {
+        try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
       }
     }
     for (const [id, title, category, keys, focus, extra] of LIST_COMMANDS) {
