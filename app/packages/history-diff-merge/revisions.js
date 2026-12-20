@@ -544,8 +544,10 @@ globalThis.WaffleRevisions = (() => {
     }
     if (list(p).length >= LIMIT.revisions) fail("A project keeps at most " + LIMIT.revisions + " revisions. The edits can't be kept as a draft.");
     const w = working(p), ids = new Set([...list(p).map(r => r.id), ...(w?.id ? [w.id] : [])]);
-    const own = !!record?.id && !ids.has(record.id), label = str(record?.letter) && !labels(p).includes(record.letter.trim().toUpperCase());
-    const rec = {id: own ? record.id : newId(), letter: label ? record.letter : nextLetter(p), status: "draft", date: own && record.date || today(date)};
+    // (A label is stored as every writer stores it: normalizeLetter.)
+    const wanted = str(record?.letter) ? normalizeLetter(record.letter) : "", own = !!record?.id && !ids.has(record.id);
+    const label = !!wanted && !labels(p).some(l => normalizeLetter(l) === wanted);
+    const rec = {id: own ? record.id : newId(), letter: label ? wanted : nextLetter(p), status: "draft", date: own && record.date || today(date)};
     if (clean(record?.notes)) rec.notes = record.notes;
     if (own) { if (record.from) rec.from = record.from; if (record.fromId) rec.fromId = record.fromId; }
     else if (record?.letter) { rec.from = record.letter; if (record.id) rec.fromId = record.id; }

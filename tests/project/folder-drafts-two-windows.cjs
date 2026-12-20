@@ -438,11 +438,16 @@ async function scenarios() {
     await OPS.deliver(three);
     assert.equal(RV.working(three.session.project).letter, "A", "window 3 keeps its draft: the folder holds no copy of what it did not read");
     await assert.rejects(() => three.session.save({all: true}), /Save a copy/);
+    // It does not open a document it never read: the folder's is another draft's now (P2, confirmation review).
+    const unread = one.session.project.documents.find(d => d.kind !== "pcb"); // (window 3 never read it)
+    await assert.rejects(() => three.session.ensureDocument(unread.id, {purpose: "test"}), /was not opened in this window/);
     const copy = await three.session.copyTo("Copy.waffle");
     assert.ok(copy.plan.some(e => e.path === "Copy.waffle"), "the copy is written");
     const kept = RV.list(three.session.project).find(r => r.status === "draft" && tagsOf(RV.designOf(three.session.project, r.id)).has("tag-3-201"));
     assert.ok(kept, "the copy holds window 3's edit, kept as a draft");
-    assert.match(three.messages.at(-1) || "", /had not read/);
+    const keptDesign = RV.designOf(three.session.project, kept.id);
+    assert.deepEqual(keptDesign.documents.map(d => d.kind), ["pcb"], "the kept draft holds only what window 3 read: no other draft's schematic");
+    assert.match(three.messages.at(-1) || "", /had not opened .*so the kept draft does not include it/);
     await two.session.close();
   }
 }

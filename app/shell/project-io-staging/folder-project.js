@@ -375,6 +375,13 @@ globalThis.WaffleFolderProject = (() => {
     }
     async function hydrateWithin(reader, id, purpose, signal, seen = new Set()) {
       check(signal); check(readAbort.signal);
+      // A window that kept its draft (switchedAway) does not open a document it has not read: the folder's file is
+      // another draft's now, and would show under this draft's label.
+      if (switchedAway && !owners.has(id)) {
+        const name = [...membership.values()].find(ref => ref.id === id)?.name ?? "This document";
+        throw Error(name + " was not opened in this window before another window changed the project, so it can't be shown as part of Rev " +
+          switchedAway.here + ". Use Save a copy to keep your edits, then open the project again.");
+      }
       if (owners.has(id)) {
         if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
@@ -1492,7 +1499,8 @@ globalThis.WaffleFolderProject = (() => {
     // saved, Undo stops there, and one message says what happened and where each piece of its work went. A window that
     // cannot plan its unsaved edits (a document not read yet) keeps its state and will not save over the folder's
     // (switchedAway): Save a copy keeps the edits.
-    let switchedAway = null, savedWorking = null, heldChunks = null, saveAgain = false, followAnyway = false, takenFromFolder = [];
+    let switchedAway = null, savedWorking = null, heldChunks = null, saveAgain = false, followAnyway = false, leftOut = [];
+    const nameOf = path => [...membership.values()].find(ref => ref.path === path)?.name ?? path;
     // (Key order aside: records read back from a manifest and made here list their fields in different orders.)
     const stable = v => JSON.stringify(v ?? null, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
     const differs = (a, b) => stable(a) !== stable(b);
@@ -1526,15 +1534,17 @@ globalThis.WaffleFolderProject = (() => {
       let files = null, unplanned = null;
       if (edited && (!here || here.status === "draft")) {
         try { files = await designFiles({}, {unread: async paths => {
-          const copy = await folderCopy(reader, record, here?.id), out = {};
-          for (const path of paths) if (copy?.has(path)) out[path] = {bytes: copy.get(path)};
-          // (Save a copy from a window that kept its draft: what it never read is the folder's as it is now.)
-          if (followAnyway) for (const path of paths) if (!out[path]) { const [read] = await reader.read([path]); if (read) { out[path] = read; takenFromFolder.push(path); } }
-          return out;
+          const copy = await folderCopy(reader, record, here?.id), files = {};
+          for (const path of paths) if (copy?.has(path)) files[path] = {bytes: copy.get(path)};
+          // (Save a copy from a window that kept its draft: what it never read of it is nowhere now, and the folder's
+          // file of that name is another draft's: the kept draft leaves it out, and the message says so.)
+          const omit = followAnyway ? paths.filter(path => !files[path]) : [];
+          leftOut.push(...omit.map(nameOf));
+          return {files, omit};
         }}); }
         catch (error) { /* silent: probe (a document not read yet: this window keeps its state instead, said below) */ unplanned = error; }
         if (!files) {
-          switchedAway = {letter: there?.letter ?? "?"};
+          switchedAway = {letter: there?.letter ?? "?", here: here?.letter ?? "?"};
           notify("diagnostic",{path:manifestPath,message:"Another window " + (there?.letter ? "opened Rev " + there.letter + " and saved" : "saved the project") +
             ". This window still shows " + (here ? "Rev " + here.letter : "its design") + " with your unsaved edits, and will not save over the project: use Save a copy to keep them." +
             (unplanned?.message ? " (" + unplanned.message + ")" : "")});
@@ -1658,8 +1668,10 @@ globalThis.WaffleFolderProject = (() => {
             // Revisions or an open draft this window holds that the folder does not are this window's to save.
             if (differs(project.revisions || [], folderRevisions) || differs(project.revision ?? null, savedWorking)) sharedEdit = {value:projectSettings(project),seq:++editSeq};
             else if (merging) sharedEdit = null;
-            if (gone.length) outcome.notes.push("The saved project no longer has Rev " + gone.map(r => r.letter).join(", Rev ") +
-              " (changed outside Waffle). " + (gone.length === 1 ? "It is" : "They are") + " gone from this window too.");
+            // (In a follow, said in its message: another window deleted it.)
+            if (gone.length && switched) switched.gone = gone;
+            else if (gone.length) outcome.notes.push("The saved project no longer has Rev " + gone.map(r => r.letter).join(", Rev ") +
+              " (removed in another window or outside Waffle). " + (gone.length === 1 ? "It is" : "They are") + " gone from this window too.");
             notify("loaded",{kind:"project",purpose:"disk"});
             outcome.read = true;
         }
@@ -1722,13 +1734,16 @@ globalThis.WaffleFolderProject = (() => {
         " and saved. This window now shows Rev " + there.letter + ".";
       if (open) said.unshift("Your unsaved edits" + (switched.here ? " to Rev " + switched.here.letter : "") +
         (open.letter === switched.here?.letter ? " are kept in that draft, parked." : " are kept as a new draft, Rev " + open.letter + "."));
-      for (const k of switched.kept || []) said.push("Your " + (k.entry.status === "draft" ? "draft" : "revision") + " Rev " + k.was + (k.entry.letter === k.was ? " is kept." : " is kept as Rev " + k.entry.letter + "."));
+      for (const k of switched.kept || []) said.push("Your " + (k.entry.status === "draft" ? "draft" : "revision") + " Rev " + k.was + (k.entry.letter === k.was ? " is kept." :
+        " is kept as Rev " + k.entry.letter + " (the Rev " + k.was + " in the list is the other window's)."));
+      if (switched.gone?.length) said.push("Another window deleted Rev " + switched.gone.map(r => r.letter).join(", Rev ") + ", so " + (switched.gone.length === 1 ? "it is" : "they are") + " gone here too.");
       const undone = {delete: x => "Rev " + x.letter + " is back: deleting it here was not saved.", relabel: x => "Rev " + x.letter + " keeps its saved label: the new label here was not saved.",
         "status change": x => "Rev " + x.letter + " keeps its saved status: the change here was not saved."};
       for (const x of switched.dropped || []) said.push(undone[x.what](x));
       if (saveAgain && (open || switched.kept?.length)) said.push("Save again to keep them in the project.");
-      if (takenFromFolder.length) said.push("This window had not read " + takenFromFolder.join(", ") + ": the kept draft has the folder's version of " + (takenFromFolder.length === 1 ? "it." : "them."));
-      takenFromFolder = [];
+      if (leftOut.length) said.push("This window had not opened " + leftOut.join(", ") + ", and the project no longer has " +
+"its copy from your draft, so the kept draft does not include " + (leftOut.length === 1 ? "it." : "them."));
+      leftOut = [];
       saveAgain = false;
       notify("revision-switched",{opened:there?.letter ?? null,from:switched.here?.letter ?? null,kept:open?.letter ?? null,message:[event,...said].join(" ")});
     }
@@ -1874,11 +1889,14 @@ globalThis.WaffleFolderProject = (() => {
         result = await worker.run("designFiles",message);
         if (result.missing) throw Error("A document of this project could not be read: " + result.missing[0] + ".");
       }
-      // (Members this window has not read: from unread(paths), a revision's copy of them, when the caller has one.)
+      // (Members this window has not read: from unread(paths), a revision's copy of them, when the caller has one; or
+      // left out, those unread(paths) names in omit.)
       if (result.unread) {
-        const given = unread ? await unread(result.unread) : null;
-        if (!given || result.unread.some(path => !given[path])) throw Error("Read the whole project before freezing it: " + result.unread[0] + " is not read yet.");
-        result = await worker.run("designFiles",{...message,unread:given});
+        const {files: given = {}, omit = []} = (unread ? await unread(result.unread) : null) || {};
+        const missing = result.unread.filter(path => !given[path] && !omit.includes(path));
+        if (missing.length) throw Error(nameOf(missing[0]) + " is not read in this window yet.");
+        const ids = [...membership.values()].filter(ref => omit.includes(ref.path)).map(ref => ref.id);
+        result = await worker.run("designFiles",{...message,unread:given,omit:ids});
         if (result.unread || result.missing) throw Error("A document of this project could not be read: " + (result.unread || result.missing)[0] + ".");
       }
       return {manifestPath:result.manifestPath,files:result.files.map(f => ({path:f.path,bytes:f.bytes})),payloads:result.payloads};

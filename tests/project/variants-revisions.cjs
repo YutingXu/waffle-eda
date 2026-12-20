@@ -386,6 +386,32 @@ require("../support/async-suite.cjs")(async () => {
       P.applyChecked(draft, proposal, {validate: A.validate});
       assert.ok(same(RV.designOf(draft, draft.revision.letter), released));
     }
+    // A parked draft released by its status alone (no release time, no checks, a frozen copy that still says Draft) is
+    // refused; its complete release (freezeEntry) is accepted.
+    {
+      const base = A.clone(p);
+      RV.newFrom(base, null, {date}); RV.newFrom(base, null, {date}); // a parked draft and an open one
+      const parked = RV.list(base).find(r => r.status === "draft");
+      assert.ok(parked, "a parked draft");
+      const flipped = A.clone(base); RV.find(flipped, parked.id).status = "released";
+      assert.throws(() => P.applyChecked(A.clone(base), P.build(base, flipped).proposal, {validate: A.validate}), /frozen copy is not released/);
+      const whole = A.clone(base); RV.freezeEntry(whole, parked.id, {date});
+      const q = A.clone(base);
+      P.applyChecked(q, P.build(base, whole).proposal, {validate: A.validate});
+      assert.equal(RV.find(q, parked.id).status, "released");
+      assert.equal(RV.designOf(q, parked.id).revision.status, "released", "its frozen copy says released");
+    }
+    // A kept draft's free label is stored as every writer stores it ("z " is Rev Z), and a design the project already
+    // holds is not kept again.
+    {
+      const q = A.clone(p);
+      RV.newFrom(q, null, {date});
+      q.documents[0].name += " kept";
+      const files = WaffleFormat2Model.revisionFiles(RV.frozenDesign(q, date));
+      const kept = RV.keepDraft(q, files, {record: {letter: "z "}});
+      assert.equal(kept.letter, "Z");
+      assert.equal(RV.keepDraft(q, files, {record: {letter: "y"}}), null, "the same design is not kept twice");
+    }
     // Deleting just the snapshot of a release would leave the same unreadable, locked project.
     {
       const draft = A.clone(p), broken = A.clone(p);
