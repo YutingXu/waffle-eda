@@ -425,6 +425,12 @@ globalThis.WaffleRevisions = (() => {
   // The rule every writer keeps (proposals, MCP, the app's save, the folder writer): a frozen revision (released,
   // obsolete, or a status from a newer Waffle) is never deleted and never changes, except its status between released
   // and obsolete. before, after: revision lists. New revisions come from freeze; this does not judge them.
+  // The letters of the revisions an edit releases (released or obsolete in after, not before): an edit that makes one
+  // seals Undo (editor.js sealHistory), so its confirmation says so first (revisions-ui.js sealWarning).
+  function releasesAdded(before, after) {
+    const frozen = new Set((Array.isArray(before) ? before : []).filter(r => plain(r) && r.status !== "draft").map(r => r.id));
+    return (Array.isArray(after) ? after : []).filter(r => plain(r) && r.status !== "draft" && !frozen.has(r.id)).map(r => String(r.letter));
+  }
   function checkHistory(before, after) {
     const now = new Map((Array.isArray(after) ? after : []).filter(plain).map(r => [r.id, r]));
     for (const r of Array.isArray(before) ? before : []) {
@@ -679,7 +685,7 @@ globalThis.WaffleRevisions = (() => {
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;

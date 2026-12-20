@@ -250,6 +250,24 @@ require("../support/async-suite.cjs")(async () => {
       assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /protected field/, field);
     }
   }
+  // An edit that releases a revision seals Undo, so a proposal, a merge or a restore that would make one says so in its
+  // confirmation first: each finds the letters it releases (fourth review of #577, P3).
+  {
+    require(require("../support/app-source-paths.cjs").appFile("proposal.js"));
+    require(require("../support/app-source-paths.cjs").appFile("history-edits.js"));
+    const P = globalThis.WaffleProposal, H = globalThis.WaffleHistoryEdits;
+    const before = A.clone(p), after = A.clone(p), released = after.revisions.find(r => r.status === "released");
+    assert.ok(released, "the fixture holds a released revision");
+    after.revisions.push({...A.clone(released), id: "rev-merged", letter: "M"});
+    assert.deepEqual(RV.releasesAdded(before.revisions, after.revisions), ["M"]);
+    assert.deepEqual(RV.releasesAdded(after.revisions, after.revisions), [], "nothing new, nothing sealed");
+    assert.deepEqual(RV.releasesAdded(before.revisions, [...before.revisions, {...A.clone(released), id: "d", letter: "N", status: "draft"}]), [], "a draft seals nothing");
+    const proposal = {format: "atrium-ai", version: 2, project: before.name, ops: P.diff(before, after)};
+    assert.deepEqual(P.releasesAdded(before, proposal), ["M"], "a proposal that brings it");
+    assert.deepEqual(P.releasesAdded(before, proposal, []), [], "unless that change is left out");
+    assert.deepEqual(H.releasesAdded(before, H.plan(before, after)), ["M"], "a restore that brings it");
+    assert.deepEqual(H.releasesAdded(before, H.plan(before, before)), []);
+  }
   // A native line longer than a chunk may be (a 9 Mi-character line): stored as pieces, read back as the line, and the
   // store stays valid and packs (third review of #577).
   {
