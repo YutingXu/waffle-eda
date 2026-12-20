@@ -1699,6 +1699,7 @@ globalThis.Waffle = (() => {
     }
     tags.forEach(carry);
     const carried = new Set((wires || []).filter(t => tagKinds.has(t.kind) && carry(t)));
+    locks.automatic("attached", [...sessions, ...implicitMoves].map(s => s.wire));
     for (const m of implicitMoves) m.wire.points = [m.to.slice(), m.to.slice()];
     const route = lead => {
       edges?.apply(p => moved.get(pointKey(p)), lead);

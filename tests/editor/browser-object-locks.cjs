@@ -16,7 +16,9 @@ const UNSAID = new Set(["cut", "autoplace-proposal", "diffpair-retrace", "route-
 // With some of the selection locked, these change the rest (or work on one object of it, here an unlocked one:
 // swap-library, polygon-subtract). Every other action changes nothing.
 const SKIPS = {pcb: new Set(["arrange-board", "autoplace-proposal", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
-  "swap-library", "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-grid", "spacing-h-less", "spacing-v-less", "spacing-v-more", "swap-library"])};
+  "swap-library", "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-grid", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more", "swap-library"])};
+// The locked wire on the pin of a part that these move follows it (Waffle.locks.AUTOMATIC, attached).
+const FOLLOWS = {"spacing-h-more": ["w1"]};
 
 const def = (id, prefix) => ({id, name: prefix, category: prefix, prefix, value: "1k",
   symbol: {pins: [{number: "1", name: "1", x: -5.08, y: 0}, {number: "2", name: "2", x: 5.08, y: 0}], shapes: [{kind: "path", points: [[-2.54, -1], [2.54, -1], [2.54, 1], [-2.54, 1]], closed: true}]},
@@ -141,7 +143,7 @@ async function everyAction(browser, kind) {
       if (AUTOMATIC.has(action)) continue;
       const mixed = await run(action, some);
       if (!mixed) continue;
-      const broken = mixed.changed.filter(id => some.includes(id));
+      const broken = mixed.changed.filter(id => some.includes(id) && !(kind === "schematic" && FOLLOWS[action]?.includes(id)));
       if (broken.length) faults.push(action + " with some locked changed " + broken.join(", "));
       if (mixed.changed.length) { skipping.add(action); if (mixed.steps !== 1 || !mixed.undone) faults.push(action + " with some locked made " + mixed.steps + " undo steps" + (mixed.steps === 1 ? ", and undo left changes" : "")); }
       else if (/unlock in Inspector/.test(mixed.said) && (mixed.steps || mixed.edits)) faults.push(action + " with some locked was refused and made " + mixed.steps + " undo steps, " + mixed.edits + " edits");
@@ -202,6 +204,20 @@ async function journeys(browser) {
     wire = await item("w1");
     assert.deepEqual([wire.locked, wire.points.at(-1)[1]], [true, (await item("p2")).y], "a locked wire stays on the pin of a part that moves");
     assert.ok(wire.points.at(-1)[1] > 30);
+    // The same with commands that move, turn and mirror the part. (A locked net tag stays, with a wire back to the pin.)
+    const tagged = [part("p1", "R1", 25.4, 25.4), part("p2", "R2", 55.88, 50.8), {id: "w", kind: "wire", points: [[20.32, 25.4], [10.16, 25.4]]}, {id: "n", kind: "netlabel", x: 30.48, y: 25.4, text: "N"}];
+    for (const [action, select] of [["align-right", ["p1", "p2"]], ["rotate", ["p1"]], ["mirror-x", ["p1"]]]) {
+      const ended = [];
+      for (const locked of [[], ["w", "n"]]) {
+        await page.evaluate(a => lockTest.open(...a), ["schematic", tagged, locked, select]);
+        await act(action); await page.waitForTimeout(200);
+        ended.push((await state()).items.map(({locked: _, ...i}) => i));
+      }
+      const [free, held] = ended;
+      assert.notDeepEqual(free[2].points, tagged[2].points, action + " moves the wire on the part's pin");
+      assert.deepEqual(held.slice(0, 3), free.slice(0, 3), action + ": a locked wire stays on the pin of a part that moves");
+      assert.deepEqual([held[3].x, held[3].y], [30.48, 25.4], action + ": a locked net tag does not move");
+    }
     await start("schematic", ["p1", "w1"], ["p1"]);
     await drag([25.4, 24.4], [25.4, 34.56]);
     assert.deepEqual([(await item("p1")).y, (await item("w1")).points], [25.4, ITEMS.schematic[3].points], "a locked part does not drag");
