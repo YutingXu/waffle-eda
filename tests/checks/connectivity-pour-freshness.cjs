@@ -319,4 +319,27 @@ for (const kind of ["signal", "tag"]) {
   });
 }
 
+// A pass over a board whose islands read nothing new since the last pass published (a second reader of the
+// same board: the ratsnest and the short check) takes that result; one read differently, or after an edit or a
+// refill, assembles the islands again and equals the full sweep.
+fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) => {
+  const L = WaffleConnectivityLive, pass = options => { const w = L.stages(board, defs, U, undefined, options); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+  const full = () => semantic(C.inspectFull(board, defs)), a = pass({project});
+  assert.equal(pass({project}), a, "a second reader of the same board takes the published result");
+  assert.deepEqual(semantic(a), full());
+  const plain = pass(undefined);
+  assert.notEqual(plain, a, "read without the project, the islands are assembled again");
+  assert.notEqual(pass({project}), a, "and again with it");
+  const b = pass({project});
+  edit("Move a via", () => { board.items.find(i => i.id === "b").x += 3; });
+  const c = pass({project});
+  assert.notEqual(c, b);
+  assert.deepEqual(semantic(c), full(), "after an edit");
+  edit("Refill", () => { P.apply(board, defs, {project}); });
+  const d = pass({project});
+  assert.notEqual(d, c);
+  assert.deepEqual(semantic(d), full(), "after a refill");
+  assert.equal(pass({project}), d);
+});
+
 console.log("PASS pour connectivity through rule, signal, room membership and hierarchy edits, undo and redo");
