@@ -477,7 +477,7 @@ globalThis.WaffleGuides = (() => {
     if (!moved) return "Nothing moved: " + why + ".";
     const names = [...new Set(left)].map(id => doc.items.find(i => i.id === id)).map(i => i.ref || i.text || i.name || "a " + i.kind);
     const stay = names.length > 3 ? names.slice(0, 3).join(", ") + " and " + (names.length - 3) + " more" : names.join(", ");
-    return moved + (moved === 1 ? " object moved" : " objects moved") + (stay ? ", " + stay + " left in place: " + why + "." : "") + (dropped ? ". " + A.lostMeanders(dropped) : "");
+    return moved + (moved === 1 ? " object moved" : " objects moved") + (stay ? ", " + stay + " left in place: " + why + "." : "") + (dropped ? (stay ? " " : ". ") + A.lostMeanders(dropped) : "");
   }
 
   function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,guard,query,followDesignators}) {
