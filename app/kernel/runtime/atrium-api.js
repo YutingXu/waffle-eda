@@ -805,7 +805,8 @@ globalThis.WaffleAPI = (() => {
         P.applyChecked(live, proposal, {validate: A.validate, trial, validateOnly: true});
       }
       const decide = options.approve ? options.approve({ext, label: String(label), rows, proposal, review}) : direct;
-      return then(decide, choice => {
+      // A drag changes the document as it goes, and Escape takes all of that back: the edit waits for its end.
+      const apply = choice => {
         if (choice?.revoked || choice?.stale || choice?.cancelled) return {applied:0, ...choice};
         if (options.alive && !options.alive()) return {applied:0, cancelled:true};
         if (!choice || Array.isArray(choice) && !choice.length) {
@@ -822,7 +823,8 @@ globalThis.WaffleAPI = (() => {
         const structural = select && proposal.ops.some(o => o.target === "item" && o.op !== "set");
         const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
         return {applied: count, ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
-      });
+      };
+      return then(decide, choice => host.afterWorkspaceGesture ? host.afterWorkspaceGesture(() => apply(choice)) : apply(choice));
     }
     function commit(label, ops, select, mode) {
       if (!Array.isArray(ops)) throw Error("Transaction operations must be a list.");

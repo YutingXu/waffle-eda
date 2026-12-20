@@ -1046,7 +1046,7 @@ globalThis.WafflePCBEdit = (() => {
       // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it.
       if (mode === "drag" && drag.reroutePending) {
         ctx.info("Loading…");
-        drag.rerouteLoad.then(() => { if (ctx.drag() === drag && !drag.finishing) transformSelection(op); });
+        drag.rerouteLoad.then(() => { if (ctx.drag() === drag) transformSelection(op); });
         return;
       }
       let plan = transformPlan(d, ctx.defs(), ids, op);
