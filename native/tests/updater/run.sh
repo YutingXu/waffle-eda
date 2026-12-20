@@ -23,6 +23,11 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 
+# A runner's PATH may have only Apple's LibreSSL. Use the manifest verifier's Ed25519 probe.
+manifest_script="$root/scripts/release-manifest.py"
+WAFFLE_OPENSSL=$(python3 -I -B -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["openssl_command"]())' "$manifest_script")
+export WAFFLE_OPENSSL
+
 # Bundles: NAME VERSION [C source]
 bundle() {
     mkdir -p "$work/$1/Contents/MacOS" "$work/$1/Contents/Resources"
@@ -85,11 +90,11 @@ C
 identity() {
     printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' "CN=$1" '[ext]' \
         'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' > "$work/$2.cnf"
-    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -keyout "$work/$2.key" -out "$work/$2.pem" -config "$work/$2.cnf" 2>/dev/null
-    openssl pkcs12 -export -inkey "$work/$2.key" -in "$work/$2.pem" -out "$work/$2.p12" -passout pass:fixture \
+    "$WAFFLE_OPENSSL" req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -keyout "$work/$2.key" -out "$work/$2.pem" -config "$work/$2.cnf" 2>/dev/null
+    "$WAFFLE_OPENSSL" pkcs12 -export -inkey "$work/$2.key" -in "$work/$2.pem" -out "$work/$2.p12" -passout pass:fixture \
         -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
     sec import "$work/$2.p12" -k "$keychain" -P fixture -T /usr/bin/codesign >/dev/null
-    openssl x509 -in "$work/$2.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f'
+    "$WAFFLE_OPENSSL" x509 -in "$work/$2.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f'
 }
 sec create-keychain -p fixture "$keychain"
 sec unlock-keychain -p fixture "$keychain"
@@ -99,9 +104,9 @@ sec set-key-partition-list -S apple-tool:,apple: -s -k fixture "$keychain" >/dev
 sign() { HOME="$home" codesign --force --sign "$1" --keychain "$keychain" --timestamp=none --identifier org.waffle.editor "$work/$2"; }
 
 # A throwaway Ed25519 key: the 32-byte seed and public key end their DER encodings.
-openssl genpkey -algorithm ed25519 -outform DER -out "$work/update-key.der"
+"$WAFFLE_OPENSSL" genpkey -algorithm ed25519 -outform DER -out "$work/update-key.der"
 tail -c 32 "$work/update-key.der" > "$work/update-seed"
-public=$(openssl pkey -inform DER -in "$work/update-key.der" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
+public=$("$WAFFLE_OPENSSL" pkey -inform DER -in "$work/update-key.der" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
 
 if [ "${1:-}" = --host ]; then
     # Both the installed app and its replacement have the harness id, no document roles, private
@@ -136,12 +141,12 @@ if [ "${1:-}" = --host ]; then
         fi
         host_sign "$candidate" 1.2.0
         ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$candidate" "$archive"
-        python3 -B "$root/scripts/release-manifest.py" build --version 1.2.0 --out "$feed" \
+        python3 -B "$manifest_script" build --version 1.2.0 --out "$feed" \
             --url-base https://github.com/example/fixture/releases/download/v1.2.0 "$archive"
         # Sign with the disposable DER fixture above. The release signer stays off CI.
-        openssl pkeyutl -sign -inkey "$work/update-key.der" -keyform DER -rawin -in "$feed" -out "$work/fixture.sig"
-        openssl base64 -A -in "$work/fixture.sig" -out "$feed.sig"
-        python3 -B "$root/scripts/release-manifest.py" verify --public "$public" "$feed"
+        "$WAFFLE_OPENSSL" pkeyutl -sign -inkey "$work/update-key.der" -keyform DER -rawin -in "$feed" -out "$work/fixture.sig"
+        "$WAFFLE_OPENSSL" base64 -A -in "$work/fixture.sig" -out "$feed.sig"
+        python3 -B "$manifest_script" verify --public "$public" "$feed"
         rm -f "$work/result"
         HARNESS_UPDATE="$scenario" timeout 150 "$installed/Contents/MacOS/Waffle"
         for i in $(seq 1 150); do [ ! -f "$work/result" ] || break; sleep 1; done

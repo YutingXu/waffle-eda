@@ -57,11 +57,15 @@ Upload to the release tagged `v<version>` in that repository: the disk image and
 
 ### Rehearse Install update
 
-Before shipping the first build with Install update, keep a record of one install and one rollback on each supported platform. Use two signed preview versions in a test feed with a disposable pin and test projects. Both builds must include the installer. Keep the test feed and signing material separate from production. Record the OS, package hashes, versions before and after, and any refusal or recovery message.
+Before shipping the first build with Install update, rehearse one install and one rollback on each platform. Use a disposable environment and disposable projects for every check. Both preview versions must include the installer and pin the same test key. Use a separate test feed, sign each manifest with that key and keep production signing material out of the rehearsal. On macOS, sign both apps with the same test certificate and pin its leaf in both builds.
 
-1. In the older preview, open a saved project and rename a Symbol tab without saving it. Try the update from another window. Check that the refusal names the edited tab, the tab is intact and the project is still clean. Save or close the tab, cancel the restart once and confirm the installed version is unchanged.
-2. Install from the Start screen. Check the new version in About, open the saved project and compare its files. On macOS and Windows also test a replacement that fails to report ready, and confirm the previous version reopens. On Linux use the package manager to [restore the previous package](upgrading.md#rolling-back).
-3. Check the platform cases below in a disposable environment. Record any skipped step with its reason.
+1. In the older preview, open a saved test project. Change the symbol’s **Name** in a Symbol editor tab and leave the field without saving. Choose **Install update** in that same window. Check that the refusal names the edited symbol, the tab keeps the edit and the project stays clean.
+2. On macOS only, leave that draft open and try the update from another window. Confirm the restart. Check that Waffle names the symbol and its window, keeps the edit and returns control to both windows.
+3. Discard the tab edit, try the update again and cancel the restart. Confirm the installed version is unchanged.
+4. On macOS and Windows, first offer a test package that fails to report ready. Confirm the older preview reopens and explains the rollback. Then offer the working package.
+5. On each platform, install the working preview from the Start screen. Check the new version in About and compare the saved project files. On Linux, [restore the previous package](upgrading.md#rolling-back) with the package manager.
+
+Record the OS, package hashes, versions before and after, any refusal or recovery message and the reason for each skipped check.
 
 | Platform | Automated coverage | Check on the release platform |
 | --- | --- | --- |
