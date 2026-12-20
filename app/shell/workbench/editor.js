@@ -1182,8 +1182,11 @@
   // it (Release, a proposal, a merge, a restored version), seals the history, so a released label is never free again.
   const releasedIds=p=>new Set((Array.isArray(p?.revisions)?p.revisions:[]).filter(r=>r&&r.status!=="draft").map(r=>r.id));
   // read: changes read from disk are recorded first (as a change with no step of its own), so Undo stops after them and
-  // no later step holds them.
-  function sealHistory(read=false){if(read&&UNDO?.touch){UNDO.touch(project);UNDO.sync(project);}if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
+  // no later step holds them. Documents and library entries read from disk are recorded as they are installed
+  // (folder-project-ui.js install, uninstall: U.reconcile); what is left is the project's own fields (its settings, the
+  // revision list and record), so the record names those and compares nothing else (a whole-project comparison took
+  // about 330 ms on a 72,000-item board).
+  function sealHistory(read=false){if(read&&UNDO?.touch){UNDO.touch(project,[{fields:true}]);UNDO.sync(project);}if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
   function edit(fn,label,touched,scope){
     if(globalThis.WaffleRevisions?.guard?.(project))return false;
     const {resume}=clearForEdit(touched);
