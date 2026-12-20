@@ -236,6 +236,7 @@ async function contextSelectNet(page) {
     const action = page.locator('.nav-menu-portal [data-menu-action="select-net"]');
     assert.match(await action.innerText(), /GND-CONTEXT/);
     await action.click();
+    await page.waitForFunction(() => /^Net GND-CONTEXT: /.test(document.getElementById("status").textContent));
     const selection = await page.evaluate(() => Array.from(WaffleNavHost.selection()));
     assert.deepEqual(selection.sort(), fixture.ids.slice(1).sort(), "Select Net expands the clicked GND track");
   } finally {

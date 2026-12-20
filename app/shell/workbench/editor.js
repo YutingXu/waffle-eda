@@ -1156,7 +1156,7 @@
     };
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
-    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,prunedMeanderDocs,chExtra)});
     chNote(chNotes.join(" "));
@@ -1525,31 +1525,28 @@
     guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
       guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),query:b=>view.query(doc(),defs,b),followDesignators});
   }
+  // Whether the selection may go: a lock or a linked channel that stops it says so.
+  const deletable=()=>selectedIds.size>0&&!(pcbEdit&&!pcbEdit.guardLocked(selectedIds))&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems()));
+  // Returns whether the objects went: a lock, a linked channel or a read-only document keeps them.
   function deleteSelection(){
-    if(!selectedIds.size)return;
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return;
+    if(!deletable())return false;
     const d=doc(),targets=selectedItems();
-    if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(d,targets))return;
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
-    const gone=[...targets];
-    for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))if(!ids.has(w.id)){ids.add(w.id);gone.push(w);}
-    const beforePolys=schSnapshot(d,gone);
-    const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    let prunedMeanders=0;
-    // The edit names what it removes (the wires that only joined a removed part's pins go with it), and
-    // the rule book when a calculation's checks go with it.
-    const touched=()=>prunedMeanders||removedAssertions?[{doc:d,items:gone,...(prunedMeanders?{fields:["lengthTuning"]}:null)},...(removedAssertions?[{fields:["rules"]}]:[])]:gone;
-    // (Takes them off the list by the places the journal keeps; many, or two objects under one id, by one
-    // pass over the list, which removes both.)
-    edit(()=>{A.takeItems(doc(),ids);if(!pcb()&&beforePolys.length)gone.push(...schWireFinish(d,[],false,beforePolys));if(pcb()&&d.lengthTuning?.meanders?.length)prunedMeanders=A.pruneOrphanMeanders(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
+    let touched;
+    return edit(()=>{
+      ({touched}=WaffleEditSelection.remove(project,d,defs,targets,{query:b=>view.query(d,defs,b),invalidate:xs=>invalidateViews(d,xs)}));
+      assignSelection(left);
+    },undefined,()=>touched)!==false;
   }
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
     if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
-    clipboard=copy;if(cut)deleteSelection();syncTools();
-    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
+    if(cut && !deleteSelection())return;
+    clipboard=copy;syncTools();
+    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));
+    return copy;
   }
   function placePlan(plan){
     if(!plan)return;
@@ -3225,7 +3222,7 @@
       .catch(e=>{if(!scope.signal.aborted)info(e.message);}).finally(scope.close);
     return true;
   }
-  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>cut&&!ready("cut")?null:WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
+  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>cut&&!(ready("cut")&&deletable())?null:WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
     store:storeSelection,local:()=>clipboard,attachment:file=>placeAttachment(file,pointer,"paste"),memberFiles:rows=>globalThis.__waffleCopyNativeDocuments(rows),
     place:clip=>beginPaste(clip),report:info,context:()=>doc(),revision:()=>revision});
   const shortcuts=WaffleEditorKeys.create(executeKey,text=>{
@@ -3351,7 +3348,7 @@
     selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
-    edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
+    edit,settle:()=>settle(),field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
@@ -3414,6 +3411,7 @@
     return WaffleLazy.need(modules).then(install);
   }
   const navHost={
+    setField:(...a)=>{installPCBEdit();return pcbEdit.setField(...a);},
     placing:()=>tool==="place"&&!!pending,
     // The active design canvas under a client point. An inactive split pane counts only when asked to
     // activate it, so a library drag that merely crosses a pane leaves it alone; the release activates it.

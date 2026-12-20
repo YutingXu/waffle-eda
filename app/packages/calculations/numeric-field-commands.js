@@ -75,6 +75,7 @@
     if (!target || !project) return null;
     await N().prepareTarget(target);
     const at = N().locate(project,target);
+    if (at) await N().prepareBoard(at);
     const spec = at && describe(project,target,at);
     return spec ? {at,spec} : null;
   }
@@ -119,12 +120,11 @@
     return setField("project",["numericExpressions"],project,"numericExpressions",next.length ? next : undefined);
   }
 
-  function itemOperations(at, target, after, project) {
+  function itemOperations(at, target, after, project, move = N().planGeometryMove(project,at,after)) {
     const {doc, owner, object, field} = at;
     const identity = {document:doc.id, id:owner.id};
-    const move=N().planGeometryMove(project,at,after);
     if (move) {
-      if (move.some(({original})=>!N().writeAllowed(project,original,doc)))
+      if (move.some(({original,follows})=>!follows && !N().writeAllowed(project,original,doc)))
         throw Object.assign(Error("The movement would change a locked object."),{code:"read_only"});
       return move.flatMap(({original,next,fields})=>fields.flatMap(key=>
         setField("item",[key],original,key,next[key]).map(op=>({...op,document:doc.id,id:original.id}))));
@@ -161,8 +161,8 @@
         binding !== N().stored(project,target)) return refuse("stale","This numeric field changed during evaluation.");
     if (!N().writeAllowed(project,now.owner,now.doc)) return refuse("read_only","This numeric field is read-only.");
     let diagnostic;
-    const candidate = {entry:{target},at,value:result.value};
-    N().validateChanges(project,[candidate],null,(_,message)=>{diagnostic=message;});
+    const candidate = {entry:{target,omitZero:spec.omitZero},at,value:result.value};
+    const [accepted] = N().validateChanges(project,[candidate],(_,message)=>{diagnostic=message;});
     if (diagnostic) return refuse("constraint",diagnostic);
     const next = spec.omitZero && result.value === 0 || spec.omitEmpty && result.value === null
       ? undefined : result.marking ?? (spec.textValue && result.value !== null ? String(result.value) : result.value);
@@ -172,7 +172,7 @@
       else if (at.write) return refuse("unsupported_target","This field requires its collection editor.");
       else if (target.scope === "rule") ops = ruleOperation(project,target,at,next);
       else if (target.scope === "document") ops = setField("document",target.path,at.object,at.field,next).map(op=>({...op,id:at.doc.id}));
-      else ops = itemOperations(at,target,next,project);
+      else ops = itemOperations(at,target,next,project,accepted.move);
     } catch (e) {return refuse(e.code || "constraint",e.message);}
     return {result, ops:ops.concat(bind(project,target,result.entry))};
   }

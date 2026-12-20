@@ -172,6 +172,24 @@ class Authoring(unittest.TestCase):
         self.assertEqual(drc["total"], 0, drc)
         self.assertIn("same net", t("multi_route", {"starts": starts[:2], "nets": ["D0", "D0"], "to": [30, 11]}, error=True).replace("its own net", "same net"))
 
+    def test_a_grouped_edit_is_one_saved_change(self):
+        path = self.dir / "Group.waffle"
+        empty_project(path)
+        t = self.server(path).tool
+        parts = [{"tool": "place_part", "args": {"def": "std-r", "x": 25.4 * k, "y": 0, "designator": "R%d" % k}} for k in range(1, 4)]
+        t("pipeline", {"steps": parts, "mode": "write"})
+        log = self.dir / ".waffle" / "local" / "mcp" / "changes.jsonl"
+        saves = lambda: len(log.read_text(encoding="utf-8").splitlines())
+        placed = lambda: sorted((i["ref"], i["value"], i["id"]) for d in read_design(path)["documents"] for i in d["items"] if i["kind"] == "part")
+        before, names = saves(), ["R1", "R2", "R3"]
+        edited = t("run_command", {"command": "edit_components", "mode": "write", "args": {"changes": [{"designator": r, "value": "4k7"} for r in names]}})
+        self.assertTrue(edited["written"])
+        self.assertEqual([p[:2] for p in placed()], [(r, "4k7") for r in names])
+        self.assertEqual(saves(), before + 1)
+        t("delete_items", {"ids": [p[2] for p in placed()[:2]], "mode": "write"})
+        self.assertEqual([p[0] for p in placed()], ["R3"])
+        self.assertEqual(saves(), before + 2)
+
     def test_security(self):
         path = self.dir / "Safe.waffle"
         empty_project(path)
