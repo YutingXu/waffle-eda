@@ -11,24 +11,33 @@ const {pathToFileURL} = require("node:url");
 const appUrl = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 
 module.exports = async function outputDialogs(browser) {
-  const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: "reduce"});
   const errors = [];
-  page.on("pageerror", e => errors.push(e.message));
-  page.on("dialog", d => d.dismiss());
-  page.setDefaultTimeout(20000);
-  try {
+  let page;
+  async function openDemo() {
+    await page?.close();
+    page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: "reduce"});
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("dialog", d => d.dismiss());
+    page.setDefaultTimeout(20000);
     await page.goto(appUrl);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length);
     await page.evaluate(async () => {
       window.__exports = []; window.__prints = []; window.__sizes = {}; window.__acts = [];
-      window.WaffleHost = {exportFile: async (name, data) => { window.__exports.push(name); window.__sizes[name] = data?.length ?? 0; return true; },
+      window.WaffleHost = {exportFile: async (name, data) => {
+        window.__exports.push(name); window.__sizes[name] = data?.length ?? 0;
+        if (name.endsWith("-Fabrication.zip")) window.__fabZip = data;
+        return true;
+      },
         printPDF: async name => { window.__prints.push(name); return true; }};
       // The commands a dialog runs through the host (DFM check).
       const act = WaffleNavHost.act;
       WaffleNavHost.act = (name, ...rest) => { window.__acts.push(name); return act.call(WaffleNavHost, name, ...rest); };
       await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "pcb").id);
     });
+  }
+  try {
+    await openDemo();
     const run = action => page.evaluate(async action => {
       const host = WaffleNavHost, deps = WaffleLazy.forAction(action, host.doc()?.kind);
       if (deps) await WaffleLazy.need(deps);
@@ -39,6 +48,19 @@ module.exports = async function outputDialogs(browser) {
     const closed = () => page.waitForFunction(() => !document.querySelector("dialog[open]"));
     const settle = () => page.waitForTimeout(400);
     const foot = d => d.locator("footer.ui-split-foot, .work-actions");
+
+    async function exportFabZip() {
+      await foot(top()).getByRole("button", {name: "Export fab ZIP"}).click();
+      await closed();
+      assert.deepEqual((await written()).exports, ["Sensor-interface-Fabrication.zip"]);
+      return page.evaluate(async () => {
+        const {parseGerber, parseExcellon} = await WaffleLazy.need("WaffleGerberParser");
+        const files = WaffleImportFormats.unzip(window.__fabZip);
+        const read = suffix => WaffleImportFormats.utf8(files.get("Sensor-interface" + suffix));
+        const mask = parseGerber(read(".GBS")).flashes.find(f => f.ap.type === "R");
+        return {opening: mask.ap.params, traces: parseGerber(read(".GTL")).drawCount, drills: parseExcellon(read("-Plated.TXT")).hits.length};
+      });
+    }
 
     // Export PDF: Enter in a field and Escape write nothing; Export PDF… writes a PDF and Print… prints.
     await run("export-pdf");
@@ -81,9 +103,7 @@ module.exports = async function outputDialogs(browser) {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__exports.length === 1);
     assert.deepEqual((await written()).exports, [name], "a file's Export writes that file");
-    await foot(d).getByRole("button", {name: "Export fab ZIP"}).click();
-    await closed();
-    assert.deepEqual((await written()).exports, ["Sensor-interface-Fabrication.zip"]);
+    const original = await exportFabZip();
     console.log("PASS Fabrication outputs: Export fab ZIP and a file's Export write their files; Enter writes nothing");
 
     // Export 3D model: Enter in the Format select exports nothing; Export… writes the chosen format; Cancel writes nothing.
@@ -162,8 +182,6 @@ module.exports = async function outputDialogs(browser) {
     assert.match((await written()).exports[0], /-altium-ascii\.zip$/);
     console.log("PASS Export Altium project (ASCII): counts pluralise and Export… writes the ZIP");
 
-    // Last: applying a fab preset and a profile leaves Fabrication outputs failing on main too (the board geometry
-    // revision expires), so the outputs above run first.
     // Apply fab profile: Enter and Space pick a row and keep the focus on it; Cancel applies nothing; Apply profile applies.
     const revision = () => page.evaluate(() => WaffleNavHost.revision());
     await run("fab-preset");
@@ -202,7 +220,7 @@ module.exports = async function outputDialogs(browser) {
     await foot(d).getByRole("button", {name: "Apply profile"}).click();
     await closed();
     assert.notEqual(await revision(), before, "Apply profile applies");
-    assert.ok(await page.evaluate(() => !!WaffleNavHost.doc().fabPreset), "the board records the profile");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().fabPreset.id), "jlcpcb-2l");
     console.log("PASS Apply fab profile: rows pick by key and keep the focus; Cancel applies nothing, Apply profile applies");
 
     // Fab profiles: Enter in the Rules select applies nothing; Apply profile applies and keeps the dialog open.
@@ -219,11 +237,27 @@ module.exports = async function outputDialogs(browser) {
     const boardCheck = d.locator(".ui-split-foot-start > .ui-status-line").first();
     assert.match(await boardCheck.textContent(), /board/);
     assert.equal(await boardCheck.getAttribute("data-tone"), null, "the board check is neutral");
+    assert.equal(await d.getByRole("combobox", {name: "How to apply"}).inputValue(), "replace");
     const checked = await boardCheck.textContent();
     await foot(d).getByRole("button", {name: "Apply profile"}).click();
     await d.getByRole("status").filter({hasText: /^Applied\./}).waitFor();
     assert.notEqual(await revision(), before, "Apply profile applies");
     assert.match(await boardCheck.textContent(), /board/, "the board check stays after Apply: " + checked);
+    await page.keyboard.press("Escape");
+    await closed();
+
+    // #659: the preset adds scoped rules. Preview and export must both use the edited board.
+    await run("fab");
+    await d.getByRole("tab", {name: "Gerber"}).waitFor();
+    assert.match(await foot(d).innerText(), /2 copper layers/);
+    const edited = await exportFabZip();
+    assert.ok(edited.traces > 0 && edited.drills > 0);
+    assert.notDeepEqual(original.opening, edited.opening);
+    assert.deepEqual(edited.opening, [1.75, 1.75], "JLCPCB zero mask expansion on the 1.75 mm pad");
+    console.log("PASS Fabrication outputs after both profile applications: ZIP contains copper, drills and updated mask");
+
+    await run("fabProfiles");
+    await d.locator("table").first().waitFor();
     // Save current rules names the new profile in place; the focus lands on its row. Delete moves it to the next row.
     await d.getByRole("button", {name: "Save current rules…"}).click();
     await page.keyboard.press("ControlOrMeta+A");
@@ -259,8 +293,18 @@ module.exports = async function outputDialogs(browser) {
     }
     console.log("PASS Fabrication outputs and Export 3D model name the board chosen");
 
+    // A live edit can introduce the first scoped rule after the dialog took its snapshot.
+    await openDemo();
+    await run("fab");
+    await top().getByRole("tab", {name: "Gerber"}).waitFor();
+    await run("fab-preset");
+    await foot(top()).getByRole("button", {name: "Apply profile"}).click();
+    await top().getByRole("tab", {name: "Gerber"}).waitFor();
+    assert.deepEqual(await exportFabZip(), edited, "a live profile edit exports the same updated board as reopening");
+    console.log("PASS Fabrication outputs refreshes after the first scoped rule is applied while open");
+
     assert.deepEqual(errors, []);
-  } finally { await page.close(); }
+  } finally { await page?.close(); }
 };
 
 if (require.main === module) {
