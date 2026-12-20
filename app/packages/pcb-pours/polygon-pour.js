@@ -3985,8 +3985,21 @@ globalThis.WafflePolygonPour=(()=>{
       if(!held.boardWords){const b=fastHasher();b.value(doc.outline);b.value(doc.stackup);held.boardWords=b.words();}
       h.mix(held.boardWords[0]);h.mix(held.boardWords[1]);
     }else{h.value(doc.outline);h.value(doc.stackup);}
-    h.value(options.clearance);h.value(options.arcs===false);h.value(P);
+    h.value(options.clearance);h.value(options.arcs===false);h.value(preparedSettings(P));
     return h.hex();
+  }
+  // The island tests' settings: they decide which islands the solved copper keeps and nothing a
+  // preparation makes (they are read only into its final: islandTests), so a preparation stands
+  // or is mended when only they change. Every other setting and field of the pour is read by it.
+  const ISLAND_SETTINGS=["removeDeadCopper","islandAreaThreshold","minPrimLength"];
+  const islandTests=(P,net,S)=>({removeDead:!!(P.removeDeadCopper&&net),minArea:P.islandAreaThreshold*S*S,minSize:P.minPrimLength*S});
+  const sameIslandTests=(a,b)=>a.removeDead===b.removeDead&&a.minArea===b.minArea&&a.minSize===b.minSize;
+  const sameIslandSettings=(a,b)=>ISLAND_SETTINGS.every(k=>Object.is(a?.[k],b?.[k]));
+  function preparedSettings(P){const out={...P};for(const k of ISLAND_SETTINGS)delete out[k];return out;}
+  // The pour as its preparation reads it: every field but the island settings and the copper's record.
+  function polygonPrepKey(polygon){
+    const rest={...polygon};for(const k of ISLAND_SETTINGS)delete rest[k];delete rest.copperBasis;
+    const h=fastHasher();h.value(rest);return h.hex();
   }
   // The copper rules as text, the other half of that key: made once for the pass that holds the set
   // (heldRules) and compared by every pour of it, not written out again for each.
@@ -4115,7 +4128,7 @@ globalThis.WafflePolygonPour=(()=>{
     // options.contrib (exact reuse): collects the ids of the items that gave this pour a shape, an anchor or a connect decision.
     const contrib=options.contrib||null;
     const areaKey=areaPreparationKey(doc,P,options,connect),area=options.area,rulesText=areaKey!=null?areaRulesText(doc,options,defs):null;
-    const candidate=options.areaPrevious;
+    let candidate=options.areaPrevious;
     const sourceRecords=areaKey!=null?new Map():null,sourceDecisions=sourceRecords?new Map():null;
     let reusedItems=0,preparedItems=0;
     const {poly,board,work}=workBox(doc,outline);
@@ -4135,6 +4148,10 @@ globalThis.WafflePolygonPour=(()=>{
     const previous=areaKey!=null&&candidate?.key===areaKey&&candidate.rules===rulesText&&candidate.safe===safe&&candidate.ox===ox&&candidate.oy===oy&&
       Array.isArray(area.dirtyBoxes)&&area.changedItems instanceof Set&&
       (!candidate.arcs||candidate.arcs.length<=2*(candidate.initialArcLength+192))?candidate:null;
+    // A preparation made for other settings is of no use to this one: let it go now, not when the
+    // refill that replaces it has finished (options.releasePrevious: the session's hold on it).
+    const firstFull=!candidate;
+    if(candidate&&!previous){candidate=null;options.releasePrevious?.();}
     const reach=options.ruleReach||ruleReach(pourRules(doc,options),options);
     // The preparation stands: no changed row gives this pour anything, so its shapes, anchors and
     // spokes are the ones it had. A pour is refilled for more than its own rows (a part moved over
@@ -4151,8 +4168,12 @@ globalThis.WafflePolygonPour=(()=>{
     // power path (an automatic connect style asks the parts on the net, wherever they lie) and the
     // board shape's cutouts. The preparation stands, or is mended, only while both are as they were.
     const since=previous&&previous.seq!=null&&area.narrowed&&typeof area.since==="function"?area.since(previous.seq):null;
+    // The pour itself is among the changed rows, but only its island settings changed: its
+    // preparation stands or is mended as if it had not (the new tests go into its final).
+    const polyKey=sourceRecords?polygonPrepKey(polygon):null;
+    const pourChanged=!!since&&since.ids.has(P.id)&&!(previous.polygonKey!=null&&previous.polygonKey===polyKey);
     const power=sourceRecords&&connect&&net?JSON.stringify(connect.power(net)):null;
-    if(!noWork&&previous?.kept&&since&&!since.ids.has(P.id)&&previous.power===power&&previous.boardShape===doc.boardShape){
+    if(!noWork&&previous?.kept&&since&&!pourChanged&&previous.power===power&&previous.boardShape===doc.boardShape){
       let stands=true;
       for(const id of since.ids){const r=previous.sources.get(id);if(r&&r.shapes!==AREA_NONE){stands=false;break;}}
       if(stands){
@@ -4164,7 +4185,8 @@ globalThis.WafflePolygonPour=(()=>{
         }
       }
       if(stands){
-        const kept=previous.kept;
+        const kept=previous.kept,tests=islandTests(P,net,previous.S);
+        if(!sameIslandTests(kept.final,tests))kept.final={...kept.final,...tests};
         previous.seq=area.seq;
         Object.assign(stats,kept.stats);stats.polygon=P.id;stats.regions=0;stats.preparedItems={rebuilt:0,reused:previous.sources.size,stands:true};
         const job={regions,stats,task:kept.task,P,layer,net,S:previous.S,ox,oy,arcs:previous.arcs,links:kept.links,tPrepare:now()-t0,
@@ -4188,7 +4210,7 @@ globalThis.WafflePolygonPour=(()=>{
     },items,options.byLayer?.memo);};
     // Mending (below): the changed rows are prepared again and written over what they gave before.
     // whyFull: why this preparation reads every row (stats.preparedItems.full), for measurements.
-    let whyFull=!sourceRecords?null:!candidate?"first":!previous?"other-settings":!since?"unlisted":since.ids.has(P.id)?"polygon":!previous.kept||!previous.layout||previous.S!==MEND_SCALE?"frame":
+    let whyFull=!sourceRecords?null:firstFull?"first":!previous?"other-settings":!since?"unlisted":pourChanged?"polygon":!previous.kept||!previous.layout||previous.S!==MEND_SCALE?"frame":
       previous.power!==power?"power":previous.boardShape!==doc.boardShape?"board-shape":since.rows.length>MEND_ROWS?"many-rows":null;
     const mend=since&&!noWork&&!whyFull&&!contrib&&globals?since:null;
     targets(mend?mend.rows:scan());
@@ -4506,7 +4528,9 @@ globalThis.WafflePolygonPour=(()=>{
           const fresh=[];for(const d of decided.values())if(d.id===e.id)fresh.push(d);
           listed.splice(at,n,...fresh);
         }
-        const final=anchored?{...kept.final,anchors:kept.final.anchors.slice()}:kept.final,links=anchored?kept.links.slice():kept.links;
+        const tests=islandTests(P,net,previous.S);
+        let final=anchored?{...kept.final,anchors:kept.final.anchors.slice()}:kept.final;const links=anchored?kept.links.slice():kept.links;
+        if(!sameIslandTests(final,tests))final={...final,...tests};
         if(anchored&&sp){sp.lands=sp.lands.slice();sp.anchors=sp.anchors.slice();}
         let envAgain=spoked;
         // The places of the task this mend writes, for the solve worker that keeps its plan
@@ -4672,7 +4696,7 @@ globalThis.WafflePolygonPour=(()=>{
     const K=6+uClass.size,hasBoard=!!board;
     // Dead copper: islands must touch a same-net object on this layer.
     const intRing=flat=>{const ring=new Int32Array(flat.length);for(let i=0;i<flat.length;i+=2){ring[i]=toInt(flat[i]-ox);ring[i+1]=toInt(flat[i+1]-oy);}return ring;};
-    const final={removeDead:!!(P.removeDeadCopper&&net),minArea:P.islandAreaThreshold*S*S,minSize:P.minPrimLength*S,
+    const final={...islandTests(P,net,S),
       anchors:anchors.map(a=>{
         if(a.areaRing)return a.areaRing;
         const ring=intRing(a.flat);
@@ -4705,7 +4729,7 @@ globalThis.WafflePolygonPour=(()=>{
       // seq: the holder's job this preparation is of; layout: each record holds where its row's
       // shapes, anchors and spokes lie in the task's lists; power, boardShape: what a mend compares.
       job.areaPrepared={key:areaKey,rules:rulesText,S,ox,oy,safe,sources:sourceRecords,arcs,initialArcLength:previous?.initialArcLength??arcSink?.length??0,
-        seq:area.seq??null,layout:gatherScale!=null,power,boardShape:doc.boardShape};
+        seq:area.seq??null,layout:gatherScale!=null,power,boardShape:doc.boardShape,polygonKey:polyKey};
       stats.preparedItems={rebuilt:preparedItems,reused:reusedItems};
       if(whyFull)stats.preparedItems.full=whyFull;
     }
@@ -7955,9 +7979,10 @@ globalThis.WafflePolygonPour=(()=>{
   // The arc table is the one it had too (the pour's own arcs and the earlier copper's), so each
   // island keeps the true arcs found for it (job.sameArcs) and no table is kept for the comparison.
   // That takes every island's finished record (areaFinished): without one the pour is solved as usual.
-  function standingPour(session,earlier){
+  // P: the pour's settings now; copper finished under other island tests does not stand.
+  function standingPour(session,earlier,P){
     const L=session?.last;
-    return L&&earlier.length===L.earlier.length&&earlier.every((r,k)=>r===L.earlier[k])&&L.solved.islands.every(isl=>areaFinished.has(isl))?L:null;
+    return L&&sameIslandSettings(L.job.P,P)&&earlier.length===L.earlier.length&&earlier.every((r,k)=>r===L.earlier[k])&&L.solved.islands.every(isl=>areaFinished.has(isl))?L:null;
   }
   // The area sessions a live refill keeps (live-pour-worker.js): those of the pours refilled most
   // recently, newest first, while their input shapes (session.cost) add up to at most `shapes`, and
@@ -8006,8 +8031,13 @@ globalThis.WafflePolygonPour=(()=>{
       if(rc&&rc.seq!=null){try{seq=rc.J.changed(rc.doc).seq;}catch{seq=null;}}
       if(rc)contrib=new Set();
       const po={...o,stats:{}};if(contrib)po.contrib=contrib;delete po.poured;
-      if(area)po.areaPrevious=previousArea?.prepared;
+      // The session's last preparation is let go as soon as a full one replaces it (or prepareSteps
+      // finds it made for other settings): the rest of the session (the solutions, offsets and island
+      // tests the solves build on) is kept, the preparation's records and task are not.
+      const release=()=>{po.areaPrevious=null;if(previousArea)previousArea.prepared=null;};
+      if(area){po.areaPrevious=previousArea?.prepared;po.releasePrevious=release;}
       job=slices?yield* pauses(prepareSteps(doc,defs,p,po)):prepare(doc,defs,p,po);
+      if(area&&previousArea?.prepared&&job.areaPrepared!==previousArea.prepared)release();
       if(!job.task){
         area?.sessions.delete(p.id);
         if(rc)reuseStore(rc,p,{key,seq,contrib,hash1:"none",job:null,solved1:null,earlier:"-",regions:job.regions,stats:job.stats});
@@ -8022,7 +8052,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(area){
         // A preparation that stands with everything else the pour reads: its copper stands (below).
         if(job.stands&&deps[j].every(i=>regionsOf[i]!==undefined)&&!prerequisiteUnavailable(ctx,j)){
-          const last=standingPour(previousArea,depRegions(deps,j,regionsOf));
+          const last=standingPour(previousArea,depRegions(deps,j,regionsOf),job.P);
           if(last)return yield* stand(last,job);
         }
         // The same task as last time: the solution the session holds for it (it holds none made
@@ -8041,7 +8071,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(prerequisiteUnavailable(ctx,j))return deferredPour(ctx,j);
     const earlier=depRegions(deps,j,regionsOf),ek=rc?earlierKey(rc,P,earlier):null;
     if(area&&job.stands){
-      const last=standingPour(previousArea,earlier);
+      const last=standingPour(previousArea,earlier,job.P);
       if(last)return yield* stand(last,job);
     }
     const old=rc?reuseEntry(doc,p.id):null;
