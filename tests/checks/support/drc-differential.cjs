@@ -115,7 +115,7 @@ const edit = fn => {U.checkpoint(H, F, U.mark(p)); fn(); U.record(p);};
 const key = v => JSON.stringify(Object.keys(v).sort().filter(k => !["detail"].includes(k)).map(k => [k, v[k]]));
 const list = l => (l || []).filter(v => v.type !== "short").map(key).sort();
 const persistent = WaffleLivePourClient.create(port);
-const editor = process.env.MANUAL ? {held: null, partial: 0, kept: 0, manual: 0} : null;
+const editor = process.env.MANUAL ? {held: null, partial: 0, kept: 0, manual: 0, replies: 0, dropped: 0, partialAfterDrop: 0, droppedLast: false} : null;
 async function run(client, operation = "online") {
   const version = U.documentVersions(doc, p, true);
   const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
@@ -134,7 +134,12 @@ async function run(client, operation = "online") {
     };
     r = {...r, violations: fill(r.violations, r.serials), pours: fill(r.pours, r.pourSerials)};
     editor.partial++;
+    if (editor.droppedLast) editor.partialAfterDrop++;
   }
+  // As the editor does with a reply whose request an edit overtook: every third online reply is dropped, so
+  // the next request names an older reply than the worker's last.
+  editor.droppedLast = operation === "online" && ++editor.replies % 3 === 0;
+  if (editor.droppedLast) { editor.dropped++; return r; }
   const byNumber = new Map();
   for (const [list, numbers] of [[r.violations ?? r.list, r.serials], [r.pours, r.pourSerials]]) if (list && numbers) list.forEach((v, k) => byNumber.set(numbers[k], v));
   editor.held = {mark: r.mark, byNumber};
@@ -268,7 +273,8 @@ require("../../support/async-suite.cjs")(async () => {
     // An edit of the board's objects reaches the fix extras as the rows the mirror replaced: they keep their indexes.
     // (A Manual DRC between two checks leaves the extras behind the mirror, and they start over.)
     if (!editor && !process.env.UNDODEL && !process.env.SCH) assert.ok(extras.kept > 0 && extras.kept >= (extras.built || 0), "the fix extras kept their indexes across object edits: " + JSON.stringify(extras));
-    if (editor) assert.ok(editor.partial > 0 && editor.kept > 0, "online replies left out the findings the editor held: " + JSON.stringify({partial: editor.partial, kept: editor.kept}));
+    if (editor) assert.ok(editor.partial > 0 && editor.kept > 0 && editor.partialAfterDrop > 0, "online replies left out the findings the editor held, also after a dropped reply: " +
+      JSON.stringify({partial: editor.partial, kept: editor.kept, dropped: editor.dropped, partialAfterDrop: editor.partialAfterDrop}));
     console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " extras=" + JSON.stringify(extras) + " pours=" + (doc.pcbDrawing.pours || []).length +
       (editor ? " partial replies=" + editor.partial + " kept findings=" + editor.kept : ""));
   } catch (e) {

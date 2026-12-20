@@ -34,18 +34,23 @@ globalThis.WaffleDRCWorker = (() => {
   }
   // Every reply that carries findings is marked. The editor names the marked reply whose findings it
   // still holds (request.have); an online reply then leaves those out, since the editor fills them in
-  // from its own copies by number. Any other request gets every finding.
-  const epoch = Math.random().toString(36).slice(2);
+  // from its own copies by number. Any other request gets every finding. The editor drops a reply whose
+  // request an edit overtook, many times a second while editing, so it may hold a reply older than the
+  // last: the numbers of the last few replies are kept (as typed arrays), and the one it names is used.
+  const epoch = Math.random().toString(36).slice(2), KEPT_REPLIES = 4;
   let marks = 0;
   function marked(state, request, out, lists, partial) {
-    const known = partial && state.sent && request.have === state.sent.mark ? state.sent.numbers : null, numbers = new Set();
+    const held = partial ? state.sent?.find(s => s.mark === request.have) : null, known = held ? new Set(held.numbers) : null, parts = [];
     for (const [list, serial] of lists) {
       if (!out[list] || !out[serial]) continue;
-      for (const n of out[serial]) numbers.add(n);
+      parts.push(out[serial]);
       if (known) {const all = out[serial]; out[list] = out[list].filter((v, k) => !known.has(all[k]));}
     }
-    state.sent = {mark:epoch + "/" + ++marks, numbers};
-    return {...out, mark:state.sent.mark, partial:!!known};
+    const numbers = new Float64Array(parts.reduce((n, a) => n + a.length, 0));
+    parts.reduce((at, a) => (numbers.set(a, at), at + a.length), 0);
+    const mark = epoch + "/" + ++marks;
+    state.sent = [{mark, numbers}, ...(state.sent || [])].slice(0, KEPT_REPLIES);
+    return {...out, mark, partial:!!known};
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
