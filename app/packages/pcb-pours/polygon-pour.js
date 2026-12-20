@@ -10408,6 +10408,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
     const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
     if(!picked.length){host.info?.("Select a polygon pour to repour. Repour all repours every pour.");return;}
+    host.settle?.();
     const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
     let r;
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
@@ -11951,7 +11952,7 @@ globalThis.WafflePolygonPour=(()=>{
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
     const draw = globalThis.WafflePCBDraw;
     if (selected?.kind === "polygon" && !draw?.drawPour) { open({...base, polygon: selected}); return; }
-    if (draw?.drawPour(base)) return;
+    if (draw?.drawPour()) return;
     if (!doc.outline?.length) { info("Set the board perimeter first."); return; }
     open({...base, outline: doc.outline.map(p => [...p])});
   }
