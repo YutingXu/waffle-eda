@@ -810,8 +810,22 @@ globalThis.WaffleDRCOnline = (() => {
           nets = new Set([...held.due.nets, ...due.nets]);
           if (nets.size) for (const i of doc.items) if (i.kind === "polygon" && nets.has(i.net || "")) ids.add(i.id);
         }
-        const by = new Map();
-        runDrc(doc, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, netIndex: state.netIndex, thermalsBy: by, ...(ids ? {thermalPolygons: ids} : null)});
+        const by = new Map(), P = globalThis.WafflePolygonPour;
+        // The copper's verification state, as rules.js drc reads it before checking any polygon (undefined when it
+        // checks none). With nothing due, or while no polygon was checked since the copper was last verified, it is
+        // all a pass reads until the copper is verified again (an edit can make it stale).
+        const copperState = () => state.compiled.byType.polygonConnect?.some(r => r.minEntries > 0) && (doc.pcbDrawing?.pours || []).some(r => r.polygon != null) && P
+          ? P.inspectCopper(doc, defs, {project: hint?.project}).state : undefined;
+        const unverified = !ids && !!held && held.geometry === deps.geometry && held.defs === deps.defs && held.rulesSig === rulesSig && held.state !== "current";
+        if (ids && !ids.size) by.state = copperState();
+        else if (unverified && (by.state = copperState()) !== "current") { /* nothing shows until the copper is verified */ }
+        else if (ids) {
+          // The polygons due on a board of their own with the objects on their nets (their possible targets,
+          // rules.js thermalTargets), in board order; the rules read the whole board (scopeDoc).
+          const targets = R().kit.thermalTargets(doc, defs, state.netIndex), items = new Set(), rank = i => state.netIndex.rank.get(i.id) ?? Infinity;
+          for (const i of doc.items) if (i.kind === "polygon" && ids.has(i.id)) { items.add(i); for (const t of targets(P.settings(i).net)) items.add(t); }
+          runDrc({...doc, items: [...items].sort((a, b) => rank(a) - rank(b))}, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, scopeDoc: doc, thermalsBy: by, thermalPolygons: ids});
+        } else runDrc(doc, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, netIndex: state.netIndex, thermalsBy: by});
         // The list's starved thermals are this check's alone: any finding of the type another pass put there (a
         // Manual DRC's seed, a whole-board pass) is replaced, by type, not by object.
         const keys = {geometry: deps.geometry, defs: deps.defs, rulesSig}, rest = violations.filter(v => !starved(v));
