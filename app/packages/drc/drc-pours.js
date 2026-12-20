@@ -195,15 +195,26 @@ globalThis.WaffleDRCPours = (() => {
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
   // unplated hole, or one with no land to carry it), each after its object's copper, in board order.
-  // A hole carries the spans of its pad's lands (lands: extract keeps only lands wider than the drill;
-  // a via cleared as a hole has none), whose own finding covers it.
-  function cleared(K, doc, defs, items) {
-    const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})}), out = [];
-    const holes = g.holes.filter(h => !(h.ring > 0)), lands = new Map(holes.map(h => [h.obj, h.lands = []]));
-    for (const f of g.copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
-    let k = 0;
-    for (const f of g.copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
-    while (k < holes.length) out.push(holes[k++]);
+  // A hole has the spans of its pad's lands (LANDS: extract keeps only lands wider than the drill; a via
+  // cleared as a hole has none), whose own finding covers it. features: a thread's feature table
+  // (WaffleRules.kit.featureTable), read item by item, its copper text left out (a pour clears no text here).
+  const LANDS = new WeakMap();
+  function cleared(K, doc, defs, items, features = null, project = null) {
+    const out = [];
+    const take = (copper, all) => {
+      if (!all.length) { for (const f of copper) out.push(f); return; }
+      const holes = all.filter(h => !(h.ring > 0)), lands = new Map();
+      for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
+      for (const f of copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
+      let k = 0;
+      for (const f of copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
+      while (k < holes.length) out.push(holes[k++]);
+    };
+    if (!features) { const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})}); take(g.copper, g.holes); return out; }
+    for (const item of items || doc.items) {
+      const e = features.of(doc, defs, item, project);
+      if (e.copper.length || e.holes.length) take(e.copper.some(f => f.kind === "text") ? e.copper.filter(f => f.kind !== "text") : e.copper, e.holes);
+    }
     return out;
   }
 
@@ -217,7 +228,7 @@ globalThis.WaffleDRCPours = (() => {
     const b = region.bounds, hole = f.ck === "hole";
     if (f.net === region.net && !(hole && f.plated === false) || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return null;
     // (a hole of another net with a land on this layer: the land's finding covers it)
-    if (hole && f.net !== region.net && f.lands.some(s => s[0] <= idx && idx <= s[1])) return null;
+    if (hole && f.net !== region.net && LANDS.get(f).some(s => s[0] <= idx && idx <= s[1])) return null;
     if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return null;
     const r = C.clearanceRule(pour, f); if (!r) return null;
     // A drilled object passing through an internal plane has no land there: the plane keeps its own
@@ -494,7 +505,7 @@ globalThis.WaffleDRCPours = (() => {
       };
       // positions: each region's place in the list, kept with the regions it was read from.
       let checked = 0, objects = 0, mode, next, positions = null;
-      const byItem0 = copper ? null : records(cleared(K, doc, defs));
+      const byItem0 = copper ? null : records(cleared(K, doc, defs, null, o.features, o.project));
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
         mode = "incremental";
@@ -509,7 +520,7 @@ globalThis.WaffleDRCPours = (() => {
         for (const id of ids) {
           const item = changes.items?.get(id);
           if (!item) continue;
-          const recs = records(cleared(K, doc, defs, [item]));
+          const recs = records(cleared(K, doc, defs, [item], o.features, o.project));
           if (!recs) { st = null; return yield* run(doc, defs, rules, {...o, changes: null}); }
           for (const [rid, list] of recs) { added.set(rid, list); for (const rec of list) refs.add(rec.ref); }
         }

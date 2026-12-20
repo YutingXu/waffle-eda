@@ -4857,7 +4857,30 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  // A thread's copper features of a board, made once for its consumers (the certificate store, the pour
+  // clearance session): extract()'s copper and holes of one item, with {project, planeHoles: true}, kept
+  // while the item is the same object (an edit gives a board mirror a new row) and the board's other inputs
+  // are the same (key(k): a change of k, the journal's versions outside the objects, drops every entry).
+  // The features are shared: a consumer reads them and keeps what it derives elsewhere.
+  function featureTable(){
+    let key,stackKeys={};
+    const held=new Map(),NONE=Object.freeze([]);
+    return Object.freeze({
+      key(k){if(k!==key){key=k;held.clear();stackKeys={};}},
+      of(doc,defs,item,project){
+        const e=held.get(item.id);
+        if(e&&e.row===item)return e;
+        const g=extract({...doc,items:[item]},defs,{project,planeHoles:true,silk:false,stackKeys});
+        const n={row:item,copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
+        held.set(item.id,n);
+        return n;
+      },
+      // Entries of items the board no longer has (after many deletes).
+      prune(doc){if(held.size<=doc.items.length+1024)return;const ids=new Set(doc.items.map(i=>i.id));for(const id of held.keys())if(!ids.has(id))held.delete(id);},
+      size:()=>held.size
+    });
+  }
+  const kit=Object.freeze({featureTable,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

@@ -73,7 +73,9 @@ globalThis.WaffleDRCCerts = (() => {
   // features; the result is the store). create() runs every step at once.
   const CHUNK = 4096;
   function create(doc, defs, rules, o) {const it = building(doc, defs, rules, o); for (;;) {const r = it.next(); if (r.done) return r.value;}}
-  function* building(doc, defs, rules, {slack = .5, project = null} = {}) {
+  // features: a thread's feature table (WaffleRules.kit.featureTable), whose copper the store reads instead of
+  // extracting its own.
+  function* building(doc, defs, rules, {slack = .5, project = null, features = null} = {}) {
     const X = K();
     let work = 0, t0 = performance.now();
     const pause = () => {work += performance.now() - t0;}, resume = () => {t0 = performance.now();};
@@ -229,7 +231,7 @@ globalThis.WaffleDRCCerts = (() => {
         visit(EVERY, 0, EVERY.length);
       }
     }
-    function featuresOf(item) {return X.extract({...doc, items: [item]}, defs, {project}).copper;}
+    function featuresOf(item) {return features ? features.of(doc, defs, item, project).copper : X.extract({...doc, items: [item]}, defs, {project}).copper;}
     function addFeatures(id, list) {
       const obj = new Map();
       const fs = list.map((f, k) => {
@@ -248,9 +250,9 @@ globalThis.WaffleDRCCerts = (() => {
     // broad phase at reach + SLACK over the grid, CHUNK features at a time.
     const list = doc.items.slice();
     for (let k = 0; k < list.length; k += CHUNK) {
-      const part = list.slice(k, k + CHUNK), groups = new Map();
-      for (const f of X.extract({...doc, items: part}, defs, {project}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
-      for (const i of part) {seq.set(i.id, nextSeq++); const g = groups.get(i.id); if (g) addFeatures(i.id, g);}
+      const part = list.slice(k, k + CHUNK), groups = features ? null : new Map();
+      if (groups) for (const f of X.extract({...doc, items: part}, defs, {project}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
+      for (const i of part) {seq.set(i.id, nextSeq++); const g = groups ? groups.get(i.id) : featuresOf(i); if (g?.length) addFeatures(i.id, g);}
       pause(); yield; resume();
     }
     const featuresMs = work;

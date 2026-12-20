@@ -66,13 +66,20 @@ globalThis.WaffleDRCWorker = (() => {
     let state = boards.get(doc);
     // (request.shorts and .unrouted false: the editor takes the board's shorts and un-routed nets from its own connectivity)
     const shorts = request.shorts !== false, unrouted = request.unrouted !== false;
-    if (!state || state.shorts !== shorts || state.unrouted !== unrouted)
-      boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted}), extras:WaffleDRCFixes.extras(), shorts, unrouted});
+    if (!state || state.shorts !== shorts || state.unrouted !== unrouted) {
+      // One extraction of the board's copper for the certificate store and the pour clearance session.
+      const features = state?.features ?? WaffleRules.kit.featureTable();
+      boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted, features}), extras:WaffleDRCFixes.extras(), shorts, unrouted, features});
+    }
     const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
     const {engine, extras} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
+    // (the features hold while the board's inputs outside its objects do: request.outer, its floor, outer,
+    // project, parameters and library versions)
+    state.features.key(request.outer);
+    state.features.prune(doc);
     if (operation === "certificates") {
       let slice = performance.now();
       for (const _ of engine.buildStore()) {
@@ -102,7 +109,7 @@ globalThis.WaffleDRCWorker = (() => {
       let copper;
       if (request.checkPours && online("clearance")) {
         const session = state.copper ??= WaffleDRCPours.session();
-        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader);
+        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,state.features);
         let step = steps.next();
         while (!step.done) step = steps.next();
         copper = step.value;

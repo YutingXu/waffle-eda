@@ -268,7 +268,8 @@ async function enclosureCancelEndToEnd() {
     G.WaffleSignals = {attach() {}};
     G.WaffleDRCOnline = {create: () => ({update: () => ({complete:true, violations:[]}), seed: () => [], seeded: () => true, wantsStore: () => false})};
     G.WaffleDRCFixes = {EXTRA:{}, extras: () => ({}), checks: () => [], augment() {}};
-    G.WaffleRules = {stored: () => ({list:[]}), defaults: () => ({list:[]}), compiled: () => ({}), checkSelected: () => false};
+    G.WaffleRules = {stored: () => ({list:[]}), defaults: () => ({list:[]}), compiled: () => ({}), checkSelected: () => false,
+      kit: {featureTable: () => ({key() {}, prune() {}, of() {}})}};
     G.WaffleDRC = {
       batch(doc, defs, rules, opts) {
         seenEnc.push({op: opts.enclosure ? "enc" : "none", tris: opts.enclosure?.tris?.length || 0, name: opts.enclosure?.name || null});

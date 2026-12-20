@@ -472,8 +472,9 @@ globalThis.WaffleDRCOnline = (() => {
   // visits, which a check near an edit cannot tell).
   // shorts: false leaves Short-Circuit to the caller, which takes the whole board's shorts from its own
   // connectivity (drc-view.js): a check of the objects near an edit sees only part of an island. unrouted:
-  // false leaves Un-Routed Net to it too (its airwires): the engine's net-wide findings hold none.
-  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true, unrouted = true} = {}) {
+  // false leaves Un-Routed Net to it too (its airwires): the engine's net-wide findings hold none. features:
+  // the thread's feature table (WaffleRules.kit.featureTable) the certificate store reads its copper from.
+  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true, unrouted = true, features = null} = {}) {
     let state = null, partMs = 8;
     const types = (doc = state?.doc) => localTypes(doc, shorts);
     const netScoped = () => unrouted ? netScopedList() : netScopedList().filter(t => t !== "unrouted");
@@ -1094,7 +1095,7 @@ globalThis.WaffleDRCOnline = (() => {
       if (!wantsStore()) return null;
       const C = CERTS(), gone = () => state !== st || st.rulesSig !== sig || JSON.stringify(st.rulesObj) !== sig || (stamp && stamp() !== v0);
       if (!C.supports(st.doc, st.rulesObj, st.project, st.lib)) { st.noCerts = sig; return null; }
-      const it = C.building(st.doc, st.lib, st.rulesObj, {project: st.project});
+      const it = C.building(st.doc, st.lib, st.rulesObj, {project: st.project, features});
       let store = null, r;
       for (; !(r = it.next()).done;) { yield; if (gone()) return null; }
       store = r.value; yield;
@@ -1291,9 +1292,9 @@ globalThis.WaffleDRCOnline = (() => {
 
   // The pour checker reads the journal (the undo store, or a worker's mirror) from its own position:
   // other requests can advance the board in between two clearance checks.
-  function pourSteps(session, doc, defs, rules, project, version, journal) {
+  function pourSteps(session, doc, defs, rules, project, version, journal, features = null) {
     if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project});
-    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,
+    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
   return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper,boardOrder};
