@@ -338,7 +338,7 @@ globalThis.WaffleHistoryEdits = (() => {
     const libraryScope=()=>library === true ? {library:true} : {library:[...library,...moved.get(libraryOrder) || []],...(libraryOrder && {order:true})};
     const hint=precise ? () => cells?.hints ?? [...[...itemScopes].filter(([did]) => host.docById(did)).map(([did,keys]) => scopeOf(did,keys)),
       ...(library ? [libraryScope()] : []),{fields:[...projectFields]}] : undefined;
-    const changed=host.edit(cells?.apply ?? (()=>apply(p,ops,true,moved)),label,hint,{documents:[...docs],items:[...ids]});
+    const changed=host.edit(globalThis.Waffle.locks.declared("restored",cells?.apply ?? (()=>apply(p,ops,true,moved))),label,hint,{documents:[...docs],items:[...ids]});
     return {applied:changed === false ? 0 : ops.length,preserved:preserved()};
   }
   // The letters of the revisions this reviewed restore would release (revisions.js releasesAdded): its confirmation

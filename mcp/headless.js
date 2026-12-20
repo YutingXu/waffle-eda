@@ -188,8 +188,13 @@ globalThis.WaffleHeadless = (() => {
   }
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
   const board = (p, id, arg) => documentFor(p, id, "pcb", arg);
+  // The operation in progress, for its check of locked objects (dispatch): the working copy it began with, whether it
+  // asked to edit that in place and, when that holds locked objects, its text then.
+  let edit = {start: null, inPlace: false, text: null};
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
+    if (S.work && S.work === edit.start && !edit.inPlace && S.work.documents.some(d => d.items.some(Waffle.locks.is))) edit.text = JSON.stringify(S.work);
+    edit.inPlace = true;
     if (!S.work) { S.work = JSON.parse(JSON.stringify(S.base)); globalThis.WaffleSignals?.attach?.(S.work); }
     return S.work;
   }
@@ -1563,6 +1568,7 @@ globalThis.WaffleHeadless = (() => {
     if (refused) return refused;
     if (a.write) {
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
+      Waffle.locks.automatic("checked");
       P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, i, props) => Waffle.transformPart(d, i, defs.get(i.def), props)});
       S.work = copy; touched(); return {};
     }
@@ -2182,9 +2188,22 @@ globalThis.WaffleHeadless = (() => {
     const {error}=numericJob;numericJob=null;
     return error ? {error} : {};
   };
+  // Runs one operation, and puts the working copy back as it was when the operation changed a locked object (Waffle.locks).
+  function dispatch(fn, args, body, companion) {
+    const L = globalThis.Waffle?.locks;
+    edit = {start: S.work, inPlace: false, text: null};
+    L?.begin();
+    if (args.include_locked) L.automatic("asked");
+    const out = fn(args, body, companion);
+    if (!S.work || S.work === edit.start && !edit.inPlace) return out;
+    const was = edit.text ? JSON.parse(edit.text) : edit.start || S.base;
+    const locked = L.refused(L.changes(L.held(was), S.work));
+    if (locked.length) { S.work = edit.text ? was : edit.start; touched(); fail(L.headlessMessage(locked)); }
+    return out;
+  }
   return function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
-    const before=S.version, out = fn(h.args || {}, body, companion);
+    const before=S.version, out = dispatch(fn, h.args || {}, body, companion);
     const [head, raw] = Array.isArray(out) ? out : [out];
     const entries=S.work?.numericExpressions;
     if(h.op!=="numeric_settlement" && before!==S.version && Array.isArray(entries) && entries.length)

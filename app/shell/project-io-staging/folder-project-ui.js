@@ -199,10 +199,10 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (!separate) {
       if (session.project.revisions || bundle.header.settings?.value?.revisions) await session.revisionStore();
       if (ctx.session() !== session) return false;
-      atomicEdit(session,() => host.edit(() => {
+      atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
         recoverRevisions(host,session.project,session.savedRevisions?.() ?? []);
-      },"Restore private draft",host.touchedAll));
+      }),"Restore private draft",host.touchedAll));
       return true;
     }
     // The folder remains the source of the saved version. This copy has no file target until its
@@ -480,7 +480,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     });
   }
   function revertOwner(session,id,host) {
-    return session.discardDocument(id,previous => host.edit(() => updateInPlace(host.docById(id),previous),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
+    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => updateInPlace(host.docById(id),previous)),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
   }
   function restoreView(session, views) {
     for (const [id, v] of Object.entries(session.localState.cameras || {})) {

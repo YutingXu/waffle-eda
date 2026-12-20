@@ -319,7 +319,6 @@ globalThis.WaffleArrange = (() => {
       return run({polygon: room.points}, "inside room " + room.name, members);
     }
     if (action === "arrange-rect") {
-      if (!ids.length) { ctx.info("Select the components to arrange."); return null; }
       if (!ctx.pickPoint) { ctx.info("Arrange within rectangle needs the board canvas."); return null; }
       const a = await ctx.pickPoint("Arrange within rectangle: click the first corner (" + plural(ids.length, "component") + ").");
       if (!a) return null;

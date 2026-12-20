@@ -239,7 +239,8 @@ globalThis.WaffleWorkbench = (() => {
     if (focus) hoverSubmenus.delete(sub);
     sub.classList.add("open");sub.querySelector(":scope > .submenu-trigger").setAttribute("aria-expanded","true");
     const inner=sub.querySelector(":scope > .menu-items");sub.classList.remove("flip");fit(inner,sub.querySelector(":scope > .submenu-trigger"));
-    if(focus)commands(sub.closest(".work-menu"),inner.firstElementChild||inner)[0]?.focus();}
+    // As in a context menu: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
+    if(focus){const first=commands(sub.closest(".work-menu"),inner)[0];if(first)first.focus();else{inner.tabIndex=-1;inner.focus();}}}
   for(const menu of menus){
     const trigger=menu.querySelector("summary");
     trigger.setAttribute("aria-expanded","false");

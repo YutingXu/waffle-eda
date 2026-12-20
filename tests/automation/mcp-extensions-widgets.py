@@ -642,19 +642,23 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         self.assertEqual(updated["state"]["count"], 5)
         self.assertEqual(updated["view"]["rows"][0]["cells"][0]["text"], "5 complete")
 
-        # P2 #9: run_extension_command cannot mutate a locked item when !readOnly.
+        # P2 #9: run_extension_command keeps a locked item as every other edit does (Waffle.locks): its value and parameters
+        # can change, its position cannot. A plan gives the same answer.
         locked_proj = self.root / "LockedExt.waffle"
         bundle_edit = make_project_extension_bundle(
             "proj.lockedcheck", "Locked Check",
             '"use strict";\nexports.activate = api => {\n'
-            '  api.commands.register("proj.editLocked", async () => {\n'
-            '    return await api.proposals.propose([\n'
-            '      {target: "item", id: "plocked1", path: ["parameters", "Tamper"], value: "YES"}\n'
-            '    ], {label: "Tamper locked part"});\n'
-            '  });\n'
+            '  api.commands.register("proj.valueLocked", () => api.proposals.propose([\n'
+            '    {target: "item", id: "plocked1", path: ["value"], value: "1k"},\n'
+            '    {target: "item", id: "plocked1", path: ["parameters", "Reviewed"], value: "YES"}\n'
+            '  ], {label: "Value of a locked part"}));\n'
+            '  api.commands.register("proj.moveLocked", () => api.proposals.submit({\n'
+            '    format: "atrium-ai", version: 2, project: "LockedExt", source_sha256: "' + ("0" * 64) + '", document_ids: ["sch1"],\n'
+            '    ops: [{op: "set", target: "item", document: "sch1", id: "plocked1", path: ["x"], before: 10, after: 20.32}]\n'
+            '  }, "Move a locked part"));\n'
             '};\n',
             permissions=("read:project", "propose:edits", "ui:command"),
-            commands=({"command": "proj.editLocked", "title": "Edit Locked"},),
+            commands=({"command": "proj.valueLocked", "title": "Value"}, {"command": "proj.moveLocked", "title": "Move"}),
         )
         design_locked = {
             "format": "atrium", "version": 1, "id": "locked-ext-test", "name": "LockedExt",
@@ -670,9 +674,11 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         self.open_project(locked_proj)
         l_hash = next(e["hash"] for e in self.tool("list_extensions")["extensions"] if e["id"] == "proj.lockedcheck")
         self.open_project(locked_proj, "--trust-extension", f"proj.lockedcheck@{l_hash}", "--allow-write")
-        locked_err = self.tool("run_extension_command", {"command": "proj.editLocked", "mode": "write"}, error=True)
-        self.assertIn("locked", locked_err.lower())
-        self.assertNotIn("Tamper", self.tool("inspect_item", {"item_id": "plocked1"})["item"].get("parameters", {}))
+        for mode in ("plan", "write"):
+            self.assertIn("R1 is locked", self.tool("run_extension_command", {"command": "proj.moveLocked", "mode": mode}, error=True))
+            self.assertEqual(self.tool("run_extension_command", {"command": "proj.valueLocked", "mode": mode})["changed"], mode == "write")
+        kept = self.tool("inspect_item", {"item_id": "plocked1"})["item"]
+        self.assertEqual([kept["value"], kept["parameters"], kept["x"], kept["locked"]], ["1k", {"Reviewed": "YES"}, 10, True])
 
         # P2 #6: extension loader pre-stat file size budget and deeply nested manifest RecursionError guard.
         sys.path.insert(0, str(ROOT / "mcp"))

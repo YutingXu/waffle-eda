@@ -598,7 +598,7 @@ globalThis.WaffleInsightsUI = (() => {
     if (typeof ins.fix.open === "function" && typeof ins.fix.apply !== "function") { closeCard({focus: false}); try { ins.fix.open(host); } catch (e) { host.info?.(e.message); } return; }
     // A fix says what it changed by filling the list it is handed (insights.js); an empty list says nothing.
     const touched = [];
-    try { host.edit(() => ins.fix.apply(host.doc(), host.project(), host.defs(), touched), label, () => touched.length ? touched : undefined); }
+    try { if (host.edit(() => ins.fix.apply(host.doc(), host.project(), host.defs(), touched), label, () => touched.length ? touched : undefined) === false) return; }
     catch (e) { host.info?.(e.message); return; }
     closeCard({focus: true});
     host.info?.(t("insights.ui.fix_done", {label}));

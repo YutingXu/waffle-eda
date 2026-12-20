@@ -97,5 +97,23 @@ try {
 assert.ok(tasks.length >= 8, "the pour tasks (" + tasks.length + ")");
 time.mvp = time.simd128 = 0;
 tasks.forEach((task, n) => same(task, "dense board task " + n, true));
+// A solve that leaves more than the retained limit in the instance's memory starts a fresh instance:
+// the thread does not keep the memory of its largest solve, and the next solve gives the same copper.
+{
+  const e = engine.create("mvp"), G = 4000000;
+  const circle = (x, y, r, n) => Int32Array.from({length: 2 * n}, (_, k) => Math.round(k & 1 ? y + r * Math.sin(6.283 * (k >> 1) / n) : x + r * Math.cos(6.283 * (k >> 1) / n)));
+  const shapes = [{cls: 0, ring: Int32Array.from([0, 0, G, 0, G, G, 0, G]), sign: 1, tags: null}];
+  for (let i = 0; i < 2000; i++) shapes.push({cls: 2 + i % 4, ring: circle((i * 7919) % G, (i * 104729) % G, 20000, 400), sign: -1, tags: null});
+  const task = {shapes, K: 6, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0};
+  const first = e.pourSolve(task);
+  assert.ok(first, "the large task solves");
+  assert.equal(e.stats.retired, 1, "the instance that grew past the limit was retired");
+  assert.ok(e.available && e.memoryBytes <= 32 * 1024 * 1024, "a fresh instance holds " + e.memoryBytes + " bytes");
+  assert.equal(clean(e.pourSolve(task)), clean(first), "the next solve gives the same copper");
+  assert.equal(e.stats.retired, 2);
+  const small = tasks[0], before = e.stats.retired;
+  e.pourSolve(small); e.pourSolve(small);
+  assert.equal(e.stats.retired, before, "a small solve keeps its instance");
+}
 console.log("engine-simd: " + fuzzed + " fuzzed tasks and " + tasks.length + " dense-board tasks identical across " + engines.map(e => e[0]).join(", ") + " and the JS core" +
   " (board: MVP " + time.mvp.toFixed(0) + " ms" + (simd.available ? ", simd128 " + time.simd128.toFixed(0) + " ms" : "; the SIMD module does not load here") + ")");

@@ -48,14 +48,14 @@ module.exports = async function run(browser) {
     const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
     const state = () => page.evaluate(() => ({items: JSON.parse(JSON.stringify(WaffleNavHost.doc().items)), steps: WaffleNavHost.undoSteps().history.length, status: document.querySelector("#status").textContent}));
     const select = ids => page.evaluate(ids => { WaffleNavHost.select(ids, ids[0]); WaffleNavHost.canvas().focus(); }, ids);
-    async function open(items, selection = items.map(i => i.id), plane = "") {
-      await page.evaluate(async ({items, def, plane}) => {
+    async function open(items, selection = items.map(i => i.id), plane = "", fields = {}) {
+      await page.evaluate(async ({items, def, plane, fields}) => {
         const project = Waffle.project("Turns", [def]), d = project.documents.find(x => x.kind === "pcb");
-        Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items});
+        Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items, ...fields});
         for (const l of d.stackup.layers) if (/^Inner/.test(l.key || "") && plane) l.type = l.key === plane ? "Plane" : "Signal";
         await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(d.id);
         const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 14}); WaffleNavHost.redraw();
-      }, {items: JSON.parse(JSON.stringify(items)), def: DEF, plane});
+      }, {items: JSON.parse(JSON.stringify(items)), def: DEF, plane, fields});
       await page.waitForFunction(ids => { WaffleNavHost.select(ids, ids[0]); return WaffleNavHost.selection().length === ids.length; }, selection);
       await frame(); await select(selection);
     }
@@ -88,7 +88,8 @@ module.exports = async function run(browser) {
     }, {items, op});
     const plain = items => items.map(({id, ref, def, link, designator, groupId, ...i}) => { if (!i.angle) delete i.angle; if (i.layer === "Top" && i.kind === "part") delete i.layer; return JSON.parse(JSON.stringify(i), (_, v) => typeof v === "number" ? Math.round(v * 1e6) / 1e6 + 0 : v); });
     const failures = [];
-    const check = async (name, fn) => { try { await fn(); } catch (e) { failures.push(name + ": " + e.message.slice(0, 700)); await page.keyboard.press("Escape"); await page.mouse.up(); } };
+    const only = process.env.BOARD_TRANSFORM_ONLY && new RegExp(process.env.BOARD_TRANSFORM_ONLY);
+    const check = async (name, fn) => { if (only && !only.test(name)) return; try { await fn(); } catch (e) { failures.push(name + ": " + e.message.slice(0, 700)); await page.keyboard.press("Escape"); await page.mouse.up(); } };
 
     for (const [kind, [item, grab]] of Object.entries(KINDS)) for (const [name, gesture] of Object.entries(GESTURES)) {
       const result = async k => {
@@ -252,8 +253,47 @@ module.exports = async function run(browser) {
       await open([r("R1", 20, {locked: true})]); await open3D(); await key("Space"); await key("l"); const s = await state(); await act("view-2d");
       assert.equal(s.steps, 0); assert.equal(s.items[0].angle, 0);
     });
+    for (const k of Object.keys(KEYS)) await check("a part and an arc track turned on the way, " + k + ": the arc stays true", async () => {
+      await open([{...KINDS.component[0], id: "r"}, {...KINDS["arc track"][0], arc: {...arc, kind: "arc"}, id: "bend"}]);
+      await GESTURES.drag.run([20, 20], k);
+      const a = (await state()).items.find(i => i.id === "bend"); assert.notDeepEqual(a.arc.c, arc.c);
+      for (const p of a.points) assert.ok(Math.abs(Math.hypot(p[0] - a.arc.c[0], p[1] - a.arc.c[1]) - arc.r) < 2e-3, "centre " + a.arc.c + ", point " + p);
+    });
+    // A tuned track, its record, and a part on each end (issue 621).
+    const bumps = [[12, 20], [18, 20], [18, 18], [20, 18], [20, 20], [28, 20]], tuned = {id: "t", kind: "track", layer: "Top", width: .4, net: "S", points: bumps};
+    const meander = {id: "m", kind: "single", net: "S", layer: "Top", width: .4, source: {origin: "waffle", trackId: "t", a: [16, 20], b: [22, 20]}, params: {}};
+    const ends = [["R1", 11, {2: "S"}], ["R2", 29, {1: "S"}]].map(([id, x, pinNets]) => ({...KINDS.component[0], id, ref: id, x: x - (id === "R1" ? .5 : 0), pinNets}));
+    const MOVES = {
+      drag: ["t", async () => { await move([25, 20]); await page.mouse.down(); await move([26, 21]); await move([30, 24]); await page.mouse.up(); await frame(); }],
+      "drag, turned on the way": ["t", async () => { await move([25, 20]); await page.mouse.down(); await move([26, 21]); await key("Space"); await move([30, 24]); await page.mouse.up(); await frame(); }],
+      nudge: ["t", () => key("ControlOrMeta+ArrowRight")],
+      "move object": ["t", async () => { await act("move-object"); for (const p of [[25, 20], [30, 24]]) { await move(p); await page.mouse.click(...await at(p)); await frame(); } }],
+      "move object, turned on the way": ["t", async () => { await act("move-object"); await move([25, 20]); await page.mouse.click(...await at([25, 20])); await frame(); await key("Space"); await move([30, 24]); await page.mouse.click(...await at([30, 24])); await frame(); }],
+      "drag of the parts on its ends": ["R1,R2", async () => { await move([10.5, 20]); await page.mouse.down(); await move([11.5, 21]); await move([15.5, 24]); await page.mouse.up(); await frame(); }]
+    };
+    const tuning = () => page.evaluate(() => JSON.parse(JSON.stringify(WaffleNavHost.doc().lengthTuning || null)));
+    for (const [name, [selection, run]] of Object.entries(MOVES)) await check("a tuned track's meander goes along: " + name, async () => {
+      const parts = selection !== "t", before = {meanders: [meander]};
+      await open(parts ? [...ends, tuned] : [tuned], selection.split(","), "", {lengthTuning: before});
+      const start = await state(); await run();
+      const after = await state(), track = after.items.find(i => i.id === "t"), record = (await tuning()).meanders[0];
+      assert.notDeepEqual(track.points, bumps); assert.equal(track.points.length, bumps.length, "moved whole");
+      // The meander's two ends lie on the same stretches of the track as before.
+      const along = (a, b, t) => a.map((v, k) => +(v + (b[k] - v) * t).toFixed(6)), P = track.points;
+      assert.deepEqual([record.source.a, record.source.b], [along(P[0], P[1], 4 / 6), along(P[4], P[5], 2 / 8)]);
+      assert.equal(after.steps, start.steps + 1, "one undo step");
+      await act("undo"); assert.deepEqual((await state()).items, start.items); assert.deepEqual(await tuning(), before, "undo takes the record back too");
+      await act("redo"); assert.deepEqual((await tuning()).meanders[0], record);
+    });
     assert.deepEqual(failures, []);
     assert.deepEqual(errors, []);
     console.log("ok board transform: " + Object.keys(KINDS).length + " kinds × " + Object.keys(GESTURES).length + " gestures × rotate and flip, shared centre, locks, kept dimensions, pan, shortcut sets, 3D");
   } finally { await page.close(); }
 };
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"},
+    browser => module.exports(browser),
+    error => {console.error(error.message); process.exitCode = 1;});
+}
