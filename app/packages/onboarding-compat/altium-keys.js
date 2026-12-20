@@ -257,7 +257,7 @@ globalThis.WaffleAltiumKeys = (() => {
     host.select(ids);
     host.info(ids.length + " object" + (ids.length === 1 ? "" : "s") + " selected " + (outside ? "outside" : "inside") + " the area.");
   }
-  async function unrouteCommand(scope) {
+  async function unrouteCommand(scope, net) {
     const d = host.doc();
     if (d.kind !== "pcb") {host.info("Un-Route works on a board layout."); return;}
     if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (host.doc() !== d) return;}
@@ -270,7 +270,7 @@ globalThis.WaffleAltiumKeys = (() => {
       if (scope === "room") point = raw(p);
       else {const hit = host.hitAt(raw(p)); ids = hit ? [hit.id] : [];}
     }
-    const r = unroute(d, host.defs(), scope, {ids, point});
+    const r = unroute(d, host.defs(), scope, {ids, point, net});
     if (r.ids.length) {const gone = new Set(r.ids); host.edit(() => {d.items = d.items.filter(i => !gone.has(i.id)); globalThis.Waffle?.pruneOrphanMeanders?.(d, gone);}, undefined, r.ids); host.select([]);}
     host.info(r.message);
     return r;
@@ -341,20 +341,19 @@ globalThis.WaffleAltiumKeys = (() => {
     field?.focus(); field?.select?.();
     host.info("Properties: " + (hit.ref || hit.kind) + ". Enter applies, Escape returns to the canvas.");
   }
-  // + / − step through the shown copper layers, * through the signal layers (planes skipped).
-  function stepLayer(action) {
+  // * steps through the signal layers (planes skipped); + and − are altium-tools.js stepLayer.
+  function nextSignalLayer() {
     const d = host.doc(); if (d.kind !== "pcb") return;
+    if (host.liveRoute()) {host.executeKey("route-layer-next"); return;}
     const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
     let ls = host.copperLayers().filter(l => !hidden.has(l));
-    if (action === "layer-signal-next") {
-      const planes = new Set((globalThis.WaffleStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
-      const sig = ls.filter(l => !planes.has(l)); if (sig.length) ls = sig;
-    }
+    const planes = new Set((globalThis.WaffleStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
+    const sig = ls.filter(l => !planes.has(l)); if (sig.length) ls = sig;
     if (!ls.length) {host.info("Show a copper layer first."); return;}
-    const cur = host.activeLayer(), k = ls.indexOf(cur), next = ls[k < 0 ? 0 : (k + (action === "layer-prev" ? -1 : 1) + ls.length) % ls.length];
+    const cur = host.activeLayer(), next = ls[(ls.indexOf(cur) + 1) % ls.length];
     if (next === cur) {host.info("Only one layer is shown: " + name(next)); return;}
     host.setLayer(next);
-    if (!host.liveRoute()) host.info("Current layer: " + name(next));
+    host.info("Current layer: " + name(next));
   }
   // Status-bar chip naming the highlighted net (click clears it); synced on every render.
   let chipNet = null;
@@ -395,7 +394,7 @@ globalThis.WaffleAltiumKeys = (() => {
       const label = kind === "width" ? f(v) : f(v.diameter) + " / " + f(v.drill) + " drill";
       const b = el("button", null, "nav-menu-item"); b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(!!current));
       b.append(el("span", label), WaffleShortcut.render(String(n + 1), {variant:"inline"}));
-      b.onclick = () => {closeMenu(); if (kind === "width") {R.setWidth(v); host.info("Track width " + f(v));} else {R.setVia(v); host.info("Via " + label);}};
+      b.onclick = () => {closeMenu(); if (kind === "width") R.setWidth(v); else {R.setVia(v); host.info("Via " + label);}};
       menu.append(b); items.push(b);
     });
     menu.addEventListener("keydown", e => {
@@ -428,9 +427,7 @@ globalThis.WaffleAltiumKeys = (() => {
     host.registerAction("sch-move-detach", () => stickyMove(true, true));
     host.registerAction("drag-object", () => stickyMove(false, false));
     host.registerAction("board-properties", boardProperties);
-    host.registerAction("layer-next", () => stepLayer("layer-next"));
-    host.registerAction("layer-prev", () => stepLayer("layer-prev"));
-    host.registerAction("layer-signal-next", () => stepLayer("layer-signal-next"));
+    host.registerAction("layer-signal-next", nextSignalLayer);
     host.registerAction("delete-pick", deletePick);
     host.registerAction("select-inside", () => areaSelect(false));
     host.registerAction("select-outside", () => areaSelect(true));
@@ -445,5 +442,5 @@ globalThis.WaffleAltiumKeys = (() => {
   }
   globalThis.WaffleNavCommon?.ready(attach);
 
-  return Object.freeze({unroute, maskShapes, flood, chooser, selectNet, attach});
+  return Object.freeze({unroute, unrouteCommand, maskShapes, flood, chooser, selectNet, attach});
 })();
