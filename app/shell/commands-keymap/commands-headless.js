@@ -255,7 +255,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       const hits = F.search(p, o);
       const out = {hits: hits.length, matches: hits.slice(0, 200).map(h => ({document_id: h.docId, id: h.id, kind: h.kind, field: h.field, key: h.key, text: h.text}))};
       if (a.replacement == null) return out;
-      return {...out, replaced: F.replace(p, hits, a.replacement, o)};
+      const done = F.replace(p, hits, a.replacement, o);
+      return {...out, replaced: done.changed, ...(done.skipped.length ? {skipped: done.skipped.map(s => ({document_id: s.docId, id: s.id, reason: s.locked ? "locked" : s.reason}))} : {})};
     }},
 
     // ---------------------------------------------------------------- arrange
@@ -477,7 +478,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     edit_components: {run(p, a) {
       if (!Array.isArray(a.changes) || !a.changes.length) fail("Give at least one component change.");
       const scopedDoc = a.document_id != null ? docOf(p, a) : null;
-      const defs = defsOf(p), updated = [], schBatches = new Map();
+      const defs = defsOf(p), updated = [], schBatches = new Map(), renamed = new Map();
+      const set = (doc, ids, key, value, o) => {
+        const [no] = WafflePCBEdit.applyField(doc, p, ids, key, value, defs, {includeLocked: true, ...o}).skipped;
+        if (no) fail("Component " + (doc.items.find(i => i.id === no.id).ref || no.id) + ": " + no.reason);
+      };
       const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt", "designator_height", "show_ref"];
       // Every where is resolved against the design as it was read, before the first change applies (without document_id, the query refuses).
       const selected = a.changes.map(c => {
@@ -534,16 +539,15 @@ globalThis.WaffleCommandsHeadless = (() => {
             let batch = WE ? schBatches.get(targetDoc) : null;
             if (WE && !batch) schBatches.set(targetDoc, batch = {moved: [], beforePolys: [], single: !!a.split_wire && matches.length === 1 && a.changes.length === 1});
             if (batch) batch.beforePolys.push(...WE.wireSnapshot(targetDoc, defs, [item]));
-            const moved = A().transformPart(targetDoc, item, defs.get(item.def), pos, undefined, {defs});
-            if (c.mirror === false) delete item.mirror;
-            if (batch) batch.moved.push(...moved);
+            set(targetDoc, [item.id], "pose", pos, {wires: batch});
           }
           if (c.ref != null) {
             const r = String(c.ref).trim();
             if (!r || /\s/.test(r)) fail("Invalid designator.");
-            item.ref = r;
+            if (!renamed.has(item)) renamed.set(item, {doc: targetDoc, was: item.ref});
+            item.ref = r; // a later change finds the part by its new name
           }
-          if (c.value != null) item.value = String(c.value);
+          if (c.value != null) set(targetDoc, [item.id], "value", String(c.value));
           if (c.link != null) {
             const lk = String(c.link).trim();
             if (lk) item.link = lk; else delete item.link;
@@ -579,6 +583,12 @@ globalThis.WaffleCommandsHeadless = (() => {
         }
       }
       const touchedDocs = new Set(updated.map(u => u.document_id));
+      // The new designators are judged together, so a batch can trade names.
+      for (const d of new Set([...renamed.values()].map(r => r.doc))) {
+        const own = [...renamed].filter(([, r]) => r.doc === d), values = new Map(own.map(([i]) => [i.id, i.ref]));
+        for (const [i, r] of own) i.ref = r.was;
+        set(d, values.keys(), "ref", undefined, {values});
+      }
       let split = false; // a.split_wire: a lone part moved across a wire cuts it, as place_part
       for (const [sd, batch] of schBatches) {
         const wired = globalThis.WaffleWireEdit?.finish?.(sd, defs, batch.moved, {allowSplit: batch.single, forceSplit: batch.single, beforePolys: batch.beforePolys}) || [];

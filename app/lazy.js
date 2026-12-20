@@ -185,7 +185,7 @@ globalThis.WaffleLazy = (() => {
     // Preferences registers the renderer choice. A visible PCB view asks for the WebGL2 renderer.
     WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WaffleGeometryCurves"]},
     WaffleCanvasGPUPref: {scripts: ["shell/canvas-host/canvas-gpu-pref.js"]},
-    WaffleDRCFixes: {scripts: ["packages/drc/drc-fixes.js"], css: ["packages/drc/drc-fixes.css"], deps: ["WaffleRules", "WaffleEditSummary"]},
+    WaffleDRCFixes: {scripts: ["packages/drc/drc-fixes.js"], css: ["packages/drc/drc-fixes.css"], deps: ["WaffleRules", "WaffleEditSummary", "WafflePCBEdit"]},
     WaffleWaivers: {scripts: ["kernel/records/waivers.js"]},
     WaffleDRCWaivers: {scripts: ["packages/drc/drc-waivers.js"], css: ["packages/drc/drc-markers.css"], deps: ["WaffleWaivers"]},
     WaffleDRCInspector: {scripts: ["packages/drc/drc-inspector.js"], css: ["packages/drc/drc-inspector.css"], deps: ["WaffleDRCMarkers", "WaffleDRCFixes"]},
@@ -405,8 +405,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["WaffleNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["WaffleWireEdit"]}, "route", "junction", "split-wire");
-  on(["WaffleCrossProbe", "WaffleContextMenu"], "select-net", "highlight-net", "net-properties");
-  on(["WaffleCrossProbe", "WaffleContextMenu", "WaffleAltiumKeys"], "delete-net-copper");
+  on(["WaffleCrossProbe", "WaffleContextMenu"], "highlight-net", "net-properties");
   on(["WaffleContextMenu"], "drc-fix", "drc-explain", "drc-ignore", "drc-waive", "close-project", "add-existing", "reveal-project");
   on(["WaffleInputDiagnostics"],"input-diagnostics");
   on(["WaffleFrameMonitor"],"frame-monitor");
@@ -569,7 +568,7 @@ globalThis.WaffleLazy = (() => {
   on(["WafflePalette"], "command-palette", "goto-object", "goto-location");
   on(["WaffleKeymapEditor"], "keyboard-shortcuts");
   on(["WaffleAltiumKeys"], "net-click", "highlight-filter-clear", "select-net-pick", "move-selection", "drag-object", "board-properties",
-    "layer-signal-next", "delete-pick", "select-inside", "select-outside", "unroute-all", "unroute-connection", "unroute-component", "unroute-room", "route-width-pick", "route-via-pick");
+    "layer-signal-next", "delete-pick", "select-inside", "select-outside", "delete-net-copper", "unroute-all", "unroute-connection", "unroute-component", "unroute-room", "route-width-pick", "route-via-pick");
   // Altium chords part 2, split-pane tab strips (loaded on split), Design › Simulate.
   register("WaffleAltiumTools", {scripts: ["packages/schematic-authoring/altium-tools.js"], css: ["packages/schematic-authoring/altium-tools.css"], deps: ["WaffleAltiumKeys", "WaffleGuides"]},
     ["select-touching", "select-connection", "select-physical", "align-dialog", "spacing-h-more", "spacing-h-less", "spacing-v-more", "spacing-v-less",
@@ -595,7 +594,7 @@ globalThis.WaffleLazy = (() => {
     "export-idx-response", "export-idf", "import-idx", "import-enclosure", "import-step-outline", "mcad-panel"]);
   register("WaffleMultiRoute", {scripts: ["packages/pcb-routing/multi-route.js", "packages/pcb-routing/bus-route.js"], css: ["packages/pcb-routing/bus-route.css"], deps: ["WaffleRouter"]}, ["route-multi", "route-bus", "bus-tune-group"]);
   // Help › Your first board tutorial (tutorial.js): the docked coach card.
-  /* perf-ui: design authoring (sch-author.js) is lazy; only the tutorial uses it in the app */ register("WaffleSchAuthor", {scripts: ["packages/schematic-authoring/sch-author.js"], deps: ["WaffleWireEdit"]});
+  /* perf-ui: design authoring (sch-author.js) is lazy; only the tutorial uses it in the app */ register("WaffleSchAuthor", {scripts: ["packages/schematic-authoring/sch-author.js"], deps: ["WaffleWireEdit", "WafflePCBEdit"]});
   register("WaffleTutorial", {scripts: ["packages/onboarding-compat/tutorial.js"], css: ["packages/onboarding-compat/tutorial.css"], deps: ["WaffleSchAuthor", "WaffleConnectivity"]}, ["tutorial"]);
   // Get set up (welcome.js): the first-launch walkthrough.
   register("WaffleWelcome", {scripts: ["packages/onboarding-compat/welcome.js"], css: ["packages/onboarding-compat/welcome.css"]}, ["customise-waffle"]);
