@@ -564,6 +564,7 @@ globalThis.WafflePCBEdit = (() => {
     }
     const S = sheetPlace(), poses = new Map(moves.map(m => [m.id, m.to])), {stay, refused, inserted} = S.transformItems(doc, defs, poses.keys(), poses, undefined, touched, {split: o.split, locked: !!o.includeLocked});
     if (inserted) { c.inserted = inserted; notes.add((inserted.ref || "The part") + " inserted into the wire"); }
+    c.refused = !!refused;
     return refused ? new Map(moves.map(m => [m.id, "Nothing moved: " + refused + "."])) : new Map([...stay].map(([id, why]) => [id, why[0].toUpperCase() + why.slice(1) + "."]));
   }
   // A land's size once the size shown goes from `was` to `now`. A smaller land stays, unless it would be the larger
@@ -699,9 +700,10 @@ globalThis.WafflePCBEdit = (() => {
    * o.values: per-object values (Map id → value) that replace `value`. o.touched: a Set that receives every
    * object changed. o.library, o.fields: lists that receive the footprints and board fields a side change changed.
    * o.includeLocked: write locked objects too. "pose" sets {x, y, angle, side, mirror} together. On a sheet the
-   * wires of what moves follow, and nothing moves when a net would change. A lone part without connections that lands
+   * wires of what moves follow, and nothing moves when a net would change (refused, in the result). A lone part without connections that lands
    * on a wire in line goes into it (inserted, in the result); o.split: true lets a connected one cut a wire too,
    * false keeps every wire whole.
+   * @returns {{changed: number, skipped: any[], notes: string[], inserted?: any, refused?: boolean}}
    */
   function applyField(doc, project, ids, key, value, defs, o = {}) {
     const s = ids instanceof Set ? ids : new Set(ids), skipped = [], notes = new Set();
@@ -727,13 +729,14 @@ globalThis.WafflePCBEdit = (() => {
       if (reason) skipped.push({id: i.id, reason}); else done(i);
     }
     if (c.moves.length) for (const [id, reason] of place(c, project, o)) { skipped.push({id, reason}); changed--; }
-    return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted})};
+    return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted}), ...(c.refused && {refused: true})};
   }
   /** Gives objects their poses (Map id → pose, as applyField takes them) for a program: every one of them, or it
-   *  throws why, with the id when one object is at fault. Wires stay whole. Returns the objects changed. */
+   *  throws why: with the id when one object is at fault, and refused when a net would change. Wires stay whole.
+   *  Returns the objects changed. */
   function placeAll(doc, project, values, defs) {
-    const touched = new Set(), {skipped} = applyField(doc, project, values.keys(), "pose", undefined, defs, {values, touched, includeLocked: true, split: false});
-    if (skipped.length) throw Object.assign(Error(skipped[0].reason), {id: skipped.length < Math.max(values.size, 2) ? skipped[0].id : null});
+    const touched = new Set(), {skipped, refused} = applyField(doc, project, values.keys(), "pose", undefined, defs, {values, touched, includeLocked: true, split: false});
+    if (skipped.length) throw Object.assign(Error(skipped[0].reason), {id: refused && values.size > 1 ? null : skipped[0].id, refused});
     return touched;
   }
   /** What a person is told of applyField's result beyond the change itself: "" when every object took the value. */

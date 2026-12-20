@@ -405,7 +405,7 @@ globalThis.WaffleAPI = (() => {
         }
         const move = ids => {
           try { E.placeAll(d, project, new Map([...list].filter(([id]) => !ids?.has(id)).map(([id, p]) => [id, p.to])), defs); }
-          catch (e) { throw Error((e.id ? labelOf(list.get(e.id).n) : "") + e.message); }
+          catch (e) { throw Error((e.id ? labelOf(list.get(e.id).n) : "") + e.message + (e.refused && !ids ? " Write the wires and the move in one transaction." : "")); }
         };
         if (d.kind === "schematic") placeOnSheet(d, list, move); else move();
         for (const {item, n} of list.values()) checkItem(d, item, n);

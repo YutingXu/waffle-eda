@@ -121,7 +121,12 @@ globalThis.WaffleAIProviders = (() => {
         const output = {status:"answered", text:redact(reply.text), citations:picked, tools:calls,
           ...(cited.length > picked.length && {citationsOmitted:cited.length - picked.length})};
         if (reply.suggestion !== undefined && decision.mayPropose?.(input.provider) === true) {
-          const {ops} = draft(reply.suggestion,{...context,selection});
+          let ops = [];
+          try { ({ops} = draft(reply.suggestion,{...context,selection})); }
+          catch (error) {
+            if (!error.code) throw error;
+            output.suggestionRefused = error.message; // the answer stands without it
+          }
           if (ops.length) {
             output.proposal = G.WaffleButter.proposal(context.project,"butter.ai.draft",ops);
             output.proposalRevision = initial.revision;

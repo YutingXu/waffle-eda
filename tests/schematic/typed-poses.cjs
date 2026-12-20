@@ -216,6 +216,12 @@ async function transactions() {
     const s = sheetOf(SHEETS["onto another net"].items);
     assert.throws(() => api(s, ops), /would be joined/);
   });
+  await check("wires in one transaction and the parts in the next: the refusal says what to do", () => {
+    const s = sheetOf(between), move = {op: "move", id: "a", dx: 0, dy: 6 * G};
+    api(s, [{op: "update", id: "w", set: {points: wire("w", [12, 16], [20, 16], [20, 10]).points}}]);
+    assert.throws(() => api(s, [move]), /^Error: Operation 1 \(move\): Nothing moved: .* would be joined\. Write the wires and the move in one transaction\.$/);
+    assert.throws(() => api(sheetOf(SHEETS["onto another net"].items), [{op: "update", id: "v", set: {points: wire("v", [8, 10], [2, 10]).points}}, {...move, dy: 10 * G}]), /would be joined\.$/);
+  });
   await check("wires drawn again around a part that moves", () => {
     const s = sheetOf(between), before = nets(s);
     api(s, [{op: "remove", id: "w"}, {op: "add", doc: s.sch.id, item: wire("z", [12, 16], [20, 16], [20, 10])}, {op: "move", id: "a", dx: 0, dy: 6 * G}]);
@@ -247,6 +253,15 @@ async function proposals() {
     const {items} = SHEETS["onto another net"], s = sheetOf(items);
     assert.throws(() => run(s), /would be joined/);
     assert.deepEqual(s.sch.items, items);
+  });
+  await check("AI · an answer outlives a refused suggestion", async () => {
+    const s = sheetOf(SHEETS["onto another net"].items), before = JSON.stringify(s.p);
+    const r = await WaffleAIProviders.capture({provider: "stub", prompt: "Move it."}, {project: s.p, documentId: s.sch.id, selection: ["a"], revision: 1},
+      {decision: {providers: ["stub"], documents: [s.sch.id], objects: ["a"], fields: ["id"], tools: [], mayPropose: () => true},
+        provider: () => ({type: "answer", text: "Put it lower.", suggestion: {componentId: "a", field: "y", value: 20 * G}})});
+    assert.deepEqual([r.status, r.text, r.proposal], ["answered", "Put it lower.", undefined]);
+    assert.match(r.suggestionRefused, /^Nothing moved: .* would be joined\.$/);
+    assert.equal(JSON.stringify(s.p), before);
   });
   await check("AI · several parts are judged together", () => {
     const s = sheetOf([part("a", 10, 10), part("c", 10, 12), wire("w", [12, 10], [12, 12])]), before = nets(s);
