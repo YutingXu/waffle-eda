@@ -1751,6 +1751,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     dirty = False
     project_name = None
     foreign_import_id = None
+    editor_dirty = False
     save_to_close = SaveToClose()
     retained_inputs = {}
     pending_import = set()
@@ -2005,15 +2006,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             window.hide()
             return True
         if dirty:
-            if closing["approved"] and closing["approved"] == foreign_import_id:
+            review_id = foreign_import_id or ("" if editor_dirty else None)
+            if closing["approved"] is not None and closing["approved"] == (foreign_import_id or ""):
                 close_project(current_project(), wait=True)
                 return False
-            if closing["asking"] or closing["foreign"] or save_to_close.pending:
+            if closing["asking"] or closing["foreign"] is not None or save_to_close.pending:
                 Gdk.beep()
                 return True
-            if foreign_import_id:
-                closing["foreign"] = foreign_import_id
-                editor.run_javascript("window.__waffleReviewForeignClose(" + json.dumps(foreign_import_id)
+            if review_id is not None:
+                closing["foreign"] = review_id
+                editor.run_javascript("window.__waffleReviewClose(" + json.dumps(review_id)
                                       + ",true); void 0", None, None, None)
                 return True
             alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.WARNING,
@@ -2759,7 +2761,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             GLib.idle_add(deliver, reply, request_id, None, refusal(error))
 
     def on_message(_manager, result):
-        nonlocal dirty, project_name, foreign_import_id, startup, git_source, picked_history
+        nonlocal dirty, editor_dirty, project_name, foreign_import_id, startup, git_source, picked_history
         nonlocal folder_current, folder_pending
         nonlocal butter_drop_enabled, typed_drop
         if closed or renderer_failed or editor.get_uri() != PAGE.as_uri():
@@ -2855,7 +2857,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             expected = closing["foreign"]
             if expected is not None and request.get("importId") == expected:
                 closing["foreign"] = None
-                if request.get("approved") is True and (foreign_import_id == expected or not dirty and foreign_import_id is None):
+                if request.get("approved") is True and ((foreign_import_id or "") == expected or not dirty and foreign_import_id is None):
                     closing["approved"] = expected
                     GLib.idle_add(window.close)
             return
@@ -2867,6 +2869,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 GLib.idle_add(window.close)  # delete-event again, now clean
             return
         if action == "dirty":
+            editor_dirty = bool(request.get("editors"))
             dirty = bool(request.get("dirty"))
             foreign_import_id = request.get("importId")
             if not isinstance(foreign_import_id, str) or not 0 < len(foreign_import_id) <= 160:
@@ -3610,7 +3613,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # A window whose renderer crashed has nothing left to save, as on Windows.
         if closed or renderer_failed or not dirty:
             done(True)
-        elif update_save["done"] is not None or save_to_close.pending or closing["asking"]:
+        elif editor_dirty or update_save["done"] is not None or save_to_close.pending or closing["asking"]:
             done(False)
         else:
             update_save["done"] = done

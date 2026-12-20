@@ -1662,10 +1662,8 @@ globalThis.WaffleLibrary = (() => {
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
-      // A project switch asks first (WaffleDocViews.mayDiscard: the tab is shown, then the editor asks about
-      // unsaved changes; keep() forgets the answer when the switch stops), then closes the tab on "replace", so a
-      // later Save cannot write into the next project. A save that reopens the project keeps the tab.
-      // The view's onClose closes the dialog; its close event then finds the view gone.
+      // createHistory registers the editor for a project switch or restart, with its live name.
+      // Registering the same draft here would hide that name behind the tab's opening title.
       surface.addEventListener("close", () => { surface.remove(); V.close(id); }, {once: true});
       V.open(id, {
         title,
@@ -1673,9 +1671,6 @@ globalThis.WaffleLibrary = (() => {
         mount: box => { box.replaceChildren(surface); },
         // The tab's ×, middle click and Delete ask the editor, which closes itself unless unsaved changes are kept.
         canClose: () => { if (!Object.hasOwn(surface, "requestClose")) return true; surface.requestClose(); return false; },
-        unsaved: () => !!surface.unsaved?.(),
-        mayDiscard: () => { if (!surface.unsaved?.()) return true; V.show(id); return surface.mayDiscard(); },
-        keep: () => surface.keepDraft?.(),
         onClose: () => { if (surface.open) surface.close(); }
       });
       if (!surface.open) surface.show();
@@ -2160,7 +2155,7 @@ globalThis.WaffleLibrary = (() => {
     let report = null;
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
     const touched = [];
-    try { ctx.edit(() => { report = replaceDef(project, def, {...o, touched}); }, undefined, () => touched); }
+    try { if (ctx.edit(() => { report = replaceDef(project, def, {...o, touched}); }, undefined, () => touched) === false) return null; }
     catch (e) { ctx.info?.(e.message); return null; }
     ctx.info?.(updateMessage(def, report) + (report.warnings.length ? " · " + report.warnings[0] : ""));
     panel?.render?.();
@@ -2235,14 +2230,38 @@ globalThis.WaffleLibrary = (() => {
       return edit ? (openFootprintEditor(ctx, made), true) : commit(made, place);
     }});
   }
-  function openFootprintEditor(ctx, def, opts = {}) {
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project, S = globalThis.WaffleLibraryStore;
-    if (def && S?.hoisted(def)) def = S.inflate(project, def); // the editor sees and saves STEP text inline
-    return WaffleFootprintEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: project.library, reopenWizard: d => openWizard(ctx, d), commit: finishEditorCommit(ctx, "pcb")});
+  // Symbol and Footprint tabs edit copies of the same component. Apply just this
+  // editor's changes to the live copy, keeping each geometry or list atomic.
+  function editorContext(ctx, def, opts, kind) {
+    const project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const owner = project(), S = WaffleLibraryStore;
+    // Compare inline STEP data and stored model references by the same digest.
+    const fields = d => new Map(Object.entries(S.normalised(d))
+      .filter(([, v]) => v !== undefined).map(([k, v]) => [k, S.canonical(v)]));
+    const original = def && owner.library.find(d => d.id === def.id);
+    const base = original && fields(original);
+    function reconcile(draft) {
+      if (!base) return draft;
+      const current = project().library.find(d => d.id === draft.id);
+      if (!current) throw Error("This component was removed from the library. Your draft is still open.");
+      const saved = fields(current), edits = fields(draft), merged = A.clone(current);
+      for (const k of new Set([...base.keys(), ...edits.keys()])) {
+        if (edits.get(k) === base.get(k)) continue;
+        if (saved.get(k) !== base.get(k) && saved.get(k) !== edits.get(k))
+          throw Error("“" + k + "” changed elsewhere. Undo your change to this field or match the saved value, then save again.");
+        if (edits.has(k)) merged[k] = draft[k];
+        else delete merged[k];
+      }
+      return merged;
+    }
+    if (kind === "pcb" && def && S.hoisted(def)) def = S.inflate(owner, def);
+    return {def, asTab: !!opts?.asTab, info: ctx.info, library: owner.library, reconcile, commit: finishEditorCommit(ctx, kind)};
   }
-  function openSymbolEditor(ctx, def, opts = {}) {
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
-    return WaffleSymbolEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: project.library, commit: finishEditorCommit(ctx, "schematic")});
+  function openFootprintEditor(ctx, def, opts) {
+    return WaffleFootprintEditor.open({...editorContext(ctx, def, opts, "pcb"), reopenWizard: d => openWizard(ctx, d)});
+  }
+  function openSymbolEditor(ctx, def, opts) {
+    return WaffleSymbolEditor.open(editorContext(ctx, def, opts, "schematic"));
   }
   // editor.js workflow() modules: the editor passes its context to open(ctx).
   const workflows = {

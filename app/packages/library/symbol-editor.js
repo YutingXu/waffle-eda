@@ -1167,7 +1167,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function refresh() {
       frame.setTitle(meta.name);
-      saveButton.textContent = hist.isDirty() ? "Save •" : "Save"; // the unsaved mark, in the dialog and in the tab
+      hist.refreshSaveButton(saveButton);
       SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
@@ -1186,9 +1186,8 @@ globalThis.WaffleSymbolEditor = (() => {
       return d;
     }
     function save(place) {
-      const d = build();
-      if (!SH.validateSave(d, place, hint, L)) return false;
-      hist.markSaved(); dlg.close(); ctx.commit?.(d, place);
+      if (!SH.saveEditor(ctx, build(), place, hint)) return false;
+      hist.markSaved(); dlg.close();
     }
     ui.paletteSurface(dlg, "symbol", canvas, stage, {
       pins: () => model.pins,

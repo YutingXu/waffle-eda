@@ -363,36 +363,26 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(U.lockForRestart({editor: clean, leave: none}), {dialog: "Coordinate entry"});
     } finally { Object.assign(globalThis, {document: saved.document, WaffleHostDocuments: saved.docs}); }
 
-    // Unsaved work Save All does not save: the Symbol and Footprint editor tabs (createHistory), the Rules and
-    // constraints tab (a document view with unsaved), through the real leave-project participants.
+    // Save All leaves editor drafts to their leave-project participants.
     if (process.versions.node) {
-      const {parseHTML} = require("linkedom"), page = parseHTML("<!doctype html><html><body></body></html>");
-      const before = {document: globalThis.document, window: globalThis.window, common: globalThis.WaffleNavCommon};
-      try {
-        Object.assign(globalThis, {document: page.document, window: page.window, WaffleNavCommon: {
-          elementIn: (d, tag, text, cls) => { const n = d.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; },
-          icon: () => page.document.createElement("i")}});
-        require("../../app/shell/navigation/doc-views.js"); require("../../app/packages/library/footprint-editor.js");
-        const tab = (name, snapshot) => ({open: true, isConnected: true, addEventListener() {}, name, snapshot});
-        let symbol = "s", footprint = "f", rules = false;
-        const H = WaffleFootprintEditor._shared.createHistory;
-        H({snapshot: () => symbol, restore() {}, refresh() {}, dlg: tab(), name: () => "R_0603", save() {}, reveal() {}});
-        H({snapshot: () => footprint, restore() {}, refresh() {}, dlg: tab(), name: () => "SOT-23", save() {}, reveal() {}});
-        WaffleDocViews.open("rules", {title: "Rules and constraints", mount() {}, unsaved: () => rules});
-        const host = {...clean};
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {locked: true}, "clean editor tabs install");
-        symbol = "s2";
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“R_0603”"}, "an unsaved Symbol editor tab refuses");
-        symbol = "s"; footprint = "f2";
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“SOT-23”"}, "an unsaved Footprint editor tab refuses");
-        footprint = "f"; rules = true;
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“Rules and constraints”"}, "an unsaved Rules tab refuses");
-        assert.equal(U.holder(host), "“Rules and constraints”");
-        rules = false;
-        assert.equal(U.holder(host), null);
-        const source = fs.readFileSync(path.join(__dirname, "../../app/packages/drc/rules.js"), "utf8");
-        assert.match(source, /V\.open\("rules",\{[^}]*\bunsaved\b/, "the Rules tab tells the switch and the update what it holds");
-      } finally { Object.assign(globalThis, {document: before.document, window: before.window, WaffleNavCommon: before.common}); }
+      require("../../app/packages/library/footprint-editor.js");
+      const tab = () => ({open: true, isConnected: true, addEventListener() {}});
+      let symbol = "s", footprint = "f", rules = false;
+      const H = WaffleFootprintEditor._shared.createHistory;
+      H({snapshot: () => symbol, restore() {}, refresh() {}, dlg: tab(), name: () => "R_0603", save() {}, reveal() {}});
+      H({snapshot: () => footprint, restore() {}, refresh() {}, dlg: tab(), name: () => "SOT-23", save() {}, reveal() {}});
+      WaffleLeaveProject.editor(tab(), {name: () => "Rules and constraints", state: () => rules || null, reveal() {}});
+      const host = {...clean};
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {locked: true}, "clean editor tabs install");
+      symbol = "s2";
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“R_0603”"}, "an unsaved Symbol editor tab refuses");
+      symbol = "s"; footprint = "f2";
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“SOT-23”"}, "an unsaved Footprint editor tab refuses");
+      footprint = "f"; rules = true;
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“Rules and constraints”"}, "an unsaved Rules tab refuses");
+      assert.equal(U.holder(host), "“Rules and constraints”");
+      rules = false;
+      assert.equal(U.holder(host), null);
     }
   }
 
