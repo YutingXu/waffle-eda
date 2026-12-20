@@ -746,11 +746,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           let m = decoded?.data || models.get(text);
           if (text && m === undefined) { try { m = readModel(text); } catch (e) { m = null; note("A component model could not be read (" + e.message + "); a generated body was used."); } models.set(text, m); }
           if (m || asset) {
-            const flip = m3.flip === "y" ? "y" : "x";
-            const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || flip === "x" ? ref : [-ref[0], -ref[1], 0];
+            const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = globalThis.Waffle.pcbMirror.modelTurned(i, def, m3) ? [-ref[0], -ref[1], 0] : ref;
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
             parts.push({...base, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
-              model: {text, data: m, placement: inner, flip, ...(asset && {asset})}, body: null});
+              model: {text, data: m, placement: inner, ...(asset && {asset})}, body: null});
             continue;
           }
         }

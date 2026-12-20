@@ -51,7 +51,8 @@ globalThis.WafflePCBEdit = (() => {
     const allFps=Array.isArray(rest.footprints)?rest.footprints:[];
     const hasInner=usesInner(def?.footprint)||allFps.some(usesInner);
     const version=[rest.footprint,...allFps].some(fp=>fp?.pads?.some(A().pcbMirror.namesSide))?"p4:":pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
-    return version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
+    const model=def?.model3d||[rest.footprint,...allFps].some(fp=>fp?.model3d)?"m:":"";
+    return model+version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
   }
   const sigInner = sig => { const m = /\/i(\d+)$/.exec(sig || ""); return m ? +m[1] : null; };
   const sameMirror = (a, b) => {
@@ -76,6 +77,7 @@ globalThis.WafflePCBEdit = (() => {
     const inner = o.inner ?? sigInner(m?.mirrorSig) ?? 0, sig = signature(def, inner);
     if (m && m.mirrorSig === sig) return m;
     const fresh = {...clone(def), id: m?.id || A().id(), mirrorOf: def.id, mirrorSig: sig, footprint: mirrorFootprint(def.footprint, inner)};
+    if (def.modelTurned) delete fresh.modelTurned; else fresh.modelTurned = true;   // read by pcbMirror.modelTurned
     if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => mirrorFootprint(fp, inner));
     if (m) {
       // A signature from an older build with the same content: just restamp it.

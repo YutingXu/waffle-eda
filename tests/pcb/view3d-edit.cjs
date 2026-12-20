@@ -508,7 +508,8 @@ function buildWorldScene(project, doc) {
 
   // Repeat on Bottom side!
   turn(ctx, [u1.id], {mirror: true});
-  u1.model3d = {stepText: stepPart, offset: [0, 0, 0.7], rotation: [0, 90, 0]};
+  // Longer on one side, so that a model half a turn off would seat its other face.
+  u1.model3d = {stepText: boxStep(-3, -2, 0, 3, 3, 4, "SidewaysPart"), offset: [0, 0, 0.7], rotation: [0, 90, 0]};
   const builtBot0 = buildWorldScene(project, doc);
   const botInst0 = builtBot0.scene.parts.find(p => p.id === u1.id);
   const botSeatingZ = botInst0.matrix[14];

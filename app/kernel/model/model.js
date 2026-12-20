@@ -954,6 +954,11 @@ globalThis.Waffle = (() => {
       ...(b.rings&&{rings:b.rings.map(r=>r.map(reflect))}),...(b.contour&&{contour:contour(b.contour)}),
       at:reflect(b.at||[0,0]),angle:angle(180-(b.angle||0))});
     const bodyOn=(part,b)=>bodyFlipped(part,b)?body(b):b;
+    // Whether a part's one attached model (model3d) stands half a turn round from the part's own frame. The model keeps
+    // the pose its library footprint gives it: turned over it goes about X, as in KiCad, or about Y (flip "y"). A
+    // definition made for the other side has its pads reflected, which is as turned over about Y: one that goes about X
+    // is then half a turn off them. Such a definition says so itself (modelTurned, from pcb-edit.js counterpart).
+    const modelTurned=(part,def,model)=>model?.flip==="y"?part?.layer==="Bottom":!!def?.modelTurned;
     // A PCB part's own `mirror` flag reflects its footprint about the local Y axis and keeps every
     // layer (pcb-appearance.js padTurn, drillCore). Writers that place footprint-local geometry
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
@@ -961,7 +966,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,modelTurned,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock

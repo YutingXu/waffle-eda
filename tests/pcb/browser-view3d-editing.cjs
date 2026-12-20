@@ -360,6 +360,21 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     const s = await state(); assert.match(s.status, /^a is locked/); assert.equal(s.steps, 0); assert.deepEqual(await drawn(), start);
   });
 
+  // One attached STEP model over pad 1 alone, on a part drawn for the top, and for the bottom as KiCad reads one.
+  for (const side of ["Top", "Bottom"]) for (const angle of [0, 90, 33]) await check("a flipped part keeps its attached model over its pad, drawn for the " + side + ", at " + angle + "°", async () => {
+    const pads = DEF.footprint.pads.map(p => ({...p, layer: side})), def = {...DEF, footprint: {...DEF.footprint, pads, model3d: {file: "m.step", offset: [0, 0, 0], rotation: [0, 0, 0], stepText: await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleSTEP"]);
+      const doc = {id: "s", kind: "pcb", name: "m", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []}, m = WaffleSTEP.model({name: "m", documents: [doc], library: []}, "s", {components: false}), P = [[-1.4, -.5], [-.6, -.5], [-.6, .5], [-1.4, .5]];
+      m.board.bodies = [{name: "S", prism: {loops: [P.map((a, k) => ({a, b: P[(k + 1) % 4]}))], z0: 0, z1: 1}}]; m.parts = []; m.layers = []; return WaffleSTEP.step(m, {deterministic: true});
+    })}}};
+    const off = async () => { const {a} = await drawn(), pad = await page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return Waffle.pins(i, WaffleNavHost.defs().get(i.def), "pcb")[0].at; }); return Math.hypot((a[0] + a[3]) / 2 - pad[0], -(a[1] + a[4]) / 2 - pad[1]); };
+    const pad = [20 - Math.cos(angle * Math.PI / 180), 20 - Math.sin(angle * Math.PI / 180)];
+    for (const flip of [null, () => act("flip-side"), () => drag(true, pad, MOVE, ["l"])]) {
+      await open([part("a", 20, 20, {angle, layer: side})], ["a"], [def]); await open3D(); if (side === "Bottom") await turnView(90, -90); await flip?.();
+      const s = await state(); assert.equal((s.items[0].layer || "Top") === side, !flip, s.status); assert.ok(await off() < .02, String(flip) + " " + await off());
+    }
+  });
+
   for (const [whose, own] of [["its footprint's", {}], ["its own", {bodies3d: BODY.footprint.bodies3d}]]) for (const angle of [0, 30]) await check("a flipped part keeps " + whose + " body over its pads, at " + angle + "°", async () => {
     const item = part("a", 20, 20, {angle, ...own}), defs = [own.bodies3d ? DEF : BODY];
     const middle = async () => { const {a} = await drawn(), pads = await page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return Waffle.pins(i, WaffleNavHost.defs().get(i.def), "pcb").map(p => p.at); }); return [(a[0] + a[3]) / 2 - (pads[0][0] + pads[1][0]) / 2, -(a[1] + a[4]) / 2 - (pads[0][1] + pads[1][1]) / 2, a[5]].map(v => +v.toFixed(2) + 0); };

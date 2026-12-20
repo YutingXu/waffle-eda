@@ -1272,12 +1272,11 @@ globalThis.WaffleAltiumExport = (() => {
         return null;
       }
       const side = i.layer === "Bottom" ? "Bottom" : "Top";
-      const flip = m3.flip === "y" ? "y" : "x";
       const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
       const rot3 = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
       const ox = Number(off[0]) || 0, oy = Number(off[1]) || 0, oz = Number(off[2]) || 0;
       let bx = ox, by = side === "Bottom" ? oy : -oy, bodyAngle = 0;
-      if (side === "Bottom" && flip === "y") { bx = -ox; by = -oy; bodyAngle = 180; }
+      if (Atr.pcbMirror.modelTurned(i, def, m3)) { bx = -bx; by = -by; bodyAngle = 180; }
       if (i.mirror === true) bx = -bx;
       const x0 = box[0], y0 = box[1], x1 = box[2] > box[0] ? box[2] : box[0] + 1, y1 = box[3] > box[1] ? box[3] : box[1] + 1;
       const height = Number(i.height) || Number(m3.height) || Number(fp?.height) || Number(def?.height) || 1;

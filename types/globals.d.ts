@@ -207,6 +207,8 @@ interface WaffleModelAPI {
     bodyFlipped(part: {layer?: string} | null | undefined, body: {ownerSide?: string}): boolean;
     /** The body as its part now stands. */
     bodyOn<T extends object>(part: {layer?: string} | null | undefined, body: T): T;
+    /** Whether the part's one attached model stands half a turn round from the part's frame. */
+    modelTurned(part: {layer?: string} | null | undefined, def: {modelTurned?: boolean} | null | undefined, model: {flip?: string} | null | undefined): boolean;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };

@@ -758,7 +758,7 @@ globalThis.WaffleView3DEdit = (() => {
     const ref = [Math.cos(theta), Math.sin(theta), 0];
     const m3 = resolvedModel3d(item, def);
     const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1];
-    const rd = side === "Bottom" && m3?.flip === "y" ? [-ref[0], -ref[1], 0] : ref;
+    const rd = G.Waffle.pcbMirror.modelTurned(item, def, m3) ? [-ref[0], -ref[1], 0] : ref;
     const yAxis = cross(axis, rd);
     const sz = seatingZOpt != null
       ? seatingZOpt

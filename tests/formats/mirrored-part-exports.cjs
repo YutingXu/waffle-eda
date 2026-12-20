@@ -300,4 +300,48 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   const back = WafflePCB.read("flipped.pcbdoc", null, WaffleAltiumExport.exportBoard(project, doc).content).documents[0].items.find(i => i.kind === "part" && i.bodies3d), [b] = back.bodies3d;
   follows(b.rings[0].map(p => here(A.world(p, back), back)), "Altium"); assert.deepEqual([b.side, back.layer], ["Bottom", "Bottom"]);
 }
+// ---- A part with one attached model (model3d): it stays over the same pads on either side, after any number of flips -----
+{
+  // The model covers pad 1 alone, and is longer on one side, so half a turn or a reflection shows.
+  const box = [3, -1, 6, .8], corners = [[3, -1], [6, -1], [6, .8], [3, .8]], offset = [.5, .25, 0];
+  const stepText = (() => {
+    const doc = {id: "s", kind: "pcb", name: "m", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []}, m = WaffleSTEP.model({name: "m", documents: [doc], library: []}, "s", {components: false});
+    m.board.bodies = [{name: "S", prism: {loops: [corners.map((a, k) => ({a, b: corners[(k + 1) % 4]}))], z0: 0, z1: 1}}]; m.parts = []; m.layers = [];
+    return WaffleSTEP.step(m, {deterministic: true});
+  })();
+  const want = [box[0] + offset[0], -box[3] - offset[1], box[2] + offset[0], -box[1] - offset[1]];
+  // How the library draws a bottom part: reflected in Y with a model that turns over about X (KiCad), or in X and about Y.
+  const DRAWN = {Top: p => p, "Bottom, about X": p => [p[0], -p[1]], "Bottom, about Y": p => [-p[0], p[1]]};
+  for (const [drawn, map] of Object.entries(DRAWN)) for (const angle of [0, 90, 33]) for (const own of [false, true]) {
+    const side = drawn.slice(0, 6).replace(/[^a-z]/gi, ""), project = A.project("Model", []), doc = project.documents.find(d => d.kind === "pcb");
+    doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40], [0, 0]];
+    const model3d = {file: "m.step", stepText, offset, rotation: [0, 0, 0], ...(drawn.endsWith("Y") && {flip: "y"})};
+    const pads = [[4, 0], [-4, 0], [0, 3]].map(map).map(([x, y], k) => ({number: String(k + 1), x, y, w: 1, h: 1, shape: "rect", layer: side}));
+    project.library.push({id: "d1", name: "D1", prefix: "U", symbol: {pins: [], shapes: []}, ...(!own && {model3d}), footprint: {name: "FP", pads, shapes: []}});
+    doc.items.push({id: "p1", kind: "part", def: "d1", ref: "U1", value: "", x: 20, y: 15, angle, layer: side, pinNets: {}, ...(own && {model3d})});
+    // A board point in the frame the library footprint was made in, from where its three pads now are.
+    const frame = (part, library) => {
+      const fp = library.find(d => d.id === part.def).footprint, [a, b, c] = ["1", "2", "3"].map(n => L.place(fp.pads.find(p => p.number === n), part).at);
+      const o = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], u = [(a[0] - b[0]) / 8, (a[1] - b[1]) / 8], v = [(c[0] - o[0]) / 3, (c[1] - o[1]) / 3];
+      return q => [(q[0] - o[0]) * u[0] + (q[1] - o[1]) * u[1], (q[0] - o[0]) * v[0] + (q[1] - o[1]) * v[1]];
+    };
+    const follows = when => {
+      const what = JSON.stringify({drawn, angle, own, when}), local = frame(doc.items[0], project.library);
+      const m = WaffleSTEP.model(project, doc.id, {}).parts.find(p => p.id === "p1"), at = (M, [x, y, z]) => [0, 1, 2].map(k => M[k] * x + M[k + 4] * y + M[k + 8] * z + M[k + 12]);
+      assert.equal(m.source, "model", what);
+      A.bounds(corners.map(p => at(m.matrix, at(m.model.placement.matrix, [...p, 0]))).map(p => local([p[0], -p[1]]))).forEach((v, k) => near(v, want[k], 1e-3));
+      const read = WafflePCB.read("model.pcbdoc", null, WaffleAltiumExport.exportBoard(project, doc).content), back = read.documents[0].items.find(i => i.kind === "part"), [b] = back.bodies3d, there = frame(back, read.library);
+      const origin = A.world(b.at, back), turn = (b.angle - (back.angle || 0)) * Math.PI / 180, o = there(origin), x = there([origin[0] + Math.cos(turn), origin[1] - Math.sin(turn)]);
+      nearPoint(o, [offset[0], -offset[1]], 1e-3); nearPoint([x[0] - o[0], x[1] - o[1]], [1, 0], 1e-3);
+      assert.equal(b.side, doc.items[0].layer || "Top", what);
+    };
+    const flip = () => WafflePCBEdit.transform(doc, project, ["p1"], {mirror: true});
+    follows("as drawn"); flip(); assert.notEqual(doc.items[0].layer || "Top", side); follows("flipped");
+    WafflePCBEdit.transform(doc, project, ["p1"], {turn: 90}); follows("flipped and turned");
+    // A definition for the other side from an older Waffle does not say that it was turned; the next edit sees to it.
+    const other = project.library.find(d => d.mirrorOf);
+    if (!own) { delete other.modelTurned; other.mirrorSig = other.mirrorSig.replace("m:", ""); WafflePCBEdit.refreshMirrors(project); follows("refreshed"); }
+    flip(); assert.equal(doc.items[0].def, "d1"); follows("flipped back");
+  }
+}
 console.log("mirrored-part-exports: ok");
