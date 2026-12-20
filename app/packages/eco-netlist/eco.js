@@ -1308,6 +1308,7 @@ globalThis.WaffleECO = (() => {
     const check=validateChanges(project,ecoPlan,select);
     if(check.error)throw Error(check.error);
     if(ecoPlan.review?.sources.length&&check.failed)throw Error(check.rows.find(r=>r.state==="failed")?.message||"Validate the reviewed changes before executing.");
+    A.locks.automatic("synced");
     const r=run(project,ecoPlan,select),board=project.documents.find(d=>d.id===ecoPlan.board);
     if(r.applied){rebase(project,ecoPlan.board);recordClusters(project,ecoPlan,r);}
     if(board&&!keepScope&&storeScope(board,ecoPlan.scope))r.scopeChanged=true;
@@ -1784,7 +1785,7 @@ globalThis.WaffleECO = (() => {
         let arranged=null;
         executing=true;
         try{
-          ctx.edit(()=>{const had=new Set((proj().documents.find(d=>d.id===p.board)?.items||[]).map(i=>i.id));r=execute(proj(),p);
+          Waffle.editOrThrow(ctx,()=>{const had=new Set((proj().documents.find(d=>d.id===p.board)?.items||[]).map(i=>i.id));r=execute(proj(),p);
             const bd=proj().documents.find(d=>d.id===p.board),AR=globalThis.WaffleArrange;
             if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}},undefined,()=>executeHint(proj(),r));
         }finally{executing=false;}
@@ -1932,7 +1933,7 @@ globalThis.WaffleECO = (() => {
     }
     function neverButton(c){
       const never=button(c.ignored?"Sync again":"Never sync",e=>{e.stopPropagation();
-        const was=!!c.ignored;ctx.edit(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);},undefined,syncHint(board()));
+        const was=!!c.ignored;if(!committed(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);},syncHint(board())))return;
         compare();say(was?"“"+describe(c)+"” is back in the list.":"“"+describe(c)+"” will not be synced. Sync settings lists it and can bring it back.");},
         c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync settings)","eco-never","quiet");
       never.disabled=executed;
@@ -1958,6 +1959,8 @@ globalThis.WaffleECO = (() => {
       narrow.append(neverButton(c));
       detail.append(narrow);
     }
+    // An edit whose result this dialog reports: false, with the reason shown, when it was refused.
+    const committed=(fn,touched)=>{if(ctx.edit(fn,undefined,touched)!==false)return true;say(globalThis.WaffleNavHost.lastInfo());return false;};
     // Sync settings: three sections, each command on its section's head; the options for new parts are settings rows
     // whose switches save at once (their help is what the change-list checkboxes say as tooltips).
     function renderSettings(){
@@ -1965,7 +1968,7 @@ globalThis.WaffleECO = (() => {
       const quiet=(label,run,title)=>{const q=K.button(label,{variant:"quiet",size:"sm",run});if(title)q.title=title;return q;};
       const s1=K.section("Never sync",{note:"Changes you chose to keep different on the schematic and the board. They are left out of every update until you sync them again."},
         rules.length?K.list(rules.map(r=>K.row({title:r.label||(r.object+" · "+(ACTION_LABEL[r.action]||r.action)),actions:[K.button("Sync again",{size:"sm",title:"Remove this rule",
-          run:()=>{ctx.edit(()=>syncAgain(board(),r),undefined,syncHint(board()));compare();say("“"+(r.label||r.object)+"” is synced again.");}})]})),{label:"Never sync"})
+          run:()=>{if(!committed(()=>syncAgain(board(),r),syncHint(board())))return;compare();say("“"+(r.label||r.object)+"” is synced again.");}})]})),{label:"Never sync"})
           :K.empty({text:"Use “Never sync” on a change to add one."}));
       const option=(labelNode,box,onChange)=>K.settingRow(labelNode.textContent,K.switchRow(labelNode.textContent,{checked:box.checked,disabled:box.disabled,hideLabel:true,
         onChange:on=>{box.checked=on;onChange(on);}}),{help:labelNode.title||labelNode.dataset.tooltip});
@@ -1974,7 +1977,7 @@ globalThis.WaffleECO = (() => {
         option(roomsLabel,roomsBox,on=>{setPref("rooms",on);compare();}),option(arrangeLabel,arrangeBox,on=>setPref("arrange",on)));
       const base=baseOf(b),n=base?Object.keys(base).length:0;
       const s3=K.section("Sync history",{note:n?"Waffle remembers the last values both sides agreed on for "+n+" part"+(n===1?"":"s")+". It uses them to tell schematic edits from board edits and to spot conflicts.":"Nothing yet. After the first Execute, Waffle remembers the values both sides agreed on, to tell schematic edits from board edits.",
-        actions:n?[quiet("Forget sync history",()=>{ctx.edit(()=>forgetBase(board()),undefined,syncHint(board()));compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed")]:[]});
+        actions:n?[quiet("Forget sync history",()=>{if(!committed(()=>forgetBase(board()),syncHint(board())))return;compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed")]:[]});
       page.replaceChildren(s1,s2,s3);
     }
     function chooseMatch(source,target,action){

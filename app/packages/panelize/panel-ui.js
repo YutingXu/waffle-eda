@@ -255,8 +255,8 @@ globalThis.WafflePanelUI = (() => {
   function onKey(e) {
     if (!H || !liveDoc()) return;
     if (e.key === "Escape" && state.drag) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
-    const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-    if (typing || !(e.key === "Delete" || e.key === "Backspace") || !state.tab) return;
+    // (With the keyboard in a panel or a list the key is theirs.)
+    if (e.target !== H.canvas?.() && e.target !== document.body || !(e.key === "Delete" || e.key === "Backspace") || !state.tab) return;
     e.preventDefault(); e.stopPropagation();
     removeTab(liveDoc(), state.tab);
   }

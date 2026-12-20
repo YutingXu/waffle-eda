@@ -532,6 +532,8 @@ async function main(){
     {name:"audits", run:auditChecks},
     // First-party edits recorded from what they declare, under strict journal verification, with undo and redo.
     {name:"declared-edits", run:async()=>{for(const m of ["board","board2","rules","rules2","schematic","library","library2","shell","shell2"])await require("./history/browser-declared-edits-"+m+".cjs")(browser);}},
+    {name:"object-locks", run:()=>require("./editor/browser-object-locks.cjs")(browser)},
+    {name:"lock-scope", run:()=>require("./editor/browser-lock-scope.cjs")(browser)},
     {name:"resolved-geometry", run:()=>require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser)},
     {name:"saveback", run:()=>require("./formats/browser-saveback-journey.js")(browser,{screenshotDir:snapshot})},
     {name:"titlebar", run:async()=>{await require("./editor/browser-titlebar-safe-area.cjs")(browser);await require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});await require("./editor/browser-windows-caption.cjs")(browser);await require("./editor/browser-appbar-contrast.js")(browser);await require("./editor/browser-search-keys.js")(browser);await require("./project/browser-split-controls.js")(browser);}},
@@ -597,6 +599,7 @@ async function main(){
     if(process.argv.includes("--track-slide-only")){await require("./pcb/browser-track-slide.js")(browser);return;}
     if(process.argv.includes("--live-tools-only")){await require("./pcb/browser-live-tools.cjs")(browser);return;}
     if(process.argv.includes("--command-edits-only")){await require("./editor/browser-command-edits.cjs")(browser);return;}
+    if(process.argv.includes("--panel-edits-only")){await require("./editor/browser-panel-edits.cjs")(browser);return;}
     if(process.argv.includes("--bus-reroute-only")){await require("./pcb/browser-bus-reroute.cjs")(browser);return;}
     if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
     if(process.argv.includes("--schematic-transform-only")){await require("./schematic/browser-sch-transform.js")(browser);await require("./schematic/browser-sch-one-change.js")(browser);return;}
@@ -922,6 +925,7 @@ async function main(){
     await require("./pcb/browser-polygon-actions.cjs")(browser);
     await require("./pcb/browser-live-tools.cjs")(browser);
     await require("./editor/browser-command-edits.cjs")(browser);
+    await require("./editor/browser-panel-edits.cjs")(browser);
     await require("./pcb/browser-board-cutouts.cjs")(browser);
     await require("./pcb/browser-pour-cutout.cjs")(browser);
     await require("./pcb/browser-waffle-icon.cjs")(browser);

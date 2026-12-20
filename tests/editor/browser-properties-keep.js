@@ -54,6 +54,11 @@ module.exports = async function propertiesKeep(browser) {
         for (const n of panel.querySelectorAll("[data-butter-datasheet]")) out.push("datasheet " + n.dataset.butterDatasheet);
         return out.join("|");
       };
+      // An edit in a random walk. One on a locked object is refused and builds the panel again at once; the section
+      // headers are finished after the task, as they are before a user's next input.
+      globalThis.__walk = async (fn, label, item) => { const done = h.edit(fn, label, [item]); h.flushChrome(); if (done === false) await __frames(); };
+      // Objects the test placed leave the board: the locked ones are unlocked first.
+      globalThis.__remove = gone => { const set = new Set(gone), d = h.doc(); h.edit(() => { for (const i of gone) delete i.locked; }, "Unlock", gone); return h.edit(() => { d.items = d.items.filter(i => !set.has(i)); }, "Remove many", gone); };
       globalThis.__frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
       // Rows that other modules add arrive a little after a build: read once the panel has stopped changing.
       globalThis.__quiet = async () => { let last = null; for (let k = 0; k < 60; k++) { await __frames(); const now = __read(); if (now === last) return now; last = now; } return last; };
@@ -349,9 +354,9 @@ module.exports = async function propertiesKeep(browser) {
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 140 && bad.length < 3; k++) {
           const what = rnd(10), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id);
-          if (what === 0) { h.edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .01, p[1]]); else o.x += .01; }, "Move", [o]); h.flushChrome(); }
-          else if (what === 1) { h.edit(() => { o.net = o.net ? "" : "WALK"; }, "Net", [o]); h.flushChrome(); }
-          else if (what === 2) { h.edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock", [o]); h.flushChrome(); }
+          if (what === 0) await __walk(() => { if (o.points) o.points = o.points.map(p => [p[0] + .01, p[1]]); else o.x += .01; }, "Move", o);
+          else if (what === 1) await __walk(() => { o.net = o.net ? "" : "WALK"; }, "Net", o);
+          else if (what === 2) await __walk(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock", o);
           const r = await __to(what === 3 ? [] : [id]); steps++; if (r.kept) kept++;
           for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " " + id + ": kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + " " + id + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
@@ -378,7 +383,7 @@ module.exports = async function propertiesKeep(browser) {
         return result;
       });
       assert.equal(r, true, "a disclosure of the overview put back opens with its contents");
-      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[vt]\d$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f[vt]\d$/.test(i.id)); __remove(gone); await __quiet(); });
     }
 
     // Parts. A part's form serves the next part: every row is given that part's value, a row whose make-up
@@ -608,16 +613,16 @@ module.exports = async function propertiesKeep(browser) {
         const bad = [], roles = new Set(); let kept = 0, steps = 0;
         for (let k = 0; k < 220 && bad.length < 3; k++) {
           const what = rnd(16), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id), part = o.kind === "part";
-          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
-          if (what === 0) edit(() => { o.x += .25; o.y -= .125; }, "Move");
-          else if (what === 1 && part) edit(() => { o.angle = ((o.angle || 0) + 90) % 360; }, "Turn");
-          else if (what === 2 && part) edit(() => { o.ref = /^W/.test(o.ref) ? o.ref.slice(1) : "W" + o.ref; }, "Rename");
-          else if (what === 3 && part) edit(() => { o.value = o.value === "1 kΩ" ? "100 nF" : "1 kΩ"; }, "Value");
-          else if (what === 4) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
-          else if (what === 5 && part) edit(() => { if (o.layer === "Bottom") delete o.layer; else o.layer = "Bottom"; }, "Side");
-          else if (what === 6 && part) edit(() => { if (o.showRef === false) delete o.showRef; else o.showRef = false; }, "Hide");
-          else if (what === 7 && part) edit(() => { if (o.parameters?.Walk) { const {Walk, ...rest} = o.parameters; if (Object.keys(rest).length) o.parameters = rest; else delete o.parameters; } else o.parameters = {...o.parameters, Walk: "https://example.com/" + id}; }, "Parameter");
-          else if (what === 8 && part) edit(() => { if (o.height) delete o.height; else o.height = 1.25; }, "Height");
+          const edit = (fn, label) => __walk(fn, label, o);
+          if (what === 0) await edit(() => { o.x += .25; o.y -= .125; }, "Move");
+          else if (what === 1 && part) await edit(() => { o.angle = ((o.angle || 0) + 90) % 360; }, "Turn");
+          else if (what === 2 && part) await edit(() => { o.ref = /^W/.test(o.ref) ? o.ref.slice(1) : "W" + o.ref; }, "Rename");
+          else if (what === 3 && part) await edit(() => { o.value = o.value === "1 kΩ" ? "100 nF" : "1 kΩ"; }, "Value");
+          else if (what === 4) await edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 5 && part) await edit(() => { if (o.layer === "Bottom") delete o.layer; else o.layer = "Bottom"; }, "Side");
+          else if (what === 6 && part) await edit(() => { if (o.showRef === false) delete o.showRef; else o.showRef = false; }, "Hide");
+          else if (what === 7 && part) await edit(() => { if (o.parameters?.Walk) { const {Walk, ...rest} = o.parameters; if (Object.keys(rest).length) o.parameters = rest; else delete o.parameters; } else o.parameters = {...o.parameters, Walk: "https://example.com/" + id}; }, "Parameter");
+          else if (what === 8 && part) await edit(() => { if (o.height) delete o.height; else o.height = 1.25; }, "Height");
           else if (what === 9 && part) { h.select([id]); h.act("rotate"); h.flushChrome(); }
           const r = await __to(what === 10 ? [] : [pool[rnd(pool.length)]]); steps++; if (r.kept) kept++;
           if (r.kept && r.shown.includes("Placement role")) roles.add(r.shown.match(/Placement role\|[^|]*\|[^|]*/)[0]);
@@ -629,7 +634,7 @@ module.exports = async function propertiesKeep(browser) {
       assert.deepEqual(r.bad, [], "a random walk over parts reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
       assert.ok(r.roles.length > 3, "kept forms showed several placement roles, as they stood then: " + r.roles.join(" / "));
-      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^fp[\dvg]$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^fp[\dvg]$/.test(i.id)); __remove(gone); await __quiet(); });
     }
 
     // Graphics, polygons and texts. A drawn graphic's form serves the next: its layer, net and width are
@@ -804,20 +809,20 @@ module.exports = async function propertiesKeep(browser) {
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 260 && bad.length < 3; k++) {
           const what = rnd(14), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id), drawn = o.kind === "graphic" && !o.dimension;
-          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
-          if (what === 0 && drawn && !WafflePCBAppearance.isKeepout(o)) edit(() => { o.layer = ["Top", "Bottom", "Silk", "Mechanical", "Bottom silk"][rnd(5)]; if (!/^(Top|Bottom)$/.test(o.layer)) delete o.net; }, "Layer");
-          else if (what === 1 && drawn && /^(Top|Bottom)$/.test(o.layer)) edit(() => { if (o.net) delete o.net; else o.net = "WALK"; }, "Net");
-          else if (what === 2 && drawn) edit(() => { o.width = o.width === .15 ? .25 : .15; }, "Width");
-          else if (what === 3) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
-          else if (what === 4 && o.points && !o.arc && !o.dimension) edit(() => { o.points = o.points.map(p => [p[0] + .05, p[1]]); }, "Move");
-          else if (what === 5 && o.kind === "label") edit(() => { o.text = o.text.includes("\n") ? "Single" : o.text + "\nmore"; }, "Text");
-          else if (what === 6 && o.kind === "label") edit(() => { if (o.font) delete o.font; else o.font = "truetype"; }, "Font");
-          else if (what === 7 && o.kind === "polygon" && o.cutout) edit(() => { o.name = o.name ? "" : "Named"; if (!o.name) delete o.name; }, "Name");
-          else if (what === 8 && drawn && o.points.length > 2 && !WafflePCBAppearance.isKeepout(o)) edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
-          else if (what === 10 && o.kind === "pad") edit(() => { if (o.drill > 0) { o.drill = 0; o.layer = "Top"; delete o.slotLength; } else { o.drill = .7; o.layer = "Multi"; } }, "Hole");
-          else if (what === 11 && o.kind === "pad") edit(() => { o.shape = ["rect", "round", "roundrect", "oval"][rnd(4)]; o.w = .8 + rnd(5) * .2; o.net = o.net ? "" : "WALK"; }, "Shape");
-          else if (what === 12 && o.kind === "pad") edit(() => { if (o.noPaste) delete o.noPaste; else o.noPaste = true; if (o.plated === false) delete o.plated; else o.plated = false; o.maskExpansion = rnd(3) * .05; }, "Openings");
-          else if (what === 10 && o.kind === "label") edit(() => { o.size = .4 + rnd(4) * .3; o.justify = ["middle-left", "center", "top-right"][rnd(3)]; if (o.inverted) delete o.inverted; else o.inverted = true; }, "Text style");
+          const edit = (fn, label) => __walk(fn, label, o);
+          if (what === 0 && drawn && !WafflePCBAppearance.isKeepout(o)) await edit(() => { o.layer = ["Top", "Bottom", "Silk", "Mechanical", "Bottom silk"][rnd(5)]; if (!/^(Top|Bottom)$/.test(o.layer)) delete o.net; }, "Layer");
+          else if (what === 1 && drawn && /^(Top|Bottom)$/.test(o.layer)) await edit(() => { if (o.net) delete o.net; else o.net = "WALK"; }, "Net");
+          else if (what === 2 && drawn) await edit(() => { o.width = o.width === .15 ? .25 : .15; }, "Width");
+          else if (what === 3) await edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 4 && o.points && !o.arc && !o.dimension) await edit(() => { o.points = o.points.map(p => [p[0] + .05, p[1]]); }, "Move");
+          else if (what === 5 && o.kind === "label") await edit(() => { o.text = o.text.includes("\n") ? "Single" : o.text + "\nmore"; }, "Text");
+          else if (what === 6 && o.kind === "label") await edit(() => { if (o.font) delete o.font; else o.font = "truetype"; }, "Font");
+          else if (what === 7 && o.kind === "polygon" && o.cutout) await edit(() => { o.name = o.name ? "" : "Named"; if (!o.name) delete o.name; }, "Name");
+          else if (what === 8 && drawn && o.points.length > 2 && !WafflePCBAppearance.isKeepout(o)) await edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
+          else if (what === 10 && o.kind === "pad") await edit(() => { if (o.drill > 0) { o.drill = 0; o.layer = "Top"; delete o.slotLength; } else { o.drill = .7; o.layer = "Multi"; } }, "Hole");
+          else if (what === 11 && o.kind === "pad") await edit(() => { o.shape = ["rect", "round", "roundrect", "oval"][rnd(4)]; o.w = .8 + rnd(5) * .2; o.net = o.net ? "" : "WALK"; }, "Shape");
+          else if (what === 12 && o.kind === "pad") await edit(() => { if (o.noPaste) delete o.noPaste; else o.noPaste = true; if (o.plated === false) delete o.plated; else o.plated = false; o.maskExpansion = rnd(3) * .05; }, "Openings");
+          else if (what === 10 && o.kind === "label") await edit(() => { o.size = .4 + rnd(4) * .3; o.justify = ["middle-left", "center", "top-right"][rnd(3)]; if (o.inverted) delete o.inverted; else o.inverted = true; }, "Text style");
           const r = await __to(what === 9 ? [] : [pool[rnd(pool.length)]]); steps++; if (r.kept) kept++;
           for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + " on " + id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
@@ -826,7 +831,7 @@ module.exports = async function propertiesKeep(browser) {
       });
       assert.deepEqual(r.bad, [], "a random walk over drawn objects reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
-      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f([gqx]|pd)\w+$/.test(i.id)); h.edit(() => { d.items = d.items.filter(i => !gone.includes(i)); }, "Remove", gone); await __quiet(); });
+      await run(async () => { const h = WaffleNavHost, d = h.doc(); h.select([]); h.flushChrome(); const gone = d.items.filter(i => /^f([gqx]|pd)\w+$/.test(i.id)); __remove(gone); await __quiet(); });
     }
 
     // A board of thousands of objects (the journal keeps a long list differently, and the kept answers follow
@@ -844,19 +849,19 @@ module.exports = async function propertiesKeep(browser) {
         const bad = []; let kept = 0, steps = 0;
         for (let k = 0; k < 90 && bad.length < 3; k++) {
           const what = rnd(10), o = added[rnd(added.length)], next = added[rnd(added.length)];
-          const edit = (fn, label) => { h.edit(fn, label, [o]); h.flushChrome(); };
-          if (what === 0) edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .05, p[1]]); else { o.x += .25; o.y += .25; } }, "Move");
-          else if (what === 1 && o.kind !== "part") edit(() => { if (o.net) delete o.net; else o.net = "BIGWALK"; if (o.kind === "via") o.net ||= ""; }, "Net");
-          else if (what === 2) edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
-          else if (what === 3 && o.kind === "part") edit(() => { o.ref = o.ref + "x"; o.value = "1 kΩ"; }, "Rename");
-          else if (what === 4 && o.kind === "graphic") edit(() => { o.layer = ["Top", "Bottom", "Silk"][rnd(3)]; if (o.layer === "Silk") delete o.net; }, "Layer");
+          const edit = (fn, label) => __walk(fn, label, o);
+          if (what === 0) await edit(() => { if (o.points) o.points = o.points.map(p => [p[0] + .05, p[1]]); else { o.x += .25; o.y += .25; } }, "Move");
+          else if (what === 1 && o.kind !== "part") await edit(() => { if (o.net) delete o.net; else o.net = "BIGWALK"; if (o.kind === "via") o.net ||= ""; }, "Net");
+          else if (what === 2) await edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
+          else if (what === 3 && o.kind === "part") await edit(() => { o.ref = o.ref + "x"; o.value = "1 kΩ"; }, "Rename");
+          else if (what === 4 && o.kind === "graphic") await edit(() => { o.layer = ["Top", "Bottom", "Silk"][rnd(3)]; if (o.layer === "Silk") delete o.net; }, "Layer");
           else if (what === 5) { const gone = added.splice(rnd(added.length), 1)[0]; if (gone !== next) { h.edit(() => { d.items.splice(d.items.indexOf(gone), 1); }, "Remove", [gone]); h.flushChrome(); } else added.push(gone); }
           const r = await __to(what === 6 ? [] : [next.id]); steps++; if (r.kept) kept++;
           for (const [x, y] of [[r.shown, r.afresh], [r.state, r.stateAfresh]]) if (x !== y) { const a = x.split("|"), b = y.split("|"), at = a.findIndex((v, i) => v !== b[i]); bad.push(k + " (" + what + ", then " + next.id + "): kept “" + a.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”, afresh “" + b.slice(Math.max(0, at - 1), at + 2).join(" | ") + "”"); }
           if (r.told !== r.toldAfresh) bad.push(k + ": canvas description “" + r.told + "”, afresh “" + r.toldAfresh + "”");
         }
         h.select([]); h.flushChrome();
-        h.edit(() => { const gone = new Set(added); d.items = d.items.filter(i => !gone.has(i)); }, "Remove many", added); await __quiet();
+        __remove(d.items.filter(i => i.id.startsWith("big-"))); await __quiet();
         return {bad, kept, steps, objects: added.length, missed: WaffleUndoStore.stats?.().missed ?? 0};
       });
       assert.deepEqual(r.bad, [], "a random walk on a board of thousands reads as built afresh at every step");

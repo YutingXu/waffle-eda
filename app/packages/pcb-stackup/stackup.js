@@ -834,6 +834,7 @@ globalThis.WaffleStackup = (() => {
     };
     if (map.size) {
       for (const item of doc.items) if (remap(item)) items.push(item);
+      globalThis.Waffle.locks.automatic("layers", items);
       for (const def of footprints(doc, defs)) {
         let hit = false;
         for (const o of [...(def.footprint.pads || []), ...(def.footprint.shapes || [])]) if (remap(o)) hit = true;
@@ -3143,7 +3144,7 @@ globalThis.WaffleStackup = (() => {
       let moved = 0;
       const touched = [{doc, items:[], fields:["sourceRuleLayers"]}];
       try {
-        ctx.edit(() => {
+        Waffle.editOrThrow(ctx, () => {
           moved = apply(doc, defs, result, touched);
           if (pendingRuleLayers !== undefined) {
             if (pendingRuleLayers && Object.keys(pendingRuleLayers).length) doc.sourceRuleLayers = JSON.parse(JSON.stringify(pendingRuleLayers));

@@ -298,6 +298,7 @@ globalThis.WaffleAnnotate=(()=>{
       for(const [d,set] of out.byDoc)for(const it of set){owner.set(it,d);mark(it);}
     };
     const execute=touched=>{
+      A.locks.automatic("annotate");
       for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}if(c.link)it.link=c.link;mark(it);}
       for(const [i,lock] of lockChanges){if(lock)i.designatorLocked=true;else delete i.designatorLocked;mark(i);}
       for(const r of board.rows){const part=boardParts.get(r.targetId);part.ref=r.after;mark(part);}
