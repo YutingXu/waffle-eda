@@ -901,7 +901,7 @@ globalThis.WaffleView3DEdit = (() => {
         partId: item.id, ref: item.ref,
         deltaX, deltaY, deltaZ: dzW, deltaAngle: 0,
         to: {x: nm(item.x + deltaX), y: nm(item.y + deltaY), angle: item.angle || 0, side},
-        model3d: {offset: newOff, rotation: newRot},
+        model3d: {offset: newOff, rotation: newRot, placed: true},
         bodies3d: null,
         has3dOffset: true,
         residualAngleDeg: 0, residualPlaneDist: 0,
@@ -990,8 +990,7 @@ globalThis.WaffleView3DEdit = (() => {
       if (plan.model3d) {
         const m3 = ensureOwnModel3d(part, def, defs);
         if (m3) {
-          m3.offset = plan.model3d.offset.slice();
-          m3.rotation = plan.model3d.rotation.slice();
+          Object.assign(m3, plan.model3d, {offset: plan.model3d.offset.slice(), rotation: plan.model3d.rotation.slice()});
         }
       }
       if (plan.bodies3d) {

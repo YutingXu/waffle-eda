@@ -87,9 +87,11 @@ treats the junction as manual. [Physical project](../tests/fixtures/format-2/aut
 
 The immutable `flipped-models` project was written by 0.8.7, which drew the attached 3D model of a flipped part half a
 turn off its pads. The correction is a projection used for reading, so opening writes nothing: a model nobody placed is
-shown over its pads, and a pose stored on a part, or on an older mirrored definition, is shown as it was. The optional
-definition field `modelTurned` marks a mirrored definition made since. A 2.0 reader without it keeps it as an ordinary
-value, shows stored poses alike and shows the other models of flipped parts half a turn off, as it always did.
+shown over its pads, and a pose placed by hand on a part, or stored on an older mirrored definition, is shown as it
+was. A part's pose that differs from its definition's only in height is a standoff and places nothing. Two optional
+fields are written since: `modelTurned` on a mirrored definition, and `placed` on the pose of a part's `model3d`, for
+one that may equal the definition's and is still placed by hand. A 2.0 reader without them keeps them as ordinary
+values, shows stored poses alike and shows the other models of flipped parts half a turn off, as it always did.
 [Physical project](../tests/fixtures/format-2/flipped-models) · [Models on flipped parts](../app/kernel/model/model.js)
 
 ## Board revisions

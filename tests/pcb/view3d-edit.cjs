@@ -497,6 +497,7 @@ function buildWorldScene(project, doc) {
   assert.ok(tiltPlan.model3d, "produced 3D model rotation and offset");
 
   assert.equal(E.applyFaceSnap(ctx, tiltPlan, {moved() {}, ended() {}}).ok, true);
+  assert.equal(u1.model3d.placed, true, "a model that Snap face turned is placed by hand");
 
   // Rebuild 3D scene through WaffleSTEP.model + WaffleSTEP.mesh and verify the mated face now sits flat on the board top!
   const built1 = buildWorldScene(project, doc);

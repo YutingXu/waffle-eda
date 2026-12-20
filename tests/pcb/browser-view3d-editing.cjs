@@ -403,7 +403,7 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
       await page.evaluate(id => WaffleNavHost.selectDocument(id), board); await page.waitForFunction(id => WaffleNavHost.doc()?.id === id, board); await open3D(); await drawn(); return boxes();
     };
     const rest = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project(), (k, v) => k === "width" && v === .3 ? .25 : v));
-    const want = {top: [10.6, 11.4], flipped: [22.27, 23.46], twice: [30.6, 31.4], hand: [42.6, 43.4], raised: [50.6, 51.4], snapped: [38.4, 39.4], wall: [40.6, 41.4], "lib-top": [12.6, 13.4], "lib-flipped": [22.6, 23.4]};
+    const want = {top: [10.6, 11.4], flipped: [22.27, 23.46], twice: [30.6, 31.4], hand: [42.6, 43.4], raised: [52.6, 53.4], snapped: [38.4, 39.4], wall: [40.6, 41.4], "lib-top": [12.6, 13.4], "lib-flipped": [22.6, 23.4]};
     const across = b => Object.fromEntries(Object.keys(want).map(k => [k, [b[k][0], b[k][3]]]));
     const first = await show({name, mimeType: "application/zip", buffer: Buffer.from(bytes)}); assert.deepEqual(across(first), want);
     const was = await rest();

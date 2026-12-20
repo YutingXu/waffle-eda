@@ -193,12 +193,15 @@ globalThis.WafflePCBEdit = (() => {
     return WaffleStackup.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
       spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)});
   }
-  // Turns the pose a part keeps for its attached model over with it. A part without one takes the pose of its definition,
-  // unless the other side's is an old one that is shown as it is (pcbMirror.keepsOldPose): then it gets its own.
+  // Turns the attached model of a part over with it. One placed by hand goes along. Any other goes where the other side's
+  // definition has it, at the height the part keeps; the part needs a pose for that when it has one already, or when that
+  // definition is an old one that is shown as it is (pcbMirror.keepsOldPose).
   function flipModel(part, def, other, defs) {
-    const M = A().pcbMirror, model = d => d.model3d || A().resolveFootprint(d, part)?.model3d, to = model(other);
-    const m = part.model3d ? M.modelOn(part, def, model(def), defs) : to && M.keepsOldPose(other, to, defs) ? to : null;
-    if (m && m.flip !== "y") { const {offset, rotation} = M.halfTurn(m); part.model3d = {...part.model3d, offset, rotation}; }
+    const M = A().pcbMirror, model = d => d.model3d || A().resolveFootprint(d, part)?.model3d, own = part.model3d, to = model(other);
+    const placed = M.modelPlaced(part, model(def)), old = !placed && !!to && M.keepsOldPose(other, to, defs);
+    if (!own && !old || (own?.flip || to?.flip) === "y") return;
+    const {offset = [0, 0, 0], rotation} = placed ? M.halfTurn(M.modelOn(part, def, model(def), defs)) : old ? M.halfTurn(to) : M.modelOn(null, other, to, defs);
+    part.model3d = {...own, offset: [offset[0], offset[1], own?.offset?.[2] ?? offset[2]], rotation, ...(placed && {placed})};
   }
   /**
    * Apply a plan in place (call inside the editor's edit()). Returns the objects changed: those of the plan and

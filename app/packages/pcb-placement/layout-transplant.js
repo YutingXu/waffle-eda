@@ -715,6 +715,10 @@ globalThis.WaffleLayoutTransplant = (() => {
           libOut.push(defCopy);
         }
         copy.def = defMap.get(origDef.id);
+        if (copy.model3d) {
+          const {offset, rotation} = A().pcbMirror.modelOn(src, origDef, origDef.model3d || A().resolveFootprint(origDef, src)?.model3d, defs);
+          Object.assign(copy.model3d, {offset, rotation});
+        }
         delete copy.link;
         counts.parts++;
         layersUsed.add(copy.layer === "Bottom" ? "Bottom" : "Top");

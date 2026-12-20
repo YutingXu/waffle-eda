@@ -958,7 +958,7 @@ globalThis.Waffle = (() => {
     // Turned over, a part takes the model along about X, as in KiCad, or about Y (flip "y"). A definition made for the
     // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
     // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
-    // A pose on the part is where the model stands, whatever the definition: a flip turns it along (pcb-edit.js).
+    // A pose placed on the part is where the model stands, whatever the definition: a flip turns it along (pcb-edit.js).
     const halfTurn=m=>{
       if(m.flip==="y")return m;
       const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];
@@ -982,12 +982,23 @@ globalThis.Waffle = (() => {
     };
     // The object that holds the model's file: the part's own, or base, its footprint's.
     const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
+    // Whether the part's model was placed by hand. A standoff stores the whole pose with only the height changed, which
+    // places nothing. A placed pose that comes to equal the definition's says so itself (placed: a flip, Snap face).
+    function modelPlaced(part,base){
+      const own=part?.model3d,differs=(key,k,turn)=>!!own[key]&&Math.round(((own[key][k]||0)-(base[key]?.[k]||0))*1e6)%turn!==0;
+      if(!own)return false;
+      return !base||own.placed===true||["file","stepText","sha256","model"].some(k=>own[k]&&!sameGeometry(own[k],base[k]))||
+        [0,1].some(k=>differs("offset",k,Infinity))||[0,1,2].some(k=>differs("rotation",k,360e6));
+    }
+    const turnedAtRead=(def,m,defs)=>madeOver(def,defs)&&!keepsOldPose(def,m,defs);
     // The model with its pose in the frame of the part as it stands.
-    const modelOn=(part,def,base,defs)=>part?.model3d?(ownModel(part,base)?part.model3d:{...base,...part.model3d}):
-      base&&madeOver(def,defs)&&!keepsOldPose(def,base,defs)?halfTurn(base):base||null;
+    function modelOn(part,def,base,defs){
+      const m=ownModel(part,base)?part.model3d:part?.model3d?{...base,...part.model3d}:base||null;
+      return m&&!modelPlaced(part,base)&&turnedAtRead(def,m,defs)?halfTurn(m):m;
+    }
     // Cuts a copy of a definition loose from the one it mirrors.
     function standalone(def,defs){
-      const turn=m=>m&&madeOver(def,defs)&&!keepsOldPose(def,m,defs)?halfTurn(m):m;
+      const turn=m=>m&&turnedAtRead(def,m,defs)?halfTurn(m):m;
       const fp=f=>f?.model3d?{...f,model3d:turn(f.model3d)}:f,{mirrorOf,mirrorSig,modelTurned,...out}=def;
       if(out.model3d)out.model3d=turn(out.model3d);
       if(out.footprint)out.footprint=fp(out.footprint);
@@ -1001,7 +1012,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock

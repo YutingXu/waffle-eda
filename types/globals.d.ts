@@ -214,6 +214,8 @@ interface WaffleModelAPI {
     keepsOldPose(def: any, model: any, defs?: Map<string, Definition> | Record<string, Definition>): boolean;
     /** The object with the model's file: the part's own model, or base, the one of its footprint. */
     modelHolder(part: any, base: any): any;
+    /** Whether the part's model was placed by hand: its pose is not just its definition's at another height. */
+    modelPlaced(part: any, base: any): boolean;
     /** The attached model with its pose in the frame of the part as it stands. */
     modelOn(part: any, def: any, base: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
     /** The definition cut loose from the one it mirrors, its model turned as it was shown. */

@@ -13,7 +13,7 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
   "pcb-import", "sexpr", "import-easyeda", "import-link", "io", "import-rules", "translator-table", "translator-registry", "translator-provenance",
   "translator-adapters", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "export-easyeda", "export-easyeda-standard",
-  "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf",
+  "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
   "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, a + " differs from " + b);
@@ -372,11 +372,11 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
     return [d[0] * u[0] + d[1] * u[1], Math.abs(d[0] * u[1] - d[1] * u[0]), part.layer === "Bottom" ? -x[5] : x[2] - 1.51];
   };
   const turned = ([x0, y0, z0, x1, y1, z1], [x, y]) => [2 * x - x1, -2 * y - y1, z0, 2 * x - x0, -2 * y - y0, z1];
-  const b = open(saved), WANT = {...DREW, flipped: turned(DREW.flipped, [22, 8]), wall: turned(DREW.wall, [40, 28])};
-  same(drawn(b), WANT, "opened: a model nobody placed is over its pad, any other stays");
-  assert.ok(["flipped", "wall", "hand", "top", "twice"].every(r => Math.hypot(...seen(b, r).slice(0, 2)) < 1e-3));
+  const b = open(saved), WANT = {...DREW, flipped: turned(DREW.flipped, [22, 8]), wall: turned(DREW.wall, [40, 28]), raised: turned(DREW.raised, [52, 8])};
+  same(drawn(b), WANT, "opened: a model nobody placed is over its pad, raised or not, any other stays");
+  assert.ok(["flipped", "wall", "raised", "hand", "top", "twice"].every(r => Math.hypot(...seen(b, r).slice(0, 2)) < 1e-3));
   const native = WafflePCB.read("old.pcbdoc", null, WaffleAltiumExport.exportBoard(b.project, b.doc).content).documents[0].items.filter(i => i.kind === "part");
-  for (const i of native) { const {at: [x, y], angle = 0, rotation} = i.bodies3d[0], own = by(b.doc, i.ref).model3d, odd = i.ref === "flipped" || i.ref === "wall" || i.ref === "lib-top" || i.ref === "lib-flipped" || i.ref === "hand"; near(x, 0); near(y, 0); if (!own || i.ref !== "snapped") sameAngle(angle + rotation[2], odd ? 180 : 0); }
+  for (const i of native) { const {at: [x, y], angle = 0, rotation} = i.bodies3d[0], own = by(b.doc, i.ref).model3d, odd = ["flipped", "wall", "raised", "lib-top", "lib-flipped", "hand"].includes(i.ref); near(x, 0); near(y, 0); if (!own || i.ref !== "snapped") sameAngle(angle + rotation[2], odd ? 180 : 0); }
 
   // An edit of something else is that edit, and nothing is left to write.
   const before = JSON.parse(JSON.stringify(b.project)), track = b.doc.items.find(i => i.kind === "track"); track.width = .3;
@@ -395,6 +395,30 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
       c = open(save(c.project)); seen(c, ref).forEach((v, k) => near(v, was[k], 2e-3));
     }
   }
+  // A standoff places nothing: the model stays over its pads at its height, on either side, set in 0.8.7 or here, also at 0,
+  // and where the library's model has a pose of its own.
+  const raise = (b, ref, z, absolute = false) => assert.ok(WaffleView3DEdit.setPartStandoff({doc: b.doc, defs: new Map(b.project.library.map(d => [d.id, d])), edit: f => { f(); return true; }, info() {}}, [by(b.doc, ref).id], z, {absolute}).ok);
+  const follows = (b, ref, was, what) => seen(b, ref).forEach((v, k) => assert.ok(Math.abs(v - was[k]) < 2e-3, ref + " " + what + ": " + seen(b, ref) + " for " + was));
+  for (const [ref, how] of [["raised", "in 0.8.7"], ["raised", "and lowered to 0"], ["flipped", "raised"], ["top", "raised"], ["top", "raised and lowered"], ["flipped", "raised and lowered"], ["lib-top", "raised"], ["hand", "raised"]]) {
+    let c = open(saved); const was = seen(c, ref), z = was[2];
+    if (how.startsWith("raised")) { raise(c, ref, by(c.doc, ref).layer === "Bottom" ? -.5 : .5); was[2] = z + .5; follows(c, ref, was, how); }
+    if (how.endsWith("lowered") || how.endsWith("to 0")) { raise(c, ref, 0, true); was[2] = how.endsWith("to 0") ? z - 1 : z; follows(c, ref, was, how); }
+    for (let k = 1; k < 5; k++) { flip(c, ref); follows(c, ref, was, how + ", flipped " + k); c = open(save(c.project)); follows(c, ref, was, how + ", flipped " + k + " and opened"); }
+  }
+  // lib-flipped keeps its old picture, raised or not, and is right from the first flip.
+  { const c = open(saved), was = seen(c, "lib-flipped"), right = seen(c, "lib-top"); raise(c, "lib-flipped", -.5); was[2] += .5; right[2] += .5; follows(c, "lib-flipped", was, "raised");
+    for (let k = 1; k < 4; k++) { flip(c, "lib-flipped"); follows(c, "lib-flipped", right, "raised, flipped " + k); } }
+  // A model turned by hand so that a flip brings it to the library's pose is still placed.
+  { let c = open(saved); by(c.doc, "top").model3d = {offset: [0, 0, 0], rotation: [0, 0, 180]}; const was = seen(c, "top");
+    for (let k = 1; k < 4; k++) { flip(c, "top"); c = open(save(c.project)); follows(c, "top", was, "turned by hand, flipped " + k); } }
+  // IDF and IDX name the model and take its height from the footprint when the part has only a pose.
+  { const c = open(saved), mcad = ref => { const {height, model} = WaffleMCAD.snapshot(c.project, c.doc).parts.find(p => p.ref === ref); return [height, model]; };
+    assert.deepEqual(["top", "raised", "hand"].map(mcad), [[1, "pin1.step"], [2, "pin1.step"], [1, "pin1.step"]]);
+    flip(c, "lib-top"); assert.ok(by(c.doc, "lib-top").model3d); assert.deepEqual(mcad("lib-top"), [1, "pin1.step"]);
+    for (const d of c.project.library) d.footprint.model3d.rotation = [90, 0, 0]; const lying = c.doc.items.find(i => i.ref === "twice"); lying.model3d = {offset: [0, 0, 1.25]}; assert.equal(mcad("twice")[0], 1.75); }
+  // A layout block has the definition cut loose, and its raised part as it stood.
+  { const c = open(saved), raised = by(c.doc, "raised"), was = seen(c, "raised"), block = WaffleLayoutTransplant.extract(c.project, {document_id: c.doc.id, region: [raised.x - 4, raised.y - 4, raised.x + 4, raised.y + 4], include_rules: false});
+    const part = block.items.find(i => i.ref === "raised"); c.project.library.push(block.library.find(d => d.id === part.def)); c.doc.items = [{...part, x: 20, y: 20}]; follows(c, "raised", was, "in a layout block"); }
   // Pasted into another project, a bottom part comes without the definition it mirrors.
   for (const ref of ["flipped", "lib-flipped"]) {
     const c = open(saved), id = by(c.doc, ref).def, was = seen(c, ref); c.project.library = c.project.library.filter(d => d.id === id); c.doc.items = [by(c.doc, ref)];
