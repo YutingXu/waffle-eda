@@ -137,6 +137,7 @@ globalThis.WaffleMCPFolder = (() => {
       ...(opened.unreadable?.length && {import_notes:opened.unreadable.map(lost => globalThis.WaffleImportSidecars.unreadableNote(lost).text)}),
       opaque_documents: manifest.members.filter(ref => ref.kind === "opaque").map(({id, fileKind, name}) => ({id, kind: fileKind, name, read_only: true})),
       ...(manifest.revisionPacks.length && {revision_packs: manifest.revisionPacks.map(ref => ({...ref, path: M.assetPath(ref)}))}),
+      ...(revisionAssetPaths().length && {revision_assets: revisionAssetPaths()}),
       ...(version && {members: opened.members.map(({path, sha256}) => [path, sha256]),
         manifest_sha256: F.sha256(F.serialize(opened.root))})}, JSON.stringify(result)];
   }
@@ -246,7 +247,19 @@ globalThis.WaffleMCPFolder = (() => {
     return [{}, JSON.stringify(project)];
   }
 
-  const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, version:()=>({source_sha256:opened?.version}),
+  // The assets and models only a revision names: read with its packs (automation.py revision_store), so a revision
+  // whose asset is gone is unavailable rather than restored with a reference the project cannot find.
+  function revisionAssetPaths() {
+    const paths = new Set();
+    for (const r of opened?.manifest.project.revisions || []) for (const a of r.assets || []) paths.add(a.mediaType === "model/step" ? M.modelPath(a) : M.assetPath(a));
+    return [...paths].sort();
+  }
+  function revisionAsset({path}) {
+    for (const r of opened?.manifest.project.revisions || []) if ((r.assets || []).some(a => (a.mediaType === "model/step" ? M.modelPath(a) : M.assetPath(a)) === path))
+      (opened.unavailable ||= []).push({id: r.id, letter: r.letter, reason: "an asset it names (" + path.slice(0, 19) + "…) is missing. Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
+    return [{missing: path}];
+  }
+  const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
     read_rules: readRules, export_provenance: exportProvenance, initial, template};
   function run(args, body) {
     const action = actions[args.action];

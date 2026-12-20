@@ -238,7 +238,7 @@ class IndependentReader(unittest.TestCase):
             previous, own = "", {}
             for line in gzip.decompress(raw).decode("utf-8").split("\n")[:-1]:
                 name, body = line[:32], line[33:]
-                self.assertRegex(line, r"^[0-9a-f]{32} [srf]")
+                self.assertRegex(line, r"^[0-9a-f]{32} [srfp]")
                 self.assertGreater(name, previous)
                 self.assertEqual(hashlib.sha256(body.encode("utf-8")).hexdigest()[:32], name)
                 own[previous := name] = body
@@ -257,7 +257,15 @@ class IndependentReader(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 for name in snap["f"]:
                     file = json.loads(held[name][1:])
-                    lines = [line for run in file["r"] for line in held[run][1:].split("\x1e")]
+                    lines, pending = [], ""
+                    for name in file["r"]:
+                        if held[name][0] == "p":
+                            pending += held[name][1:]
+                            continue
+                        run = held[name][1:].split("\x1e")
+                        run[0] = pending + run[0]
+                        pending = ""
+                        lines += run
                     target = Path(tmp) / file["p"]
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(("\n".join(lines) + ("\n" if file["n"] else "")).encode("utf-8"))

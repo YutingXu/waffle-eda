@@ -1280,8 +1280,18 @@ globalThis.WaffleFolderProject = (() => {
               }
               const out = await worker.run("revisionPacks",{refs,records});
               const named = new Set(refused.map(x => x.ref.sha256));
-              return {...out,failed:[...out.failed.filter(x => !named.has(x.ref.sha256)),...refused]};
-            }) : {store:{},packs:[],failed:[]};
+              // The assets and models only a revision names are read too: one that is gone leaves that revision
+              // unavailable (Start from it would bring back a reference the project cannot find).
+              const missingAssets = new Set(), seen = new Set(), M = globalThis.WaffleFormat2Model;
+              for (const r of project.revisions || []) for (const a of r.assets || []) {
+                const path = a.mediaType === "model/step" ? M?.modelPath?.(a) : "assets/" + a.sha256;
+                if (!path || seen.has(path) || project.revisionAssets?.[path]) continue;
+                seen.add(path);
+                try { await reader.read([path]); }
+                catch (error) { if (closed || error?.name === "AbortError") throw error; missingAssets.add(path); }
+              }
+              return {...out,failed:[...out.failed.filter(x => !named.has(x.ref.sha256)),...refused],missingAssets};
+            }) : {store:{},packs:[],failed:[],missingAssets:new Set()};
             if (closed) throw stopped();
           } while (refs !== revisionPacks); // the manifest changed during the read: read the new list
           packIndex = read.packs;
@@ -1299,6 +1309,14 @@ globalThis.WaffleFolderProject = (() => {
             if (away.some(x => x.id === r.id) || !R?.reach) continue;
             try { R.reach(store,r.root,new Set(),true); }
             catch { /* silent: probe (the revision is unavailable, and says so) */ away.push({id:r.id,letter:r.letter,reason:"its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); }
+          }
+          for (const r of project.revisions || []) {
+            if (away.some(x => x.id === r.id)) continue;
+            const M = globalThis.WaffleFormat2Model;
+            const gone = (r.assets || []).map(a => a.mediaType === "model/step" ? M?.modelPath?.(a) : "assets/" + a.sha256).find(path => read.missingAssets?.has(path));
+            const unreadable = !gone && R?.snapshotReadable?.(store,r.root);
+            if (gone) away.push({id:r.id,letter:r.letter,reason:"an asset it names (" + gone.slice(0,19) + "…) is missing. Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
+            else if (unreadable) away.push({id:r.id,letter:r.letter,reason:unreadable});
           }
           if (away.length) project.revisionsUnavailable = away; else delete project.revisionsUnavailable;
           return project.revisionStore;
@@ -1611,13 +1629,19 @@ globalThis.WaffleFolderProject = (() => {
       offPower?.(); listeners.clear();
       await host.folderClose?.({grant});
     }
+    // The design's files as a save would leave them now (revisions.js: a revision's snapshot): planned, never written.
+    async function designFiles(override = {}) {
+      const changes = [...dirty.values()].map(row => captureChange(row)), attachments = [...staged.values()];
+      const result = await worker.run("designFiles",{changes,attachments,manifest:{...projectSettings(project),...override}});
+      return {manifestPath:result.manifestPath,files:result.files.map(f => ({path:f.path,bytes:f.bytes})),payloads:result.payloads};
+    }
     // The saved bytes of the documents with no unsaved edit: a revision's snapshot takes them as they are (revisions.js).
     async function savedOwners() {
       const ids = project.documents.map(d => d.id).filter(id => !dirty.has(id) && saved.has(id));
       if (!ids.length) return new Map();
       return new Map(Object.entries(await worker.run("savedOwners",{ids})));
     }
-    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,revisionStore,savedOwners,
+    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,revisionStore,savedOwners,designFiles,
       savedRevisions:() => clone(savedRevisions),
       importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),

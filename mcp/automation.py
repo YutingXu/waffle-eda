@@ -1616,9 +1616,10 @@ class Automation:
         only a command that reads or freezes a revision needs them (folder-project.js revision_pack)."""
         folder = self.server.folder
         packs = ((folder and folder.last) or {}).get("revision_packs") or []
+        assets = ((folder and folder.last) or {}).get("revision_assets") or []
         if not packs or self.revisions_loaded == self.loaded and folder.revisions_read:
             return
-        folder.revision_store(packs)
+        folder.revision_store(packs, assets)
         self.runner().headless("adopt_revision_store", {"digest": self.server.digest}, modules=("revisions",))
         self.revisions_loaded = self.loaded
 

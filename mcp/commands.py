@@ -969,7 +969,7 @@ def run_command(automation, a):
     if name in REVISION_READERS and (REVISION_READERS[name] is None or js_args.get(REVISION_READERS[name])):
         automation.revision_store()
         # A snapshot is written and read with the folder writer and reader, copper certification included.
-        extra = ("format-2-models", "translator-provenance", "polygon-pour")
+        extra = ("format-2-models", "translator-provenance", "polygon-pour", "folder-save-mcp")
     try:
         head, body = automation.js("command", {"command": name, "args": js_args, "plan": plan},
                                    modules=spec["modules"] + extra + (WHERE_MODULES if uses_where(js_args) else ()) + (("folder-save-mcp",) if plan else ()))

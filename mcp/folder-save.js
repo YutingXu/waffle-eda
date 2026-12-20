@@ -318,5 +318,33 @@ globalThis.WaffleMCPFolderSave = (() => {
     return plan;
   }
 
-  return Object.freeze({plan, unsaved});
+  // The design's files as a save of after would leave them (revisions.js: a revision's snapshot): the saved files with
+  // after's edits written as plan() writes them, nothing renumbered that a save would not touch; its revisions are the
+  // saved ones (a snapshot holds none). {manifestPath, files: [{path, bytes}], payloads: [{path, bytes}]}.
+  function designFiles(saved, before, after, manifestPath = "Project.waffle") {
+    const design = {...after};
+    // (The revision record is the snapshot's own: revisions.js sets it in the snapshot's manifest.)
+    for (const k of ["revision", "revisions", "revisionStore", "revisionsUnavailable", "revisionAssets"]) { if (before[k] === undefined) delete design[k]; else design[k] = before[k]; }
+    const physical = file => (F.serializePhysical || F.serialize)(file), utf8 = new TextEncoder();
+    const bytes = new Map([[manifestPath, physical(saved.root)]]);
+    for (const [path, file] of saved.files) bytes.set(path, physical(file));
+    const ops = P.diff(before, design), payloads = [];
+    for (const e of ops.length ? plan(saved, before, design, manifestPath, ops) : []) {
+      if (/^(assets|models)\//.test(e.path)) { if (e.data) payloads.push({path: e.path, bytes: globalThis.WaffleBase64.decode(e.data)}); continue; }
+      if (e.remove) bytes.delete(e.path);
+      else if (e.text != null) bytes.set(e.path, utf8.encode(e.text));
+      else if (e.data != null) bytes.set(e.path, globalThis.WaffleBase64.decode(e.data));
+      else if (e.edits) {
+        const base = bytes.get(e.path);
+        if (!base) throw Error("The planned edit names a file the folder has not read: " + e.path + ".");
+        const parts = [];
+        let at = 0;
+        for (const edit of e.edits) { parts.push(text.decode(base.subarray(at, edit.offset)), edit.insert); at = edit.offset + edit.remove; }
+        parts.push(text.decode(base.subarray(at)));
+        bytes.set(e.path, utf8.encode(parts.join("")));
+      }
+    }
+    return {manifestPath, files: [...bytes].map(([path, b]) => ({path, bytes: b})), payloads};
+  }
+  return Object.freeze({plan, unsaved, designFiles});
 })();

@@ -317,18 +317,16 @@ globalThis.WaffleRevisionsUI = (() => {
         // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand, and writes the design's
         // native files, reusing the saved bytes of unchanged documents.
         await host?.requireRevisions?.();
-        const saved = await snapshotReady(c.live());
+        const saved = await snapshotReady(c.live()), files = await host?.designFiles?.() || undefined;
         if (host?.revision && host.revision() !== stamp) throw Error("The design changed while the release was prepared. Nothing was released; release again.");
         const entry = c.edit(q => {
-          const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id, saved});
+          const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id, saved, files});
           if (res?.record) Release.add(q, res.record);
           return e;
         }, "Release revision " + letter, [{fields: ["revision", "revisions", "releases"]}]);
         // The editor refuses an edit it cannot make (a read-only document, a collaboration lock, a mirrored window).
         if (!entry || !R.find(c.live(), entry.id)) throw Error(T("revisions.release_refused", {letter}));
-        // A release is a point Undo does not cross: its label is never free again (Altium has no un-release either).
-        // Marking it obsolete retires it.
-        host?.sealHistory?.();
+        // (The editor seals Undo at the release, as at any edit that adds a released revision: editor.js sealHistory.)
         rel.files = res ? res.files.map(f => ({name: folder + "/" + f.name, data: f.data})) : null;
         rel.folder = folder;
         report("Released Rev " + letter + (res ? (res.ok ? "" : " (some outputs failed: see the Release page)") + ". Save the outputs." : ". No outputs were made."), res && !res.ok);
@@ -385,7 +383,8 @@ globalThis.WaffleRevisionsUI = (() => {
     try {
       if (a === "working" || b === "working") await host?.requireProjectClosure?.({purpose: "comparison"});
       await host?.requireRevisions?.();
-      pair = R.compare(p, a, b);
+      const working = a === "working" || b === "working" ? await host?.designFiles?.() || undefined : undefined;
+      pair = R.compare(p, a, b, {working});
     } catch (e) { c.info(e.message); return; }
     document.querySelectorAll("dialog.revisions-dialog").forEach(d => d.close());
     const after = b === "working" ? {project: p, label: pair.to, working: true} : {project: pair.after, label: pair.to};

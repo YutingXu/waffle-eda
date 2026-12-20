@@ -1318,6 +1318,7 @@ globalThis.WaffleHeadless = (() => {
   // copy only when the command succeeds; plan runs on a scratch copy and counts the changes.
   function editorCommand(a) {
     const C = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js");
+    globalThis.WaffleRevisions?.provideDesignFiles?.(designFiles);
     const kind = C.kind(a.command, a.args);
     if (!kind) fail("Unknown command " + a.command + ".");
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
@@ -1498,6 +1499,14 @@ globalThis.WaffleHeadless = (() => {
     }
     return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
+  // A revision's snapshot is the design as a save would leave it (revisions.js): the saved files with this design's
+  // edits written as folder-save.js plans them, nothing renumbered or rewritten that a save would not touch. Null where
+  // no folder is bound (revisions.js then writes the design as a first save would).
+  const designFiles = p => {
+    const folder = globalThis.WaffleMCPFolder?.saved?.(), Save = globalThis.WaffleMCPFolderSave;
+    if (!folder?.version || !Save?.designFiles || !S.base || folder.version !== S.digest || !folder.files) return null;
+    return Save.designFiles(folder, S.base, p);
+  };
   // The frozen revisions' chunks the folder reader read on demand (folder-project.js revision_pack) join the session's
   // project as its saved state, not an edit: the working copy and the saved base share them.
   function adoptRevisionStore(a) {
@@ -1512,7 +1521,10 @@ globalThis.WaffleHeadless = (() => {
       for (const r of p.revisions || []) {
         if (away.some(x => x.id === r.id)) continue;
         try { R.reach(p.revisionStore, r.root, new Set(), true); }
-        catch { incomplete.push({id: r.id, letter: r.letter, reason: "its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); }
+        catch { incomplete.push({id: r.id, letter: r.letter, reason: "its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); continue; }
+        // A snapshot that needs a newer reader is listed as unavailable, not found out on use.
+        const newer = R.snapshotReadable(p.revisionStore, r.root);
+        if (newer) incomplete.push({id: r.id, letter: r.letter, reason: newer});
       }
       if (kept.length || away.length || incomplete.length) p.revisionsUnavailable = [...kept, ...away, ...incomplete];
     }

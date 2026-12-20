@@ -134,19 +134,22 @@ A board revision (Rev A, B, C…) is a named, frozen copy of the design. `revisi
 
 **The rule every writer keeps.** A released or obsolete revision is never deleted and never changes, except its status between released and obsolete. A save refuses a revision whose root no pack and no chunk of the save holds. Desktop saves, MCP writes, proposals and recovered drafts all go through this rule.
 
-**Snapshots.** A revision's design is stored as the native files the folder writer produces for it: a manifest with the design's own rows (no `boardRevision` settings, no history or session state) and every member file (documents, libraries, layout blocks), as a save of that design alone would write them. Assets, 3D models and blobs are named by digest and not copied (`entry.assets`). Import bindings and their retained originals describe how the live project came from a foreign file; no output depends on them, and a snapshot holds none. A reader reads a snapshot's files with the normal native reader, as a project of its own format version: a member of an older minor is raised by the registered native upgrades, as an old project's members are ([Format versioning](format-versioning.md)). A snapshot's files pass the same checks as a project's own.
+**Snapshots.** A revision's design is stored as its native files as a save would leave them: every member unchanged since its save as its saved bytes, and every changed one as an incremental save of it writes it (same IDs, foreign fields and unknown records carried through, same order); nothing is renumbered or rewritten that a save would not touch. The manifest is the project's with the snapshot's revision record, less its history (`boardRevision` settings, the releases an older Waffle saved) and its import bindings. A project with no saved folder yet is written as its first save would write it. Assets, 3D models and blobs are named by digest and not copied (`entry.assets`). Import bindings and their retained originals describe how the live project came from a foreign file; no output depends on them, and a snapshot holds none. A reader reads a snapshot's files with the normal native reader, as a project of its own format version: a member of an older minor is raised by the registered native upgrades, as an old project's members are ([Format versioning](format-versioning.md)). A snapshot's files pass the same checks as a project's own.
 
 Each file is cut into content-defined runs of lines, and each run, file and snapshot is a chunk. A chunk's name is the first 128 bits of the SHA-256 of its UTF-8 text, in lowercase hex. A chunk's text is one tag letter and JSON, with no line break:
 
 | Tag | Text | Value |
 | --- | --- | --- |
 | `r` | `r<line>␞<line>…` | A run of a file's lines, in order, without their line breaks, joined by U+001E (a native line never holds a raw control character). |
-| `f` | `f{"n":<bool>,"p":"<path>","r":["<name>",…]}` | A file: its path in the snapshot, its runs in order, and whether it ends with a line break. |
+| `p` | `p<text>` | A piece of a line longer than 1 Mi characters: the pieces in a file's list, and the first line of the run after them, are one line. |
+| `f` | `f{"n":<bool>,"p":"<path>","r":["<name>",…]}` | A file: its path in the snapshot, its runs and pieces in order, and whether it ends with a line break. |
 | `s` | `s{"a":[<asset reference>,…],"f":["<name>",…],"m":"<path>"}` | A snapshot, a revision's root: its files, the path of its manifest, and the assets its files name. |
 
 The file and snapshot objects are canonical JSON (keys sorted, no spaces); a run is the lines' own text. A writer chooses where to cut (revisions.js ends a run after 64 lines or 16 KB, or after a line whose 32-bit FNV-1a hash has its low four bits set, so an edit moves only the cuts near it); a reader needs no cut rule. An unchanged run is stored once, whichever revision holds it. A writer gives records the design lacks IDs for IDs derived from their owner and order, so the same design writes the same files.
 
 **Chunk packs.** The chunks live in immutable packs, each an asset `assets/<sha256>` of media type `application/vnd.waffle.revision-chunks+gzip`: written as the deterministic gzip of the 3D models (a fixed 10-byte header `1f 8b 08 00 00 00 00 00 02 ff`, one DEFLATE stream, CRC-32 and length) of one UTF-8 line per chunk, its 32-hex name, a space and its text, sorted by name with no repeats. The asset is named by the SHA-256 of the stored bytes. A reader checks a pack's digest and length, its line order, and each chunk against its name when it is used.
+
+A revision is listed as unavailable, with the reason, when a pack it reads or an asset it names is missing or damaged, when its packs do not hold every chunk it needs, or when its snapshot was saved by a newer Waffle; one that is unavailable cannot be opened or started from.
 
 A pack, and an asset only a revision names, is an optional member of the project closure: the closure names it by the digest the manifest gives, and it is outside the project's version, which is the same whether or not it is present. An asset the working design uses too is required as before. A pack that is missing or damaged leaves the revisions that read it unavailable, with the reason and the way forward (restore the `assets` folder from Git or a backup); the project opens, saves and exports, and a ZIP carries the packs it has.
 
@@ -159,7 +162,7 @@ A save that freezes a revision writes new packs of the chunks no kept pack holds
 | Revisions a reader reads | 500 (in `order`; the rest are unavailable and keep their letters) |
 | Packs one revision reads | 64. A writer keeps it at 32: a revision that would read more has its chunks written again into the save's new packs, so it reads those alone |
 | A pack's uncompressed text | 32 MiB read; a writer starts a new pack at 16 MiB, so one snapshot of a large board spans several packs (a 70 MB board file, about five) |
-| A run of lines | 64 lines or 16 KiB, as the writer cuts |
+| A run of lines | 64 lines or 16 KiB, as the writer cuts; a longer line is stored as 1 Mi-character pieces, so no line a saveable file holds blocks a release |
 | Pack compression | Any valid single-member gzip stream is read; the writer writes the deterministic one above. A pack is named by its stored bytes, so another compressor gives another name to the same chunks |
 | Status | `released`, `obsolete`, `draft` (another is a newer Waffle's) |
 | Setting key | `boardRevision.` and the revision ID (or `h` and 40 hex digits of its SHA-256) |

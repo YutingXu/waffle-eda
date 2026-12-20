@@ -250,22 +250,29 @@ require("../support/async-suite.cjs")(async () => {
       assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /protected field/, field);
     }
   }
-  // A release applied from a proposal file in the editor is a point Undo does not cross, as Release is (review 2, P3).
+  // A native line longer than a chunk may be (a 9 Mi-character line): stored as pieces, read back as the line, and the
+  // store stays valid and packs (third review of #577).
   {
-    require(require("../support/app-source-paths.cjs").appFile("ai.js"));
-    const q = example(); RV.start(q, {letter: "A", date});
-    const after = A.clone(q); RV.freeze(after, {date, time: 1});
-    const P = globalThis.WaffleProposal, proposal = {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)};
-    let seals = 0;
-    const was = globalThis.WaffleNavHost;
-    globalThis.WaffleNavHost = {sealHistory: () => { seals++; }};
-    try {
-      WaffleAI.apply({project: q, edit: fn => fn()}, proposal);
-      assert.deepEqual([RV.list(q).map(r => r.status), seals], [["released"], 1]);
-      const q2 = example(), edit = A.clone(q2); edit.name = "Renamed";
-      WaffleAI.apply({project: q2, edit: fn => fn()}, {format: "atrium-ai", version: 2, project: q2.name, ops: P.diff(q2, edit)});
-      assert.equal(seals, 1, "an ordinary proposal leaves Undo alone");
-    } finally { globalThis.WaffleNavHost = was; }
+    let text = ""; for (let i = 0; text.length < 9 * 1048576; i++) text += i.toString(36) + " ";
+    const long = JSON.stringify({kind: "note", id: "n", text});
+    const file = {path: "Big.wsch", bytes: new TextEncoder().encode('{"kind":"schematic","id":"s"}\n' + long + "\nshort\n")};
+    const enc = RV.encode({manifestPath: "P.waffle", files: [file, {path: "P.waffle", bytes: new TextEncoder().encode("{}\n")}], refs: []}, {});
+    assert.ok([...enc.chunks.values()].every(t => t.length <= RV.LIMIT.chunk), "no chunk over the limit");
+    assert.ok([...enc.chunks.values()].filter(t => t[0] === "p").length >= 8, "the long line is in pieces");
+    const back = RV.decode(Object.fromEntries(enc.chunks), enc.root);
+    assert.equal(new TextDecoder().decode(back.files.get("Big.wsch")), new TextDecoder().decode(file.bytes));
+    const q = {revisions: [{id: "r", letter: "A", status: "released", root: enc.root}], revisionStore: Object.fromEntries(enc.chunks)};
+    RV.validate(q);
+    const plan = RV.packPlan(q, []), packs = WaffleFormat2Model.stageRevisionPacks({payloads: new Map(), models: new Map()}, plan.chunks);
+    assert.ok(packs.length >= 1, "it packs");
+  }
+  // A snapshot saved by a newer Waffle (a newer major format) is listed as unavailable before anyone opens it.
+  {
+    const enc = (head) => RV.encode({manifestPath: "P.waffle", files: [{path: "P.waffle", bytes: new TextEncoder().encode(head + "\n")}], refs: []}, {});
+    const newer = enc('{"kind":"project","formatVersion":"3.0","id":"p","name":"P"}'), ours = enc('{"kind":"project","formatVersion":"2.0","id":"p","name":"P"}');
+    assert.match(RV.snapshotReadable(Object.fromEntries(newer.chunks), newer.root), /newer Waffle \(format 3\.0\)/);
+    assert.equal(RV.snapshotReadable(Object.fromEntries(ours.chunks), ours.root), null);
+    assert.match(RV.snapshotReadable({}, ours.root), /damaged or incomplete/);
   }
   // 500 releases, one save each, each changing one scattered track: no revision ever reads more packs than the writer's
   // limit (32; the reader takes 64), and every revision reads back from its own packs (review 2, P1).

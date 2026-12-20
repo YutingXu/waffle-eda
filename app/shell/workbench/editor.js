@@ -1105,6 +1105,10 @@
   }
   // A proposal supplies its exact write footprint before mutation. A checkpoint token is
   // issued to the host only and is valid for the current project, step and revision.
+  // A release is a point Undo does not cross (revisions-ui.js): every edit that adds a released revision, whatever made
+  // it (Release, a proposal, a merge, a restored version), seals the history, so a released label is never free again.
+  const releasedIds=p=>new Set((Array.isArray(p?.revisions)?p.revisions:[]).filter(r=>r&&r.status!=="draft").map(r=>r.id));
+  function sealHistory(){if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
   function edit(fn,label,touched,scope){
     if(globalThis.WaffleRevisions?.guard?.(project))return false;
     const prior=scope?.previous,amending=!!(prior&&prior.project===project&&prior.step===history.at(-1)&&prior.revision===revision&&!future.length);
@@ -1129,7 +1133,7 @@
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
-    const before=snapshot(),d0=doc(),blocked={};let settle,prunedMeanderDocs=null;const chExtra=[],chNotes=[];
+    const before=snapshot(),d0=doc(),blocked={},frozenBefore=releasedIds(project);let settle,prunedMeanderDocs=null;const chExtra=[],chNotes=[];
     // Every sheet with channel groups settles, whichever document is current: an edit can reach a Master from anywhere.
     const CH=globalThis.WaffleSchChannels,chDocs=()=>CH?project.documents.filter(d=>d.channelGroups?.length):[];
     for(const d of chDocs())CH.prepareSettle(d);
@@ -1160,6 +1164,7 @@
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,prunedMeanderDocs,chExtra)});
     chNote(chNotes.join(" "));
+    if([...releasedIds(project)].some(id=>!frozenBefore.has(id)))sealHistory();
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
   // What the settling after an edit changed in the library (mirrored footprints, dynamic connectors' pins), or
@@ -3440,8 +3445,10 @@
     requireRevisions:()=>folder()?.revisionStore?.()||Promise.resolve(project.revisionStore),
     // The saved bytes of unchanged documents, which a revision's snapshot reuses (folder-project.js savedOwners).
     savedDocuments:()=>folder()?.savedOwners?.()||Promise.resolve(null),
+    // The design's files as a save would leave them (folder-project.js designFiles): a revision's snapshot.
+    designFiles:override=>folder()?.designFiles?.(override)||Promise.resolve(null),
     // A release is a point Undo does not cross (revisions-ui.js): a released revision's label is never free again.
-    sealHistory:()=>{if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();},
+    sealHistory:()=>sealHistory(),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,

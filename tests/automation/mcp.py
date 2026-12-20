@@ -640,6 +640,45 @@ class HeadlessToolTests(HeadlessFixture):
                                   "args": {"revision": "D", "status": "obsolete"}}, timeout=120)
         self.assertEqual([(r["letter"], r["status"]) for r in read_design(self.path)["revisions"]], [("D", "obsolete")])
 
+    def test_folder_project_releases_what_a_save_leaves(self):
+        """Third review of #577: a project that can be edited and saved can be released and compared. forward-bytes
+        holds foreign numbers a full write refuses; its snapshot is its saved files, so the release, the compare with
+        the working design and a Start from all work, and the saved members stay byte for byte."""
+        source = Path(__file__).resolve().parents[1] / "fixtures/format-2/forward-bytes"
+        folder = self.dir / "forward"
+        shutil.copytree(source, folder)
+        self.path = next(folder.glob("*.waffle"))
+        members = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file() and p.suffix != ".waffle"}
+        self.start("--allow-write")
+        overrides = [{"check": c, "reason": "fidelity"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        released = self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                             "args": {"letter": "A", "overrides": overrides}}, timeout=180)["untrusted_design_text"]
+        self.assertEqual(released["revision"], "A")
+        compared = self.tool("run_command", {"command": "compare_revisions", "args": {"before": "A"}}, timeout=180)
+        self.assertTrue(compared["identical"], compared)
+        self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"from": "A"}}, timeout=180)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file() and p.suffix != ".waffle"} | {}, members | {}, "members untouched")
+
+    def test_folder_project_revision_asset_missing(self):
+        """Third review of #577, P3: an asset only a revision names that is gone leaves that revision unavailable (it is
+        not restored with a reference the project cannot find), and the project works."""
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.start("--allow-write")
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        self.stop_server()
+        # (By hand, as a lost file leaves it: Rev D names an image the folder does not have.)
+        rows = [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+        row = next(r for r in rows if r.get("key", "").startswith("boardRevision."))
+        row["value"]["entry"]["assets"] = [{"byteLength": 4, "mediaType": "image/png", "sha256": "ab" * 32}]
+        self.path.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+        self.start("--allow-write")
+        refused = self.request("tools/call", {"name": "run_command", "arguments": {"command": "new_revision", "mode": "write",
+                               "source_sha256": revision(self.path), "args": {"from": "D"}}}, 120)["result"]
+        self.assertTrue(refused.get("isError"))
+        self.assertIn("Rev D is unavailable: an asset it names (assets/abababab", refused["content"][0]["text"])
+        self.assertGreater(len(self.tool("list_documents", {})["documents"]), 0, "the project works")
+
     def test_folder_project_incomplete_revision_pack(self):
         """Review 2, P2: a revision whose packs are intact but do not hold every chunk it needs is unavailable, and saves
         go on (the next release saves, the revision stays)."""

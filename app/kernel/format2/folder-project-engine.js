@@ -262,7 +262,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const revisions = message.revisions, newPacks = revisions ? model.stageRevisionPacks(encoded, revisions.chunks) : [];
       const revisionPacks = revisions && model.revisionPacksOf(revisions, newPacks);
       const manifestEdit = message.manifest || revisions ?
-        model.manifestEdits(manifest.file, message.manifest || model.manifest(manifest.file).project, {revisionPacks}) : null;
+        model.manifestEdits(manifest.file, message.manifest || model.manifest(manifest.file).project, {revisionPacks, snapshot: !!message.snapshot}) : null;
       let tail, upgraded;
       function retainAsset(ownerId, asset, knownAssets) {
         const requested = requirements.get(asset.sha256), grant = grantedAssets.get(asset.sha256);
@@ -627,6 +627,26 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "invalidateAsset": return grantedAssets.delete(m.sha256);
         // The frozen revisions' chunk packs, each checked against its reference: {store, packs: [{ref, hashes}], failed:
         // [{ref, reason}]}. A missing or damaged pack leaves the revisions that read it unavailable, not the project.
+        // The design's files as a save would leave them (revisions.js: a revision's snapshot): this save planned and not
+        // written, every member as it would be written (the edited ones) or as saved (the others), and the manifest as a
+        // snapshot holds it (format-2-model.js designManifest). {manifestPath, files: [{path, bytes}], payloads}.
+        case "designFiles": {
+          const planned = plan({...m, revisions: null, snapshot: true});
+          const draft = drafts.get(planned.token);
+          drafts.delete(planned.token);
+          const dropped = new Set(planned.dropped), paths = new Map();
+          for (const [id, ref] of members) if (!dropped.has(id) && (isDoc(ref.kind) || ref.kind === "library" || ref.kind === "block")) paths.set(id, ref.path);
+          for (const row of planned.membership) paths.set(row.id, row.path);
+          const physical = file => codec.serializePhysical?.(file) ?? codec.serialize(file);
+          const files = [{path: manifest.path, bytes: codec.serialize(model.designManifest(draft.updates.get(manifest.file.header.id)?.file ?? manifest.file))}];
+          for (const [id, path] of paths) {
+            const update = draft.updates.get(id), item = saved.get(id);
+            if (!update && !item) throw Error("Read the whole project before freezing it: " + path + " is not read yet.");
+            files.push({path: update?.path ?? path, bytes: update ? codec.serialize(update.file) : physical(item.file)});
+          }
+          const payloads = planned.plan.filter(e => e.data && /^(assets|models)\//.test(e.path)).map(e => ({path: e.path, bytes: bytesOf(e)}));
+          return {manifestPath: manifest.path, files, payloads};
+        }
         // The saved bytes of these documents, as a revision's snapshot reuses them (revisions.js): {id: {bytes, refs}}.
         case "savedOwners": {
           const out = {};

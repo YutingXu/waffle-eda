@@ -79,9 +79,11 @@ globalThis.WaffleRevisions = (() => {
   //   "r" + a run of a file's lines joined by U+001E (no native line holds a raw control character): at most 64 lines
   //       or 16 KB, and a run ends after a line whose FNV-1a hash has its low four bits set, so an edit moves only the
   //       cuts near it;
-  //   "f" + {"n": the file ends with a line break, "p": its path, "r": [run…]};
+  //   "p" + a piece of a line longer than 1 Mi characters: the pieces in a file's list, and the first line of the run
+  //       after them, are one line;
+  //   "f" + {"n": the file ends with a line break, "p": its path, "r": [run or piece…]};
   //   "s" + {"a": [asset refs], "f": [file…], "m": the manifest's path}: the snapshot, a revision's root.
-  const RUN_LINES = 64, RUN_BYTES = 16384, SEP = "\u001e";
+  const RUN_LINES = 64, RUN_BYTES = 16384, SEP = "\u001e", PIECE = 1 << 20;
   const utf8 = new TextEncoder(), text8 = new TextDecoder("utf-8", {fatal: true});
   const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
   // File bytes -> their file chunk: bytes kept from a park or a save are cut once.
@@ -96,8 +98,14 @@ globalThis.WaffleRevisions = (() => {
       const runs = [];
       let run = [], size = 0;
       const flush = () => { if (run.length) runs.push(put("r" + run.join(SEP))); run = []; size = 0; };
-      for (const line of lines) {
+      for (let line of lines) {
         if (line.includes(SEP)) fail("A native line holds a raw control character: " + path + " can't be stored.");
+        // A line longer than a piece is stored as pieces ("p" chunks, joined to the line after them), so no size a
+        // saveable file reaches makes a chunk too large to store or pack.
+        if (line.length > PIECE) {
+          flush();
+          while (line.length > PIECE) { runs.push(put("p" + line.slice(0, PIECE))); line = line.slice(PIECE); }
+        }
         run.push(line); size += line.length;
         if (run.length >= RUN_LINES || size >= RUN_BYTES || (fnv(line) & 15) === 15) flush();
       }
@@ -116,11 +124,20 @@ globalThis.WaffleRevisions = (() => {
       return t;
     };
     const text = (h, tag) => { const t = get(h); if (t[0] !== tag) fail("The revision store is damaged (unexpected chunk " + h.slice(0, 12) + ")."); return t.slice(1); };
-    const read = (h, tag) => JSON.parse(text(h, tag)), run = h => text(h, "r").split(SEP);
+    const read = (h, tag) => JSON.parse(text(h, tag));
     const snap = read(root, "s"), files = new Map();
     for (const h of snap.f) {
       const file = read(h, "f"), lines = [];
-      for (const r of file.r) for (const line of run(r)) lines.push(line);
+      let pending = "";
+      for (const r of file.r) {
+        const t = get(r);
+        if (t[0] === "p") { pending += t.slice(1); continue; }
+        if (t[0] !== "r") fail("The revision store is damaged (unexpected chunk " + r.slice(0, 12) + ").");
+        const run = t.slice(1).split(SEP);
+        run[0] = pending + run[0]; pending = "";
+        for (const line of run) lines.push(line);
+      }
+      if (pending) fail("The revision store is damaged (a line's last piece is missing).");
       files.set(file.p, utf8.encode(lines.join("\n") + (file.n ? "\n" : "")));
     }
     return {manifestPath: snap.m, files, refs: snap.a || []};
@@ -149,7 +166,29 @@ globalThis.WaffleRevisions = (() => {
   // The snapshot of a design (format-2-model.js revisionFiles). A document unchanged since this window last wrote it, or
   // since it was saved (saved: Map(document id -> {bytes, refs}), the folder session's own bytes of the documents with
   // no unsaved edit), is not written again.
-  function snapshot(p, design, saved) {
+  // A design's files as a save would leave them, given by the folder session (folder-project.js designFiles) or by the
+  // MCP planner (headless.js designFiles, given through provideDesignFiles), as a snapshot: the manifest as a snapshot holds it, with the
+  // revision record it is frozen or parked as, and the assets its files name.
+  function fromFiles(given, record) {
+    const M = model(), F = G.WaffleFormat2, refs = new Map(), files = [];
+    for (const {path, bytes} of given.files) {
+      let file = M.parse(bytes, path === given.manifestPath ? {kind: "project"} : {}), out = bytes;
+      if (path === given.manifestPath) { file = M.designManifest(file); if (record) file = M.withRevisionRecord(file, record); out = F.serialize(file); }
+      for (const r of M.dependencies(file)) if (r.kind === "asset" || r.kind === "model") refs.set(r.sha256 + " " + r.mediaType, {byteLength: r.byteLength, mediaType: r.mediaType, sha256: r.sha256});
+      files.push({path, bytes: out});
+    }
+    const named = [...refs.values()].sort((a, b) => a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : a.mediaType < b.mediaType ? -1 : 1);
+    const payloads = (given.payloads || []).map(x => ({...x, mediaType: x.mediaType ?? named.find(r => x.path.includes(r.sha256))?.mediaType}));
+    return {manifestPath: given.manifestPath, files, refs: named, payloads, owners: []};
+  }
+  // files: the design's files as a save would leave them (fromFiles); without them, the MCP planner's; without either
+  // (a project with no folder), the folder writer's full output, as a first save would write it.
+  // A host that can say what a save would leave without the caller asking (MCP, headless.js) provides it here.
+  let designFilesOf = null;
+  const provideDesignFiles = fn => { designFilesOf = typeof fn === "function" ? fn : null; };
+  function snapshot(p, design, saved, given) {
+    const files = given ?? designFilesOf?.(p);
+    if (files) return fromFiles(files, design.revision);
     const reuse = doc => {
       const key = fingerprint(doc), hit = written.get(doc);
       if (hit?.key === key) return hit;
@@ -163,14 +202,32 @@ globalThis.WaffleRevisions = (() => {
   }
   // Add a design's snapshot to the store (chunks are immutable and named by content: the store only grows; the undo
   // journal leaves it out, undo-store.js UNTRACKED). Returns its root, what it added and the assets it names.
-  function store(p, design, {saved} = {}) {
+  function store(p, design, {saved, files} = {}) {
     if (!plain(p.revisionStore)) p.revisionStore = {};
-    const snap = snapshot(p, design, saved), enc = encode(snap, p.revisionStore);
+    const snap = snapshot(p, design, saved, files), enc = encode(snap, p.revisionStore);
+    // What the save of this revision will need is checked before anything changes (a refused release changes nothing).
+    for (const t of enc.chunks.values()) if (t.length > LIMIT.chunk) fail("A part of this design is too large to store as a revision.");
     let bytes = 0;
     for (const [h, t] of enc.chunks) { p.revisionStore[h] = t; bytes += t.length; }
     // (Base64, so the project stays plain JSON.)
     if (snap.payloads.length) { if (!plain(p.revisionAssets)) p.revisionAssets = {}; for (const x of snap.payloads) p.revisionAssets[x.path] = {mediaType: x.mediaType, data: G.WaffleBase64.encode(x.bytes)}; }
     return {root: enc.root, stored: {chunks: enc.chunks.size, bytes}, assets: snap.refs};
+  }
+  // Whether this build can read a stored snapshot: null, or the reason it can't (a newer format, damage). Reads only the
+  // manifest's first line, so a list can say so before anyone opens the revision.
+  function snapshotReadable(store, root) {
+    try {
+      const get = h => own(store, h) && str(store[h]) ? store[h] : fail("missing");
+      const snap = JSON.parse(get(root).slice(1)), file = snap.f.map(h => JSON.parse(get(h).slice(1))).find(f => f.p === snap.m);
+      if (!file) return "its frozen copy is damaged.";
+      let head = "";
+      for (const h of file.r) { const t = get(h); if (t[0] === "p") { head += t.slice(1); continue; } head += t.slice(1).split(SEP)[0]; break; }
+      const newer = () => "it was saved by a newer Waffle (format " + String(JSON.parse(head)?.formatVersion) + ").";
+      let probe;
+      try { probe = model().parse(utf8.encode(head + "\n"), {kind: "project"}); }
+      catch (error) { if (/^unsupported-/.test(error?.code || "")) return newer(); throw error; }
+      return probe.readOnly ? newer() : null;
+    } catch { /* silent: probe (the answer is the reason) */ return "its frozen copy is damaged or incomplete."; }
   }
   // A stored snapshot read back as the editor model, with the native reader.
   function readSnapshot(store, root) {
@@ -447,10 +504,11 @@ globalThis.WaffleRevisions = (() => {
   // The working design is read as a save would leave it (written and read back with the native format, unchanged
   // documents not written again), so comparing it with a revision shows design changes, not how the editor holds
   // defaults it has not saved yet.
-  function designOf(p, ref = "working") {
+  // working: the design's files as a save would leave them (folder-project.js designFiles), when the caller has them.
+  function designOf(p, ref = "working", working) {
     if (ref === "working" || ref == null) {
       if (!G.WaffleFormat2Model) return JSON.parse(JSON.stringify(designPart(p)));
-      const snap = snapshot(p, designPart(p));
+      const snap = snapshot(p, designPart(p), null, working);
       return model().projectOfFiles(new Map(snap.files.map(f => [f.path, f.bytes])), snap.manifestPath);
     }
     const r = find(p, ref) || fail("There is no revision " + ref + ".");
@@ -463,8 +521,8 @@ globalThis.WaffleRevisions = (() => {
     const r = find(p, ref); return r ? "Rev " + r.letter + " · " + statusLabel(r.status) + " " + r.date : String(ref);
   };
   // Two sides for WaffleDiff.compare / WaffleDiffView.start: older first unless told otherwise.
-  function compare(p, a, b = "working") {
-    const before = designOf(p, a), after = designOf(p, b);
+  function compare(p, a, b = "working", {working} = {}) {
+    const before = designOf(p, a, working), after = designOf(p, b, working);
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
   function fields(p) {
@@ -611,7 +669,7 @@ globalThis.WaffleRevisions = (() => {
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, packPlan, snapshot, readSnapshot, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;

@@ -190,7 +190,7 @@ class FolderProject:
         self.last = {**head, "read_set": read_set, "local_members": local, "loaded_models": models}
         return body, head["source_sha256"]
 
-    def revision_store(self, packs):
+    def revision_store(self, packs, assets=()):
         """Feed the verified version's frozen revision chunk packs to the engine. Opening reads none of them (each is named
         by its content, so the manifest read with the version fixes them). A pack that is missing or fails its digest
         leaves the revisions that read it unavailable, not the project (folder-project.js revisionPack)."""
@@ -209,6 +209,13 @@ class FolderProject:
                     self.run("revision_pack", sha256=ref["sha256"], missing="damaged" if error.state == "conflict" else "missing")
                     continue
                 self.run("revision_pack", raw, sha256=ref["sha256"])
+            for path in assets:
+                try:
+                    read(path)
+                except FolderError as error:
+                    if error.state == "conflict" and list(error.paths) != [path]:
+                        raise
+                    self.run("revision_asset", path=path)
         self.revisions_read = True
 
     def unchanged(self, source, models, *, writing=False):
