@@ -577,8 +577,9 @@ globalThis.WaffleRouteFeel = (() => {
   // progress and in Preferences › Routing, which later routes and Gloss Selected follow.
   const GLOSS_NAMES = {weak: "Weak (keep clicks)", strong: "Strong", off: "Off"};
   function glossKey(session) {
+    if (session && !session.cycleGloss) return "Gloss on finish applies to single tracks.";
     const list = Object.keys(GLOSS_NAMES), cur = routeOptions().glossEffort;
-    const next = session?.cycleGloss ? session.cycleGloss(1) : list[(list.indexOf(cur) + 1) % list.length];
+    const next = session ? session.cycleGloss(1) : list[(list.indexOf(cur) + 1) % list.length];
     try { globalThis.WafflePref?.set?.("routing.glossEffort", next); } catch { /* storage */ }
     return "Gloss on finish: " + GLOSS_NAMES[next];
   }
@@ -959,6 +960,11 @@ globalThis.WaffleRouteFeel = (() => {
     return {ids: host.selection(), project: host.project(), revision: host.revision()};
   }
 
+  // Gloss and retrace leave locked copper as it is: how much of the selection that was.
+  function lockedNote(doc, ids) {
+    const n = doc.items.filter(i => i.locked && ids.includes(i.id)).length;
+    return n ? " · " + n + " locked kept" : "";
+  }
   function retraceTracks(host, ui, text) {
     const input = text.toLowerCase();
     const mode = ["min", "max", "preferred", "current"].find(value => input.startsWith(value));
@@ -969,7 +975,7 @@ globalThis.WaffleRouteFeel = (() => {
       const plan = WaffleDiffPair.retrace(doc, host.defs(), {...trackOptions(host), gapMode: mode || "custom", gap, transition: ui.transition()});
       if (!plan.ok) {host.info("Retrace refused: " + (plan.failed[0]?.reason || "clearance")); return;}
       if ((plan.modify.length || plan.add.length) && !applied(host, doc, plan)) return;
-      host.info(plan.gapModeName + (plan.gap != null ? " " + ui.len(plan.gap) : "") + " · " + plan.runs + " coupled run" + (plan.runs === 1 ? "" : "s"));
+      host.info(plan.gapModeName + (plan.gap != null ? " " + ui.len(plan.gap) : "") + " · " + plan.runs + " coupled run" + (plan.runs === 1 ? "" : "s") + lockedNote(doc, host.selection()));
     } catch (error) {host.info(error.message);}
   }
 
@@ -989,13 +995,13 @@ globalThis.WaffleRouteFeel = (() => {
         const plan = R.gloss(doc, host.defs(), {...trackOptions(host), ids: own, effort: o.glossEffort});
         if ((plan.modify.length || plan.remove.length) && !applied(host, doc, plan)) return;
         host.info((plan.modify.length ? "Glossed " + plan.modify.length + " track" + plural(plan.modify.length) : "Nothing to gloss") +
-          (plan.remove.length ? " · merged " + plan.remove.length : "") + note);
+          (plan.remove.length ? " · merged " + plan.remove.length : "") + lockedNote(doc, own) + note);
       } else {
         const plan = R.retrace(doc, host.defs(), {...trackOptions(host), ids: own, mode: o.mode || "walkaround", pushVias: o.pushVias});
         if (plan.modify.length && !applied(host, doc, plan)) return;
         const changed = plan.modify.length - plan.pushed.length;
         host.info("Retraced " + changed + " track" + plural(changed) + (plan.pushed.length ? " · pushed " + plan.pushed.length : "") +
-          (plan.failed.length ? " · " + plan.failed.length + " failed (" + (plan.refused[0]?.reason || "no room at the rule width") + ")" : "") + note);
+          (plan.failed.length ? " · " + plan.failed.length + " failed (" + (plan.refused[0]?.reason || "no room at the rule width") + ")" : "") + lockedNote(doc, own) + note);
       }
     } catch (error) {host.info(error.message);}
   }
