@@ -98,7 +98,10 @@ globalThis.WaffleAltiumTools = (() => {
   // Only copper on the seeds' nets (and net-less copper) is considered, so a 25k-object board stays fast.
   function connection(doc, defs, seedIds, o = {}) {
     const byId = new Map(doc.items.map(i => [i.id, i])), seeds = seedIds.map(id => byId.get(id)).filter(Boolean);
-    const nets = new Set(seeds.map(i => i.net || "")), pads = padsOf(doc, defs).filter(p => nets.has(p.net) || !p.net);
+    // A part is on its pads' nets.
+    const all = padsOf(doc, defs), seedParts = new Set(seeds.filter(i => i.kind === "part").map(i => i.id));
+    const nets = new Set([...seeds.filter(i => i.kind !== "part").map(i => i.net || ""), ...all.filter(p => seedParts.has(p.part)).map(p => p.net)]);
+    const pads = all.filter(p => nets.has(p.net) || !p.net);
     const copper = doc.items.filter(i => copperItem(i) && nets.has(i.net || ""));
     const seen = new Set(), out = [], todo = [];
     const visit = c => {if (!seen.has(c.id)) {seen.add(c.id); out.push(c.id); todo.push(c);}};
@@ -193,7 +196,7 @@ globalThis.WaffleAltiumTools = (() => {
     try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.");}
     finally {c.removeEventListener("pointermove", move); linePick = null; host.redraw();}
     if (!b) return;
-    const ok = new Set(host.selectableItems()), ids = touching(host.doc(), host.defs(), a, b, {tol:tolerance(), filter:i => ok.has(i)});
+    const hits = new Set(touching(host.doc(), host.defs(), a, b, {tol:tolerance()})), ids = host.picked(host.doc().items.filter(i => hits.has(i.id)));
     host.select(ids); info(plural(ids.length, "object") + " touching the line selected.");
   }
   async function selectConnection(physical) {
@@ -208,8 +211,9 @@ globalThis.WaffleAltiumTools = (() => {
       seeds = [hit.id];
     }
     const ok = new Set(host.selectableItems().map(i => i.id)), ids = connection(host.doc(), host.defs(), seeds, {physical}).filter(id => ok.has(id));
+    if (!ids.length) {info("No routed copper there."); return;}
     host.select(ids);
-    info(ids.length ? plural(ids.length, "copper object") + " selected in the " + (physical ? "physical connection" : "connection") + "." : "No routed copper there.");
+    info(plural(ids.length, "copper object") + " selected in the " + (physical ? "physical connection" : "connection") + ".");
   }
 
   // Align… : one dialog for both axes, applied as one undo step. Each axis is a section of radio rows; Space equally by
@@ -218,7 +222,6 @@ globalThis.WaffleAltiumTools = (() => {
   async function alignDialog() {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
-    if (ids.length < 2) {info("Select two or more objects to align."); return;}
     const K = await L.need("WaffleUIKit"), U = A().units, unit = host.units();
     const distribute = {value:"distribute", label:"Distribute equally", detail:"Keeps the first and last in place."};
     const group = (title, name, options, gapKey) => {
@@ -271,7 +274,6 @@ globalThis.WaffleAltiumTools = (() => {
   async function spacing(axis, sign) {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
-    if (ids.length < 2) {info("Select two or more objects."); return;}
     const gap = currentGap(d, host.defs(), ids, axis); if (gap == null) return;
     const next = Math.max(0, gap + sign * d.grid);
     applyPlan(alignPlan(d, host.defs(), ids, axis === "x" ? {h:"gap", hGap:next} : {v:"gap", vGap:next}), (sign > 0 ? "Increase " : "Decrease ") + (axis === "x" ? "horizontal" : "vertical") + " spacing");
@@ -327,7 +329,7 @@ globalThis.WaffleAltiumTools = (() => {
   }
   function moveProperties() {
     const g = host.drag?.();
-    if (!g || g.kind !== "move") return;
+    if (!g || g.kind !== "move") {info(/^(?:place|paste|move-object)$/.test(host.tool()) ? "Place it first, then edit its properties." : "This tool has no properties."); return;}
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select(host.selection(), g.item?.id);
     // (Properties follows a selection in the frame: brought up to date now, to take the focus.)

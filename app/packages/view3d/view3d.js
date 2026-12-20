@@ -990,7 +990,7 @@ void main(){
     }
     function attachEdit(E) {
       if (editCtrl || v.closed || !E?.attach) return editCtrl;
-      editCtrl = E.attach({ctx, canvas, scene: () => scene, camera: () => cam, selected: () => selected,
+      editCtrl = E.attach({ctx, canvas, scene: () => scene, camera: () => cam, selected: selection,
         select: ids => { if (ctx.select) ctx.select(ids); else { selected = new Set(ids); } syncSelection(); colorsDirty = true; invalidate(); },
         pickAt, rayAt, visibleInst, clipObj: () => { const c = clipPlane(); return c ? {n: c.slice(0, 3), d: c[3]} : null; },
         isFolded: () => fold.t > 0, isPreview: () => !!preview, displayUnit,
@@ -1601,6 +1601,8 @@ void main(){
       if (sig === selSig) return false;
       selSig = sig; selected = new Set(ids); colorsDirty = true; invalidate(); return true;
     }
+    // What is selected now: the editor may have changed it since the last frame.
+    function selection() { syncSelection(); return selected; }
     let measureAlt = false, snapCache = null;
     const displayUnit = () => {
       const raw = typeof ctx.units === "function" ? ctx.units() : ctx.units ?? projectOf()?.units;
@@ -1709,7 +1711,7 @@ void main(){
     function clickSelect(x, y, additive) {
       const h = pickAt(x, y, false).inst, id = h?.id || null;
       let ids;
-      if (additive) { ids = new Set(selected); if (id) { if (ids.has(id)) ids.delete(id); else ids.add(id); } ids = [...ids]; }
+      if (additive) { ids = new Set(selection()); if (id) { if (ids.has(id)) ids.delete(id); else ids.add(id); } ids = [...ids]; }
       else ids = id ? [id] : [];
       if (ctx.select) ctx.select(ids);
       else { selected = new Set(ids); }

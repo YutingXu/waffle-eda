@@ -171,16 +171,17 @@ module.exports = async function liveTools(browser) {
   // ------------------------------------------------------------ general commands under a live operation
   for (const op of ["single", "pair", "bus"]) {
     const o = OPS[op], mod = "ControlOrMeta+";
-    for (const [name, run] of Object.entries({cut:() => key(mod + "x"), "menu cut":() => act("cut"), delete:() => act("delete"), duplicate:() => act("duplicate"), "align top":() => act("align-top", 200), lock:() => act("lock")}))
+    for (const [name, run] of Object.entries({cut:() => key(mod + "x"), "menu cut":() => act("cut"), delete:() => act("delete"), duplicate:() => act("duplicate"), "align top":() => act("align-top", 200), lock:() => act("lock"), "delete net copper":() => act("delete-net-copper", 200)}))
       await check(op + ": " + name + " with nothing selected is refused", async () => {
         await o.start(true); const before = await held();
         await run();
         assert.equal(await held(), before, "the board is as it was"); assert.ok(await live(), "the route goes on");
-        assert.match(await status(), /^Nothing is selected, and the route is still under way/);
+        assert.match(await status(), /^Select (?:an object first|two or more objects|a track or via on a net first)\. The route is still under way/);
       });
     for (const [name, gone] of [["unroute-all", true], ["delete-net-copper", false]])
       await check(op + ": " + name + " finishes the route first", async () => {
         await o.start(true); const before = await held(), n = await size(), depth = await steps();
+        await page.evaluate(() => WaffleNavHost.setHighlight("GND")); // (the net whose copper goes: it has none)
         await act(name, 400);
         assert.equal(await live(), false);
         if (gone) { assert.equal(await size(), 2, "all the copper went, the new included"); await undo(); }
