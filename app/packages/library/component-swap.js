@@ -368,7 +368,7 @@ globalThis.WaffleSwap = (() => {
   function run(action,ctx){
     const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection(),chosen=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
     // Two parts that trade places are both needed; a new footprint or library part goes to the unlocked ones.
-    const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
+    const free=A().locks.group(doc,chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
       if(ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched)===false)return false;
       ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+free.kept);return true;};

@@ -1653,7 +1653,7 @@
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
-    const free=cut?A.locks.group(selectedItems()):null,taken=new Set(free?.items.map(i=>i.id));
+    const free=cut?A.locks.group(doc(),selectedItems()):null,taken=new Set(free?.items.map(i=>i.id));
     if(cut && (copy.doc!==current || taken.size!==explicit.length || explicit.some(item=>!taken.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
     if(cut && !deleteSelection())return;
@@ -2353,7 +2353,7 @@
   function liftDrag(e={}){
     // A locked object is not a handle to drag the others by.
     if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
-    const free=drag.segment?A.locks.group([drag.item]):unlocked();if(!free){drag=null;return false;}
+    const free=drag.segment?A.locks.group(doc(),[drag.item]):unlocked();if(!free){drag=null;return false;}
     drag.items=free.items;drag.free=free;
     if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());
     drag.before=snapshot();
@@ -2874,7 +2874,7 @@
       drawPointer();return;
     }
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
+      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.free=A.locks.group(doc(),[drag.item]);drag.before=snapshot();}
       const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
       const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
       drag.resize.move(p,step);

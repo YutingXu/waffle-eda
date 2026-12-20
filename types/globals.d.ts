@@ -306,7 +306,8 @@ interface WaffleModelAPI {
     headlessMessage(items: readonly object[]): string;
     kept(count: number, more?: {opened?: number; followed?: readonly object[]}): string;
     followed(): readonly Item[];
-    group<T extends object>(items: readonly T[], options?: {moves?: Set<string> | null}): {items: readonly T[]; held: T[]; refusal: string | null; blame: string; opened: () => number; readonly kept: string};
+    watch(doc: object): (left: readonly string[], opened?: number) => string;
+    group<T extends object>(doc: object, items: readonly T[], options?: {moves?: Set<string> | null}): {items: readonly T[]; held: T[]; refusal: string | null; blame: string; opened: () => number; readonly kept: string};
   };
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;

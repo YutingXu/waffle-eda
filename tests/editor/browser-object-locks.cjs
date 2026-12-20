@@ -272,6 +272,18 @@ async function journeys(browser) {
     const held = [part("a", "R1", 10, 10), {id: "dim", kind: "graphic", layer: "Mechanical", width: .15, points: [[9, 10], [30, 10]], dimension: {type: "linear", offset: 4, refs: [{id: "a", at: [9, 10]}, null]}}];
     await page.evaluate(a => lockTest.open(...a), ["pcb", held, ["dim"], ["a"]]);
     await act("rotate-cw"); assert.equal((await item("a")).angle, 90, "a part with a locked dimension on it turns");
+    // It follows the parts it measures however they move, selected or not, and then it is not counted as kept.
+    const measured = [part("a", "R1", 10, 10), part("b", "R2", 20, 11.5), part("c", "R3", 30, 13), {...held[1], points: [[10, 10], [20, 11.5]], dimension: {type: "linear", offset: 4, refs: [{id: "a", at: [10, 10]}, {id: "b", at: [20, 11.5]}]}}];
+    const measuring = {nudge: () => page.evaluate(() => WaffleNavHost.executeKey("nudge", [1, 0])), drag: () => drag([30, 13], [32, 23]), "align-bottom": () => act("align-bottom"), "spacing-h-more": () => act("spacing-h-more"), rotate: () => act("rotate-cw"), delete: () => act("delete")};
+    for (const [name, run] of Object.entries(measuring)) for (const select of [["a", "b", "c", "dim"], ["a", "b", "c"], ["c", "dim"]]) {
+      if (select.length === 2 && /align|spacing/.test(name)) continue;
+      await page.evaluate(a => lockTest.open(...a), ["pcb", measured, ["dim"], select]); await page.evaluate(() => WaffleNavHost.canvas().focus());
+      await run(); await page.waitForTimeout(150);
+      const points = (await item("dim")).points, said = await page.evaluate(() => lockTest.status()), label = name + " of " + select;
+      const follows = name !== "delete" && select.includes("a");
+      assert.equal(!isDeepStrictEqual(points, measured[3].points), follows, label);
+      assert.match(said, follows ? / \(1 locked object followed\)/ : select.includes("dim") ? / \(1 locked kept\)/ : /^$/, label);
+    }
     // Several objects at once, p1 locked: the others change as one undo step, and the status counts the locked one.
     const X = {p1: ITEMS.pcb[0], p2: ITEMS.pcb[1], p3: ITEMS.pcb[2]};
     const several = {drag: () => drag([20, 11.3], [25, 16]), nudge: () => page.evaluate(() => WaffleNavHost.executeKey("nudge", [1, 0])), "align-left": () => act("align-left"), "spacing-h-more": () => act("spacing-h-more"), rotate: () => act("rotate-cw"), delete: () => act("delete"), cut: () => act("cut")};

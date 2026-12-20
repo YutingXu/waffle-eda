@@ -2588,21 +2588,33 @@ globalThis.Waffle = (() => {
       const said = [n && n + " locked kept", opened && some(opened, "connection") + " opened", followed.length && some(followed.length, wires ? "locked wire" : "locked object") + " followed"].filter(Boolean);
       return said.length ? " (" + said.join(", ") + ")" : "";
     }
-    // What an edit of several objects changes: the unlocked ones (items). Every such edit by a person asks here.
+    // Called before an edit of a document: the function it returns gives, once the edit has settled, what the command
+    // adds to its report. left: the ids of the locked objects the command passed over. Whatever moved the locked ones,
+    // in the edit or in what follows from it (a dimension, a linked copy), they are judged by where they ended. An
+    // owner window's answer comes later, so the ones that followed in the edit itself count too.
+    function watch(doc) {
+      const before = checked, was = held({documents: [doc]});
+      return (left, opened) => {
+        const moved = changes(was, {documents: [doc]}).filter(c => c.after && is(c.after) && !samePlace(c.before, c.after)).map(c => c.after);
+        const followed = new Map([...(checked === before ? [] : checked), ...moved].map(i => [i.id, i]));
+        return kept(left.filter(id => !followed.has(id)).length, {opened, followed: [...followed.values()]});
+      };
+    }
+    // As sameFields, to the rounding of a recalculated position. (A dimension's anchor only notes where its points were.)
+    const placed = v => JSON.stringify(v, (k, x) => k === "anchor" ? undefined : typeof x === "number" ? +x.toFixed(6) : x);
+    const samePlace = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || placed(a[k]) === placed(b[k]));
+    // What an edit of several objects of a document changes: the unlocked ones (items). Every such edit by a person asks here.
     // refusal: why it changes nothing, when all are locked or when a union or group, which moves and goes together, has
     // a locked object among those that would move (moves: their ids; all when left out).
     // kept, read after the edit, is what it adds to its report. opened: a function that counts the opened connections.
     // blame: what it adds when the sheet's nets stopped it, as a locked object that stayed behind may be why.
-    function group(items, {moves = null} = {}) {
-      const held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId, before = checked;
+    function group(doc, items, {moves = null} = {}) {
+      const said = watch(doc), held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId;
       const unions = new Set(free.filter(i => !moves || moves.has(i.id)).map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
       const refusal = tied.length ? "Grouped objects stay together. " + message(tied) : held.length && !free.length ? message(held) : null;
-      return {items: refusal ? [] : free, held, refusal, blame: held.length ? " " + message(held) + "." : "", opened: () => 0, get kept() {
-        const followed = checked === before ? [] : checked, gone = new Set(followed.map(i => i.id));
-        return kept(held.filter(i => !gone.has(i.id)).length, {opened: this.opened(), followed});
-      }};
+      return {items: refusal ? [] : free, held, refusal, blame: held.length ? " " + message(held) + "." : "", opened: () => 0, get kept() { return said(held.map(i => i.id), this.opened()); }};
     }
-    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, group, followed: () => checked});
+    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, watch, group, followed: () => checked});
   })();
   /** host.edit for a panel that reports its own result. edit() returns false when the change was refused (a locked
    *  object, a read-only document, a collaborator's hold) and the status bar says why; this throws that reason

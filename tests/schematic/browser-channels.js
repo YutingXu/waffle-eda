@@ -273,6 +273,20 @@ async function browserChannels(browser) {
       await page.evaluate(() => { WaffleNavHost.act("undo"); WaffleNavHost.act("undo"); });
     }
 
+    // A locked copy follows its Master after the edit is checked: it is said to have followed, not to be kept.
+    const followed = await page.evaluate(async id => {
+      const H = WaffleNavHost, g = H.doc().channelGroups[0], item = id => H.doc().items.find(i => i.id === id), at = () => [item(id).x, item(id).y];
+      const key = Object.keys(g.channels[1].members).find(k => g.channels[1].members[k] === id), master = g.channels.find(c => c.role === "master").members[key];
+      H.edit(() => { item(id).locked = true; }, "Lock", [item(id)]);
+      H.select([master, id], master); H.canvas().focus();
+      const before = at(); H.executeKey("nudge", [0, -1]);
+      const now = at(), said = document.querySelector("#status").textContent;
+      H.act("undo"); H.act("undo");
+      return {moved: now[1] - before[1], said};
+    }, ch2HitWorld.id);
+    assert.ok(Math.abs(followed.moved + 1.27) < 1e-6, "the copy moves with its Master");
+    assert.equal(followed.said, "1 object moved (1 locked object followed).");
+
     // Undo override -> collapse -> expand -> commit (4 undo steps total)
     await page.evaluate(() => {
       WaffleNavHost.act("undo"); // expand

@@ -775,6 +775,7 @@ globalThis.WafflePCBEdit = (() => {
   function setField(host, items, key, value, o = {}) {
     const {doc = host.doc(), values} = o;
     const touched = new Set(), library = [], fields = [], widths = key === "width" && new Map(items.map(i => [i, i.width]));
+    const said = Waffle.locks.watch(doc);
     let r = null;
     try {
       const done = host.edit(() => {
@@ -790,7 +791,7 @@ globalThis.WafflePCBEdit = (() => {
       return false;
     }
     // What was locked stayed while the others took the value.
-    const stayed = r.skipped.filter(s => s.locked).length, kept = Waffle.locks.kept(stayed, {followed: Waffle.locks.followed()});
+    const kept = said(r.skipped.filter(s => s.locked).map(s => s.id));
     const text = [kept && r.changed + (r.changed === 1 ? " object changed" : " objects changed") + kept, resultText({...r, skipped: r.skipped.filter(s => !s.locked)})].filter(Boolean).join(" · ");
     if (text) host.info(text);
     if (widths) recordWidths(host, doc, widths);
@@ -1222,7 +1223,7 @@ globalThis.WafflePCBEdit = (() => {
     // The objects of `ids` that an edit of them together changes ({items, kept}: Waffle.locks.group), or null, said why.
     // On a board its kept counts the connections the edit opened to the locked ones.
     function unlocked(ids, options) {
-      const g = Waffle.locks.group(itemsOf(ids), options);
+      const g = Waffle.locks.group(ctx.doc(), itemsOf(ids), options);
       if (g.held.length) showLockCue(g.held);
       if (g.refusal) { ctx.info(g.refusal); return null; }
       g.opened = connections(g);
