@@ -180,7 +180,6 @@ globalThis.WaffleCommandBar = (() => {
     h.registerAction("escape-cancel", cancel);
     // ix / iy start from the last click on the canvas as well as from the last entry.
     if (typeof document !== "undefined") document.addEventListener("pointerup", e => { const c = host()?.canvas?.(); if (c && e.target === c && e.button === 0) last = host()?.pointer?.() || last; }, true);
-    G.WaffleNavCommon?.menuItem?.("edit", "command-bar", "Coordinate entry…", {after: "goto-location"});
   }
   if (typeof document !== "undefined") { if (G.WaffleNavHost) attach(G.WaffleNavHost); else G.WaffleNavCommon?.ready?.(attach); }
   return Object.freeze({parse, parseExpressions, run, done, cancel, show, hide, attach, isOpen: () => !!G.WaffleToolSurface?.get("coordinate-entry")?.isOpen(), WORDS});

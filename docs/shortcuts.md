@@ -267,7 +267,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Place via | `P` `V` | On boards |
 | Place label | `P` `N` | On schematics |
 |  | `P` `S` | On boards |
-|  | `L` | Not on boards, not placing |
+|  | `L` | Not on boards, not placing, not dragging, no objects following the pointer |
 | Place junction | `P` `J` | On schematics |
 | Place power port… | `P` `O` | On schematics |
 | Place port… | `P` `R` | On schematics |
@@ -1172,11 +1172,11 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate, not dragging |
 | Rotate anticlockwise | `Ctrl+R` | Selection can rotate, not routing |
 |  | `Space` | Selection can rotate, not routing |
+| Coordinate entry (x X Y, ix, iy)… | `X` | On boards or not placing, not dragging |
 | Rename designator or net | — | |
 | Done (end the current command) | `F6` | Always |
 | Cancel the current command | `F8` | Always |
 |  | `F9` | Always |
-| Coordinate entry (x X Y, ix, iy)… | `X` | On boards or not placing, not dragging |
 
 ### Place (Allegro-like)
 
@@ -1285,6 +1285,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Nudge selection right ×10 | `Shift+Right` | Canvas focused, something selected, not placing |
 | Nudge selection up ×10 | `Shift+Up` | Canvas focused, something selected, not placing |
 | Nudge selection down ×10 | `Shift+Down` | Canvas focused, something selected, not placing |
+| Coordinate entry (x X Y, ix, iy)… | `Mod+L` | While placing |
 | Select net | — | |
 | Delete objects by clicking | — | |
 | Select inside area | — | |
@@ -1323,7 +1324,6 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Add selection to memory 9 | — | |
 | Recall selection memory 9 (twice: fly to it) | — | |
 | Rename designator or net | `Enter` | Canvas focused, something selected, not placing, no keyboard cursor |
-| Coordinate entry (x X Y, ix, iy)… | `Mod+L` | While placing |
 
 ### Place (Modern (Mac))
 

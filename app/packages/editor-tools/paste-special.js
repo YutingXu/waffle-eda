@@ -83,13 +83,32 @@ globalThis.WafflePasteSpecial = (() => {
     try {
       const target = h.doc(), pending = globalThis.WaffleEditSelection.demand(clip);
       if (pending) { await pending; if (h.doc() !== target) return; }
-      const plan = make();
-      if (stamp) plan.again = () => {try {const p = make(); p.again = plan.again; return p;} catch (e) {h.info(e.message); return null;}};
+      const plan = stamp ? stamped(make(), make, h) : make();
       h.placePlan(plan);
       const shown = plan.items.filter(i => !globalThis.Waffle?.isImplicitWire?.(i)).length || plan.items.length;
       h.info(stamp ? "Rubber stamp: click to place a copy, again for the next; Escape or right-click ends." :
         "Click to place " + (plan.copies > 1 ? plan.copies + " copies (" + shown + " objects)." : shown + (shown === 1 ? " object." : " objects.")));
     } catch (e) {h.info(e.message);}
+  }
+  // A rubber stamp: the next copy is made anew and keeps how this one was turned and mirrored on the cursor, which
+  // is what changed in its objects between the plan and the click.
+  function stamped(plan, make, h) {
+    const json = (item, key) => JSON.stringify(item[key]), made = structuredClone(plan.items), commit = plan.commit;
+    let held = plan.items;
+    plan.commit = at => {held = structuredClone(plan.items); return commit(at);};
+    plan.again = () => {
+      try {
+        const next = make(), fresh = stamped(next, make, h);
+        next.items.forEach((item, k) => {
+          for (const key of new Set([...Object.keys(made[k]), ...Object.keys(held[k])])) if (json(made[k], key) !== json(held[k], key)) {
+            if (key in held[k]) item[key] = structuredClone(held[k][key]); else delete item[key];
+          }
+        });
+        next.bounds = globalThis.Waffle.docBounds({...h.doc(), outline:[], items:next.items}, next.defs);
+        return fresh;
+      } catch (e) {h.info(e.message); return null;}
+    };
+    return plan;
   }
   // Smart paste's form.
   function openModal(titleText, okLabel, build) {

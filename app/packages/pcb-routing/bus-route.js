@@ -2056,13 +2056,25 @@ globalThis.WaffleBusRoute = (() => {
   // back-annotated right after, the status line gets the bus's own message, and the bus is remembered for Re-route Bus.
   let current = null;
   const copperActive = () => { const l = host.activeLayer?.(); return !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0 ? l : undefined; };
-  function startSession(d, members, o = {}) {
+  function startSession(members, o = {}) {
     clearTunePreview();
-    const defs = host.defs();
-    const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), interactive: true, ...o.opts});
+    if (!host.startRoute) return;
+    const layer = copperActive() || o.layer || members.find(m => m.layer)?.layer;
+    let begun = false;
+    const s = WaffleRouteFeel.restartable(() => {
+      // Again, on the board as another window left it: from the same copper, or not at all.
+      if (begun && members.some(m => host.netAt(m.at).net !== m.net)) throw Error();
+      begun = true;
+      return current = busSession(host.doc(), members, {layer, ...o.opts});
+    });
     lastNets = members.map(m => m.net);
     ensureRenderer();
-    if (!host.startRoute) return false;
+    host.startRoute(s);
+    if (o.at) host.redraw?.();
+    coach(); panelSync();
+  }
+  function busSession(d, members, o) {
+    const s = begin(d, host.defs(), {members, project: host.project(), revision: host.revision?.(), interactive: true, ...o});
     const commit0 = s.commit, cancel0 = s.cancel;
     s.commit = opt => {
       const rec = s.record(), plan = commit0(opt);
@@ -2093,11 +2105,7 @@ globalThis.WaffleBusRoute = (() => {
       return plan;
     };
     s.cancel = () => { current = null; cancel0(); panelSync(); };
-    current = s;
-    host.startRoute(s);
-    if (o.at) host.redraw?.();
-    coach(); panelSync();
-    return true;
+    return s;
   }
   // Bus keys (N, B, /) and Properties-panel edits change the live session and redraw it in place.
   function busKey(k) {
@@ -2308,7 +2316,7 @@ globalThis.WaffleBusRoute = (() => {
       const cx = selected.filter(i => i.kind === "via").map(i => [i.x, i.y]).concat(selected.filter(i => i.kind === "track").map(t => t.points.at(-1)));
       const c = cx.length ? [cx.reduce((s, q) => s + q[0], 0) / cx.length, cx.reduce((s, q) => s + q[1], 0) / cx.length] : [0, 0];
       const members = membersFromSelection({items: selected}, ids, c);
-      if (members.length >= 2 && host.startRoute) { startSession(d, members, {at: c}); return; }
+      if (members.length >= 2 && host.startRoute) { startSession(members, {at: c}); return; }
       // Older editor without startRoute: Interactive Multi-Routing's click-to-end flow.
       return globalThis.WaffleMultiRoute?.legacy?.();
     }
@@ -2319,7 +2327,7 @@ globalThis.WaffleBusRoute = (() => {
     if (host.doc?.() !== d) { host.info("The board changed. Run interactive bus routing again."); return; }
     const members = membersNear(d, host.defs(), pick.nets, at, {...options, layer:copperActive()});
     if (members.length < 2) { host.info("Fewer than two of these nets have copper near there."); return; }
-    try { startSession(d, members, {at, opts: {order: pick.order}}); } catch (e) { host.info(e.message); }
+    try { startSession(members, {at, opts: {order: pick.order}}); } catch (e) { host.info(e.message); }
   }
   // The order after moving member from to the place of member to, one pair-aware step at a time; null when refused.
   function moveTo(order, from, to, pairs) {
@@ -2384,7 +2392,7 @@ globalThis.WaffleBusRoute = (() => {
     const d = host.doc?.(); if (d?.kind !== "pcb") return;
     const members = membersNear(d, host.defs(), lastNets, p, {project:host.project(), revision:host.revision?.(), layer:copperActive()});
     if (members.length < 2) { host.info("No copper of the last bus near there."); return; }
-    try { startSession(d, members, {at: p}); } catch (e) { host.info(e.message); }
+    try { startSession(members, {at: p}); } catch (e) { host.info(e.message); }
   }
   // A selected track of a remembered bus means that whole bus; without two nets selected, the last bus.
   function netsToTune(items) {
