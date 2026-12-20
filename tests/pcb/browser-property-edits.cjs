@@ -98,7 +98,7 @@ async function propertyEdits(browser) {
     await select(["pad"]);
     await act("copy");
     await page.waitForFunction(() => WaffleNavHost.clipboard()?.items.length === 1);
-    await select(["track", "kept"]);
+    await select(["kept"]);
     await act("cut");
     await page.waitForFunction(() => /locked|cut/.test(document.getElementById("status").textContent));
     assert.match(await status(), /is locked/);
