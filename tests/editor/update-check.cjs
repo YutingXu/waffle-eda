@@ -119,21 +119,8 @@ async function checkManifestBuilder() {
     assert.equal(twice.status, 1, twice.stderr);
     assert.match(twice.stderr, /listed twice/);
     assert.equal(fs.existsSync(output), false, "a refused manifest is never written");
-    // keygen creates the key file private from the first byte. openssl is replaced: no key is made here.
-    const keygen = spawnSync(python, ["-B", "-c", [
-      "import importlib.util, os, sys",
-      "spec = importlib.util.spec_from_file_location('release_manifest', sys.argv[1])",
-      "rm = importlib.util.module_from_spec(spec); spec.loader.exec_module(rm)",
-      "rm.openssl = lambda *args, **options: b'placeholder, not a key\\n'",
-      "rm.public_hex = lambda path: '00' * 32",
-      "fdopen = os.fdopen",
-      "def checked(fd, *args): assert os.name == 'nt' or os.fstat(fd).st_mode & 0o777 == 0o600, oct(os.fstat(fd).st_mode); return fdopen(fd, *args)",
-      "rm.os.fdopen = checked",
-      "os.umask(0)",
-      "rm.main(['keygen', sys.argv[2]])",
-      "print(oct(os.stat(sys.argv[2]).st_mode & 0o777))"].join("\n"), script, path.join(dir, "signing.pem")], {encoding: "utf8"});
-    assert.equal(keygen.status, 0, keygen.stderr);
-    if (process.platform !== "win32") assert.match(keygen.stdout, /^public key[^\n]*\n0o600\n$/, keygen.stdout);
+    const signing = spawnSync(python, ["-B", path.join(__dirname, "release-signing.py")], {encoding: "utf8"});
+    assert.equal(signing.status, 0, signing.stderr);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
