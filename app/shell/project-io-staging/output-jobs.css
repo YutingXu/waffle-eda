@@ -42,7 +42,6 @@
 .rp-gerber .rp-cs {stroke:var(--canvas-bg)}
 .rp-plot .rp-top {fill:var(--accent)}
 .rp-plot .rp-bot {fill:none;stroke:var(--warning);stroke-width:.3}
-.rp-img {max-width:100%;max-height:100%;object-fit:contain}
 .rp-paper {background:var(--paper)}
 .rp-note {color:var(--muted);font-size:var(--fs-11);padding:var(--s-8);text-align:center;line-height:var(--lh)}
 .rp-table {width:100%;height:100%;border-collapse:collapse;background:var(--panel);color:var(--ink);font-size:var(--fs-10);table-layout:fixed;align-self:flex-start}

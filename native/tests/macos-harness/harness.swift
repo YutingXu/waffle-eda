@@ -13,6 +13,8 @@ if suite == "update", CommandLine.arguments.dropFirst().first == "--waffle-updat
         UpdateRestart.complete(CommandLine.arguments, bundle: .main, reportFailure: { updateResult("FAIL  " + $0) })
     })
 }
+// A killed permission probe can leave the fixture search-only, blocking removal of the scratch folder.
+if suite == "legacy-folder" { _ = setRefusedFolderMode(0o700) }
 // The second recovery launch uses the same project and isolated WebKit profile.
 if !["kill2", "crash2", "import-quit2", "folder-drafts", "startup-reopen"].contains(suite) { try? fm.removeItem(at: work) }
 for d in ["support", "proj", "libs", "shots", "outside", "out"] {
@@ -1712,10 +1714,48 @@ extension Desktop {
         try? png.write(to: work.appendingPathComponent("shots/" + name + ".png"))
     }
 
+    // The project stays clean. Only an editor tab hidden behind the canvas can block Quit.
+    func reviewEditorDraft(_ kind: String) async -> Bool {
+        let name = kind == "Rules" ? "Rules and constraints" : "Unsaved " + kind
+        let draft = await js("""
+            await WaffleLazy.need(["WaffleLibrary", "WaffleDocViews", "WaffleDocTabs", "WaffleRules"]);
+            const h = WaffleNavHost, project = h.project();
+            if (kind === "Rules") {
+                window.quitTab = await WaffleRules.open({project, doc:h.doc(), defs:h.defs(), info:h.info, edit:h.edit, section:"checks"});
+                quitTab.querySelector(".rules-checks-table input:not([disabled])").click();
+            } else {
+                const ed = window["Waffle" + kind + "Editor"].open({asTab:true, library:project.library});
+                ed.change(() => { (ed.meta || ed.draft.footprint).name = name; });
+                window.quitTab = ed.dialog;
+            }
+            WaffleDocViews.showCanvas();
+            return quitTab.unsaved() && !h.hasAnyDirty();
+            """, ["kind":kind, "name":name])
+        guard draft as? Bool == true, await until(5, { self.d.needsSaveReview }) else {
+            note("Preparing \(kind) tab, draft=\(String(describing: draft)), edited=\(d.needsSaveReview)"); return false
+        }
+        func answer(_ choice: String) async -> Bool {
+            await until(8) { await self.truthy("""
+                const dialog = document.querySelector("dialog.doc-tabs-dialog[open]");
+                if (!dialog?.textContent.includes(name)) return false;
+                const button = [...dialog.querySelectorAll("button")].find(b => b.textContent === choice);
+                button?.click();
+                return !!button;
+                """, ["choice":choice, "name":name]) }
+        }
+        var quit: Bool?
+        Desktop.reviewBeforeQuit { quit = $0 }
+        guard await answer("Cancel"), await until(5, { quit == false }), d.needsSaveReview,
+              await truthy("return quitTab.open && quitTab.unsaved()") else { return false }
+        d.window.performClose(nil)
+        guard await answer("Don’t save") else { return false }
+        return await until(8) { self.d.web == nil && !self.d.window.isVisible }
+    }
+
     func closePrompts() async {
         _ = await js("WaffleStartPage.close(); return true")
         let files = ["Saved", "Discarded", "QuitA", "QuitB"].map(fixtureManifest)
-        do { for file in files { try await prepareProject(file) } }
+        do { for file in files { try await prepareProject(file, initialKind: file == files[0] ? "pcb" : "schematic") } }
         catch { log(false, "prepared the separated native folders for close and quit", error); return finish() }
         let fresh = fixtureManifest("Close Prompt Board")
         let destination = fresh.deletingLastPathComponent().deletingLastPathComponent()
@@ -1798,6 +1838,13 @@ extension Desktop {
             "a later ordinary Save creates the complete native folder and keeps the window open",
             "saved=\(savedLater) visible=\(d.window.isVisible) edited=\(d.window.isDocumentEdited) files=\(written?.keys.sorted() ?? [])")
 
+        for kind in ["Symbol", "Footprint", "Rules"] {
+            guard let editor = await openWindow(files[0]), await Harness(editor).reviewEditorDraft(kind) else {
+                log(false, "an unsaved \(kind) tab asks before Quit and window close"); return finish()
+            }
+            log(true, "Cancel keeps the \(kind) draft on Quit, then Don’t save closes its window")
+        }
+
         // 3. Save on a project with a file: saved in place, then the window closes.
         guard let savedBeforeClose = projectBytes(files[0]), let saving = await openWindow(files[0]) else { log(false, "a second project window opens"); return finish() }
         let hs = Harness(saving)
@@ -1879,8 +1926,12 @@ extension Desktop {
 
         // 6. Quit for real: Review Changes…, then Save in both windows. The app ends once both are saved;
         // run.sh checks the files. Nothing may print FAIL after RESULT.
-        _ = await ha.editName("Quit final A")
-        _ = await hb.editName("Quit final B")
+        // The previous simulated quit approved discard. A dirty-to-dirty rename reports
+        // its new title on the next frame, which also clears that approval in the host.
+        guard await ha.editName("Quit final A"), await hb.editName("Quit final B"),
+              await until(5, { quitA.needsSaveReview && quitB.needsSaveReview }) else {
+            log(false, "both windows report their final changes before Quit"); return finish()
+        }
         print("RESULT \(failures == 0 ? "ok" : "\(failures) failed")")
         fflush(stdout)
         let driver = Timer(timeInterval: 0.2, repeats: true) { _ in

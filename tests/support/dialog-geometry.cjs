@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
   FIELD_TEXT_CONTROL, textReaderSource} = require("./field-text-alignment.cjs");
+const LIBRARY_FRAME = ".shell-dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface";
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
@@ -43,7 +44,7 @@ async function nativeTextRect(session, {index, value, date}) {
 }
 
 async function fields(page, session, scope) {
-  const items = await scope.evaluate((root, selector) => {
+  const items = await scope.evaluate((root, {selector, frame}) => {
     const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible";
     const textRect = node => {
       const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
@@ -160,10 +161,11 @@ async function fields(page, session, scope) {
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
         stepper:Boolean(stepper), pager, touch:matchMedia("(any-pointer:coarse)").matches,
+        libraryFrame:!!node.closest(frame),
         search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
           sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
-  }, FIELD);
+  }, {selector:FIELD, frame:LIBRARY_FRAME});
   try {
     await Promise.all(items.map(async field => {
       if (field.native && (field.value || field.date)) field.text = await nativeTextRect(session, field);
@@ -215,8 +217,9 @@ function fieldResults(items) {
       metrics.push({kind:"pager number centred", label:item.name, actual:item.text ? item.text.x + item.text.width / 2 : null, expected:item.x + item.width / 2});
       continue;
     }
-    // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.
-    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 44 : 28});
+    // On touch a stepper in a library frame (builder dialog, K.popover, tool surface) paints at 28 px and its −/+ are
+    // pressed through 44 px hit areas (D1, 2026-12-17); elsewhere it grows to --ctl-h-touch (44 px), as before.
+    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch && !item.libraryFrame ? 44 : 28});
     if (item.search) {
       const {search, text, x, width, leftBorder} = item, rtl = item.direction === "rtl";
       const border = rtl ? search.rightBorder : leftBorder;
@@ -552,7 +555,7 @@ async function sectionHeads(scope) {
 // hairline is smeared over two pixel rows (exact, at device scale 1).
 const TABLE_CENTRE_TOLERANCE = 1 / 64;
 
-function measureTables(root, {reader, measure, tolerance}) {
+function measureTables(root, {reader, measure, tolerance, frame}) {
   const doc = root.ownerDocument, texts = new Function("return " + reader)()(doc, measure);
   const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === "visible";
   const FIELDS = "input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search";
@@ -570,6 +573,7 @@ function measureTables(root, {reader, measure, tolerance}) {
     for (const table of root.querySelectorAll("table.ui-table")) {
       if (!visible(table)) continue;
       const box = table.getBoundingClientRect(), label = [...table.classList].filter(name => name !== "ui-table").join(".") || "ui-table";
+      const touch = coarse && table.closest(frame);
       const twoLine = !!table.querySelector(":scope > tbody > tr > td > .ui-row-text");
       const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr")].filter(visible);
       for (const row of rows) {
@@ -584,9 +588,9 @@ function measureTables(root, {reader, measure, tolerance}) {
             const boxes = [...cell.children].filter(visible).map(node => node.getBoundingClientRect());
             return boxes.length > 1 && Math.max(...boxes.map(b => b.bottom)) - Math.min(...boxes.map(b => b.top)) > 28.5;
           });
-        // Under a coarse pointer a row of fields keeps the 44 px touch row its feature gives it today (touch sizing
-        // lands separately).
-        const expected = coarse && rowBox.height === 44 ? 44 : row.querySelector(`:scope > :is(td,th) > :is(${FIELDS})`) || !head && twoLine ? 36 : 28;
+        // Touch changes body rows only. A field needs a full 44 px line, even in a one-row table.
+        const field = row.querySelector(`:scope > :is(td,th) > :is(${FIELDS})`);
+        const expected = field ? (touch && !head ? 44 : 36) : !head && (touch || twoLine) ? 36 : 28;
         result.push(tall
           ? {kind:"table row whole pixel", label:name, actual:rowBox.height - Math.round(rowBox.height), expected:0, tolerance:0}
           : {kind:head ? "table header height" : "table row height", label:name, actual:rowBox.height, expected, tolerance:0});
@@ -647,7 +651,7 @@ function measureTables(root, {reader, measure, tolerance}) {
 }
 
 async function tableGeometry(scope) {
-  return scope.evaluate(measureTables, {...textReaderSource(), tolerance:TABLE_CENTRE_TOLERANCE});
+  return scope.evaluate(measureTables, {...textReaderSource(), tolerance:TABLE_CENTRE_TOLERANCE, frame:LIBRARY_FRAME});
 }
 
 // The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key

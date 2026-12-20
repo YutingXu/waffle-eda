@@ -1626,7 +1626,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     };
     if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => {
       doc = boards.find(b => b.id === v); syncFold();
-      form.closest("dialog").querySelector(".ui-dialog-title").textContent = title(); // the builder's update() takes no title
+      form.closest("dialog").update({title: title()});
     }})));
     const fmt = K.select([["step", "STEP AP214 (.step)"], ["glb", "glTF binary (.glb)"]], {value: o.format === "glb" ? "glb" : "step", label: "Format", onChange: v => { o.format = v; }});
     rows.push(K.propRow("Format", fmt, {help: "STEP for MCAD; glTF for viewers and renderers."}));

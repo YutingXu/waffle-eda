@@ -167,9 +167,10 @@
   const entryDirty=e=>workspace.entryDirty(e,dirty);
   const hasAnyDirty=()=>workspace.hasAnyDirty(dirty);
   function syncHostDirty(){
-    const anyDirty=hasAnyDirty();
+    if(!globalThis.WaffleHost?.setDirty)return;
+    const editors=!!globalThis.WaffleLeaveProject.unsaved(navHost,{reason:"close",settled:true});
     const titleName=starter&&workspaceProjects.length===1?null:project.name;
-    globalThis.WaffleHost?.setDirty?.(anyDirty,titleName);
+    globalThis.WaffleHost.setDirty(hasAnyDirty()||editors,titleName,editors);
   }
   function notifyGitBindingChanged(fromSave=false){
     if(typeof CustomEvent==="function")globalThis.dispatchEvent?.(new CustomEvent("atrium-git-binding",{detail:{fromSave}}));
@@ -485,6 +486,8 @@
       async closeOtherNativeFolderForSave(){
         const other=workspaceProjects.find(e=>e!==activeEntry&&e.isNativeFolder());
         if(!other)return true;
+        // A first save must not evict a native project whose editor tabs may still be kept.
+        if(other===globalThis.WaffleDocViews?.parkedOwner)return false;
         const savingEntry=activeEntry;
         if(!entryDirty(other)){
           await Promise.resolve(closeOtherEntry(other,{closingPromise:true})).catch(()=>{});

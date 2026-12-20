@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),{pathToFileURL}=require("node:url");
-const {openProjectZIP,saveFirstProjectZIP,readProjectZIP}=require("../support/browser-native-project.cjs");
+const {openProjectZIP,saveFirstProjectZIP,readProjectZIP,reshapeImportedPolygon}=require("../support/browser-native-project.cjs");
 const {openDocument}=require("../support/open-document.cjs");
 
 // Since #246 board lettering is GPU geometry, and its antialiasing is a little bolder than Chrome's 2D canvas:
@@ -200,10 +200,7 @@ async function reopenedSourceCopy(browser,page,source){
       };
     },source.toString("base64"));
     assert.equal(await reopened.evaluate(()=>globalThis.exactSourceCopy()),true,"the native ZIP reopen exports the same Altium PCB bytes");
-    await reopened.evaluate(()=>{
-      const h=WaffleNavHost, polygon=h.doc().items.find(item=>item.kind==="polygon");
-      h.edit(()=>{polygon.points[0][0]+=.2;},"Change the original copper contour");
-    });
+    await reshapeImportedPolygon(reopened);
     // A changed contour is refused by name; only a polygon's lock is written back (#147).
     await assert.rejects(reopened.evaluate(()=>globalThis.exactSourceCopy()),/Copper polygon on Bottom \(GND\) — Only the lock of a source polygon can be written to this Altium source format\. Undo this edit, or export as KiCad \/ Save as Waffle project\./);
   }finally{await reopened.close();}

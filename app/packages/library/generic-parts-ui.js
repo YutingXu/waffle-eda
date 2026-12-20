@@ -182,7 +182,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     ensureCss();
     const list = K().list([], {label: groupLabel, role: "radiogroup"}), form = el("div", null, "gp-form"), preview = el("div", null, "gp-preview");
     list.classList.add("ui-manager-side-list");
-    const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main gp-main"), split = el("div", null, "ui-split-manager");
+    const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main ui-manager-detail gp-main"), split = el("div", null, "ui-split-manager");
     side.append(list); main.append(form, preview); split.append(side, main);
     const place = {label: "Place", role: "primary", run: onPlace};
     const d = WaffleShell.dialog({title, size: "large", height: 470, labelWidth: 120, className: "gp-generic", body: [split],

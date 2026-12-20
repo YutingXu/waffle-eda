@@ -745,7 +745,7 @@ globalThis.WaffleWelcome = (() => {
     const Kit = kit = await L().need("WaffleUIKit");
     G.WaffleStartPage?.close();
     const host = G.WaffleNavHost, lead = "Choices apply immediately. Open another step or choose Next to keep the settings shown.";
-    const side = el("div", "ui-manager-side"), main = el("div", "ui-manager-main wl-main"), split = el("div", "ui-split-manager");
+    const side = el("div", "ui-manager-side"), main = el("div", "ui-manager-main ui-manager-detail wl-main"), split = el("div", "ui-split-manager");
     // The steps: a list whose current item is the open step (aria-current="step"); a dot ends a done or skipped step.
     const list = Kit.list([], {role: "list", label: "Steps"}), rows = new Map(), bodies = new Map();
     const sideList = el("div", "ui-manager-side-list");
