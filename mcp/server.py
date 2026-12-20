@@ -1217,6 +1217,8 @@ class Server:
             if field in {"ref","value"}:
                 if not isinstance(val,str) or len(val)>512 or (field=="ref" and not val.strip()): raise ValueError("Invalid text value.")
             elif type(val) not in (int,float) or not math.isfinite(val) or abs(val)>1e7: raise ValueError("Invalid coordinate or angle.")
+            if i.get("locked") is True and field not in {"ref","value"}:  # the fields a lock leaves open: Waffle.locks.OPEN in model.js
+                raise ValueError(i["ref"] + " is locked. Unlock with set_locked first. Nothing was changed.")
             seen.add((i["id"],field))
             if i.get(field, 0) != val:
                 rows.append({"document":d["id"],"id":i["id"],"ref":i["ref"],"field":field,"before":i.get(field,0),"after":val})
