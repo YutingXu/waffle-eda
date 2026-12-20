@@ -577,7 +577,7 @@ globalThis.WafflePCBEdit = (() => {
     if (!holeFits(next) && (holeFits(i) || overhang(next) > overhang(i) + 1e-9)) return unplated(next) ? "The hole must fit inside the pad." : "The hole must fit inside the pad, with a ring on every layer.";
     // The hole is judged: padDimensions has no land to cut it down to.
     const {w, h} = next;
-    for (const key of ["drill", "slotLength", "slotAngle"]) if (key in change) next = {...A().padDimensions({...next, w: Infinity, h: Infinity}, key, change[key]), w, h};
+    for (const key of /** @type {any[]} */ (["drill", "slotLength", "slotAngle"])) if (key in change) next = {...A().padDimensions({...next, w: Infinity, h: Infinity}, key, change[key]), w, h};
     for (const key of [...Object.keys(change), "padStack", ...globalThis.WafflePCBAppearance.PAD_DIM_FIELDS]) if (Object.hasOwn(next, key)) i[key] = next[key]; else delete i[key];
   }
   // A pad's shape or corner, on every layer that has the one the pad shows.

@@ -337,6 +337,8 @@ globalThis.WaffleNumericFields = (() => {
   // Sets fields of one board object on copies. Returns the rows in an order the writer takes (a hole and its land can
   // change together) and the objects changed, or why a row is refused.
   function boardPlan(project, doc, owner, rows) {
+    const writer=G.WafflePCBEdit;
+    if (!writer) throw Error("The board property writer is unavailable.");
     const copies=new Map(), touched=new Set(), order=[], defs=new Map((project.library||[]).map(d=>[d.id,d]));
     const board={...doc,items:doc.items.map(i=>{
       if(i!==owner && !i.dimension)return i;
@@ -345,7 +347,7 @@ globalThis.WaffleNumericFields = (() => {
     while(rows.length) {
       let why;
       const left=rows.filter(row=>{
-        const [no]=G.WafflePCBEdit.applyField(board,project,[owner.id],row.field,row.value,defs,{touched}).skipped;
+        const [no]=writer.applyField(board,project,[owner.id],row.field,row.value,defs,{touched}).skipped;
         if(no)why=no.reason;else order.push(row);
         return no;
       });
