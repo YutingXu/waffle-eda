@@ -952,9 +952,9 @@ globalThis.WaffleConnectivityLive = (() => {
   }
   // What a published pass read beyond its objects (inspectStages' same).
   const readOf=(seq,docv,doc,options,linked,ties)=>seq==null||!docv?null:{seq,floor:docv.floor,pours:docv.pours,library:docv.library,project:docv.project,parameters:docv.parameters,others:docv.others,
-    outer:docv.outer,length:doc.items.length,options:options?.project??null,rules:options?.rules,linked,ties};
+    outer:docv.outer,items:doc.items,length:doc.items.length,options:options?.project??null,rules:options?.rules,linked,ties};
   const sameRead=(r,seq,docv,doc,options,linked,ties)=>!!r&&!!docv&&r.seq===seq&&r.floor===docv.floor&&r.pours===docv.pours&&r.library===docv.library&&r.project===docv.project&&
-    r.parameters===docv.parameters&&r.others===docv.others&&r.outer===docv.outer&&r.length===doc.items.length&&r.options===(options?.project??null)&&r.rules===options?.rules&&r.linked===linked&&r.ties===ties;
+    r.parameters===docv.parameters&&r.others===docv.others&&r.outer===docv.outer&&r.items===doc.items&&r.length===doc.items.length&&r.options===(options?.project??null)&&r.rules===options?.rules&&r.linked===linked&&r.ties===ties;
   function* inspectStages(doc,defs,journal,cache=caches,options){
     const holes=globalThis.WaffleBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
     const chunk=cutouts?CUTOUT_CHUNK:CHUNK;
@@ -1019,7 +1019,8 @@ globalThis.WaffleConnectivityLive = (() => {
     const pourVersion=docv?.pours??null;
     const linked=pourVersion!=null&&stands&&c.pourVersion===pourVersion?c.linked:!!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
     // Nothing the islands read changed since the last pass published (the journal names no object since it, the
-    // pours, the library, the project and its rules and the other documents read the same, no feature waits): its result stands. (A
+    // pours, the library, the project and its rules and the other documents read the same, the board's
+    // list of objects is the same array (a document replaced whole brings another), no feature waits): its result stands. (A
     // second reader of the same board, the ratsnest and the short check, or a pass the edit pipeline runs again,
     // takes it as it is instead of assembling every island again.)
     const unchanged=c.result&&local&&!touched.length&&!went?.length&&!libraryParts?.size&&!c.pend.size&&delta?.seq!=null&&sameRead(c.read,delta.seq,docv,doc,options,linked,ties);

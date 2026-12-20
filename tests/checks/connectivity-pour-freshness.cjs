@@ -340,6 +340,13 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
   assert.notEqual(d, c);
   assert.deepEqual(semantic(d), full(), "after a refill");
   assert.equal(pass({project}), d);
+  // The board's objects replaced whole by a list of the same length (a draft or revision put back), at the same
+  // journal sequence: read again, not taken from the published result.
+  const copy = board.items.map(i => i.id === "b" ? {...i, x: i.x - 3} : i);
+  board.items = copy;
+  const e = pass({project});
+  assert.notEqual(e, d, "a list replaced whole is read again");
+  assert.deepEqual(semantic(e), full(), "after the list was replaced");
 });
 
 console.log("PASS pour connectivity through rule, signal, room membership and hierarchy edits, undo and redo");
