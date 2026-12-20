@@ -95,10 +95,14 @@ async function contextMenu(page) {
     });
     await page.waitForFunction(() => WaffleNavHost.project().signals?.signals?.length);
   });
-  await select(page, ["trackA1"]);
-  await step(page, "delete the copper of a net", () => act(page, "delete-net-copper"));
-  await select(page, ["trackB1"]);
-  await step(page, "un-route a connection", async () => { await act(page, "unroute-connection"); await page.waitForFunction(() => !WaffleNavHost.doc().items.some(i => i.id === "trackB1")); });
+  for (const [id, label, command] of [["trackA1", "delete the copper of a net", "delete-net-copper"],
+    ["trackB1", "un-route a connection", "unroute-connection"]]) {
+    await select(page, [id]);
+    await step(page, label, async () => {
+      await act(page, command);
+      await page.waitForFunction(id => !WaffleNavHost.doc().items.some(i => i.id === id), id);
+    });
+  }
 }
 
 async function netColours(page) {
