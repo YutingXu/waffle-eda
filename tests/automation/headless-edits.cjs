@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
   "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
-  "wire-edit", "eco", "pcb-edit", "query-fields", "sch-author", "sch-appearance", "erc"])
+  "wire-edit", "edit-selection", "eco", "rules", "pcb-edit", "teardrops", "smart-guides", "query-fields", "sch-author", "sch-appearance", "erc"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -64,6 +64,20 @@ const A = Waffle, H = WaffleCommandsHeadless;
   for (const layer of ["Top", "Inner 2"])
     assert.throws(() => H.run(project, "add_items", {document_id: pcb.id, items: [{...plane, layer}]}), /layer stack type is Plane/);
   assert.throws(() => H.run(project, "add_items", {document_id: pcb.id, items: [{...plane, powerPlane: {sourceLayer: "MID1"}}]}));
+}
+
+// Align rebuilds the teardrops of what it moved.
+{
+  const def = {id: "d", name: "D", prefix: "R", symbol: {shapes: [], pins: []},
+    footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
+  const project = A.project("Teardrops", [def]), pcb = project.documents.find(doc => doc.kind === "pcb"), defs = new Map([["d", def]]);
+  const part = (id, x, y) => ({id, kind: "part", def: "d", ref: id, value: "", x, y, pinNets: {1: "N"}});
+  pcb.items.push(part("a", 10, 10), part("b", 20, 12), {id: "t", kind: "track", layer: "Top", net: "N", width: .25, points: [[10, 10], [10, 20]]});
+  pcb.items.push(...WaffleTeardrops.plan(pcb, defs, {}).add);
+  assert.ok(pcb.items.some(item => item.teardrop));
+  H.run(project, "align", {document_id: pcb.id, ids: ["a", "b"], mode: "right"});
+  assert.equal(pcb.items.find(item => item.id === "a").x, 20);
+  assert.deepEqual(WaffleRules.staleTeardrops(pcb, defs), []);
 }
 
 // Exact IDs win over a name on an earlier document.

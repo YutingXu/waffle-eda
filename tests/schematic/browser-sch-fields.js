@@ -20,7 +20,7 @@ async function openFixture(browser) {
   await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.kind === "schematic" && d.items.length > 10));
   // The import shows only its report: the sheet opens from the Projects panel.
   await openDocument(page, {kind: "schematic"});
-  await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !!globalThis.WaffleSchFields);
+  await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && globalThis.WaffleSchFields && globalThis.WaffleSchPlace);
   return {page, errors};
 }
 // The screen point at the middle of a field's glyph box.
@@ -130,7 +130,7 @@ async function partTextPress(browser) {
     await (await chooser).setFiles(file);
     await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.kind === "schematic" && d.items.some(i => i.ref === "C82")));
     await openDocument(page, {kind: "schematic"});
-    await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !!globalThis.WaffleSchFields);
+    await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && globalThis.WaffleSchFields && globalThis.WaffleSchPlace);
     await page.evaluate(() => {const c = WaffleNavHost.doc().items.find(i => i.ref === "C82"); WaffleNavHost.zoomTo([c.x - 10, c.y - 12, c.x + 22, c.y + 12], {margin: .02});});
     await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
     // What the sheet paints, and the screen point at the middle of each symbol text's glyph box.
