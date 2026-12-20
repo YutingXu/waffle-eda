@@ -22,6 +22,8 @@ assert.deepEqual(ids(r),["t1","t2","t3","t4","t5","t6","v1"],"all routed copper,
 assert.equal(r.locked,1);assert.match(r.message,/Un-routed 7 .* \(1 locked kept\)/);
 assert.deepEqual(ids(K.unroute(board,defs,"net",{ids:["t6"]})),["t6"]);
 assert.match(K.unroute(board,defs,"net",{ids:[]}).message,/Select a track/);
+r=K.unroute(board,defs,"net",{nets:["N","M"]});
+assert.deepEqual(ids(r),["t1","t2","t3","t4","t5","t6","v1"],"every net of the selection");assert.match(r.message,/on nets N, M .*\(1 locked kept\)/);
 assert.deepEqual(ids(K.unroute(board,defs,"connection",{ids:["t1"]})),["t1","t2"],"a connection runs pad to pad: it stops at pad B");
 assert.deepEqual(ids(K.unroute(board,defs,"connection",{ids:["t3"]})),["t3"]);
 assert.deepEqual(ids(K.unroute(board,defs,"connection",{ids:["t4"]})),["t4","t5","v1"],"through a via to the other layer");

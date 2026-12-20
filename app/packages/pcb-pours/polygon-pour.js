@@ -2791,14 +2791,19 @@ globalThis.WafflePolygonPour=(()=>{
   // its source text, with PourCore and offsetRing passed in.
   function PourTiles(core,offsetRing){
     const SAFE=2e-5,now=()=>globalThis.performance?.now?.()??Date.now();
-    const sessions=new Map();let order=[],lastComponents=new WeakMap();
+    const sessions=new Map();let order=[],lastComponents=new Map();
     const area2=core.area2,boxOf=core.boxOf;
-    const meets=(a,b)=>a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];
+    // A session's shapes are rows of one table (s.I, W words a row: class, sign, the pack its ring is in,
+    // the ring's first word and length there, its box, the next row of its key), with flags (s.F: dead,
+    // global, anchor). A board's pours hold some hundred thousand shapes: a row each, not an object, a
+    // box array and a view each. A ring is read from its pack's data (one buffer a pack, not a copy;
+    // nothing writes a pack's data after it is built, packJob) as a view made where a solve needs it.
+    // Rows of removed shapes stay until they outnumber the live ones; then the table is compacted.
     // pack: {keys:[string], shapes:Int32Array [key,cls,sign,off,len]*, anchors:Int32Array [key,off,len]*, data:Int32Array}
-    function* unpack(pack){
-      const {keys,shapes,anchors,data}=pack;
-      for(let i=0;i<shapes.length;i+=5){const o=shapes[i+3],n=shapes[i+4];yield {anchor:false,key:keys[shapes[i]],cls:shapes[i+1],sign:shapes[i+2],ring:data.subarray(o,o+n)};}
-      for(let i=0;i<anchors.length;i+=3){const o=anchors[i+1],n=anchors[i+2];yield {anchor:true,key:keys[anchors[i]],ring:data.subarray(o,o+n)};}
+    const W=10,CLS=0,SIGN=1,SRC=2,OFF=3,LEN=4,BOX=5,NEXT=9,DEAD=1,GLOBAL=2,ANCHOR=4;
+    function grow(s){
+      const cap=Math.max(1024,2*s.cap),I=new Int32Array(cap*W),F=new Uint8Array(cap);
+      I.set(s.I);F.set(s.F);s.I=I;s.F=F;s.cap=cap;
     }
     function tileBox(s,t){const c=t%s.cols,r=(t-c)/s.cols,x=s.gx0+c*s.TS,y=s.gy0+r*s.TS;return [x,y,x+s.TS,y+s.TS];}
     function range(s,b){
@@ -2808,31 +2813,108 @@ globalThis.WafflePolygonPour=(()=>{
     }
     function eachTile(s,b,fn){const q=range(s,b);if(!q)return;for(let r=q[2];r<=q[3];r++)for(let c=q[0];c<=q[1];c++)fn(r*s.cols+c);}
     const BIG=64;
-    // An object's ring stays the view of its pack's data that unpack made (one buffer a pack, not a
-    // copy and a buffer a ring: a board's pours hold some hundred thousand rings). Nothing writes a
-    // pack's data after it is built (packJob), and a ring is never written here.
-    function addObject(s,o){
-      const ring=o.ring,box=boxOf(ring),e={cls:o.cls,sign:o.sign,ring,box,dead:false};
-      let k=s.byKey.get(o.key);if(!k)s.byKey.set(o.key,k=[]);k.push(e);
-      const q=range(s,[box[0]-1,box[1]-1,box[2]+1,box[3]+1]);if(!q)return;
-      const list=o.anchor?s.cellAnchors:s.cellShapes;
-      if(!o.anchor&&(q[1]-q[0]+1)*(q[3]-q[2]+1)>BIG){s.global.add(e);e.global=true;}
-      else for(let r=q[2];r<=q[3];r++)for(let c=q[0];c<=q[1];c++){const t=r*s.cols+c;(list[t]||(list[t]=[])).push(e);}
+    const rowBox=(s,i)=>{const o=i*W+BOX;return [s.I[o],s.I[o+1],s.I[o+2],s.I[o+3]];};
+    const rowRing=(s,i)=>{const o=i*W;return s.packs[s.I[o+SRC]].subarray(s.I[o+OFF],s.I[o+OFF]+s.I[o+LEN]);};
+    function addShape(s,key,cls,sign,src,off,len,anchor){
+      if(s.n===s.cap)grow(s);
+      const i=s.n++,I=s.I,o=i*W,data=s.packs[src];
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(let k=off;k<off+len;k+=2){const x=data[k],y=data[k+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      I[o+CLS]=cls;I[o+SIGN]=sign;I[o+SRC]=src;I[o+OFF]=off;I[o+LEN]=len;I[o+BOX]=x0;I[o+BOX+1]=y0;I[o+BOX+2]=x1;I[o+BOX+3]=y1;
+      const head=s.byKey.get(key);I[o+NEXT]=head===undefined?-1:head;s.byKey.set(key,i);
+      s.F[i]=anchor?ANCHOR:0;
+      const q=range(s,[x0-1,y0-1,x1+1,y1+1]);if(!q)return;
+      const list=anchor?s.cellAnchors:s.cellShapes;
+      if(!anchor&&(q[1]-q[0]+1)*(q[3]-q[2]+1)>BIG){s.global.add(i);s.F[i]|=GLOBAL;}
+      else for(let r=q[2];r<=q[3];r++)for(let c=q[0];c<=q[1];c++){const t=r*s.cols+c;(list[t]||(list[t]=[])).push(i);}
       for(let r=q[2];r<=q[3];r++)for(let c=q[0];c<=q[1];c++)s.dirty.add(r*s.cols+c);
     }
+    function addPack(s,pack){
+      const {keys,shapes,anchors,data}=pack,src=s.packs.length;s.packs.push(data);
+      for(let i=0;i<shapes.length;i+=5)addShape(s,keys[shapes[i]],shapes[i+1],shapes[i+2],src,shapes[i+3],shapes[i+4],false);
+      for(let i=0;i<anchors.length;i+=3)addShape(s,keys[anchors[i]],0,0,src,anchors[i+1],anchors[i+2],true);
+    }
     function removeKey(s,key){
-      const k=s.byKey.get(key);if(!k)return;s.byKey.delete(key);
-      for(const e of k){e.dead=true;if(e.global)s.global.delete(e);eachTile(s,[e.box[0]-1,e.box[1]-1,e.box[2]+1,e.box[3]+1],t=>s.dirty.add(t));}
+      const head=s.byKey.get(key);if(head===undefined)return;s.byKey.delete(key);
+      for(let i=head;i>=0;i=s.I[i*W+NEXT]){
+        s.F[i]|=DEAD;s.dead++;if(s.F[i]&GLOBAL)s.global.delete(i);
+        const o=i*W+BOX;eachTile(s,[s.I[o]-1,s.I[o+1]-1,s.I[o+2]+1,s.I[o+3]+1],t=>s.dirty.add(t));
+      }
+    }
+    // The live rows in their order, their rings in one new pack; every list keeps its order.
+    function compact(s){
+      const at=new Int32Array(s.n).fill(-1);let n=0,words=0;
+      for(let i=0;i<s.n;i++)if(!(s.F[i]&DEAD)){at[i]=n++;words+=s.I[i*W+LEN];}
+      const I=new Int32Array(Math.max(1024,n)*W),F=new Uint8Array(Math.max(1024,n)),data=new Int32Array(words);let w=0;
+      for(let i=0;i<s.n;i++){
+        const j=at[i];if(j<0)continue;
+        const o=i*W,p=j*W,len=s.I[o+LEN],off=s.I[o+OFF];
+        data.set(s.packs[s.I[o+SRC]].subarray(off,off+len),w);
+        for(let k=0;k<W;k++)I[p+k]=s.I[o+k];
+        I[p+SRC]=0;I[p+OFF]=w;I[p+NEXT]=s.I[o+NEXT]<0?-1:at[s.I[o+NEXT]];F[j]=s.F[i];w+=len;
+      }
+      for(const [key,i] of s.byKey)s.byKey.set(key,at[i]);
+      const lists=l=>{for(let t=0;t<l.length;t++){const c=l[t];if(!c)continue;let k=0;for(const i of c)if(at[i]>=0)c[k++]=at[i];c.length=k;if(!k)l[t]=undefined;}};
+      lists(s.cellShapes);lists(s.cellAnchors);
+      s.global=new Set([...s.global].map(i=>at[i]));
+      s.I=I;s.F=F;s.cap=Math.max(1024,n);s.n=n;s.dead=0;s.packs=[data];
     }
     // init: a pour's full keyed shape set and its frame and settings.
     function init(p){
       const s={id:p.id,layer:p.layer,net:p.net,S:p.S,ox:p.ox,oy:p.oy,tol:p.tol,K:p.K,hasBoard:p.hasBoard,removeDead:p.removeDead,
         minArea:p.minArea,minSize:p.minSize,earlier:p.earlier||[],gx0:p.gx0,gy0:p.gy0,TS:p.TS,cols:p.cols,rows:p.rows,
+        I:new Int32Array(0),F:new Uint8Array(0),cap:0,n:0,dead:0,packs:[],
         byKey:new Map(),global:new Set(),cellShapes:[],cellAnchors:[],tiles:new Array(p.cols*p.rows).fill(null),dirty:new Set(),changed:new Set(),kept:null,stats:{},epoch:0,offsetCache:new Map()};
       sessions.set(s.id,s);
-      for(const o of unpack(p.pack))addObject(s,o);
+      addPack(s,p.pack);
       for(let t=0;t<s.cols*s.rows;t++)s.dirty.add(t);
       return s;
+    }
+    // A tile's pieces: T {n, d: Int32Array, m: Float64Array}. d holds, after n+1 offsets, a block a piece:
+    // the outer ring's length, the hole count and each hole's length, the lengths of the four seam
+    // interval lists [left, right, bottom, top], those lists, the outer ring, the holes. m holds
+    // M numbers a piece: its area, box, kept and linked.
+    const M=7,AREA=0,MBOX=1,KEPT=5,LINKED=6;
+    const holeCount=(T,k)=>T.d[T.d[k]+1];
+    const sidesAt=(T,k)=>T.d[k]+2+holeCount(T,k);
+    function sideRange(T,k,j){const h=sidesAt(T,k);let o=h+4;for(let q=0;q<j;q++)o+=T.d[h+q];return [o,o+T.d[h+j]];}
+    function ringsOf(T,k){
+      const d=T.d,o=d[k],nh=d[o+1],h=o+2+nh;let at=h+4+d[h]+d[h+1]+d[h+2]+d[h+3];
+      const ring=d.subarray(at,at+d[o]);at+=d[o];const holes=[];
+      for(let q=0;q<nh;q++){const len=d[o+2+q];holes.push(d.subarray(at,at+len));at+=len;}
+      return {ring,holes};
+    }
+    // Measure each island's outer ring while finding its seam intervals.
+    function tilePieces(islands,b){
+      const n=islands.length;if(!n)return null;
+      const m=new Float64Array(n*M),blocks=[];let words=n+1;
+      for(let k=0;k<n;k++){
+        const isl=islands[k],ring=isl.ring,sides=[[],[],[],[]],nv=ring.length>>1;
+        let area=0,x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+        for(let i=0,j=nv-1;i<nv;j=i++){
+          const ax=ring[2*j],ay=ring[2*j+1],bx=ring[2*i],by=ring[2*i+1];
+          area+=ax*by-bx*ay;
+          if(bx<x0)x0=bx;if(by<y0)y0=by;if(bx>x1)x1=bx;if(by>y1)y1=by;
+          if(ax===bx&&ay!==by){const q=ax===b[0]?0:ax===b[2]?1:-1;if(q>=0)sides[q].push(Math.min(ay,by),Math.max(ay,by));}
+          else if(ay===by&&ax!==bx){const q=ay===b[1]?2:ay===b[3]?3:-1;if(q>=0)sides[q].push(Math.min(ax,bx),Math.max(ax,bx));}
+        }
+        for(const h of isl.holes)area+=area2(h.ring);
+        const o=k*M;m[o+AREA]=area/2;m[o+MBOX]=x0;m[o+MBOX+1]=y0;m[o+MBOX+2]=x1;m[o+MBOX+3]=y1;m[o+KEPT]=1;m[o+LINKED]=isl.links.length>0?1:0;
+        blocks.push(sides);
+        words+=2+isl.holes.length+4+sides[0].length+sides[1].length+sides[2].length+sides[3].length+ring.length;
+        for(const h of isl.holes)words+=h.ring.length;
+      }
+      const d=new Int32Array(words);let w=n+1;
+      for(let k=0;k<n;k++){
+        const isl=islands[k],sides=blocks[k];d[k]=w;
+        d[w++]=isl.ring.length;d[w++]=isl.holes.length;for(const h of isl.holes)d[w++]=h.ring.length;
+        for(const l of sides)d[w++]=l.length;
+        for(const l of sides)for(const v of l)d[w++]=v;
+        d.set(isl.ring,w);w+=isl.ring.length;
+        for(const h of isl.holes){d.set(h.ring,w);w+=h.ring.length;}
+      }
+      d[n]=w;
+      return {n,d,m};
     }
     // Rings of an earlier pour's copper near box (mm), offset by its clearance, in s's frame.
     function earlierRings(s,A,e,bmm){
@@ -2858,7 +2940,7 @@ globalThis.WafflePolygonPour=(()=>{
     // A's kept copper over a range of its tiles, unioned, offset by c (+SAFE) in mm.
     function offsetUnion(A,qa,c,tol){
       const input=[];
-      eachTile(A,qa,t=>{const T=A.tiles[t];if(!T)return;for(const p of T.pieces){if(!p.kept)continue;input.push({cls:0,ring:p.ring,sign:1});for(const h of p.holes)input.push({cls:0,ring:h,sign:1});}});
+      eachTile(A,qa,t=>{const T=A.tiles[t];if(!T)return;for(let k=0;k<T.n;k++){if(!T.m[k*M+KEPT])continue;const {ring,holes}=ringsOf(T,k);input.push({cls:0,ring,sign:1});for(const h of holes)input.push({cls:0,ring:h,sign:1});}});
       if(!input.length)return [];
       // Clipped to the query box first: a boundary made by the clip is at least the reach away
       // from the tile, and an offset only grows outwards, so it never reaches the tile.
@@ -2872,32 +2954,6 @@ globalThis.WafflePolygonPour=(()=>{
         off.box=boxOf(off);out.push(off);
       }
       return out;
-    }
-    // Measure the outer ring while finding its seam intervals [left, right, bottom, top].
-    function tilePiece(isl,b){
-      const ring=isl.ring,sides=[[],[],[],[]],box=[Infinity,Infinity,-Infinity,-Infinity],n=ring.length>>1;
-      let area=0;
-      for(let i=0,j=n-1;i<n;j=i++){
-        const x1=ring[2*j],y1=ring[2*j+1],x2=ring[2*i],y2=ring[2*i+1];
-        area+=x1*y2-x2*y1;
-        if(x2<box[0])box[0]=x2;if(y2<box[1])box[1]=y2;if(x2>box[2])box[2]=x2;if(y2>box[3])box[3]=y2;
-        if(x1===x2&&y1!==y2){const k=x1===b[0]?0:x1===b[2]?1:-1;if(k>=0)sides[k].push(Math.min(y1,y2),Math.max(y1,y2));}
-        else if(y1===y2&&x1!==x2){const k=y1===b[1]?2:y1===b[3]?3:-1;if(k>=0)sides[k].push(Math.min(x1,x2),Math.max(x1,x2));}
-      }
-      const holes=isl.holes.map(h=>{area+=area2(h.ring);return h.ring;});
-      return {ring,holes,linked:isl.links.length>0,area:area/2,box,sides,kept:true};
-    }
-    // A tile's pieces. They keep rings only, and the engine gives a solution's rings as views of one
-    // buffer that holds its edge tags too: the kept rings go into one buffer of their own for the tile.
-    function tilePieces(islands,b){
-      const pieces=islands.map(i=>tilePiece(i,b));
-      let n=0,views=false;
-      for(const p of pieces){n+=p.ring.length;if(p.ring.byteLength!==p.ring.buffer.byteLength)views=true;for(const h of p.holes)n+=h.length;}
-      if(!views)return pieces;
-      const data=new Int32Array(n);let o=0;
-      const take=r=>{data.set(r,o);const v=data.subarray(o,o+r.length);o+=r.length;return v;};
-      for(const p of pieces){p.ring=take(p.ring);p.holes=p.holes.map(take);}
-      return pieces;
     }
     // A shape far larger than the tile, as the tile needs it: on each side of the tile's box (grown by
     // THIN_MARGIN), a run of vertices beyond that side keeps its first and last vertex. The edges
@@ -2926,20 +2982,21 @@ globalThis.WafflePolygonPour=(()=>{
       const thin=Int32Array.from(P);
       return {cls:e.cls,sign:e.sign,ring:thin,box:boxOf(thin)};
     }
+    // The solves of a tile reuse the components of the last run by content (their shapes are made from
+    // the table for each solve).
     function solveTile(s,t,cache){
-      const b=tileBox(s,t),shapes=[];let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
-      const take=e=>{
-        let q=e.box;if(q[2]<b[0]||q[0]>b[2]||q[3]<b[1]||q[1]>b[3])return;
-        const cls=e.cls;
-        e=thinned(e,b);if(!e)return;
-        q=e.box;
+      const b=tileBox(s,t),shapes=[],I=s.I,F=s.F;let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
+      const take=i=>{
+        const o=i*W+BOX;if(I[o+2]<b[0]||I[o]>b[2]||I[o+3]<b[1]||I[o+1]>b[3])return;
+        const cls=I[i*W+CLS],e=thinned({cls,sign:I[i*W+SIGN],ring:rowRing(s,i),box:rowBox(s,i)},b);if(!e)return;
+        const q=e.box;
         shapes.push(e);if(cls===0)outline=true;
         if(q[0]<bx0)bx0=q[0];if(q[1]<by0)by0=q[1];if(q[2]>bx1)bx1=q[2];if(q[3]>by1)by1=q[3];
       };
-      for(const e of s.global)take(e);
+      for(const i of s.global)take(i);
       const cell=s.cellShapes[t];
-      if(cell){let w=0;for(const e of cell)if(!e.dead){cell[w++]=e;take(e);}cell.length=w;}
-      if(!outline)return {pieces:[]};
+      if(cell){let w=0;for(const i of cell)if(!(F[i]&DEAD)){cell[w++]=i;take(i);}cell.length=w;}
+      if(!outline)return null;
       const bmm=[b[0]/s.S+s.ox,b[1]/s.S+s.oy,b[2]/s.S+s.ox,b[3]/s.S+s.oy];
       s.earlier.forEach((e,k)=>{
         const A=sessions.get(e.id);if(!A)return;
@@ -2954,63 +3011,70 @@ globalThis.WafflePolygonPour=(()=>{
       shapes.push({cls:2,ring:Int32Array.of(bx0-2,by0-2,bx1+2,by0-2,bx1+2,by1+2,bx0-2,by1+2),sign:1});
       shapes.push({cls:2,ring:Int32Array.of(b[0],b[1],b[2],b[1],b[2],b[3],b[0],b[3]),sign:-1});
       const anchors=[],ac=s.cellAnchors[t];
-      if(ac){let w=0;for(const e of ac)if(!e.dead){ac[w++]=e;if(meets(e.box,b))anchors.push(e.ring);}ac.length=w;}
+      if(ac){let w=0;for(const i of ac)if(!(F[i]&DEAD)){ac[w++]=i;const o=i*W+BOX;if(I[o]<=b[2]&&I[o+2]>=b[0]&&I[o+1]<=b[3]&&I[o+3]>=b[1])anchors.push(rowRing(s,i));}ac.length=w;}
       const r=core.solve({shapes,K:s.K,hasBoard:s.hasBoard,anchors,removeDead:false,minArea:0,minSize:0},cache);
       s.stats.edges=(s.stats.edges||0)+(r.stats.edges||0);s.stats.shapes=(s.stats.shapes||0)+shapes.length;
-      return {pieces:tilePieces(r.islands,b)};
+      return tilePieces(r.islands,b);
     }
-    function overlaps(a,b){
-      for(let i=0;i<a.length;i+=2)for(let j=0;j<b.length;j+=2)if(Math.min(a[i+1],b[j+1])>Math.max(a[i],b[j]))return true;
+    function overlaps(a,i0,i1,b,j0,j1){
+      for(let i=i0;i<i1;i+=2)for(let j=j0;j<j1;j+=2)if(Math.min(a[i+1],b[j+1])>Math.max(a[i],b[j]))return true;
       return false;
-    }
-    function sameValues(a,b){
-      if(a.length!==b.length)return false;
-      for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
-      return true;
     }
     // An edit inside a tile often leaves its connections to every neighbor intact.
     // Reuse the previous island labels only when each keep test has the same outcome
     // for any connected neighbors. A piece wide enough on its own already passes the size test.
     function reuseIslands(s,before,after){
       if(!before||!after)return before===after;
-      if(before.pieces.length!==after.pieces.length)return false;
-      const large=b=>b[2]-b[0]>=s.minSize||b[3]-b[1]>=s.minSize;
-      for(let i=0;i<after.pieces.length;i++){
-        const a=before.pieces[i],b=after.pieces[i];
-        if((s.removeDead&&a.linked!==b.linked)||(s.minArea>0&&a.area!==b.area)||
-          (s.minSize>0&&!(large(a.box)&&large(b.box))&&!sameValues(a.box,b.box))||
-          !a.sides.every((side,j)=>sameValues(side,b.sides[j])))return false;
-        b.uid=a.uid;b.tile=a.tile;b.island=a.island;b.kept=a.kept;
+      if(before.n!==after.n)return false;
+      const A=before.m,B=after.m,large=(m,o)=>m[o+MBOX+2]-m[o+MBOX]>=s.minSize||m[o+MBOX+3]-m[o+MBOX+1]>=s.minSize;
+      for(let k=0;k<after.n;k++){
+        const o=k*M;
+        if((s.removeDead&&A[o+LINKED]!==B[o+LINKED])||(s.minArea>0&&A[o+AREA]!==B[o+AREA]))return false;
+        if(s.minSize>0&&!(large(A,o)&&large(B,o))&&(A[o+MBOX]!==B[o+MBOX]||A[o+MBOX+1]!==B[o+MBOX+1]||A[o+MBOX+2]!==B[o+MBOX+2]||A[o+MBOX+3]!==B[o+MBOX+3]))return false;
+        for(let j=0;j<4;j++){
+          const [a0,a1]=sideRange(before,k,j),[b0,b1]=sideRange(after,k,j);
+          if(a1-a0!==b1-b0)return false;
+          for(let q=0;q<a1-a0;q++)if(before.d[a0+q]!==after.d[b0+q])return false;
+        }
       }
+      for(let k=0;k<after.n;k++)B[k*M+KEPT]=A[k*M+KEPT];
       return true;
     }
     // Islands: union-find over the pieces, joined across seams; then the full pour's island tests.
     function stitch(s){
-      const all=[];
-      for(let t=0;t<s.tiles.length;t++){const T=s.tiles[t];if(T)for(const p of T.pieces){p.uid=all.length;p.tile=t;all.push(p);}}
-      const {find,join}=core.unionFind(all.length);
+      const first=new Int32Array(s.tiles.length+1);let n=0;
+      for(let t=0;t<s.tiles.length;t++){first[t]=n;n+=s.tiles[t]?.n||0;}
+      first[s.tiles.length]=n;
+      const {find,join}=core.unionFind(n);
       for(let t=0;t<s.tiles.length;t++){
-        const T=s.tiles[t];if(!T||!T.pieces.length)continue;
+        const T=s.tiles[t];if(!T)continue;
         const c=t%s.cols;
         const right=c+1<s.cols?s.tiles[t+1]:null,up=t+s.cols<s.tiles.length?s.tiles[t+s.cols]:null;
-        for(const p of T.pieces){
-          if(right&&p.sides[1].length)for(const q of right.pieces)if(q.sides[0].length&&overlaps(p.sides[1],q.sides[0]))join(p.uid,q.uid);
-          if(up&&p.sides[3].length)for(const q of up.pieces)if(q.sides[2].length&&overlaps(p.sides[3],q.sides[2]))join(p.uid,q.uid);
+        for(let k=0;k<T.n;k++){
+          const [r0,r1]=sideRange(T,k,1),[u0,u1]=sideRange(T,k,3);
+          if(right&&r1>r0)for(let q=0;q<right.n;q++){const [l0,l1]=sideRange(right,q,0);if(l1>l0&&overlaps(T.d,r0,r1,right.d,l0,l1))join(first[t]+k,first[t+1]+q);}
+          if(up&&u1>u0)for(let q=0;q<up.n;q++){const [d0,d1]=sideRange(up,q,2);if(d1>d0&&overlaps(T.d,u0,u1,up.d,d0,d1))join(first[t]+k,first[t+s.cols]+q);}
         }
       }
-      const n=all.length,area=new Float64Array(n),box=new Float64Array(4*n).fill(NaN),linked=new Uint8Array(n);
-      for(const p of all){
-        const r=find(p.uid);area[r]+=p.area;if(p.linked)linked[r]=1;
-        if(Number.isNaN(box[4*r])){box[4*r]=p.box[0];box[4*r+1]=p.box[1];box[4*r+2]=p.box[2];box[4*r+3]=p.box[3];}
-        else{box[4*r]=Math.min(box[4*r],p.box[0]);box[4*r+1]=Math.min(box[4*r+1],p.box[1]);box[4*r+2]=Math.max(box[4*r+2],p.box[2]);box[4*r+3]=Math.max(box[4*r+3],p.box[3]);}
+      const area=new Float64Array(n),box=new Float64Array(4*n).fill(NaN),linked=new Uint8Array(n);
+      for(let t=0;t<s.tiles.length;t++){
+        const T=s.tiles[t];if(!T)continue;
+        for(let k=0;k<T.n;k++){
+          const r=find(first[t]+k),o=k*M,m=T.m;area[r]+=m[o+AREA];if(m[o+LINKED])linked[r]=1;
+          if(Number.isNaN(box[4*r])){box[4*r]=m[o+MBOX];box[4*r+1]=m[o+MBOX+1];box[4*r+2]=m[o+MBOX+2];box[4*r+3]=m[o+MBOX+3];}
+          else{box[4*r]=Math.min(box[4*r],m[o+MBOX]);box[4*r+1]=Math.min(box[4*r+1],m[o+MBOX+1]);box[4*r+2]=Math.max(box[4*r+2],m[o+MBOX+2]);box[4*r+3]=Math.max(box[4*r+3],m[o+MBOX+3]);}
+        }
       }
       let islands=0,keptCount=0;
-      for(const p of all){
-        const r=find(p.uid);if(r===p.uid)islands++;
-        const keep=(!s.removeDead||linked[r]===1)&&!(s.minArea>0&&area[r]<s.minArea)&&!(box[4*r+2]-box[4*r]<s.minSize&&box[4*r+3]-box[4*r+1]<s.minSize);
-        if(r===p.uid&&keep)keptCount++;
-        if(p.kept!==keep){p.kept=keep;s.changed.add(p.tile);}
-        p.island=r;
+      for(let t=0;t<s.tiles.length;t++){
+        const T=s.tiles[t];if(!T)continue;
+        for(let k=0;k<T.n;k++){
+          const u=first[t]+k,r=find(u);if(r===u)islands++;
+          const keep=(!s.removeDead||linked[r]===1)&&!(s.minArea>0&&area[r]<s.minArea)&&!(box[4*r+2]-box[4*r]<s.minSize&&box[4*r+3]-box[4*r+1]<s.minSize);
+          if(r===u&&keep)keptCount++;
+          const o=k*M+KEPT,v=keep?1:0;
+          if(T.m[o]!==v){T.m[o]=v;s.changed.add(t);}
+        }
       }
       s.stats.islands=islands;s.stats.kept=keptCount;s.stats.pieces=n;
     }
@@ -3024,7 +3088,7 @@ globalThis.WafflePolygonPour=(()=>{
     function run(view,ready){
       // Retain only components used in the last edit. A cold fill seeds no
       // cache, and a distant edit releases the previous working set.
-      const cache={previous:lastComponents,next:new WeakMap()};
+      const cache={previous:lastComponents,next:new Map(),content:true};
       const t0=now(),stats={tiles:0,pours:{}};
       const windows=new Map(),prerequisites=new Set(),deferred=[];
       // Resolve prerequisites in full. Independent pours can finish their visible
@@ -3050,7 +3114,7 @@ globalThis.WafflePolygonPour=(()=>{
         let relabel=s.stats.pieces==null;
         if(!n&&!relabel){stats.pours[s.id]={tiles:0,solve:0,stitch:0,...s.stats};return;}
         const tile=t=>{
-          const before=s.tiles[t],r=solveTile(s,t,s.stats.pieces==null?null:cache),after=r.pieces.length?r:null;
+          const before=s.tiles[t],after=solveTile(s,t,s.stats.pieces==null?null:cache);
           if(!relabel&&!reuseIslands(s,before,after))relabel=true;
           s.tiles[t]=after;s.changed.add(t);stats.tiles++;
         };
@@ -3060,6 +3124,7 @@ globalThis.WafflePolygonPour=(()=>{
           s.dirty.clear();
           const tt=now();if(relabel)stitch(s);
           if(n){s.epoch++;s.offsetCache.clear();}
+          if(s.dead>4096&&2*s.dead>s.n)compact(s);
           stats.pours[s.id]={tiles:n,solve:elapsed+tt-ts,stitch:now()-tt,...s.stats};
         };
         if(w&&n&&!relabel){
@@ -3089,7 +3154,18 @@ globalThis.WafflePolygonPour=(()=>{
       return stats;
     }
     // The kept copper of tiles, as integer rings (outline, then holes, per piece).
-    function tileRings(s,t){const T=s.tiles[t],out=[];if(T)for(const p of T.pieces)if(p.kept){out.push(p.ring);for(const h of p.holes)out.push(h);}return out;}
+    function tileRings(s,t){const T=s.tiles[t],out=[];if(T)for(let k=0;k<T.n;k++)if(T.m[k*M+KEPT]){const {ring,holes}=ringsOf(T,k);out.push(ring);for(const h of holes)out.push(h);}return out;}
+    // Whether a tile's copper is settled: not dirty, and every piece kept and passing the island tests alone.
+    function settledTile(s,t){
+      if(s.dirty.has(t))return false;
+      const T=s.tiles[t];if(!T)return true;
+      for(let k=0;k<T.n;k++){
+        const o=k*M,m=T.m;
+        if(!m[o+KEPT]||(s.removeDead&&!m[o+LINKED])||m[o+AREA]<s.minArea||
+          (m[o+MBOX+2]-m[o+MBOX]<s.minSize&&m[o+MBOX+3]-m[o+MBOX+1]<s.minSize))return false;
+      }
+      return true;
+    }
     // What changed since the last call: per session, the tiles whose kept copper changed.
     function takeChanged(){
       const out={};
@@ -3100,15 +3176,15 @@ globalThis.WafflePolygonPour=(()=>{
       init(list,ord){for(const p of list){sessions.delete(p.id);init(p);}if(ord)order=ord;},
       update(diffs,ord){
         if(ord)order=ord;
-        for(const d of diffs){const s=sessions.get(d.id);if(!s)continue;for(const k of d.remove)removeKey(s,k);for(const o of unpack(d.pack))addObject(s,o);}
+        for(const d of diffs){const s=sessions.get(d.id);if(!s)continue;for(const k of d.remove)removeKey(s,k);addPack(s,d.pack);}
       },
       drop(ids){for(const id of ids)sessions.delete(id);order=order.filter(id=>sessions.has(id));},
-      clear(){sessions.clear();order=[];lastComponents=new WeakMap();},
-      run,takeChanged,tileRings,tileBox,inWindow,viewRange,
+      clear(){sessions.clear();order=[];lastComponents=new Map();},
+      run,takeChanged,tileRings,settledTile,tileBox,inWindow,viewRange,
       session:id=>sessions.get(id),
       ids:()=>[...sessions.keys()],
-      // Every kept piece of a pour (tests).
-      kept(id){const s=sessions.get(id),out=[];if(s)for(const T of s.tiles)if(T)for(const p of T.pieces)if(p.kept)out.push(p);return out;}
+      // Every kept piece of a pour, {ring, holes} (tests).
+      kept(id){const s=sessions.get(id),out=[];if(s)for(const T of s.tiles)if(T)for(let k=0;k<T.n;k++)if(T.m[k*M+KEPT])out.push(ringsOf(T,k));return out;}
     };
   }
   const CORE=PourCore();
@@ -10772,12 +10848,7 @@ globalThis.WafflePolygonPour=(()=>{
     // overlapping that patch on the same layer.
     function settledWindow(s,w){
       for(let y=Math.max(0,w[2]-1);y<=Math.min(s.rows-1,w[3]+1);y++)
-        for(let x=Math.max(0,w[0]-1);x<=Math.min(s.cols-1,w[1]+1);x++){
-          const t=y*s.cols+x;if(s.dirty.has(t))return false;
-          for(const p of s.tiles[t]?.pieces||[])
-            if(!p.kept||(s.removeDead&&!p.linked)||p.area<s.minArea||
-              (p.box[2]-p.box[0]<s.minSize&&p.box[3]-p.box[1]<s.minSize))return false;
-        }
+        for(let x=Math.max(0,w[0]-1);x<=Math.min(s.cols-1,w[1]+1);x++)if(!T.settledTile(s,y*s.cols+x))return false;
       return true;
     }
     const visible=(windows,stats)=>{

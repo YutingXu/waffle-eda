@@ -1909,17 +1909,6 @@ globalThis.WaffleCanvas = (() => {
       // The editor names every item it changed in place (a live drag); the GPU scene updates exactly those.
       apply(changed,false,false,[],true);
     }
-    function connectedWires(doc,defs,item){
-      if(doc.kind!=="schematic"||item.kind!=="part")return [];
-      const found=new Set();
-      for(const pin of A.pins(item,getDef(defs,item,doc),doc.kind)){
-        const [x,y]=pin.at,eps=.0001;
-        for(const w of query(doc,defs,[x-eps,y-eps,x+eps,y+eps])){
-          if(w.kind==="wire" && (A.same(w.points[0],pin.at)||A.same(w.points.at(-1),pin.at)))found.add(w);
-        }
-      }
-      return [...found];
-    }
     function dimensions(measured){
       // The size canvas-fast.js's ResizeObserver reports (no forced layout), else measured.
       globalThis.WaffleCanvasFast?.observe(I);
@@ -2793,7 +2782,7 @@ globalThis.WaffleCanvas = (() => {
         if(gesture===true&&framePending)gesture="wheel-end";
         else if(!gesture&&!framePending)globalThis.WaffleCanvasGPU?.finishMove?.(I);
       },
-      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,connectedWires,boardConnectivity,
+      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,
       pan(dx,dy){if(rotation)[dx,dy]=rotation.vector(dx,dy,true);cx-=(flipped?-dx:dx)/scale;cy-=dy/scale;},scale:()=>scale,fitScale:()=>referenceScale,
       setFlipped(v){flipped=!!v;},flipped:()=>flipped};
   }

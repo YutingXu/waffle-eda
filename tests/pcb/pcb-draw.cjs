@@ -816,6 +816,7 @@ require("../support/async-suite.cjs")(async () => {
         info() {}, redraw() {}, inspect: rebuildInspector, canvas: () => ({focus() {}, getBoundingClientRect: () => ({left: 0, top: 0})}),
         view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
         edit: fn => { undoStack.push(JSON.stringify(bdoc.items)); redoStack.length = 0; fn(); rebuildInspector(); },
+        setField: (items, key, value) => WafflePCBEdit.setField(host, items, key, value),
         registerAction() {}, addRenderer() {}, on() {}
       };
       const undo = () => { redoStack.push(JSON.stringify(bdoc.items)); bdoc.items = JSON.parse(undoStack.pop()); currentItem = bdoc.items.find(i => i.id === currentItem?.id) || null; rebuildInspector(); };

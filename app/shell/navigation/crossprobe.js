@@ -133,7 +133,6 @@ globalThis.WaffleCrossProbe = (() => {
     for (const i of items) {const t = targetAt(doc, defs, i, null); if (t) return t;}
     return highlight ? {kind:"net", net:highlight, docId:doc.id} : null;
   }
-
   // Every net the selected objects are on (a component names none).
   const netsOf = (doc, defs, ids) => [...new Set(doc.items.filter(i => i.kind !== "part" && ids.includes(i.id)).map(i => netOf(doc, defs, i)).filter(Boolean))];
 

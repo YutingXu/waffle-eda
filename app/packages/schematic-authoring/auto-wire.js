@@ -36,8 +36,9 @@ globalThis.WaffleAutoWire = (() => {
     scratch.heapF.length = scratch.heapS.length = 0;
   }
 
-  function prepareObstacles(doc, defs, g) {
-    const W = A(), blockedPts = [], bodyBoxes = [], hSegs = [], vSegs = [];
+  // onto: obstacles on the same grid that these are added to, in a copy.
+  function prepareObstacles(doc, defs, g, onto = null) {
+    const W = A(), [blockedPts, bodyBoxes, hSegs, vSegs] = onto ? [onto.blockedPts.slice(), onto.bodyBoxes.slice(), onto.hSegs.slice(), onto.vSegs.slice()] : [[], [], [], []];
     const addBlock = p => {
       const ix = Math.round(p[0] / g), iy = Math.round(p[1] / g);
       if (Math.hypot(ix * g - p[0], iy * g - p[1]) < g * 0.45) blockedPts.push(ix, iy);
@@ -197,6 +198,7 @@ globalThis.WaffleAutoWire = (() => {
     return rev.reverse();
   }
 
+  // strict: null when nothing is free, instead of a plain path across what is in the way.
   function route(doc, defs, from, to, opts = {}) {
     const W = A();
     if (!from || !to) return [];
@@ -209,7 +211,7 @@ globalThis.WaffleAutoWire = (() => {
     const cache = opts.cache, key = cache ? s[0] + "," + s[1] + ":" + t[0] + "," + t[1] : null;
     const gridPts = cache && cache.lastCellKey === key ? cache.lastGridPts : routeGrid(doc, defs, s, t, g, opts);
     if (cache && cache.lastCellKey !== key) { cache.lastCellKey = key; cache.lastGridPts = gridPts; }
-    return gridPts ? attachEndpoints(gridPts, from, to) : simplify(W.pathBetween(from, to));
+    return gridPts ? attachEndpoints(gridPts, from, to) : opts.strict ? null : simplify(W.pathBetween(from, to));
   }
 
   // ------------------------------------------------------------------ interactive tool

@@ -840,7 +840,7 @@
   const held={
     get name(){return drag||movingObject?"move":"placement";},
     live:()=>!!drag&&drag.kind!=="box"||!!movingObject||tool==="place"&&!repeatsPlacing()||!!paste&&!paste.again||!!blockOverlay(),
-    cancel(){const moving=drag||movingObject;if(drag)dropDrag();else setTool("select");return moving?info("Move cancelled."):info("Placement cancelled.");}
+    cancel(){const moving=drag||movingObject;if(drag)dropDrag();if(!moving||tool==="move-object")setTool("select");return moving?info("Move cancelled."):info("Placement cancelled.");}
   };
   const liveTool=()=>liveTools.find(t=>t.live())||(held.live()?held:undefined);
   function dropDrag(){endPan();if(drag)endDrag(true);}
@@ -916,7 +916,9 @@
       pickResolve=finish;signal?.addEventListener("abort",abort,{once:true});
     });
   }
-  function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
+  function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire."+keyHint("route-bend","changes the corner direction")):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
+  // " Space rotates.", with the key the chosen key set gives the action; nothing when it has none.
+  function keyHint(action,does){const key=globalThis.WaffleKeymap?.hintFor(action,doc().kind);return key?" "+key+" "+does+".":"";}
   let lastToolTitleKind,lastToolTitle;
   function syncToolTitles(force=false){
     const kind=doc().kind,C=globalThis.WaffleNavCommon;
@@ -1065,7 +1067,11 @@
     const d=doc(),items=selectedItems();factsKey=key;
     return facts={kind:d.kind,items,parts:items.filter(i=>i.kind==="part"),pours:items.filter(i=>i.kind==="polygon"&&!i.cutout),
       unions:new Set(items.map(i=>i.unionId||(String(i.groupId).startsWith("union:")?i.groupId:""))),
-      get primary(){return active();},get highlight(){return highlight;},get held(){return carrying();},get turns(){return canRotate(true);},
+      get primary(){return active();},get highlight(){return highlight;},get held(){return carrying()||!pcb()&&(!!drag||!!fieldSel||tool==="label");},
+      get turns(){return canRotate(true);},
+      // Why nothing selected on a sheet turns, and the component whose own text is selected.
+      get stays(){const S=globalThis.WaffleSchPlace;return pcb()||!S?"":S.report(S.transformItems(d,defs,selectedIds,90,undefined,undefined,{trial:true}),90);},
+      get textOf(){return pcb()||!fieldSel?"":d.items.find(i=>i.id===fieldSel.id)?.ref||"its component";},
       get corridor(){return corridorHere()||!!d.rooms?.length;},
       get net(){return highlight||globalThis.WaffleContextMenu?.net(navHost)||(this.own??=items.find(i=>i.kind!=="part"&&A.itemNet(d,i,nets))||"");}};
   }
@@ -1174,7 +1180,7 @@
     };
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
-    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,prunedMeanderDocs,chExtra)});
     chNote(chNotes.join(" "));
@@ -1351,7 +1357,7 @@
         ready.then(resume,resume);
       }
     }
-    useTool("place");canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+". Space rotates.");draw();
+    useTool("place");canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+"."+keyHint("rotate-ccw","rotates"));draw();
   }
   function placeDefinition(def,kind=doc().kind,close=false){
     if(!def&&!close)return false;
@@ -1504,10 +1510,29 @@
     return WaffleEditSelection.translation(doc(),defs,items,
       {frameOnly,detach,query:b=>view.query(doc(),defs,b)});
   }
-  function nudgeSelection(dx,dy){
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
-    const items=selectedItems();
-    let moved=[];edit(()=>{const d=doc(),t=makeTranslation(false,false,items);const beforePolys=schSnapshot(d,t.affected);t.apply(dx,dy);t.finish();const schAuto=schWireFinish(d,t.affected,!drag,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+  // What a wire finish that set a part into a wire says: it returns the part with the wires it cut.
+  const insertedText=changed=>{const part=changed.find(i=>i.kind==="part");return part?(part.ref||"The part")+" inserted into the wire.":"";};
+  // onward: on a sheet, a step that would land on another net goes on to the next free grid point.
+  const NUDGE_ONWARD=8;
+  function nudgeSelection(dx,dy,onward=false){
+    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy,onward)))return;
+    const d=doc(),t=makeTranslation(),beforePolys=schSnapshot(d,t.affected),ahead=[dx,dy].map(v=>Math.sign(v)*d.grid);
+    // A loose two-pin part that reaches a wire in line is inserted, as by a drop. One already connected would join nets.
+    const WE=globalThis.WaffleWireEdit,loose=onward&&t.affected.length===1&&!!WE?.loose(d,defs,t.affected[0]);
+    let on=0,insert=false,why="";
+    const go=()=>{t.apply(dx+on*ahead[0],dy+on*ahead[1]);why=t.conflict();};
+    go();
+    const near=why;
+    if(onward&&t.landed){
+      insert=loose&&!t.conflict({joins:true})&&WE.inserts(d,defs,t.affected,beforePolys);
+      if(insert)why="";else while(why&&on<NUDGE_ONWARD){on++;go();}
+    }
+    t.restore();
+    if(why){info("Not moved: "+near+". Edit › Move without wires leaves the wires behind.");return;}
+    let moved=[],inserted="";
+    edit(()=>{t.settle();t.finish();const schAuto=schWireFinish(d,t.affected,insert,beforePolys);inserted=insertedText(schAuto);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    if(inserted)info(inserted);
+    if(on)info("Moved on "+on+(on===1?" grid point":" grid points")+" to the next free place: before it, "+near+".");
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
   // them) and the objects near the view (the spatial index), not the whole list; nothing when the journal
@@ -1526,33 +1551,30 @@
     const guides=globalThis.WaffleGuides;
     if(!guides){info("This feature is unavailable in this build.");return;}
     guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
-      guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),wires:part=>view.connectedWires(doc(),defs,part),followDesignators});
+      guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),query:b=>view.query(doc(),defs,b),followDesignators});
   }
+  // Whether the selection may go: a lock or a linked channel that stops it says so.
+  const deletable=()=>selectedIds.size>0&&!(pcbEdit&&!pcbEdit.guardLocked(selectedIds))&&!(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(doc(),selectedItems()));
+  // Returns whether the objects went: a lock, a linked channel or a read-only document keeps them.
   function deleteSelection(){
-    if(!selectedIds.size)return;
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return;
+    if(!deletable())return false;
     const d=doc(),targets=selectedItems();
-    if(!pcb()&&globalThis.WaffleSchChannels?.guardDelete?.(d,targets))return;
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
-    const gone=[...targets];
-    for(const w of A.implicitPinWires(d,defs,targets,{selected:ids,query:b=>view.query(d,defs,b)}))if(!ids.has(w.id)){ids.add(w.id);gone.push(w);}
-    const beforePolys=schSnapshot(d,gone);
-    const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    let prunedMeanders=0;
-    // The edit names what it removes (the wires that only joined a removed part's pins go with it), and
-    // the rule book when a calculation's checks go with it.
-    const touched=()=>prunedMeanders||removedAssertions?[{doc:d,items:gone,...(prunedMeanders?{fields:["lengthTuning"]}:null)},...(removedAssertions?[{fields:["rules"]}]:[])]:gone;
-    // (Takes them off the list by the places the journal keeps; many, or two objects under one id, by one
-    // pass over the list, which removes both.)
-    edit(()=>{A.takeItems(doc(),ids);if(!pcb()&&beforePolys.length)gone.push(...schWireFinish(d,[],false,beforePolys));if(pcb()&&d.lengthTuning?.meanders?.length)prunedMeanders=A.pruneOrphanMeanders(doc(),ids);if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,touched);
+    let touched;
+    return edit(()=>{
+      ({touched}=WaffleEditSelection.remove(project,d,defs,targets,{query:b=>view.query(d,defs,b),invalidate:xs=>invalidateViews(d,xs)}));
+      assignSelection(left);
+    },undefined,()=>touched)!==false;
   }
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
     if(cut && (copy.doc!==current || selectedItems().length!==explicit.length || explicit.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
-    clipboard=copy;if(cut)deleteSelection();syncTools();
-    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
+    if(cut && !deleteSelection())return;
+    clipboard=copy;syncTools();
+    info(explicit.length+(explicit.length===1?" object":" objects")+(cut?" cut":" copied"));
+    return copy;
   }
   function placePlan(plan){
     if(!plan)return;
@@ -1694,18 +1716,20 @@
       draw();return;
     }
     if(tool==="move-object"){
+      if(drag?.sticky){moveDrag(pointer||p,view.worldToScreen(pointer||p));dropSticky();return;}
       if(!movingObject){
         const item=view.hit(doc(),defs,pointer||p,lineOpts());if(!item)return;
+        if(!pcb()){
+          if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move"))return;
+          choose(item.id);beginStickyMove(item,pointer||p);info("Click to place. Escape cancels the move.");return;
+        }
         if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move",()=>{movingObject={item,anchor:p};ghostAngle=item.angle||0;choose(item.id);draw();}))return;
         movingObject={item,anchor:p};ghostAngle=item.angle||0;choose(item.id);
         info("Click to place. Escape cancels the move.");draw();return;
       }
       const item=movingObject.item,delta=p.map((n,i)=>n-movingObject.anchor[i]);
-      if(delta.some(n=>n!==0) || (pcb()?pcbEdit?.state.held:item.kind==="part"&&ghostAngle!==(item.angle||0))){
-        if(pcb()){let held;edit(()=>{held=pcbEdit?.commitHeld([item.id]);A.moveItem(item,...delta);},undefined,()=>[{doc:doc(),items:[item]},...held||[]]);}
-        else if(item.kind==="part")editTransform(item,{x:item.x+delta[0],y:item.y+delta[1],angle:ghostAngle});
-        else if(globalThis.WaffleSchObjects?.isFrame(item)){let moved=[];edit(()=>{const d=doc(),move=makeTranslation(clickCtrl),bp=schSnapshot(d,move.affected);move.apply(...delta);move.finish();moved=[...move.affected,...schWireFinish(d,move.affected,false,bp)];},undefined,()=>moved);}
-        else {let moved=[item];edit(()=>{const d=doc(),bp=schSnapshot(d,[item]);A.moveItem(item,...delta);moved=[item,...schWireFinish(d,[item],false,bp)];},undefined,()=>moved);}
+      if(delta.some(n=>n!==0) || pcbEdit?.state.held){
+        let held;edit(()=>{held=pcbEdit?.commitHeld([item.id]);A.moveItem(item,...delta);},undefined,()=>[{doc:doc(),items:[item]},...held||[]]);
       }
       setTool("select");choose(item.id);return;
     }
@@ -2193,15 +2217,31 @@
   let extensionHost=null;
   function attachExtensions(){if(extensionHost&&globalThis.WaffleExtensions){const h=extensionHost;extensionHost=null;WaffleExtensions.attach(h);}}
   // Schematic place objects and the sheet hierarchy (sch-objects.js, hierarchy.js).
-  function schCtx(change=edit){return {project:()=>project,doc,defs:()=>defs,edit:change,info,draw,setTool,selectDocument,canvas,view,unit,refresh,
+  function schCtx(change=edit){return {project:()=>project,doc,defs:()=>defs,edit:change,info,draw,setTool,selectDocument,canvas,view,unit,refresh,keyHint,
     choose:(id,center)=>choose(id,center),selected:()=>active(),pickFile:WaffleIO.pickFile};}
   // Mirror X / Y, the Tab placement popover (sch-place.js) and checked toggle menu items.
   function placeCtx(){return {tool:()=>tool,pending:()=>pending,project:()=>project,doc,defs:()=>defs,draw,info,canvas};}
-  function mirrorCommand(a){
+  // Rotate and mirror on a sheet, for whatever is held or selected.
+  function transformSheet(a){
     const S=globalThis.WaffleSchPlace;
-    if(!S){if(lazyRetry(a,"WaffleSchPlace",()=>mirrorCommand(a)))return;info("This feature is unavailable in this build.");return;}
-    S.mirrorCommand(a,{doc,defs:()=>defs,pcb,tool,pending,paste,drag,movingObject,pointer,selection:selectedIds,ghostAngle,
-      setGhostAngle:angle=>{ghostAngle=angle;},edit,invalidateViews,makeTranslation,draw,info});
+    if(!S){if(!lazyRetry(a,"WaffleSchPlace",()=>transformSheet(a)))info("This feature is unavailable in this build.");return;}
+    const held=drag?.kind==="text"&&drag.t.key,ref=held?{id:drag.item.id,key:drag.t.key}:!drag&&fieldSel,guardLocked=ids=>!pcbEdit||pcbEdit.guardLocked(ids);
+    const field=ref&&(step=>{
+      if(!guardLocked([ref.id]))return;
+      if(drag?.session)drag.session.rotate(step);else edit(()=>SF().turn(doc(),defs,ref,step),undefined,[doc().items.find(i=>i.id===ref.id)]);
+      invalidateViews(doc());inspect();draw();
+    });
+    S.transformCommand(a,{doc,defs:()=>defs,tool,pending,paste,drag,field,selection:selectedIds,ghostAngle,setGhostAngle:angle=>{ghostAngle=angle;},
+      liftDrag:()=>liftDrag(),guardLocked,query:b=>view.query(doc(),defs,b),edit,invalidateViews,draw,info});
+  }
+  // Whether rotate would turn what is held on a sheet, or else what is selected.
+  function sheetTurns(){
+    const S=globalThis.WaffleSchObjects,turns=items=>!!S?.turnable(items);
+    if(drag)return drag.kind==="text"?!!drag.t.key:drag.kind==="move"&&!drag.segment&&turns(drag.translation?.affected||selectedItems());
+    if(pending||fieldSel||tool==="label")return true;
+    if(tool==="paste"&&paste)return turns(paste.items);
+    if(tool==="sch-place")return !!S?.floatingTurns();
+    return tool==="select"&&selectedIds.size>0&&turns(selectedItems());
   }
   // Takes hold of what a drag moves, at its first movement or turn. False when it cannot: locked, or no router to slide with.
   function liftDrag(e={}){
@@ -2289,7 +2329,6 @@
   }
   function dispatchAction(a){
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterWorkspaceGesture(()=>dispatchAction(a));
-    if(refused(a))return;
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
     if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1];
@@ -2301,7 +2340,7 @@
       throw e;
     }finally{acting=0;}
   }
-  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);if(in3D(activePane)&&Waffle3D.command(a,activePane.stage))return;
+  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);if(refused(a)||in3D(activePane)&&Waffle3D.command(a,activePane.stage))return;
     // Shift+C clears the Filter and the net highlight; Select Net picks a net when none is in scope.
     if(a==="query-clear")a="highlight-filter-clear";else if(a==="select-net")a="select-net-pick";
     if(a==="drc"||a==="erc")globalThis.WaffleAdaptiveSensors?.noteAction?.(a);
@@ -2408,7 +2447,7 @@
     case "arrange-room":case "arrange-board":case "arrange-rect":
       boardCommand(a,"WaffleArrange",(arrange,ctx)=>arrange.command(a,ctx).catch(e=>info(e.message)));break;
     case "designators-follow":designatorFollow=!designatorFollow;prefOut("pcb.designatorsFollow",designatorFollow);info(designatorFollow?"Designators follow moved and rotated parts.":"Designators stay where they are.");break;
-    case "mirror-x":case "mirror-y":mirrorCommand(a);break;
+    case "mirror-x":case "mirror-y":if(pcb())info("Mirror X/Y is for schematics. On boards, L flips a component to the other side.");else transformSheet(a);break;
     case "smart-guides":smartGuides=!smartGuides;prefOut("pcb.smartGuides",smartGuides);info(smartGuides?"Smart guides on. Hold Ctrl (⌘) while dragging to suspend them.":"Smart guides off.");break;
     case "sch-hop-overs":schObjects(a);prefOut("schematic.hopOvers",!!doc()?.hopOvers);break;
     case "sch-cross-refs":case "sch-update-cross-refs":case "sch-clear-cross-refs":globalThis.WaffleChannelTabs?.act?.(a,navHost);break;
@@ -2526,6 +2565,12 @@
     const wire=!detach&&item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
     beginMoveDrag({kind:"move",item,detach,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
   }
+  function dropSticky(){
+    const d=drag,picked=tool==="move-object";endDrag(false);
+    if(drag?.finishing)return;
+    if(picked){setTool("select");choose(d.item.id);}
+    info(d.says||(d.before?"Moved.":"Ready"));
+  }
   const gripCursor=g=>!g?"":g.v===.5?"ew-resize":g.u===.5?"ns-resize":g.u===g.v?"nwse-resize":"nesw-resize";
   function meanderGripCursor(grip){
     const f=grip?.grip?.f;
@@ -2548,7 +2593,7 @@
     if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||space){beginPan(e,false);return;}
     // Move Selection / Drag (M S, M D): the objects follow the pointer and this click places them.
-    if(drag?.sticky){const moved=!!drag.before;endDrag(false);if(!drag?.finishing)info(moved?"Moved.":"Ready");return;}
+    if(drag?.sticky){moveDrag(p,s,e);if(drag)dropSticky();return;}
     pcbEdit?.pointerDown(p);
     if(globalThis.WaffleBlocks?.canvasClick(p.map(n=>A.snap(n,A.snapStep(doc()))))){draw();return;}
     if(tool!=="select"){clickCtrl=e.ctrlKey||e.metaKey;clickTool(tool==="paste"?pastePoint(p):snapAt(p));clickCtrl=false;return;}
@@ -2573,7 +2618,7 @@
     // (unless the part is one of several selected objects, which then move together).
     const t=!onGrip&&!e.shiftKey&&e.pointerType!=="touch"?textAt(p):null;
     if(t&&!(selectedIds.size>1&&selectedIds.has(t.item.id))){
-      if(t.key){assignSelection([]);fieldSel={id:t.item.id,key:t.key};syncTools();inspect();draw();info(SF().label(t.key)+" of "+(t.item.ref||"the part")+". Drag to move it; Space rotates it.");}
+      if(t.key){assignSelection([]);fieldSel={id:t.item.id,key:t.key};syncTools();inspect();draw();info(SF().label(t.key)+" of "+(t.item.ref||"the part")+". Drag to move it."+keyHint("rotate-ccw","rotates it"));}
       else choose(t.item.id);
       drag={kind:"text",id:e.pointerId,t,item:t.item,start:s,origin:p,before:null};return;
     }
@@ -2670,9 +2715,8 @@
       const s=screen(e),p=view.screenToWorld(s);pointer=p;keyboardPoint=false;showCoords(p);pcbEdit?.pointerMove(p);if(pointerArtwork())drawPointer();return;
     }
     if(pan){movePan(e);return;}
-    const s=screen(e);let p=view.screenToWorld(s);pointer=p;keyboardPoint=false;
+    const s=screen(e),p=view.screenToWorld(s);pointer=p;keyboardPoint=false;
     showCoords(p);
-    /* chords-corner */if(drag?.corner&&drag.kind==="move"&&globalThis.WaffleAltiumTools)p=WaffleAltiumTools.constrain(drag.corner,drag.origin,p);
     if(drag?.kind==="box" && Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)drag.moved=true;
     if(drag?.kind==="copy"&&(drag.copy.plan||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3))drag.copy.move(p);
     if(drag?.kind==="meander-resize"&&(drag.moved||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
@@ -2713,35 +2757,38 @@
         setCursor("editor-hover",mg?meanderGripCursor(mg):"");
       }
     }
-    if(drag?.kind==="move"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      drag.shift=!!e.shiftKey;
-      if(!drag.before&&!liftDrag(e))return;
-      if(drag.segment){
-        const step=touchFree()?0:A.snapStep(doc());
-        drag.item.points=drag.segment.pointsAt(p,step);
-        const F=drag.segment.followers||[];for(const f of F)f.wire.points=f.session.pointsAt(p,step);
-        invalidateViews(doc(),[drag.item,...F.map(f=>f.wire)]);
-        navEmit("move-preview",drag);
-      }else{
-        const freeCards=!pcb()&&!e.shiftKey&&drag.translation.affected.length>0&&drag.translation.affected.every(x=>x.kind==="textframe"||x.kind==="image");
-        const snapGrid=freeCards?0:A.snapStep(doc()),gridStep=touchFree()||(pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid)?0:snapGrid;
-        let d=drag.anchor.map((v,k)=>A.snap(v+p[k]-drag.origin[k],gridStep)-v);
-        // Smart guides override the grid on the axis they snap; Ctrl/Cmd suspends them.
-        guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:snapGrid,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards}):null;
-        const osnap=!touchFree()&&pcbEdit&&pcb()&&!(e.ctrlKey||e.metaKey)?pcbEdit.snap([drag.anchor[0]+p[0]-drag.origin[0],drag.anchor[1]+p[1]-drag.origin[1]],{exclude:selectedIds}):null;
-        if(osnap){d=[osnap[0]-drag.anchor[0],osnap[1]-drag.anchor[1]];guideResult=null;}
-        else if(guideResult)d=guideResult.delta;
-        if(e.pointerType==="touch")drag.touchPoint=p.map((_,k)=>drag.origin[k]+d[k]);
-        const deltaMoved=!drag.lastDelta||d[0]!==drag.lastDelta[0]||d[1]!==drag.lastDelta[1];
-        if(deltaMoved){
-          if(!drag.slide)invalidateViews(doc(),drag.translation.apply(...d));drag.lastDelta=d;
-        }
-        moveReroute(drag,d);
-        if(deltaMoved||drag.reroute)navEmit("move-preview",drag);
-      }
-    }
+    if(drag?.kind==="move"){moveDrag(p,s,e);if(!drag)return;}
     pcbEdit?.pointerMove(p);
     if(pointerArtwork())drawPointer();
+  }
+  function moveDrag(p,s,e={}){
+    if(!drag.before&&Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])<=3)return;
+    /* chords-corner */if(drag.corner&&globalThis.WaffleAltiumTools)p=WaffleAltiumTools.constrain(drag.corner,drag.origin,p);
+    drag.shift=!!e.shiftKey;
+    if(!drag.before&&!liftDrag(e))return;
+    if(drag.segment){
+      const step=touchFree()?0:A.snapStep(doc());
+      drag.item.points=drag.segment.pointsAt(p,step);
+      const F=drag.segment.followers||[];for(const f of F)f.wire.points=f.session.pointsAt(p,step);
+      invalidateViews(doc(),[drag.item,...F.map(f=>f.wire)]);
+      navEmit("move-preview",drag);
+    }else{
+      const freeCards=!pcb()&&!e.shiftKey&&drag.translation.affected.length>0&&drag.translation.affected.every(x=>x.kind==="textframe"||x.kind==="image");
+      const snapGrid=freeCards?0:A.snapStep(doc()),gridStep=touchFree()||(pcbEdit&&pcb()&&!pcbEdit.snapPrefs.grid)?0:snapGrid;
+      let d=drag.anchor.map((v,k)=>A.snap(v+p[k]-drag.origin[k],gridStep)-v);
+      // Smart guides override the grid on the axis they snap; Ctrl/Cmd suspends them.
+      guideResult=guideSession&&!touchFree()?guideSession.snap([p[0]-drag.origin[0],p[1]-drag.origin[1]],{scale:view.scale(),threshold_px:6,grid:snapGrid,anchor:drag.anchor,suspend:e.ctrlKey||e.metaKey,gridOnly:!pcb()&&!freeCards}):null;
+      const osnap=!touchFree()&&pcbEdit&&pcb()&&!(e.ctrlKey||e.metaKey)?pcbEdit.snap([drag.anchor[0]+p[0]-drag.origin[0],drag.anchor[1]+p[1]-drag.origin[1]],{exclude:selectedIds}):null;
+      if(osnap){d=[osnap[0]-drag.anchor[0],osnap[1]-drag.anchor[1]];guideResult=null;}
+      else if(guideResult)d=guideResult.delta;
+      if(e.pointerType==="touch")drag.touchPoint=p.map((_,k)=>drag.origin[k]+d[k]);
+      const deltaMoved=!drag.lastDelta||d[0]!==drag.lastDelta[0]||d[1]!==drag.lastDelta[1];
+      if(deltaMoved){
+        if(!drag.slide)invalidateViews(doc(),drag.translation.apply(...d));drag.lastDelta=d;
+      }
+      moveReroute(drag,d);
+      if(deltaMoved||drag.reroute)navEmit("move-preview",drag);
+    }
   }
   function pointerArtwork(){
     return drag||paste||measureStart||movingObject||keyboardPoint||pending||chain.length||routeSession||
@@ -2850,8 +2897,12 @@
       assignSelection([...d.previous,...picked(view.enclosed(doc(),defs,boxOf(d.origin,pointer),lineOpts()))]);inspect();
     }
     if(d?.before){
+      // A sheet's move that would change which pins share a net goes back.
+      const why=!cancel&&!pcb()&&d.translation?d.translation.conflict({joins:true}):"";
+      if(!why&&!cancel&&!pcb()&&d.translation?.rerouted)d.says="Wires rerouted to keep the nets.";
+      if(why){cancel=true;d.says="Not moved: "+why+". Ctrl+drag moves objects without their wires.";}
       if(cancel){
-        if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else {d.translation.apply(0,0);d.translation.finish();}
+        if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else d.translation.restore();
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
         project=revive(d.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();
       }else{
@@ -2868,6 +2919,7 @@
           }else if(d.translation){
             if(d.translation.finish())invalidateViews(sd);
             schAuto.push(...schWireFinish(sd,d.translation.affected,true,d.beforePolys||[]));
+            d.says=[insertedText(schAuto),d.says].filter(Boolean).join(" ");
           }
           if(schAuto.length)invalidateViews(sd);
         }else if(!d.segment&&d.translation){
@@ -2890,6 +2942,7 @@
     if(d)d.preview=null;
     const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;clearCursor("editor-gesture");pcbEdit?.reset(ended!=="copy"&&pcbEdit.state.held);
     if(ended)navEmit("move-end");
+    if(d?.says)info(d.says);
     // A press that only selected (it moved nothing) leaves the tool controls to the frame, as the press did.
     if(ended==="move"&&!d.before&&!cancel){chromeTools=true;viewsLater();}else syncTools();
     draw();
@@ -3087,8 +3140,7 @@
   function executeKey(action,param=undefined,nextChord=null){
     if(drag?.finishing&&action!=="escape")return afterWorkspaceGesture(()=>executeKey(action,param,nextChord));
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())action=WaffleRouteFeel.spaceAction(action,keyEvent);
-    if(refused(action))return;
-    if(in3D(activePane)&&Waffle3D.command(action,activePane.stage,param))return;
+    if(refused(action)||in3D(activePane)&&Waffle3D.command(action,activePane.stage,param))return;
     const again=()=>executeKey(action,param,nextChord);
     if(!ready(action,again)||lazyGate(action,again,nextChord))return;
     switch(action){
@@ -3100,33 +3152,7 @@
         const scope=action==="fit-document"?"document":pcb()?"board":"objects";
         glide(()=>{view.fit(doc(),defs,scope);refScale=view.scale()||1;});draw();return;}
       case "rotate-ccw":case "rotate-cw":{
-        const step=action==="rotate-ccw"?-90:90;
-        // A moving or selected text field turns about its anchor; its part stays put (sch-fields.js).
-        if(drag?.kind==="text"&&drag.t.key||fieldSel&&!drag){const ref=drag?{id:drag.item.id,key:drag.t.key}:fieldSel;
-          if(drag?.session)drag.session.rotate(step);else edit(()=>SF().turn(doc(),defs,ref,step),undefined,[doc().items.find(i=>i.id===ref.id)]);
-          invalidateViews(doc());inspect();draw();return;}
-        if(pcb()){installPCBEdit();pcbEdit?.act(action);return;}
-        if(tool==="sch-place"&&globalThis.WaffleSchObjects?.rotate(step))draw();
-        else if(!pcb()&&tool==="select"&&selectedIds.size>1){
-          const d=doc(),targets=d.items.filter(i=>selectedIds.has(i.id)&&(i.kind==="part"||globalThis.WaffleSchObjects?.rotatable(i)));
-          if(targets.length){
-            const touched=[];
-            edit(()=>{
-              const beforePolys=schSnapshot(d,targets);
-              for(const it of targets){
-                let stepMoved;
-                if(it.kind==="part")stepMoved=A.transformPart(d,it,defs.get(it.def),{angle:((it.angle||0)+step+360)%360},undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
-                else{WaffleSchObjects.rotateItem(it,step);stepMoved=[it];}
-                touched.push(...stepMoved);
-                invalidateViews(d,stepMoved);
-              }
-              touched.push(...schWireFinish(d,touched,false,beforePolys));
-            },undefined,()=>touched);
-          }
-        }
-        else if(!pcb()&&globalThis.WaffleSchObjects?.rotatable(active())&&tool==="select"){const item=active();edit(()=>WaffleSchObjects.rotateItem(item,step),undefined,[item]);}
-        else if(pending || movingObject){ghostAngle=(ghostAngle+step+360)%360;draw();}
-        else if(active()?.kind==="part"){const item=active();if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate",()=>executeKey(action,param)))return;editTransform(item,{angle:((item.angle||0)+step+360)%360},true);}
+        if(!pcb())transformSheet(action);else {installPCBEdit();pcbEdit?.act(action);}
         return;}
       case "grid-next":{
         // G steps up through the presets of the current unit; Shift+G steps down.
@@ -3184,9 +3210,10 @@
       case "cursor-step":{
         const d=doc(),step=A.snapStep(d),flip=view.flipped?.();
         pointer=pointerHere().map((v,n)=>A.snap(v+(n||!flip?1:-1)*param[n]*d.grid,step));keyboardPoint=true;
+        if(drag?.sticky)moveDrag(pointer,view.worldToScreen(pointer));
         showCoords(pointer);
         draw();return;}
-      case "nudge":nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid);return;
+      case "nudge":nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid,true);return;
       case "place-at-pointer":{
         pointer=param??pointerHere();return clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));}
       case "select-at-pointer":assignSelection(picked(pickAt(pointerHere())));chromeLater("selection");draw();return;
@@ -3221,7 +3248,7 @@
       .catch(e=>{if(!scope.signal.aborted)info(e.message);}).finally(scope.close);
     return true;
   }
-  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>cut&&(refused("cut")||!ready("cut"))?null:WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
+  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>cut&&(refused("cut")||!ready("cut")||!deletable())?null:WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
     store:storeSelection,local:()=>clipboard,attachment:file=>placeAttachment(file,pointer,"paste"),memberFiles:rows=>globalThis.__waffleCopyNativeDocuments(rows),
     place:clip=>beginPaste(clip),report:info,context:()=>doc(),revision:()=>revision});
   const shortcuts=WaffleEditorKeys.create(executeKey,text=>{
@@ -3258,17 +3285,14 @@
     drag?.kind==="move"&&!drag.segment&&!drag.finishing);
   // Whether Rotate turns something now, or (ended) once the live operation that it ends first is over.
   function canRotate(ended){
-    if(pcb())return (carrying()||tool==="select"&&!drag&&(ended||!liveTool())&&selectedIds.size>0)&&(!pcbEdit||pcbEdit.turns());
-    if(pending||drag?.kind==="text"&&drag.t.key||fieldSel&&!drag||movingObject?.item.kind==="part"||tool==="sch-place")return true;
-    if(tool!=="select"||drag||!selectedIds.size)return false;
-    return doc().items.some(i=>selectedIds.has(i.id)&&(i.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(i)));
+    return pcb()?(carrying()||tool==="select"&&!drag&&(ended||!liveTool())&&selectedIds.size>0)&&(!pcbEdit||pcbEdit.turns()):sheetTurns();
   }
   function keyState(e){
     const docView=!!(e.target?.closest?.(".doc-view:not([hidden])")
       || (document.body.classList.contains("document-view-active") && (e.target===document.body||e.target===document.documentElement||e.target===canvas)));
     return {kind:doc().kind,documentId:current,picked:!!keyFrom&&keyFrom===WaffleEditorKeys.panelOf(e.target),
       modal:!!(modalOpen()||(pop=>!!pop&&(pop.contains(e.target)||e.target===document.body))(document.querySelector(".ui-popover[data-modal]"))),docView,docked:!!e.target.closest?.("dialog[open], .ui-tool-surface, .ui-tool-strip-lead, .ui-tool-strip-end"),canvas:!docView&&e.target===canvas,
-      interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
+      interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0||!!fieldSel,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
       get rotatable(){return canRotate();},
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky,carrying:carrying()};
   }
@@ -3353,7 +3377,7 @@
     selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
-    edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
+    edit,settle:()=>settle(),field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
@@ -3404,7 +3428,7 @@
     if(!homeFit&&!globalThis.__waffleOpeningProject)prepareWorkbench().then(()=>{inspectInBackground();syncTools();},e=>info(e.message));
   }
   function prepareWorkbench(p=project,{starterView=starter}={}){
-    const modules=["WafflePCBEdit","WaffleDock","WaffleWireEdit","WaffleTabDrop","WaffleTooltip","WaffleSurfaceMotion","WaffleExtensions"];
+    const modules=["WafflePCBEdit","WaffleDock","WaffleWireEdit","WaffleAutoWire","WaffleTabDrop","WaffleTooltip","WaffleSurfaceMotion","WaffleExtensions"];
     // A PCB can be activated synchronously from another document or a split pane.
     if(p.documents.some(d=>d.kind==="pcb"))modules.push("WaffleConnectivity");
     if(!starterView)modules.push("WaffleProjectTree");
@@ -3416,6 +3440,7 @@
     return WaffleLazy.need(modules).then(install);
   }
   const navHost={
+    setField:(...a)=>{installPCBEdit();return pcbEdit.setField(...a);},
     placing:()=>tool==="place"&&!!pending,
     // The active design canvas under a client point. An inactive split pane counts only when asked to
     // activate it, so a library drag that merely crosses a pane leaves it alone; the release activates it.

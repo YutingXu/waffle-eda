@@ -37,8 +37,7 @@ const each = (names, test) => Object.fromEntries(names.split(" ").map(name => [n
 const ALLOWED = {
   ...each("align-right align-top align-bottom align-hcenter align-vcenter distribute-v make-row make-column spacing-h-more spacing-h-less spacing-v-more spacing-v-less", two),
   ...each("selmem-add-1 selmem-add-2 selmem-add-3 selmem-add-4 selmem-add-5 selmem-add-6 selmem-add-7 selmem-add-8 selmem-add-9 nudge move-selection sch-move-detach", some),
-  ...each("rotate rotate-cw rotate-ccw", items => items.some(i => !["wire", "sheetsymbol"].includes(i.kind))),
-  ...each("object-history mirror-x mirror-y flip-side route-corridor", some),
+  ...each("rotate rotate-cw rotate-ccw object-history mirror-x mirror-y flip-side route-corridor", some),
   "bus-tune-group":items => new Set(items.filter(i => i.net && /^(?:track|via)$/.test(i.kind)).map(i => i.net)).size > 1,
   ...each("bus-reroute sch-toggle-channel-collapse", () => false), // (no bus routed, no channels)
   ...each("swap-variant swap-variant-back", part), "swap-components-origin":items => items.filter(i => i.kind === "part").length > 1,
@@ -339,6 +338,14 @@ async function moving(h) {
   assert.equal(await enabled("sch-hierarchy-down"), false);
   await click([44.45, 34.29]); await page.waitForTimeout(80);
   assert.deepEqual(await h.selection(), ["part", "sheet"]); assert.equal(await enabled("sch-hierarchy-down"), true, "the sheet symbol just clicked");
+  // A component's own text: it turns, and Delete says whose it is.
+  await page.evaluate(() => WaffleLazy.need("WaffleSchFields")); await h.select([]);
+  const spot = await page.evaluate(() => {
+    const H = WaffleNavHost; for (let x = 18; x < 34; x += .4) for (let y = 4; y < 22; y += .4) if (WaffleSchFields.pick(H.view(), H.doc(), H.defs(), [x, y], {})?.key) return [x, y];
+  });
+  await click(spot); await page.waitForTimeout(80); assert.match(await status(), /of R1\. Drag to move it/);
+  assert.equal(await enabled("rotate"), true); assert.equal(await enabled("delete"), false);
+  await page.keyboard.press("Delete"); assert.match(await status(), /^This text belongs to R1\./);
   await h.setup("pcb", PCB); await h.select([]); assert.equal(await enabled("delete-net-copper"), false);
   await page.evaluate(() => WaffleNavHost.setHighlight("A")); assert.equal(await enabled("delete-net-copper"), true, "a highlighted net");
   // A track the filter keeps out does not hide the part under it.

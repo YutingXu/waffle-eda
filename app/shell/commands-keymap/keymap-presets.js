@@ -136,7 +136,7 @@ globalThis.WaffleKeymapPresets = (() => {
     "escape-cancel":[b("F8","",{label:"Cancel"}),b("F9","",{label:"Cancel"})],"drc-next":minus("drc-next",/^F8$/),"drc-prev":minus("drc-prev",/^Shift\+F8$/),
     grid:plus("grid",b("F10","",{label:"Grid toggle"})),"zoom-in":plus("zoom-in",b("F11","",{label:"Zoom in"})),
     "zoom-out":plus("zoom-out",b("F12","",{label:"Zoom out"})),"query-panel":minus("query-panel",/^F12$/),"rename-object":minus("rename-object",/^F2$/),
-    "rotate-ccw":plus("rotate-ccw",b("Ctrl+R","rotatable && !routing",{label:"Rotate 90°"})),"rubber-stamp":[b("Mod+R","!rotatable")],
+    "rotate-ccw":plus("rotate-ccw",b("Ctrl+R","rotatable && !routing",{label:"Rotate 90°"})),"rubber-stamp":[b("Mod+R","!rotatable && !dragging")],
     "command-bar":[b("X","pcb || !placing && !dragging",{label:"x coordinates"})],deselect:[b("Mod+Shift+A")]
   };
   K.definePreset("allegro",{title:"Allegro-like",base:"altium",bindings:ALLEGRO});

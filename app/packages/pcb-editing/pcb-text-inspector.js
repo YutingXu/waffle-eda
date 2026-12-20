@@ -104,7 +104,8 @@ globalThis.WafflePCBTextInspector = (() => {
       const base = layersOf(o);
       const cur = item.layer || "Silk";
       const list = base.some(([v]) => v === cur) ? base : [...base, [cur, layerName(cur)]];
-      select("Layer", list, () => item.layer || "Silk", (it, v) => { it.layer = v; });
+      const layer = select("Layer", list, () => item.layer || "Silk", () => {});
+      layer.onchange = () => o.setField(item, "layer", layer.value);
     }
     if (p.font === "stroke") {
       const fonts = [["default", "Default"], ["sans", "Sans Serif"], ["serif", "Serif"], ["kicad", "KiCad Newstroke"]];

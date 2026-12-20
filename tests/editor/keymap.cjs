@@ -310,7 +310,7 @@ assert.equal(KM.display("Mod+Shift+Z"),"Ctrl+Shift+Z");assert.equal(KM.display("
 KM.setPlatform(true);assert.equal(KM.display("Mod+Shift+Z"),"⇧⌘Z");assert.equal(KM.display("Ctrl+M"),"⌃M");assert.equal(KM.display("Mod+Alt+S",true),"Option+Command+S");KM.setPlatform(false);
 // Hints and menus follow the live map.
 assert.equal(KM.hintFor("route","pcb"),"P, T");assert.equal(KM.hintFor("route","schematic"),"P, W");assert.equal(KM.hintFor("rules","schematic"),"D, R");
-assert.equal(KM.hintFor("undo","pcb"),"Ctrl+Z");assert.equal(KM.hintFor("shortcuts","pcb"),"Shift+F1");assert.equal(KM.hintFor("swap-components","pcb"),"T, W, S");
+assert.equal(KM.hintFor("rotate-ccw","schematic"),"Space");assert.equal(KM.hintFor("undo","pcb"),"Ctrl+Z");assert.equal(KM.hintFor("shortcuts","pcb"),"Shift+F1");assert.equal(KM.hintFor("swap-components","pcb"),"T, W, S");
 // Length tuning: T R / T I on boards; session keys only while a tuning session is live.
 assert.equal(KM.resolve("T R",pcb),"length-tune");assert.equal(KM.resolve("T I",pcb),"length-tune-pair");assert.equal(KM.resolve("T R",sch),null);
 const tuning={...pcb,tool:"length-tune",interactive:true,tuning:true};

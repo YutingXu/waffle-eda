@@ -254,7 +254,7 @@ globalThis.WaffleKeymap = (() => {
   // its object once started.
   const some=f=>f.items.length>0;
   const SELECTION={
-    some:["Select an object first.",some],
+    some:[f=>f.textOf?"This text belongs to "+f.textOf+". Drag it to move it, or hide it in Properties.":"Select an object first.",some],
     shown:["Select an object first.",f=>some(f)||f.kind!=="pcb"&&f.kind!=="schematic"],
     one:["Select one object to rename.",f=>f.items.length===1],
     several:["Select two or more objects.",f=>f.items.length>1],
@@ -272,7 +272,7 @@ globalThis.WaffleKeymap = (() => {
     checkNet:["Select an object on a net or highlight a net to run DRC.",f=>f.kind!=="pcb"||!!f.net||f.parts.some(p=>Object.values(p.pinNets||{}).some(Boolean))],
     probe:["Select a component, pin or net to cross-probe.",f=>f.parts.length>0||!!f.net],
     history:["Select a part, net or track to see its history.",f=>some(f)||!!f.highlight],
-    turn:[f=>some(f)||f.held?"Nothing here rotates.":"Select objects to rotate.",f=>f.turns],
+    turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
     flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
     mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press X or Y.",f=>f.kind!=="schematic"||some(f)||f.held],
     corridor:["Select a room's components, or one closed shape or region, to route in.",f=>f.kind!=="pcb"||some(f)||f.corridor]
@@ -864,7 +864,8 @@ globalThis.WaffleKeymap = (() => {
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
-    const s={...(IDLE[kind]||IDLE.schematic),...state};
+    // A rotate key is named beside something to rotate.
+    const s={...(IDLE[kind]||IDLE.schematic),rotatable:action.startsWith("rotate-"),...state};
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){
