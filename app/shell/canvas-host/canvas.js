@@ -1910,17 +1910,6 @@ globalThis.WaffleCanvas = (() => {
       // The editor names every item it changed in place (a live drag); the GPU scene updates exactly those.
       apply(changed,false,false,[],true);
     }
-    function connectedWires(doc,defs,item){
-      if(doc.kind!=="schematic"||item.kind!=="part")return [];
-      const found=new Set();
-      for(const pin of A.pins(item,getDef(defs,item,doc),doc.kind)){
-        const [x,y]=pin.at,eps=.0001;
-        for(const w of query(doc,defs,[x-eps,y-eps,x+eps,y+eps])){
-          if(w.kind==="wire" && (A.same(w.points[0],pin.at)||A.same(w.points.at(-1),pin.at)))found.add(w);
-        }
-      }
-      return [...found];
-    }
     function dimensions(measured){
       // The size canvas-fast.js's ResizeObserver reports (no forced layout), else measured.
       globalThis.WaffleCanvasFast?.observe(I);
@@ -2623,7 +2612,8 @@ globalThis.WaffleCanvas = (() => {
         J.strong=doc.kind==="pcb"&&(i.kind==="part"?priority>0:ownLayer===current||ownLayer==="Multi"||hitLayer===current||hitLayer==="Multi");
         return J;
       }
-      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts)); // skip: ids already offered (touch cycling)
+      // skip: ids already offered (touch cycling). only: what may be hit, such as what the selection filter lets through.
+      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts))&&(!opts.only||opts.only(i));
       // The best single hit on a board, judging the fewest objects: each object's best possible rank (its
       // layer's, or its openings') and least possible distance (to its box, less a pixel) are known before
       // it is judged, so the objects are judged best first and those that cannot beat the best found are
@@ -2801,7 +2791,7 @@ globalThis.WaffleCanvas = (() => {
         if(gesture===true&&framePending)gesture="wheel-end";
         else if(!gesture&&!framePending)globalThis.WaffleCanvasGPU?.finishMove?.(I);
       },
-      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,connectedWires,boardConnectivity,
+      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,
       pan(dx,dy){if(rotation)[dx,dy]=rotation.vector(dx,dy,true);cx-=(flipped?-dx:dx)/scale;cy-=dy/scale;},scale:()=>scale,fitScale:()=>referenceScale,
       setFlipped(v){flipped=!!v;},flipped:()=>flipped,boardStep};
   }

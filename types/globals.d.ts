@@ -127,16 +127,19 @@ interface WireStretchSession {
   points: Point[];
   spur: boolean;
   apply(start?: Point | null, end?: Point | null): Point[];
+  retract(start: Point | null | undefined, end: Point | null | undefined, far: boolean): (route: (from: Point, to: Point) => Point[] | null) => boolean;
 }
 interface SchematicAttachmentOptions {
   query?: (box: Box) => Item[];
   existingOnly?: boolean;
+  lines?: Point[];
 }
 interface SchematicAttachmentSession {
   affected: Item[];
   /** How many wires, dots and stationary branches the moving terminals meet. */
   readonly linked: number;
-  apply(targetFor: (point: Point) => Point | null | undefined): Item[] | null;
+  apply(targetFor: (point: Point) => Point | null | undefined, turn?: {pins: Point[]; step: number}): Item[] | null;
+  reroute(targetFor: (point: Point) => Point | null | undefined, route: (from: Point, to: Point) => Point[] | null, options: {only: Set<Item>; far?: boolean; reverse?: boolean}): boolean;
   finish(): boolean;
 }
 interface WaffleBoardTransform {
@@ -372,7 +375,7 @@ interface WaffleModelAPI {
   /** What a board expects: its sheets, the keys other shared boards hold, and whether it expects a part of its sheets. */
   boardExpects(project: Project, board: WaffleDocument | DocumentBase, scope?: "*" | string[]): {sheets: Set<string>; away: {links: Set<string>; refs: Set<string>} | null; print: string;
     expects(part: {link?: string; links?: readonly string[]; ref?: string}): boolean};
-  connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
+  connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, nodes?: [string, string][] | null): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
   /** An Altium sheet's name for an unnamed net from its [designator, pin] pairs (NetC1_2), or "" for other sheets. */
@@ -387,9 +390,9 @@ interface WaffleModelAPI {
   /** `wires` may also list pin tags (pinTags) to carry with their pins. avoidPinShorts defaults to true. */
   transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean; selected?: Iterable<string>}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Power ports, ports, off sheet connectors and net labels placed on one of a part's pins alone. */
-  pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[]): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
+  pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[], wired?: boolean): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Each schematic pin ("part id/number") mapped to the first pin of its net. */
-  pinGroups(items: Item[], defs: Map<string, Definition>): Map<string, string>;
+  pinGroups(items: Item[], defs: Map<string, Definition>, without?: Set<string>): Map<string, string>;
   /** True when two pinGroups results put the same pins together (a missing pin stands alone). */
   sameGroups(a: Map<string, string>, b: Map<string, string>): boolean;
   /** Number of non-zero wire arms meeting at `p` along `points`. */

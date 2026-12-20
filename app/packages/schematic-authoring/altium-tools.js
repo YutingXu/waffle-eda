@@ -98,7 +98,10 @@ globalThis.WaffleAltiumTools = (() => {
   // Only copper on the seeds' nets (and net-less copper) is considered, so a 25k-object board stays fast.
   function connection(doc, defs, seedIds, o = {}) {
     const byId = new Map(doc.items.map(i => [i.id, i])), seeds = seedIds.map(id => byId.get(id)).filter(Boolean);
-    const nets = new Set(seeds.map(i => i.net || "")), pads = padsOf(doc, defs).filter(p => nets.has(p.net) || !p.net);
+    // A part is on its pads' nets.
+    const all = padsOf(doc, defs), seedParts = new Set(seeds.filter(i => i.kind === "part").map(i => i.id));
+    const nets = new Set([...seeds.filter(i => i.kind !== "part").map(i => i.net || ""), ...all.filter(p => seedParts.has(p.part)).map(p => p.net)]);
+    const pads = all.filter(p => nets.has(p.net) || !p.net);
     const copper = doc.items.filter(i => copperItem(i) && nets.has(i.net || ""));
     const seen = new Set(), out = [], todo = [];
     const visit = c => {if (!seen.has(c.id)) {seen.add(c.id); out.push(c.id); todo.push(c);}};
@@ -137,10 +140,10 @@ globalThis.WaffleAltiumTools = (() => {
     const one = (mode, axis, gap) => mode === "none" || !mode ? {moves:[]} : mode === "distribute" ? G.distribute(doc, defs, ids, axis)
       : mode === "gap" ? G.distribute(doc, defs, ids, axis, {gap:Number(gap) || 0}) : G.align(doc, defs, ids, mode);
     const h = one(o.h, "x", o.hGap), v = one(o.v, "y", o.vGap), m = new Map();
-    for (const x of h.moves) m.set(x.id, {id:x.id, dx:x.dx, dy:0});
-    for (const y of v.moves) {const e = m.get(y.id) || {id:y.id, dx:0, dy:0}; e.dy = y.dy; m.set(y.id, e);}
+    for (const x of h.moves) m.set(x.id, {...x, dy:0});
+    for (const y of v.moves) {const e = m.get(y.id) || {...y, dx:0}; e.dy = y.dy; m.set(y.id, e);}
     const moves = [...m.values()].filter(x => Math.abs(x.dx) > 1e-12 || Math.abs(x.dy) > 1e-12), moved = new Set(moves.map(x => x.id));
-    return {moves, locked:doc.items.filter(i => i.locked === true && moved.has(i.id)).map(i => i.id)};
+    return {moves, locked:doc.items.filter(i => i.locked === true && moved.has(i.id)).map(i => i.id), labels:h.labels || v.labels};
   }
   // Average gap between neighbours along an axis (Increase / Decrease Spacing steps it by one grid).
   function currentGap(doc, defs, ids, axis) {
@@ -193,7 +196,7 @@ globalThis.WaffleAltiumTools = (() => {
     try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.");}
     finally {c.removeEventListener("pointermove", move); linePick = null; host.redraw();}
     if (!b) return;
-    const ok = new Set(host.selectableItems()), ids = touching(host.doc(), host.defs(), a, b, {tol:tolerance(), filter:i => ok.has(i)});
+    const hits = new Set(touching(host.doc(), host.defs(), a, b, {tol:tolerance()})), ids = host.picked(host.doc().items.filter(i => hits.has(i.id)));
     host.select(ids); info(plural(ids.length, "object") + " touching the line selected.");
   }
   async function selectConnection(physical) {
@@ -208,8 +211,9 @@ globalThis.WaffleAltiumTools = (() => {
       seeds = [hit.id];
     }
     const ok = new Set(host.selectableItems().map(i => i.id)), ids = connection(host.doc(), host.defs(), seeds, {physical}).filter(id => ok.has(id));
+    if (!ids.length) {info("No routed copper there."); return;}
     host.select(ids);
-    info(ids.length ? plural(ids.length, "copper object") + " selected in the " + (physical ? "physical connection" : "connection") + "." : "No routed copper there.");
+    info(plural(ids.length, "copper object") + " selected in the " + (physical ? "physical connection" : "connection") + ".");
   }
 
   // Align… : one dialog for both axes, applied as one undo step. Each axis is a section of radio rows; Space equally by
@@ -218,7 +222,6 @@ globalThis.WaffleAltiumTools = (() => {
   async function alignDialog() {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
-    if (ids.length < 2) {info("Select two or more objects to align."); return;}
     const K = await L.need("WaffleUIKit"), U = A().units, unit = host.units();
     const distribute = {value:"distribute", label:"Distribute equally", detail:"Keeps the first and last in place."};
     const group = (title, name, options, gapKey) => {
@@ -249,15 +252,19 @@ globalThis.WaffleAltiumTools = (() => {
     const d = host.doc(), defs = host.defs(), G = globalThis.WaffleGuides, locked = new Set(plan.locked || []);
     const moves = plan.moves.filter(m => !locked.has(m.id));
     if (!moves.length && !grid) {info(locked.size ? "Locked objects were kept in place." : "Nothing to move."); return 0;}
-    const v = host.view(), wires = d.kind === "schematic" && v?.connectedWires ? part => v.connectedWires(d, defs, part) : undefined;
-    let n = moves.length;
+    const query = b => host.view().query(d, defs, b), result = G.applyPlan(d, defs, {...plan, moves}, null, {query, trial:true});
+    if (moves.length && !result.moves.length) {info(G.outcome(d, result)); return 0;}
+    let n = result.moves.length, offGrid = "";
     // The plan reports the objects it moved and the wires that followed them.
     const touched = new Set();
     host.edit(() => {
-      G.applyPlan(d, defs, {moves}, wires, touched);
-      if (grid) {const g = G.alignToGrid(d, defs, host.selection().filter(id => !locked.has(id))); G.applyPlan(d, defs, g, wires, touched); n = new Set([...moves.map(m => m.id), ...g.moves.map(m => m.id)]).size;}
+      result.apply(touched);
+      if (grid) {
+        const g = G.applyPlan(d, defs, G.alignToGrid(d, defs, host.selection().filter(id => !locked.has(id))), touched, {query});
+        offGrid = g.why; n = new Set([...result.moves, ...g.moves].map(m => m.id)).size;
+      }
     }, undefined, () => [{doc:d, items:[...touched]}]);
-    info((label ? label + ": " : "") + plural(n, "object") + " moved" + (locked.size ? " (" + locked.size + " locked kept)" : "") + ".");
+    info((label ? label + ": " : "") + G.outcome(d, result, n).replace(/\.$/, "") + (locked.size ? " (" + locked.size + " locked kept)" : "") + (offGrid ? ", not all to the grid: " + offGrid : "") + ".");
     return n;
   }
   function applyAlign(o) {
@@ -267,7 +274,6 @@ globalThis.WaffleAltiumTools = (() => {
   async function spacing(axis, sign) {
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
-    if (ids.length < 2) {info("Select two or more objects."); return;}
     const gap = currentGap(d, host.defs(), ids, axis); if (gap == null) return;
     const next = Math.max(0, gap + sign * d.grid);
     applyPlan(alignPlan(d, host.defs(), ids, axis === "x" ? {h:"gap", hGap:next} : {v:"gap", vGap:next}), (sign > 0 ? "Increase " : "Decrease ") + (axis === "x" ? "horizontal" : "vertical") + " spacing");
@@ -323,7 +329,7 @@ globalThis.WaffleAltiumTools = (() => {
   }
   function moveProperties() {
     const g = host.drag?.();
-    if (!g || g.kind !== "move") return;
+    if (!g || g.kind !== "move") {info(/^(?:place|paste|move-object)$/.test(host.tool()) ? "Place it first, then edit its properties." : "This tool has no properties."); return;}
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select(host.selection(), g.item?.id);
     // (Properties follows a selection in the frame: brought up to date now, to take the focus.)

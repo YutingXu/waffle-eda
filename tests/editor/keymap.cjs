@@ -176,7 +176,9 @@ const designKeys=(k,f,s,prefix)=>s&&!s.modal&&s.target!=="form"&&(prefix==="d"&&
 const historyKey=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&k==="z"&&(f.ctrlKey!==f.metaKey)&&f.altKey&&!f.shiftKey;
 // The native View menu exposes Mod+0 in Classic too.
 const documentFitKey=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&k==="0"&&(f.ctrlKey!==f.metaKey)&&!f.altKey&&!f.shiftKey;
-const intended=(k,f,inPrefix,s,prefix)=>documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
+// New: undo, redo and zoom repeat while held.
+const heldKeys=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&!f.altKey&&f.repeat&&("zy".includes(k)&&(f.ctrlKey!==f.metaKey)||"+-".includes(k));
+const intended=(k,f,inPrefix,s,prefix)=>heldKeys(k,f,s)||documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
   (f.altKey&&!f.ctrlKey&&!f.metaKey&&k==="f")||(f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="s")||
   // New (split-follow): Ctrl/⌘+Alt+\ opens the schematic | board split (split-counterpart); the legacy handler ignored Alt chords.
   (f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="\\");
@@ -308,7 +310,7 @@ assert.equal(KM.display("Mod+Shift+Z"),"Ctrl+Shift+Z");assert.equal(KM.display("
 KM.setPlatform(true);assert.equal(KM.display("Mod+Shift+Z"),"⇧⌘Z");assert.equal(KM.display("Ctrl+M"),"⌃M");assert.equal(KM.display("Mod+Alt+S",true),"Option+Command+S");KM.setPlatform(false);
 // Hints and menus follow the live map.
 assert.equal(KM.hintFor("route","pcb"),"P, T");assert.equal(KM.hintFor("route","schematic"),"P, W");assert.equal(KM.hintFor("rules","schematic"),"D, R");
-assert.equal(KM.hintFor("undo","pcb"),"Ctrl+Z");assert.equal(KM.hintFor("shortcuts","pcb"),"Shift+F1");assert.equal(KM.hintFor("swap-components","pcb"),"T, W, S");
+assert.equal(KM.hintFor("rotate-ccw","schematic"),"Space");assert.equal(KM.hintFor("undo","pcb"),"Ctrl+Z");assert.equal(KM.hintFor("shortcuts","pcb"),"Shift+F1");assert.equal(KM.hintFor("swap-components","pcb"),"T, W, S");
 // Length tuning: T R / T I on boards; session keys only while a tuning session is live.
 assert.equal(KM.resolve("T R",pcb),"length-tune");assert.equal(KM.resolve("T I",pcb),"length-tune-pair");assert.equal(KM.resolve("T R",sch),null);
 const tuning={...pcb,tool:"length-tune",interactive:true,tuning:true};
@@ -444,6 +446,15 @@ KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.lengt
 assert.equal(KM.resolve("P",sch),"prefix","the sequence prefix hides the single key");
 KM.setBindings("toggle-units",[{key:"D"}]);assert.equal(KM.resolve("D",sch),"prefix","D U (Update PCB Document) makes D a prefix in schematics too");
 assert.equal(KM.conflicts().length,5/*D R, D S E, D K, D U, D C*/);
+// A command that acts on the selection, or turns it, says what it needs on the same row as that it edits.
+assert.deepEqual(KM.commands().filter(c=>/^(?:selection|turn)$/.test(c.edits)&&!c.needs).map(c=>c.id),[]);
+assert.ok(KM.commands().some(c=>c.edits==="selection")&&KM.commands().some(c=>c.edits==="turn"));
+// What a command needs from the selection, and how far its key reaches, are on its own row; a name nobody knows is refused.
+assert.throws(()=>KM.registerCommand({id:"test:need",title:"x",needs:"somme"}),/unknown reach or need/);
+assert.throws(()=>KM.registerCommand({id:"test:reach",title:"x",reach:"view"}),/unknown reach or need/);
+KM.registerCommand({id:"test:need",title:"x",needs:["Select a pin.",f=>f.pins>0]});
+assert.equal(KM.refusal("test:need",{pins:0}),"Select a pin.");assert.equal(KM.refusal("test:need",{pins:1}),"");KM.unregisterCommand("test:need");
+assert.equal(KM.refusal("test:need",{pins:0}),"");assert.equal(KM.refusal("delete",{items:[]}),"Select an object first.");
 KM.resetAll();assert.deepEqual(KM.conflicts(),[]);
 
 // ------------------------------------------------------------ persistence, import and export

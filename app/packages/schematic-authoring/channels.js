@@ -2389,19 +2389,11 @@ globalThis.WaffleSchChannels = (() => {
     return true;
   }
 
-  function toggleSelectedGroupCollapse() {
-    const doc = HOST?.doc?.();
-    if (!doc || doc.kind !== "schematic") return false;
-    const groups = channelGroupsOf(doc);
-    if (!groups.length) return false;
-    const sel = HOST.selection?.() || [];
-    for (const id of sel) {
-      const own = findOwner(doc, id);
-      if (own && own.group.channels.length > 1) return toggleGroupCollapse(own.group.id);
-    }
-    if (groupPopover?.groupId) return toggleGroupCollapse(groupPopover.groupId);
-    if (groups.length === 1 && groups[0].channels.length > 1) return toggleGroupCollapse(groups[0].id);
-    return false;
+  // The group Stack or expand channels acts on: a selected channel's, the open popover's, or the sheet's only one.
+  function groupToStack() {
+    const doc = HOST.doc(), groups = doc?.kind === "schematic" ? channelGroupsOf(doc) : [];
+    const own = groups.length && HOST.selection().map(id => findOwner(doc, id)?.group).find(g => g?.channels.length > 1);
+    return own ? own.id : groups.length && groupPopover?.groupId || (groups.length === 1 && groups[0].channels.length > 1 ? groups[0].id : "");
   }
 
   const FIELD_LABELS = {
@@ -2671,15 +2663,12 @@ globalThis.WaffleSchChannels = (() => {
     });
   }
 
+  // The linked channels that hold any of `targets`: their master decides what they hold.
+  const linkedOwners = (doc, targets) => doc?.channelGroups?.length ? (targets || []).map(i => findOwner(doc, i.id)).filter(own => own?.channel.role === "linked") : [];
   function guardDelete(doc, targets, opts) {
-    if (!doc || doc.kind !== "schematic" || !targets?.length || !doc.channelGroups?.length) return false;
-    const linkedOwners = [];
-    for (const item of targets) {
-      const own = findOwner(doc, item.id);
-      if (own && own.channel.role === "linked") linkedOwners.push(own);
-    }
-    if (!linkedOwners.length) return false;
-    showDeleteGuard(doc, targets, linkedOwners, opts);
+    const owners = linkedOwners(doc, targets);
+    if (!owners.length) return false;
+    showDeleteGuard(doc, targets, owners, opts);
     return true;
   }
 
@@ -3125,28 +3114,7 @@ globalThis.WaffleSchChannels = (() => {
   function install(host) {
     HOST = host;
     host.registerAction("sch-repeat-channels", () => openDialog());
-    host.registerAction("sch-toggle-channel-collapse", () => toggleSelectedGroupCollapse());
-
-    if (G.WaffleKeymap?.registerCommand) {
-      try {
-        G.WaffleKeymap.registerCommand({
-          id: "channels:repeat",
-          title: "Repeat selection as channels…",
-          category: "Edit",
-          when: "schematic",
-          action: "sch-repeat-channels",
-          defaultKeys: []
-        });
-        G.WaffleKeymap.registerCommand({
-          id: "channels:toggle-collapse",
-          title: "Stack or expand channels",
-          category: "View",
-          when: "schematic",
-          action: "sch-toggle-channel-collapse",
-          defaultKeys: []
-        });
-      } catch {}
-    }
+    host.registerAction("sch-toggle-channel-collapse", () => toggleGroupCollapse(groupToStack()));
 
     if (unbindEvents) return;
     // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
@@ -3379,11 +3347,13 @@ globalThis.WaffleSchChannels = (() => {
     relayoutGroup,
     setGroupCollapsed,
     toggleGroupCollapse,
+    groupToStack,
     hiddenItems,
     hiddenIds,
     openGroupPopover,
     managesGroup,
     repeatLabel,
+    linkedOwners,
     guardDelete,
     inspectItem,
     open: openDialog,

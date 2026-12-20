@@ -7,10 +7,10 @@ globalThis.WaffleKeymapPresets = (() => {
   const G=K.sharedGroups;
   // Commands only the Allegro-like and Modern (Mac) presets bind, registered here so the eager keymap.js stays small:
   // Save As, Done / Cancel and the command line (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
-  const NEW_COMMANDS=[["save-as","Save as…","File"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
+  const NEW_COMMANDS=[["save-as","Save as…","File","","views"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
     ["command-bar","Coordinate entry (x X Y, ix, iy)…","Edit","Coordinate entry"],
-    ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab"])];
-  for(const [id,title,category,short] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,...(short?{short}:{})});
+    ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab","views"])];
+  for(const [id,title,category,short,reach] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,reach,...(short?{short}:{})});
   {
     const L=globalThis.WaffleLazy;
     L?.register?.("WaffleCommandBar",{scripts:["packages/editor-tools/command-bar.js"]},["command-bar","escape-done","escape-cancel"]);
@@ -62,6 +62,8 @@ globalThis.WaffleKeymapPresets = (() => {
       "move-object":[b("M","!placing")],deselect:[],measure:[b("Mod+Shift+M")],"measure-primitives":[],fit:[b("Home")],"fit-objects":[b("Mod+Home")],
       "zoom-in":[b("+")],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
       "grid-next":[b("N","!routing")],"grid-prev":[b("Shift+N","!routing")],"grid-picker":[],"toggle-units":[b("Mod+U")],
+      // KiCad flips with F; Classic's L stays while something is on the cursor.
+      "flip-side":[...CLASSIC.filter(r=>r[1]==="flip-side").map(([key,,when])=>b(key,when)),b("F","pcb && !view3d && (selection || carrying)")],
       "swap-components":[b("Alt+S"),b("Mod+Alt+S")],cheatsheet:[b("Mod+?"),b("Mod+Shift+/")],unrouted:[],"goto-object":[],"goto-location":[],"command-palette":[b("Mod+Shift+P"),b("F1")]
     }});
   // VS Code-like: VS Code meanings everywhere, built on the Altium-style default (which already has
@@ -134,7 +136,7 @@ globalThis.WaffleKeymapPresets = (() => {
     "escape-cancel":[b("F8","",{label:"Cancel"}),b("F9","",{label:"Cancel"})],"drc-next":minus("drc-next",/^F8$/),"drc-prev":minus("drc-prev",/^Shift\+F8$/),
     grid:plus("grid",b("F10","",{label:"Grid toggle"})),"zoom-in":plus("zoom-in",b("F11","",{label:"Zoom in"})),
     "zoom-out":plus("zoom-out",b("F12","",{label:"Zoom out"})),"query-panel":minus("query-panel",/^F12$/),"rename-object":minus("rename-object",/^F2$/),
-    "rotate-ccw":plus("rotate-ccw",b("Ctrl+R","rotatable && !routing",{label:"Rotate 90°"})),"rubber-stamp":[b("Mod+R","!rotatable")],
+    "rotate-ccw":plus("rotate-ccw",b("Ctrl+R","rotatable && !routing",{label:"Rotate 90°"})),"rubber-stamp":[b("Mod+R","!rotatable && !dragging")],
     "command-bar":[b("X","pcb || !placing && !dragging",{label:"x coordinates"})],deselect:[b("Mod+Shift+A")]
   };
   K.definePreset("allegro",{title:"Allegro-like",base:"altium",bindings:ALLEGRO});
@@ -216,7 +218,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Tab","tool-properties","canvas && canProperties"],
     ["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],["3","length-gap-down","tuning"],["4","length-gap-up","tuning"],
     [",","length-miter-down","tuning"],[".","length-miter-up","tuning"],["Tab","length-properties","tuning"],["[","length-rounding-down","tuning"],["]","length-rounding-up","tuning"],
-    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky) && !canProperties && !tuning"],
+    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky || placing) && !canProperties && !tuning"],
     // Arrows nudge the selection (Figma), step the cursor while placing, and pan the view otherwise. Space held pans (Figma).
     ...["left","right","up","down"].flatMap(d=>{const A=d[0].toUpperCase()+d.slice(1);
       return [[A,"nudge-"+d,"canvas && "+SEL],["Shift+"+A,"nudge-"+d+"-10","canvas && "+SEL],[A,"cursor-"+d,"canvas && placing"],["Shift+"+A,"cursor-"+d+"-10","canvas && placing"],

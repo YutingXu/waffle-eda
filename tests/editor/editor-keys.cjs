@@ -78,6 +78,16 @@ for(const [k,fl] of [["z",mod],["z",{...mod,shiftKey:true}],["p",{}],["g",{}],["
   assert.equal(key(k,fl,docView).defaultPrevented,undefined,`canvas shortcut ${k} stays blocked in docView`);
 }
 assert.equal(events.length,blockedBefore,"no canvas editing actions fire in docView");
+// A control in a docked panel: Delete and Cut say they leave the drawing alone, unless the panel has just selected the object.
+// Properties shows the selection, so its keys are the drawing's; keys that only show or find work in every panel.
+const inPanel=id=>{const n={closest:q=>q.startsWith("[data-dock-panel]")&&(id!=="properties"||!q.includes(":not"))?n:null};return n;};
+const listed={...pcb,canvas:false,selected:true},nets=inPanel("nets");
+assert.equal(WaffleEditorKeys.panelOf(nets),nets);assert.equal(WaffleEditorKeys.panelOf(inPanel("properties")),null);
+key("Delete",{},listed,nets);assert.equal(last(),"drawing-only");
+key("x",mod,listed,nets);assert.equal(last(),"drawing-only");
+key("Delete",{},{...listed,picked:true},nets);assert.equal(last(),"delete");
+key("Delete",{},listed,inPanel("properties"));assert.equal(last(),"delete");
+key("s",mod,listed,nets);assert.equal(last(),"save");
 console.log("PASS schematic and PCB command sequences, context precedence, rotation, routing, forms, dialogs, modifiers, docView isolation and repeat keys.");
 
 async function editor(){

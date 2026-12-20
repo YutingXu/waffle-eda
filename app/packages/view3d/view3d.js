@@ -990,7 +990,7 @@ void main(){
     }
     function attachEdit(E) {
       if (editCtrl || v.closed || !E?.attach) return editCtrl;
-      editCtrl = E.attach({ctx, canvas, scene: () => scene, camera: () => cam, selected: () => selected,
+      editCtrl = E.attach({ctx, canvas, scene: () => scene, camera: () => cam, selected: selection,
         select: ids => { if (ctx.select) ctx.select(ids); else { selected = new Set(ids); } syncSelection(); colorsDirty = true; invalidate(); },
         pickAt, rayAt, visibleInst, clipObj: () => { const c = clipPlane(); return c ? {n: c.slice(0, 3), d: c[3]} : null; },
         isFolded: () => fold.t > 0, isPreview: () => !!preview, displayUnit,
@@ -1602,6 +1602,8 @@ void main(){
       if (sig === selSig) return false;
       selSig = sig; selected = new Set(ids); colorsDirty = true; invalidate(); return true;
     }
+    // What is selected now: the editor may have changed it since the last frame.
+    function selection() { syncSelection(); return selected; }
     let measureAlt = false, snapCache = null;
     const displayUnit = () => {
       const raw = typeof ctx.units === "function" ? ctx.units() : ctx.units ?? projectOf()?.units;
@@ -1710,7 +1712,7 @@ void main(){
     function clickSelect(x, y, additive) {
       const h = pickAt(x, y, false).inst, id = h?.id, press = !id ? [] : ctx.pick ? ctx.pick(id) : [id];
       let ids = press;
-      if (additive) { ids = new Set(selected); for (const i of press) if (selected.has(id)) ids.delete(i); else ids.add(i); ids = [...ids]; }
+      if (additive) { ids = new Set(selection()); const drop = ids.has(id); for (const i of press) if (drop) ids.delete(i); else ids.add(i); ids = [...ids]; }
       if (ctx.select) ctx.select(ids);
       else { selected = new Set(ids); }
       syncSelection(); colorsDirty = true; invalidate();
@@ -2000,6 +2002,7 @@ void main(){
     function command(a, param) {
       if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.("The 3D view is still opening."), true);
       if (EDIT.test(a)) {
+        if (ctx.refused(a)) return true;
         const ctrl = attachEdit(globalThis.WaffleView3DEdit);
         if (ctrl) ctrl.command(a, param); else ensureEdit().then(c => c?.command(a, param));
         return true;

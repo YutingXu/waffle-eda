@@ -323,7 +323,7 @@ globalThis.WaffleSwap = (() => {
     const {docs,items}=targets(doc,defs,part,opts),edit=retarget(docs,defs,items,target,opts.keepValue!==true);
     if(edit.error)return fail(edit.error);
     return {ok:true,action:"library",ops:edit.ops,wires:edit.wires,addDefs:[],def:target.id,
-      message:part.ref+": "+from.name+" → "+target.name+"."};
+      message:[...new Set(items.map(i=>i.ref))].join(", ")+": "+from.name+" → "+target.name+"."};
   }
 
   // ------------------------------------------------------------ apply
@@ -367,14 +367,14 @@ globalThis.WaffleSwap = (() => {
   function run(action,ctx){
     const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection();
     const parts=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
-    const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[];ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched);ctx.info(plan.message);return true;};
+    const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
+      ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched);ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":""));return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
-    if(!parts.length){ctx.info("Select a component first.");return false;}
     const part=parts[0],same=parts.map(p=>p.id);
     if(action==="swap-variant"||action==="swap-variant-back"){
       const next=nextVariant(doc,defs,part.id,action==="swap-variant-back"?-1:1);
-      if(!next){ctx.info("No other sizes of "+fpName(defs.get(part.def))+" for "+part.ref+". Use Choose footprint variant… for other footprints.");return false;}
+      if(!next){ctx.info("No other sizes of "+fpName(defs.get(part.def))+" for "+part.ref+". Use Change footprint… for other footprints.");return false;}
       return commit(planVariant(doc,defs,part.id,next,{project,ids:same}));
     }
     if(action==="swap-variant-pick"){
@@ -384,10 +384,11 @@ globalThis.WaffleSwap = (() => {
         id=>commit(planVariant(doc,defs,part.id,id,{project,ids:same})),{verb:"Use footprint"});
     }
     if(action==="swap-library"){
+      const also=targets(doc,defs,part,{ids:same}).items.length-1;
       const list=libraryCandidates(doc,defs,part.id);
       if(!list.length){ctx.info("No library parts with "+terminals(defs.get(part.def),doc.kind).length+" pins.");return false;}
-      return pick("Replace "+part.ref,list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
-        id=>commit(planLibrary(doc,defs,part.id,id,{project})),{verb:"Replace",icon:"chip"});
+      return pick("Replace "+part.ref+(also?" and "+also+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
+        id=>commit(planLibrary(doc,defs,part.id,id,{project,ids:same})),{verb:"Replace",icon:"chip"});
     }
     return false;
   }

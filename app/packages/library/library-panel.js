@@ -2263,16 +2263,6 @@ globalThis.WaffleLibrary = (() => {
     if (panel?.selected && panel.source === "project" && panel.node && !panel.node.hidden) return p.library.find(x => x.id === panel.selected) || null;
     return null;
   }
-  // Commands (palette and default keys) registered once the keymap is up.
-  function registerCommands() {
-    const K = globalThis.WaffleKeymap;
-    if (!K?.registerCommand || registerCommands.done) return;
-    registerCommands.done = true;
-    const cmds = [["library-panel", "Library panel", "Window", "T L"], ["library-workspace", "Library workspace tab", "Window", null], ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
-      ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y"],
-      ["library-sources", "Library sources (.atrlib files)…", "Tools", null]];
-    for (const [id, title, category, key] of cmds) try { K.registerCommand({id: "library:" + id, title, category, action: id, defaultKeys: key ? [key] : []}); } catch {}
-  }
   if (globalThis.WaffleLazy?.register) {
     WaffleLazy.register("WaffleLibraryView", {
       scripts: ["packages/library/library-workspace.js"],
@@ -2286,13 +2276,9 @@ globalThis.WaffleLibrary = (() => {
       globalThis.WaffleLazy?.need?.("WaffleLibraryView").then(v => v.open(), e => host.info?.(e.message));
     });
   });
-  if (globalThis.document) {
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", registerCommands, {once: true});
-    else setTimeout(registerCommands, 0);
-  }
 
   return Object.freeze({ELECTRICAL, electricalCode, setPinElectrical, inferElectrical, parseTable, pinsFromTable, tableFromPins, symbolFromPins, symbolFromGates, buildSymbol, symbolModel, symbolForFootprint,
     createFootprint, createSymbol, gateLetter, scrub, defHash, kiCadCredit, portableSource, portableDefinition, libraryFile, readLibraryFile, compareLands, landChanges, sourceChanges, modelChange, diffDefs, libraryRefFor, fromLibrary, sameLibrary, addFromLibrary, libraryStatus, checkUpdate, updateFromLibrary, saveToLibrary, sourceStore,
     pinGeometry, checkFootprint, validateDef, usage, duplicate, remove, rewire, updateParts, replaceDef, similar, search, facts, uniqueName,
-    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor, registerCommands});
+    ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor});
 })();

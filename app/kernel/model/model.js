@@ -1217,11 +1217,13 @@ globalThis.Waffle = (() => {
     return (map && nets?.()?.[map]?.get(item.id)) || item.net || "";
   }
   // Wires connect at terminals and explicit junctions. A bare crossing joins neither net.
-  function connectivity(doc, defs) {
+  // A nodes array collects [key, root] for each pin ("part/number"), net label, power port, port and off-sheet
+  // connector (its ID) and sheet or harness entry ("symbol/index"); equal roots share a net.
+  function connectivity(doc, defs, nodes = null) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "compute");
-    return span ? span.run(buildConnectivity, doc, defs) : buildConnectivity(doc, defs);
+    return span ? span.run(buildConnectivity, doc, defs, nodes) : buildConnectivity(doc, defs, nodes);
   }
-  function buildConnectivity(doc, defs) {
+  function buildConnectivity(doc, defs, nodes) {
     const parent = new Map(), coords = new Map(), contacts = [], names = [], tags = [], wires=[], entryNodes = new Set();
     function node(p) {const k=pointKey(p); if(!parent.has(k)){parent.set(k,k);coords.set(k,p);} return k;}
     function root(k) {let r=k;while(parent.get(r)!==r)r=parent.get(r);while(k!==r){const next=parent.get(k);parent.set(k,r);k=next;}return r;}
@@ -1237,7 +1239,7 @@ globalThis.Waffle = (() => {
       if (i.kind==="junction") tags.push([node([i.x,i.y]),i.id]);
       if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) {const k=node([i.x,i.y]);if(i.text)names.push([k,i.text]);tags.push([k,i.id]);}
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
-      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);if(name)names.push([k,name]);else entryNodes.add(k);}
+      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [n,[p,name]] of WaffleSchObjects.netSources(i).entries()) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);else nodes?.push([i.id+"/"+n,k]);if(name)names.push([k,name]);else entryNodes.add(k);}
     }
     // Index connection locations by axis for the common orthogonal case.
     const rows=new Map(),cols=new Map();
@@ -1281,6 +1283,13 @@ globalThis.Waffle = (() => {
     }
     // byTag: the net each net tag and junction is on (a tag in a name conflict reads the name its net took).
     for(const [k,id] of tags){const name=rootNet.get(root(k));if(name)byTag.set(id,name);}
+    if(nodes){
+      const dots=new Set(doc.items.filter(i=>i.kind==="junction").map(i=>i.id));
+      for(const [k,id] of tags)if(!dots.has(id))nodes.push([id,k]);
+      for(const c of contacts)nodes.push([c.i.id+"/"+c.pin.number,c.key]);
+      for(const [k,name] of names)nodes.push(["="+name,k]);
+      for(const n of nodes)n[1]=root(n[1]);
+    }
     return {byPin,byWire,byTag,wireGroup,nets,autoNames};
   }
   function sheetEntry(project, doc, defs, host) {
@@ -1340,11 +1349,11 @@ globalThis.Waffle = (() => {
     function lead(p, q, target, stop) {
       const bend = elbow(p, q, target, stop);
       // A turn can put another pin between the moved end and the fixed span.
-      const crosses = c => turn.pins.some(pin => !same(pin, start) && !same(pin, end) && !same(pin, stop) &&
-        (onWireSpan(pin, target, c) || onWireSpan(pin, c, stop)));
+      const crosses = c => turn.pins.some(pin => (onWireSpan(pin, target, c) || onWireSpan(pin, c, stop)) &&
+        !same(pin, start) && !same(pin, end) && !same(pin, stop));
       if (!turn || !crosses(bend)) return [bend];
       // An L-shaped lead turns at its other corner instead.
-      const other = [target[0] + stop[0] - bend[0], target[1] + stop[1] - bend[1]];
+      const other = bend[0] === stop[0] ? [target[0], stop[1]] : [stop[0], target[1]];
       if (!same(bend, stop)) return [crosses(other) ? bend : other];
       const across = Math.abs(p[1] - q[1]) < .0001 ? 1 : 0, along = 1 - across;
       const offset = Math.sign(stop[along] - p[along]) * turn.step;
@@ -1389,6 +1398,39 @@ globalThis.Waffle = (() => {
       wire.points = copyWirePoints(path);
       restoreWireStretch(wire, path === base ? undefined : {base, path:copyWirePoints(path), spur});
       return wire.points;
+    },
+    // Cuts the wire back to the authored part between its stops and unmoved ends (`far`), or to the corners
+    // beside the moved ends, and returns the step that joins those ends to it again by `route(from, to)`: false
+    // when that finds no way.
+    retract(start, end, far) {
+      start ??= points[0]; end ??= points.at(-1);
+      const last = base.length - 1, along = p => {
+        for (let n = 1; n <= last; n++) if (nearSegment(p, base[n - 1], base[n]) < wireContactTolerance)
+          return n - 1 + Math.hypot(p[0] - base[n - 1][0], p[1] - base[n - 1][1]) / (Math.hypot(base[n][0] - base[n - 1][0], base[n][1] - base[n - 1][1]) || 1);
+        return 0;
+      };
+      const held = stops.map(along), moveStart = !same(base[0], start), moveEnd = !same(base[last], end);
+      if (!moveStart) held.push(0);
+      if (!moveEnd) held.push(last);
+      if (!far && last > 1) held.push(1, last - 1);
+      held.sort((a, b) => a - b);
+      const on = t => {
+        const n = Math.min(Math.floor(t), last - 1), k = t - n;
+        return [0, 1].map(c => +(base[n][c] + (base[n + 1][c] - base[n][c]) * k).toFixed(6));
+      };
+      const core = held.length ? [on(held[0]), ...base.filter((_, n) => n > held[0] && n < held.at(-1)), on(held.at(-1))] : [start, start];
+      wire.points = copyWirePoints(core);
+      return route => {
+        const legs = !held.length ? [[start, end]] : [moveStart && [start, core[0]], moveEnd && [core.at(-1), end]];
+        const [head, tail] = legs.map(leg => leg ? route(...leg) : []);
+        if (!head || legs[1] && !tail) return false;
+        let path = held.length ? [...head, ...core, ...tail] : head;
+        path = path.filter((p, n) => !n || !same(p, path[n - 1]));
+        if (path.length === 1) path.push(path[0]);
+        wire.points = copyWirePoints(path);
+        restoreWireStretch(wire, {base, path, spur});
+        return true;
+      };
     }};
   }
   // Capture the local electrical contacts before moving a symbol. Current vertices, pins,
@@ -1500,9 +1542,10 @@ globalThis.Waffle = (() => {
     }
     for (const p of offBase) if (reached.has(pointKey(p))) stops.delete(pointKey(p));
   }
+  // `lines`: the points where buses and signal harnesses meet what moves; those lines follow as wires do.
   /** @param {SchematicAttachmentOptions & {junctionCopies?: Map<string, JunctionItem>}} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
-    const {query, existingOnly = false, junctionCopies} = options;
+    const {query, existingOnly = false, junctionCopies, lines = []} = options;
     const routed = new Map(), dots = [], branches = [], implicits = [];
     /** @param {number[]} box */
     const around = ([x0, y0, x1, y1]) => {
@@ -1549,6 +1592,14 @@ globalThis.Waffle = (() => {
         }
       }
     }
+    for (const at of lines) for (const line of around([...at, ...at])) {
+      if (line.kind !== "bus" && line.kind !== "signalharness" || !stationary(line)) continue;
+      const arms = wireArms(at, line.points), end = [0, line.points.length - 1].findIndex(n => same(line.points[n], at));
+      if (arms === 1 && end >= 0) {
+        if (!routed.has(line)) routed.set(line, {wire:line, ends:[null, null]});
+        routed.get(line).ends[end] = at;
+      } else if (arms && !existingOnly) branches.push({at, fixed:at, incident:[line]});
+    }
     for (const r of routed.values()) {
       const points = r.wire.points, stops = new Map();
       const add = p => {
@@ -1564,7 +1615,7 @@ globalThis.Waffle = (() => {
           if (old && !routed.has(item) && !isZeroLengthWire(item) && overlaps(item)) localWires.push(item);
           wireVertices(item.points).forEach(add);
           for (const p of wireVertices(points)) if (onWirePath(p, item.points)) add(p);
-        } else of(item).forEach(add);
+        } else (r.wire.kind === "wire" ? of(item) : item.points || globalThis.WaffleSchObjects?.hotspots(item).concat([[item.x, item.y]]) || []).forEach(add);
       }
       filterBridgedStops(r.wire, stops, localWires);
       r.session = wireStretch(r.wire, [...stops.values()]);
@@ -1590,7 +1641,7 @@ globalThis.Waffle = (() => {
         const needsLead = dest && !same(dest, at) && !incident.some(w => onWirePath(dest, w.points));
         if (needsLead && !branch.wire) {
           const paint = incident[0]?.schPaint;
-          const wire = {id:id(), kind:"wire", points:[fixed, fixed], ...(paint && {schPaint:{...paint}})};
+          const wire = {id:id(), kind:incident[0]?.kind || "wire", points:[fixed, fixed], ...(paint && {schPaint:{...paint}})};
           branch.wire = wire;
           branch.session = wireStretch(wire, [], {spur:true});
           doc.items.push(wire); affected.push(wire);
@@ -1599,6 +1650,13 @@ globalThis.Waffle = (() => {
         branch.session?.apply(null, needsLead ? dest : null);
       }
       return structural ? null : affected;
+    },
+    // Routes the follower wires in `only` afresh, one after another; false at the first that finds no way.
+    reroute(targetFor, route, {only, far = false, reverse = false}) {
+      const legs = [...[...routed.values()].map(r => ({...r, ends:r.ends.map(end => end && targetFor(end))})),
+        ...branches.filter(b => b.wire).map(b => ({wire:b.wire, session:b.session, ends:[null, targetFor(b.at)]}))]
+        .filter(r => only.has(r.wire)).map(r => r.session.retract(...r.ends, far));
+      return (reverse ? legs.reverse() : legs).every(leg => leg(route));
     }, finish() {
       const collapsed = new Set();
       for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
@@ -1610,21 +1668,26 @@ globalThis.Waffle = (() => {
       return !!collapsed.size;
     }};
   }
-  // Power ports, ports, off sheet connectors, net labels and directives alone on a part's pin turn with it.
+  // Power ports, ports, off sheet connectors, net labels and directives alone on a part's pin turn with it. wired:true
+  // also takes those that share the pin only with each other and with wires that end there.
   const tagKinds = new Set([...netTagKinds, "directive"]);
-  function pinTags(doc, defs, item, selected = new Set([item.id]), query) {
+  function pinTags(doc, defs, item, selected = new Set([item.id]), query, wired = false) {
     const ε = wireContactTolerance, out = [];
     for (const {at} of pins(item, defs.get(item.def), "schematic")) {
       const near = query ? query([at[0] - ε, at[1] - ε, at[0] + ε, at[1] + ε]) : doc.items;
       const on = o => o.kind === "wire" ? onWirePath(at, o.points) : terminalContacts(o, defs).some(p => same(p, at));
-      for (const t of near) if (tagKinds.has(t.kind) && !t.locked && !selected.has(t.id) && !out.includes(t) && on(t) && !near.some(o => o !== t && o !== item && !isImplicitWire(o) && on(o))) out.push(t);
+      const leaves = o => wired && (tagKinds.has(o.kind) || o.kind === "junction" || o.kind === "wire" && wireArms(at, o.points) === 1);
+      for (const t of near) if (tagKinds.has(t.kind) && !t.locked && !selected.has(t.id) && !out.includes(t) && on(t) && !near.some(o => o !== t && o !== item && !isImplicitWire(o) && !leaves(o) && on(o))) out.push(t);
     }
     return out;
   }
-  // The schematic's pins grouped by net: pin -> the first pin of its net (a pin on no net stands alone).
-  function pinGroups(items, defs) {
-    const c = connectivity({kind:"schematic", items}, defs), nets = new Map(), out = new Map();
-    for (const [pin, net] of c.byPin) {if (!nets.has(net)) nets.set(net, []); nets.get(net).push(pin);}
+  // What shares a net on a schematic, over the pins, everything that names or leads a net and the names themselves
+  // ("=SDA"), which lead on to other sheets (connectivity's nodes), except the keys in `without`: key -> the first
+  // key of its net.
+  function pinGroups(items, defs, without = new Set()) {
+    const nodes = [], nets = new Map(), out = new Map();
+    connectivity({kind:"schematic", items}, defs, nodes);
+    for (const [key, net] of nodes) if (!without.has(key)) {if (!nets.has(net)) nets.set(net, []); nets.get(net).push(key);}
     for (const group of nets.values()) {group.sort(); for (const pin of group) out.set(pin, group[0]);}
     return out;
   }
@@ -1669,7 +1732,7 @@ globalThis.Waffle = (() => {
     Object.assign(item, change);
     const after = pins(item, def, doc.kind);
     const moved = new Map(before.map((p, i) => [pointKey(p.at), after[i].at]));
-    const turn = turns ? {pins: [...moved.values()], step: Math.max(doc.grid || 1.27, 1.27) * 2} : undefined;
+    const turn = avoidPinShorts ? {pins: [...moved.values()], step: Math.max(doc.grid || 1.27, 1.27) * 2} : undefined;
     const carry = t => {const to = moved.get(pointKey([t.x, t.y])); return to && !same(to, [t.x, t.y]) && ([t.x, t.y] = to);};
     // Some callers supply detached wire copies or an explicit subset, e.g. a mirror
     // operation that transforms the selection's own wires separately. Those wires keep

@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-328 of 516 commands have a default key.
+328 of 519 commands have a default key.
 
 ### File
 
@@ -139,8 +139,8 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Deselect all | `X` `A` | Not on schematics or not placing, not dragging |
 | Delete selection | `Backspace` | Not placing, something selected |
 |  | `Delete` | Not placing, something selected |
-| Mirror horizontally (X) | `X` | On schematics, either while placing or while dragging |
-| Mirror vertically (Y) | `Y` | On schematics, either while placing or while dragging |
+| Mirror horizontally | `X` | On schematics, either while placing or while dragging |
+| Mirror vertically | `Y` | On schematics, either while placing or while dragging |
 | Find in project… | `Mod+F` | Always |
 | Find and replace text… | `Ctrl+H` | On schematics |
 |  | `Mod+Shift+F` | Always |
@@ -183,7 +183,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Swap selected components | `T` `W` `S` | Always |
 |  | `Mod+Alt+S` | Always |
 | Cycle footprint variant | `Alt+F` | Always |
-| Choose footprint variant… | `T` `W` `F` | Always |
+| Change footprint… | `T` `W` `F` | Always |
 |  | `Alt+Shift+F` | Always |
 | Replace with library part… | `T` `W` `L` | Always |
 | Nudge selection left | `Mod+Left` | Canvas focused, something selected |
@@ -217,7 +217,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Align objects… | `E` `G` `A` | Always |
 |  | `A` `A` | On schematics |
 | Corner mode while moving | `Shift+Space` | Either while dragging or while objects follow the pointer, not routing, nothing to rotate |
-| Properties of the moving object | `Tab` | Canvas focused, either while dragging or while objects follow the pointer, tool has no properties, not tuning |
+| Properties of the moving object | `Tab` | Canvas focused, either while dragging or while objects follow the pointer or while placing, tool has no properties, not tuning |
 | Store selection in memory 1 | `Mod+1` | Always |
 | Add selection to memory 1 | `Mod+Shift+1` | Always |
 | Recall selection memory 1 (twice: fly to it) | `Alt+1` | Always |
@@ -818,7 +818,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (190). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (191). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -852,6 +852,8 @@ Only the commands this preset changes are listed (190). Everything else is as in
 | Distribute vertically | `Ctrl+Shift+V` | Not on boards, something selected |
 | Align to grid | `Ctrl+Shift+D` | Something selected |
 | Lasso select | `S` `L` | Not placing |
+| Flip to other side | `L` | On boards, either while moving or placing objects or in 3D view and something selected |
+|  | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
 | Nudge selection left | `Ctrl+Left` | Canvas focused, something selected |
@@ -1167,7 +1169,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Undo | `F7` | Not routing |
 |  | `Mod+Z` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
-| Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate |
+| Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate, not dragging |
 | Rotate anticlockwise | `Ctrl+R` | Selection can rotate, not routing |
 |  | `Space` | Selection can rotate, not routing |
 | Rename designator or net | — | |
@@ -1245,8 +1247,8 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | --- | --- | --- |
 | Select all | `Mod+A` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
-| Mirror horizontally (X) | `Shift+H` | On schematics, either something selected or while placing or while dragging |
-| Mirror vertically (Y) | `Shift+V` | On schematics, either something selected or while placing or while dragging |
+| Mirror horizontally | `Shift+H` | On schematics, either something selected or while placing or while dragging |
+| Mirror vertically | `Shift+V` | On schematics, either something selected or while placing or while dragging |
 | Find and replace text… | `Mod+Shift+F` | Always |
 | Paste special… | `Mod+Shift+V` | Always |
 | Rubber stamp (paste until Escape) | — | |
@@ -1273,7 +1275,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Break union | `Mod+Shift+G` | On boards, something selected |
 | Swap selected components | — | |
 | Cycle footprint variant | — | |
-| Choose footprint variant… | — | |
+| Change footprint… | — | |
 | Replace with library part… | — | |
 | Nudge selection left | `Left` | Canvas focused, something selected, not placing |
 | Nudge selection right | `Right` | Canvas focused, something selected, not placing |

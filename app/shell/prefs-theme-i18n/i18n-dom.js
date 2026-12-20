@@ -70,14 +70,12 @@ globalThis.WaffleI18nDOM = (() => {
   const ORDER = ["status", "shell", "menu", "common"];
   // Status-bar labels that eager modules build at run time: matched whole against these English
   // templates ({name} matches any text and is carried over), so English loads no table.
-  const PATTERNS = ["status.units_mm_aria", "status.units_mil_aria", "status.units_mm_title", "status.units_mil_title", "status.drc_off",
+  const PATTERNS = ["status.units_mm_aria", "status.units_mil_aria", "status.drc_off",
     "status.drc_count", "status.drc_count_one", "status.drc_count_ms", "status.drc_count_ms_one", "status.split_close", "status.split_right",
     "status.split_close_key", "status.split_right_key"];
   g.WaffleI18n?.define?.({
     "status.units_mm_aria": "Units mm, switch to mil",
     "status.units_mil_aria": "Units mil, switch to mm",
-    "status.units_mm_title": "Units: millimetres. Click or press Q for mil.",
-    "status.units_mil_title": "Units: mils. Click or press Q for mm.",
     "status.drc_off": "Online DRC is off. Click to run the design rule check.",
     "status.drc_count": "{count} rule violations on this board. Click to run the full design rule check.",
     "status.drc_count_one": "{count} rule violation on this board. Click to run the full design rule check.",

@@ -243,40 +243,72 @@ globalThis.WaffleKeymap = (() => {
   // A command with `focus` (registerCommand) belongs to one focused list, such as the Library's:
   // its context gains `focus == <name>`, the editor never dispatches it, and that list runs it
   // through focusBinding(). Its single keys may reuse editor keys without a conflict.
-  const nudge=(d,v,n)=>({action:d,param:v.map(x=>x*n),repeatable:true,edits:d==="nudge"?"selection":undefined});
+  // reach: the furthest place from the drawing where the command's key still works (WaffleEditorKeys finds the place the
+  // keyboard is in); a list unless stated. Delete stops at the drawing: in a list it would remove what the list does not show.
+  const REACH=Object.fromEntries(["drawing","lists","tools","views","fields","dialogs"].map((name,i)=>[name,i]));
   // edits: what the command changes at once, for the editor to end a live operation first (editor.js ready): the
   // selection, a turn (of the selection, or of what is being moved), the document as it stands, or a document setting such as the grid.
+  // needs: what the command needs from the selection, by name here or, in a module, as such a pair: [what to say otherwise,
+  // the test of the editor's selectionFacts]. It is the one answer to "can it act now", asked by the menu bar, the toolbars,
+  // the context menu, the palette and the command itself (editor.js act). A command without it needs nothing, or asks for
+  // its object once started.
+  const some=f=>f.items.length>0;
+  const SELECTION={
+    some:[f=>f.textOf?"This text belongs to "+f.textOf+". Drag it to move it, or hide it in Properties.":"Select an object first.",some],
+    shown:["Select an object first.",f=>some(f)||f.kind!=="pcb"&&f.kind!=="schematic"],
+    one:["Select one object to rename.",f=>f.items.length===1],
+    several:["Select two or more objects.",f=>f.items.length>1],
+    part:["Select a component first.",f=>f.parts.length>0],
+    parts:["Select two or more components to swap.",f=>f.parts.length>1],
+    designators:["Select components to place their designators, or nothing to place every designator.",f=>!some(f)||f.parts.length>0],
+    sheetSymbol:["Select a sheet symbol, or double-click one.",f=>f.primary?.kind==="sheetsymbol"],
+    pour:["Select a polygon pour first.",f=>f.pours.length>0],
+    samePours:["Select two or more polygon pours on the same layer and net.",f=>f.pours.length>1&&f.pours.every(p=>p.layer===f.pours[0].layer&&(p.net||"")===(f.pours[0].net||""))],
+    union:["The selection has no union.",f=>[...f.unions].some(Boolean)],
+    unionAndMore:["Select a union member and the objects to add.",f=>f.unions.size>1],
+    lengths:["Select tracks or lines to measure their length.",f=>f.kind==="pcb"&&f.items.some(i=>(i.kind==="track"||i.kind==="graphic")&&i.points&&!i.fill&&!i.dimension)],
+    net:["Select an object on a net first.",f=>!!f.net],
+    boardNet:["Select a track or via on a net first.",f=>f.kind!=="pcb"||!!f.net],
+    checkNet:["Select an object on a net or highlight a net to run DRC.",f=>f.kind!=="pcb"||!!f.net||f.parts.some(p=>Object.values(p.pinNets||{}).some(Boolean))],
+    probe:["Select a component, pin or net to cross-probe.",f=>f.parts.length>0||!!f.net],
+    history:["Select a part, net or track to see its history.",f=>some(f)||!!f.highlight],
+    turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
+    flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
+    mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press X or Y.",f=>f.kind!=="schematic"||some(f)||f.held],
+    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>f.kind!=="pcb"||some(f)||f.corridor]
+  };
+  const nudge=(d,v,n)=>({action:d,param:v.map(x=>x*n),repeatable:true,...(d==="nudge"?{edits:"selection",needs:"some"}:{})});
   const BUILTIN=[
-    ["new","New project…","File"],["open","Open…","File"],["import-altium","Import Altium project or document…","File"],["import-report","Import report","Reports"],["save","Save project","File",{inForms:true}],["close-project","Close project","File"],
-    ["fab","Fabrication outputs…","File"],["output-jobs","Release…","File"],["gerber-viewer","Gerber viewer","File"],["gerber-overlay","Gerber overlay","View",{when:"pcb"}],["gerber-diff","Compare Gerbers","Project"],["print","Print…","File"],["export-pdf","Export PDF…","File"],["export","Export design…","File"],["export-altium","Export Altium project (ASCII, preview)…","File"],["export-schlib","Export Altium symbol library (.SchLib)…","File"],["export-pcblib","Export Altium footprint library (.PcbLib)…","File"],["export-kicad-sym","Export KiCad symbol library (.kicad_sym)…","File"],["export-kicad-mod","Export KiCad footprint library (.kicad_mod)…","File"],
-    ["undo","Undo","Edit"],["redo","Redo","Edit"],["cut","Cut","Edit",{edits:"selection"}],["copy","Copy","Edit"],["paste","Paste","Edit"],
-    ["duplicate","Duplicate","Edit",{edits:"selection"}],["select-all","Select all","Edit"],["deselect","Deselect all","Edit"],
-    ["delete","Delete selection","Edit",{edits:"selection"}],["rotate","Rotate selection","Edit",{edits:"turn"}],
-    ["mirror-x","Mirror horizontally (X)","Edit",{when:"schematic",short:"Mirror X",edits:"turn"}],["mirror-y","Mirror vertically (Y)","Edit",{when:"schematic",short:"Mirror Y",edits:"turn"}],
-    ["find","Find in project…","Edit",{short:"Find",palette:"find"}],["search","Quick search…","View",{short:"Quick search",palette:""}],["find-text","Find text…","Edit",{when:"schematic"}],["find-replace","Find and replace text…","Edit"],["paste-special","Paste special…","Edit"],["paste-array","Paste array…","Edit"],
+    ["new","New project…","File",{reach:"views"}],["open","Open…","File",{reach:"views"}],["import-altium","Import Altium project or document…","File"],["import-report","Import report","Reports"],["save","Save project","File",{reach:"fields"}],["close-project","Close project","File"],
+    ["fab","Fabrication outputs…","File"],["output-jobs","Release…","File"],["gerber-viewer","Gerber viewer","File"],["gerber-overlay","Gerber overlay","View",{when:"pcb"}],["gerber-diff","Compare Gerbers","Project"],["print","Print…","File",{reach:"dialogs"}],["export-pdf","Export PDF…","File",{reach:"dialogs"}],["export","Export design…","File"],["export-altium","Export Altium project (ASCII, preview)…","File"],["export-schlib","Export Altium symbol library (.SchLib)…","File"],["export-pcblib","Export Altium footprint library (.PcbLib)…","File"],["export-kicad-sym","Export KiCad symbol library (.kicad_sym)…","File"],["export-kicad-mod","Export KiCad footprint library (.kicad_mod)…","File"],
+    ["undo","Undo","Edit",{repeatable:true,reach:"tools"}],["redo","Redo","Edit",{repeatable:true,reach:"tools"}],["cut","Cut","Edit",{edits:"selection",needs:"some",reach:"drawing"}],["copy","Copy","Edit",{needs:"some"}],["paste","Paste","Edit"],
+    ["duplicate","Duplicate","Edit",{edits:"selection",needs:"some"}],["select-all","Select all","Edit"],["deselect","Deselect all","Edit"],
+    ["delete","Delete selection","Edit",{edits:"selection",needs:"some",reach:"drawing"}],["rotate","Rotate selection","Edit",{edits:"turn",needs:"turn"}],
+    ["mirror-x","Mirror horizontally","Edit",{when:"schematic",short:"Mirror X",edits:"turn",needs:"mirror"}],["mirror-y","Mirror vertically","Edit",{when:"schematic",short:"Mirror Y",edits:"turn",needs:"mirror"}],
+    ["find","Find in project…","Edit",{short:"Find",palette:"find"}],["search","Quick search…","View",{short:"Quick search",palette:"",reach:"views"}],["find-text","Find text…","Edit",{when:"schematic"}],["find-replace","Find and replace text…","Edit"],["paste-special","Paste special…","Edit"],["paste-array","Paste array…","Edit"],
     ["rubber-stamp","Rubber stamp (paste until Escape)","Edit"],["clipboard-picker","Clipboard history (paste an earlier copy)…","Edit",{short:"Clipboard history"}],["sch-auto-increment","Toggle auto-increment on placement","Place",{when:"schematic"}],
-    ["rotate-ccw","Rotate anticlockwise","Edit",{edits:"turn"}],["rotate-cw","Rotate clockwise","Edit",{edits:"turn"}],
+    ["rotate-ccw","Rotate anticlockwise","Edit",{edits:"turn",needs:"turn"}],["rotate-cw","Rotate clockwise","Edit",{edits:"turn",needs:"turn"}],
     ["move-object","Move object","Edit"],
-    ["align-left","Align left","Edit",{edits:"selection"}],["align-right","Align right","Edit",{edits:"selection"}],["align-top","Align top","Edit",{edits:"selection"}],["align-bottom","Align bottom","Edit",{edits:"selection"}],
-    ["align-hcenter","Align horizontal centres","Edit",{edits:"selection"}],["align-vcenter","Align vertical centres","Edit",{edits:"selection"}],
-    ["distribute-h","Distribute horizontally","Edit",{edits:"selection"}],["distribute-v","Distribute vertically","Edit",{edits:"selection"}],["align-grid","Align to grid","Edit",{edits:"selection"}],
-    ["make-row","Make row at pitch…","Edit",{edits:"selection"}],["make-column","Make column at pitch…","Edit",{edits:"selection"}],
+    ["align-left","Align left","Edit",{edits:"selection",needs:"several"}],["align-right","Align right","Edit",{edits:"selection",needs:"several"}],["align-top","Align top","Edit",{edits:"selection",needs:"several"}],["align-bottom","Align bottom","Edit",{edits:"selection",needs:"several"}],
+    ["align-hcenter","Align horizontal centres","Edit",{edits:"selection",needs:"several"}],["align-vcenter","Align vertical centres","Edit",{edits:"selection",needs:"several"}],
+    ["distribute-h","Distribute horizontally","Edit",{edits:"selection",needs:"several"}],["distribute-v","Distribute vertically","Edit",{edits:"selection",needs:"several"}],["align-grid","Align to grid","Edit",{edits:"selection",needs:"some"}],
+    ["make-row","Make row at pitch…","Edit",{edits:"selection",needs:"several"}],["make-column","Make column at pitch…","Edit",{edits:"selection",needs:"several"}],
     ["lasso-select","Lasso select","Edit",{short:"Lasso"}],["pin-swap","Interactive pin/gate swap","Tools",{when:"pcb",short:"Pin swap"}],
     ["gate-swap","Interactive gate (part) swap","Tools",{when:"pcb",short:"Gate swap"}],["swap-optimise","Automatic net/pin optimiser…","Tools",{when:"pcb",short:"Pin optimiser"}],
-    ["flip-side","Flip to other side","Edit",{when:"pcb",short:"Flip side",edits:"turn"}],["find-similar","Find similar objects…","Edit",{when:"pcb || schematic"}],
-    ["lock","Lock selection","Edit",{when:"pcb",edits:"selection"}],["unlock","Unlock selection","Edit",{when:"pcb",edits:"selection"}],
-    ["union-create","Create union from selection","Edit",{when:"pcb",edits:"selection"}],["union-add","Add selection to union","Edit",{when:"pcb",edits:"selection"}],["union-break","Break union","Edit",{when:"pcb",edits:"selection"}],
+    ["flip-side","Flip to other side","Edit",{when:"pcb",short:"Flip side",edits:"turn",needs:"flip"}],["find-similar","Find similar objects…","Edit",{when:"pcb || schematic",needs:"some"}],
+    ["lock","Lock selection","Edit",{when:"pcb",edits:"selection",needs:"some"}],["unlock","Unlock selection","Edit",{when:"pcb",edits:"selection",needs:"some"}],
+    ["union-create","Create union from selection","Edit",{when:"pcb",edits:"selection",needs:"several"}],["union-add","Add selection to union","Edit",{when:"pcb",edits:"selection",needs:"unionAndMore"}],["union-break","Break union","Edit",{when:"pcb",edits:"selection",needs:"union"}],
     ["flip-board","Flip board view","View",{when:"pcb",short:"Flip board"}],["hud","Toggle heads-up display","View",{when:"pcb"}],
     ["snap-object","Toggle object snap","View",{when:"pcb"}],["snap-options","Snap options…","View",{when:"pcb"}],["customise-active-bar","Customise active bar…","View"],["customise-status-bar","Customise status bar…","View"],
-    ["symbol-wizard","Symbol wizard (from a pin table)…","Tools",{short:"Symbol wizard"}],["teardrops","Teardrops…","Tools",{when:"pcb",short:"Teardrops",edits:"document"}],["autoplace-proposal","Auto place (proposal)…","Tools",{when:"pcb",short:"Auto place"}],["plan-power-planes","Plan power planes…","Tools",{when:"pcb",short:"Power planes"}],["pdn-analysis","PDN analyser (DC voltage drop, current density)…","Tools",{when:"pcb",short:"PDN analyser"}],["calculators","Calculators (track width, via, impedance, E-series …)","Tools",{short:"Calculators"}],["pour-manager","Polygon pour manager (pours panel)","Design",{when:"pcb",short:"Pours"}],
+    ["symbol-wizard","Symbol wizard (from a pin table)…","Tools",{short:"Symbol wizard"}],["teardrops","Teardrops…","Tools",{when:"pcb",short:"Teardrops",edits:"document"}],["arrange-rect","Arrange within rectangle","Tools",{when:"pcb",needs:"part"}],["autoplace-proposal","Auto place (proposal)…","Tools",{when:"pcb",short:"Auto place"}],["plan-power-planes","Plan power planes…","Tools",{when:"pcb",short:"Power planes"}],["pdn-analysis","PDN analyser (DC voltage drop, current density)…","Tools",{when:"pcb",short:"PDN analyser"}],["calculators","Calculators (track width, via, impedance, E-series …)","Tools",{short:"Calculators"}],["pour-manager","Polygon pour manager (pours panel)","Design",{when:"pcb",short:"Pours"}],
     ["smart-guides","Toggle smart guides","View"],
-    ["designators-place","Auto-place designators","Tools",{when:"pcb",edits:"document"}],["designators-follow","Designators follow moved parts","Tools",{when:"pcb"}],["split-wire","Split wire","Edit",{when:"schematic"}],["escape","Cancel / end current stage","Edit"],
-    ["swap-components","Swap selected components","Edit",{short:"Swap components",edits:"selection"}],
-    ["swap-components-origin","Swap selected components by origin","Edit",{short:"Swap by origin",edits:"selection"}],
-    ["swap-variant","Cycle footprint variant","Edit",{short:"Next footprint variant",edits:"selection"}],
-    ["swap-variant-back","Cycle footprint variant backwards","Edit",{short:"Previous footprint variant",edits:"selection"}],
-    ["swap-variant-pick","Choose footprint variant…","Edit",{short:"Footprint variant",edits:"selection"}],
-    ["swap-library","Replace with library part…","Edit",{short:"Library part",edits:"selection"}],
+    ["designators-place","Auto-place designators","Tools",{when:"pcb",edits:"document",needs:"designators"}],["designators-follow","Designators follow moved parts","Tools",{when:"pcb"}],["split-wire","Split wire","Edit",{when:"schematic"}],["escape","Cancel / end current stage","Edit"],
+    ["swap-components","Swap selected components","Edit",{short:"Swap components",edits:"selection",needs:"parts"}],
+    ["swap-components-origin","Swap selected components by origin","Edit",{short:"Swap by origin",edits:"selection",needs:"parts"}],
+    ["swap-variant","Cycle footprint variant","Edit",{short:"Next footprint variant",edits:"selection",needs:"part"}],
+    ["swap-variant-back","Cycle footprint variant backwards","Edit",{short:"Previous footprint variant",edits:"selection",needs:"part"}],
+    ["swap-variant-pick","Change footprint…","Edit",{short:"Footprint variant",edits:"selection",needs:"part"}],
+    ["swap-library","Replace with library part…","Edit",{short:"Library part",edits:"selection",needs:"part"}],
     ["nudge-left","Nudge selection left","Edit",nudge("nudge",[-1,0],1)],["nudge-right","Nudge selection right","Edit",nudge("nudge",[1,0],1)],
     ["nudge-up","Nudge selection up","Edit",nudge("nudge",[0,-1],1)],["nudge-down","Nudge selection down","Edit",nudge("nudge",[0,1],1)],
     ["nudge-left-10","Nudge selection left ×10","Edit",nudge("nudge",[-1,0],10)],["nudge-right-10","Nudge selection right ×10","Edit",nudge("nudge",[1,0],10)],
@@ -296,7 +328,7 @@ globalThis.WaffleKeymap = (() => {
     ["sch-arc","Draw arc","Place",{when:"schematic",short:"Arc"}],["sch-polygon","Draw polygon","Place",{when:"schematic",short:"Polygon"}],
     ["sch-image","Place image…","Place",{when:"schematic",short:"Image"}],
     ["sch-hierarchy-up","Up hierarchy (parent sheet)","Tools",{when:"schematic",short:"Up hierarchy"}],
-    ["sch-hierarchy-down","Down hierarchy (child sheet)","Tools",{when:"schematic",short:"Down hierarchy"}],
+    ["sch-hierarchy-down","Down hierarchy (child sheet)","Tools",{when:"schematic",short:"Down hierarchy",needs:"sheetSymbol"}],
     ["sch-sync-entries","Synchronise sheet entries and ports…","Design",{when:"schematic"}],
     ["sch-hop-overs","Toggle hop-over wire crossings","View",{when:"schematic",edits:"setting"}],
     ["route-diffpair","Interactive differential pair routing","Place",{when:"pcb",short:"Differential pair"}],
@@ -311,7 +343,7 @@ globalThis.WaffleKeymap = (() => {
     ["pcb-dim-linear","Place linear dimension","Place",{when:"pcb",short:"Linear"}],["pcb-dim-aligned","Place aligned dimension","Place",{when:"pcb",short:"Aligned"}],
     ["pcb-dim-radial","Place radial dimension","Place",{when:"pcb",short:"Radial"}],["pcb-dim-angular","Place angular dimension","Place",{when:"pcb",short:"Angular"}],
     ["measure-primitives","Measure primitives (edge-to-edge clearance)","Reports",{when:"pcb",short:"Measure primitives"}],
-    ["measure-selected","Measure selected objects","Reports",{when:"pcb"}],
+    ["measure-selected","Measure selected objects","Reports",{when:"pcb",needs:"lengths"}],
     ["board-edit-vertices","Edit board shape vertices","Design",{when:"pcb",short:"Edit board shape"}],
     ["board-cutouts","Board cutouts…","Design",{when:"pcb",short:"Board cutouts"}],
     ["board-cutout-rect","Place rectangular board cutout","Design",{when:"pcb",short:"Rectangular cutout"}],
@@ -352,14 +384,14 @@ globalThis.WaffleKeymap = (() => {
     ["route-tabs","Add T tabs (tabbed routing)","Routing",{when:"pcb",edits:"document"}],
     ["route-tabs-trapezoid","Add trapezoid tabs (tabbed routing)","Routing",{when:"pcb",edits:"document"}],
     ["drag-reroute-toggle","Toggle re-route on component drag","Routing",{when:"pcb"}],
-    ["route-corridor","Toggle routing inside a room or closed shape","Routing",{when:"pcb",short:"Route in corridor"}],
+    ["route-corridor","Toggle routing inside a room or closed shape","Routing",{when:"pcb",short:"Route in corridor",needs:"corridor"}],
     ["place-at-pointer","Place at cursor","Cursor"],["select-at-pointer","Select at cursor","Cursor"],
     ["cursor-left","Step cursor left","Cursor",nudge("cursor-step",[-1,0],1)],["cursor-right","Step cursor right","Cursor",nudge("cursor-step",[1,0],1)],
     ["cursor-up","Step cursor up","Cursor",nudge("cursor-step",[0,-1],1)],["cursor-down","Step cursor down","Cursor",nudge("cursor-step",[0,1],1)],
     ["cursor-left-10","Step cursor left ×10","Cursor",nudge("cursor-step",[-1,0],10)],["cursor-right-10","Step cursor right ×10","Cursor",nudge("cursor-step",[1,0],10)],
     ["cursor-up-10","Step cursor up ×10","Cursor",nudge("cursor-step",[0,-1],10)],["cursor-down-10","Step cursor down ×10","Cursor",nudge("cursor-step",[0,1],10)],
     ["fit","Fit design","View"],["fit-objects","Fit objects","View",{titles:{pcb:"Fit board"}}],["fit-document","Fit document","View",{nativeKey:"0"}],
-    ["zoom-in","Zoom in","View"],["zoom-out","Zoom out","View"],
+    ["zoom-in","Zoom in","View",{repeatable:true}],["zoom-out","Zoom out","View",{repeatable:true}],
     ["zoom-in-pointer","Zoom in at cursor","View",{action:"zoom-at",param:1.25,repeatable:true}],
     ["zoom-out-pointer","Zoom out at cursor","View",{action:"zoom-at",param:1/1.25,repeatable:true}],
     ["zoom-in-pointer-fine","Zoom in at cursor (fine)","View",{action:"zoom-at",param:1.1,repeatable:true}],
@@ -371,31 +403,31 @@ globalThis.WaffleKeymap = (() => {
     ["layer-controls","Layer controls","View",{when:"pcb"}],["view-config","View configuration…","View",{when:"pcb"}],["view-planning","Board planning mode","View",{when:"pcb"}],["view-2d","2D layout mode","View",{when:"pcb"}],["view-3d","3D layout mode","View",{when:"pcb"}],
     ["view3d-top","3D: view from top","View",{when:"pcb"}],["view3d-bottom","3D: view from bottom","View",{when:"pcb"}],["view3d-flip","3D: flip board","View",{when:"pcb"}],
     ["layer-mode","Cycle single-layer view","View",{when:"pcb"}],["unrouted","Show unrouted connections","View"],
-    ["insert-palette","Insert or search…","Place",{palette:"insert"}],
-    ["command-palette","Show all commands (quick search)","View",{inForms:true,short:"Quick search",palette:"command"}],
-    ["goto-object","Jump to object…","View",{short:"Object",palette:"@"}],["goto-location","Jump to location…","View",{short:"Location",palette:":"}],
+    ["insert-palette","Insert or search…","Place",{palette:"insert",reach:"views"}],
+    ["command-palette","Show all commands (quick search)","View",{short:"Quick search",palette:"command",reach:"fields"}],
+    ["goto-object","Jump to object…","View",{short:"Object",palette:"@",reach:"views"}],["goto-location","Jump to location…","View",{short:"Location",palette:":"}],
     ["net-colours","Net colour override","View",{when:"pcb"}],
-    ["cross-probe","Cross probe to the other document","Tools"],["cross-select","Cross select mode","Tools"],["context-menu","Object context menu","Edit"],
-    ["select-net","Select net","Edit"],["highlight-net","Highlight net","View"],["net-properties","Net properties","View"],["delete-net-copper","Delete net copper (un-route net)","Routing",{when:"pcb",edits:"document"}],
+    ["cross-probe","Cross probe to the other document","Tools",{needs:"probe"}],["cross-select","Cross select mode","Tools"],["context-menu","Object context menu","Edit"],
+    ["select-net","Select net","Edit"],["highlight-net","Highlight net","View",{needs:"net"}],["net-properties","Net properties","View",{needs:"net"}],["delete-net-copper","Delete net copper (un-route net)","Routing",{when:"pcb",edits:"document",needs:"boardNet"}],
     // Altium muscle memory (altium-keys.js and editor.js): layer stepping, preset choosers, pick tools, Un-Route scopes.
     ["layer-next","Next layer","View",{when:"pcb",short:"Next layer"}],["layer-prev","Previous layer","View",{when:"pcb",short:"Previous layer"}],
     ["layer-signal-next","Next signal layer","View",{when:"pcb",short:"Next signal layer"}],
     ["route-width-pick","Choose track width…","Routing",{when:"pcb",short:"Track width"}],["route-via-pick","Choose via size…","Routing",{when:"pcb",short:"Via size"}],
     ["delete-pick","Delete objects by clicking","Edit",{short:"Delete"}],
     ["select-inside","Select inside area","Edit",{short:"Inside area"}],["select-outside","Select outside area","Edit",{short:"Outside area"}],
-    ["move-selection","Move selection","Edit",{short:"Move selection"}],["drag-object","Drag object","Edit",{short:"Drag"}],
+    ["move-selection","Move selection","Edit",{short:"Move selection",needs:"some"}],["drag-object","Drag object","Edit",{short:"Drag"}],
     ["unroute-all","Un-route all","Routing",{when:"pcb",short:"All",edits:"document"}],["unroute-connection","Un-route connection","Routing",{when:"pcb",short:"Connection",edits:"document"}],
     ["unroute-component","Un-route component","Routing",{when:"pcb",short:"Component",edits:"document"}],["unroute-room","Un-route room","Routing",{when:"pcb",short:"Room",edits:"document"}],
     // Altium chords part 2 (altium-tools.js), split-pane focus (split-tabs.js) and Design › Simulate (sim-menu.js).
     ["select-touching","Select touching line","Edit",{short:"Touching line"}],["select-connection","Select connection","Edit",{when:"pcb",short:"Connection"}],
-    ["select-physical","Select physical connection","Edit",{when:"pcb",short:"Physical connection"}],["align-dialog","Align objects…","Edit",{short:"Align…",edits:"selection"}],
-    ["spacing-h-more","Increase horizontal spacing","Edit",{when:"pcb",edits:"selection"}],["spacing-h-less","Decrease horizontal spacing","Edit",{when:"pcb",edits:"selection"}],
-    ["spacing-v-more","Increase vertical spacing","Edit",{when:"pcb",edits:"selection"}],["spacing-v-less","Decrease vertical spacing","Edit",{when:"pcb",edits:"selection"}],
+    ["select-physical","Select physical connection","Edit",{when:"pcb",short:"Physical connection"}],["align-dialog","Align objects…","Edit",{short:"Align…",edits:"selection",needs:"several"}],
+    ["spacing-h-more","Increase horizontal spacing","Edit",{when:"pcb",edits:"selection",needs:"several"}],["spacing-h-less","Decrease horizontal spacing","Edit",{when:"pcb",edits:"selection",needs:"several"}],
+    ["spacing-v-more","Increase vertical spacing","Edit",{when:"pcb",edits:"selection",needs:"several"}],["spacing-v-less","Decrease vertical spacing","Edit",{when:"pcb",edits:"selection",needs:"several"}],
     ["autoroute-room","Auto route room…","Routing",{when:"pcb",short:"Room",edits:"document"}],
     ["move-corner-mode","Corner mode while moving","Edit"],["move-properties","Properties of the moving object","Edit"],
-    ["focus-pane-next","Focus next pane","Window"],["focus-pane-prev","Focus previous pane","Window"],["focus-pane-other","Focus other pane (cycle)","Window"],
-    ["focus-part-next","Focus next part (side bars, panes, bottom panel)","Window",{inForms:true,short:"Next part"}],["focus-part-prev","Focus previous part","Window",{inForms:true,short:"Previous part"}],
-    ["move-panel","Move panel…","Window"],["zen-mode","Zen mode (maximise the canvas)","Window",{short:"Zen mode"}],
+    ["focus-pane-next","Focus next pane","Window",{reach:"views"}],["focus-pane-prev","Focus previous pane","Window",{reach:"views"}],["focus-pane-other","Focus other pane (cycle)","Window",{reach:"views"}],
+    ["focus-part-next","Focus next part (side bars, panes, bottom panel)","Window",{short:"Next part",reach:"fields"}],["focus-part-prev","Focus previous part","Window",{short:"Previous part",reach:"fields"}],
+    ["move-panel","Move panel…","Window"],["zen-mode","Zen mode (maximise the canvas)","Window",{short:"Zen mode",reach:"views"}],
     ["layout-save","Save current layout…","Window"],["layout-manage","Manage layouts…","Window"],["layout-default","Layout: Default","Window"],
     ["layout-schematic","Layout: Schematic capture","Window"],["layout-pcb","Layout: PCB routing","Window"],["layout-review","Layout: Review","Window"],
     ["layout-auto","Switch layout by document kind","Window"],
@@ -405,50 +437,61 @@ globalThis.WaffleKeymap = (() => {
     ["autoroute-connection","Auto route connection…","Routing",{when:"pcb",short:"Connection",edits:"document"}],["autoroute-component","Auto route component…","Routing",{when:"pcb",short:"Component",edits:"document"}],
     ["autoroute-area","Auto route area…","Routing",{when:"pcb",short:"Area",edits:"document"}],["fanout","Fanout…","Routing",{when:"pcb",short:"Fanout",edits:"document"}],
     ["whats-new","What's new","Help"],["component-classes","Component classes…","Design",{when:"pcb"}],
-    ["drc-online","Online DRC","Tools",{when:"pcb"}],["drc-check-net","Run DRC on net","Tools",{when:"pcb"}],["drc-clear","Clear DRC markers","Tools",{when:"pcb"}],["drc-next","Next violation","Tools",{short:"Next violation"}],["drc-prev","Previous violation","Tools",{short:"Previous violation"}],["insights-panel","List design insights","Tools"],["insights-next","Next design insight","Tools",{short:"Next insight"}],["insights-prev","Previous design insight","Tools",{short:"Previous insight"}],["insights-markers","Show design insights","View"],
+    ["drc-online","Online DRC","Tools",{when:"pcb"}],["drc-check-net","Run DRC on net","Tools",{when:"pcb",needs:"checkNet"}],["drc-clear","Clear DRC markers","Tools",{when:"pcb"}],["drc-next","Next violation","Tools",{short:"Next violation"}],["drc-prev","Previous violation","Tools",{short:"Previous violation"}],["insights-panel","List design insights","Tools"],["insights-next","Next design insight","Tools",{short:"Next insight"}],["insights-prev","Previous design insight","Tools",{short:"Previous insight"}],["insights-markers","Show design insights","View"],
     ["nets-panel","Nets panel","Window"],["signals-panel","Signals panel","Window"],["navigator-panel","Navigator panel","Window"],["comments-panel","Comments panel","Window"],["clipboard-panel","Clipboard panel","Window"],["history-panel","History panel (undo steps, local history)","Window"],["comments-show","Show comment pins","View"],["query-panel","Filter panel (query)","Window"],["design-query-panel","Query panel","Window"],["query-clear","Clear filter and net highlight","View"],["layer-sets","Layer sets…","View",{when:"pcb"}],["pcb-list","List panel (SCH list / PCB list)","Window"],
-    ["split-toggle","Split editor / close split","Window"],["split-right","Split right","Window"],["split-down","Split down","Window"],
-    ["split-close","Close split","Window"],["split-counterpart","Split with counterpart (board or schematic)","Window",{titles:{pcb:"Split with schematic",schematic:"Split with board"},short:"Split with counterpart"}],["split-follow","Follow selection in the other pane","Window",{short:"Follow"}],["toggle-left","Projects panel","Window"],["toggle-right","Properties panel","Window"],["components-panel","Components panel","Window"],["messages","Messages panel","Window"],
+    ["split-toggle","Split editor / close split","Window",{reach:"views"}],["split-right","Split right","Window"],["split-down","Split down","Window"],
+    ["split-close","Close split","Window",{reach:"views"}],["split-counterpart","Split with counterpart (board or schematic)","Window",{titles:{pcb:"Split with schematic",schematic:"Split with board"},short:"Split with counterpart",reach:"views"}],["split-follow","Follow selection in the other pane","Window",{short:"Follow"}],["toggle-left","Projects panel","Window",{reach:"views"}],["toggle-right","Properties panel","Window",{reach:"views"}],["components-panel","Components panel","Window"],["messages","Messages panel","Window",{reach:"views"}],
     ["rules","Design rules…","Design",{short:"Design rules"}],["stackup","Layer stack manager…","Design"],
-    ["drc","Design rule check…","Tools"],["repour","Repour all polygons","Tools",{when:"pcb",short:"Repour all",edits:"document"}],["polygon-slice","Slice polygon pour","Tools",{when:"pcb",short:"Slice polygon"}],["polygon-combine","Combine selected polygons","Tools",{when:"pcb",short:"Combine polygons",edits:"selection"}],["polygon-subtract","Subtract polygons from selected","Tools",{when:"pcb",short:"Subtract polygons",edits:"document"}],["annotate","Annotate schematics…","Tools"],["annotate-quiet","Annotate schematics quietly","Tools",{when:"schematic",short:"Annotate quietly",edits:"document"}],["annotate-force","Force annotate all schematics","Tools",{when:"schematic",short:"Force annotate",edits:"document"}],["annotate-reset","Reset schematic designators","Tools",{when:"schematic",short:"Reset designators",edits:"document"}],["keyboard-shortcuts","Keyboard shortcuts…","Tools"],
+    ["drc","Design rule check…","Tools"],["repour","Repour all polygons","Tools",{when:"pcb",short:"Repour all",edits:"document"}],["repour-selected","Repour selected polygons","Tools",{when:"pcb",short:"Repour selected",needs:"pour"}],["polygon-slice","Slice polygon pour","Tools",{when:"pcb",short:"Slice polygon"}],["polygon-combine","Combine selected polygons","Tools",{when:"pcb",short:"Combine polygons",edits:"selection",needs:"samePours"}],["polygon-subtract","Subtract polygons from selected","Tools",{when:"pcb",short:"Subtract polygons",edits:"document",needs:"pour"}],["annotate","Annotate schematics…","Tools"],["annotate-quiet","Annotate schematics quietly","Tools",{when:"schematic",short:"Annotate quietly",edits:"document"}],["annotate-force","Force annotate all schematics","Tools",{when:"schematic",short:"Force annotate",edits:"document"}],["annotate-reset","Reset schematic designators","Tools",{when:"schematic",short:"Reset designators",edits:"document"}],["keyboard-shortcuts","Keyboard shortcuts…","Tools",{reach:"views"}],
     ["compile","Validate project (compile)","Project"],["erc","Error reporting options…","Project"],["add-schematic","Add schematic sheet…","Project"],
     ["add-pcb","Add PCB layout…","Project"],["add-existing","Add existing document to project…","Project"],["rename-document","Rename document…","Project"],["eco","Update PCB document (ECO)…","Project",{short:"Update PCB"}],["eco-reverse","Update schematics from PCB…","Project",{short:"Update schematics"}],
-    ["compare","Change table…","Project"],["revisions","Board revisions…","Project"],["revision-release","Release revision…","Project"],["revision-new","Start a new revision…","Project"],["revision-compare","Compare with a revision…","Project"],["review-changes","Changes since last save","Project"],["compare-branches","Compare branches…","Project"],["changes-since-opened","What changed since I last opened","Project"],["project-history","Project history","Project"],["file-history","File history","Project"],["object-history","Show history of this object","Project"],["merge-conflicts","Resolve merge conflicts…","Project"],["merge-files","Merge three files…","Project"],["git-merge-driver","Set up Git merge driver…","Project"],["diff-compare","Compare…","Project"],["diff-compare-with","Compare with…","Project"],["comment-add","Add comment","Project"],["comment-add-area","Add area comment","Project"],["comment-mode","Annotate mode (comment on objects and areas)","Project",{short:"Annotate"}],["symbols","Symbol preferences…","Project"],["blocks","Layout blocks…","Project"],
-    ["history","History","Project"],["history-object","History of selected object","Project",{action:"object-history"}],
+    ["compare","Change table…","Project"],["revisions","Board revisions…","Project"],["revision-release","Release revision…","Project"],["revision-new","Start a new revision…","Project"],["revision-compare","Compare with a revision…","Project"],["review-changes","Changes since last save","Project"],["compare-branches","Compare branches…","Project"],["changes-since-opened","What changed since I last opened","Project"],["project-history","Project history","Project"],["file-history","File history","Project"],["object-history","Show history of this object","Project",{needs:"history"}],["merge-conflicts","Resolve merge conflicts…","Project"],["merge-files","Merge three files…","Project"],["git-merge-driver","Set up Git merge driver…","Project"],["diff-compare","Compare…","Project"],["diff-compare-with","Compare with…","Project"],["comment-add","Add comment","Project"],["comment-add-area","Add area comment","Project"],["comment-mode","Annotate mode (comment on objects and areas)","Project",{short:"Annotate"}],["symbols","Symbol preferences…","Project"],["blocks","Layout blocks…","Project"],
+    ["history","History","Project",{reach:"views"}],["history-object","History of selected object","Project",{action:"object-history",needs:"history"}],
     ["connectivity","Connectivity review…","Project"],["sheet-overview","Sheet overview","Project"],["mcp","AI integration…","Project"],["bom","Bill of materials…","Reports"],
     // Camera (camera.js), selection memory (selection-memory.js) and the minimap (minimap.js); all lazy.
     ["camera-pan-left","Pan view left","View",{repeatable:true,short:"Pan left"}],["camera-pan-left-fast","Pan view left (fast)","View",{repeatable:true,short:"Pan left fast"}],["camera-pan-right","Pan view right","View",{repeatable:true,short:"Pan right"}],["camera-pan-right-fast","Pan view right (fast)","View",{repeatable:true,short:"Pan right fast"}],
     ["camera-pan-up","Pan view up","View",{repeatable:true,short:"Pan up"}],["camera-pan-up-fast","Pan view up (fast)","View",{repeatable:true,short:"Pan up fast"}],["camera-pan-down","Pan view down","View",{repeatable:true,short:"Pan down"}],["camera-pan-down-fast","Pan view down (fast)","View",{repeatable:true,short:"Pan down fast"}],
     ["view-back","Previous view","View"],["view-forward","Next view","View"],["jump-alert","Jump to last alert","View",{short:"Last alert"}],
     ["minimap","Minimap","View"],["selection-memory","Selection memory panel","Window"],
-    ["camera-store-1","Save view 1","View",{short:"Mark view 1"}],["camera-recall-1","Go to saved view 1","View",{short:"Saved view 1"}],["selmem-store-1","Store selection in memory 1","Edit"],["selmem-add-1","Add selection to memory 1","Edit"],["selmem-recall-1","Recall selection memory 1 (twice: fly to it)","Edit"],
-    ["camera-store-2","Save view 2","View",{short:"Mark view 2"}],["camera-recall-2","Go to saved view 2","View",{short:"Saved view 2"}],["selmem-store-2","Store selection in memory 2","Edit"],["selmem-add-2","Add selection to memory 2","Edit"],["selmem-recall-2","Recall selection memory 2 (twice: fly to it)","Edit"],
-    ["camera-store-3","Save view 3","View",{short:"Mark view 3"}],["camera-recall-3","Go to saved view 3","View",{short:"Saved view 3"}],["selmem-store-3","Store selection in memory 3","Edit"],["selmem-add-3","Add selection to memory 3","Edit"],["selmem-recall-3","Recall selection memory 3 (twice: fly to it)","Edit"],
-    ["camera-store-4","Save view 4","View",{short:"Mark view 4"}],["camera-recall-4","Go to saved view 4","View",{short:"Saved view 4"}],["selmem-store-4","Store selection in memory 4","Edit"],["selmem-add-4","Add selection to memory 4","Edit"],["selmem-recall-4","Recall selection memory 4 (twice: fly to it)","Edit"],
-    ["camera-store-5","Save view 5","View",{short:"Mark view 5"}],["camera-recall-5","Go to saved view 5","View",{short:"Saved view 5"}],["selmem-store-5","Store selection in memory 5","Edit"],["selmem-add-5","Add selection to memory 5","Edit"],["selmem-recall-5","Recall selection memory 5 (twice: fly to it)","Edit"],
-    ["camera-store-6","Save view 6","View",{short:"Mark view 6"}],["camera-recall-6","Go to saved view 6","View",{short:"Saved view 6"}],["selmem-store-6","Store selection in memory 6","Edit"],["selmem-add-6","Add selection to memory 6","Edit"],["selmem-recall-6","Recall selection memory 6 (twice: fly to it)","Edit"],
-    ["camera-store-7","Save view 7","View",{short:"Mark view 7"}],["camera-recall-7","Go to saved view 7","View",{short:"Saved view 7"}],["selmem-store-7","Store selection in memory 7","Edit"],["selmem-add-7","Add selection to memory 7","Edit"],["selmem-recall-7","Recall selection memory 7 (twice: fly to it)","Edit"],
-    ["camera-store-8","Save view 8","View",{short:"Mark view 8"}],["camera-recall-8","Go to saved view 8","View",{short:"Saved view 8"}],["selmem-store-8","Store selection in memory 8","Edit"],["selmem-add-8","Add selection to memory 8","Edit"],["selmem-recall-8","Recall selection memory 8 (twice: fly to it)","Edit"],
-    ["camera-store-9","Save view 9","View",{short:"Mark view 9"}],["camera-recall-9","Go to saved view 9","View",{short:"Saved view 9"}],["selmem-store-9","Store selection in memory 9","Edit"],["selmem-add-9","Add selection to memory 9","Edit"],["selmem-recall-9","Recall selection memory 9 (twice: fly to it)","Edit"],
+    ["camera-store-1","Save view 1","View",{short:"Mark view 1"}],["camera-recall-1","Go to saved view 1","View",{short:"Saved view 1"}],["selmem-store-1","Store selection in memory 1","Edit"],["selmem-add-1","Add selection to memory 1","Edit",{needs:"some"}],["selmem-recall-1","Recall selection memory 1 (twice: fly to it)","Edit"],
+    ["camera-store-2","Save view 2","View",{short:"Mark view 2"}],["camera-recall-2","Go to saved view 2","View",{short:"Saved view 2"}],["selmem-store-2","Store selection in memory 2","Edit"],["selmem-add-2","Add selection to memory 2","Edit",{needs:"some"}],["selmem-recall-2","Recall selection memory 2 (twice: fly to it)","Edit"],
+    ["camera-store-3","Save view 3","View",{short:"Mark view 3"}],["camera-recall-3","Go to saved view 3","View",{short:"Saved view 3"}],["selmem-store-3","Store selection in memory 3","Edit"],["selmem-add-3","Add selection to memory 3","Edit",{needs:"some"}],["selmem-recall-3","Recall selection memory 3 (twice: fly to it)","Edit"],
+    ["camera-store-4","Save view 4","View",{short:"Mark view 4"}],["camera-recall-4","Go to saved view 4","View",{short:"Saved view 4"}],["selmem-store-4","Store selection in memory 4","Edit"],["selmem-add-4","Add selection to memory 4","Edit",{needs:"some"}],["selmem-recall-4","Recall selection memory 4 (twice: fly to it)","Edit"],
+    ["camera-store-5","Save view 5","View",{short:"Mark view 5"}],["camera-recall-5","Go to saved view 5","View",{short:"Saved view 5"}],["selmem-store-5","Store selection in memory 5","Edit"],["selmem-add-5","Add selection to memory 5","Edit",{needs:"some"}],["selmem-recall-5","Recall selection memory 5 (twice: fly to it)","Edit"],
+    ["camera-store-6","Save view 6","View",{short:"Mark view 6"}],["camera-recall-6","Go to saved view 6","View",{short:"Saved view 6"}],["selmem-store-6","Store selection in memory 6","Edit"],["selmem-add-6","Add selection to memory 6","Edit",{needs:"some"}],["selmem-recall-6","Recall selection memory 6 (twice: fly to it)","Edit"],
+    ["camera-store-7","Save view 7","View",{short:"Mark view 7"}],["camera-recall-7","Go to saved view 7","View",{short:"Saved view 7"}],["selmem-store-7","Store selection in memory 7","Edit"],["selmem-add-7","Add selection to memory 7","Edit",{needs:"some"}],["selmem-recall-7","Recall selection memory 7 (twice: fly to it)","Edit"],
+    ["camera-store-8","Save view 8","View",{short:"Mark view 8"}],["camera-recall-8","Go to saved view 8","View",{short:"Saved view 8"}],["selmem-store-8","Store selection in memory 8","Edit"],["selmem-add-8","Add selection to memory 8","Edit",{needs:"some"}],["selmem-recall-8","Recall selection memory 8 (twice: fly to it)","Edit"],
+    ["camera-store-9","Save view 9","View",{short:"Mark view 9"}],["camera-recall-9","Go to saved view 9","View",{short:"Saved view 9"}],["selmem-store-9","Store selection in memory 9","Edit"],["selmem-add-9","Add selection to memory 9","Edit",{needs:"some"}],["selmem-recall-9","Recall selection memory 9 (twice: fly to it)","Edit"],
     // VS Code-style workbench commands (vscode-keys.js, theme-picker.js, theme-editor.js; lazy).
-    ["quick-open","Quick open (documents and recent files)…","View",{short:"Quick open",palette:"files"}],["theme-picker","Colour theme…","View",{short:"Colour theme"}],
-    ["theme-editor","Customise theme…","View",{short:"Customise theme"}],["doc-next","Next document (quick switcher)","Window"],["doc-prev","Previous document (quick switcher)","Window"],["next-project","Next project","Window"],["prev-project","Previous project","Window"],
-    ["close-document","Close document tab","Window",{inForms:true}],["reopen-document","Reopen closed document tab","Window"],["focus-projects","Focus the projects panel","Window"],
-    ["focus-extensions","Show extensions","Window",{action:"extensions"}],["toggle-console","Toggle the scripting console","Window",{action:"scripting-console"}],
-    ["rename-object","Rename designator or net","Edit",{short:"Rename"}],["cheatsheet","Keyboard cheat sheet (overlay)","Help",{short:"Cheat sheet"}],
-    ["shortcuts","Keyboard shortcut cheat sheet","Help"],["about","About Waffle","Help"],["licenses","Licences","Help"],["tutorial","Your first board tutorial","Help",{short:"Tutorial"}]
+    ["quick-open","Quick open (documents and recent files)…","View",{short:"Quick open",palette:"files",reach:"views"}],["theme-picker","Colour theme…","View",{short:"Colour theme",reach:"views"}],
+    ["theme-editor","Customise theme…","View",{short:"Customise theme"}],["doc-next","Next document (quick switcher)","Window",{reach:"views"}],["doc-prev","Previous document (quick switcher)","Window",{reach:"views"}],["next-project","Next project","Window"],["prev-project","Previous project","Window"],
+    ["close-document","Close document tab","Window",{reach:"fields"}],["reopen-document","Reopen closed document tab","Window",{reach:"views"}],["focus-projects","Focus the projects panel","Window",{reach:"views"}],
+    ["focus-extensions","Show extensions","Window",{action:"extensions",reach:"views"}],["toggle-console","Toggle the scripting console","Window",{action:"scripting-console",reach:"views"}],
+    ["rename-object","Rename designator or net","Edit",{short:"Rename",needs:"one"}],["cheatsheet","Keyboard cheat sheet (overlay)","Help",{short:"Cheat sheet",reach:"views"}],
+    ["shortcuts","Keyboard shortcut cheat sheet","Help",{reach:"views"}],["about","About Waffle","Help"],["licenses","Licences","Help"],["tutorial","Your first board tutorial","Help",{short:"Tutorial"}]
   ];
   const CATEGORIES=["File","Edit","Place","Routing","Cursor","View","Window","Design","Tools","Project","Reports","Help","Extensions"];
   const commands=new Map();
   let commandOrder=0;
+  // The needs by action: every row of an action has the same.
+  let needing=null;
+  const needs=()=>needing??=new Map([...commands.values()].filter(c=>c.needs).map(c=>[c.action,c.needs]));
+  // "" when the command can act on this selection, else what to tell the user.
+  function refusal(action,facts){
+    const [say,test]=needs().get(action)||[];
+    return !test||test(facts)?"":typeof say==="function"?say(facts):say;
+  }
+
   function addCommand(spec,builtin){
     const focus=typeof spec.focus==="string"&&/^[A-Za-z_][\w-]*$/.test(spec.focus)?spec.focus:"";
     const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
-      action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
+      action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
       titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
+    cmd.reach=REACH[spec.reach||"lists"];cmd.needs=typeof spec.needs==="string"?SELECTION[spec.needs]:spec.needs;
+    if(cmd.reach===undefined||spec.needs&&!cmd.needs)throw Error("Command "+spec.id+" names an unknown reach or need.");
     cmd.whenTest=compileWhen(cmd.when);
-    commands.set(cmd.id,cmd);return cmd;
+    commands.set(cmd.id,cmd);needing=null;return cmd;
   }
   for(const [id,title,category,extra] of BUILTIN)addCommand({id,title,category,...extra},true);
   const fitDocument=commands.get("fit-document");
@@ -555,7 +598,7 @@ globalThis.WaffleKeymap = (() => {
     ["E G D","distribute-h","","Distribute horizontally"],["E G T","align-top","","Top"],["E G B","align-bottom","","Bottom"],["E G V","align-vcenter","","Vertical centers"],
     ["E G I","distribute-v","","Distribute vertically"],["E G G","align-grid","","Align to grid"],["A A","align-dialog","schematic","Align…"],
     ["U A M","autoroute-room","pcb","Room"],
-    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky) && !canProperties && !tuning"],
+    ["Shift+Space","move-corner-mode","(dragging || sticky) && !routing && !rotatable"],["Tab","move-properties","canvas && (dragging || sticky || placing) && !canProperties && !tuning"],
     ["Mod+K Right","focus-pane-next"],["Mod+K Left","focus-pane-prev"],["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"],
     // Camera (docs/shortcuts.md): Alt+←/→ (and the mouse thumb buttons) step the view history; J E jumps to the
     // last alert; J 1…9 go to a saved view (Altium's Jump menu), J M 1…9 mark (save) one. Selection memory is
@@ -711,7 +754,7 @@ globalThis.WaffleKeymap = (() => {
         try{spec=parse(x.key);bw=compileWhen(x.when);}catch(e){errors.push(cmd.id+": "+e.message);return;}
         const cw=cmd.whenTest,test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
         const rec={uid:all.length,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",label:x.label,anyShift:!!x.anyShift,
-          source,lead:!!x.lead,order:source==="default"?x.order??i:i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,inForms:cmd.inForms,bits:null};
+          source,lead:!!x.lead,order:source==="default"?x.order??i:i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
         all.push(rec);out.push(rec);
         if(!byAction.has(cmd.action))byAction.set(cmd.action,[]);
         byAction.get(cmd.action).push(rec);
@@ -822,7 +865,8 @@ globalThis.WaffleKeymap = (() => {
     // Avoid showing another preset's binding while a saved preset is loading.
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
-    const idle=IDLE[kind]||IDLE.schematic,s={...idle,view3d:idle.kind==="pcb"&&!!host()?.in3D(),...state};
+    // A rotate key is named beside something to rotate.
+    const idle=IDLE[kind]||IDLE.schematic,s={...idle,view3d:idle.kind==="pcb"&&!!host()?.in3D(),rotatable:action.startsWith("rotate-"),...state};
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){
@@ -938,7 +982,7 @@ globalThis.WaffleKeymap = (() => {
     changed(false);
     return {dispose(){unregisterCommand(spec.id);}};
   }
-  function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);defaults.delete(id);changed(false);return true;}
+  function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);needing=null;defaults.delete(id);changed(false);return true;}
   // Run a resolved binding: extension commands run themselves; editor commands go through
   // the editor's action switch.
   function invoke(rec,run){const c=rec.command;if(c.run)c.run(c.param);else run(c.action,c.param);}
@@ -966,7 +1010,8 @@ globalThis.WaffleKeymap = (() => {
 
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
-    eventKey,eventMask,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
+    REACH,eventKey,eventMask,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
+    needs,refusal,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,contextOf,describeWhen,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,edits(action){for(const c of commands.values())if(c.edits&&c.action===action)return c.edits;return "";},categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,

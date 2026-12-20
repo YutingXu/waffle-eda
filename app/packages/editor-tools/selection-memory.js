@@ -54,13 +54,14 @@ globalThis.WaffleSelectionMemory = (() => {
   }
   function recall(n) {
     const H = host(); if (!H?.doc) return;
-    const d = H.doc(), ids = alive(d, slot(d.id, n)), now = Date.now();
+    const d = H.doc(), held = alive(d, slot(d.id, n)), shown = new Set(H.selectableItems().map(i => i.id)), ids = held.filter(id => shown.has(id)), now = Date.now();
     const twice = lastTap && lastTap.n === n && lastTap.doc === d.id && now - lastTap.t < TAP_MS;
     lastTap = {n, doc: d.id, t: now};
-    if (!ids.length) { H.info?.("Selection memory " + n + " is empty." + shortcutText("selmem-store-" + n, " stores the selection.")); return; }
+    if (!held.length) { H.info?.("Selection memory " + n + " is empty." + shortcutText("selmem-store-" + n, " stores the selection.")); return; }
+    const left = held.length - ids.length, kept = left ? " " + left + " filtered out or hidden." : "";
     H.select(ids, ids[0]);
-    if (twice) { flyTo(d, ids); lastTap = null; H.info?.("Selection memory " + n + ": " + count(ids.length) + " in view."); }
-    else H.info?.("Selection memory " + n + ": " + count(ids.length) + " selected. Again to fly there.");
+    if (twice) { flyTo(d, ids); lastTap = null; H.info?.("Selection memory " + n + ": " + count(ids.length) + " in view." + kept); }
+    else H.info?.("Selection memory " + n + ": " + count(ids.length) + " selected. Again to fly there." + kept);
   }
   function boxOf(d, ids) {
     const H = host(), C = globalThis.WaffleNavCommon, set = new Set(ids);
