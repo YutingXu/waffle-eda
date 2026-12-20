@@ -14,11 +14,13 @@ docs/upgrading.md). Uses only the Python standard library and the openssl comman
       app/kernel/runtime/atrium-api.js, so the manifest states what the release reads and writes.
       Pass downloadable files only. Use --notes for the text the updater should show.
 
-  scripts/release-manifest.py sign --key <private.pem> waffle-release.json
-      Write waffle-release.json.sig (base64 Ed25519 signature of the exact manifest bytes).
+  scripts/release-manifest.py sign [--key <private.pem>] waffle-release.json
+      Write waffle-release.json.sig (base64 Ed25519 signature of the exact manifest bytes). The key is
+      --key or $WAFFLE_UPDATE_KEY; nothing else reads it, and the preview build never needs it.
 
-  scripts/release-manifest.py verify --public <hex> waffle-release.json
-      Check a signature with the public key, as the app does.
+  scripts/release-manifest.py verify [--public <hex>] waffle-release.json
+      Check the signature as the app and the Install update hosts do, with --public or the PUBLIC_KEY
+      committed in app/shell/workbench/update-check.js; OpenSSL checks it too.
 
 Upload waffle-release.json and waffle-release.json.sig to the GitHub Release with the builds.
 """
@@ -26,7 +28,9 @@ import argparse
 import base64
 import datetime
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -38,6 +42,8 @@ DER_PREFIX = bytes.fromhex("302a300506032b6570032100")  # SubjectPublicKeyInfo f
 # Match WaffleUpdate.parseManifest before writing a manifest that will be signed.
 ASSET_BASENAME = re.compile(r"[A-Za-z0-9_.+-]{1,120}")
 MAX_ASSET_BYTES = 2_000_000_000
+# What every reader accepts (update-check.js parseManifest, the Install Update hosts): x.y.z, no pre-release.
+APP_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 
 
 def openssl(*args, data=None):
@@ -68,6 +74,10 @@ def versions():
 
 
 def build(args):
+    if not APP_VERSION.fullmatch(args.version):
+        sys.exit(f"Cannot publish {args.version!r} to the updater. Use a plain version such as 0.9.0.")
+    if any(len(note.encode("utf-16-le", "surrogatepass")) > 1000 for note in args.notes or []):
+        sys.exit("Each --notes line must be at most 500 characters.")
     fmt, api = versions()
     assets = []
     for f in args.files:
@@ -79,6 +89,8 @@ def build(args):
         data = path.read_bytes()
         if not 1 <= len(data) <= MAX_ASSET_BYTES:
             sys.exit(f"Cannot list {name!r} as an update download. Its size must be 1 to {MAX_ASSET_BYTES} bytes.")
+        if any(a["name"] == name for a in assets):
+            sys.exit(f"{name!r} is listed twice. Pass each file once.")
         assets.append({"platform": platform_of(name), "name": name, "url": args.url_base.rstrip("/") + "/" + name,
                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
     manifest = {"format": "atrium-release", "version": 1, "app": args.version,
@@ -86,27 +98,60 @@ def build(args):
                 "formats": {"writes": fmt, "reads": fmt}, "apiVersions": [api],
                 "notes": args.notes or [], "assets": assets,
                 "rollback": args.url_base.split("/releases/", 1)[0].rstrip("/") + "/blob/main/docs/upgrading.md#rolling-back"}
-    Path(args.out).write_text(json.dumps(manifest, indent=2) + "\n")
+    data = (json.dumps(manifest, indent=2) + "\n").encode()
+    # Every reader applies the same rules (tests/fixtures/compat/release/manifest-rules.json): check with the Linux host's.
+    host = linux_host()
+    try:
+        host.parse_manifest(data)
+    except host.UpdateError:
+        sys.exit("Waffle would not read this manifest (too large, or outside the rules in tests/fixtures/compat/release/manifest-rules.json).")
+    Path(args.out).write_bytes(data)
     print("wrote", args.out, "(%d assets, format %s, API %d)" % (len(assets), fmt, api))
+
+
+def linux_host():
+    """native/linux/self_update.py: the rules every Waffle reader applies (tests/fixtures/compat/release/)."""
+    spec = importlib.util.spec_from_file_location("waffle_self_update", ROOT / "native/linux/self_update.py")
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    return host
 
 
 def sign(args):
     manifest = Path(args.manifest)
-    signature = openssl("pkeyutl", "-sign", "-inkey", args.key, "-rawin", "-in", str(manifest))
+    key = args.key or os.environ.get("WAFFLE_UPDATE_KEY")
+    # A path only: key text in --key or the variable must never reach openssl's argv or a traceback.
+    if not key or "\n" in key or "PRIVATE KEY" in key or not os.path.isfile(key):
+        sys.exit("Pass --key or set WAFFLE_UPDATE_KEY to the path of the update signing key file.")
+    signature = openssl("pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", str(manifest))
     Path(str(manifest) + ".sig").write_text(base64.b64encode(signature).decode() + "\n")
-    print("wrote", str(manifest) + ".sig", "(public key %s)" % public_hex(args.key))
+    print("wrote", str(manifest) + ".sig", "(public key %s)" % public_hex(key))
 
 
 def verify(args):
     manifest = Path(args.manifest)
-    signature = base64.b64decode(Path(str(manifest) + ".sig").read_text().strip())
-    with tempfile.TemporaryDirectory() as tmp:
-        pub, sig = Path(tmp) / "pub.der", Path(tmp) / "sig"
-        pub.write_bytes(DER_PREFIX + bytes.fromhex(args.public))
-        sig.write_bytes(signature)
-        ok = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub), "-rawin",
-                             "-in", str(manifest), "-sigfile", str(sig)], capture_output=True).returncode == 0
-    print("signature OK" if ok else "signature INVALID")
+    public = args.public
+    if public is None:
+        line = re.search(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', (ROOT / "app/shell/workbench/update-check.js").read_text(), re.M)
+        if not line:
+            sys.exit("No --public, and app/shell/workbench/update-check.js has no PUBLIC_KEY.")
+        public = line[1]
+    host, data, text = linux_host(), manifest.read_bytes(), Path(str(manifest) + ".sig").read_text()
+    signature = host.signature_bytes(text)
+    ok = signature is not None and host.verify(data, signature, bytes.fromhex(public))
+    if ok:
+        try:
+            host.parse_manifest(data)
+        except host.UpdateError:
+            print("signature OK, but Waffle would not read this manifest")
+            return 1
+        with tempfile.TemporaryDirectory() as tmp:
+            pub, sig = Path(tmp) / "pub.der", Path(tmp) / "sig"
+            pub.write_bytes(DER_PREFIX + bytes.fromhex(public))
+            sig.write_bytes(signature)
+            ok = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub), "-rawin",
+                                 "-in", str(manifest), "-sigfile", str(sig)], capture_output=True).returncode == 0
+    print(("signature OK (public key %s)" if ok else "signature INVALID (public key %s)") % public)
     return 0 if ok else 1
 
 
@@ -125,10 +170,10 @@ def main(argv):
     b.add_argument("--notes", action="append")
     b.add_argument("files", nargs="+")
     s = sub.add_parser("sign")
-    s.add_argument("--key", required=True)
+    s.add_argument("--key")
     s.add_argument("manifest")
     v = sub.add_parser("verify")
-    v.add_argument("--public", required=True)
+    v.add_argument("--public")
     v.add_argument("manifest")
     args = parser.parse_args(argv)
     if args.cmd == "configure":
@@ -145,8 +190,10 @@ def main(argv):
     if args.cmd == "keygen":
         if Path(args.out).exists():
             sys.exit(args.out + " exists; not replaced.")
-        openssl("genpkey", "-algorithm", "ed25519", "-out", args.out)
-        Path(args.out).chmod(0o600)
+        key = openssl("genpkey", "-algorithm", "ed25519")
+        # Private from the first byte: the file is created with mode 600, never widened and narrowed.
+        with os.fdopen(os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+            out.write(key)
         print("public key (app/shell/workbench/update-check.js PUBLIC_KEY):", public_hex(args.out))
         return 0
     return {"build": build, "sign": sign, "verify": verify}[args.cmd](args) or 0

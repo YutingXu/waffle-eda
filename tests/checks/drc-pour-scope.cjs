@@ -34,7 +34,9 @@ try {
   calls.length = 0;
   r = E.update(doc, defs, rules, {from: 1, to: 2, ids: new Set(), items: new Map(), outer: "o", pours: 2});
   assert.equal(r.mode, "copper", "a refill re-runs the copper checks only");
-  assert.deepEqual(calls, ["creepage,polygonConnect,returnPath"].map(x => x.split(",").filter(t => types.includes(t)).join(",")), "no Clearance, Width or other check runs: " + JSON.stringify(calls));
+  // The whole board's Creepage and Return Path, then Polygon Connect for the polygon whose regions were replaced.
+  assert.deepEqual(calls, [["creepage", "returnPath"].filter(t => types.includes(t)).join(","), types.includes("polygonConnect") ? "polygonConnect" : ""].filter(Boolean),
+    "no Clearance, Width or other check runs: " + JSON.stringify(calls));
   const full = drc0(doc, defs, rules, {types, limit: 5000}).violations, key = v => JSON.stringify([v.type, v.ruleId, v.id, v.otherId, v.title]);
   assert.deepEqual(r.violations.map(key).sort(), full.map(key).sort(), "the result equals a full check");
   assert.ok(r.violations.some(v => v.type === "clearance"), "other checks' results are kept");
