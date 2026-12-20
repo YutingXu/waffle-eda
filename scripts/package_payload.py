@@ -8,6 +8,9 @@ imports siblings such as commands.py and review.py lazily, so each sibling ships
 
 native/external_tools.py stays with the Linux host. Platform app trees, bridge.js,
 legal notices, signing files, and installers stay with their packagers.
+
+`inventory` writes the Windows stage's FILE_LIST: every file the portable zip ships. Install Update
+(native/windows/src/Core/SelfUpdate.cs) replaces a folder only when it holds nothing else.
 """
 
 from pathlib import Path
@@ -24,6 +27,7 @@ PYTHON_HELPERS = (
 )
 
 MAC_RESOURCES = "Waffle/Waffle.app/Contents/Resources"
+FILE_LIST = "waffle-files.txt"   # PortableUpdate.FileList
 
 
 def mcp_files(source):
@@ -69,13 +73,23 @@ def check_packaged(source, read):
             raise ValueError("Rebuild the macOS app after updating " + path.name)
 
 
+def inventory(stage_dir):
+    """Every file under stage_dir, as sorted relative POSIX paths, without FILE_LIST itself."""
+    stage_dir = Path(stage_dir)
+    names = sorted(path.relative_to(stage_dir).as_posix() for path in stage_dir.rglob("*") if path.is_file())
+    return [name for name in names if name != FILE_LIST]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("stage",))
+    parser.add_argument("command", choices=("stage", "inventory"))
     parser.add_argument("destination", type=Path)
     parser.add_argument("--preserve-times", action="store_true")
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args(argv)
+    if args.command == "inventory":
+        (args.destination / FILE_LIST).write_text("".join(name + "\n" for name in inventory(args.destination)), encoding="utf-8")
+        return
     stage(args.source, args.destination, preserve_times=args.preserve_times)
 
 

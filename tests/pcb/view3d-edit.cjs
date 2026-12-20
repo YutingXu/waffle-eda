@@ -197,7 +197,7 @@ function buildWorldScene(project, doc) {
   // Multi-part rotation about selection centroid: 4 x 90° restores exact original positions
   const p0 = [[r1.x, r1.y, r1.angle || 0], [c1.x, c1.y, c1.angle || 0]];
   for (let k = 0; k < 4; k++) {
-    assert.equal(E.rotateParts(ctx, [r1.id, c1.id], 90, {about: "center"}).ok, true);
+    assert.equal(E.rotateParts(ctx, [r1.id, c1.id], 90, {}).ok, true);
   }
   near(r1.x, p0[0][0], 1e-5, "4x90 group rotate restored R1.x");
   near(r1.y, p0[0][1], 1e-5, "4x90 group rotate restored R1.y");
@@ -665,8 +665,8 @@ function buildWorldScene(project, doc) {
   assert.equal(ctrl.mode(), null, "Move blocked when folded");
   ctrl.command("view3d-snap-face");
   assert.equal(ctrl.mode(), null, "Snap face blocked when folded");
-  assert.equal(ctrl.command("rotate-ccw"), false, "Rotate blocked when folded");
-  assert.equal(ctrl.command("flip-side"), false, "Flip blocked when folded");
+  assert.equal(ctrl.command("rotate-ccw"), true, "A refused command is still the 3D view's: the 2D editor must not run it");
+  assert.equal(ctrl.command("flip-side"), true, "Flip blocked when folded");
   assert.equal(r1.angle || 0, a0, "angle untouched when folded");
   assert.equal(r1.layer, undefined, "side untouched when folded");
   assert.ok(messages.some(m => /folded/i.test(m)), "clear folded guard message shown");
@@ -676,12 +676,14 @@ function buildWorldScene(project, doc) {
   folded = false; previewing = true;
   ctrl.command("view3d-move");
   assert.equal(ctrl.mode(), null, "Move blocked during STEP preview");
-  assert.equal(ctrl.command("rotate"), false, "Rotate blocked during STEP preview");
+  assert.equal(ctrl.command("rotate"), true, "Rotate blocked during STEP preview");
   assert.ok(messages.some(m => /preview/i.test(m)), "clear preview guard message shown");
 
   // Flat + live allows editing again
   previewing = false;
-  assert.equal(ctrl.command("rotate-ccw"), true, "Rotate works when unfolded and live");
+  ctrl.command("rotate-ccw");
+  assert.equal(r1.angle, ((a0 - 90) % 360 + 360) % 360, "Rotate works when unfolded and live");
+  assert.equal(ctrl.command("via"), false, "not a 3D editing command");
   ctrl.dispose();
 }
 

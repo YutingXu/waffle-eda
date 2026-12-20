@@ -2326,6 +2326,23 @@ globalThis.WaffleRules = (() => {
     const idx={byId,partPinNet,itemsByNet,unassigned,parts,rank,file,update:o=>updateNetIndex(idx,o)};
     return idx;
   }
+  // A polygon's possible thermal targets by its net (polygon-pour.js connectTarget takes a same-net pad or
+  // via only): the vias, pads and parts on the net, a part by its pin nets or by the own net of a footprint
+  // pad it names no net for, in board order. index: itemNetIndex(doc).
+  function thermalTargets(doc,defs,index){
+    const byNet=new Map();let padNets=null;
+    return net=>{
+      let list=byNet.get(net);if(list)return list;
+      if(!padNets){
+        padNets=new Map();
+        for(const part of index.parts)for(const p of A.placedFootprint(defs,part,doc)?.pads||[])
+          if(p.net&&!(part.pinNets&&own(part.pinNets,p.number)))(padNets.get(p.net)||padNets.set(p.net,new Set()).get(p.net)).add(part);
+      }
+      const set=new Set(index.itemsByNet.get(net));for(const part of padNets.get(net)||[])set.add(part);
+      list=[...set].filter(i=>i.kind==="via"||i.kind==="pad"||i.kind==="part").sort((a,b)=>index.rank.get(a.id)-index.rank.get(b.id));
+      byNet.set(net,list);return list;
+    };
+  }
   function violationNets(v,index,compiled,xsignals){
     if(!v)return [];
     if(v.net&&!v.xSignal&&!v.otherId&&!v.subject?.nets&&v.what!=="Intra-pair skew"&&v.what!=="Phase skew"){
@@ -2729,11 +2746,26 @@ globalThis.WaffleRules = (() => {
         const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
         else if(checked.state!=="current")notes.push("Thermal relief checks are waiting for copper verification.");
-        else for(const t of P.thermals(doc,defs,{project:options.project,compiled})){
-          const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
-          if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
-            detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
+        else{
+          // Polygon by polygon, each with the objects that can be its targets (thermalTargets): a pass costs
+          // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
+          // these; options.thermalsBy (a Map): each checked polygon's findings.
+          const regions=new Map(),only=options.thermalPolygons;let cx=null;
+          for(const g of doc.pcbDrawing.pours)if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
+          const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
+          // (in pour order, as thermals() walks the board's polygons)
+          const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
+          for(const [,polygon] of order){
+            const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
+            for(const t of P.thermals(view,defs,{project:options.project,compiled,connect:cx??=P.connectContext(doc,defs,{project:options.project,compiled})})){
+              const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
+              if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
+                detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
+            }
+            options.thermalsBy?.set(polygon.id,violations.slice(start));
+          }
         }
+        if(options.thermalsBy)options.thermalsBy.state=checked.state;
       }
     }
     // All matched paths in this pass use the same per-net copper and pad graphs.
@@ -4441,7 +4473,8 @@ globalThis.WaffleRules = (() => {
       openEditor=null;
       if(tabbed)V.close("rules");
     },{once:true});
-    if(tabbed)V.open("rules",{title:"Rules and constraints",icon:"book",mount:box=>box.append(d),canClose,onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
+    // unsaved: what a project switch's or Install update's question reads (leave-project.js, through doc-views.js).
+    if(tabbed)V.open("rules",{title:"Rules and constraints",icon:"book",mount:box=>box.append(d),canClose,unsaved,onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
     else if(ctx.section==="checks")sel={kind:"checks"};
     globalThis.WaffleShell?.adoptDialog?.(d,{defaultAction:false});
@@ -4816,7 +4849,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

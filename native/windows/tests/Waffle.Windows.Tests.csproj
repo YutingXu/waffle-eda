@@ -11,6 +11,8 @@
   <ItemGroup>
     <None Include="../../tests/folder-transaction/standalone.json" Link="fixtures/standalone.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tests/folder-transaction/additive.json" Link="fixtures/additive.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/fixtures/compat/release/ed25519-vectors.json" Link="fixtures/ed25519-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/fixtures/compat/release/manifest-rules.json" Link="fixtures/manifest-rules.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../src/Core/*.cs" />
     <Compile Include="../src/Win/WinFolderFs.cs" />
     <Compile Include="../src/Win/Native.cs" />

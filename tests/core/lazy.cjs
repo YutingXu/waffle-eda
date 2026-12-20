@@ -115,8 +115,9 @@ for (const a of ["cross-probe", "cross-select", "context-menu"]) assert.deepEqua
 const contextMenuFiles = L.files("WaffleContextMenu");
 assert.deepEqual(contextMenuFiles, [...L.files("WaffleLayer"), "shell/workbench/context-menu.js"], "context menus depend only on the shared owner layer");
 assert.ok(!contextMenuFiles.includes("shell/navigation/crossprobe.js"), "laying out ordinary menus keeps Cross Probe cold");
-for (const action of ["select-net", "highlight-net", "net-properties", "delete-net-copper"])
+for (const action of ["select-net", "highlight-net", "net-properties"])
   assert.deepEqual(L.forAction(action, "pcb"), ["WaffleCrossProbe", "WaffleContextMenu"]);
+assert.deepEqual(L.forAction("delete-net-copper", "pcb"), ["WaffleCrossProbe", "WaffleContextMenu", "WaffleAltiumKeys"]);
 assert.ok(L.files().indexOf("packages/import-export-altium/io.js") < L.files().indexOf("packages/translator-worker/import-worker-client.js"), "the import client gets the raw source reader");
 
 // The editor resolves workflow modules only through optional lookups.
@@ -365,7 +366,7 @@ async function main() {
   // prefetch never throws and loads on idle.
   appended.length = 0; L.prefetch(["WaffleSwap", "WaffleNope"]); assert.equal(appended.length, 0, "nothing before idle");
   for (let i = 0; i < 20 && !appended.length; i++) await new Promise(r => setTimeout(r, 30));
-  assert.deepEqual(appended, ["packages/library/component-swap.js"]);
+  assert.deepEqual(appended, ["packages/pcb-editing/pcb-edit.js"], "what WaffleSwap stands on comes first");
   // Cancel queued preparation even if the host has already taken a stale callback out of its queue.
   const oldIdle = globalThis.WaffleIdle, idleWork = new Map();
   let idleSeq = 0, efficient = false;
