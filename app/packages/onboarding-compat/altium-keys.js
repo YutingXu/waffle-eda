@@ -74,15 +74,16 @@ globalThis.WaffleAltiumKeys = (() => {
     }
     return out;
   }
+  const onNets = nets => (nets.length === 1 ? "on net " : "on nets ") + nets.join(", ");
   // Ids of the routed copper an Un-Route scope removes. scope: all | net | connection | component | room.
   function unroute(doc, defs, scope, o = {}) {
     const ids = o.ids || [], chosen = doc.items.filter(i => ids.includes(i.id));
     let found = [], what = "";
     if (scope === "all") {found = doc.items.filter(routed); what = "on the board";}
     else if (scope === "net") {
-      const net = o.net || chosen.map(i => i.net || "").find(Boolean) || "";
-      if (!net) return {ids:[], locked:0, message:"Select a track or via on a net first."};
-      found = doc.items.filter(i => routed(i) && i.net === net); what = "on net " + net;
+      const nets = new Set(o.nets || chosen.map(i => i.net).filter(Boolean));
+      if (!nets.size) return {ids:[], locked:0, message:"Select a track or via on a net first."};
+      found = doc.items.filter(i => routed(i) && nets.has(i.net)); what = onNets([...nets]);
     } else if (scope === "connection") {
       const seeds = chosen.filter(routed);
       if (!seeds.length) return {ids:[], locked:0, message:"Click or select a track or via of the connection."};
@@ -270,8 +271,12 @@ globalThis.WaffleAltiumKeys = (() => {
       if (scope === "room") point = raw(p);
       else {const hit = host.hitAt(raw(p)); ids = hit ? [hit.id] : [];}
     }
-    const r = unroute(d, host.defs(), scope, {ids, point});
-    if (r.ids.length) {const gone = new Set(r.ids); host.edit(() => {d.items = d.items.filter(i => !gone.has(i.id)); globalThis.Waffle?.pruneOrphanMeanders?.(d, gone);}, undefined, r.ids); host.select([]);}
+    const r = unroute(d, host.defs(), scope, {ids, point, ...(scope === "net" ? {nets:netsNow()} : {})});
+    if (r.ids.length) {
+      const gone = new Set(r.ids); let touched;
+      host.edit(() => {({touched} = WaffleEditSelection.remove(host.project(), d, host.defs(), d.items.filter(i => gone.has(i.id))));}, undefined, () => touched);
+      host.select([]);
+    }
     host.info(r.message);
     return r;
   }
@@ -294,15 +299,20 @@ globalThis.WaffleAltiumKeys = (() => {
     if (filtered) Q.clear(true);
     host.info(filtered && lit ? "Filter and net highlight cleared" : filtered ? "Filter cleared" : lit ? "Net highlight cleared" : "No filter or net highlight to clear");
   }
-  function selectNet(net) {
-    const d = host.doc(), selectable = new Set(host.selectableItems().map(i => i.id));
-    const ids = X().netObjects(d, host.defs(), net).ids.filter(id => selectable.has(id));
-    host.select(ids); host.info("Net " + net + ": " + ids.length + " object" + (ids.length === 1 ? "" : "s") + " selected.");
+  // The nets a net command acts on: every net selected, else the highlighted one.
+  function netsNow() {
+    const nets = X().netsOf(host.doc(), host.defs(), host.selection()), lit = host.highlight();
+    return nets.length || !lit ? nets : [lit];
   }
-  // Select Net (S N, Ctrl+H on boards): the net of the selection or highlight, else click an object on it.
+  function selectNet(...nets) {
+    const d = host.doc(), selectable = new Set(host.selectableItems().map(i => i.id)), ids = new Set();
+    for (const row of X().netObjectsBatch(d, host.defs(), nets).values()) for (const id of row.ids) if (selectable.has(id)) ids.add(id);
+    host.select([...ids]); host.info((nets.length === 1 ? "Net " : "Nets ") + nets.join(", ") + ": " + ids.size + " object" + (ids.size === 1 ? "" : "s") + " selected.");
+  }
+  // Select Net (S N, Ctrl+H on boards): the nets of the selection or highlight, else click an object on one.
   async function selectNetPick() {
-    const d = host.doc(), t = X()?.targetForSelection(d, host.defs(), host.selection(), host.highlight());
-    if (t?.net) return selectNet(t.net);
+    const nets = netsNow();
+    if (nets.length) return selectNet(...nets);
     const p = await host.pickPoint("Select Net: click an object on the net. Escape cancels."); if (!p) return;
     const at = raw(p), hit = host.hitAt(at), net = hit && X()?.targetAt(host.doc(), host.defs(), hit, at)?.net;
     if (!net) {host.info("That object is not on a net."); return;}
@@ -341,20 +351,19 @@ globalThis.WaffleAltiumKeys = (() => {
     field?.focus(); field?.select?.();
     host.info("Properties: " + (hit.ref || hit.kind) + ". Enter applies, Escape returns to the canvas.");
   }
-  // + / − step through the shown copper layers, * through the signal layers (planes skipped).
-  function stepLayer(action) {
+  // * steps through the signal layers (planes skipped); + and − are altium-tools.js stepLayer.
+  function nextSignalLayer() {
     const d = host.doc(); if (d.kind !== "pcb") return;
+    if (host.liveRoute()) {host.executeKey("route-layer-next"); return;}
     const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
     let ls = host.copperLayers().filter(l => !hidden.has(l));
-    if (action === "layer-signal-next") {
-      const planes = new Set((globalThis.WaffleStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
-      const sig = ls.filter(l => !planes.has(l)); if (sig.length) ls = sig;
-    }
+    const planes = new Set((globalThis.WaffleStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
+    const sig = ls.filter(l => !planes.has(l)); if (sig.length) ls = sig;
     if (!ls.length) {host.info("Show a copper layer first."); return;}
-    const cur = host.activeLayer(), k = ls.indexOf(cur), next = ls[k < 0 ? 0 : (k + (action === "layer-prev" ? -1 : 1) + ls.length) % ls.length];
+    const cur = host.activeLayer(), next = ls[(ls.indexOf(cur) + 1) % ls.length];
     if (next === cur) {host.info("Only one layer is shown: " + name(next)); return;}
     host.setLayer(next);
-    if (!host.liveRoute()) host.info("Current layer: " + name(next));
+    host.info("Current layer: " + name(next));
   }
   // Status-bar chip naming the highlighted net (click clears it); synced on every render.
   let chipNet = null;
@@ -395,7 +404,7 @@ globalThis.WaffleAltiumKeys = (() => {
       const label = kind === "width" ? f(v) : f(v.diameter) + " / " + f(v.drill) + " drill";
       const b = el("button", null, "nav-menu-item"); b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(!!current));
       b.append(el("span", label), WaffleShortcut.render(String(n + 1), {variant:"inline"}));
-      b.onclick = () => {closeMenu(); if (kind === "width") {R.setWidth(v); host.info("Track width " + f(v));} else {R.setVia(v); host.info("Via " + label);}};
+      b.onclick = () => {closeMenu(); if (kind === "width") R.setWidth(v); else {R.setVia(v); host.info("Via " + label);}};
       menu.append(b); items.push(b);
     });
     menu.addEventListener("keydown", e => {
@@ -428,12 +437,11 @@ globalThis.WaffleAltiumKeys = (() => {
     host.registerAction("sch-move-detach", () => stickyMove(true, true));
     host.registerAction("drag-object", () => stickyMove(false, false));
     host.registerAction("board-properties", boardProperties);
-    host.registerAction("layer-next", () => stepLayer("layer-next"));
-    host.registerAction("layer-prev", () => stepLayer("layer-prev"));
-    host.registerAction("layer-signal-next", () => stepLayer("layer-signal-next"));
+    host.registerAction("layer-signal-next", nextSignalLayer);
     host.registerAction("delete-pick", deletePick);
     host.registerAction("select-inside", () => areaSelect(false));
     host.registerAction("select-outside", () => areaSelect(true));
+    host.registerAction("delete-net-copper", () => unrouteCommand("net"));
     host.registerAction("unroute-all", () => unrouteCommand("all"));
     host.registerAction("unroute-connection", () => unrouteCommand("connection"));
     host.registerAction("unroute-component", () => unrouteCommand("component"));

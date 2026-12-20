@@ -64,15 +64,12 @@ globalThis.WaffleAI=(()=>{
       requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
-    // A proposal that releases a revision makes the release a point Undo does not cross, as Release does (revisions-ui.js).
-    const frozen=new Set((ctx.project.revisions||[]).filter(r=>r?.status!=="draft").map(r=>r.id));
-    const sealed=result=>{if((ctx.project.revisions||[]).some(r=>r?.status!=="draft"&&!frozen.has(r.id)))globalThis.WaffleNavHost?.sealHistory?.();return result;};
-    return sealed(P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(fn,label,touched,scope),
+    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(fn,label,touched,scope),
       transform:(d,i,props)=>{
         const WE=globalThis.WaffleWireEdit,beforePolys=WE?.wireSnapshot?.(d,ctx.defs,[i])||[];
         const moved=Waffle.transformPart(d,i,ctx.defs.get(i.def),props,undefined,{defs:ctx.defs});
         return WE?.finish?[...moved,...WE.finish(d,ctx.defs,moved,{beforePolys})]:moved;
-      }}));
+      }});
   }
   // One-click MCP setup: the configuration each MCP client expects, where it lives, and how
   // to add it. Waffle never edits another app's files: it copies the text and says where it goes.

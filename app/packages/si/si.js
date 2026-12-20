@@ -822,43 +822,48 @@ globalThis.WaffleSI = (() => {
       const ux = (bx - ax) / L, uy = (by - ay) / L;
       const sx = s ? (s.b[0] - s.a[0]) / s.len : ux, sy = s ? (s.b[1] - s.a[1]) / s.len : uy;
       const layer = s ? s.layer : diff.layer, li = s ? s.li : (layer ? ctx.order.get(layer) : undefined);
+      // (mates: each kept mate's ends, width and reach along the piece, five values a mate; the visit keeps
+      // nothing of the segment it is handed, which may be one object the search reuses)
       mates = [];
+      const cut = q => { const t = ((q[0] - ax) * ux + (q[1] - ay) * uy) / L; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); };
       ctx.nearNet(diff.mate, a, b, lim + w + 1, m => {
         if (layer && m.layer !== layer) return;
-        for (const q of [m.a, m.b]) { const t = ((q[0] - ax) * ux + (q[1] - ay) * uy) / L; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); }
+        cut(m.a); cut(m.b);
         const vx = (m.b[0] - m.a[0]) / m.len, vy = (m.b[1] - m.a[1]) / m.len;
         // (with where it lies along the piece, ends grown by the limit and half the widths: a point
         // of the piece outside that is farther from it than the limit)
         if (!(Math.abs(sx * vy - sy * vx) > SIN_PAR)) {
           const pa = (m.a[0] - ax) * ux + (m.a[1] - ay) * uy, pb = (m.b[0] - ax) * ux + (m.b[1] - ay) * uy, r = lim + (w + m.w) / 2 + 1e-6;
-          mates.push(m, Math.min(pa, pb) - r, Math.max(pa, pb) + r);
+          mates.push(m.a, m.b, m.w, Math.min(pa, pb) - r, Math.max(pa, pb) + r);
         }
-      }, li);
+      }, li, true);
     }
     ts.sort((x, y) => x - y);
     const out = [];
     let last = null;
+    // (the net under one of the three lines at tm, read without an array per piece)
+    const netAt = (C, l, tm) => C.net(C.at(l[0] + (l[2] - l[0]) * tm, l[1] + (l[3] - l[1]) * tm));
     for (let k = 1; k < ts.length; k++) {
       if (ts[k] - ts[k - 1] < 1e-7) continue;
       const tm = (ts[k] + ts[k - 1]) / 2;
       const state = sides.map((C, idx) => {
         const layer = idx ? down : up;
         if (!C) return {layer, status: "none", net: null};
-        const n = lines.map(l => C.net(C.at(l[0] + (l[2] - l[0]) * tm, l[1] + (l[3] - l[1]) * tm)));
-        if (n[0] == null) return {layer, status: "void", net: null};
-        if (n[1] == null || n[2] == null) return {layer, status: "partial", net: n[0]};
-        return n[1] === n[0] && n[2] === n[0] ? {layer, status: "ok", net: n[0]}
-          : {layer, status: "split", net: n[0], other: n[1] !== n[0] ? n[1] : n[2]};
+        const n0 = netAt(C, lines[0], tm), n1 = netAt(C, lines[1], tm), n2 = netAt(C, lines[2], tm);
+        if (n0 == null) return {layer, status: "void", net: null};
+        if (n1 == null || n2 == null) return {layer, status: "partial", net: n0};
+        return n1 === n0 && n2 === n0 ? {layer, status: "ok", net: n0}
+          : {layer, status: "split", net: n0, other: n1 !== n0 ? n1 : n2};
       });
       let gap = null, coupled = null;
       if (diff) {
         const p = [ax + (bx - ax) * tm, ay + (by - ay) * tm];
         let g = null;
-        for (let j = 0, u = tm * L; j < mates.length; j += 3) { if (u < mates[j + 1] || u > mates[j + 2]) continue; const m = mates[j], d = segDist(p, m.a, m.b).d - (w + m.w) / 2; if (g == null || d < g) g = d; }
+        for (let j = 0, u = tm * L; j < mates.length; j += 5) { if (u < mates[j + 3] || u > mates[j + 4]) continue; const d = segDist(p, mates[j], mates[j + 1]).d - (w + mates[j + 2]) / 2; if (g == null || d < g) g = d; }
         coupled = g != null && g <= lim + EPS;
         if (coupled) gap = Math.max(g, .005);
       }
-      const sigk = state.map(x => x.status + ":" + x.net).join("|") + (diff ? "|" + coupled + ":" + (gap == null ? "" : r4(gap)) : "");
+      const sigk = state[0].status + ":" + state[0].net + "|" + state[1].status + ":" + state[1].net + (diff ? "|" + coupled + ":" + (gap == null ? "" : r4(gap)) : "");
       if (last && last.sigk === sigk) { last.t1 = ts[k]; continue; }
       out.push(last = {sigk, t0: ts[k - 1], t1: ts[k], up: state[0], down: state[1], gap, coupled});
     }
@@ -1288,7 +1293,7 @@ globalThis.WaffleSI = (() => {
       if (t.net === net || t.net === mateNet) return;
       const c = couple(ctx, s, t, ia, mg, ux, uy);
       if (c) { c.src = t.id; c.item = t.item; c.k = t.k; c.cell = firstCell(Q, searchCells(t.a, t.b, t.w)); out.push(c); }
-    }, ia - 1, ia + 1, net, mateNet);
+    }, ia - 1, ia + 1, net, mateNet, true);
     return out;
   }
   // A victim net's crosstalk from its segments' contributions, in the order of its segments.
@@ -1788,15 +1793,18 @@ globalThis.WaffleSI = (() => {
       // (also when a track put in later has too little room in the board's order)
       // (force: now, whatever is kept)
       Bd.settle = force => { if (force || tight || overN + deadN > Math.max(16384, n >> 3)) grid(doc.items); };
-      // A slot as the segment segmentsOf makes (n: the slot).
-      const seg = s => {
-        const t = ST[s], i = TI[t], p = P[s], a = i.points[p - 1], b = i.points[p], layer = i.layer || "Top";
-        return {n: s, id: i.id, net: i.net || "", layer, li: order.get(layer), w: +i.width || .15, a, b, len: dist(a, b), k: s - TS[t], item: i};
+      // A slot as the segment segmentsOf makes (n: the slot), new or written into `into`.
+      const seg = (s, into) => {
+        const t = ST[s], i = TI[t], p = P[s], a = i.points[p - 1], b = i.points[p], layer = i.layer || "Top", o = into || {};
+        o.n = s; o.id = i.id; o.net = i.net || ""; o.layer = layer; o.li = order.get(layer); o.w = +i.width || .15; o.a = a; o.b = b; o.len = dist(a, b); o.k = s - TS[t]; o.item = i;
+        return o;
       };
+      // (the one segment a search that asked for it hands every visit: the visit keeps none of it)
+      const scratch = {};
       const list = [], byOrd = (u, v) => ord(u) - ord(v);
       // The segments within m of a-b on layers lo..hi (of net only, when given; those of nets x and y
       // passed over), as near() meets them.
-      function search(a, b, m, visit, lo, hi, net, x, y, raw) {
+      function search(a, b, m, visit, lo, hi, net, x, y, raw, into) {
         if (++tick === 0x10000) { stamp.fill(0); tick = 1; }
         if (lo < 0) lo = 0;
         if (hi > L - 1) hi = L - 1;
@@ -1804,7 +1812,7 @@ globalThis.WaffleSI = (() => {
         const y0 = Math.floor((Math.min(a[1], b[1]) - m) / GRID), y1 = Math.floor((Math.max(a[1], b[1]) + m) / GRID);
         const want = net === undefined ? -1 : netNo.get(net) ?? -2, xn = netNo.get(x) ?? -3, yn = netNo.get(y) ?? -3;
         if (want === -2) return;
-        const take = s => { const k = NI[s]; if (k === 0 || stamp[s] === tick) return false; stamp[s] = tick; return (want < 0 || k === want) && k !== xn && k !== yn && visit(raw ? s : seg(s)) === true; };
+        const take = s => { const k = NI[s]; if (k === 0 || stamp[s] === tick) return false; stamp[s] = tick; return (want < 0 || k === want) && k !== xn && k !== yn && visit(raw ? s : seg(s, into)) === true; };
         for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
           const key = cellKey(cx, cy);
           let one = null, oj = -1, many = false;
@@ -1830,7 +1838,7 @@ globalThis.WaffleSI = (() => {
         }
       }
       // (not, also: nets whose segments the caller passes over, left out before they are made)
-      Bd.near = (a, b, m, visit, lo = 0, hi = L - 1, not, also) => search(a, b, m, visit, lo, hi, undefined, not, also);
+      Bd.near = (a, b, m, visit, lo = 0, hi = L - 1, not, also, passing) => search(a, b, m, visit, lo, hi, undefined, not, also, false, passing ? scratch : undefined);
       // (the same, each met as its slot: a caller reads what it needs of it (item, end: the track
       // and the point its segment ends at) and makes the segment (seg) only when it keeps it)
       Bd.nearSlots = (a, b, m, visit, lo = 0, hi = L - 1, not, also) => search(a, b, m, visit, lo, hi, undefined, not, also, true);
@@ -1838,8 +1846,10 @@ globalThis.WaffleSI = (() => {
       Bd.end = s => P[s];
       Bd.seg = s => seg(s);
       // A net's segments (a pair's partner search), on layer li alone when given (as the full search
-      // meets them there, a caller that reads one layer passing the others over).
-      Bd.nearNet = (net, a, b, m, visit, li) => li === undefined ? search(a, b, m, visit, 0, L - 1, net) : search(a, b, m, visit, li, li, net);
+      // meets them there, a caller that reads one layer passing the others over). passing: the visit
+      // reads each segment while it is visited and keeps none of it, so one object serves every visit.
+      Bd.nearNet = (net, a, b, m, visit, li, passing) =>
+        search(a, b, m, visit, li === undefined ? 0 : li, li === undefined ? L - 1 : li, net, undefined, undefined, false, passing ? scratch : undefined);
       let hSeen = new Set();
       Bd.holesNear = (p, r, visit) => {
         const x0 = Math.floor((p[0] - r) / GRID), x1 = Math.floor((p[0] + r) / GRID), y0 = Math.floor((p[1] - r) / GRID), y1 = Math.floor((p[1] + r) / GRID);

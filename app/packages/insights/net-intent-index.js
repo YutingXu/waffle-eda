@@ -199,7 +199,8 @@ globalThis.WaffleNetIntentIndex = (() => {
     let f = null, v = null, ch = null;
     if (U?.changed && U.documentVersions) {
       try { ch = e?.seq != null ? U.changed(doc, e.seq) : null; } catch { ch = null; }
-      try { v = U.documentVersions(doc, project); } catch { v = null; }
+      // (a board opened from a folder and not yet edited: its clean folder's verified versions keep the facts)
+      try { v = U.documentVersions(doc, project) ?? U.verifiedDocumentVersions?.(doc, project) ?? null; } catch { v = null; }
       if (v && e && e.lib === lib && e.libLen === lib?.length && e.libv === v.library && ch?.ids) {
         if (doc.kind === "pcb") {
           let patched = false;

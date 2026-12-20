@@ -24,34 +24,48 @@ globalThis.WaffleNoteFields = (() => {
   }
 
   const sheets = new WeakMap(), libraries = new WeakMap(), trees = new WeakMap();
+  // A document's items by id, and by name those with a designator, name or text (names: the name each was
+  // filed under, as an item can be renamed in place). An item named only by its id (a track, a via) is
+  // found by id: on a large board such items are nearly all of them.
   function add(index,item) {
-    const old = index.byId.get(item.id);
-    if (old) remove(index,item.id);
-    const n=lower(nameOf(item)), row={item,name:n};
-    index.byId.set(item.id,row);
+    if (index.byId.has(item.id)) remove(index,item.id);
+    index.byId.set(item.id,item);
+    if (!(item.ref || item.name || item.text)) return;
+    const n=lower(nameOf(item));
+    index.names.set(item.id,n);
     if (!index.byName.has(n)) index.byName.set(n,new Set());
     index.byName.get(n).add(item);
   }
   function remove(index,id) {
-    const old=index.byId.get(id);
-    if (!old) return;
-    const set=index.byName.get(old.name);
-    set.delete(old.item); if (!set.size) index.byName.delete(old.name);
+    const item=index.byId.get(id), n=index.names.get(id);
+    if (!item) return;
+    if (n !== undefined) {
+      const set=index.byName.get(n);
+      set.delete(item); if (!set.size) index.byName.delete(n);
+      index.names.delete(id);
+    }
     index.byId.delete(id);
   }
+  // The versions a cache of `doc` is kept by: the undo journal's, or before its first baseline (a folder opened
+  // and not yet edited: the journal is built at the first edit) the verified ones of the clean folder. Null while
+  // an edit is not recorded yet: the caller reads the document again.
+  function versionsOf(doc,project) {
+    const U=globalThis.WaffleUndoStore;
+    return U?.documentVersions?.(doc,project) ?? U?.verifiedDocumentVersions?.(doc,project) ?? null;
+  }
   function sheetIndex(project,doc) {
-    const store=globalThis.WaffleUndoStore, v=store?.documentVersions?.(doc,project);
+    const v=versionsOf(doc,project);
     let ix=v && sheets.get(doc);
     if (ix && ix.rev===v.items && ix.floor===v.floor) return ix;
     if (ix && ix.floor===v.floor) {
-      const delta=store.recordedChanges(doc,ix.seq);
-      if (delta.ids) {
+      const delta=globalThis.WaffleUndoStore?.recordedChanges?.(doc,ix.seq);
+      if (delta?.ids) {
         for (const id of delta.ids) remove(ix,id);
         for (const item of delta.items.values()) add(ix,item);
       } else ix=null;
     } else ix=null;
     if (!ix) {
-      ix={byId:new Map(),byName:new Map()};
+      ix={byId:new Map(),byName:new Map(),names:new Map()};
       for (const item of doc.items || []) add(ix,item);
     }
     if (v) {ix.rev=v.items;ix.seq=v.seq;ix.floor=v.floor;sheets.set(doc,ix);}
@@ -59,7 +73,7 @@ globalThis.WaffleNoteFields = (() => {
   }
   function definition(project,doc,id) {
     if (!id) return null;
-    const v=globalThis.WaffleUndoStore?.documentVersions?.(doc,project);
+    const v=versionsOf(doc,project);
     if (!v) return project.library?.find(d=>d.id===id);
     let entry=libraries.get(project);
     if (!entry || entry.version!==v.library || entry.floor!==v.floor || entry.list!==project.library) {
@@ -72,7 +86,7 @@ globalThis.WaffleNoteFields = (() => {
     const prepared=opts.instances || H?.peek?.(project)?.instances;
     if (prepared) return prepared.filter(i=>i.doc.id===doc.id);
     if (!H) return [];
-    const v=globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
+    const U=globalThis.WaffleUndoStore, v=U?.hierarchyVersion?.(project) ?? (U?.isCleanFolder?.(project) ? "clean" : null);
     let cached=v!=null && trees.get(project);
     if (!cached || cached.version!==v) {
       const hierarchical=docsOf(project).some(d=>d.kind==="schematic" && d.items?.some(i=>i.kind==="sheetsymbol"));
@@ -172,7 +186,7 @@ globalThis.WaffleNoteFields = (() => {
       if (b.instanceId && !occurrences(project,scope,opts).some(i=>i.id===b.instanceId)) return result;
       if (s==="sheet") {val=sheetValue(project,scope,field,opts);owner="sheet";tables=[[scope.sheet?.params,"sheet"],[scope.parameters,"sheet"]];}
       else {
-        const item=sheetIndex(project,scope).byId.get(b.itemId)?.item;
+        const item=sheetIndex(project,scope).byId.get(b.itemId);
         if (!item) return result;
         const def=definition(project,scope,item.def); owner=nameOf(item);
         if (field==="pin") {
@@ -239,7 +253,7 @@ globalThis.WaffleNoteFields = (() => {
     const found=[];
     for (const d of docsOf(project)) {
       if (query.sheet && d.id!==query.sheet && lower(d.name)!==lower(query.sheet)) continue;
-      const ix=sheetIndex(project,d), candidates=ix.byId.has(query.head) ? [ix.byId.get(query.head).item] : ix.byName.get(h) || [];
+      const ix=sheetIndex(project,d), candidates=ix.byId.has(query.head) ? [ix.byId.get(query.head)] : ix.byName.get(h) || [];
       for(const item of candidates) {
         if (item.kind!=="part" && !itemValue(item,null,field)) continue;
         const insts=d.kind==="schematic"?occurrences(project,d,opts):[], scoped=id&&insts.some(i=>i.id===id)?insts.filter(i=>i.id===id):insts;

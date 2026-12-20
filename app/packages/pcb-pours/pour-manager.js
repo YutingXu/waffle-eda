@@ -28,10 +28,10 @@ globalThis.WafflePourManager = (() => {
   const STYLES = ["relief", "direct", "none", "auto"], FILLS = ["solid", "hatched", "outline"];
   // Editable fields: key -> [polygon field, kind]. "minWidth" is Altium's Min Prim Length;
   // "neckWidth" Remove Necks When Copper Width Less Than (blank or 0: off).
-  const FIELDS = {name: ["name", "text"], net: ["net", "net"], layer: ["layer", "layer"], connectStyle: ["connectStyle", "style"],
+  const FIELDS = {name: ["name", "shared"], net: ["net", "shared"], layer: ["layer", "shared"], connectStyle: ["connectStyle", "style"],
     clearance: ["clearance", "length?"], minWidth: ["minPrimLength", "length"], fill: ["fillMode", "fill"], removeIslands: ["removeDeadCopper", "bool"],
     islandArea: ["islandAreaThreshold", "area"], neckWidth: ["neckWidth", "length?"], arcApproximation: ["arcApproximation", "length+"],
-    enabled: ["shelved", "notbool"], locked: ["locked", "flag"]};
+    enabled: ["shelved", "notbool"], locked: ["locked", "shared"]};
 
   // ------------------------------------------------------------------ model
   function ringArea(r) { let s = 0; const n = r.length >> 1; for (let i = 0, j = n - 1; i < n; j = i++) s += r[2 * j] * r[2 * i + 1] - r[2 * i] * r[2 * j + 1]; return Math.abs(s) / 2; }
@@ -71,23 +71,20 @@ globalThis.WafflePourManager = (() => {
   const find = (doc, id) => (doc.items || []).find(i => i.id === id && i.kind === "polygon") || fail("No polygon pour has the ID " + id + ".");
   // One field of one pour. Values: lengths in mm (clearance and neck width null = from the rules / off), area in mm².
   // touched (optional, here and below): a list that receives the pours the call changed.
-  function setField(doc, id, key, value, touched) {
+  function setField(doc, id, key, value, touched, defs = new Map()) {
     const f = FIELDS[key] || fail("Unknown pour field " + key + ".");
     const p = find(doc, id), [prop, kind] = f, next = {...p};
     const numberOf = v => { const n = typeof v === "number" ? v : parseFloat(v); if (!Number.isFinite(n) || n < 0 || n > 1000) fail("Enter a value from 0 to 1000."); return n; };
-    if (kind === "text") next[prop] = String(value ?? "").slice(0, 200);
-    else if (kind === "net") next[prop] = String(value ?? "");
-    else if (kind === "layer") {
-      // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
-      next[prop] = String(value);
-      const plane = PP().planeOnLayer(doc, p, next[prop]);
-      if (plane) next.powerPlane = plane; else delete next.powerPlane;
+    if (kind === "shared") {
+      const E = G.WafflePCBEdit, text = String(value ?? ""), r = E.applyField(doc, null, [id], prop, key === "locked" ? !!value : key === "name" ? text.slice(0, 200) : text, defs);
+      if (!r.changed) fail(E.resultText(r));
+      touched?.push(p);
+      return p;
     }
-    else if (kind === "style") { if (!STYLES.includes(value)) fail("Connect style must be one of " + STYLES.join(", ") + "."); next[prop] = value; }
+    if (kind === "style") { if (!STYLES.includes(value)) fail("Connect style must be one of " + STYLES.join(", ") + "."); next[prop] = value; }
     else if (kind === "fill") { if (!FILLS.includes(value)) fail("Fill must be solid, hatched or outline."); next[prop] = value; }
     else if (kind === "bool") next[prop] = !!value;
     else if (kind === "notbool") next[prop] = !value;
-    else if (kind === "flag") next[prop] = value ? true : null;
     else if (kind === "length?") next[prop] = value == null || value === "" || (prop === "neckWidth" && +value === 0) ? null : numberOf(value);
     else if (kind === "length+") { const n = numberOf(value); if (!(n > 0)) fail("Enter a value above 0."); next[prop] = n; }
     else next[prop] = numberOf(value);
@@ -95,7 +92,6 @@ globalThis.WafflePourManager = (() => {
     if (next[prop] === null) delete next[prop];
     PP().validate(next);
     if (next[prop] === undefined) delete p[prop]; else p[prop] = next[prop];
-    if (kind === "layer") { if (next.powerPlane) p.powerPlane = next.powerPlane; else delete p.powerPlane; }
     // Shelving removes the pour's copper at once (Altium Shelve); un-shelving leaves it to repour.
     if (key === "enabled" && !value) PP().strip(doc, [id]);
     touched?.push(p);
@@ -286,6 +282,7 @@ globalThis.WafflePourManager = (() => {
   function change(label, fn) {
     const doc = boardDoc();
     if (!doc) return;
+    host.settle?.();
     const touched = [];
     try { let out; host.edit(() => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
@@ -296,6 +293,7 @@ globalThis.WafflePourManager = (() => {
     try {
       const t0 = Date.now(), doc = boardDoc(), P = PP();
       if (!doc) return;
+      host.settle?.();
       if (!P.polygons(doc).length) fail("This board has no poured polygons (shelved and cutout polygons do not pour).");
       const only = ids ? affected(doc, ids) : undefined;
       const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
@@ -402,7 +400,7 @@ globalThis.WafflePourManager = (() => {
     if (!doc || !r) { ui.detail.replaceChildren(el("p", t("pours.none_selected"), "pm-hint")); return; }
     const focusKey = document.activeElement?.closest?.(".pm-detail") ? document.activeElement.getAttribute("data-key") : null;
     const form = el("div", null, "pm-form");
-    const set = (key, label) => v => change(t("pours.said.changed", {name: nameOf(r), field: label}), (d, touched) => setField(d, r.id, key, v, touched));
+    const set = (key, label) => v => change(t("pours.said.changed", {name: nameOf(r), field: label}), (d, touched) => setField(d, r.id, key, v, touched, host.defs()));
     const field = (label, control) => { const l = el("label", null, "pm-field"); l.append(el("span", label, "pm-label"), control); form.append(l); return control; };
     const select = (key, label, options, value) => {
       const s = el("select", null, "pm-in ui-field", {"data-key": key, "data-size":"sm"}); for (const [v, text] of options) s.add(new Option(text, v)); s.value = value; s.onchange = () => set(key, label)(s.value); return field(label, s);

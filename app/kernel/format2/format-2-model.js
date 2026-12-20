@@ -1214,7 +1214,7 @@ globalThis.WaffleFormat2Model = (() => {
       return {...output, options};
     })};
   }
-  function projectRows(project, manifestId, references, state, releases, previous, revisionPacks) {
+  function projectRows(project, manifestId, references, state, releases, previous, revisionPacks, withoutRevisions = false) {
     const allocate = idPool([manifestId, ...references.map(ref => ref.id), ...releases.map(row => row.id)]);
     // Fields stored as their own records, or not at all, are not project settings.
     const rows = [...references, ...releases], skip = new Set([...UNSTORED, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
@@ -1249,7 +1249,7 @@ globalThis.WaffleFormat2Model = (() => {
       for (const row of additions) rows.push(row);
     }
     for (const [key, value] of Object.entries(project)) if (!skip.has(key) && !key.startsWith(REVISION_KEY) && value !== undefined) setting(key, value);
-    revisionRows(project, previous, revisionPacks, setting);
+    if (!withoutRevisions) revisionRows(project, previous, revisionPacks, setting);
     for (const [key, kind] of PROJECT_LISTS) list(kind, project[key]);
     for (const [key, kind] of LINK_MAPS) {
       if (project[key] === undefined) continue;
@@ -1285,7 +1285,9 @@ globalThis.WaffleFormat2Model = (() => {
   // options.revisionPacks: {revision id: the chunk packs it reads}, from a save that wrote or dropped a pack; a revision
   // it does not name keeps its saved packs, which its root must still be. Every writer goes through here, so here the
   // rule holds that a frozen revision never changes or goes (revisions.js checkHistory).
-  function manifestEdits(base, project, {revisionPacks} = {}) {
+  // options.snapshot: the edits for a revision's snapshot of the design (revisions.js): no board revision is written,
+  // so the delta drops them; designManifest drops the other history rows.
+  function manifestEdits(base, project, {revisionPacks, snapshot = false} = {}) {
     const references = [], releases = [];
     for (const raw of base.records()) {
       // Membership changes are written separately by the folder engine. Keep their
@@ -1294,11 +1296,11 @@ globalThis.WaffleFormat2Model = (() => {
       else if (raw.kind === "release") releases.push(raw);
     }
     const id = base.header.id;
-    const metadata = (model, packs) => projectRows(model, id, references, undefined, releases, base, packs)
+    const metadata = (model, packs, without) => projectRows(model, id, references, undefined, releases, base, packs, without)
       .filter(row => !["document", "library", "layoutBlock", "importIndex", "release"].includes(row.kind));
     const saved = manifest(base);
-    revisionsModule().checkHistory(saved.project.revisions, project.revisions);
-    const delta = retainedRows(base, metadata(saved.project, saved.revisionPacksOf), metadata(project, revisionPacks));
+    if (!snapshot) revisionsModule().checkHistory(saved.project.revisions, project.revisions);
+    const delta = retainedRows(base, metadata(saved.project, saved.revisionPacksOf), metadata(project, revisionPacks, snapshot));
     return {...delta, ...(project.name !== base.header.name ? {header:{...base.header,name:project.name}} : {})};
   }
   function manifest(file) {
@@ -1375,7 +1377,7 @@ globalThis.WaffleFormat2Model = (() => {
   // chunks no kept pack holds; a pack's file is never deleted.
   const REVISION_KEY = "boardRevision.", REVISION_FORMAT = "waffle-revision-2";
   const REVISION_STATUS = new Set(["released", "obsolete", "draft"]), REVISION_LIMIT = 500, PACK_LIMIT = 64, PACK_RAW = 16 * 1048576;
-  const PACK_LINE = /^([0-9a-f]{32}) ([srf][^\n\r]*)$/;
+  const PACK_LINE = /^([0-9a-f]{32}) ([srfp][^\n\r]*)$/;
   function revisionsModule() {
     if (!G.WaffleRevisions && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
     // @ts-ignore Standalone CommonJS format tests use the same model.
@@ -1506,6 +1508,21 @@ globalThis.WaffleFormat2Model = (() => {
     const payloads = conv.assets.map(({path, ref, bytes}) => ({path, mediaType: ref.mediaType, bytes}));
     return {manifestPath: conv.manifestPath, files: [{path: conv.manifestPath, bytes: F.serialize(root)}, ...files],
       refs: [...refs.values()].sort((a, b) => F.compare(a.sha256, b.sha256) || F.compare(a.mediaType, b.mediaType)), payloads, owners};
+  }
+  // A design's manifest as a snapshot holds it: without the board revisions, the releases an older Waffle saved and the
+  // import bindings (history, not design: a snapshot is the design alone).
+  function designManifest(file) {
+    const remove = [...file.records()].filter(row => row.kind === "release" || row.kind === "importIndex" ||
+      row.kind === "projectSetting" && typeof row.key === "string" && row.key.startsWith(REVISION_KEY)).map(row => row.id);
+    return remove.length ? F.edit(file, {remove}) : file;
+  }
+  // A snapshot manifest's working revision record set to the one the revision is frozen or parked as.
+  function withRevisionRecord(file, record) {
+    const row = [...file.records()].find(r => r.kind === "projectSetting" && r.key === "revision");
+    const value = V.encode(record, "revision");
+    if (row) return JSON.stringify(row.value) === JSON.stringify(value) ? file : F.edit(file, {put: [{...row, value}]});
+    const ids = new Set([file.header.id, ...[...file.records()].map(r => r.id)]), allocate = idPool([...ids]);
+    return F.edit(file, {put: [{kind: "projectSetting", id: allocate(), key: "revision", value}]});
   }
   // A snapshot's files read as a project of their own format version, as Open reads a folder: the manifest, then each
   // member, a document raised by the registered native upgrades (format-2-upgrades.js) when it is an older minor.
@@ -1877,7 +1894,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
-    parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, restoreResidual,
+    parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();

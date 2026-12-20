@@ -127,20 +127,25 @@ interface WireStretchSession {
   points: Point[];
   spur: boolean;
   apply(start?: Point | null, end?: Point | null): Point[];
+  retract(start: Point | null | undefined, end: Point | null | undefined, far: boolean): (route: (from: Point, to: Point) => Point[] | null) => boolean;
 }
 interface SchematicAttachmentOptions {
   query?: (box: Box) => Item[];
   existingOnly?: boolean;
+  lines?: Point[];
 }
 interface SchematicAttachmentSession {
   affected: Item[];
   /** How many wires, dots and stationary branches the moving terminals meet. */
   readonly linked: number;
-  apply(targetFor: (point: Point) => Point | null | undefined): Item[] | null;
+  apply(targetFor: (point: Point) => Point | null | undefined, turn?: {pins: Point[]; step: number}): Item[] | null;
+  reroute(targetFor: (point: Point) => Point | null | undefined, route: (from: Point, to: Point) => Point[] | null, options: {only: Set<Item>; far?: boolean; reverse?: boolean}): boolean;
   finish(): boolean;
 }
 interface WaffleBoardTransform {
   at(p: readonly number[]): Point;
+  /** A direction under the placement: mirrored and turned, not moved or snapped. */
+  vector(v: readonly number[]): Point;
   turn: number;
   mirror: boolean;
   layer(name: string): string;
@@ -184,9 +189,16 @@ interface WaffleModelAPI {
   definitionGeometry<T>(definition: T): T;
   pcbMirror: {
     layer(name: string | null | undefined, inner?: number): string | null | undefined;
+    /** Whether a text's lettering is drawn mirrored: its own choice, else as its side reads. */
+    lettering(item: {mirrored?: unknown; layer?: string}, layer?: string | null): boolean;
+    /** A part's source label rows as they read on the other side. */
+    labelRows<R extends object>(rows: readonly R[], inner?: number): R[];
+    /** Turns a part's own text (refAt, valueAt, designator, label rows) to the other side, in place. */
+    partText(part: object, inner?: number): void;
     pad<T extends object>(pad: T, inner?: number, legacy?: boolean): T;
     padArtwork<T extends object>(pad: T, inner: number): T;
     rotatedSlot(pad: {drill?: number; slotLength?: number; slotAngle?: number}): boolean;
+    namesSide(pad: object): boolean;
     shape<T extends object>(shape: T, inner?: number): T;
     footprint<T>(footprint: T, inner?: number, legacy?: boolean): T;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
@@ -249,8 +261,11 @@ interface WaffleModelAPI {
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
   /** A rigid board placement: X mirrored about `from`, turned by `turn` degrees (part angle sense), `from` moved to `to`. */
   boardTransform(from: readonly number[], to: readonly number[], turn?: number, mirror?: boolean, inner?: number): WaffleBoardTransform;
-  /** A board item placed by a boardTransform (points, arcs, region outlines, x/y, angle; layers and spans when mirrored). */
+  /** A board item placed by a boardTransform (points, arcs, region outlines, dimensions, x/y, angle; layers, spans, lettering and part text when mirrored). */
   transformItem<T extends object>(item: T, transform: WaffleBoardTransform, boardLayer?: (item: any) => string | null | undefined): T;
+  /** A dimension's reference to an object that the transform placed. */
+  transformRef<R extends object>(ref: R, transform: WaffleBoardTransform): R;
+  alongAxis(dimension: any, points: Point[]): boolean;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
   readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
@@ -354,7 +369,7 @@ interface WaffleModelAPI {
   /** What a board expects: its sheets, the keys other shared boards hold, and whether it expects a part of its sheets. */
   boardExpects(project: Project, board: WaffleDocument | DocumentBase, scope?: "*" | string[]): {sheets: Set<string>; away: {links: Set<string>; refs: Set<string>} | null; print: string;
     expects(part: {link?: string; links?: readonly string[]; ref?: string}): boolean};
-  connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>): SheetConnectivity;
+  connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, nodes?: [string, string][] | null): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
   /** An Altium sheet's name for an unnamed net from its [designator, pin] pairs (NetC1_2), or "" for other sheets. */
@@ -369,9 +384,9 @@ interface WaffleModelAPI {
   /** `wires` may also list pin tags (pinTags) to carry with their pins. avoidPinShorts defaults to true. */
   transformPart(doc: WaffleDocument | DocumentBase, item: PartItem, def: Definition | undefined, change: Partial<PartItem>, wires?: (WireItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[], options?: {defs?: Map<string, Definition>; query?: (box: Box) => Item[]; junctionCopies?: Map<string, JunctionItem>; avoidPinShorts?: boolean; selected?: Iterable<string>}): (PartItem | WireItem | JunctionItem | PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Power ports, ports, off sheet connectors and net labels placed on one of a part's pins alone. */
-  pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[]): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
+  pinTags(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, item: PartItem, selected?: Set<string>, query?: (box: Box) => Item[], wired?: boolean): (PowerItem | PortItem | OffSheetItem | NetLabelItem)[];
   /** Each schematic pin ("part id/number") mapped to the first pin of its net. */
-  pinGroups(items: Item[], defs: Map<string, Definition>): Map<string, string>;
+  pinGroups(items: Item[], defs: Map<string, Definition>, without?: Set<string>): Map<string, string>;
   /** True when two pinGroups results put the same pins together (a missing pin stands alone). */
   sameGroups(a: Map<string, string>, b: Map<string, string>): boolean;
   /** Number of non-zero wire arms meeting at `p` along `points`. */
@@ -402,6 +417,7 @@ interface WaffleModelAPI {
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
+  transformMeanders(board: any, placed: Map<string, WaffleBoardTransform>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];
 }

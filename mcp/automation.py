@@ -1616,9 +1616,10 @@ class Automation:
         only a command that reads or freezes a revision needs them (folder-project.js revision_pack)."""
         folder = self.server.folder
         packs = ((folder and folder.last) or {}).get("revision_packs") or []
+        assets = ((folder and folder.last) or {}).get("revision_assets") or []
         if not packs or self.revisions_loaded == self.loaded and folder.revisions_read:
             return
-        folder.revision_store(packs)
+        folder.revision_store(packs, assets)
         self.runner().headless("adopt_revision_store", {"digest": self.server.digest}, modules=("revisions",))
         self.revisions_loaded = self.loaded
 
@@ -2512,7 +2513,7 @@ class Automation:
         if self.pipeline is not None and self.server.folder and not self.loaded_models and export_needs_models(
                 "export_design", {"translator": translator, "options": options}):
             body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
-        design_export = translator in ("altium", "kicad", "eagle", "easyeda")
+        design_export, import_notes = translator in ("altium", "kicad", "eagle", "easyeda"), None
         need_originals = translator in ("eagle", "easyeda")
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             document = options.get("documentId") if options.get("scope") == "document" or translator == "altium-source-copy" else None
@@ -2523,6 +2524,7 @@ class Automation:
             if proof["source_sha256"] != self.loaded[0]:
                 raise ToolError("The saved import data changed during export. Read again and retry.", "stale_source")
             options = {**options, "provenance": json.loads(grouped)}
+            import_notes = proof.get("import_notes")
             if need_originals and companion is None:
                 companion = self.server.folder.export_originals(proof["originals"])
         if report_page:
@@ -2548,6 +2550,9 @@ class Automation:
                 output.seek(entry["start"])
                 return output.read(entry["length"])
 
+            if import_notes:
+                # The saved project has an import record this reader could not use: its exact values are not in this output.
+                head["import_notes"] = import_notes
             yield head, payload
 
     def tool_generate_fabrication(self, a):
@@ -2565,7 +2570,7 @@ class Automation:
                          for f, meta in zip(head["files"], plan["files"])]
                 result = {"files": files}
             return dict(result, document_id=plan["document_id"], variant=plan.get("variant"), output_dir=str(folder),
-                        warnings=plan["warnings"], options=plan["options"], ms=round((time.perf_counter() - started) * 1000),
+                        warnings=plan["warnings"] + head.get("import_notes", []), options=plan["options"], ms=round((time.perf_counter() - started) * 1000),
                         file_revision=self.server.digest, report=head["report"], untrusted_design_text=True)
 
     def tool_generate_bom(self, a):
@@ -2729,7 +2734,9 @@ class Automation:
         path = install(folder, converted["manifest"], json.loads(result), converted["version"],
                        destination_name=destination_name, before_publish=self.check_import_cancellation)
         return {"path": str(path), "bytes": converted["bytes"], "sha256": converted["version"],
-                "format": PROJECT_FORMATS["folder"], "retained_inputs": converted["retained_inputs"]}
+                "format": PROJECT_FORMATS["folder"], "retained_inputs": converted["retained_inputs"],
+                # Bindings too large to keep were left out of the saved project (import-sidecars.js prepareSteps).
+                **({"notes": [*head.get("notes", []), *converted["notes"]]} if converted.get("notes") else {})}
 
     def export_import(self, parent, name, target, head, provenance, data, files, folder_only, edition, report_page):
         from import_export import write_export
@@ -2792,7 +2799,7 @@ class Automation:
                                     report_page=a.get("report_page")) as (head, payload):
             files = []
             result = {"files": files, "details": head["details"], "report": head["report"], "file_revision": self.server.digest,
-                      "untrusted_design_text": True}
+                      **({"import_notes": head["import_notes"]} if "import_notes" in head else {}), "untrusted_design_text": True}
             if not head["files"] and head["details"].get("binding"):
                 result["note"] = "Review and establish the original source link in Waffle before exporting a source copy."
             if head["files"]:
@@ -3220,7 +3227,8 @@ class Automation:
         mode = self.author_mode(a)
         if mode == "write":
             self.check_source(dict(a, mode=mode))
-        modules = ("sch-author", "board-shape", "board-shape-editing") if name == "set_board_outline" else ("sch-author",)
+        extra = __import__("commands").AUTHOR_MODULES.get(name, ())
+        modules = ("sch-author", *extra)
         if "where" in a:
             modules += __import__("commands").WHERE_MODULES
         if mode == "plan":  # delete_items: what would be removed, on a copy; nothing is kept

@@ -115,8 +115,9 @@ for (const a of ["cross-probe", "cross-select", "context-menu"]) assert.deepEqua
 const contextMenuFiles = L.files("WaffleContextMenu");
 assert.deepEqual(contextMenuFiles, [...L.files("WaffleLayer"), "shell/workbench/context-menu.js"], "context menus depend only on the shared owner layer");
 assert.ok(!contextMenuFiles.includes("shell/navigation/crossprobe.js"), "laying out ordinary menus keeps Cross Probe cold");
-for (const action of ["select-net", "highlight-net", "net-properties", "delete-net-copper"])
+for (const action of ["highlight-net", "net-properties"])
   assert.deepEqual(L.forAction(action, "pcb"), ["WaffleCrossProbe", "WaffleContextMenu"]);
+for (const action of ["select-net-pick", "delete-net-copper", "unroute-connection"]) assert.deepEqual(L.forAction(action, "pcb"), ["WaffleAltiumKeys"]);
 assert.ok(L.files().indexOf("packages/import-export-altium/io.js") < L.files().indexOf("packages/translator-worker/import-worker-client.js"), "the import client gets the raw source reader");
 
 // The editor resolves workflow modules only through optional lookups.
@@ -343,6 +344,16 @@ async function main() {
   assert.equal(globalThis.WaffleMaskOpenings?.from, "kernel/geometry/mask-openings.js");
   assert.ok(L.files().indexOf("packages/pcb-placement/designator-place.js") < L.files().indexOf("packages/pcb-editing/pcb-draw.js"), "board rendering loads authored designators first");
   await assert.rejects(L.need("WaffleNope"), /not available/);
+  // A data-only module (a worker's source text) let go is loaded again by the next need().
+  L.register("WaffleExampleWorkerSource", {scripts:["example-worker-source.js"]}); defines["example-worker-source.js"] = "WaffleExampleWorkerSource";
+  await L.need("WaffleExampleWorkerSource");
+  assert.equal(L.release("WaffleExampleWorkerSource"), true);
+  assert.equal(globalThis.WaffleExampleWorkerSource, undefined);
+  assert.equal(L.has("WaffleExampleWorkerSource"), false);
+  assert.equal(L.release("WaffleExampleWorkerSource"), false, "nothing is held to let go");
+  appended.length = 0;
+  assert.equal((await L.need("WaffleExampleWorkerSource")).from, "example-worker-source.js");
+  assert.deepEqual(appended, ["example-worker-source.js"], "its script runs again");
   // A name another module of the same request defines (WaffleProjectRules comes with WaffleRules) is
   // looked for once that module has loaded, whatever the order of the names.
   L.register("WaffleBundle", {scripts: ["bundle.js"]}); defines["bundle.js"] = "WaffleBundle"; alsoDefines["bundle.js"] = ["WaffleBundleRecords"];
@@ -355,7 +366,7 @@ async function main() {
   // prefetch never throws and loads on idle.
   appended.length = 0; L.prefetch(["WaffleSwap", "WaffleNope"]); assert.equal(appended.length, 0, "nothing before idle");
   for (let i = 0; i < 20 && !appended.length; i++) await new Promise(r => setTimeout(r, 30));
-  assert.deepEqual(appended, ["packages/library/component-swap.js"]);
+  assert.deepEqual(appended, ["packages/pcb-editing/pcb-edit.js"], "what WaffleSwap stands on comes first");
   // Cancel queued preparation even if the host has already taken a stale callback out of its queue.
   const oldIdle = globalThis.WaffleIdle, idleWork = new Map();
   let idleSeq = 0, efficient = false;

@@ -489,7 +489,7 @@ globalThis.WafflePCBAppearance = (() => {
   const textAnchors=Object.freeze(["top-left","top-center","top-right","middle-left","center","middle-right","bottom-left","bottom-center","bottom-right"]);
   const textJustification=item=>textAnchors.includes(item.justify)?item.justify:
     item.align==="center"?"bottom-center":item.align==="right"?"bottom-right":"bottom-left";
-  const textMirrored=(item,layer)=>typeof item.mirrored==="boolean"?item.mirrored:/^Bottom/.test(layer ?? item.layer ?? "");
+  const textMirrored=(item,layer)=>Waffle.pcbMirror.lettering(item,layer ?? item.layer);
   function textPose(item,angle,layer){
     const anchor=textJustification(item);
     // Invert the effective anchor together with the half-turn so the ink stays on its side.
@@ -603,7 +603,8 @@ globalThis.WafflePCBAppearance = (() => {
   const KEEPOUT_RESTRICTIONS=Object.freeze([
     ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]
   ]);
-  const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part";
+  // (Text on the Keep-Out Layer is text: it keeps nothing out.)
+  const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
   const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:31;};
   function toggleKeepoutBit(items,key,on){
     const bit=Waffle.keepoutBits[key];
