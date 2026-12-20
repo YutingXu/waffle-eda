@@ -279,6 +279,14 @@ globalThis.WaffleSchPlace = (() => {
     const axis = norm(was) % 180 === 90 ? "y" : "x", by = norm((pose.angle ?? was) - (flips ? partAngle(was, axis) : was));
     return {turns:[flips && axis, by].map(by => by ? {by, to:pointMap(by, origin)} : null), at:[pose.x ?? origin[0], pose.y ?? origin[1]]};
   }
+  // Puts one object at `pose` and touches nothing else; returns what it could not do.
+  function put(i, pose) {
+    const {turns, at} = posing(i, pose), origin = WaffleEditSelection.originOf(i);
+    for (const t of turns) if (t) {const why = transformItem(i, t.by, t.to); if (why) return why;}
+    Waffle.moveItem(i, at[0] - origin[0], at[1] - origin[1]);
+    if (!i.points) [i.x, i.y] = at;
+    return "";
+  }
   // The one way objects turn, mirror or take a typed place on a sheet. `by` turns or mirrors the objects among `ids`
   // as one group about `pivot` (default: centreOf); a Map of id -> pose (posing) gives each object its own instead
   // (stay: id -> why it cannot take it), and a frame that moves takes its contents.
@@ -617,7 +625,7 @@ globalThis.WaffleSchPlace = (() => {
 
   return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate,
     power, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
-    transformItems, transformCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
+    put, transformItems, transformCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
 // Edit › Auto-increment toggle, registered once the navigation host exists.
 globalThis.WaffleNavHost?.registerAction?.("sch-auto-increment", () => {

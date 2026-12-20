@@ -535,6 +535,10 @@ globalThis.WafflePCBEdit = (() => {
   function raiseLands(i, size) {
     for (const row of [i, ...Object.values(i.padStack || {})]) for (const k of ["diameter", "w", "h"]) if (row[k] > 0 && row[k] < size) row[k] = size;
   }
+  // Whether an object has an angle. A power port points in a direction, and a sheet symbol, a harness connector and a
+  // blanket keep only what a turn makes of them.
+  const canRotate = (i, doc) => doc?.kind === "pcb" ? ["part", "pad", "label"].includes(i.kind)
+    : i.kind === "part" || i.kind !== "power" && !!globalThis.WaffleSchObjects?.rotatable(i);
   // An object's new place, angle and side (on a sheet, mirror) join one placement of them all (place, in applyField).
   function poseOf(c, i, pose) {
     if (c.doc.kind !== "schematic") {
@@ -542,8 +546,18 @@ globalThis.WafflePCBEdit = (() => {
       if ("mirror" in pose) delete i.mirror;
       if (pose.side != null && pose.side !== "Top" && pose.side !== "Bottom") return "A component is on the Top or the Bottom side.";
       if (pose.side != null && !A().placedFootprint(c.defs, i, c.doc)) return "The component has no footprint.";
-    }
+    } else if (pose.angle != null && !canRotate(i, c.doc)) return NOT_HERE;
     c.moves.push({id: i.id, to: pose});
+  }
+  function sheetPlace() {
+    const S = globalThis.WaffleSchPlace;
+    if (!S) throw Error("Moving objects on a sheet is unavailable in this build.");
+    return S;
+  }
+  /** Puts objects of a sheet ({item, to: pose}) at their poses and nothing else. False when one cannot take its pose. */
+  function putOnSheet(doc, rows) {
+    const S = sheetPlace();
+    return [...rows].filter(({item, to}) => to.angle != null && !canRotate(item, doc) || S.put(item, to)).length === 0;
   }
   // Carries out the poses: a board's objects take them as they are, a sheet's keep their wires and their nets
   // (WaffleSchPlace.transformItems). Returns why an object kept its place, by id.
@@ -555,9 +569,7 @@ globalThis.WafflePCBEdit = (() => {
       o.library?.push(...plan.library); o.fields?.push(...plan.fields);
       return new Map();
     }
-    const S = globalThis.WaffleSchPlace;
-    if (!S) throw Error("Moving objects on a sheet is unavailable in this build.");
-    const poses = new Map(moves.map(m => [m.id, m.to])), {stay, refused, inserted} = S.transformItems(doc, defs, poses.keys(), poses, undefined, touched, {split: o.split, includeLocked: !!o.includeLocked});
+    const S = sheetPlace(), poses = new Map(moves.map(m => [m.id, m.to])), {stay, refused, inserted} = S.transformItems(doc, defs, poses.keys(), poses, undefined, touched, {split: o.split, includeLocked: !!o.includeLocked});
     if (inserted) { c.inserted = inserted; notes.add((inserted.ref || "The part") + " inserted into the wire"); }
     return refused ? new Map(moves.map(m => [m.id, "Nothing moved: " + refused + "."])) : new Map([...stay].map(([id, why]) => [id, why[0].toUpperCase() + why.slice(1) + "."]));
   }
@@ -722,6 +734,13 @@ globalThis.WafflePCBEdit = (() => {
     }
     if (c.moves.length) for (const [id, reason] of place(c, project, o)) { skipped.push({id, reason}); changed--; }
     return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted})};
+  }
+  /** Gives objects their poses (Map id → pose, as applyField takes them) for a program: every one of them, or it
+   *  throws why, with the id when one object is at fault. Wires stay whole. Returns the objects changed. */
+  function placeAll(doc, project, values, defs) {
+    const touched = new Set(), {skipped} = applyField(doc, project, values.keys(), "pose", undefined, defs, {values, touched, includeLocked: true, split: false});
+    if (skipped.length) throw Object.assign(Error(skipped[0].reason), {id: skipped.length < Math.max(values.size, 2) ? skipped[0].id : null});
+    return touched;
   }
   /** What a person is told of applyField's result beyond the change itself: "" when every object took the value. */
   function resultText({changed, skipped, notes}) {
@@ -1409,6 +1428,6 @@ globalThis.WafflePCBEdit = (() => {
 
   return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, definitionOn, transform, transformPlan, placePlan, applyTransform, hintOf, transformText, keptReason: why => KEPT[why][0], flip, settle, recorded,
     isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
-    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
+    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, placeAll, putOnSheet, canRotate, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();

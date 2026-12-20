@@ -60,6 +60,7 @@ const sheetOf = items => {
 };
 // A resistor's pins are 2 steps from its centre.
 const between = [part("a", 10, 10), part("b", 22, 10), wire("w", [12, 10], [20, 10]), wire("v", [8, 10], [4, 10]), {id: "n", kind: "netlabel", x: 4 * G, y: 10 * G, text: "IN"}];
+const connector = {...S.make("harnessconnector", [8 * G, 8 * G], {w: 8 * G, h: 6 * G, harnessType: "SPI", side: "right", offset: 3 * G, entries: ["clk", "cs"].map((id, n) => ({id, name: id.toUpperCase(), side: "left", offset: (n + 1) * G, io: "input"}))}), id: "a"};
 const SHEETS = {
   "wired resistor": {items: between, id: "a", set: [["angle", 90], ["angle", 180], ["angle", 270], ["mirror", true], ["x", 11 * G], ["x", 5 * G], ["y", 14 * G], ["y", 3 * G]]},
   "turned resistor": {items: [part("a", 10, 10, {angle: 90}), wire("w", [10, 12], [20, 12]), wire("v", [10, 8], [4, 8])], id: "a", set: [["angle", 0], ["angle", 270], ["mirror", true], ["x", 14 * G]]},
@@ -69,6 +70,7 @@ const SHEETS = {
   "power port": {items: [named("power", "a", 4, 4, "GND"), wire("w", [4, 4], [12, 4])], id: "a", set: [["x", 2 * G], ["y", 9 * G]]},
   port: {items: [named("port", "a", 4, 4, "P"), wire("w", [4, 4], [-6, 4])], id: "a", set: [["y", 9 * G], ["angle", 180]]},
   "sheet symbol": {items: [{...S.make("sheetsymbol", [10 * G, 10 * G], {name: "S"}), id: "a", sheet: "child", w: 10 * G, h: 8 * G, entries: [{id: "e", name: "E", side: "left", offset: 2 * G, io: "unspecified"}]}, wire("w", [10, 12], [4, 12])], id: "a", set: [["x", 12 * G], ["y", 13 * G]]},
+  "harness connector": {items: [connector, wire("w", [8, 9], [2, 9]), wire("v", [8, 10], [2, 10]), {id: "h", kind: "signalharness", points: [[16 * G, 11 * G], [24 * G, 11 * G]]}], id: "a", set: [["x", 10 * G], ["y", 12 * G], ["y", 3 * G]]},
   frame: {items: [...between, {...S.make("textframe", [2 * G, 6 * G], {}), id: "f", role: "frame", text: "F", w: 14 * G, h: 8 * G}], id: "f", set: [["y", 2 * G]]}
 };
 const nets = s => A.pinGroups(s.sch.items, s.defs);
@@ -152,15 +154,70 @@ async function several() {
     assert.throws(() => run({}), /would be joined/);
     assert.equal(run({split_wire: true}).split_wire, true);
   });
-  await check("a frame does not turn, and says so", () => {
-    const s = sheetOf(SHEETS.frame.items);
-    assert.throws(() => WaffleAPI.applyOps(s.p, [{op: "update", id: "f", set: {angle: 90}}], s.sch.id), /Operation 1 \(update\): A frame can't turn\./);
-  });
   await check("live values that move on each other keep the ones that can", async () => {
     const s = sheetOf([part("a", 10, 10), part("b", 24, 10), part("c", 10, 20)]), target = (id, f) => ({scope: "item", documentId: s.sch.id, itemId: id, path: [f]});
     const rows = [["a", 20 * G], ["c", 14 * G]].map(([id, value]) => ({entry: {target: target(id, "x")}, at: {doc: s.sch, owner: s.at(id), object: s.at(id), field: "x"}, value})), why = [];
     const kept = N.validateChanges(s.p, rows, (_, text) => why.push(text));
     assert.deepEqual([kept.map(r => r.at.owner.id), why.map(reason)], [["c"], ["would be joined"]]);
+  });
+}
+
+// ------------------------------------------------------------------ an angle is the angle it ends at, or there is none
+async function angles() {
+  const blanket = {...S.make("blanket", [8 * G, 8 * G], {w: 8 * G, h: 6 * G, text: "B"}), id: "a"};
+  for (const [name, items, id] of [["power port", SHEETS["power port"].items, "a"], ["sheet symbol", SHEETS["sheet symbol"].items, "a"],
+    ["harness connector", SHEETS["harness connector"].items, "a"], ["blanket", [blanket], "a"], ["frame", SHEETS.frame.items, "f"]])
+    for (const [route, run] of Object.entries(ROUTES)) await check(["no angle", name, route].join(" · "), async () => {
+      const s = sheetOf(items);
+      for (let n = 0; n < 2; n++) {
+        const said = await run(s, id, "angle", 90);
+        if (said === null) return;
+        assert.deepEqual(s.sch.items, items, "it turned");
+        assert.match(said, /The object does not have this property\.$/);
+      }
+    });
+  for (const [route, run] of Object.entries(ROUTES)) await check("an angle set twice · " + route, async () => {
+    const s = sheetOf(SHEETS.port.items);
+    for (let n = 0; n < 2; n++) if (await run(s, "a", "angle", 90) === null) return;
+    assert.equal(s.at("a").angle, 90);
+  });
+}
+
+// ------------------------------------------------------------------ a transaction is judged by where it ends
+const orders = ops => [["as listed", ops], ["reversed", ops.slice().reverse()], ["wires first", [...ops].sort((a, b) => ("points" in (b.set || {})) - ("points" in (a.set || {})))]];
+async function transactions() {
+  const api = (s, ops) => WaffleAPI.applyOps(s.p, ops, s.sch.id), spot = i => i.points ? {points: i.points} : {x: i.x, y: i.y, ...(i.angle != null ? {angle: i.angle} : {})};
+  // Writes every object of `to` that differs from `from`.
+  const writes = (from, to) => to.filter((i, n) => JSON.stringify(i) !== JSON.stringify(from[n])).map(i => ({op: "update", id: i.id, set: spot(i)}));
+  const shifted = (items, dx, dy) => items.map(i => i.points ? {...i, points: i.points.map(([x, y]) => [x + dx * G, y + dy * G])} : {...i, x: i.x + dx * G, y: i.y + dy * G});
+  const row = [part("a", 10, 10), part("b", 18, 10), part("c", 10, 12), part("d", 18, 12), wire("w", [12, 10], [16, 10]), wire("v", [12, 12], [16, 12])];
+  const states = {
+    "a whole sheet one row down": [row, shifted(row, 0, 2)],
+    "a part and its wires": [between, between.map(i => i.id === "a" ? {...i, y: 16 * G} : i.id === "w" ? wire("w", [12, 16], [20, 16], [20, 10]) : i.id === "v" ? wire("v", [8, 16], [4, 16], [4, 10]) : i)],
+    "two parts that change places": [row, row.map(i => ({a: part("a", 10, 12), c: part("c", 10, 10), w: wire("w", [12, 12], [13, 12], [13, 8], [16, 8], [16, 10]), v: wire("v", [12, 10], [15, 10], [15, 12], [16, 12])})[i.id] || i)],
+  };
+  for (const [name, [from, to]] of Object.entries(states)) for (const [order, ops] of orders(writes(from, to))) await check(["written whole", name, order].join(" · "), () => {
+    const s = sheetOf(from), before = nets(s);
+    assert.ok(A.sameGroups(before, nets(sheetOf(to))), "the sheet to write keeps the nets");
+    api(s, ops);
+    assert.deepEqual(s.sch.items, to);
+  });
+  for (const [order, ops] of orders([{op: "update", id: "w", set: {points: wire("w", [12, 14], [20, 14], [20, 10]).points}}, {op: "move", id: "a", dx: 0, dy: 4 * G}])) await check("a wire it leaves alone follows · " + order, () => {
+    const s = sheetOf(between), before = nets(s);
+    api(s, ops);
+    assert.deepEqual(s.at("w").points, wire("w", [12, 14], [20, 14], [20, 10]).points);
+    assert.notDeepEqual(s.at("v").points, between.find(i => i.id === "v").points);
+    assert.ok(A.sameGroups(before, nets(s)));
+  });
+  for (const [order, ops] of orders([{op: "update", id: "v", set: {points: wire("v", [8, 10], [2, 10]).points}}, {op: "move", id: "a", dx: 0, dy: 10 * G}])) await check("a place on another net is refused · " + order, () => {
+    const s = sheetOf(SHEETS["onto another net"].items);
+    assert.throws(() => api(s, ops), /would be joined/);
+  });
+  await check("wires drawn again around a part that moves", () => {
+    const s = sheetOf(between), before = nets(s);
+    api(s, [{op: "remove", id: "w"}, {op: "add", doc: s.sch.id, item: wire("z", [12, 16], [20, 16], [20, 10])}, {op: "move", id: "a", dx: 0, dy: 6 * G}]);
+    assert.ok(A.sameGroups(before, nets(s)));
+    assert.deepEqual([s.at("z").points, s.at("w")], [wire("z", [12, 16], [20, 16], [20, 10]).points, undefined]);
   });
 }
 
@@ -201,7 +258,7 @@ async function sides() {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  await sameSheet(); await several(); await sides();
+  await sameSheet(); await several(); await angles(); await transactions(); await sides();
   for (const f of failed) console.error("FAIL " + f);
   assert.equal(failed.length, 0, failed.length + " of " + checks + " checks failed");
   console.log("PASS typed-poses: " + checks + " checks, one sheet from every route");
