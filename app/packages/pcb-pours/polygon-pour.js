@@ -9205,7 +9205,8 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The physical verdict is a read. It never starts a load, adopts source
   // contours or promotes a preview into the drawing. Callers own those effects.
-  let stateMemo=null;
+  // The last report of each board (inspectCopper), by board.
+  let stateMemo=new WeakMap();
   // What the editor's own signing pass keeps of a board between edits (keptSigning): dropped with the
   // state memo, whenever something the journal does not record may have changed.
   let pageSigning=null;
@@ -9232,7 +9233,7 @@ globalThis.WafflePolygonPour=(()=>{
       load=Promise.resolve().then(()=>L.need(name)).then(()=>{
         ruleLoadFailures.delete(name);
       },error=>{ruleLoadFailures.add(name);throw error;}).finally(()=>{
-        ruleLoads.delete(name);stateMemo=null;pageSigning=null;live.cache=null;
+        ruleLoads.delete(name);stateMemo=new WeakMap();pageSigning=null;live.cache=null;
         if(!ruleLoadFailures.has(name))schedule();
         live.host?.redraw?.();wakeSettle();
       });
@@ -9355,13 +9356,16 @@ globalThis.WafflePolygonPour=(()=>{
   function inspectCopper(doc,defs,options={},cachedOnly=false){
     const G=globalThis,H=live.host,project=copperProject(doc,options);
     const d=doc.pcbDrawing,pours=d?.pours,unverified=G.WafflePourMarker.read(d);
-    const rev=project&&H?.doc?.()===doc&&H.project?.()===project&&
-      Object.keys(options).every(k=>k==="project")&&!H.drag?.()?.before?H.revision?.():null;
-    const undo=G.WaffleUndoStore,tracked=rev!=null&&undo?.root?.()===project;
+    const plain=Object.keys(options).every(k=>k==="project"),shown=H?.doc?.()===doc;
+    const rev=project&&shown&&H.project?.()===project&&plain&&!H.drag?.()?.before?H.revision?.():null;
+    // A board the undo store follows is remembered by its versions whether or not the editor shows it
+    // (a second board in a split view, read by every connectivity pass): its versions move with every
+    // edit of it, shown or not. The shown board while a drag moves its objects in place is not.
+    const undo=G.WaffleUndoStore,tracked=!!project&&plain&&undo?.root?.()===project&&!(shown&&H.drag?.()?.before);
     const version=tracked?undo.documentVersions?.(doc,project,true):null;
     const outer=version?undo.outer():null;
-    const environment=rev!=null&&(!tracked||version)?copperModules(H,project,undo):null;
-    const m=stateMemo;
+    const environment=version||rev!=null&&!tracked?copperModules(H,project,undo):null;
+    const m=stateMemo.get(doc);
     // The rule set the board reads (rules.js stored: a new object whenever the project rule book
     // changes). A rule edit need not move the editor's revision or the board's undo version, and
     // equal defs no longer force a miss, so the verdict is kept only for the same rules.
@@ -9378,7 +9382,7 @@ globalThis.WafflePolygonPour=(()=>{
       sameInputs=!readsNetLength(doc,defs,options);
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
     }
-    if(sameInputs&&(m.rev===rev||version&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
+    if(sameInputs&&(rev!=null&&m.rev===rev||version&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
     // Whether the last report's stale verdict stands over the edits since (staleStands). The frame
     // asks only that ("stale": no report is made). The live refill asks for a report after every
     // edit ("live"): where the verdict stands, the board is not signed again to learn that it
@@ -9409,7 +9413,7 @@ globalThis.WafflePolygonPour=(()=>{
       let matched=stood?false:undefined;
       // The status read already walks the source items and, when stale, signs
       // the effective polygon inputs. Keep both results for this editor revision.
-      const check=source&&environment&&version?{drawing:d,saved:doc.sourcePourSignature??d.sourceHatchSignature,revision:rev}:null;
+      const check=source&&environment&&version&&rev!=null?{drawing:d,saved:doc.sourcePourSignature??d.sourceHatchSignature,revision:rev}:null;
       const boardMatch=()=>matched??=!!G.WafflePCBPours?.matchesSignature?.(doc,defs,project,options.rules,check||undefined);
       if(imported)report.imported={count:imported,fresh:importedFresh(doc,defs,context,boardMatch)};
       const rawVerified=source&&boardMatch();
@@ -9422,7 +9426,7 @@ globalThis.WafflePolygonPour=(()=>{
       }else if(evaluated.size||unpoured.length){
         const c=live.cache;
         // A matching live result is valid for the implicit editor inputs only.
-        const fromLive=environment&&c?.doc===doc&&c.rev===rev&&c.defs===defs&&c.all&&
+        const fromLive=environment&&rev!=null&&c?.doc===doc&&c.rev===rev&&c.defs===defs&&c.all&&
           !(m?.doc===doc&&m.rev===rev&&!sameInputs);
         let all;
         if(fromLive)all=c.all;
@@ -9436,7 +9440,7 @@ globalThis.WafflePolygonPour=(()=>{
         report.stale=all.slice();
         const staleIds=new Set(all);
         if(!source)report.verified=active.filter(p=>evaluated.has(p.id)&&!staleIds.has(p.id)).map(p=>p.id);
-        if(environment&&!source&&!fromLive)live.cache={doc,rev,defs,all,ids:eligible};
+        if(environment&&rev!=null&&!source&&!fromLive)live.cache={doc,rev,defs,all,ids:eligible};
         if(source||eligible.length||report.imported?.fresh===false)report.state="stale";
         else if(report.regions.length)report.state="current";
       }else if(source||report.imported?.fresh===false)report.state="stale";
@@ -9447,9 +9451,9 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of report.verified)owners[id]="poured";
     for(const value of [report.stale,report.verified,report.unpoured,report.imported,owners])if(value)Object.freeze(value);
     Object.freeze(report);
-    if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo={doc,rev,drawing:d,pours,sigs:d?.pourSignatures,unverified,stamp:doc.sourcePourSignature,
+    if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo.set(doc,{doc,rev,drawing:d,pours,sigs:d?.pourSignatures,unverified,stamp:doc.sourcePourSignature,
       sourceFill:d?.sourceFill,importedStamp:d?.importedPourSignature,hatchStamp:d?.sourceHatchSignature,
-      items:doc.items,n:doc.items.length,rules,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours};
+      items:doc.items,n:doc.items.length,rules,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours});
     // A board that came with its copper and is not stale: remembered by its content (staleStands).
     if(source&&version&&undo.boardHash&&(report.state!=="stale"||report.reason)){
       let seen=freshBoards.get(doc);
@@ -9645,7 +9649,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const changed=adoptStored(doc,defs,options,repair,source==="legacy",publication);
     if(!options.detached&&!doc.pcbDrawing.sourceFill){
-      stateMemo=null;pageSigning=null;
+      stateMemo=new WeakMap();pageSigning=null;
       if(live.cache?.doc===doc)live.cache=null;
       noteAdoption(doc,mode!=="pour"&&!repair?hintFor(doc):undefined,options.liveHost);
     }
@@ -9888,7 +9892,7 @@ globalThis.WafflePolygonPour=(()=>{
       live.folderWait={folder,off:folder?.on?.(event=>{
         if(event!=="loaded"||live.host!==host||host.folderProject?.()!==folder)return;
         if(live.withheld)sourcePreparation.delete(live.withheld.doc);
-        stateMemo=null;pageSigning=null;live.cache=null;
+        stateMemo=new WeakMap();pageSigning=null;live.cache=null;
         live.withheld=null;host.redraw?.();schedule();wakeSettle();
       })};
     }
@@ -10001,7 +10005,7 @@ globalThis.WafflePolygonPour=(()=>{
     live.mode=mode==="manual"?"manual":"live";
     try{globalThis.WafflePrefs?.set?.("pcb.livePours",live.mode);}catch{/* not stored */}
     try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
-    stateMemo=null;pageSigning=null;live.cache=null;live.host?.invalidate?.();
+    stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule();
     else{cancelDragSpec("mode",false);live.client?.close();cancelExact();stopRun(live.running?.control);live.deferred=false;forgetTilePreview();}
     return live.mode;
@@ -10612,7 +10616,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(project===owner)return;
       owner=project;
       forgetTilePreview();
-      stateMemo=null;pageSigning=null;live.cache=null;live.failed=null;
+      stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.failed=null;
       cancelDragSpec("replace",false);
       live.client?.close();cancelExact();
       specOnChange();stopRun(pooled?.control);stopRun(live.running?.control);
@@ -12155,7 +12159,7 @@ globalThis.WafflePolygonPour=(()=>{
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running||live.deferred);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
-      reset(){known.clear();stateMemo=null;pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
+      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.
