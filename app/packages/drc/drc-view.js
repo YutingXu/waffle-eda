@@ -90,10 +90,18 @@ globalThis.WaffleDRCView = (() => {
     return true;
   }
   const unwaived = (doc, list) => waivers(doc) ? WaffleDRCWaivers.split(doc, list).active : list;
+  // A waived finding is shown as a copy that carries its waiver: the same copy while the finding, the
+  // waiver and its note are, so a publication that changed none keeps its waived rows (Messages, the store).
+  const waivedCopies = new WeakMap();
+  const waivedCopy = x => {
+    let c = waivedCopies.get(x.violation);
+    if (c?.waiver !== x.waiver || c.note !== x.waiver?.note) waivedCopies.set(x.violation, c = {waiver: x.waiver, note: x.waiver?.note, copy: {...x.violation, waived: x.waiver}});
+    return c.copy;
+  };
   const splitBoard = (d, list) => {
     if (!list?.length || !waivers(d)) return {active: list || EMPTY, waived: EMPTY};
     const s = WaffleDRCWaivers.split(d, list);
-    return {active: s.active, waived: s.waived.length ? s.waived.map(x => ({...x.violation, waived: x.waiver})) : EMPTY};
+    return {active: s.active, waived: s.waived.length ? s.waived.map(waivedCopy) : EMPTY};
   };
   function writeMarkers(d, active, waived, pubOrFn, direct = false) {
     const id = d.id;
