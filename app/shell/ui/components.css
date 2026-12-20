@@ -586,13 +586,18 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
       block-size:var(--row-h-touch);--ui-hit-height:var(--row-h-touch);--ui-hit-pad:1px;
       --ui-table-field-height:var(--ctl-h-touch);
     }
-    /* Keep the full hit area, including the hairline. A lone glyph can use the full 44 px
-       width, while adjacent actions each keep their own width. */
+    /* Keep the full hit area, including the hairline. Only a lone glyph gets the full 44 px
+       width. Adjacent actions can be in separate groups, as in Keyboard shortcuts. */
     & .ui-table td:has(> .ui-row-actions) {overflow:visible}
-    & :is(.ui-row,.ui-table td) > .ui-row-actions > .ui-icon-button {
-      position:relative;
-      &::after {content:"";position:absolute;inset:calc((100% - var(--row-h-touch)) / 2) 0}
-      &:only-child::after {inset-inline:calc((100% - var(--ctl-h-touch)) / 2)}
+    /* A split table with 8 px cell insets can scroll sideways if the target extends past the edge. */
+    & :is(.ui-split-manager,.ui-split) .ui-table:not([data-flush]) {--ui-glyph-hit-end:calc(-1 * var(--s-8))}
+    & :is(.ui-row,.ui-table td) {
+      & > .ui-row-actions > .ui-icon-button {
+        position:relative;
+        &::after {content:"";position:absolute;inset:calc((100% - var(--row-h-touch)) / 2) 0}
+      }
+      &:not(:has(> .ui-row-actions ~ .ui-row-actions)) > .ui-row-actions > .ui-icon-button:only-child::after {
+        inline-size:var(--ctl-h-touch);inset-inline:auto var(--ui-glyph-hit-end,calc((100% - var(--ctl-h-touch)) / 2))}
     }
   }
 }
@@ -630,9 +635,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut)):not(:has(> :not(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut,.ui-badge,.ui-dot,.ui-count)))) {line-height:0}
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut)):not(:has(> :not(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut,.ui-badge,.ui-dot,.ui-count)))) > :is(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut,.ui-badge,.ui-dot,.ui-count) {vertical-align:middle}
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search))) {padding-block:var(--s-4) 3px;block-size:var(--ui-table-field-height,28px);--ui-hit-height:var(--ui-table-field-height);--ui-hit-pad:var(--s-4)}
-/* A table whose rows are a title over a detail line (K.row's .ui-row-text in a cell) gives every row the two-line list
-   row's height, its hairline included: 36 px, both lines on the table's 16 px line. */
-:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table):has(> tbody > tr > td > .ui-row-text) > tbody > tr > :where(td,th) {block-size:36px}
+/* A title over a detail line sets a 36 px floor for the table's rows. A cell with a field
+   can still grow its row to the full touch height. */
+:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table):has(> tbody > tr > td > .ui-row-text) > tbody > tr {block-size:36px}
 :is(.ui-table) :where(td) > :is(.ui-row-text) {display:grid;min-inline-size:0}
 :is(.ui-table) :where(td.is-number,th.is-number) {text-align:end}
 /* A row that is not in effect (an ignored column, an excluded part): aria-disabled dims its text and fields, at the
