@@ -107,7 +107,7 @@ globalThis.WaffleLibraryEditor = (() => {
     const views=K.tabs([["schematic","Symbol"],["pcb","Footprint"]],{value:tab,label:"View",onChange:activate});
     stage.append(views,well,region);
     const status=text=>dlg?.update({status:text&&K.statusLine(text,{tone:"danger"})});
-    // A number is in millimetres; its unit shows inside the field in the rail (a table cell's waits on the library).
+    // The rail shows millimetres inside its fields. The pad grid has five narrow decimal columns.
     /** @param {any} value @param {(v:string)=>void} write @param {{label?:string, unit?:string, number?:boolean, short?:boolean}} [o] */
     const entry=(value,write,{label,unit,number,short}={})=>{
       const node=K.field({type:unit?"number":"text",value,label,unit,short,onInput:v=>{write(v);schedule();}});
@@ -140,6 +140,7 @@ globalThis.WaffleLibraryEditor = (() => {
       preview.setAttribute("aria-label",tab==="pcb"?"Footprint preview":"Symbol preview");
       if(!d.custom){region.replaceChildren(el("p","This copy keeps the existing pin, pad and drawing geometry."));return;}
       const sym=tab==="schematic",table=el("table",null,"ui-table "+(sym?"le-pins":"le-pads")),head=el("thead"),headRow=el("tr"),body=el("tbody");
+      if(!sym)table.dataset.tight="";
       const columns=sym?["Pin / pad","Signal","Side","Y",""]:["Pad","X","Y","Width","Height","Drill","Shape",""];
       for(const c of columns){const th=el("th",c);th.scope="col";if(c==="Drill")th.title="Use zero for a surface-mount pad";headRow.append(th);}
       head.append(headRow);table.append(head,body);

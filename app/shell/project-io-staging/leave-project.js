@@ -63,6 +63,58 @@ globalThis.WaffleLeaveProject = (() => {
       commit(t) { if (t.answers.has(name)) discard?.(t); }});
   }
 
+  // An editor's own close and the window/project close use the same question. Saving the tab
+  // can itself dirty the project. A discard lasts only for this draft and this attempt to leave.
+  let editors = 0;
+  function editor(dialog, {name, state, save, reveal}) {
+    const id = "editor:" + ++editors;
+    let dirty = false, typing = null;
+    const unsaved = () => !!typing?.isConnected || state() != null;
+    const notify = () => G.WaffleNavHost.syncHostDirty();
+    function sync() {
+      const next = unsaved();
+      if (dirty !== next) { dirty = next; if (reveal) notify(); }
+      return next;
+    }
+    function settle(answers = new Map()) {
+      typing?.blur();
+      const asked = state();
+      if (asked == null || answers.get(id) === asked) return true;
+      reveal?.();
+      return G.WaffleLazy.need("WaffleDocTabs").then(T => T.askSave(name())).then(async choice => {
+        if (choice === "save") return await save() !== false;
+        if (choice !== "discard") return false;
+        answers.set(id, asked);
+        return true;
+      });
+    }
+    async function tryClose() {
+      const answers = new Map();
+      while (await settle(answers)) {
+        if (!dialog.open) return;
+        const now = state();
+        if (now == null || now === answers.get(id)) { dialog.close(); return; }
+      }
+    }
+    dialog.requestClose = tryClose;
+    dialog.unsaved = unsaved;
+    if (reveal) {
+      const live = t => !t.sameProject && !t.inactive && dialog.open && dialog.isConnected;
+      const off = register(id, {order: "tabs", label: name,
+        unsaved: t => live(t) && unsaved(), ask: t => !live(t) || settle(t.answers)});
+      // A text field may write its value only on blur, after the native quit request.
+      dialog.addEventListener("input", e => {
+        if (e.target === G.document.activeElement && e.target.matches("input:not([type=checkbox]),textarea")) {
+          typing = e.target;
+          sync();
+        }
+      }, true);
+      dialog.addEventListener("focusout", e => { if (typing === e.target) { typing = null; sync(); } }, true);
+      dialog.addEventListener("close", () => { off(); notify(); }, {once: true});
+    }
+    return {tryClose, settle, sync};
+  }
+
   // Standard Save / Don’t save / Cancel prompt shared by Close Project and native window close. Resolves "Save",
   // "Don’t Save" (the value its callers compare, whatever the label says), "Cancel" or null. Focus starts on Cancel.
   async function confirmSave(name) {
@@ -74,6 +126,29 @@ globalThis.WaffleLeaveProject = (() => {
         actions: [{label: "Don’t save", value: "Don’t Save"}, {label: "Cancel", role: "dismiss", focus: true}, {label: "Save", role: "primary"}]}).done;
     }
     return G.confirm?.("Close " + label + " without saving?") ? "Don’t Save" : null;
+  }
+
+  // Save All, including the first save of a new or imported project, uses the active
+  // journal and file session. A temporary activation must not commit the close answers.
+  async function saveForClose(host, session) {
+    if (!session || session.disposed) return false;
+    const owner = host.activeSession(), away = session !== owner;
+    const resume = away ? G.WaffleDocViews?.parkForClose() : null;
+    let saved = false;
+    try {
+      if (away) {
+        // No other draft may be discarded by the temporary project switch.
+        const held = holding(host, {reason: "activate", settled: true});
+        if (held) { host.info("Finish editing " + held + " before saving " + session.name + "."); return false; }
+        if (!await host.activateProject(session.id) || host.activeSession() !== session) return false;
+      }
+      saved = await host.saveAll() !== false && host.activeSession() === session && !host.isDirty();
+    } finally {
+      try {
+        if (away && host.activeSession() === session) await host.activateProject(owner.id);
+      } finally { resume?.(); }
+    }
+    return saved && host.activeSession() === owner;
   }
 
   // What every participant reads of a switch (its reason, the session it leaves, the answers given so far).
@@ -101,12 +176,16 @@ globalThis.WaffleLeaveProject = (() => {
 
   function begin(host, o = {}) {
     let state = "open", stale = false;
-    const t = transaction(host, o, () => state), startProject = o.session?.project;
+    const t = transaction(host, o, () => state);
+    let startProject = o.session?.project;
     // Another project replacing this one ends the transaction; a same-project replace keeps it.
     // Session-targeted transactions survive focus switches between open projects (including promotion to active)
     // and only go stale if that session is closed or replaced by another project object.
     const off = host?.on?.("replace", detail => {
-      if (detail?.sameProject) return;
+      if (detail?.sameProject) {
+        if (o.session && !t.inactive) startProject = o.session.project;
+        return;
+      }
       if (o.session) { if (o.session.project !== startProject) stale = true; }
       else stale = true;
     });
@@ -164,5 +243,5 @@ globalThis.WaffleLeaveProject = (() => {
     discard: () => { for (const {dialog} of notebookDialogs()) try { dialog.close(); } catch { /* already closed */ } }
   });
 
-  return Object.freeze({begin, unsaved, holding, register, draft, same, order, notebookDialogs, confirmSave});
+  return Object.freeze({begin, unsaved, holding, register, draft, editor, same, order, notebookDialogs, confirmSave, saveForClose});
 })();

@@ -1585,13 +1585,11 @@ globalThis.WaffleDiffView = (() => {
         run: async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }})]}));
       // Each group: its count (neutral at 0) and the violations as rows that show the spot.
       const sect = (title, list, toneName) => {
-        const s = K.section(tx(title), {}, K.list(list.slice(0, 100).map(v => {
+        return K.section(tx(title), {count: K.count(list.length, {tone: list.length ? toneName : null})}, K.list(list.slice(0, 100).map(v => {
           const row = K.row({title: v.title, press: true, run: () => { if (v.doc !== S.doc) switchDoc(v.doc, false); if (Array.isArray(v.at)) flyTo([v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]); }});
           row.title = v.title;
           return row;
         }), {label: tx(title)}));
-        s.querySelector(".ui-section-title").append(" ", K.count(list.length, {tone: list.length ? toneName : null}));
-        return s;
       };
       body.push(sect("New violations", d.added, "danger"), sect("Fixed violations", d.fixed, "success"));
     }

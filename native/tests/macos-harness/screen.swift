@@ -86,7 +86,9 @@ enum HarnessScreen {
     }
 
     /// The app's NSSound.beep(). Silent in the background.
+    private(set) static var beeps = 0
     static func beep() {
+        beeps += 1
         if foreground { NSSound.beep() } else { print("NOTE  the app beeped (silent in the background)"); fflush(stdout) }
     }
 

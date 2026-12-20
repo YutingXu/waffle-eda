@@ -85,7 +85,13 @@ module.exports = async function libraryEditors(browser) {
     for (const [editorName, asTab] of forms) {
       await open(editorName, asTab);
       assert.equal(await saveLabel(), "Save", `${editorName}${asTab ? " tab" : ""}: clean shows no mark`);
-      await touch();
+      if (asTab && editorName === "Symbol editor") {
+        const field = page.locator(".se-dialog").getByRole("textbox", {name: "Name", exact: true});
+        await field.fill("Renamed symbol");
+        await field.blur();
+        assert.deepEqual(await page.evaluate(async () => (await WaffleLazy.need("WaffleUpdate")).lockForRestart()),
+          {unsaved: "“Renamed symbol”"}, "Install update names the edited symbol");
+      } else await touch();
       assert.equal(await saveLabel(), "Save •", `${editorName}${asTab ? " tab" : ""}: unsaved changes show the mark`);
       await page.evaluate(() => ed.dialog.close());
     }
@@ -144,8 +150,34 @@ module.exports = async function libraryEditors(browser) {
       assert.deepEqual(done.map(c => c.reopened ? "reopened" : "saved"), dirty ? ["saved", "reopened"] : ["reopened"], `Re-open in IPC wizard… ${dirty ? "after Save" : "clean"}`);
       await page.evaluate(() => document.querySelector("dialog.fw-dialog[open]")?.close());
     }
+    // Save Footprint first. Resolving a conflict must keep both tabs' independent changes.
+    await page.evaluate(() => {
+      const h = WaffleNavHost, ctx = {currentProject: h.project, edit: h.edit, info: h.info};
+      const def = Waffle.clone(h.project().library.find(d => d.symbol && d.footprint));
+      window.step = "ISO-10303-21;\nHEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;\n";
+      def.footprint.model3d = {file: "r.step", stepText: step};
+      WaffleLibrary.commitDef(ctx, def);
+      window.savedPart = () => h.project().library.find(d => d.id === def.id);
+      window.ed = WaffleLibrary.openSymbolEditor(ctx, def, {asTab: true});
+      window.fe = WaffleLibrary.openFootprintEditor(ctx, def, {asTab: true});
+      ed.change(() => { ed.meta.value = "First draft"; ed.meta.description = "Symbol edit"; });
+      fe.change(() => { fe.draft.value = "Saved value"; fe.draft.footprint.name = "Footprint edit"; });
+    });
+    assert.equal(await page.evaluate(() => fe.draft.footprint.model3d.stepText === step && WaffleLibraryStore.hoisted(savedPart())), true);
+    const save = selector => page.locator(selector).getByRole("button", {name: "Save •", exact: true}).click();
+    await save(".fe-dialog");
+    await page.locator('.document-tab[data-view^="symbol-editor:"]').click();
+    await save(".se-dialog");
+    assert.equal(await page.evaluate(() => ed.dialog.open && ed.dialog.unsaved() && ed.meta.value === "First draft" &&
+      savedPart().value === "Saved value"), true, "a conflicting save keeps both values");
+    assert.match(await page.locator(".se-dialog .fe-hint.bad").textContent(), /value.*changed elsewhere/);
+    await page.evaluate(() => ed.change(() => { ed.meta.value = savedPart().value; }));
+    await save(".se-dialog");
+    assert.deepEqual(await page.evaluate(() => [ed.dialog.open, savedPart().value, savedPart().description, savedPart().footprint.name]),
+      [false, "Saved value", "Symbol edit", "Footprint edit"]);
+    assert.equal(await page.evaluate(() => WaffleLibraryStore.stepTextOf(WaffleNavHost.project(), savedPart().footprint.model3d) === step), true);
     assert.deepEqual(errors, []);
-    console.log("PASS library editors: generators' commits, unsaved marks in four forms, one save question on every way out");
+    console.log("PASS library editors: commits, unsaved marks, close prompts and concurrent edits to one component");
   } finally { await page.close(); }
 };
 

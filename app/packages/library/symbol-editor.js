@@ -869,7 +869,7 @@ globalThis.WaffleSymbolEditor = (() => {
           if (S && Array.isArray(source.footprints) && source.footprints.length) S.addFootprint(source, d.footprint, {activate: true, replace: true});
           else { source.footprint = clone(d.footprint); if (source.footprint.name) source.footprintName = source.footprint.name; }
         });
-      }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "None"], ...fps.map(d => [d.id, d.label])]});
+      }, {title: source.footprint?.name, values: [["", source.footprint ? "Keep current" : "None"], ...fps.map(d => [d.id, d.label])]});
       if (attached.length > 1 && S && globalThis.WaffleLibraryInspector?.buildFootprintList) {
         fpS.append(WaffleLibraryInspector.buildFootprintList(attached, activeFpName, {
           label: "Attached footprints",
@@ -1041,6 +1041,7 @@ globalThis.WaffleSymbolEditor = (() => {
     function pinTable() {
       const s = el("div", null, "ed-pin-table");
       const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr");
+      table.dataset.tight = "";
       table.dataset.checkboxCells = "";
       const cols = [
         ["number", "#"], ["name", "Name"], ["electrical", "Type"], ["orientation", "Side"], ["length", "Length"],
@@ -1166,7 +1167,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function refresh() {
       frame.setTitle(meta.name);
-      saveButton.textContent = hist.isDirty() ? "Save •" : "Save"; // the unsaved mark, in the dialog and in the tab
+      hist.refreshSaveButton(saveButton);
       SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
@@ -1185,9 +1186,8 @@ globalThis.WaffleSymbolEditor = (() => {
       return d;
     }
     function save(place) {
-      const d = build();
-      if (!SH.validateSave(d, place, hint, L)) return false;
-      hist.markSaved(); dlg.close(); ctx.commit?.(d, place);
+      if (!SH.saveEditor(ctx, build(), place, hint)) return false;
+      hist.markSaved(); dlg.close();
     }
     ui.paletteSurface(dlg, "symbol", canvas, stage, {
       pins: () => model.pins,

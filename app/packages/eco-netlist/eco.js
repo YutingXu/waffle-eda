@@ -2063,7 +2063,7 @@ globalThis.WaffleECO = (() => {
         sctx.setTitle(nextTitle);
         sctx.setFooterHidden(settings);
       }else if(dialog){
-        dialog.querySelector(".ui-dialog-title").textContent=nextTitle;
+        dialog.update({title:nextTitle});
         syncFooter();
       }
       const totalChanges=(current?.changes||[]).filter(c=>!c.ignored).length,conflicts=(current?.changes||[]).filter(c=>c.conflict).length,pending=current?.review?.pending||0;

@@ -136,7 +136,18 @@ globalThis.WaffleDRCWaivers = (() => {
     const K = await kit();
     const STATE = {holds:["Holds", "success"], stale:["Stale: review it", "warning"], unused:["Unused: the violation is gone"]};
     let rows = rows0, d = null;
-    const removeAll = ids => {host.edit(() => remove(doc, ids), undefined, touched(doc)); done?.();};
+    const report = status => { d.update({status}); return false; };
+    const edit = (change, message) => {
+      if (!d.open) return false;
+      // A second window can refresh this board under the same id while the confirmation is open.
+      if (host.doc() !== doc) {d.close(); host.info("The board changed. Open DRC waivers again."); return false;}
+      try {
+        if (host.edit(change, undefined, touched(doc)) === false) return report(host.lastInfo());
+      } catch (e) { return report(e.message); }
+      done?.(); host.info(message);
+      return true;
+    };
+    const removeRows = (items, message) => edit(() => remove(doc, items.map(w => w.id)), message);
     const named = (b, name) => { b.setAttribute("aria-label", name); return b; };
     // The list and the count; a row's own Keep and Remove leave the dialog open, the focus on the next row's first action.
     const view = (focusAt = -1) => {
@@ -147,11 +158,12 @@ globalThis.WaffleDRCWaivers = (() => {
         const actions = [], what = (w.rule || globalThis.WaffleChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", "));
         if (w.state === "stale") actions.push(named(K.button("Keep", {size:"sm", title:"Waive it again at today's value", run:() => {
           const v = shownNow.find(x => { const u = globalThis.WaffleChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
-          try {host.edit(() => W().keep(scope(doc), w.id, v), undefined, touched(doc));} catch (e) {host.info(e.message); return;}
-          rows = rows.map(x => x === w ? {...x, state:"holds"} : x); done?.(); host.info("Waiver kept at today's value."); render(n);
+          if (!edit(() => W().keep(scope(doc), w.id, v), "Waiver kept at today's value.")) return;
+          rows = rows.map(x => x === w ? {...x, state:"holds"} : x); render(n);
         }}), "Keep waiver for " + what));
         actions.push(named(K.button("Remove", {size:"sm", run:() => {
-          removeAll(w.id); rows = rows.filter(x => x !== w); host.info("Waiver removed: the violation is checked again."); render(n);
+          if (!removeRows([w], "Waiver removed: the violation is checked again.")) return;
+          rows = rows.filter(x => x !== w); render(n);
         }}), "Remove waiver for " + what));
         const [word, tone] = STATE[w.state];
         const row = K.row({title:what, detail:w.note || null, meta:K.badge(word, tone), actions, reveal:false, role:"listitem"});
@@ -163,8 +175,12 @@ globalThis.WaffleDRCWaivers = (() => {
       if (focusAt >= 0) queueMicrotask(() => items[Math.min(focusAt, items.length - 1)]?.querySelector("button")?.focus({preventScroll:true}));
       return {body:[K.section("Waivers", {}, list)],
         status:rows.length + " waiver" + (rows.length === 1 ? "" : "s") + (staleRows.length ? " · " + staleRows.length + " to review" : ""),
-        actions:[...(staleRows.length ? [{label:"Remove stale (" + staleRows.length + ")", role:"utility", run:() => {removeAll(staleRows.map(w => w.id)); host.info("Stale waivers removed.");}}] : []),
-          {label:"Remove all", role:"utility", run:() => {removeAll(rows.map(w => w.id)); host.info("All DRC waivers removed.");}}, close]};
+        actions:[...(staleRows.length ? [{label:"Remove stale (" + staleRows.length + ")", role:"utility", run:() => removeRows(staleRows, "Stale waivers removed.")}] : []),
+          {label:"Remove all", role:"utility", run:async () => {
+            if (!await S.confirm("All waived violations on this board will be checked again.",
+              {title:"Remove all DRC waivers?", confirmLabel:"Remove all", danger:true})) return false;
+            return removeRows(rows, "All DRC waivers removed.");
+          }}, close]};
     };
     const render = focusAt => { const v = view(focusAt); d.update(v); if (!rows.length) d.querySelector(".ui-split-foot button")?.focus(); };
     const first = view();

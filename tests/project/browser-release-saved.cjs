@@ -125,7 +125,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await shown(page), released, "a fresh window shows the board revisions the window showed");
     assert.equal(await page.evaluate(() => "revisionStore" in WaffleNavHost.project()), false, "opening reads no pack");
     await act(page, "revisions");
-    await revisions(page).getByRole("button", {name: "Compare Rev A with the working design", exact: true}).click();
+    // Compare on a row picks what to compare with: here the working design.
+    await revisions(page).locator("tbody tr").filter({has: page.locator('[aria-label="Compare Rev A with another revision or the open draft"]')}).hover();
+    await revisions(page).getByRole("button", {name: "Compare Rev A with another revision or the open draft", exact: true}).click();
+    await page.getByRole("dialog", {name: "Compare with a revision", exact: true}).getByText("Rev A (working, released)").click();
     await page.waitForFunction(() => document.querySelector(".dv-empty, .ui-empty.dv-empty")?.textContent?.includes("No changes"), null, {timeout: 60000})
       .catch(async () => { throw Error("Compare with Rev A: " + await page.evaluate(() => document.getElementById("status")?.textContent)); });
     assert.equal(await page.evaluate(() => Object.keys(WaffleNavHost.project().revisionStore || {}).length > 0), true, "Compare read the pack");
@@ -216,6 +219,34 @@ require("../support/async-suite.cjs")(async () => {
     await close(page);
     await saveAll(page);
 
+    // #655: the review of a release needs the earlier packs it shares. Apply selected must keep
+    // the working status and frozen copy together.
+    const proposal = await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleProposal");
+      const h = WaffleNavHost, project = h.project(), after = Waffle.clone(project);
+      WaffleRevisions.freeze(after, {files: await h.designFiles()});
+      const {proposal} = WaffleProposal.build(project, after, {source_sha256: await h.folderProject().verifySavedVersion()});
+      return {...proposal, format2_base: {project_id: project.id}};
+    });
+    page = await open();
+    await page.evaluate(async proposal => {
+      const h = WaffleNavHost, AI = await WaffleLazy.need("WaffleAI");
+      AI.open({project: h.project(), currentProject: h.project, folderProject: h.folderProject(), edit: h.edit,
+        pickFile: () => new File([JSON.stringify(proposal)], "release.waffle-ai")});
+    }, proposal);
+    await page.getByRole("button", {name: "Review proposal…"}).click();
+    const review = page.getByRole("dialog", {name: "Review proposed edits"}), unchanged = await shown(page);
+    for (const [name, reason] of [[/^Project · revisions /, /Rev D needs its frozen copy/], [/^Project · revision\.status /, /Rev D is still a draft/]]) {
+      const box = review.getByRole("checkbox", {name});
+      await box.uncheck();
+      await review.getByRole("button", {name: "Apply selected"}).click();
+      await review.getByText(reason).waitFor();
+      assert.deepEqual(await shown(page), unchanged);
+      assert.equal(await page.evaluate(() => WaffleNavHost.folderProject().dirty), false);
+      await box.check();
+    }
+    await review.getByRole("button", {name: "Close"}).click();
+
     // A missing chunk pack: the project opens and works; that revision is unavailable, with the reason.
     const lostPack = revisionsOf(manifest).find(v => v.entry.letter === "B").packs.find(r => !revisionsOf(manifest)[0].packs.some(a => a.sha256 === r.sha256));
     fs.renameSync(path.join(dir, "assets", lostPack.sha256), path.join(tmp, "lost-pack"));
@@ -223,7 +254,7 @@ require("../support/async-suite.cjs")(async () => {
     await act(page, "revisions");
     await revisions(page).getByText(/^Rev B is unavailable: its frozen copy \(assets\/[0-9a-f]{12}…\) is missing\. Restore the project's assets folder/).waitFor({timeout: 60000});
     await shot(page, "unavailable-revision");
-    assert.ok(!(await revisions(page).locator('[aria-label="Compare Rev B with the working design"]').count()), "no Compare on an unavailable revision");
+    assert.ok(!(await revisions(page).locator('[aria-label="Compare Rev B with another revision or the open draft"]').count()), "no Compare on an unavailable revision");
     await revisions(page).getByRole("button", {name: "Release Rev D…", exact: true}).click();
     await revisions(page).getByRole("button", {name: "Run checks", exact: true}).click();
     await release(page, "D");

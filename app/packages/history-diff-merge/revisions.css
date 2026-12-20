@@ -6,3 +6,5 @@
 /* The read-only banner is a floating library notice (.ui-notice[data-floating]); this places it. */
 .revision-banner {position:fixed;left:50%;bottom:36px;transform:translateX(-50%);z-index:var(--z-toast);animation:atrium-rise var(--motion-base) var(--ease-decelerate)}
 .revision-banner.is-cue {animation:atrium-cue var(--motion-base) var(--ease-standard)}
+/* The Notes column takes the rest of the row and cuts its text, so the table fits the dialog (ui-library.md, tables). */
+.revisions-dialog td.revisions-notes {inline-size:100%;max-inline-size:0}

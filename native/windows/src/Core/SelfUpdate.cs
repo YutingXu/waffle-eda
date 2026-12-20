@@ -24,6 +24,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Numerics;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -138,13 +139,66 @@ namespace Waffle.Windows
         internal const int MaxManifest = 512 * 1024;
         internal const long MaxAsset = 2000000000;
 
-        /// The pinned release key: PUBLIC_KEY in the installed update-check.js, the one value the page also checks.
+        static string Settings(string appFolder)
+        {
+            try { return File.ReadAllText(Path.Combine(appFolder, KeyFile.Replace('/', Path.DirectorySeparatorChar)), Encoding.UTF8); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return ""; }
+        }
+
+        // The webview cannot read GitHub's release redirects. Only the configured repository's release
+        // paths are requestable. Only GitHub's asset hosts may receive the redirected anonymous GET.
+        static readonly Regex Repository = new Regex("^  const RELEASE_REPOSITORY = \"([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)\";\r?$", RegexOptions.Multiline);
+        static readonly Regex ReleasePath = new Regex(@"\A(?:latest/download|download/v[0-9]+\.[0-9]+\.[0-9]+)/[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,119}\z");
+        internal static bool ReleaseUrl(string repo, string url, bool redirect)
+        {
+            if (string.IsNullOrEmpty(repo) || url == null || !AssetUrl.IsMatch(url)) return false;
+            if (!url.StartsWith("https://github.com/", StringComparison.Ordinal)) return redirect;
+            var prefix = "https://github.com/" + repo + "/releases/";
+            return url.StartsWith(prefix, StringComparison.Ordinal) && ReleasePath.IsMatch(url.Substring(prefix.Length));
+        }
+
+        internal static object ReadFile(string appFolder, string url, object limit)
+        {
+            var repo = Repository.Match(Settings(appFolder)).Groups[1].Value;
+            if (!Integer(limit, 1, MaxAsset) || !ReleaseUrl(repo, url, false)) throw new HostError("Invalid release file request.");
+            var cap = (int)(double)limit;
+            using (var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }))
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3)))
+            {
+                for (int hop = 0; hop <= 5; ++hop)
+                using (var response = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).GetAwaiter().GetResult())
+                {
+                    var status = (int)response.StatusCode;
+                    if (status >= 300 && status < 400)
+                    {
+                        url = response.Headers.Location?.OriginalString;
+                        if (!ReleaseUrl(repo, url, true)) break;
+                        continue;
+                    }
+                    var result = new Dictionary<string, object> { ["status"] = status };
+                    if (status != 200 || response.Content.Headers.ContentLength > cap) return result;
+                    using (var input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                    using (var output = new MemoryStream())
+                    using (timeout.Token.Register(input.Dispose))
+                    {
+                        var buffer = new byte[65536];
+                        int n;
+                        while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            if (output.Length + n > cap) return result;
+                            output.Write(buffer, 0, n);
+                        }
+                        result["data"] = Convert.ToBase64String(output.GetBuffer(), 0, (int)output.Length);
+                        return result;
+                    }
+                }
+            }
+            throw new HostError("Unexpected release download redirect.");
+        }
+
         public static byte[] PublicKey(string appFolder)
         {
-            string text;
-            try { text = File.ReadAllText(Path.Combine(appFolder, KeyFile.Replace('/', Path.DirectorySeparatorChar)), Encoding.UTF8); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { text = ""; }
-            var match = KeyLine.Match(text);
+            var match = KeyLine.Match(Settings(appFolder));
             if (!match.Success) throw new HostError("This build has no release signing key, so it can't install updates.");
             return Hex(match.Groups[1].Value);
         }
@@ -971,7 +1025,7 @@ namespace Waffle.Windows
         public void SaveForUpdate(Action<bool> done)
         {
             if (!Dirty || editorFailed) { done(true); return; }
-            if (!ready || foreignImportId != null || closeAfterSave != null || savedForUpdate != null) { done(false); return; }
+            if (!ready || editorDirty || foreignImportId != null || closeAfterSave != null || savedForUpdate != null) { done(false); return; }
             savedForUpdate = done;
             Command("save-for-close");
         }
@@ -979,6 +1033,21 @@ namespace Waffle.Windows
         void UpdateAction(int id, string action, Dictionary<string, object> request)
         {
             var u = UpdateUi;
+            if (action == "readUpdateFile")
+            {
+                if (u == null) throw new HostError("This copy of Waffle can't check for updates.");
+                var generation = pageGeneration;
+                request.TryGetValue("limit", out var limit);
+                ui.Background(() =>
+                {
+                    object file = null;
+                    string failure = null;
+                    try { file = UpdateTrust.ReadFile(System.IO.Path.Combine(u.InstallFolder, "app"), Str(request, "url"), limit); }
+                    catch (Exception e) { failure = e is HostError ? e.Message : "The release file could not be downloaded."; }
+                    ui.Main(() => { if (generation == pageGeneration) Reply(id, file, failure); });
+                });
+                return;
+            }
             if (action == "updateCapability")
             {
                 ui.Background(() =>

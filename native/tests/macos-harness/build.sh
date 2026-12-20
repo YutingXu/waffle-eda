@@ -27,7 +27,7 @@ if clipboard in text:
 # editor window (HarnessWindow) tells its page when it is key.
 for anchor, harness, count in (
         ('        window.makeKeyAndOrderFront(nil)\n        NSApp.activate(ignoringOtherApps: true)', '        HarnessScreen.present(window, web: web)', 1),
-        ('NSSound.beep()', 'HarnessScreen.beep()', 2),
+        ('NSSound.beep()', 'HarnessScreen.beep()', 7),
         ('"occluded": !window.occlusionState.contains(.visible)', '"occluded": HarnessScreen.occluded(window, web)', 1),
         ('        window = NSWindow(contentRect:', '        window = HarnessWindow(contentRect:', 1)):
     assert text.count(anchor) == count, anchor
@@ -50,13 +50,27 @@ file.write_text(text)
 PYTHON
 perl -0pi -e 's/(guard let frame = action.targetFrame, let url = action.request.url else \{ decisionHandler\(.cancel\); return \})/$1\n        if ProcessInfo.processInfo.environment["HARNESS_TRACE"] != nil { print("POLICY", frame.isMainFrame, url.absoluteString, page.absoluteString) }/' $OUT/desktop.swift
 cp $H/harness.swift $OUT/main.swift
-xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $OUT/cache \
-  $OUT/desktop.swift $ROOT/native/macos/FolderTransactions.swift $ROOT/native/macos/FolderWatch.swift $ROOT/native/macos/ProjectWrites.swift $ROOT/native/macos/HostState.swift $ROOT/native/macos/ExternalTools.swift $ROOT/native/macos/LanRelay.swift $ROOT/native/macos/NotebookMedia.swift $ROOT/native/macos/NotebookFolderMedia.swift $ROOT/native/macos/Updater.swift $H/screen.swift $H/ui-probes.swift $H/notebook-fixture-clipboard.swift $H/energy-probes.swift $H/folder-probes.swift $H/legacy-folder-probes.swift $H/startup-probes.swift $H/native-feel.swift \
-  $H/memory-probes.swift $H/gpu-restart.swift $OUT/main.swift -o $OUT/WaffleHarness
-APP=$OUT/WaffleHarness.app/Contents
-mkdir -p $APP/MacOS $APP/Resources/native $APP/Resources/mcp
+# Only the update fixture needs a universal replacement and a pin matching the harness bundle id.
 bundle_id=org.waffle.editor.harness
 [[ ${HARNESS_GPU_RESTART_BUILD:-0} == 1 ]] && bundle_id+=.gpu-restart
+updater=$ROOT/native/macos/Updater.swift
+if [[ ${HARNESS_UPDATE_BUILD:-} == 1 ]]; then
+    sed 's/static let identifier = "org.waffle.editor"/static let identifier = "'$bundle_id'"/' $updater > $OUT/Updater.swift
+    updater=$OUT/Updater.swift
+fi
+compile_harness() {
+  xcrun swiftc -swift-version 5 -target "$1-apple-macos13.0" -module-cache-path $OUT/cache \
+  $OUT/desktop.swift $ROOT/native/macos/FolderTransactions.swift $ROOT/native/macos/FolderWatch.swift $ROOT/native/macos/ProjectWrites.swift $ROOT/native/macos/HostState.swift $ROOT/native/macos/ExternalTools.swift $ROOT/native/macos/LanRelay.swift $ROOT/native/macos/NotebookMedia.swift $ROOT/native/macos/NotebookFolderMedia.swift $updater $H/update.swift $H/screen.swift $H/ui-probes.swift $H/notebook-fixture-clipboard.swift $H/energy-probes.swift $H/folder-probes.swift $H/legacy-folder-probes.swift $H/startup-probes.swift $H/native-feel.swift \
+  $H/memory-probes.swift $H/gpu-restart.swift $OUT/main.swift -o "$2"
+}
+if [[ ${HARNESS_UPDATE_BUILD:-} == 1 ]]; then
+    for arch in arm64 x86_64; do compile_harness $arch $OUT/$arch; done
+    xcrun lipo -create $OUT/arm64 $OUT/x86_64 -output $OUT/WaffleHarness
+else
+    compile_harness arm64 $OUT/WaffleHarness
+fi
+APP=$OUT/WaffleHarness.app/Contents
+mkdir -p $APP/MacOS $APP/Resources/native $APP/Resources/mcp
 # The test bundle is not Waffle to macOS: it opens no document type or link and has its own name, so
 # Finder never offers it for a project and an access prompt names it (as the benchmark and workspace bundles do).
 python3 -I -B - "$ROOT/native/macos/Info.plist" "$APP/Info.plist" "$bundle_id" <<'PYTHON'

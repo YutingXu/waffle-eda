@@ -1,0 +1,519 @@
+"use strict";
+// Two windows on one folder, with board revision drafts (issue 586), at the session and engine level: two folder sessions
+// over one folder, driven as the editor drives one (a design edit, a draft operation, Undo and Redo become session
+// records). Seeded random interleavings of edit, save, new draft, open, start from, release, delete, relabel, note edit,
+// undo and redo in each window, with the other window's saves delivered at random points, and the reviewer's three
+// sequences as fixed cases. After every step, and once both windows have followed and saved:
+//  - a draft saved to the folder stays there unless a saved delete removed it, and no save removes another window's work;
+//  - no design edit is lost: each one (a uniquely named track) is in some draft, until a delete or Undo removes it;
+//  - no two entries share an id, no two live entries share a label;
+//  - both windows and the folder agree on the open draft once they have followed and saved;
+//  - a save fails only for a reason the user can act on (a changed file to review), which the test then resolves.
+// A failing sequence is shrunk to a short one and printed. SEEDS=<n> (default 24), SEED_FROM=<n> (first seed, 1), SEED=<n> (one seed), STEPS=<n> (24);
+// OPS='[[window, op, pick], …]' replays one sequence, and DEBUG=1 prints both windows' state after every step.
+// Run: node tests/project/folder-drafts-two-windows.cjs
+if (!globalThis.process?.versions?.node) return;
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
+require("../support/native-cad.cjs");
+for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "format-2-upgrades", "revisions", "folder-project"])
+  require(paths.appFileFrom(app, name + ".js"));
+const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions;
+const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+const META = ["documents", "library", "blobs", "revisionStore", "revisionAssets"];
+const settingsOf = p => { const out = {}; for (const [k, v] of Object.entries(p)) if (!META.includes(k)) out[k] = clone(v); return out; };
+const tagsOf = design => new Set((design?.documents || []).flatMap(d => (d.items || []).filter(i => String(i.id).startsWith("tag-")).map(i => i.id)));
+
+function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+
+async function folder() {
+  const p = Waffle.project("Two windows");
+  const board = p.documents.find(d => d.kind === "pcb");
+  board.items.push({id: "base-track", kind: "track", points: [[0, 0], [5, 0]], width: 0.2, layer: "Top", net: ""});
+  const m = M.fromEditor(p, {entryDocument: board.id});
+  return WaffleBrowserProject.create(m.manifestPath, new Map(m.files.map(x => [x.path, F.serialize(x.file)])));
+}
+
+// One window: a folder session and what the editor keeps for it (its Undo and Redo, sealed where the editor seals).
+// lazy: the window reads only the document it shows (the others stay unread, as a large project's do at first).
+async function window_(storage, name, {lazy = false} = {}) {
+  const engine = WaffleFolderProjectEngine.create();
+  // A change read from disk goes into the document the window shows (by id: a draft operation or Undo may have given
+  // it another object), as the editor's install does (folder-project-ui.js install, updateInPlace).
+  const install = ({result, old, list, at}) => {
+    const live = list.find(d => d.id === result.id) || old;
+    if (!live) { list.splice(at, 0, result.owner); return result.owner; }
+    for (const k of Object.keys(live)) delete live[k];
+    Object.assign(live, result.owner);
+    if (!list.includes(live)) list.splice(at, 0, live);
+    return live;
+  };
+  const session = await WaffleFolderProject.open(storage, {host: storage.host, install, workerFactory: () => ({
+    run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}
+  })});
+  const w = {name, session, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
+  session.on((event, detail) => {
+    if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
+    // Where the editor seals Undo: a change read from disk in a project with revisions (folder-project-ui.js outside).
+    if (event === "outside" && detail.read) { w.undo = []; w.redo = []; }
+    if (event === "revision-switched") w.messages.push(detail.message);
+    if (event === "outside" && detail.notice) w.notices.push(detail.notice);
+  });
+  if (lazy) { const first = session.project.documents.find(d => d.kind === "pcb"); if (first) await session.ensureDocument(first.id, {purpose: "test"}); return w; }
+  await session.requireClosure?.({purpose: "test"});
+  for (const d of session.project.documents) await session.ensureDocument(d.id, {purpose: "test"});
+  await session.revisionStore();
+  return w;
+}
+const snapshot = p => ({settings: settingsOf(p), docs: new Map(p.documents.map(d => [d.id, {kind: d.kind, name: d.name, doc: clone(d)}]))});
+// The session records of a change, from the project before and after (as folder-project-ui.js ownerChanges does).
+function changesOf(before, p) {
+  const out = [];
+  for (const d of p.documents) {
+    const was = before.docs.get(d.id);
+    if (!was) { out.push({id: d.id, kind: d.kind, owner: clone(d), name: d.name}); continue; }
+    const old = new Map(was.doc.items.map(i => [i.id, JSON.stringify(i)])), put = [], remove = [];
+    for (const i of d.items) if (old.get(i.id) !== JSON.stringify(i)) put.push(JSON.stringify(i));
+    const now = new Set(d.items.map(i => i.id));
+    for (const id of old.keys()) if (!now.has(id)) remove.push(id);
+    const {items, ...fields} = d, {items: wasItems, ...wasFields} = was.doc; void items; void wasItems;
+    const change = {id: d.id, kind: d.kind, put, remove};
+    if (JSON.stringify(fields) !== JSON.stringify(wasFields)) { change.settings = clone(fields); change.name = d.name; }
+    if (put.length || remove.length || change.settings) out.push(change);
+  }
+  for (const [id, was] of before.docs) if (!p.documents.some(d => d.id === id)) out.push({id, kind: was.kind, deleted: true});
+  const settings = settingsOf(p);
+  if (JSON.stringify(settings) !== JSON.stringify(before.settings)) out.push({id: p.id, kind: "project", settings});
+  return out;
+}
+// An edit as the editor makes one, with its Undo: an object edit is taken back object by object (as the undo journal
+// does, leaving changes read from disk since); a change of the revision records puts those fields back; a draft
+// operation puts the whole state back. Undo is sealed where the editor seals it: at a release (editor.js sealHistory),
+// at a follow and when board revisions saved in another window are read (folder-project-ui.js).
+function edit(w, fn, {seal = false, item, fields} = {}) {
+  const p = w.session.project, before = snapshot(p), whole = fields ? {fields: clone(settingsOf(p))} : {project: clone({...settingsOf(p), documents: p.documents})};
+  const result = fn(p);
+  const changes = changesOf(before, p);
+  if (changes.length) {
+    w.session.record(changes, {atomic: true});
+    w.undo.push(item ? {item} : whole); w.redo = [];
+  }
+  if (seal) { w.undo = []; w.redo = []; }
+  return result;
+}
+function restore(w, from, to) {
+  const step = from.pop();
+  if (!step) return false;
+  const p = w.session.project, before = snapshot(p), board = p.documents.find(d => d.kind === "pcb");
+  if (step.item) {
+    const at = board.items.findIndex(i => i.id === step.item.id);
+    if (at >= 0) board.items.splice(at, 1); else board.items.push(clone(step.item));
+    to.push(step);
+  } else if (step.fields) {
+    // (A change of the revision records only, as the journal records it: the project's fields, not its documents.)
+    to.push({fields: clone(settingsOf(p))});
+    for (const k of Object.keys(p)) if (!META.includes(k) && k !== "documents") delete p[k];
+    Object.assign(p, clone(step.fields));
+  } else {
+    to.push({project: clone({...settingsOf(p), documents: p.documents})});
+    for (const k of Object.keys(p)) if (!META.includes(k)) delete p[k];
+    for (const [k, v] of Object.entries(step.project)) if (k !== "documents") p[k] = clone(v);
+    // (Each document keeps its object, as the session holds it: its fields and objects are put back in place.)
+    const byId = new Map(p.documents.map(d => [d.id, d]));
+    p.documents.splice(0, p.documents.length, ...clone(step.project.documents).map(d => {
+      const live = byId.get(d.id);
+      if (!live) return d;
+      for (const k of Object.keys(live)) delete live[k];
+      return Object.assign(live, d);
+    }));
+  }
+  const changes = changesOf(before, p);
+  if (changes.length) w.session.record(changes, {atomic: true, restored: true});
+  return true;
+}
+
+const drafts = p => RV.list(p).filter(r => r.status === "draft");
+const entryIds = p => new Set([...RV.list(p).map(r => r.id), ...(p.revision?.id ? [p.revision.id] : [])]);
+// (Undo withdraws only what this window made: its own edits, and the drafts and releases its own steps created. One that
+// takes away another window's work is a loss the checks report. Only its Redo brings its edits back as its own again.)
+function step(w, from, to, run, redo) {
+  const p = w.session.project, tags = tagsOf(p), ids = entryIds(p), own = t => t.startsWith("tag-" + w.name + "-");
+  if (!restore(w, from, to)) return false;
+  const now = tagsOf(p), nowIds = entryIds(p);
+  for (const t of tags) if (!now.has(t) && own(t)) run.withdrawn.set(t, w.name);
+  if (redo) for (const t of now) if (!tags.has(t) && run.withdrawn.get(t) === w.name) run.withdrawn.delete(t);
+  for (const id of ids) if (!nowIds.has(id) && w.created.has(id)) w.deleted.add(id);
+  return true;
+}
+
+// The operations. Each takes the window, the RNG pick (a number in [0,1)) and the run's counter; returns a label.
+const OPS = {
+  async edit(w, pick, run) {
+    if (RV.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
+    const id = "tag-" + w.name + "-" + (++run.tags);
+    const open = RV.working(w.session.project);
+    if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
+    const track = {id, kind: "track", points: [[run.tags, 1], [run.tags + 1, 1]], width: 0.2, layer: "Top", net: ""};
+    edit(w, p => { p.documents.find(d => d.kind === "pcb").items.push(clone(track)); }, {item: track});
+    return "edit " + id;
+  },
+  async note(w, pick, run) {
+    const r = RV.working(w.session.project);
+    if (!r || r.status !== "draft") return null;
+    const text = "note " + w.name + (++run.notes);
+    edit(w, p => RV.setNotes(p, text), {fields: true});
+    return "note";
+  },
+  async save(w) { return await save(w) ? "save" : null; },
+  async deliver(w) { await w.session.synchronize([], true); await w.session.revisionStore(); return "deliver"; },
+  async newDraft(w) {
+    if (!RV.working(w.session.project)) { edit(w, p => RV.start(p, {})); return "start"; }
+    const files = await w.session.designFiles();
+    try { edit(w, p => RV.newFrom(p, null, {files})); } catch (e) { if (e.quiet) return null; throw e; }
+    return "new draft";
+  },
+  async open(w, pick) {
+    const list = drafts(w.session.project);
+    if (!list.length) return null;
+    const target = list[Math.floor(pick * list.length)], files = await w.session.designFiles();
+    try { edit(w, p => RV.switchTo(p, target.id, {files})); } catch (e) { if (e.quiet) return null; throw e; }
+    return "open " + target.letter;
+  },
+  async startFrom(w, pick) {
+    const list = RV.list(w.session.project).filter(r => !(w.session.project.revisionsUnavailable || []).some(x => x.id === r.id));
+    if (!list.length) return null;
+    const target = list[Math.floor(pick * list.length)], files = await w.session.designFiles();
+    try { edit(w, p => RV.newFrom(p, target.id, {files})); } catch (e) { if (e.quiet) return null; throw e; }
+    return "start from " + target.letter;
+  },
+  async release(w) {
+    const r = RV.working(w.session.project);
+    if (!r || r.status !== "draft") return null;
+    const files = await w.session.designFiles();
+    try { edit(w, p => RV.freeze(p, {files, checks: []}), {seal: true}); } catch (e) { if (e.quiet) return null; throw e; }
+    return "release " + r.letter;
+  },
+  async delete(w, pick, run) {
+    const list = drafts(w.session.project);
+    if (!list.length) return null;
+    const target = list[Math.floor(pick * list.length)];
+    // (What a deleted draft held may leave the folder with it, once the delete is saved.)
+    try { for (const t of tagsOf(RV.designOf(w.session.project, target.id))) run.withdrawn.set(t, w.name); } catch { /* an unavailable draft holds nothing readable */ }
+    edit(w, p => RV.remove(p, target.id), {fields: true});
+    w.deleted.add(target.id);
+    return "delete " + target.letter;
+  },
+  async relabel(w, pick) {
+    const r = RV.working(w.session.project);
+    if (!r || r.status !== "draft") return null;
+    const letter = "ABCDEFGH"[Math.floor(pick * 8)];
+    try { edit(w, p => RV.relabel(p, "working", letter), {fields: true}); } catch (e) { if (e.quiet) return null; throw e; }
+    return "relabel " + r.letter + "→" + letter;
+  },
+  // (Undo withdraws edits: a design edit Undo took back may leave the other window too, once this one saves.)
+  // (Undo and Redo withdraw edits and drafts: what they take away may leave the folder too, once this window saves.)
+  async undo(w, pick, run) { return step(w, w.undo, w.redo, run, false) ? "undo" : null; },
+  async redo(w, pick, run) { return step(w, w.redo, w.undo, run, true) ? "redo" : null; },
+};
+const WEIGHTS = [["edit", 6], ["save", 4], ["deliver", 4], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["undo", 2], ["redo", 1]];
+
+// A save as the user makes one: a changed file is reviewed and merged (the edits are uniquely named tracks, so a merge
+// keeps both), then saved again. Any other refusal is a failure of the test.
+async function save(w) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await w.session.save({all: true});
+      if (r?.saved === false && !r.needsSaveAll) throw Error("save refused: " + JSON.stringify(r));
+      return true;
+    } catch (error) {
+      // The other window saved first and its change has not reached this one yet: the host's change event would
+      // bring it, as here, and the changed file is then reviewed.
+      if (/changed before Save|changed on disk|saved from another window since/.test(error.message)) { await w.session.synchronize([], true); await w.session.revisionStore(); }
+      const conflicts = [...w.session.conflicts.keys()];
+      if (/changed before Save|saved from another window since/.test(error.message) && !conflicts.length) continue;
+      if (!/changed file|changed on disk|changed before Save|saved from another window since|Resolve/.test(error.message) || !conflicts.length) throw Error("save failed: " + error.message);
+      for (const id of conflicts) {
+        try { await w.session.resolveConflict(id, "merge"); }
+        catch { await w.session.resolveConflict(id, "mine"); }
+      }
+    }
+  }
+  throw Error("save failed after reviewing the changed files");
+}
+
+// What a window holds: its open design and every entry's design, by tag.
+async function heldBy(w) {
+  const p = w.session.project, out = new Map([["working", tagsOf(p)]]);
+  await w.session.revisionStore();
+  for (const r of RV.list(p)) {
+    if ((p.revisionsUnavailable || []).some(x => x.id === r.id)) continue;
+    out.set(r.id, tagsOf(RV.designOf(p, r.id)));
+  }
+  return out;
+}
+const union = held => new Set([...held.values()].flatMap(s => [...s]));
+// The folder as saved, read by a third session.
+async function onDisk(storage) {
+  const w = await window_(storage, "disk"), p = w.session.project;
+  const held = await heldBy(w);
+  const state = {working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status} : null,
+    list: RV.list(p).map(r => ({id: r.id, letter: r.letter, status: r.status})), tags: union(held), held};
+  // (Not closed: closing a session closes the folder for every session on it, as a host's last window does.)
+  return state;
+}
+function checkLabels(where, state) {
+  // (A released working revision is its own entry in the list.)
+  const open = state.working && !state.list.some(r => r.id === state.working.id) ? [state.working] : [];
+  const ids = state.list.map(r => r.id).concat(open.map(r => r.id));
+  assert.equal(new Set(ids).size, ids.length, where + ": no two entries share an id " + JSON.stringify(state.list));
+  const labels = state.list.map(r => r.letter.toUpperCase()).concat(open.map(r => r.letter.toUpperCase()));
+  assert.equal(new Set(labels).size, labels.length, where + ": no two live entries share a label " + JSON.stringify(labels));
+}
+const stateOf = (p, held) => ({working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status} : null,
+  list: RV.list(p).map(r => ({id: r.id, letter: r.letter, status: r.status})), tags: union(held)});
+
+// One run: the ops [{win, op, pick}] in order; throws with the step it failed at.
+// A draft operation waits while a changed file waits for review here (revisions-ui.js reviewPending).
+const DRAFT_OPS = new Set(["newDraft", "open", "startFrom", "release"]);
+async function run(ops, {log = false, after} = {}) {
+  const storage = await folder(), counter = {tags: 0, notes: 0, withdrawn: new Map(), origin: new Map(), parents: new Map(), created: new Map(), step: 0};
+  const wins = [await window_(storage, "1"), await window_(storage, "2")];
+  let disk = await onDisk(storage);
+  const done = [];
+  try {
+    for (const [n, step] of ops.entries()) {
+      counter.step = n + 1;
+      observe(wins, counter);
+      const w = wins[step.win], before = union(await heldBy(w)), diskBefore = disk, idsBefore = entryIds(w.session.project);
+      const label = DRAFT_OPS.has(step.op) && w.session.conflicts.size ? null : await OPS[step.op](w, step.pick, counter);
+      if (label == null) continue;
+      done.push(w.name + ": " + label);
+      if (log) console.log("  " + done.at(-1));
+      if (!["deliver", "save", "undo", "redo"].includes(step.op)) for (const id of entryIds(w.session.project)) if (!idsBefore.has(id)) w.created.add(id);
+      if (process.env.DEBUG) for (const x of wins) for (const r of RV.list(x.session.project)) { try { console.log("      w" + x.name + " " + r.letter + ": " + [...tagsOf(RV.designOf(x.session.project, r.id))].join(",")); } catch (e) { console.log("      w" + x.name + " " + r.letter + " ERR " + e.message); } }
+      if (process.env.DEBUG) for (const x of wins) { const p = x.session.project; console.log("    w" + x.name, JSON.stringify(p.revision ?? null), RV.list(p).map(r => r.letter + ":" + r.status).join(","), [...tagsOf(p)].join(","), "dirty:" + x.session.dirty, "msg:", (x.messages.at(-1) || "").slice(0, 160)); }
+      const after = union(await heldBy(w));
+      // A window keeps its work: only Undo, Redo, a delete, and a delete saved in the other window remove a design edit.
+      if (!["undo", "redo"].includes(step.op) && !label.startsWith("delete")) {
+        const lost = [...before].filter(t => !after.has(t));
+        if (step.op === "deliver" || step.op === "save") { // (a save reads the folder first when the other window saved)
+          const allowed = new Set([...diskBefore.held].filter(([id]) => wins.some(x => x.deleted.has(id))).flatMap(([, s]) => [...s]));
+          const real = lost.filter(t => !allowed.has(t) && !counter.withdrawn.has(t));
+          assert.deepEqual(real, [], "window " + w.name + " lost design edits when it read the folder");
+        } else assert.deepEqual(lost, [], "window " + w.name + " lost design edits on " + label);
+      }
+      checkLabels("window " + w.name, stateOf(w.session.project, await heldBy(w)));
+      // A window whose list differs from the one it last saw saved has something to save.
+      for (const x of wins) {
+        const saved = new Set(x.session.savedRevisions().map(r => r.id)), extra = RV.list(x.session.project).filter(r => !saved.has(r.id));
+        assert.ok(!extra.length || x.session.dirty, "window " + x.name + " holds unsaved revisions (" + extra.map(r => r.letter).join(", ") + ") and says it has nothing to save");
+      }
+      if (step.op === "save") {
+        disk = await onDisk(storage);
+        checkLabels("the folder", disk);
+        // A save writes this window's state: a draft the folder had stays, unless this window deleted it.
+        const kept = new Set(disk.list.map(r => r.id).concat(disk.working ? [disk.working.id] : []));
+        for (const r of diskBefore.list.concat(diskBefore.working ? [diskBefore.working] : []))
+          assert.ok(kept.has(r.id) || w.deleted.has(r.id), "the folder lost Rev " + r.letter + " when window " + w.name + " saved");
+      }
+    }
+    if (after) await after(wins);
+    // Both windows follow and save until the folder holds still; then they agree, and every edit either held is there.
+    const live = new Set([...union(await heldBy(wins[0])), ...union(await heldBy(wins[1]))]);
+    let still = false;
+    for (let round = 0; round < 8 && !still; round++) {
+      still = true;
+      for (const w of wins) {
+        await OPS.deliver(w);
+        const show = tag => process.env.DEBUG && console.log("SETTLE w" + w.name + " " + tag, RV.list(w.session.project).map(r => r.letter + ":" + r.id.slice(-4) + ":" + r.status).join(","), "saved:", w.session.savedRevisions().map(r => r.letter + ":" + r.id.slice(-4)).join(","), "dirty", w.session.dirty, "|", (w.messages.at(-1) || "").slice(0, 200));
+        show("deliver");
+        if (w.session.dirty) { still = false; await save(w); show("save"); }
+      }
+    }
+    assert.ok(still, "the windows settle: each has nothing left to save after reading the other's save");
+    disk = await onDisk(storage);
+    checkLabels("the folder at the end", disk);
+    if (process.env.DEBUG) for (const x of wins) console.log("END w" + x.name, JSON.stringify(x.session.project.revision), RV.list(x.session.project).map(r => r.letter + ":" + r.id.slice(-4) + ":" + r.status).join(","), "dirty", x.session.dirty, "unavail", JSON.stringify(x.session.project.revisionsUnavailable || []).slice(0, 300), "| disk", JSON.stringify(disk.working), disk.list.map(r => r.letter + ":" + r.id.slice(-4)).join(","));
+    for (const w of wins) {
+      const s = stateOf(w.session.project, await heldBy(w));
+      assert.deepEqual([s.working?.id, s.list.map(r => r.id).sort()], [disk.working?.id, disk.list.map(r => r.id).sort()], "window " + w.name + " agrees with the folder");
+    }
+    const missing = [...live].filter(t => !disk.tags.has(t) && !counter.withdrawn.has(t));
+    // No edit lands in another draft: each is in the draft it was made on, or in a draft started from it after.
+    observe(wins, counter);
+    lineage("the folder", disk.held, disk.working, counter);
+    for (const x of wins) lineage("window " + x.name, await heldBy(x), x.session.project.revision, counter);
+    assert.deepEqual(missing, [], "every design edit the windows held is in some draft of the folder");
+  } catch (error) {
+    error.steps = done;
+    throw error;
+  } finally { await wins[0].session.close().catch(() => {}); }
+}
+
+// Lineage (from the reviewer's copy): each draft's origin (fromId) and the step it was first seen. An edit made on
+// draft X may be in X, or in a draft descended from X through a link made after the edit; never elsewhere.
+function observe(wins, run) {
+  for (const x of wins) {
+    const p = x.session.project;
+    for (const r of [...RV.list(p), ...(p.revision?.id ? [p.revision] : [])]) {
+      if (!run.created.has(r.id)) run.created.set(r.id, run.step);
+      if (r.fromId && !run.parents.has(r.id)) run.parents.set(r.id, r.fromId);
+    }
+  }
+}
+function lineage(where, held, working, run) {
+  for (const [key, tags] of held) {
+    const id = key === "working" ? working?.id : key;
+    for (const t of tags) {
+      const o = run.origin.get(t);
+      if (!o || !id) continue;
+      let ok = id === o.id, y = id;
+      for (let guard = 0; !ok && guard < 200; guard++) {
+        const parent = run.parents.get(y);
+        if (!parent) break;
+        if (parent === o.id) { ok = (run.created.get(y) ?? -1) >= o.at; break; }
+        y = parent;
+      }
+      assert.ok(ok, where + ": edit " + t + " made on " + o.letter + " is in " + (key === "working" ? "the open draft " + working?.letter : "draft " + key.slice(-4)) + ", not in its lineage");
+    }
+  }
+}
+
+// Cases a random run does not reach, checked by name.
+async function scenarios() {
+  // Three windows: windows 2 and 3 both keep their edits as Rev C; window 2 saves first, so window 3's draft takes the
+  // next label, says so with that label, and saves without anything to open first.
+  {
+    const storage = await folder(), one = await window_(storage, "1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A parked, B open
+    const two = await window_(storage, "2"), three = await window_(storage, "3"), run = {tags: 300, origin: new Map(), step: 0};
+    await OPS.edit(two, 0, run); await OPS.edit(three, 0, run);
+    await OPS.open(one, 0); await save(one); // window 1 opens A
+    await OPS.deliver(two); await OPS.deliver(three);
+    assert.deepEqual([RV.find(two.session.project, "C")?.status, RV.find(three.session.project, "C")?.status], ["draft", "draft"]);
+    await save(two);
+    await OPS.deliver(three);
+    const mine = RV.list(three.session.project).find(r => r.status === "draft" && tagsOf(RV.designOf(three.session.project, r.id)).has("tag-3-302"));
+    assert.equal(mine?.letter, "D", "window 3's kept draft takes the next label");
+    assert.match(three.notices.join(" "), /Your draft Rev C is Rev D now/);
+    await save(three);
+    const disk = await onDisk(storage);
+    assert.ok(disk.list.some(r => r.letter === "D") && disk.list.some(r => r.letter === "C"), "both kept drafts are in the project");
+    await one.session.close();
+  }
+  // A window that only opened a parked draft keeps nothing when it follows (the folder holds that design), and says
+  // nothing about kept edits.
+  {
+    const storage = await folder(), one = await window_(storage, "1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A, B parked; C open
+    const two = await window_(storage, "2");
+    await OPS.open(two, 0); // opens A (C parked), no edit
+    await OPS.open(one, 0.5); await save(one); // window 1 opens B
+    await OPS.deliver(two);
+    const p = two.session.project;
+    assert.equal(RV.working(p).letter, "B");
+    assert.deepEqual(RV.list(p).map(r => r.letter).sort(), ["A", "C"], "nothing kept: the folder holds the design window 2 had open");
+    assert.doesNotMatch(two.messages.at(-1) || "", /kept/);
+    await two.session.close();
+  }
+  // A window that read only part of the design keeps its edits from the folder's copy of its draft; where the folder
+  // holds none (window 1 deleted it), it keeps its draft, refuses to save over the project, and Save a copy follows
+  // first and copies the project with its edits kept as a draft, naming the documents it took from the folder.
+  {
+    const storage = await folder(), one = await window_(storage, "1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A parked, B open
+    const two = await window_(storage, "2", {lazy: true});
+    await OPS.edit(two, 0, {tags: 100, origin: new Map(), step: 0}); // an edit on B's board; the schematic not read
+    await OPS.open(one, 0); await save(one); // window 1 opens A: B parked
+    await OPS.deliver(two);
+    let p = two.session.project;
+    assert.equal(RV.working(p).letter, "A", "the folder's copy of B gave the documents window 2 had not read");
+    assert.ok(RV.list(p).some(r => r.status === "draft" && tagsOf(RV.designOf(p, r.id)).has("tag-2-101")), "its edit is kept as a draft");
+    // Now the folder deletes the draft window 2 has open, so there is no copy of its unread documents.
+    const three = await window_(storage, "3", {lazy: true});
+    await OPS.edit(three, 0, {tags: 200, origin: new Map(), step: 0});
+    await OPS.newDraft(one); await save(one); // A parked, C open
+    edit(one, p => RV.remove(p, RV.find(p, "A").id), {fields: true}); await save(one); // the draft window 3 has open is deleted
+    await OPS.deliver(three);
+    assert.equal(RV.working(three.session.project).letter, "A", "window 3 keeps its draft: the folder holds no copy of what it did not read");
+    await assert.rejects(() => three.session.save({all: true}), /Save a copy/);
+    // It does not open a document it never read: the folder's is another draft's now (P2, confirmation review).
+    const unread = one.session.project.documents.find(d => d.kind !== "pcb"); // (window 3 never read it)
+    await assert.rejects(() => three.session.ensureDocument(unread.id, {purpose: "test"}), /was not opened in this window/);
+    const copy = await three.session.copyTo("Copy.waffle");
+    assert.ok(copy.plan.some(e => e.path === "Copy.waffle"), "the copy is written");
+    const kept = RV.list(three.session.project).find(r => r.status === "draft" && tagsOf(RV.designOf(three.session.project, r.id)).has("tag-3-201"));
+    assert.ok(kept, "the copy holds window 3's edit, kept as a draft");
+    const keptDesign = RV.designOf(three.session.project, kept.id);
+    assert.deepEqual(keptDesign.documents.map(d => d.kind), ["pcb"], "the kept draft holds only what window 3 read: no other draft's schematic");
+    assert.match(three.messages.at(-1) || "", /had not opened .*so the kept draft does not include it/);
+    await two.session.close();
+  }
+}
+
+function generate(seed, steps) {
+  const r = rng(seed), total = WEIGHTS.reduce((n, [, x]) => n + x, 0), ops = [];
+  for (let i = 0; i < steps; i++) {
+    let x = r() * total, op = WEIGHTS[0][0];
+    for (const [name, weight] of WEIGHTS) { if ((x -= weight) < 0) { op = name; break; } }
+    ops.push({win: r() < 0.5 ? 0 : 1, op, pick: r()});
+  }
+  // Each window starts with revisions on, saved (a draft open, as both windows read it).
+  return [{win: 0, op: "newDraft", pick: 0}, {win: 0, op: "save", pick: 0}, {win: 1, op: "deliver", pick: 0}, ...ops];
+}
+// Shrink a failing sequence: drop steps while it still fails the same way.
+async function shrink(ops, message) {
+  let best = ops;
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let i = best.length - 1; i >= 0; i--) {
+      const trial = best.filter((_, j) => j !== i);
+      try { await run(trial); }
+      catch (error) { if (error.message.split(":")[0] === message.split(":")[0]) { best = trial; changed = true; } }
+    }
+  }
+  return best;
+}
+const named = list => list.map(([win, op, pick = 0]) => ({win, op, pick}));
+// The reviewer's three sequences (window 1 is 0, window 2 is 1).
+const FIXED = {
+  "a new draft started in another window, then Undo there": named([[0, "newDraft"], [0, "edit"], [0, "newDraft"], [0, "open", 0], [0, "save"],
+    [1, "deliver"], [0, "open", 0], [0, "save"], [1, "deliver"], [1, "newDraft"], [1, "edit"], [1, "save"], [0, "deliver"], [0, "undo"], [0, "save"], [1, "deliver"]]),
+  "both windows switch at about the same time": named([[0, "newDraft"], [0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"],
+    [1, "edit"], [1, "open", 0.99], [0, "open", 0.5], [0, "save"], [1, "deliver"], [1, "save"]]),
+  // The confirmation review's seed 21760: window 2's own saved edit was lost to Undo across a change read from disk.
+  "Undo after a change read from disk": named([[0, "newDraft"], [0, "save"], [1, "deliver"], [1, "edit", 0.11], [1, "save", 0.98], [0, "deliver", 0.57],
+    [1, "edit", 0.80], [1, "undo", 0.56], [0, "undo", 0.36], [0, "save", 0.58], [1, "deliver", 0.13]]),
+  // (Window 2's edit to A must not land in Rev C, started from B in window 1: it is kept in a draft of its own.)
+  "a new draft from another revision in another window": Object.assign(named([[0, "newDraft"], [0, "newDraft"], [0, "open", 0], [0, "save"], [1, "deliver"],
+    [1, "edit"], [0, "startFrom", 0], [0, "save"], [1, "deliver"]]), {after: async wins => {
+    const p = wins[1].session.project, mine = "tag-2-1";
+    assert.equal(RV.working(p).letter, "C", "window 2 shows the folder's open draft");
+    assert.ok(!tagsOf(p).has(mine), "window 2's edit to Rev A is not in Rev C");
+    assert.ok(RV.list(p).some(r => tagsOf(RV.designOf(p, r.id)).has(mine)), "it is kept as a draft");
+  }}),
+};
+
+require("../support/async-suite.cjs")(async () => {
+  // OPS='[[window, op, pick], …]' replays one sequence step by step (windows 0 and 1), for a shrunk failure.
+  if (process.env.OPS) { await run(named(JSON.parse(process.env.OPS)), {log: true}); console.log("ok"); return; }
+  await scenarios();
+  for (const [name, ops] of Object.entries(FIXED)) {
+    try { await run(ops, {after: ops.after}); }
+    catch (error) { console.log("FAIL " + name + ": " + error.message + "\n  " + (error.steps || []).join("\n  ")); throw error; }
+  }
+  const steps = Number(process.env.STEPS || 24), seeds = process.env.SEED ? [Number(process.env.SEED)] : Array.from({length: Number(process.env.SEEDS || 24)}, (_, i) => i + Number(process.env.SEED_FROM || 1));
+  for (const seed of seeds) {
+    const ops = generate(seed, steps);
+    try { await run(ops); }
+    catch (error) {
+      const small = await shrink(ops, error.message);
+      let detail = "";
+      try { await run(small, {log: true}); } catch (e) { detail = e.message; }
+      throw Error("seed " + seed + ": " + error.message + "\nshrunk to " + small.length + " steps (" + detail + "):\n  " +
+        small.map(s => "window " + (s.win + 1) + " " + s.op + (s.pick ? " " + s.pick.toFixed(2) : "")).join("\n  "));
+    }
+  }
+  console.log("folder-drafts-two-windows: ok (" + Object.keys(FIXED).length + " fixed sequences, " + seeds.length + " seeds of " + steps + " steps)");
+});

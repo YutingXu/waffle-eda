@@ -1490,8 +1490,6 @@ globalThis.WaffleBOMOptimiser = (() => {
     right.setAttribute("aria-label", "Suppliers and cost");
     root.append(left, right);
     const say = text => host.say?.(text);
-    // A section head's title with its count.
-    const counted = (title, n, opts, ...content) => { const sec = K.section(title, opts, ...content); sec.querySelector(".ui-section-title").append(" ", K.count(n)); return sec; };
 
     // `pre`: an analysis the caller already has for this `collected` (bom.js shares the Lines hints' one).
     function update(collected, pre) {
@@ -1529,9 +1527,9 @@ globalThis.WaffleBOMOptimiser = (() => {
         return box;
       });
       left.replaceChildren(
-        counted("Proposals", props.length, {actions: [all, none, applyBtn]},
+        K.section("Proposals", {count: props.length, actions: [all, none, applyBtn]},
           props.length ? list : K.empty({title: "No consolidation found", text: "Every passive line is already distinct by value, package or rating."})),
-        counted("Checks", analysis.checks.length, {}, ...(checks.length ? checks : [K.empty({text: "No issues found."})])));
+        K.section("Checks", {count: analysis.checks.length}, ...(checks.length ? checks : [K.empty({text: "No issues found."})])));
     }
     function proposalRow(p) {
       const li = el("li", null, "bomopt-prop" + (p.applicable ? "" : " advisory"));

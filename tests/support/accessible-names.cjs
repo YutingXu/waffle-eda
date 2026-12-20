@@ -4,7 +4,7 @@
 // (CDP Accessibility.queryAXTree), with a locator hint for each so a missing name can be found in the source.
 
 // Roles a person operates or lands on. A focusable node of any other role is kept as well.
-const ROLES = new Set(["button", "link", "textbox", "searchbox", "combobox", "listbox", "option", "checkbox", "radio",
+const ROLES = new Set(["DisclosureTriangle", "button", "link", "textbox", "searchbox", "combobox", "listbox", "option", "checkbox", "radio",
   "switch", "slider", "spinbutton", "tab", "tablist", "tabpanel", "menu", "menubar", "menuitem", "menuitemcheckbox",
   "menuitemradio", "tree", "treeitem", "treegrid", "grid", "gridcell", "table", "row", "dialog", "alertdialog", "group",
   "radiogroup", "toolbar", "region", "status", "alert", "log", "progressbar", "scrollbar", "separator"]);
@@ -12,7 +12,7 @@ const ROLES = new Set(["button", "link", "textbox", "searchbox", "combobox", "li
 // by name when focus enters them). A focusable node of a generic role needs one too.
 const NAME_REQUIRED = new Set(["button", "link", "textbox", "searchbox", "combobox", "listbox", "option", "checkbox",
   "radio", "switch", "slider", "spinbutton", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "tree", "treeitem",
-  "treegrid", "grid", "dialog", "alertdialog", "progressbar"]);
+  "treegrid", "grid", "table", "DisclosureTriangle", "dialog", "alertdialog", "progressbar"]);
 const STATE = ["focusable", "disabled", "checked", "pressed", "expanded", "selected", "haspopup", "multiselectable",
   "readonly", "required", "invalid", "orientation", "level", "hiddenRoot", "modal", "valuetext"];
 
@@ -108,7 +108,7 @@ async function dumpSurface(session, selector) {
 }
 
 // Roles a focusable node may have without a name of its own: containers announced by their content or heading.
-const CONTAINERS = new Set(["generic", "none", "presentation", "row", "gridcell", "cell", "table", "list", "listitem",
+const CONTAINERS = new Set(["generic", "none", "presentation", "row", "gridcell", "cell", "list", "listitem",
   "group", "region", "tabpanel", "paragraph", "image", "img", "note", "status", "alert", "log", "scrollbar", "separator",
   "toolbar", "radiogroup", "tablist", "menu", "menubar", "heading", "article", "form", "document", "StaticText",
   "LabelText", "Section", "columnheader", "rowheader", "figure", "code", "complementary", "navigation", "main",
@@ -123,9 +123,10 @@ function poorName(control) {
   return null;
 }
 
-// The controls that need a name and have none that helps.
+// Chromium exposes a details element as a group and its summary as a DisclosureTriangle.
+// Both need names, while other groups can rely on their content.
 function unnamed(controls) {
-  return controls.filter(control => (NAME_REQUIRED.has(control.role) ||
+  return controls.filter(control => (NAME_REQUIRED.has(control.role) || control.hint.tag === "details" ||
     (control.state.focusable === true && !CONTAINERS.has(control.role))) && poorName(control));
 }
 

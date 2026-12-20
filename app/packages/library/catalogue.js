@@ -593,6 +593,7 @@ globalThis.WaffleCatalogue = (() => {
     const node = el("details", null, "cat-node " + cls);
     const summary = el("summary", null, "ui-chrome-action ui-chrome-action-compact ui-disclosure-marker");
     summary.append(el("span", name), typeof count === "number" ? WaffleUIKit.count(count) : el("small", String(count)));
+    WaffleUI.labelBy(summary.firstElementChild, node, summary);
     node.append(summary);
     return {node, summary};
   }
@@ -840,6 +841,7 @@ globalThis.WaffleCatalogue = (() => {
       // In the Component library the disclosure is the library's: its chevron and a count.
       const summary = el("summary", o.rows ? "Pins" : "Pins (" + pins.length + ")", o.rows ? "ui-disclosure-marker" : null);
       if (o.rows) summary.append(" ", WaffleUIKit.count(pins.length));
+      WaffleUI.labelBy(summary, disclosure);
       disclosure.append(summary);
       disclosure.addEventListener("toggle", () => {
         if (!disclosure.open || disclosure.children.length > 1) return;

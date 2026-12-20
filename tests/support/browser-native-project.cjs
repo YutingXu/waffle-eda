@@ -50,4 +50,15 @@ async function readProjectZIP(bytes) {
   return {manifest:WaffleFormat2Model.parse(files.get(manifest)),files};
 }
 
-module.exports = {projectZIP,openProjectZIP,saveFirstProjectZIP,saveProjectZIP,readProjectZIP};
+// Check the same unsupported source edit before and after a project ZIP round trip.
+// The imported pours are locked. Unlock and reshape in one step so one Undo restores both.
+function reshapeImportedPolygon(page) {
+  return page.evaluate(() => {
+    const h = WaffleNavHost, polygon = h.doc().items.find(i => i.kind === "polygon");
+    if (!h.edit(() => { delete polygon.locked; polygon.points[0][0] += .2; }, "Change the original copper contour"))
+      throw Error(h.lastInfo());
+    return "Copper polygon on " + polygon.layer + " (" + polygon.net + ")";
+  });
+}
+
+module.exports = {projectZIP,openProjectZIP,saveFirstProjectZIP,saveProjectZIP,readProjectZIP,reshapeImportedPolygon};

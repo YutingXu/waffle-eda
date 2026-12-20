@@ -380,6 +380,7 @@ async function updateBridge() {
   for (const options of [{}, {gtk:true}, {mac:true}]) {
     const plain = load(options).window.WaffleHost;
     assert.equal(plain.capabilities.installUpdate, undefined, "no install capability by default");
+    assert.equal(plain.readUpdateFile, undefined);
     assert.equal(plain.installUpdate, undefined);
   }
   const {window, calls, host} = load({flags:{__waffleUpdateInstall:true}});
@@ -391,6 +392,14 @@ async function updateBridge() {
   assert.equal(calls.at(-1).version, "0.9.0", "the host is asked about the offered version");
   host({id:calls.at(-1).id, result:{canInstall:true, platform:"windows", reason:null}, error:null});
   assert.equal((await asked).canInstall, true);
+  const url = "https://github.com/o/r/releases/latest/download/waffle-release.json";
+  const reading = api.readUpdateFile(url, 3);
+  assert.deepEqual({...calls.at(-1), id:0}, {id:0, action:"readUpdateFile", url, limit:3});
+  host({id:calls.at(-1).id, result:{status:200, data:"AQID"}});
+  assert.deepEqual({...await reading}, {status:200, ok:true, bytes:new Uint8Array([1, 2, 3])});
+  const oversize = api.readUpdateFile(url, 2);
+  host({id:calls.at(-1).id, result:{status:200}});
+  assert.equal((await oversize).bytes, null, "a refused body stays distinct from an empty file");
   const installing = api.installUpdate({manifest:new TextEncoder().encode("{}"), signature:"c2ln", data:new Uint8Array([1, 2, 3])});
   assert.deepEqual({...calls.at(-1), id:0}, {id:0, action:"installUpdate", manifest:"e30=", signature:"c2ln", data:"AQID"});
   host({id:calls.at(-1).id, result:{outcome:"cancelled"}, error:null});
