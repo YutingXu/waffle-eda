@@ -11,6 +11,7 @@ const A = Waffle, E = WafflePCBEdit, L = WafflePCBList, F = WaffleFindReplace, H
 const base = A.project("Property edits", WaffleParts.catalogue), R = base.library.find(d => d.id === "std-r");
 for (const d of base.documents) d.items = [];
 base.documents.find(d => d.kind === "pcb").stackup = WaffleStackup.preset("4");
+const lands = (outer, shape = "rect", mid = 1.2, inner = "round") => ({Top: {w: outer, h: outer, shape}, Mid: {w: mid, h: mid, shape: inner}, Bottom: {w: outer, h: outer, shape}});
 const square = [[42, 10], [45, 10], [45, 13], [42, 13]];
 const ITEMS = {
   track: {kind: "track", points: [[0, 0], [5, 0]], width: .25, layer: "Top", net: "A"},
@@ -20,6 +21,8 @@ const ITEMS = {
   drilled: {kind: "pad", x: 29, y: 10, w: 1.6, h: 1.6, drill: .8, layer: "Multi", net: "A", number: "2"},
   "stacked pad": {kind: "pad", x: 29, y: 20, w: 2, h: 2, drill: .8, shape: "rect", layer: "Multi", net: "A", number: "3", stackMode: "tmb", padStack: {Top: {w: 2, h: 2, shape: "rect"}, Mid: {w: 1.2, h: 1.2, shape: "round"}, Bottom: {w: 2, h: 2, shape: "rect"}}},
   "outer pad": {kind: "pad", x: 29, y: 20, w: 2, h: 2, drill: .8, layer: "Multi", net: "A", number: "4", stackMode: "tmb", padStack: {Top: {w: 2, h: 2}, Mid: {w: 0, h: 0}, Bottom: {w: 2, h: 2}}},
+  "wide inside": {kind: "pad", x: 29, y: 20, w: 1.2, h: 1.2, drill: .6, shape: "round", layer: "Multi", net: "A", number: "5", stackMode: "tmb", padStack: lands(1.2, "round", 2)},
+  "no land": {kind: "pad", x: 29, y: 30, w: 0, h: 0, drill: 3, layer: "Multi", plated: false},
   hole: {kind: "pad", x: 29, y: 30, w: 3, h: 3, drill: 3, layer: "Multi", plated: false, holeOnly: true},
   "small pad": {kind: "pad", x: 29, y: 30, w: 1, h: 1, drill: 3, layer: "Multi", plated: false},
   "outer via": {kind: "via", x: 16, y: 20, diameter: 1.6, drill: .6, layer: "Multi", net: "A", stackMode: "tmb", padStack: {Top: {diameter: 1.6}, Mid: {diameter: 0}, Bottom: {diameter: 1.6}}},
@@ -45,7 +48,7 @@ function scene(name, locked) {
   return {p, d, own, twin, defs: new Map(p.library.map(x => [x.id, x]))};
 }
 const host = s => {
-  const h = {said: "", doc: () => s.d, defs: () => s.defs, project: () => s.p, selection: () => [s.own.id], info: m => { h.said = m; }, inspect() {}, edit(fn) { fn(); return true; }};
+  const h = {said: "", doc: () => s.d, defs: () => s.defs, project: () => s.p, selection: () => [s.own.id], info: m => { h.said = m; }, inspect() {}, followDesignators: () => [], edit(fn) { fn(); return true; }};
   return h;
 };
 // Each route sets `row` on own and returns what the person or the script is told.
@@ -75,7 +78,6 @@ const MCP = "edit_components", FIND = "Find and Replace", LIST = "List";
 const PART_TEXT = "Part text", POURS = "Pours panel";
 const COPPER = /only copper/i, NO_LAYER = /board has no layer/, NO_HOLE = /no hole/, FILLED = /filled shape has no line width/;
 const tmb = (outer, mid) => ({Top: {diameter: outer}, Mid: {diameter: mid}, Bottom: {diameter: outer}});
-const lands = (outer, shape = "rect", mid = 1.2, inner = "round") => ({Top: {w: outer, h: outer, shape}, Mid: {w: mid, h: mid, shape: inner}, Bottom: {w: outer, h: outer, shape}});
 // kind, property and value; list: the List's column (typed: the text); find: also by Find and Replace; mcp: the
 // edit_components fields. becomes: what changes on the object (undefined removes), or refused: why nothing does.
 const TABLE = [
@@ -90,6 +92,9 @@ const TABLE = [
   {on: "via", key: "x", value: 30, list: "x", becomes: {x: 30}},
   {on: "stacked", key: "diameter", value: 2.4, list: "size", becomes: {diameter: 2.4, padStack: tmb(2.4, 1.2), template: undefined}},
   {on: "stacked", key: "diameter", value: 1, list: "size", becomes: {diameter: 1, padStack: tmb(1, 1), template: undefined}},
+  // A land larger than the size shown (imported) is not cut by a larger size.
+  {on: "wide inside", key: "size", value: 1.5, list: "size", becomes: {w: 1.5, h: 1.5, padStack: lands(1.5, "round", 2)}},
+  {on: "wide inside", key: "size", value: 1, list: "size", becomes: {w: 1, h: 1, padStack: lands(1, "round", 1)}},
   {on: "stacked", key: "drill", value: 1.1, list: "drill", becomes: {drill: 1.1, template: undefined}},
   {on: "stacked", key: "drill", value: 1.3, list: "drill", refused: /smallest land/},
   {on: "pad", key: "drill", value: .5, list: "drill", becomes: {drill: .5, layer: "Multi"}},
@@ -112,7 +117,8 @@ const TABLE = [
   {on: "back-drilled", key: "drill", value: .8, list: "drill", refused: /smaller than the back-drill/},
   {on: "hole", key: "size", value: 3.2, list: "size", becomes: {w: 3.2, h: 3.2}},
   {on: "hole", key: "drill", value: 2.8, list: "drill", becomes: {drill: 2.8}},
-  {on: "hole", key: "drill", value: 3.2, list: "drill", refused: /must fit inside the pad/},
+  {on: "hole", key: "drill", value: 3.2, list: "drill", becomes: {drill: 3.2, w: 3.2, h: 3.2}},
+  {on: "no land", key: "drill", value: 2.5, list: "drill", becomes: {drill: 2.5}},
   {on: "small pad", key: "w", value: 4, becomes: {w: 4}},
   {on: "small pad", key: "drill", value: 2, list: "drill", becomes: {drill: 2}},
   {on: "small pad", key: "h", value: .9, refused: /must fit inside the pad/},
@@ -221,6 +227,39 @@ check("a part's X, Rotation and Side go through the shared placement", () => {
     assert.deepEqual(s.d.items.find(i => i.id === "dim").dimension.refs[0].at, at, key);
     assert.ok([...touched].some(i => i.id === "dim"), key + ": the undo step holds the dimension");
   }
+});
+// Side means the same as the Flip command, whichever way it is set: where every pad is and on which layer.
+const lopsided = {...A.clone(R), id: "lopsided", name: "Lopsided", footprint: {name: "Lopsided", shapes: [], pads: [
+  {number: "1", x: -1.5, y: .4, w: 1.4, h: .6, shape: "rect", layer: "Top"}, {number: "2", x: 1.1, y: -.7, w: .8, h: .8, shape: "round", layer: "Top"},
+  {number: "3", x: .2, y: 1.3, w: .5, h: 1, shape: "rect", layer: "Bottom"}, {number: "4", x: 2.4, y: .9, w: 1.2, h: 1.2, drill: .6, shape: "round", layer: "Multi"}]}};
+const placed = s => ["own", "twin"].map(id => {
+  const i = s.d.items.find(x => x.id === id), T = A.boardTransform([0, 0], [i.x, i.y], i.angle || 0);
+  return {side: i.layer || "Top", angle: i.angle || 0, at: [i.x, i.y], pads: A.placedFootprint(s.defs, i, s.d).pads.map(q => [q.number, q.layer, T.at([q.x, q.y])])};
+});
+const SIDE = {
+  Properties: (s, side) => { for (const i of [s.own, s.twin]) E.setField(host(s), [i], "side", side); },
+  "Properties, several": (s, side) => E.setField(host(s), [s.own, s.twin], "side", side),
+  "layer of a component": (s, side) => E.applyField(s.d, s.p, ["own", "twin"], "layer", side, s.defs),
+  edit_components: (s, side) => H.run(s.p, MCP, {document_id: s.d.id, changes: ["own", "twin"].map(id => ({component_id: id, layer: side}))})
+};
+for (const angle of [0, 90, 180, 270, 33.3]) for (const side of ["Bottom", "Top"]) for (const [route, set] of Object.entries(SIDE)) check(["side", side, "at " + angle, route].join(" · "), () => {
+  const make = () => {
+    const s = scene("part"); s.p.library.push(A.clone(lopsided)); s.defs.set("lopsided", s.p.library.at(-1));
+    for (const i of [s.own, s.twin]) Object.assign(i, {def: "lopsided", angle});
+    if (side === "Top") for (const id of ["own", "twin"]) E.flip(s.d, s.p, [id]);
+    s.defs = new Map(s.p.library.map(x => [x.id, x])); return s;
+  };
+  const by = make(), flip = make(); set(by, side);
+  for (const id of ["own", "twin"]) E.flip(flip.d, flip.p, [id]);
+  for (const s of [by, flip]) s.defs = new Map(s.p.library.map(x => [x.id, x]));
+  assert.deepEqual(placed(by), placed(flip));
+  assert.equal(placed(by)[0].side, side);
+});
+check("a component goes on no other layer, and the List, which has no Side column, does not set one", () => {
+  const s = alone("part"), was = A.clone(s.own);
+  assert.equal(E.resultText(list(s, "layer", "Bottom")), E.NOT_HERE);
+  assert.match(E.resultText(E.applyField(s.d, s.p, ["own"], "layer", "Inner 1", s.defs)), /Top or the Bottom side/);
+  assert.deepEqual(s.own, was);
 });
 // Without a stored stack-up the board's layers are derived from all its objects: once per edit, not once per via.
 check("the layers are read once for any number of vias", () => {

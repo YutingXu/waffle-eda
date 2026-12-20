@@ -164,12 +164,14 @@ globalThis.WafflePCBEdit = (() => {
     return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [], parts: items.filter(i => i.kind === "part").map(i => i.id),
       kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror, dropped: 0};
   }
-  // A plan that puts components on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}].
+  // A plan that puts objects on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}]. What `to`
+  // leaves out stays as it is; without an angle, a change of side is the flip's own.
   function placePlan(doc, defs, moves) {
     const inner = innerCount(doc, defs), byId = new Map(doc.items.map(i => [i.id, i]));
     return {steps: moves.map(({id, to}) => {
-      const part = byId.get(id), mirror = isBottom(part) !== (to.side === "Bottom"), angle = part.angle || 0;
-      return {id, T: A().boardTransform([part.x, part.y], [to.x, to.y], to.angle + (mirror ? angle : -angle), mirror, inner)};
+      const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
+      const turn = to.angle == null ? 0 : to.angle + (mirror ? angle : -angle);
+      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, inner)};
     })};
   }
   // Why the layer stack cannot take these objects' copper on the other side (stackup.js), or null. A component's
@@ -541,7 +543,7 @@ globalThis.WafflePCBEdit = (() => {
     if (doc.kind !== "schematic") {
       if (pose.mirror) return "A component on a board is not mirrored in place. Change its side (layer) instead.";
       if ("mirror" in pose) delete i.mirror;
-      c.moves.push({id: i.id, to: {side: isBottom(i) ? "Bottom" : "Top", angle: i.angle || 0, x: i.x, y: i.y, ...pose}});
+      c.moves.push({id: i.id, to: pose});
       return;
     }
     const moved = A().transformPart(doc, i, defs.get(i.def), pose, undefined, {defs});
@@ -549,6 +551,9 @@ globalThis.WafflePCBEdit = (() => {
     c.wires.moved.push(...moved);
     for (const o of moved) c.touched?.add(o);
   }
+  // A land's size once the size shown goes from `was` to `now`. A smaller land stays, unless it would be the larger
+  // now, and a larger one is not cut by making the others larger.
+  const landSize = (land, was, now) => land < was ? Math.min(land, now) : now > was && land > now ? land : now;
   function viaSize(c, i, key, value) {
     if (key === "drill") {
       if (!(value > 0)) return "A via needs a drill size above 0.";
@@ -557,22 +562,22 @@ globalThis.WafflePCBEdit = (() => {
       i.drill = value;
     } else {
       if (!(value > (i.drill || 0))) return "Diameter must exceed drill size.";
-      // The largest lands take the new size; a smaller one stays, unless it would be the larger now.
-      for (const row of Object.values(i.padStack || {})) if (!(row.diameter < Math.min(value, i.diameter))) row.diameter = value;
+      for (const row of Object.values(i.padStack || {})) row.diameter = landSize(row.diameter, i.diameter, value);
       i.diameter = value;
     }
     delete i.template;
   }
   function padSize(i, change) {
+    // A hole without copper is its own outline.
+    if (i.holeOnly && change.drill > 0) change = {...change, w: Math.max(i.w, change.drill), h: Math.max(i.h, change.drill)};
     let next = {...i, ...change};
-    // The largest lands take the new size, as a via's do.
     if (padRows(i).length) next.padStack = A().clone(i.padStack);
-    for (const row of padRows(next)) for (const k of ["w", "h"]) if (k in change && row[k] != null && !(row[k] < Math.min(change[k], i[k]))) row[k] = change[k];
+    for (const row of padRows(next)) for (const k of ["w", "h"]) if (k in change && row[k] != null) row[k] = landSize(row[k], i[k], change[k]);
     // A pad whose hole already does not fit takes an edit that makes that no worse, so it can be repaired.
     if (!holeFits(next) && (holeFits(i) || overhang(next) > overhang(i) + 1e-9)) return unplated(next) ? "The hole must fit inside the pad." : "The hole must fit inside the pad, with a ring on every layer.";
-    const {drill} = next;
-    for (const key of /** @type {any[]} */ (Object.keys(change))) next = A().padDimensions(next, key, change[key]);
-    if (drill > next.drill) next.drill = drill;
+    // The hole is judged: padDimensions has no land to cut it down to.
+    const {w, h} = next;
+    for (const key of ["drill", "slotLength", "slotAngle"]) if (key in change) next = {...A().padDimensions({...next, w: Infinity, h: Infinity}, key, change[key]), w, h};
     for (const key of [...Object.keys(change), "padStack", ...globalThis.WafflePCBAppearance.PAD_DIM_FIELDS]) if (Object.hasOwn(next, key)) i[key] = next[key]; else delete i[key];
   }
   // A pad's shape or corner, on every layer that has the one the pad shows.
@@ -608,7 +613,10 @@ globalThis.WafflePCBEdit = (() => {
     if (key.startsWith("entries.")) { i.entries[key.split(".")[1]].name = value; return; }
     switch (key) {
       case "pose": return poseOf(c, i, value);
-      case "side": return !part ? NOT_HERE : !A().placedFootprint(defs, i, doc) ? "The component has no footprint." : poseOf(c, i, {side: value});
+      case "side":
+        if (!part || sheet) return NOT_HERE;
+        if (value !== "Top" && value !== "Bottom") return "A component is on the Top or the Bottom side.";
+        return A().placedFootprint(defs, i, doc) ? poseOf(c, i, {side: value}) : "The component has no footprint.";
       case "x": case "y": case "angle": case "mirror": {
         if (key !== "mirror" && !Number.isFinite(value = Number(value))) return "Enter a number.";
         if (key === "angle") value = sheet ? quarterTurn(value) : norm(value);
@@ -635,7 +643,7 @@ globalThis.WafflePCBEdit = (() => {
         break;
       case "minLand": raiseLands(i, value); delete i.template; return;
       case "shape": case "roundrectRadiusRatio": if (i.kind === "pad") return padOutline(i, key, value); break;
-      case "layer": return setLayer(c, i, value);
+      case "layer": return part ? setOne(c, i, "side", value) : setLayer(c, i, value);
       case "net": if (sheet && i.kind === "graphic") return NOT_HERE; setOrDelete(i, "net", value); return;
       case "text":
         if (i.role === "frame" && String(value).length > 300) return "A frame holds up to 300 characters.";
@@ -737,7 +745,8 @@ globalThis.WafflePCBEdit = (() => {
     try {
       const done = host.edit(() => {
         r = applyField(doc, host.project(), items.map(i => i.id), key, value, host.defs(), {values, touched, library, fields});
-        if (key === "side") for (const i of host.followDesignators([...touched].filter(i => i.kind === "part").map(i => i.id))) touched.add(i);
+        const flipped = key === "side" || key === "layer" ? [...touched].filter(i => i.kind === "part").map(i => i.id) : [];
+        if (flipped.length) for (const i of host.followDesignators(flipped)) touched.add(i);
         if (!r.changed && r.skipped.length) throw Object.assign(Error(resultText(r)), {quiet: true});
       }, undefined, () => [hintOf(doc, [...touched], {library, fields})]);
       if (done === false) return false;
