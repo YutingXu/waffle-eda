@@ -85,12 +85,19 @@ globalThis.WaffleRevisions = (() => {
   //   "s" + {"a": [asset refs], "f": [file…], "m": the manifest's path}: the snapshot, a revision's root.
   const RUN_LINES = 64, RUN_BYTES = 16384, SEP = "\u001e", PIECE = 1 << 20;
   const utf8 = new TextEncoder(), text8 = new TextDecoder("utf-8", {fatal: true});
+  // Text is measured and cut in UTF-16 code units, never between the two halves of a surrogate pair (a character
+  // outside the Basic Multilingual Plane): a lone half has no UTF-8 form and would be written as U+FFFD.
+  const cutAt = (s, n) => s.length <= n ? s.length : n - (s.charCodeAt(n - 1) >= 0xd800 && s.charCodeAt(n - 1) <= 0xdbff ? 1 : 0);
+  const cut = (s, n) => s.slice(0, cutAt(s, n));
   const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
   // File bytes -> their file chunk: bytes kept from a park or a save are cut once.
   const fileChunks = new WeakMap();
   function encode(snap, have) {
     const chunks = new Map();
-    const put = text => { const h = chunkHash(text); if (!chunks.has(h) && !own(have, h)) chunks.set(h, text); return h; };
+    const put = text => {
+      if (text.isWellFormed?.() === false) fail("A part of this design is not valid text and can't be stored as a revision.");
+      const h = chunkHash(text); if (!chunks.has(h) && !own(have, h)) chunks.set(h, text); return h;
+    };
     const files = snap.files.map(({path, bytes}) => {
       const known = fileChunks.get(bytes);
       if (known?.path === path && (own(have, known.hash) || chunks.has(known.hash))) return known.hash;
@@ -104,7 +111,7 @@ globalThis.WaffleRevisions = (() => {
         // saveable file reaches makes a chunk too large to store or pack.
         if (line.length > PIECE) {
           flush();
-          while (line.length > PIECE) { runs.push(put("p" + line.slice(0, PIECE))); line = line.slice(PIECE); }
+          while (line.length > PIECE) { const n = cutAt(line, PIECE); runs.push(put("p" + line.slice(0, n))); line = line.slice(n); }
         }
         run.push(line); size += line.length;
         if (run.length >= RUN_LINES || size >= RUN_BYTES || (fnv(line) & 15) === 15) flush();
@@ -339,14 +346,14 @@ globalThis.WaffleRevisions = (() => {
     if (working(p) && !working(p).legacy) fail("Revision tracking has started already: this is Rev " + working(p).letter + ".");
     const l = checkLetter(p, letter || (working(p)?.legacy ? working(p).letter : null) || nextLetter(p));
     p.revision = {letter: l, status: "draft", date: today(date)};
-    if (clean(notes)) p.revision.notes = String(notes).slice(0, LIMIT.notes);
+    if (clean(notes)) p.revision.notes = cut(String(notes), LIMIT.notes);
     return p.revision;
   }
   function setNotes(p, notes) {
     const w = working(p);
     if (!w || w.legacy) fail("Start revision tracking first.");
     if (locked(p)) fail("Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + ": its notes are frozen. Start the next revision to write new notes.");
-    const text = String(notes ?? "").slice(0, LIMIT.notes);
+    const text = cut(String(notes ?? ""), LIMIT.notes);
     if (text.trim()) p.revision.notes = text; else delete p.revision.notes;
     return p.revision;
   }
@@ -373,8 +380,8 @@ globalThis.WaffleRevisions = (() => {
       assets: snap.assets, stored: snap.stored};
     if (p.revision.notes) entry.notes = p.revision.notes;
     if (w.from) entry.from = w.from;
-    if (Array.isArray(opts.checks) && opts.checks.length) entry.checks = opts.checks.map(c => ({id: String(c.id), status: String(c.status), summary: String(c.summary || "").slice(0, 300)}));
-    if (Array.isArray(opts.overrides) && opts.overrides.length) entry.overrides = opts.overrides.map(o => ({check: String(o.check), reason: String(o.reason).slice(0, 500)}));
+    if (Array.isArray(opts.checks) && opts.checks.length) entry.checks = opts.checks.map(c => ({id: String(c.id), status: String(c.status), summary: cut(String(c.summary || ""), 300)}));
+    if (Array.isArray(opts.overrides) && opts.overrides.length) entry.overrides = opts.overrides.map(o => ({check: String(o.check), reason: cut(String(o.reason), 500)}));
     if (str(opts.outputs)) entry.outputs = opts.outputs;
     if (str(opts.release)) entry.release = opts.release;
     if (!Array.isArray(p.revisions)) p.revisions = [];
@@ -403,7 +410,7 @@ globalThis.WaffleRevisions = (() => {
     const from = src ? src.letter : w && !w.legacy ? w.letter : undefined;
     p.revision = {letter, status: "draft", date: today(opts.date)};
     if (from) p.revision.from = from;
-    if (clean(opts.notes)) p.revision.notes = String(opts.notes).slice(0, LIMIT.notes);
+    if (clean(opts.notes)) p.revision.notes = cut(String(opts.notes), LIMIT.notes);
     return p.revision;
   }
   // Released <-> Obsolete. A released snapshot never changes; only its status label does.

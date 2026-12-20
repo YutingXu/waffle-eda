@@ -141,7 +141,7 @@ Each file is cut into content-defined runs of lines, and each run, file and snap
 | Tag | Text | Value |
 | --- | --- | --- |
 | `r` | `r<line>␞<line>…` | A run of a file's lines, in order, without their line breaks, joined by U+001E (a native line never holds a raw control character). |
-| `p` | `p<text>` | A piece of a line longer than 1 Mi characters: the pieces in a file's list, and the first line of the run after them, are one line. |
+| `p` | `p<text>` | A piece of a line longer than 1 Mi UTF-16 code units (surrogate pairs kept together, so a piece may be one unit short): the pieces in a file's list, and the first line of the run after them, are one line. |
 | `f` | `f{"n":<bool>,"p":"<path>","r":["<name>",…]}` | A file: its path in the snapshot, its runs and pieces in order, and whether it ends with a line break. |
 | `s` | `s{"a":[<asset reference>,…],"f":["<name>",…],"m":"<path>"}` | A snapshot, a revision's root: its files, the path of its manifest, and the assets its files name. |
 
@@ -161,8 +161,8 @@ A save that freezes a revision writes new packs of the chunks no kept pack holds
 | --- | --- |
 | Revisions a reader reads | 500 (in `order`; the rest are unavailable and keep their letters) |
 | Packs one revision reads | 64. A writer keeps it at 32: a revision that would read more has its chunks written again into the save's new packs, so it reads those alone |
-| A pack's uncompressed text | 32 MiB read; a writer starts a new pack at 16 MiB, so one snapshot of a large board spans several packs (a 70 MB board file, about five) |
-| A run of lines | 64 lines or 16 KiB, as the writer cuts; a longer line is stored as 1 Mi-character pieces, so no line a saveable file holds blocks a release |
+| A pack's uncompressed text | 32 MiB of UTF-8 read; a writer starts a new pack at 16 MiB of UTF-8, so one snapshot of a large board spans several packs (a 70 MB board file, about five) |
+| A run of lines | 64 lines or 16 Ki UTF-16 code units, as the writer cuts (only between lines); a longer line is stored as pieces of 1 Mi code units, never cut inside a surrogate pair, so no line a saveable file holds blocks a release |
 | Pack compression | Any valid single-member gzip stream is read; the writer writes the deterministic one above. A pack is named by its stored bytes, so another compressor gives another name to the same chunks |
 | Status | `released`, `obsolete`, `draft` (another is a newer Waffle's) |
 | Setting key | `boardRevision.` and the revision ID (or `h` and 40 hex digits of its SHA-256) |

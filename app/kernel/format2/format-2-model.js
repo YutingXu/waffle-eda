@@ -1549,6 +1549,11 @@ globalThis.WaffleFormat2Model = (() => {
     return project;
   }
   // chunks: [hash, text] pairs (or a Map). Returns the pack's uncompressed bytes.
+  function utf8Length(s) {
+    let n = s.length;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c >= 0x80) n += c < 0x800 || c >= 0xd800 && c <= 0xdfff ? 1 : 2; }
+    return n;
+  }
   function revisionPack(chunks) {
     const rows = [...chunks].sort((a, b) => F.compare(a[0], b[0]));
     let text = "";
@@ -1605,7 +1610,8 @@ globalThis.WaffleFormat2Model = (() => {
     const out = [], rows = [...chunks].sort((a, b) => F.compare(a[0], b[0]));
     for (let i = 0; i < rows.length;) {
       let size = 0, j = i;
-      while (j < rows.length && (j === i || size + rows[j][0].length + rows[j][1].length + 2 <= PACK_RAW)) size += rows[j][0].length + rows[j++][1].length + 2;
+      // Measured in UTF-8 bytes, as a reader bounds it (PACK_READ): a chunk of BMP text is up to 3 bytes a code unit.
+      while (j < rows.length && (j === i || size + rows[j][0].length + utf8Length(rows[j][1]) + 2 <= PACK_RAW)) size += rows[j][0].length + utf8Length(rows[j++][1]) + 2;
       const part = rows.slice(i, j);
       out.push({ref: attach(state, packCodec().encode(revisionPack(part)), MEDIA.revisionChunks), hashes: part.map(([h]) => h)});
       i = j;
