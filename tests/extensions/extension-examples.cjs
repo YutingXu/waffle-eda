@@ -163,9 +163,10 @@ async function scripts(h) {
   const after = r.project.documents.find(d => d.kind === "pcb").items.filter(i => i.kind === "track");
   assert.ok(after.filter(t => /^(GND|VDD|VIN)$/.test(t.net)).every(t => t.width >= 0.6) && after.some(t => t.net === "BUF" && t.width < 0.6));
 
-  // Snap to grid: move a part off-grid on the sheet, snap it back.
+  // Snap to grid: move a part and its wires off-grid on the sheet, snap it back.
   const off = JSON.parse(JSON.stringify(base)), sh = off.documents.find(d => d.kind === "schematic");
-  sh.items.find(i => i.ref === "R1").x += 0.3;
+  const r1 = sh.items.find(i => i.ref === "R1"), defs = new Map(off.library.map(d => [d.id, d]));
+  Waffle.transformPart(sh, r1, defs.get(r1.def), {x: r1.x + 0.3}, undefined, {defs});
   r = ok(await S.runHeadless(off, read("snap-selection-to-grid.js"), {documentId: sh.id, args: {grid: 1.27}}));
   assert.deepEqual(r.result, ["R1"]);
   r = ok(await S.runHeadless(r.project, read("snap-selection-to-grid.js"), {documentId: sh.id, args: {grid: 1.27}}));

@@ -1536,9 +1536,9 @@ globalThis.Waffle = (() => {
     for (const p of offBase) if (reached.has(pointKey(p))) stops.delete(pointKey(p));
   }
   // `lines`: the points where buses and signal harnesses meet what moves; those lines follow as wires do.
-  /** @param {SchematicAttachmentOptions & {junctionCopies?: Map<string, JunctionItem>}} [options] */
+  /** @param {SchematicAttachmentOptions} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
-    const {query, existingOnly = false, junctionCopies, lines = []} = options;
+    const {query, lines = []} = options;
     const routed = new Map(), dots = [], branches = [], implicits = [];
     /** @param {number[]} box */
     const around = ([x0, y0, x1, y1]) => {
@@ -1567,21 +1567,16 @@ globalThis.Waffle = (() => {
         }
       }
       if (arms > 1 || stationaryContact) {
-        if (!existingOnly) branches.push({at, fixed: junctions.length ? [junctions[0].x, junctions[0].y] : at, incident});
+        branches.push({at, fixed: junctions.length ? [junctions[0].x, junctions[0].y] : at, incident});
       } else {
         // A dot or implicit power join at the head of a single outgoing wire (or alone on the pin) belongs to the moving terminal.
-        for (const dot of junctions) {
-          const copy = junctionCopies ? junctionCopies.get(dot.id) : dot;
-          if (copy) dots.push({dot:copy, at, original:[dot.x, dot.y]});
-        }
-        if (!junctionCopies) {
-          for (const wire of implicit) implicits.push({wire, at, original:wire.points});
-          if (incident.length) {
-            const wire = incident[0];
-            if (!routed.has(wire)) routed.set(wire, {wire, ends: [null, null]});
-            const end = same(wire.points[0], at) ? 0 : 1;
-            routed.get(wire).ends[end] = at;
-          }
+        for (const dot of junctions) dots.push({dot, at, original:[dot.x, dot.y]});
+        for (const wire of implicit) implicits.push({wire, at, original:wire.points});
+        if (incident.length) {
+          const wire = incident[0];
+          if (!routed.has(wire)) routed.set(wire, {wire, ends: [null, null]});
+          const end = same(wire.points[0], at) ? 0 : 1;
+          routed.get(wire).ends[end] = at;
         }
       }
     }
@@ -1591,7 +1586,7 @@ globalThis.Waffle = (() => {
       if (arms === 1 && end >= 0) {
         if (!routed.has(line)) routed.set(line, {wire:line, ends:[null, null]});
         routed.get(line).ends[end] = at;
-      } else if (arms && !existingOnly) branches.push({at, fixed:at, incident:[line]});
+      } else if (arms) branches.push({at, fixed:at, incident:[line]});
     }
     for (const r of routed.values()) {
       const points = r.wire.points, stops = new Map();
@@ -1709,9 +1704,9 @@ globalThis.Waffle = (() => {
   // avoidPinShorts keeps pin nets through a turn: leads avoid other pins, pin tags follow
   // (callers passing `wires` list the tags there), and when the routed wires would still join
   // or split nets, the plain stretch is used if it keeps them.
-  /** @param {{defs?: Map<string, Definition>, query?: (box: Box) => Item[], junctionCopies?: Map<string, JunctionItem>, avoidPinShorts?: boolean, selected?: Iterable<string>}} [options] */
+  /** @param {{defs?: Map<string, Definition>, query?: (box: Box) => Item[], avoidPinShorts?: boolean, selected?: Iterable<string>}} [options] */
   function transformPart(doc, item, def, change, wires, options = {}) {
-    const {defs = new Map([[item.def, def]]), query, junctionCopies, avoidPinShorts = true, selected} = options;
+    const {defs = new Map([[item.def, def]]), query, avoidPinShorts = true, selected} = options;
     if (doc.kind !== "schematic") {Object.assign(item, change); return [item];}
     const before = pins(item, def, doc.kind);
     const angle = item.angle || 0, mirror = !!item.mirror;
@@ -1719,11 +1714,7 @@ globalThis.Waffle = (() => {
     const chosen = selected ? new Set([item.id, ...selected]) : new Set([item.id]);
     // Without the whole library a tag on a pin of another part looks alone.
     const tags = turns && options.defs && !wires ? pinTags(doc, defs, item, chosen, query) : [];
-    const dotted = junctionCopies && new Set([...junctionCopies.values()].map(dot => pointKey([dot.x, dot.y])));
-    const terminals = before.map(p => p.at).filter(at => !dotted || dotted.has(pointKey(at)));
-    const edges = !wires || dotted?.size
-      ? schematicAttachments(doc, defs, terminals, new Set([...chosen, ...tags.map(t => t.id)]), {query, existingOnly:!!wires, junctionCopies})
-      : null;
+    const edges = wires ? null : schematicAttachments(doc, defs, before.map(p => p.at), new Set([...chosen, ...tags.map(t => t.id)]), {query});
     Object.assign(item, change);
     const after = pins(item, def, doc.kind);
     const moved = new Map(before.map((p, i) => [pointKey(p.at), after[i].at]));
@@ -1770,7 +1761,7 @@ globalThis.Waffle = (() => {
     };
     route(turn);
     if (groups) {
-      const copies = new Map([item, ...(wires || []), ...(junctionCopies?.values() || [])].map(o => [o.id, o]));
+      const copies = new Map([item, ...(wires || [])].map(o => [o.id, o]));
       const now = () => pinGroups(doc.items.map(o => copies.get(o.id) || o), defs);
       if (!sameGroups(groups, now())) {
         route(undefined);
@@ -1779,9 +1770,9 @@ globalThis.Waffle = (() => {
     }
     if (edges) {
       edges.finish();
-      if (!wires) return [item, ...edges.affected, ...tags];
+      return [item, ...edges.affected, ...tags];
     }
-    const changed = [item, ...(edges?.affected || [])], routed = new Map(sessions.map(s => [s.wire, s.old]));
+    const changed = [item], routed = new Map(sessions.map(s => [s.wire, s.old]));
     const movedImplicit = new Set(implicitMoves.map(m => m.wire));
     for (const wire of wires) {
       if (carried.has(wire) || movedImplicit.has(wire)) {changed.push(wire); continue;}

@@ -122,10 +122,13 @@ globalThis.WaffleNumericFields = (() => {
     return locals;
   }
   const lower=value=>String(value ?? "").toLowerCase();
-  const padFields=new Set(["w","h","drill","slotLength","slotAngle"]),boardFields=new Set([...padFields,"diameter","x","y","angle"]);
-  // The size and place of a board object belong to the property writer (WafflePCBEdit.applyField).
-  const onBoard=at=>at.doc.kind==="pcb" && at.owner===at.object && boardFields.has(at.field);
-  const prepareBoard=at=>onBoard(at) && !(G.WafflePCBEdit && G.WaffleViaStack) ? G.WaffleLazy?.need(["WafflePCBEdit","WaffleViaStack"]) : undefined;
+  const padFields=new Set(["w","h","drill","slotLength","slotAngle"]),poseFields=new Set(["x","y","angle"]),boardFields=new Set([...padFields,"diameter",...poseFields]);
+  // The place of an object, and on a board its size, belong to the property writer (WafflePCBEdit.applyField).
+  const isWritten=at=>at.owner===at.object && (at.doc.kind==="pcb" ? boardFields : at.doc.kind==="schematic" ? poseFields : null)?.has(at.field);
+  const prepareWriter=at=>{
+    const names=isWritten(at) ? ["WafflePCBEdit",at.doc.kind==="schematic" ? "WaffleSchPlace" : "WaffleViaStack"] : [];
+    return names.every(name=>G[name]) ? undefined : G.WaffleLazy?.need(names);
+  };
   function namedField(at,target) {
     if(target.path[0]==="parameters")return at.field==="value" ? at.object.name ?? target.path.at(-2) : at.field;
     return at.field;
@@ -336,52 +339,64 @@ globalThis.WaffleNumericFields = (() => {
       if(dest)dest.object[dest.field]=value;
     }
   }
-  // Sets fields of objects on one board, rows of {row, owner, field, value}, on one copy of the board. Returns
-  // accepted, the rows with the objects they change (move), and refused, the reason of each object that keeps all its
-  // values. A pass sets one field of every object; a hole that waits for its land takes another.
-  function boardPlan(project, doc, rows) {
-    const writer=G.WafflePCBEdit;
-    if (!writer) throw Error("The board property writer is unavailable.");
+  const LOCKED="The movement would change a locked object.";
+  // Sets fields of objects of one document, rows of {row, owner, field, value}, on one copy of it. Returns
+  // accepted, the rows with the objects they change (move: an added one has no original, a removed one is gone), and
+  // refused, the reason of each object that keeps all its values. On a board a pass sets one field of every object; a
+  // hole that waits for its land takes another. On a sheet the objects take their places together, then, when that
+  // would change a net, one after another; one whose wires are locked stays.
+  function planEdits(project, doc, rows) {
+    const writer=G.WafflePCBEdit, sheet=doc.kind==="schematic";
+    if (!writer) throw Error("The property writer is unavailable.");
     const owners=new Set(rows.map(r=>r.owner)), copies=new Map(), touched=new Set(), refused=new Map(), defs=new Map((project.library||[]).map(d=>[d.id,d]));
-    const board={...doc,items:doc.items.map(i=>{
-      if(!owners.has(i) && !i.dimension?.refs)return i;
+    const draft={...doc,items:doc.items.map(i=>{
+      if(!sheet && !owners.has(i) && !i.dimension?.refs)return i;
       const copy=owners.has(i) ? G.Waffle.clone(i) : {...i};copies.set(copy,i);return copy;
     })};
-    for(let left=rows;left.length;) {
-      const next=[];refused.clear();
-      for(const field of new Set(left.map(r=>r.field))) {
-        const some=left.filter(r=>r.field===field), values=new Map(some.map(r=>[r.owner.id,r.value ?? 0]));
-        const why=new Map(writer.applyField(board,project,new Set(values.keys()),field,undefined,defs,{values,touched}).skipped.map(s=>[s.id,s.reason]));
-        for(const r of some)if(why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
+    const poseOf=owner=>Object.fromEntries(rows.filter(r=>r.owner===owner).map(r=>[r.field,r.value ?? 0]));
+    for(let left=rows,single=false;left.length;) {
+      const next=[], some=[...new Set(left.map(r=>r.owner))];refused.clear();
+      const passes=!sheet ? [...new Set(left.map(r=>r.field))].map(field=>({field,values:new Map(left.filter(r=>r.field===field).map(r=>[r.owner.id,r.value ?? 0]))}))
+        : (single ? some.map(owner=>[owner]) : [some]).map(list=>({field:"pose",values:new Map(list.map(owner=>[owner.id,poseOf(owner)]))}));
+      for(const {field,values} of passes) {
+        const why=new Map(writer.applyField(draft,project,new Set(values.keys()),field,undefined,defs,{values,touched}).skipped.map(s=>[s.id,s.reason]));
+        for(const r of left)if((sheet || r.field===field) && values.has(r.owner.id) && why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
       }
-      if(next.length===left.length)break;
-      left=next;
+      if(next.length===left.length && (!sheet || single || some.length===1))break;
+      left=next;single=sheet;
     }
     const kept=rows.filter(r=>!refused.has(r.owner));
     // The copy holds what a refused object took of its other values: plan the rest without it.
-    if(refused.size && kept.length+refused.size<rows.length)return {accepted:kept.length ? boardPlan(project,doc,kept).accepted : [],refused};
-    const moves=[...touched].map(next=>{
-      const original=copies.get(next);
+    if(!sheet && refused.size && kept.length+refused.size<rows.length)return {accepted:kept.length ? planEdits(project,doc,kept).accepted : [],refused};
+    const live=new Set(draft.items), moves=[...touched].flatMap(next=>{
+      const original=copies.get(next) ?? null;
+      if(!live.has(next))return original ? [{original,next,gone:true,fields:[]}] : [];
+      if(!original)return [{original,next,fields:[]}];
       for(const r of kept)if(r.owner===original && r.value==null)delete next[r.field];  // a zero that is not stored
-      return {original,next,follows:!owners.has(original),
-        fields:[...new Set([...Object.keys(original),...Object.keys(next)])].filter(k=>JSON.stringify(original[k])!==JSON.stringify(next[k]))};
+      return [{original,next,
+        fields:[...new Set([...Object.keys(original),...Object.keys(next)])].filter(k=>JSON.stringify(original[k])!==JSON.stringify(next[k]))}];
     });
-    return {accepted:kept.map(r=>({...r.row,move:moves.filter(m=>m.follows || m.original===r.owner)})),refused};
+    if(sheet && moves.some(({original,gone,fields})=>original && (gone || fields.length) && !owners.has(original) && !writeAllowed(project,original,doc))) {
+      const stays=owners.size===1 ? rows : [...owners].flatMap(owner=>{const own=rows.filter(r=>r.owner===owner);return planEdits(project,doc,own).refused.size ? own : [];});
+      const held=new Set((stays.length ? stays : rows).map(r=>r.owner)), rest=rows.filter(r=>!held.has(r.owner)), plan=rest.length ? planEdits(project,doc,rest) : {accepted:[],refused:[]};
+      return {accepted:plan.accepted,refused:new Map([...[...held].map(owner=>[owner,LOCKED]),...plan.refused])};
+    }
+    return {accepted:kept.map(r=>({...r.row,move:moves.filter(m=>!owners.has(m.original) || m.original===r.owner)})),refused};
   }
   // A live update has the same cross-field limits as a direct edit. Check coupled
   // values together before notifying the editor or touching an imported rule record.
-  // Returns the rows that may change; one of a board object holds its planned change (move).
+  // Returns the rows that may change; one the property writer sets holds its planned change (move).
   function validateChanges(project, changes, reject) {
-    const rules=new Map(), boards=new Map(), accepted=[];
+    const rules=new Map(), docs=new Map(), accepted=[];
     for(const row of changes){
-      const {entry,at}=row, rule=entry.target.scope==="rule", group=rule ? rules : onBoard(at) ? boards : null, by=rule ? at.owner : at.doc;
+      const {entry,at}=row, rule=entry.target.scope==="rule", group=rule ? rules : isWritten(at) ? docs : null, by=rule ? at.owner : at.doc;
       if(!group){accepted.push(row);continue;}
       let values=group.get(by);if(!values)group.set(by,values=[]);values.push(row);
     }
-    for(const [doc,rows] of boards){
-      const plan=boardPlan(project,doc,rows.map(row=>({row,owner:row.at.owner,field:row.at.field,value:row.entry.omitZero && row.value===0 ? undefined : row.value})));
+    for(const [doc,rows] of docs){
+      const plan=planEdits(project,doc,rows.map(row=>({row,owner:row.at.owner,field:row.at.field,value:row.entry.omitZero && row.value===0 ? undefined : row.value})));
       accepted.push(...plan.accepted);
-      for(const [owner,why] of plan.refused)reject(rows.filter(row=>row.at.owner===owner),why);
+      for(const [owner,why] of plan.refused)reject(rows.filter(row=>row.at.owner===owner),why,why===LOCKED ? "read_only" : undefined);
     }
     for(const [rule,rows] of rules){
       try{
@@ -392,59 +407,15 @@ globalThis.WaffleNumericFields = (() => {
     }
     return accepted;
   }
-  function planGeometryMove(project, at, value) {
-    const {owner,object,doc,field}=at, A=G.Waffle;
-    if (owner!==object || !A) return null;
-    if (!["x","y","angle"].includes(field)) return null;
-    if (owner.kind==="part") {
-      const defs=new Map(project.library?.map(d=>[d.id,d])), definition=defs.get(owner.def);
-      const terminals=new Set(A.pins(owner,definition,doc.kind).map(pin=>A.pointKey(pin.at)));
-      const originals=new Map(), junctionCopies=new Map(), wires=[];
-      for (const i of doc.items) {
-        if(i.kind==="wire"){
-          const points=i.points;
-          if(!points.length || !(terminals.has(A.pointKey(points[0])) || terminals.has(A.pointKey(points.at(-1))) ||
-            points.some((p,n)=>n>0&&A.same(p,points[n-1]))))continue;
-          wires.push({...i,points:i.points.map(p=>p.slice())}); originals.set(i.id,i);
-        } else if(i.kind==="junction" && terminals.has(A.pointKey([i.x,i.y]))){
-          junctionCopies.set(i.id,{...i}); originals.set(i.id,i);
-        }
-      }
-      // A turn carries a power port or label sitting alone on a pin (Waffle.pinTags).
-      if(field==="angle")for(const tag of A.pinTags(doc,defs,owner)){wires.push({...tag});originals.set(tag.id,tag);}
-      const [part,...changed]=A.transformPart(doc,{...owner},definition,{[field]:value},wires,{defs,junctionCopies});
-      return [{original:owner,next:part,fields:[field]},...changed.flatMap(next=>{
-        const original=originals.get(next.id);
-        if(next.kind==="wire")return [{original,next,fields:["points"]}];
-        return next.x!==original.x || next.y!==original.y ? [{original,next,fields:["x","y"]}] : [];
-      })];
-    }
-    if (!G.WaffleSchObjects?.isFrame(owner) || field==="angle") return null;
-    const tool=G.WaffleEditSelection;
-    if (!tool) throw Error("The frame movement engine is unavailable.");
-    const originals=new Map(doc.items.map(i=>[i.id,i]));
-    const source={...doc, items:doc.items.map(i=>i.points?{...i,points:i.points.map(p=>p.slice()),...(i.arc?{arc:{...i.arc,c:i.arc.c?.slice()}}:null)}:{...i})};
-    const item=source.items.find(i=>i.id===owner.id), defs=new Map(project.library.map(d=>[d.id,d]));
-    // Expression plans update fields on an existing set of objects.
-    const move=tool.translation(source,defs,[item],{existingOnly:true});
-    const delta=value-owner[field];
-    move.apply(field==="x"?delta:0,field==="y"?delta:0);
-    return move.affected.map(next=>({original:originals.get(next.id),next,
-      fields:next.points ? next.arc ? ["points","arc"] : ["points"] : ["x","y"]}));
-  }
-  function applyNumber(project, {entry,at,value,move}, host) {
+  function applyNumber({entry,at,value,move}) {
     if(at.write)return at.write(value) ? [at.owner] : null;
     const {object,field,doc,owner} = at;
-    move??=planGeometryMove(project,at,value);
     if (move) {
-      if (move.some(({original,follows})=>!follows && !writeAllowed(project,original,doc,host))) return null;
-      const defs=doc.kind==="schematic"?new Map((project.library||[]).map(d=>[d.id,d])):null;
-      const WE=doc.kind==="schematic"?G.WaffleWireEdit:null;
-      const beforePolys=WE?.wireSnapshot?WE.wireSnapshot(doc,defs,move.map(r=>r.original)):[];
       for (const {original,next,fields} of move) for (const key of fields) {if(own(next,key))original[key]=next[key];else delete original[key];}
-      const moved=move.map(r=>r.original);
-      if (WE?.finishForHost) moved.push(...WE.finishForHost(doc,host,moved,{defs,allowSplit:owner.kind==="part"&&["x","y","angle"].includes(field),beforePolys}));
-      return moved;
+      const gone=new Set(move.filter(r=>r.gone).map(r=>r.original.id)), fresh=move.filter(r=>!r.original && !doc.items.includes(r.next)).map(r=>r.next);
+      if (gone.size) G.Waffle.takeItems(doc,gone);
+      doc.items.push(...fresh);
+      return move.map(r=>r.original || r.next);
     }
     if (entry.omitZero && value===0) delete object[field];
     else object[field]=entry.textValue ? String(value) : value;
@@ -518,7 +489,7 @@ globalThis.WaffleNumericFields = (() => {
           const at=locate(project,entry.target);
           if(!at && tableTarget(entry.target))return {id,entry,result:error("This table cell is unavailable for a numeric edit.",[0,entry.source.length],"target")};
           if (!at || !writeAllowed(project,at.owner,at.doc,host,entry.target)) return null;
-          await prepareBoard(at);
+          await prepareWriter(at);
           // project-rules.js is a file of the WaffleRules module.
           if(entry.target.scope==="rule" && !G.WaffleProjectRules)await G.WaffleLazy?.need("WaffleRules");
           state.evaluations++;
@@ -573,7 +544,7 @@ globalThis.WaffleNumericFields = (() => {
               if(entry.target.scope==="rule")continue;
               let message="The addressed field could not accept the number.";
               try {
-                const items=applyNumber(project,row,host);
+                const items=applyNumber(row);
                 if(items) {touched[position].items=items;applied.push({...row,items});continue;}
               } catch(e) {
                 if(!at.write)throw e;
@@ -891,7 +862,7 @@ globalThis.WaffleNumericFields = (() => {
                 if(originalType==="number")input.type="text";input.value=text;
                 let why="The edited field did not accept this value.";
                 if(at) {
-                  const loading=prepareBoard(at);if(loading)await loading;
+                  const loading=prepareWriter(at);if(loading)await loading;
                   validateChanges(owner,[{entry:r.entry,at,value:r.value}],(_,reason)=>{why=reason;});
                 }
                 return reject(why);
@@ -1016,7 +987,7 @@ globalThis.WaffleNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareBoard,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareWriter,readValue,writeAllowed,validateChanges,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});

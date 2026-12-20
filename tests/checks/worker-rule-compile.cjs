@@ -16,7 +16,7 @@ const app = resolve(root, "app");
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
 for (const file of [
   ...WaffleTranslatorWorkerModules["polygon-pour"],
-  "parts.js", "viastack.js", "rooms.js", "undo-store.js", "live-pour-client.js", "drc-pours.js"
+  "parts.js", "viastack.js", "rooms.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "drc-pours.js"
 ]) require(appFileFrom(app, file));
 require(resolve(app, "drc-worker-source.js"));
 

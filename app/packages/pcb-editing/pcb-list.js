@@ -21,16 +21,8 @@ globalThis.WafflePCBList = (() => {
   const NAMED = new Set(["label", "netlabel", "power", "port", "offsheet", "text", "textframe", "note", "directive", "compilemask", "blanket"]);
   const PLACED = ["netlabel", "power", "port", "offsheet", "text", "textframe", "note", "busentry", "noerc", "directive", "junction", "sheetsymbol", "harnessconnector", "image", "compilemask", "blanket"];
   const SIZED_KINDS = ["sheetsymbol", "harnessconnector", "textframe", "note", "image", "compilemask", "blanket"];
-  const PCB_ROTATABLE = ["part", "pad", "label"];
   const ROTATABLE = ["part", "pad", "label", "netlabel", "port", "offsheet", "busentry", "directive", "image"];
-  const canRotate = (i, doc) => {
-    if (!i) return false;
-    if (doc?.kind === "pcb") return PCB_ROTATABLE.includes(i.kind);
-    if (i.kind === "part" || i.kind === "label" || i.kind === "netlabel") return true;
-    if (i.kind === "pad") return doc?.kind !== "schematic";
-    if (i.kind === "power") return false;
-    return globalThis.WaffleSchObjects?.rotatable ? WaffleSchObjects.rotatable(i) : (i.kind === "image" && !!i.asset) || ["port", "offsheet", "busentry"].includes(i.kind);
-  };
+  const canRotate = (i, doc) => globalThis.WafflePCBEdit.canRotate(i, doc);
   const parseBool = raw => /^(1|y|yes|true|t|on)$/i.test(raw) ? true : /^(0|n|no|false|f|off)$/i.test(raw) ? false : null;
   const schNetOf = (i, doc, ctx) => doc?.kind !== "schematic" ? "" : i.kind === "bus" ? (i.net || "") : A().itemNet(doc, i, ctx?.nets);
 
