@@ -465,22 +465,24 @@ globalThis.WaffleProposal = (() => {
     R.checkHistory(p.revisions, copy.revisions);
     R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h, text]) => p.revisionStore?.[h] !== text)));
     // A release may share chunks with earlier revisions, but a status alone must never lock a draft (#655).
-    const w = R.working(copy), before = R.working(p), entries = R.list(copy);
+    const w = R.working(copy), before = R.working(p), entries = R.list(copy), locked = R.locked(copy);
     const added = new Set(R.releasesAdded(p.revisions, entries));
-    if (R.locked(copy) && (w.letter !== before?.letter || w.status !== before?.status)) {
+    if (locked && (w.letter !== before?.letter || w.status !== before?.status)) {
       const flip = R.locked(p) && before.letter === w.letter;
       if ((!flip && !added.has(w.letter)) || !entries.some(r => r.letter === w.letter && r.status === w.status))
         fail("Rev " + w.letter + " needs its frozen copy. Apply the complete release or use Release revision.");
     }
-    // Pruning unused chunks is fine. A proposal must keep every readable snapshot intact.
+    // A new release must open, including every member named in its manifest. For earlier
+    // revisions only pruning chunks could make a previously readable snapshot incomplete.
     const pruned = Object.keys(p.revisionStore || {}).some(h => !Object.hasOwn(copy.revisionStore || {}, h));
     const reached = new Set();
     for (const r of entries) {
-      const fresh = added.has(r.letter);
-      if (!fresh && (!pruned || R.unavailable(p).some(u => u.id === r.id))) continue;
-      R.reach(copy.revisionStore, r.root, reached, true);
-      const unreadable = fresh && R.snapshotReadable(copy.revisionStore, r.root);
-      if (unreadable) fail("Rev " + r.letter + " cannot be released because " + unreadable);
+      if (added.has(r.letter)) {
+        try { R.readSnapshot(copy.revisionStore, r.root); }
+        catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
+        if (w && !locked && R.normalizeLetter(w.letter) === R.normalizeLetter(r.letter))
+          fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
+      } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);
     }
   }
 

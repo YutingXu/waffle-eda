@@ -216,8 +216,8 @@ require("../support/async-suite.cjs")(async () => {
     await close(page);
     await saveAll(page);
 
-    // #655: the review of a release needs the earlier packs it shares. Leaving out the frozen entry in
-    // Apply selected must not mark the working design released or dirty the folder.
+    // #655: the review of a release needs the earlier packs it shares. Apply selected must keep
+    // the working status and frozen copy together.
     const proposal = await page.evaluate(async () => {
       await WaffleLazy.need("WaffleProposal");
       const h = WaffleNavHost, project = h.project(), after = Waffle.clone(project);
@@ -232,12 +232,16 @@ require("../support/async-suite.cjs")(async () => {
         pickFile: () => new File([JSON.stringify(proposal)], "release.waffle-ai")});
     }, proposal);
     await page.getByRole("button", {name: "Review proposal…"}).click();
-    const review = page.getByRole("dialog", {name: "Review proposed edits"});
-    await review.getByRole("checkbox", {name: /^Project · revisions /}).uncheck();
-    await review.getByRole("button", {name: "Apply selected"}).click();
-    await review.getByText(/Rev D needs its frozen copy/).waitFor();
-    assert.equal((await shown(page)).locked, false);
-    assert.equal(await page.evaluate(() => WaffleNavHost.folderProject().dirty), false);
+    const review = page.getByRole("dialog", {name: "Review proposed edits"}), unchanged = await shown(page);
+    for (const [name, reason] of [[/^Project · revisions /, /Rev D needs its frozen copy/], [/^Project · revision\.status /, /Rev D is still a draft/]]) {
+      const box = review.getByRole("checkbox", {name});
+      await box.uncheck();
+      await review.getByRole("button", {name: "Apply selected"}).click();
+      await review.getByText(reason).waitFor();
+      assert.deepEqual(await shown(page), unchanged);
+      assert.equal(await page.evaluate(() => WaffleNavHost.folderProject().dirty), false);
+      await box.check();
+    }
     await review.getByRole("button", {name: "Close"}).click();
 
     // A missing chunk pack: the project opens and works; that revision is unavailable, with the reason.

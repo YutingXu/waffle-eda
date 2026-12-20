@@ -252,7 +252,27 @@ require("../support/async-suite.cjs")(async () => {
       const wrong = A.clone(released);
       wrong.revisions.at(-1).root = Object.keys(wrong.revisionStore).find(h => wrong.revisionStore[h][0] === "f");
       assert.throws(() => P.applyChecked(draft, P.build(draft, wrong).proposal, {validate: A.validate}), /frozen copy/);
+      // A valid manifest and every reachable chunk still don't prove its board file is present.
+      const incomplete = A.clone(p), files = WaffleFormat2Model.revisionFiles(RV.frozenDesign(incomplete, date));
+      files.files = files.files.filter(file => !file.path.endsWith(".wpcb"));
+      const entry = RV.freeze(incomplete, {date, files});
+      assert.equal(RV.snapshotReadable(incomplete.revisionStore, entry.root), null);
+      const missing = P.build(draft, incomplete).proposal;
+      assert.throws(() => P.inspect(missing, draft), /\.wpcb is missing/);
+      assert.throws(() => P.applyChecked(draft, missing, {validate: A.validate}), /\.wpcb is missing/);
+      // Omitting just the status would leave a draft that can never be released under its own letter.
+      const select = proposal.ops.map((_, i) => i).filter(i => i !== status);
+      assert.throws(() => P.applyChecked(draft, proposal, {select, validate: A.validate}), /still a draft/);
+      const clash = A.clone(released);
+      clash.revision = {...draft.revision, letter: draft.revision.letter.toLowerCase()};
+      assert.throws(() => P.prepare(draft, P.build(draft, clash).proposal, A.validate), /still a draft/);
       assert.deepEqual(draft, p);
+      // A proposal can release one revision and start the next draft.
+      const next = A.clone(released), other = A.clone(draft);
+      RV.newFrom(next, null, {date});
+      P.applyChecked(other, P.build(other, next).proposal, {validate: A.validate});
+      assert.deepEqual(other.revision, next.revision);
+      assert.ok(same(RV.designOf(other, released.revision.letter), released));
       P.applyChecked(draft, proposal, {validate: A.validate});
       assert.ok(same(RV.designOf(draft, draft.revision.letter), released));
     }
