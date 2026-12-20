@@ -153,6 +153,12 @@ globalThis.WaffleMessages = (() => {
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
     } catch {return v.text;}
   }
+  // A finding's text for the view is made when the view reads it (its rows are made for every finding; it
+  // paints the few in view): an accessor the rows share, which a write turns into the row's own text.
+  const TEXT = {enumerable:true, configurable:true,
+    get() {const v = this.problem; return (v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, TEXT_UNIT.get(this));},
+    set(value) {Object.defineProperty(this, "text", {value, writable:true, enumerable:true, configurable:true});}};
+  const TEXT_UNIT = new WeakMap();
   // Rows for the Problems view, cached by the store's revision and the chips.
   function problemRows() {
     const C = K();
@@ -166,9 +172,12 @@ globalThis.WaffleMessages = (() => {
     const all = report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab));
     const waived = state.waived ? report.waived.filter(inDomain) : [];
     const stale = report.stale.filter(r => !state.domain || (r.check || "").startsWith(state.domain === "layout" ? "layout." : "schematic."));
-    const rows = all.map(v => ({class:SEV_CLASS[v.severity] || "Info", source:C.title(v.check) + (v.ruleName && v.ruleName !== C.title(v.check) ? " · " + v.ruleName : ""),
-      text:(v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, unit), document:docs.get(v.doc) || "", documentId:v.doc,
-      objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time, problem:v, ...(v.source === "drc" ? {drc:v.raw} : {})}));
+    const rows = all.map(v => {
+      const m = {class:SEV_CLASS[v.severity] || "Info", source:C.title(v.check) + (v.ruleName && v.ruleName !== C.title(v.check) ? " · " + v.ruleName : "")};
+      Object.defineProperty(m, "text", TEXT); TEXT_UNIT.set(m, unit);
+      return Object.assign(m, {document:docs.get(v.doc) || "", documentId:v.doc,
+        objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time, problem:v, ...(v.source === "drc" ? {drc:v.raw} : {})});
+    });
     if (state.waived) for (const v of waived) rows.push({class:"Info", source:"Waived · " + C.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
       document:docs.get(v.doc) || "", documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time, problem:v, waivedRow:true});
     for (const r of stale) rows.push({class:"Warning", source:"Waiver to review", text:(r.title || C.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse",
