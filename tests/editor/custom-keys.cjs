@@ -1,0 +1,132 @@
+"use strict";
+// A key the user added works and a key the user removed stays removed, in every key set, until the user changes it.
+// Checked over all sets and commands, with files written by Waffle 0.8.7's own key map
+// (tests/fixtures/compat/keymap-0.8.7.js.gz: keymap.js and keymap-presets.js of tag v0.8.7) and read back by it,
+// and with presses as German and French keyboards send them. Run: node tests/editor/custom-keys.cjs
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm"), zlib = require("node:zlib");
+const KEY = "atrium-keymap-v1", X = "Ctrl+Alt+Shift+F20", Y = "Ctrl+Alt+Shift+F19", app = path.join(__dirname, "../../app/shell/commands-keymap");
+const NOW = ["keymap.js", "keymap-presets.js", "editor-keys.js"].map(f => fs.readFileSync(path.join(app, f), "utf8"));
+const OLD = [String(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, "../fixtures/compat/keymap-0.8.7.js.gz"))))];
+function load(sources, store = new Map()) {
+  const g = {console, navigator: {platform: "Win32"}, writes: 0, localStorage: {getItem: k => store.get(k) ?? null, setItem: (k, v) => { g.writes++; store.set(k, String(v)); }}};
+  g.globalThis = g; vm.createContext(g); for (const s of sources) vm.runInContext(s, g);
+  const K = g.WaffleKeymap;
+  return {g, K, store, read: text => { store.set(KEY, text); K.useStorage(g.localStorage); }, text: () => store.get(KEY)};
+}
+const now = load(NOW), old = load(OLD), N = now.K, O = old.K, same = (a, b, m) => assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)), m);
+const SETS = N.presets().map(p => p.id); assert.equal(SETS.length, 7);
+const rows = (K, id) => K.bindingsFor(id).map(b => b.key + (b.when ? " [" + b.when + "]" : ""));
+const full = id => (N.table().byCommand.get(id) || []).map(r => [r.key, r.when, r.anyShift, r.lead, r.label || ""].join(" | "));
+const ids = O.commands().map(c => c.id).filter(id => N.command(id)), each = f => Object.fromEntries(ids.map(id => [id, f(id)]));
+const sorted = o => Object.fromEntries(Object.entries(o).map(([id, list]) => [id, [...list].sort()]));
+const own = {}; for (const s of SETS) { N.setPreset(s); own[s] = each(full); }
+// The same edit of every command in `set`, on top of `text`, without a write for each. Leaves the file as stored.
+function edits(h, set, f, text) {
+  h.K.useStorage(null); if (text) h.K.importJSON(text); h.K.setPreset(set); for (const id of ids) f(id);
+  h.read(JSON.stringify(JSON.parse(h.K.exportJSON())));
+}
+
+// ---- 1. A key added or removed in one set holds in every set, also after an edit there; other keys keep their flags
+for (const from of SETS) {
+  const plus = id => X + " |  | false | false | ", first = id => own[from][id][0]?.split(" | ").slice(0, 2).join(" | ") + " | ";
+  edits(now, from, id => { if (own[from][id].length) N.removeBinding(id, 0); N.addBinding(id, X); });
+  const want = set => each(id => [...own[set][id].filter(r => !r.startsWith(first(id))), plus(id)]);
+  const seen = what => { for (const set of SETS) { N.setPreset(set); same(each(full), want(set), what + " in " + from + ", seen in " + set); } };
+  seen("changed"); now.read(now.text()); seen("changed, saved and reloaded");
+  const text = N.exportJSON(); N.resetAll(); same(N.importJSON(text), []); seen("changed, exported and imported");
+  // Another edit of the same commands in each other set, and its undoing, change nothing there or here.
+  for (const set of SETS) edits(now, set, id => { N.addBinding(id, Y); N.removeBinding(id, N.bindingsFor(id).findIndex(b => b.key === Y)); }, now.text());
+  seen("changed, then edited in every set");
+}
+// A key another set gives by itself is shown once there, and stays added here.
+N.resetAll(); N.setPreset("altium"); N.addBinding("measure", "Mod+Shift+M"); N.setPreset("kicad");
+same(rows(N, "measure"), ["Mod+Shift+M"]); N.addBinding("measure", X); N.setPreset("altium"); assert.ok(rows(N, "measure").includes("Mod+Shift+M"));
+// Undoing a change leaves nothing behind; an edited key keeps its place.
+N.resetAll(); N.addBinding("measure", X); N.removeBinding("measure", N.bindingsFor("measure").length - 1); same(JSON.parse(N.exportJSON()).bindings, {});
+N.setPreset("kicad"); N.replaceBinding("swap-components", 0, X); same(rows(N, "swap-components"), [X, "Mod+Alt+S"]); now.read(now.text()); same(rows(N, "swap-components"), [X, "Mod+Alt+S"]);
+
+// ---- 2. Files from 0.8.7: every key is read as it is there, and reading does not write
+const typed = {}; for (const s of SETS) { O.setPreset(s); typed[s] = each(id => O.bindingsFor(id).map(b => ({key: b.key, when: b.when}))); }
+const CHANGES = {
+  "a key added": id => O.addBinding(id, X), "the first removed": id => O.removeBinding(id, 0), "the first replaced": id => O.replaceBinding(id, 0, X), "all cleared": id => O.setBindings(id, []),
+  ...Object.fromEntries(SETS.flatMap(s => [[s + "'s keys typed", id => O.setBindings(id, typed[s][id])], [s + "'s keys and one more", id => O.setBindings(id, [...typed[s][id], {key: X, when: ""}])]]))};
+for (const set of SETS) for (const [what, change] of Object.entries(CHANGES)) {
+  edits(old, set, change);
+  const text = old.text(), had = each(id => rows(O, id)), writes = now.g.writes;
+  now.read(text); same(sorted(each(id => rows(N, id))), sorted(had), what + " in 0.8.7's " + set);
+  assert.equal(now.text(), text); assert.equal(now.g.writes, writes, "opening a file does not write it");
+  if (!/typed|more/.test(what)) for (const other of SETS) { N.setPreset(other); if (/added|replaced/.test(what)) for (const id of ids) assert.ok(rows(N, id).includes(X) || !had[id].includes(X), id + " keeps the added key in " + other); }
+}
+// ---- 3. Back into 0.8.7: the same keys do the same things; what it then changes is what counts here
+const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", interactive: true}, {tool: "place", interactive: true}, {dragging: true}, {tool: "route", interactive: true}]
+  .flatMap(s => [false, true].map(selected => ({kind, tool: "select", canvas: true, rotatable: selected, selected, selectionCount: +selected, ...s}))));
+const CARRY = s => ({...s, carrying: !!s.dragging || ["place", "paste", "move-object"].includes(s.tool)});
+const words = list => list.map(r => r.replace(/\bcarrying\b/g, "(moving || tool == place || tool == paste || dragging)"));
+for (const set of SETS) {
+  edits(now, "altium", id => N.addBinding(id, Y)); edits(now, set, id => { if (N.bindingsFor(id).length > 2) N.removeBinding(id, 1); }, now.text());
+  old.read(now.text()); assert.equal(O.preset(), set); same(each(id => rows(O, id)), each(id => words(rows(N, id))), set + " as 0.8.7 reads it");
+  for (const id of ids) for (const b of N.bindingsFor(id)) if (/carrying/.test(b.when)) for (const s of STATES)
+    assert.equal(O.resolve(b.key, s) === id, N.resolve(b.key, CARRY(s)) === id, set + " " + id + " on " + b.key + " in 0.8.7, " + JSON.stringify(s));
+  // 0.8.7 changes one command and writes the file again: its lists count, for that command and the others.
+  O.addBinding("save", "F9"); now.read(old.text()); same(each(id => words(rows(N, id)).sort()), each(id => rows(O, id).sort()), set + " after a change in 0.8.7");
+}
+// `changes` counts only for a list nobody edited since, also when the sets' own keys have changed in between.
+N.resetAll(); N.setPreset("altium"); N.addBinding("save", "F9"); N.addBinding("undo", "F8");
+{
+  const d = JSON.parse(now.text()); d.bindings.save = ["F7"]; d.bindings.undo = d.changes.undo.list = [{key: "Alt+Backspace"}, {key: "F8"}];
+  now.read(JSON.stringify(d)); same(rows(N, "save"), ["F7"]); same(rows(N, "undo"), ["Mod+Z", "F8"]);
+  N.setPreset("kicad"); same(rows(N, "save"), ["F7"], "also in another set");
+}
+
+// ---- 4. Commands and sets that load later
+{
+  const lazy = load(NOW.slice(0, 1)), K = lazy.K, file = {format: "atrium-keys", version: 1, preset: "modern", bindings: {"command-palette": [{key: "Mod+K"}, {key: "F9"}], "x.go": [{key: "F7"}, {key: "F6"}]}};
+  lazy.read(JSON.stringify(file)); same(rows(K, "command-palette"), ["Mod+K", "F9"]);
+  vm.runInContext(NOW[1], lazy.g);
+  K.registerCommand({id: "x.go", title: "Go", defaultKeys: ["F7", "F5"]}); same(rows(K, "x.go"), ["F7", "F6"]);
+  assert.equal(lazy.text(), JSON.stringify(file), "loading a set or an extension does not write the file");
+  K.unregisterCommand("x.go"); K.setPreset("altium"); lazy.read(lazy.text()); K.registerCommand({id: "x.go", title: "Go", defaultKeys: ["F7", "F5"]}); same(rows(K, "x.go"), ["F7", "F6"], "made while the extension was away");
+}
+// ---- 5. Modern's ⌘K still opens Quick Search at once and Shift+Delete still deletes after a key is added
+N.resetAll(); N.setPreset("modern"); N.addBinding("command-palette", X); assert.ok(N.table().byCommand.get("command-palette").some(r => r.key === "Mod+K" && r.lead));
+N.setPreset("altium"); N.addBinding("delete", X); assert.equal(N.resolve("Shift+Delete", {kind: "pcb", tool: "select", canvas: true, selected: true}), "delete");
+
+// ---- 6. Layouts. [what, key typed, physical key, modifiers]
+const PRESS = [["German /", "/", "Digit7", "shift"], ["German ;", ";", "Comma", "shift"], ["German =", "=", "Digit0", "shift"], ["French 3", "3", "Digit3", "shift"], ["French .", ".", "Comma", "shift"],
+  ["German Ctrl+Alt+Z", "z", "KeyY", "ctrl", "alt"], ["French Alt+A", "a", "KeyQ", "alt"], ["German Ctrl+Shift+7", "/", "Digit7", "ctrl", "shift"], ["US Shift+/", "?", "Slash", "shift"], ["US Ctrl+Shift+1", "!", "Digit1", "ctrl", "shift"], ["Russian Ctrl+S", "ы", "KeyS", "ctrl"]];
+const event = ([, key, code, ...mods]) => ({key, code, shiftKey: mods.includes("shift"), ctrlKey: mods.includes("ctrl"), altKey: mods.includes("alt"), metaKey: false, target: null, preventDefault() {}});
+const idle = {kind: "pcb", tool: "select", canvas: true, selected: true, selectionCount: 1, documentId: "d"};
+const press = (p, state = idle) => { const ran = []; now.g.WaffleEditorKeys.create(a => ran.push(a), () => {}).handle(event(p), state); return ran.join(); };
+const pressOld = p => { const e = event(p), n = O.table().root.get(O.eventKey(e) * 16 + O.eventMask(e, O.eventKey(e))); return n ? O.firstPass(n.bindings, idle, true)?.command.action : ""; };
+for (const p of PRESS) {
+  O.resetAll(); O.setPreset("altium"); 
+  O.addBinding("measure", O.chordFromEvent(event(p))); now.read(old.text());
+  assert.equal(press(p), "measure", p[0] + ", recorded in 0.8.7"); same(rows(N, "measure"), rows(O, "measure"));
+  N.resetAll(); N.setPreset("altium"); N.addBinding("measure", N.chordFromEvent(event(p)), "", N.chordFromEvent(event(p), true));
+  assert.equal(press(p), "measure", p[0] + ", recorded here"); now.read(now.text()); assert.equal(press(p), "measure", p[0] + ", recorded here and reloaded");
+  old.read(now.text()); assert.equal(pressOld(p), "measure", p[0] + ", recorded here, pressed in 0.8.7");
+}
+// The key shown is the key that works, and nothing else runs.
+N.resetAll(); N.setPreset("altium");
+for (const [p, key, state] of [[PRESS[0], "/"], [PRESS[3], "3"], [PRESS[5], "Mod+Alt+Z"], [["German Ctrl+=", "=", "Digit0", "ctrl", "shift"], "Mod+="], [["French Ctrl+3", "\"", "Digit3", "ctrl"], "Mod+3"], [PRESS[7], "Mod+Shift+7"],
+  [["French routing 3", "3", "Digit3", "shift"], "3", {...idle, tool: "route", interactive: true, canProperties: true}], [["Russian Ctrl+Z", "я", "KeyZ", "ctrl"], "Mod+Z"]]) {
+  const id = N.resolve(key, state || idle); assert.ok(id && id !== "prefix", key); assert.equal(press(p, state), N.command(id).action, p[0] + " is shown as " + key);
+}
+for (const [p, text] of [[PRESS[0], "/"], [PRESS[3], "3"], [PRESS[5], "Mod+Alt+Z"], [PRESS[6], "Alt+A"], [PRESS[7], "Mod+Shift+7"]]) assert.equal(N.chordFromEvent(event(p)), text);
+// The user's own key wins over a set's, and the clash is listed. A press that an older key already has keeps its name.
+N.addBinding("measure", "/"); assert.equal(press(PRESS[0]), "measure"); assert.ok(N.conflicts().some(c => c.key === "/" && [c.a.command, c.b.command].includes("measure")));
+N.resetAll(); N.addBinding("measure", "Shift+/"); N.addBinding("grid", N.chordFromEvent(event(PRESS[0])), "", N.chordFromEvent(event(PRESS[0]), true));
+assert.ok(N.conflicts().some(c => [c.a.command, c.b.command].sort().join() === "grid,measure"));
+
+// ---- 7. Mistakes are named and nothing is dropped for them
+const said = d => N.importJSON({format: "atrium-keys", ...d}).join("\n");
+assert.match(said({preset: "emacs", bindings: {}}), /^“emacs” is not a key set/); assert.match(said({bindings: {save: "Mod+S"}}), /^save: its keys are not a list/);
+assert.match(said({bindings: {"no-such-command": ["Alt+9"]}}), /^no-such-command: no command/); assert.ok(JSON.parse(N.exportJSON()).bindings["no-such-command"]);
+assert.match(said({bindings: {save: [{key: "F18", when: "pbc && selection"}, "Mod+S"]}}), /^save: Unknown context “pbc”/);
+N.addBinding("save", X); same(rows(N, "save").sort(), [X, "F18 [pbc && selection]", "Mod+S"], "a doubtful key is kept and blocks no other");
+assert.equal(said({bindings: {save: [{key: "Alt+9", when: "pcb && selection.count >= 2 && tool == route && !sticky"}]}}), "");
+assert.throws(() => N.setWhen("save", 0, "pbc"), /Unknown context “pbc”/);
+assert.throws(() => N.importJSON({format: "atrium-keys", version: 2}), /newer Waffle/);
+const newer = JSON.stringify({format: "atrium-keys", version: 2, preset: "kicad", bindings: {save: ["F9"]}, more: 1});
+now.read(newer); assert.equal(N.preset(), "kicad"); N.addBinding("undo", X); assert.ok(rows(N, "undo").includes(X)); assert.equal(now.text(), newer, "a newer file is left as it is");
+console.log("PASS custom keys: " + ids.length + " commands in " + SETS.length + " sets, " + Object.keys(CHANGES).length + " kinds of change made in 0.8.7, round trips, " + PRESS.length + " layout presses and named mistakes.");
