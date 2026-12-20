@@ -390,7 +390,7 @@ globalThis.WaffleForeignDrafts = (() => {
     return t.sameProject || t.settled || !pending || !needs ? null : pending;
   };
   LP?.register(ANSWER,{order:LP.order.foreign,
-    unsaved:t=>!!due(t),
+    unsaved:t=>!!due(t), label:()=>"the imported design",
     ask(t) {
       const host=t.host, pending=due(t);
       if (!pending) return true;

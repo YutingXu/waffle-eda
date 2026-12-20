@@ -24,14 +24,16 @@
 // prompt({dirty, name}) -> true when the project may go (it may save first); the save prompt participant calls it.
 // t.current(): the project being left is still the editor's (a same-project replace keeps it current).
 //
-//   WaffleLeaveProject.register(name, {order, ask(t), unsaved?(t), keep?(t), commit?(t)}) -> unregister
+//   WaffleLeaveProject.register(name, {order, ask(t), unsaved?(t), label?(t), keep?(t), commit?(t)}) -> unregister
 //     ask returns true, false or a promise of one. Asked again with nothing changed, it answers at once (no promise).
 //     unsaved(t) says, at once and asking nobody, whether ask(t) would ask about unsaved work; a participant without
 //     it never asks (it commits its input, as the Constraint Manager does).
 //   WaffleLeaveProject.unsaved(host, o) -> the name of the first participant that holds unsaved work a switch made
 //     with options o would ask about, or null. For a step that changes the project but cannot wait for an answer (an
 //     undo or redo of an Open), which then does not happen.
-//   WaffleLeaveProject.draft(name, order, {state(t), message, discard?(t)}): a participant for one piece of unsaved
+//   WaffleLeaveProject.holding(host, o) -> what that participant holds, as its label(t) names it for the user ("Rules
+//     and constraints", a symbol's name), "the open editor" when it has none, or null. Install update refuses with it.
+//   WaffleLeaveProject.draft(name, order, {state(t), message, label?, discard?(t)}): a participant for one piece of unsaved
 //     input. state() is a token for it, or null; confirm(message) asks once per token; discard runs at commit.
 //   WaffleLeaveProject.order: {input, tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
 globalThis.WaffleLeaveProject = (() => {
@@ -47,8 +49,8 @@ globalThis.WaffleLeaveProject = (() => {
     participants.set(name, entry);
     return () => { if (participants.get(name) === entry) participants.delete(name); };
   }
-  function draft(name, at, {state, message, discard}) {
-    return register(name, {order: at,
+  function draft(name, at, {state, message, label, discard}) {
+    return register(name, {order: at, label: typeof label === "function" ? label : () => label,
       unsaved: t => !t.sameProject && !t.inactive && state(t) != null,
       ask(t) {
         if (t.sameProject || t.inactive) return true;
@@ -86,10 +88,15 @@ globalThis.WaffleLeaveProject = (() => {
       sameProject: same(reason), settled: !!o.settled, confirmClean: !!o.confirmClean, prompt: o.prompt || null,
       answers: new Map(), get state() { return stateOf(); }};
   }
-  function unsaved(host, o = {}) {
+  function first(host, o) {
     const t = transaction(host, o, () => "open");
-    for (const p of ordered()) if (p.unsaved?.(t)) return p.name;
+    for (const p of ordered()) if (p.unsaved?.(t)) return {p, t};
     return null;
+  }
+  function unsaved(host, o = {}) { return first(host, o)?.p.name ?? null; }
+  function holding(host, o = {}) {
+    const found = first(host, o);
+    return found ? found.p.label?.(found.t) || "the open editor" : null;
   }
 
   function begin(host, o = {}) {
@@ -153,8 +160,9 @@ globalThis.WaffleLeaveProject = (() => {
   draft("notebook-dialogs", order.notebook, {
     state: () => notebookDialogs()[0]?.dialog || null,
     message: () => "Discard the changes in the open " + notebookDialogs()[0].label + " editor?",
+    label: () => "the open " + notebookDialogs()[0].label + " editor",
     discard: () => { for (const {dialog} of notebookDialogs()) try { dialog.close(); } catch { /* already closed */ } }
   });
 
-  return Object.freeze({begin, unsaved, register, draft, same, order, notebookDialogs, confirmSave});
+  return Object.freeze({begin, unsaved, holding, register, draft, same, order, notebookDialogs, confirmSave});
 })();

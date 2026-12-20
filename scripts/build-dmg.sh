@@ -1,11 +1,12 @@
 #!/bin/sh
-# Packages Waffle.app into a drag-to-Applications disk image.
+# Packages Waffle.app into a drag-to-Applications disk image, and the same signed app into
+# Waffle-<version>-macOS.zip, the package Install update downloads (native/macos/Updater.swift).
 # Usage: scripts/build-dmg.sh [APP] [OUT_DIR]   (defaults: dist/Waffle.app, dist)
 # Signing: ad hoc by default, or the stable self-signed identity with WAFFLE_SIGN_IDENTITY
 # (scripts/mac-sign.sh). Read Me First explains how to approve the app on first launch.
-# With ATRIUM_SIGN_IDENTITY="Developer ID Application: NAME (TEAMID)" the app is re-signed with the
-# hardened runtime and a timestamp; with ATRIUM_NOTARY_PROFILE (a `xcrun notarytool store-credentials`
-# profile name) the image is also notarised and stapled. No credentials are read from the repo.
+# ATRIUM_SIGN_IDENTITY (Developer ID, with ATRIUM_NOTARY_PROFILE for notarisation) is refused for now: it
+# would re-sign the app with a certificate other than the one it pins for Install update.
+# No credentials are read from the repo.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 app=${1:-"$root/dist/Waffle.app"}
@@ -20,6 +21,12 @@ cmp "$root/$about" "$app/Contents/Resources/$about"
 release_name=$(python3 -B "$root/scripts/release-version.py" --name)
 identity=${ATRIUM_SIGN_IDENTITY:--}
 notary_profile=${ATRIUM_NOTARY_PROFILE:-}
+# The app pins the certificate it was signed with for Install update (Resources/signing-leaf.txt, build-mac.sh).
+# Re-signing with Developer ID changes the certificate and the kind of requirement, so every copy would refuse it.
+if [ "$identity" != "-" ]; then
+  echo "Developer ID signing (ATRIUM_SIGN_IDENTITY) doesn't match the certificate this app pins for Install update." >&2
+  exit 1
+fi
 stage=$(mktemp -d "${TMPDIR:-/tmp}/waffle-dmg.XXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 mkdir "$stage/root"
@@ -30,6 +37,10 @@ else
   codesign --force --options runtime --timestamp --sign "$identity" --identifier org.waffle.editor "$stage/root/Waffle.app"
 fi
 codesign --verify --strict --deep "$stage/root/Waffle.app"
+# No extended attributes, resource forks, quarantine or ACLs: the app inside is exactly the signed bundle.
+zip="$out/Waffle-$version-macOS.zip"
+rm -f "$zip"
+ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$stage/root/Waffle.app" "$zip"
 
 # Finder reads these bundled view settings on the mounted volume. The background
 # reference in the layout uses this volume name and the path /.background.tiff.

@@ -47,8 +47,8 @@ class _LazyModule:
     def __delattr__(self, attr): delattr(self._load(), attr)
 
 
-webbrowser, git_head, external_tools, folder_project, import_export, notebook_media = (
-    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "folder_project", "import_export", "notebook_media")
+webbrowser, git_head, external_tools, folder_project, import_export, notebook_media, self_update = (
+    _LazyModule(n) for n in ("webbrowser", "git_head", "external_tools", "folder_project", "import_export", "notebook_media", "self_update")
 )
 _LAZY_GIT_ATTRS = {"ProjectHistory": "ProjectHistory", "baseline": "baseline", "git_query": "query",
                    "HISTORY_TYPES": "SOURCE_EXTENSIONS", "SOURCE_QUERIES": "SOURCE_QUERIES", "FOLDER_QUERIES": "FOLDER_QUERIES"}
@@ -1164,6 +1164,17 @@ class SaveToClose:
         self.pending = False
 
 
+def question(Gtk, window, text, detail, accept):
+    """A native question that only `accept` approves. Cancel is the default, so Enter never approves."""
+    alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION, text=text)
+    alert.format_secondary_text(detail)
+    alert.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.YES)
+    alert.set_default_response(Gtk.ResponseType.CANCEL)
+    response = alert.run()
+    alert.destroy()
+    return response == Gtk.ResponseType.YES
+
+
 def main():
     parser = argparse.ArgumentParser(prog="waffle", description="Open the offline Waffle EDA electronics editor.")
     parser.add_argument("project", type=project_path, nargs="?", help="Waffle project to open")
@@ -1653,7 +1664,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     # subframe and workers have no global value that a direct handler message could reuse.
     bridge = ("((__waffleTopFramePost) => {" + bridge +
               "})(text => window.webkit.messageHandlers.atriumHost.postMessage(" + json.dumps(capability) + " + text));")
-    bridge = "window.__waffleLaunchSettle = true;\n" + bridge
+    bridge = "window.__waffleLaunchSettle = true;\nwindow.__waffleUpdateInstall = true;\n" + bridge
     if workspace:
         bridge = "window.__waffleWorkspaceLaunch = true;\n" + bridge
     if initial_files or workspace:
@@ -2351,12 +2362,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     # run:external: the user picks the program (or confirms a detected path) in a native dialog,
     # and approves each program's exact command once per extension before it first runs.
     def ask(text, detail, accept):
-        alert = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.QUESTION, text=text)
-        alert.format_secondary_text(detail)
-        alert.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.YES)
-        response = alert.run()
-        alert.destroy()
-        return response == Gtk.ResponseType.YES
+        return question(Gtk, window, text, detail, accept)
 
     def choose_external(request):
         tool_id, name, path = str(request.get("toolId") or ""), str(request.get("name") or "")[:80], request.get("path")
@@ -2854,6 +2860,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     GLib.idle_add(window.close)
             return
         if action == "saveForClose":
+            if update_save["done"] is not None:
+                finish_update_save(request.get("saved") is True and not dirty)
+                return
             if save_to_close.finished(request.get("saved"), dirty):
                 GLib.idle_add(window.close)  # delete-event again, now clean
             return
@@ -2871,6 +2880,15 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         try:
             if action == "recoverySession":
                 reply(request["id"], None)
+                return
+            if action == "updateCapability":
+                request_id = request["id"]
+                version = request.get("version")
+                update_ui.background(lambda: self_update.Installer(ROOT, None).capability(version), lambda value: reply(request_id, value))
+                return
+            if action == "installUpdate":
+                request_id = request["id"]
+                self_update.Installer(ROOT, update_ui).start(request, lambda value, error: reply(request_id, value, error))
                 return
             if action == "printPDF":
                 # print.js has mounted the pages as SVG and print.css hides the editor.
@@ -3579,7 +3597,70 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if not closed and editor.get_uri() == PAGE.as_uri():
             editor.run_javascript("window.__waffleOpenLink(" + json.dumps(url) + ")", None, None, None)
 
+    # Help › Check for Updates… › Install Update (self_update.py): Save All across this process's
+    # windows, lock them while dpkg runs, then close them all and start the new version.
+    update_save = {"done": None}
+
+    def finish_update_save(saved):
+        done, update_save["done"] = update_save["done"], None
+        if done is not None:
+            done(saved)
+
+    def save_for_update(done):
+        # A window whose renderer crashed has nothing left to save, as on Windows.
+        if closed or renderer_failed or not dirty:
+            done(True)
+        elif update_save["done"] is not None or save_to_close.pending or closing["asking"]:
+            done(False)
+        else:
+            update_save["done"] = done
+            editor.run_javascript("window.__waffleSaveForClose ? window.__waffleSaveForClose(true) : "
+                                  "window.webkit.messageHandlers.atriumHost.postMessage(" + json.dumps(capability) +
+                                  " + JSON.stringify({action:'saveForClose',saved:false})); void 0", None, None, None)
+
+    class UpdateUi:
+        @staticmethod
+        def confirm(version, done):
+            unsaved = any(peer["dirty"]() for peer in windows.values())
+            done(ask(f"Restart Waffle to install Waffle {version}?",
+                     ("Waffle saves your open documents first. " if unsaved else "") + "Your system asks for permission to install the package.",
+                     "Save All and Restart" if unsaved else "Restart"))
+
+        @staticmethod
+        def save_all(done):
+            queue = list(windows.values())
+
+            def step(saved):
+                if not saved:
+                    done(False)
+                elif not queue:
+                    done(not any(peer["dirty"]() for peer in windows.values()))
+                else:
+                    queue.pop(0)["save_for_update"](lambda ok: GLib.idle_add(step, ok))
+                return False
+            step(True)
+
+        @staticmethod
+        def lock(locked):
+            for other in list(windows):
+                other.set_sensitive(not locked)
+
+        @staticmethod
+        def background(work, then):
+            # work must not raise (self_update.Installer wraps its own); then runs once on GTK's thread.
+            threading.Thread(target=lambda: GLib.idle_add(lambda result: then(result) and False, work()), daemon=True).start()
+
+        @staticmethod
+        def restart():
+            self_update.relaunch(sys.executable)
+            for other in list(windows):
+                other.close()
+            GLib.idle_add(application.quit)
+
+    update_ui = UpdateUi()
+
     windows[window] = {"scope": workspace_scope, "follow": follow_link, "present": present,
+                       "dirty": lambda: dirty and not (closed or renderer_failed), "save_for_update": save_for_update,
                        "opening": lambda: project_open.opening_path or (startup[0].resolve() if len(startup) == 1 else None),
                        "writer": lambda: workspace_group is None or workspace_group.writer is workspace_peer}
 
@@ -3697,6 +3778,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             workspace_group.renderer_failed(workspace_peer)
         reset_import()
         save_to_close.abandon()
+        finish_update_save(False)
         if launch_failed:
             return
         if hang["dialog"] is not None:
@@ -3736,6 +3818,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             workspace_group.close(workspace_peer)
         nonlocal closed, editor, manager
         closed = True
+        finish_update_save(False)
         cancel_launch_timer()
         # Each handler captures this window or its WebKit view. Break the cycles on GTK's thread
         # so a worker's Python garbage collection cannot release the closed WebKit view.

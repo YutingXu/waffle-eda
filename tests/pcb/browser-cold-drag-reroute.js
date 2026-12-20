@@ -164,8 +164,8 @@ async function coldDragReroute(browser) {
     }
   }
 
-  // 1b. A turn while the router loads waits for it, so the tracks follow the turned pads
-  {
+  // 1b. A turn while the router loads waits for it, so the tracks follow the turned pads. So does a drop after the turn
+  for (const dropFirst of [false, true]) {
     const {context, page, errors, coords} = await setupBoardPage(browser, {holdRouter: true});
     try {
       await page.mouse.move(...coords.start);
@@ -173,14 +173,18 @@ async function coldDragReroute(browser) {
       await page.mouse.move(...coords.target, {steps: 4});
       await page.evaluate(() => WaffleLazy.need("WafflePCBEdit"));
       await page.keyboard.press("Space");
+      if (dropFirst) await page.mouse.up();
       await page.evaluate(() => releaseRouterScripts());
-      await page.waitForFunction(() => !!WaffleNavHost.drag()?.reroute && WaffleNavHost.doc().items.find(i => i.id === "U1").angle === 270);
-      await page.mouse.up();
+      if (!dropFirst) {
+        await page.waitForFunction(() => !!WaffleNavHost.drag()?.reroute && WaffleNavHost.doc().items.find(i => i.id === "U1").angle === 270);
+        await page.mouse.up();
+      }
       await page.waitForFunction(() => !WaffleNavHost.editInProgress());
       const after = await page.evaluate(() => {
         const h = WaffleNavHost, part = h.doc().items.find(i => i.id === "U1");
-        return {pad: Waffle.pins(part, h.defs().get(part.def), "pcb")[0].at, end: h.doc().items.find(i => i.id === "t1").points[0], steps: h.undoSteps().history.length};
+        return {angle: part.angle, pad: Waffle.pins(part, h.defs().get(part.def), "pcb")[0].at, end: h.doc().items.find(i => i.id === "t1").points[0], steps: h.undoSteps().history.length};
       });
+      assert.equal(after.angle, 270, "dropped before the router loaded: " + dropFirst);
       assert.ok(Math.hypot(after.end[0] - after.pad[0], after.end[1] - after.pad[1]) < 1e-4, "the track ends on the turned pad: " + JSON.stringify(after));
       assert.equal(after.steps, coords.historyCount + 1);
       assert.deepEqual(errors, []);

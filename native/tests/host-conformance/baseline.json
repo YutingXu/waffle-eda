@@ -12,7 +12,8 @@
   "macos lacks foreignCloseReviewed": "sent only when the host asks for a report; WKWebView awaits the returned promise instead (main.swift calls it with report false or none)",
   "macos lacks butterDropFinish": "finishTypedDrop answers WebView2's butterDropOffer and the script WebKitGTK injects; WKWebView awaits __waffleNativeDropOffer directly",
   "macos lacks notebookDrop": "needs a drop token the host issued; WKWebView hands the page the files themselves, so macOS issues none",
-  "windows lacks printPDF": "printPDF prints in-page under WebView2 (`if(webview)` in bridge.js printPDF) and never sends the action"
+  "windows lacks printPDF": "printPDF prints in-page under WebView2 (`if(webview)` in bridge.js printPDF) and never sends the action",
+  "linux lacks updateReady": "sent only when the host sets __waffleUpdateReady for a launch its updater started (Windows, macOS); the Linux host installs through dpkg and relaunches /usr/bin/waffle, so it never sets it"
  },
  "cases": {
   "commit-refuses-device-name-before-space": {
