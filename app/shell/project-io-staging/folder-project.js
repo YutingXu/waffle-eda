@@ -1460,7 +1460,7 @@ globalThis.WaffleFolderProject = (() => {
         removed.length + " documents were removed from the project outside Waffle: " + removed.join(", ") + ".", ...notes,
         sealing && !followed ? "Changes saved in another window are open here. Undo starts again from this point." + (again ? " Save again to keep your changes." : "") : ""]
         .filter(Boolean).join(" ");
-      notify("outside",{notice, edited, conflicts:raised, read:sealing});
+      notify("outside",{notice, edited, conflicts:raised, ...(sealing ? {read:true} : {})});
     }
     // One reload's outcome is told once (tell): the documents it removed, those removed with unsaved edits and
     // the conflicts that are new or changed.
