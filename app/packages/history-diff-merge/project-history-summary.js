@@ -81,14 +81,14 @@ globalThis.WaffleHistorySummary = (() => {
   }
 
   // The 2D history tile uses the saved plan outlines. STEP geometry stays compressed.
-  function ringsShape(rings, owner, flipped = false) {
+  function ringsShape(rings, owner) {
     const paths = [];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const ring of rings) {
       if (ring.length < 3 || paths.length >= 52) continue;
       const stride = Math.max(1, Math.ceil(ring.length / 23)), pts = [];
       for (let i = 0; i < ring.length; i++) {
-        const p = owner ? Waffle.world(flipped ? [ring[i][0], -ring[i][1]] : ring[i], owner) : ring[i];
+        const p = owner ? Waffle.world(ring[i], owner) : ring[i];
         x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]);
         x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
         if (!(i % stride) || i === ring.length - 1) pts.push(p);
@@ -103,7 +103,7 @@ globalThis.WaffleHistorySummary = (() => {
     return ringsShape(native ? B.profileContours(native).map(c => B.flattenContour(c, .1)) : [doc.outline || []]);
   }
   function bodyOutline(body, owner) {
-    return ringsShape(body.rings || [], owner, owner && (owner.layer === "Bottom" ? "Bottom" : "Top") !== body.ownerSide);
+    return ringsShape((owner ? Waffle.pcbMirror.bodyOn(owner, body) : body).rings || [], owner);
   }
   function changedBodies(owner, other, placed) {
     if (!owner?.bodies3d) return null;

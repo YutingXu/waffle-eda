@@ -2072,7 +2072,7 @@ globalThis.WaffleBusRoute = (() => {
     });
     lastNets = members.map(m => m.net);
     ensureRenderer();
-    host.startRoute(s);
+    if (host.startRoute(s) === false) return;
     if (o.at) host.redraw?.();
     coach(); panelSync();
   }

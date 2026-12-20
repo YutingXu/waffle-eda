@@ -364,25 +364,25 @@ async function moving(h) {
   assert.equal(await status(), "The selection has no union.");
 }
 
-// The 3D view has the keyboard: what it does with a selected part does not hang on the tool left on in the 2D view.
+// The 3D view has the keyboard: its commands act on the selection as it is now, and no 2D tool is on beside it.
 async function in3D(h) {
-  const {page} = h, TURNS = ["rotate", "rotate-cw", "rotate-ccw", "flip-side"], pressed = {};
+  const {page} = h, TURNS = ["rotate", "rotate-cw", "rotate-ccw", "flip-side"], pressed = [];
   await h.setup("pcb", PCB); await page.evaluate(() => {WaffleNavHost.act("view-3d");});
   await page.waitForFunction(() => globalThis.Waffle3D?.isOpen() && /3D layout mode/.test(document.querySelector("#status").textContent));
   await page.evaluate(() => WaffleLazy.need(["WaffleView3DEdit", "WaffleKeymapPresets"]));
   const pose = () => page.evaluate(() => {const i = WaffleNavHost.doc().items.find(i => i.id === "part2"); return [i.angle || 0, i.layer || "Top"].join();});
-  const ready = tool => page.evaluate(tool => {
-    const H = WaffleNavHost; H.setTool(tool); H.select(["part2"], "part2"); H.flushChrome();
+  const ready = () => page.evaluate(() => {
+    const H = WaffleNavHost; H.setTool("route"); H.select(["part2"], "part2"); H.flushChrome();
     [...document.querySelectorAll("canvas")].find(c => c !== H.canvas() && c.offsetParent && c.getBoundingClientRect().width > 300).focus();
     return [H.tool(), !document.querySelector('.menubar [data-action="rotate"]').disabled];
-  }, tool);
+  });
   const turns = async (what, run) => {
     const before = await pose(); await run();
     await page.waitForFunction(was => {const i = WaffleNavHost.doc().items.find(i => i.id === "part2"); return [i.angle || 0, i.layer || "Top"].join() !== was;}, before, {timeout:3000})
       .catch(async () => assert.fail(what + ": " + await page.evaluate(() => document.querySelector("#status").textContent)));
   };
   // A command in the same frame as a new selection acts on that one, not on what the 3D view last drew.
-  await ready("select");
+  await ready();
   const turned = await page.evaluate(async () => {
     const H = WaffleNavHost, angles = () => ["part", "part2"].map(id => H.doc().items.find(i => i.id === id).angle || 0);
     H.select(["part"], "part"); for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
@@ -390,26 +390,24 @@ async function in3D(h) {
     return now.map((a, i) => a !== was[i]);
   });
   assert.deepEqual(turned, [false, true], "Rotate in 3D right after another part is selected");
-  for (const tool of ["select", "route"]) {
-    for (const action of TURNS) for (const way of ["act", "executeKey"]) {
-      assert.deepEqual(await ready(tool), [tool, true]);
-      await turns(tool + " " + way + " " + action, () => page.evaluate(([way, action]) => {WaffleNavHost[way](action);}, [way, action]));
-    }
-    for (const set of await page.evaluate(() => WaffleKeymap.presets().map(p => p.id))) {
-      const keys = await page.evaluate(([set, actions, tool]) => {
-        const K = WaffleKeymap, at = tool === "select"; K.setPreset(set);
-        const state = {kind:"pcb", tool, interactive:!at, selected:true, selectionCount:1, view3d:true, rotatable:at};
-        return K.commands().filter(c => actions.includes(c.action)).flatMap(c => K.bindingsFor(c.id).map(b => b.key)).filter(k => !k.includes(" ") && actions.includes(K.command(K.resolve(k, state))?.action));
-      }, [set, TURNS, tool]);
-      for (const key of new Set(keys)) {
-        await ready(tool);
-        await turns(set + " " + tool + " " + key, () => page.keyboard.press(key.replace("Mod", "ControlOrMeta").replace("Ctrl", "Control")));
-        (pressed[tool] ||= []).push(set + " " + key);
-      }
+  for (const action of TURNS) for (const way of ["act", "executeKey"]) {
+    assert.deepEqual(await ready(), ["select", true], "Route does not start beside the 3D view");
+    await turns(way + " " + action, () => page.evaluate(([way, action]) => {WaffleNavHost[way](action);}, [way, action]));
+  }
+  for (const set of await page.evaluate(() => WaffleKeymap.presets().map(p => p.id))) {
+    const keys = await page.evaluate(([set, actions]) => {
+      const K = WaffleKeymap; K.setPreset(set);
+      const state = {kind:"pcb", tool:"select", selected:true, selectionCount:1, view3d:true, rotatable:true};
+      return K.commands().filter(c => actions.includes(c.action)).flatMap(c => K.bindingsFor(c.id).map(b => b.key)).filter(k => !k.includes(" ") && actions.includes(K.command(K.resolve(k, state))?.action));
+    }, [set, TURNS]);
+    for (const key of new Set(keys)) {
+      await ready();
+      await turns(set + " " + key, () => page.keyboard.press(key.replace("Mod", "ControlOrMeta").replace("Ctrl", "Control")));
+      pressed.push(set + " " + key);
     }
   }
   if (process.env.ONLY) console.log(pressed);
-  assert.ok(pressed.select.length > 6 && pressed.route.includes("kicad R") && pressed.route.includes("classic R"), JSON.stringify(pressed));
+  assert.ok(pressed.length > 6 && pressed.includes("kicad R") && pressed.includes("classic R"), JSON.stringify(pressed));
   await page.evaluate(() => {WaffleKeymap.setPreset("altium"); WaffleNavHost.act("view-2d"); WaffleNavHost.setTool("select");});
 }
 
