@@ -283,7 +283,6 @@ globalThis.WafflePourManager = (() => {
   function change(label, fn) {
     const doc = boardDoc();
     if (!doc) return;
-    host.settle?.();
     const touched = [];
     try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }

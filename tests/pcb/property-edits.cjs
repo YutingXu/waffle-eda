@@ -183,11 +183,6 @@ check("an unknown power-port style names the styles", () => {
   const s = scene("netlabel"); Object.assign(s.own, {kind: "power", style: "gnd"});
   assert.match(E.resultText(L.apply(s.d, s.defs, ["own"], "style", "foo")), /^Use one of: .*\bgnd\b/);
 });
-check("a tool in hand is ended before the edit", () => {
-  const s = scene("via"), h = host(s), order = [], {edit} = h;
-  h.settle = () => order.push("settle"); h.edit = fn => { order.push("edit"); return edit(fn); };
-  E.setField(h, [s.own], "diameter", 2); assert.deepEqual(order, ["settle", "edit"]);
-});
 // Several objects, one locked: the rest change, and the status says which did not.
 check("several, one locked", () => {
   const s = scene("via", true), h = host(s);

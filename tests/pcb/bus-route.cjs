@@ -917,7 +917,10 @@ require("../support/async-suite.cjs")(async () => {
   // Select the bus by its copper: a zero-length stub on each source pad (as fanout would leave).
   const near = B.membersNear(board, defs, BYTE, [18, 25]).map((m, k) => ({id: "stub" + k, kind: "track", net: m.net, layer: m.layer || "Top", width: 0.1, points: [m.at.slice(), m.at.slice()]}));
   board.items.push(...near);
-  const host = {doc: () => board, defs: () => defs, project: () => project, selection: () => near.map(i => i.id), info() {}, redraw() {}, registerAction() {}, on() {},
+  require("../../app/packages/pcb-routing/route-feel.js");
+  let shown = board;
+  const netAt = p => ({net: near.find(i => i.points[0][0] === p[0] && i.points[0][1] === p[1] && shown.items.some(j => j.id === i.id))?.net || ""});
+  const host = {netAt, doc: () => shown, defs: () => defs, project: () => project, selection: () => near.map(i => i.id), info() {}, redraw() {}, registerAction() {}, on() {},
     activeLayer: () => "Top", startRoute: s => { session = s; }, edit: fn => { calls.push("edit"); fn(); }, derive: fn => { calls.push("derive"); fn(); }};
   {
     B.attach(host);
@@ -926,6 +929,11 @@ require("../support/async-suite.cjs")(async () => {
     session.cancel(); session = null; B.restart([18, 25]);  // the same bus again, from its pads
     assert.ok(session);
     session.move([26, 24.6]); session.click(); session.move([40, 24.6]); session.click();
+    // Read again after another window's edit: the same bus on the new board, or none when its start is gone.
+    { const copper = s => JSON.stringify(s.commit({makeId: () => "n"}).add), first = session; shown = structuredClone(board);
+      const again = first.restart(); assert.ok(again.whole); assert.equal(copper(again.session), copper(first));
+      shown = {...shown, items: shown.items.filter(i => i.id !== "stub3")}; assert.throws(() => first.restart());
+      shown = board; session = first.restart().session; }
     const done = session.complete([43, 25]); assert.equal(done.ok, true, done.message);
     const plan = session.commit();
     assert.ok(plan.swaps.length);
