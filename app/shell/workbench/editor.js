@@ -1417,15 +1417,14 @@
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy,onward)))return;
     const d=doc(),t=makeTranslation(),beforePolys=schSnapshot(d,t.affected),ahead=[dx,dy].map(v=>Math.sign(v)*d.grid);
+    // A loose two-pin part that reaches a wire in line is inserted, as by a drop. One already connected would join nets.
+    const WE=globalThis.WaffleWireEdit,loose=onward&&t.affected.length===1&&!!WE?.loose(d,defs,t.affected[0]);
     let on=0,insert=false,why="";
     const go=()=>{t.apply(dx+on*ahead[0],dy+on*ahead[1]);why=t.conflict();};
     go();
     const near=why;
     if(onward&&t.landed){
-      // A loose two-pin part that reaches a wire in line is inserted, as by a drop. One already connected would join nets.
-      const WE=globalThis.WaffleWireEdit;
-      t.restore();insert=t.affected.length===1&&!!WE?.loose(d,defs,t.affected[0]);go();
-      insert&&=!t.conflict({joins:true})&&WE.inserts(d,defs,t.affected,beforePolys);
+      insert=loose&&!t.conflict({joins:true})&&WE.inserts(d,defs,t.affected,beforePolys);
       if(insert)why="";else while(why&&on<NUDGE_ONWARD){on++;go();}
     }
     t.restore();

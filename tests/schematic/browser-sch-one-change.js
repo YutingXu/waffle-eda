@@ -114,6 +114,12 @@ module.exports = async function oneChange(browser) {
     check(near((await item("a")).y, 14), "stops at " + (await item("a")).y / G);
     check(/^Moved on 2 grid points to the next free place/.test(after.status), "says " + after.status);
 
+    what = "a nudge past a wire that draws a lead";
+    await open([part("a", 10, 11), part("b", 10, 30), part("c", 14, 11), part("t", 0, 12), wire("x", [2, 12], [8, 12])], ["a", "b"]);
+    await nudge(0, 1);
+    after = await state();
+    check(after.steps === 1 && /^Moved on 1 grid point to the next free place/.test(after.status), after.steps + " steps, says " + after.status);
+
     what = "a nudge onto a wire in line";
     await open([part("a", 10, 10), part("s", 2, 11), part("t", 22, 11), wire("x", [4, 11], [20, 11])], ["a"]);
     await nudge(0, 1);
