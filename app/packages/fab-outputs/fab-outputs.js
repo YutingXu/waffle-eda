@@ -2094,6 +2094,9 @@ globalThis.WaffleFabOutputs = (() => {
     const boards = ctx.project.documents.filter(d => d.kind === "pcb");
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
+    // Analysis takes a synchronous geometry snapshot, including when the board selector changes.
+    if (boards.some(board => globalThis.WaffleGeometryReceipts.requiresRuleQuery(ctx.project, board)))
+      await globalThis.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const boardOptions = remembered.get(ctx.project) || new Map();
     remembered.set(ctx.project, boardOptions);
