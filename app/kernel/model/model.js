@@ -1611,6 +1611,7 @@ globalThis.Waffle = (() => {
     const affected = [...routed.keys(), ...dots.map(d => d.dot), ...implicits.map(w => w.wire)];
     return {affected, get linked() {return routed.size + dots.length + branches.length + implicits.length;}, apply(targetFor, turn = undefined) {
       let structural = false;
+      locks.automatic("attached", affected);
       for (const {session, ends} of routed.values()) {
         session.apply(ends[0] && targetFor(ends[0]), ends[1] && targetFor(ends[1]), turn);
       }
@@ -1646,6 +1647,7 @@ globalThis.Waffle = (() => {
         .filter(r => only.has(r.wire)).map(r => r.session.retract(...r.ends, far));
       return (reverse ? legs.reverse() : legs).every(leg => leg(route));
     }, finish() {
+      locks.automatic("attached", affected);
       const collapsed = new Set();
       for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
       if (collapsed.size) {
@@ -1751,6 +1753,7 @@ globalThis.Waffle = (() => {
     }
     tags.forEach(carry);
     const carried = new Set((wires || []).filter(t => tagKinds.has(t.kind) && carry(t)));
+    locks.automatic("attached", [...sessions, ...implicitMoves].map(s => s.wire));
     for (const m of implicitMoves) m.wire.points = [m.to.slice(), m.to.slice()];
     const route = lead => {
       edges?.apply(p => moved.get(pointKey(p)), lead);
@@ -2372,20 +2375,40 @@ globalThis.Waffle = (() => {
   function transformMeanders(board, placed){
     const list=board.lengthTuning?.meanders;
     if(!list?.length)return null;
+    // Whose tracks are whose, then one pass over the board: how each record's own tracks were placed.
+    const owners=new Map(),ways=new Map();
+    const name=(key,m)=>{if(key)owners.set(key,[...owners.get(key)||[],m]);};
+    for(const m of list)if(m){for(const id of [m.source?.trackId,m.source?.partnerTrackId,...(m.source?.itemIds||[])])name(id,m);name("meander:"+m.id,m);ways.set(m,new Set());}
+    const note=(key,id)=>{const own=owners.get(key);if(own)for(const m of own)ways.get(m).add(placed.get(id));};
+    for(const {id,groupId} of board.items){note(id,id);if(groupId)note(groupId,id);}
     let concerned=false,dropped=0;
     const next=list.filter(Boolean).flatMap(m=>{
-      const s=m.source||{},named=new Set([s.trackId,s.partnerTrackId,...(s.itemIds||[])]);
-      const own=board.items.filter(i=>named.has(i.id)||i.groupId==="meander:"+m.id),T=own.map(i=>placed.get(i.id)).find(Boolean);
+      const s=m.source||{},way=ways.get(m),T=[...way].find(Boolean);
       if(!T)return [m];
       concerned=true;
-      if(own.some(i=>placed.get(i.id)!==T)){dropped++;return [];}
+      if(way.size>1){dropped++;return [];}
       const source={...s};
       for(const k of ["a","b","pa","pb"])if(s[k])source[k]=T.at(s[k]);
       return [{...m,...(m.layer&&{layer:T.layer(m.layer)}),source,...(T.mirror&&m.params?.side&&{params:{...m.params,side:-m.params.side}})}];
     });
     if(!concerned)return null;
-    if(next.length)board.lengthTuning.meanders=next;else delete board.lengthTuning.meanders;
+    // A new object: the board may be a copy that shares its fields with the project (a preview, a script's draft).
+    const {meanders,...rest}=board.lengthTuning;
+    board.lengthTuning=next.length?{...rest,meanders:next}:rest;
     return {dropped};
+  }
+  // Says so of n dropped records.
+  const lostMeanders = n => n ? n + (n === 1 ? " meander" : " meanders") + " can no longer be retuned: some of " + (n === 1 ? "its" : "their") + " tracks stayed." : "";
+  /** The same after a plain move. moves: [item id, dx, dy], the whole step of each object that moveItem moved. */
+  function moveMeanders(board, moves){
+    if(!board.lengthTuning?.meanders?.length)return null;
+    const steps=new Map(),placed=new Map();
+    for(const [id,dx,dy] of moves)if(dx||dy){
+      const key=dx+","+dy;
+      if(!steps.has(key))steps.set(key,boardTransform([0,0],[dx,dy]));
+      placed.set(id,steps.get(key));
+    }
+    return transformMeanders(board,placed);
   }
   // What a check examined, one shape on every check result (check, dfm_check, list_insights, stress_check, ...): how many
   // documents and which, how many checks or rules ran and which, and how many objects they read (by default every item
@@ -2413,5 +2436,94 @@ globalThis.Waffle = (() => {
     list.length = w;
     return out;
   }
-  return {gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,terminalContacts,examined};
+  // ---- Locked objects ----
+  // item.locked: no edit may remove the object or change a field the lock holds (holds), except one that unlocks it.
+  // The rule is enforced where edits are committed, with each object as it was and as it is: applyEdit in editor.js (the
+  // undo journal has the values before the edit), WaffleHeadless in mcp/headless.js (every MCP tool) and run() in
+  // commands-headless.js (its commands, planned ones too). A command that checks first only answers sooner.
+  const locks = (() => {
+    const is = item => item?.locked === true;
+    // Work that may change locked objects, because the user locked an object against their own edits and not
+    // against the design: automatic(why) exempts the edit in progress, automatic(why, items) those items. What
+    // host.derive writes (live numeric values, pin nets on the other side of a swap) is not an edit and is not checked.
+    const AUTOMATIC = Object.freeze({
+      asked: "the command was told to change locked objects too (include_locked, or Skip locked turned off)",
+      attached: "wires and junctions stay on the pins and entries, and dimensions on the objects, they are attached to",
+      synced: "an ECO, a channel or a sheet entry sync brings one side of the design up to date with the other, and keeps locked footprints itself where it would move or remove them",
+      definitions: "placed parts, and the wires on their pins, take the new version of their library definition",
+      layers: "objects follow their copper layer when the layer stack renames, reorders or merges it",
+      crossReferences: "the sheet references beside ports are generated from the whole project",
+      annotate: "texts, rooms and copper that name a designator or channel follow it when it is renumbered",
+      restored: "an earlier state is put back whole, as undo does",
+      checked: "the edit was made and checked elsewhere: in another window, in the branches of a merge, or by the tool that proposed it",
+    });
+    // The fields a lock leaves open, and why: they say what the object is called, bought as or connected to, and no
+    // copper, outline or symbol moves when they change. Every other field is held, one added later too.
+    const OPEN = Object.freeze({
+      ref: "a designator has a lock of its own (designatorLocked)",
+      designatorLocked: "it locks the designator, not the object",
+      link: "joins the units of a part to each other and to its footprint, and follows the designator",
+      value: "text about the part",
+      parameters: "text about the part, its part number included",
+      paramShow: "goes with the parameters",
+      partChoices: "the part numbers it may be bought as",
+      boundTo: "the part number a generic part stands for",
+      dnp: "whether it is fitted is decided for assembly",
+      pinNets: "a pin or gate swap, or a route that ends on the part, gives pads other nets where they are",
+      unit: "a gate swap exchanges two gates where they are",
+      part: "the same gate, as Altium numbers it",
+      unionId: "a union names the objects that move together",
+      groupId: "a group, as a union",
+      pourIndex: "a pour is numbered again when another moves in the pour order; an order that would change a locked pour's copper is refused where it is set (WafflePolygonPour.checkOrder)",
+      priority: "the pour order as older files hold it",
+      copperBasis: "what a pour's copper was last calculated from, written with every repour",
+    });
+    const holds = field => !Object.hasOwn(OPEN, field);
+    let all = false, exempt = new Set();
+    function begin() { all = false; exempt = new Set(); }
+    function automatic(why, items) {
+      if (!Object.hasOwn(AUTOMATIC, why)) throw Error("Unknown automatic edit " + why + ".");
+      if (!items) all = true;
+      else for (const i of items) exempt.add(i.id);
+    }
+    const declared = (why, fn) => () => { automatic(why); return fn(); };
+    // For hosts without the undo journal: the locked objects of a project (held: their text, by document), and later
+    // the ones that differ or left their document. A document deleted whole is the document's removal, not theirs.
+    const held = project => project.documents.map(d => ({id: d.id, items: d.items.filter(is).map(i => JSON.stringify(i))})).filter(d => d.items.length);
+    function changes(before, project) {
+      return before.flatMap(d => {
+        const doc = project.documents.find(x => x.id === d.id), now = new Map(doc?.items.map(i => [i.id, i]));
+        if (!doc) return [];
+        return d.items.map(was => ({was, before: JSON.parse(was)})).map(x => ({...x, after: now.get(x.before.id) ?? null}))
+          .filter(x => JSON.stringify(x.after) !== x.was);
+      });
+    }
+    // The locked objects, as they were, that the edit in progress may not have changed. changes: [{before, after}],
+    // after null for an object that was removed.
+    function refused(changes) {
+      if (all) return [];
+      return changes.filter(({before, after}) => is(before) && (!after || is(after)) && !exempt.has(before.id) && !(after && sameFields(before, after))).map(c => c.before);
+    }
+    const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
+    function label(item) {
+      if (item.ref) return item.ref;
+      if (item.kind === "via") return item.net ? item.net + " via" : "Via";
+      const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
+      return item.net ? k + " (" + item.net + ")" : k;
+    }
+    const named = items => (items.length === 1 ? label(items[0]) + " is" : items.length + " objects are") + " locked";
+    const message = items => named(items) + " — unlock in Inspector";
+    const headlessMessage = items => named(items) + ". Unlock with set_locked first. Nothing was changed.";
+    // What a command over many objects adds to its report of the locked ones it left alone.
+    const kept = n => n ? " (" + n + " locked kept)" : "";
+    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept});
+  })();
+  /** host.edit for a panel that reports its own result. edit() returns false when the change was refused (a locked
+   *  object, a read-only document, a collaborator's hold) and the status bar says why; this throws that reason
+   *  instead, so that the panel shows it where it would have shown its success. A host without edit runs fn. */
+  function editOrThrow(host, fn, label, touched, scope) {
+    if (typeof host.edit !== "function") fn();
+    else if (host.edit(fn, label, touched, scope) === false) throw Error(globalThis.WaffleNavHost?.lastInfo?.() || "Nothing was changed.");
+  }
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

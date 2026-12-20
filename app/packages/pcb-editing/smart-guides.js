@@ -460,23 +460,24 @@ globalThis.WaffleGuides = (() => {
     if (units.size) take([...units.values()]);
     // One left behind may have a place now that others have moved.
     for (const one of rest.splice(0)) if (taken.length > one.among) take([one.unit]); else rest.push(one);
-    const result = {moves: taken.flat(), left: rest.flatMap(({unit}) => unit.map(m => m.id)), why, apply(touched) {
+    const result = {dropped: 0, moves: taken.flat(), left: rest.flatMap(({unit}) => unit.map(m => m.id)), why, apply(touched) {
       if (!done) return;
       const {move, items, beforePolys} = done;
       move.settle(); move.finish();
       for (const item of items) if (Number.isFinite(item.x)) Object.assign(item, {x: round(item.x), y: round(item.y)});
       const affected = move.affected, wired = WE?.finish?.(doc, defs, affected, {beforePolys, query}) || [];
       for (const item of [...affected, ...wired]) touched?.add(item);
+      if (doc.kind === "pcb") result.dropped = A.moveMeanders(doc, result.moves.map(m => [m.id, m.dx, m.dy]))?.dropped || 0;
     }};
     if (!trial) result.apply(touched);
     return result;
   }
   // What an applied plan did, for the status.
-  function outcome(doc, {moves, left, why}, moved = moves.length) {
+  function outcome(doc, {moves, left, why, dropped}, moved = moves.length) {
     if (!moved) return "Nothing moved: " + why + ".";
     const names = [...new Set(left)].map(id => doc.items.find(i => i.id === id)).map(i => i.ref || i.text || i.name || "a " + i.kind);
     const stay = names.length > 3 ? names.slice(0, 3).join(", ") + " and " + (names.length - 3) + " more" : names.join(", ");
-    return moved + (moved === 1 ? " object moved" : " objects moved") + (stay ? ", " + stay + " left in place: " + why + "." : "");
+    return moved + (moved === 1 ? " object moved" : " objects moved") + (stay ? ", " + stay + " left in place: " + why + "." : "") + (dropped ? (stay ? " " : ". ") + A.lostMeanders(dropped) : "");
   }
 
   function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,guard,query,followDesignators}) {

@@ -269,6 +269,25 @@ interface WaffleModelAPI {
   pathLength(item: object): number;
   readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
   keepoutBlocks(item: object, kind: "via"|"track"|"copper"|"smdPad"|"throughPad"): boolean;
+  /** The rule of locked objects and the work that is exempt from it (model.js). */
+  readonly locks: {
+    is(item: object | null | undefined): boolean;
+    readonly AUTOMATIC: Readonly<Record<string, string>>;
+    readonly OPEN: Readonly<Record<string, string>>;
+    holds(field: string): boolean;
+    begin(): void;
+    automatic(why: string, items?: Iterable<{id: string}>): void;
+    declared<T>(why: string, fn: () => T): () => T;
+    held(project: object): {id: string; items: string[]}[];
+    changes(held: {id: string; items: string[]}[], project: object): {before: any; after: any}[];
+    refused(changes: readonly {before: any; after: any}[]): any[];
+    named(items: readonly object[]): string;
+    message(items: readonly object[]): string;
+    headlessMessage(items: readonly object[]): string;
+    kept(count: number): string;
+  };
+  /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
+  editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   landWithin(round: boolean, w: number, h: number, ring: readonly (readonly number[])[]): boolean;
   triangulateRing<T extends readonly number[]>(points: readonly T[], area?: number, mode?: "paint"): T[][];
@@ -417,6 +436,8 @@ interface WaffleModelAPI {
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
   transformMeanders(board: any, placed: Map<string, WaffleBoardTransform>): {dropped: number} | null;
+  lostMeanders(n: number): string;
+  moveMeanders(board: any, moves: Iterable<[string, number, number]>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];
 }

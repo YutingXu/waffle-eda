@@ -341,7 +341,7 @@ globalThis.WaffleAPI = (() => {
       }
     }
     const defs = new Map(project.library.map(d => [d.id, d]));
-    const removed = new Map(), added = [];
+    const removed = new Map(), added = [], steps = new Map();
     const docFor = id => { const d = id ? docs.get(id) : docs.get(activeDocId) || project.documents[0]; if (!d) throw Error("Unknown document " + id + "."); return d; };
     const writable = hit => {
       if (copyOnWrite && !hit.owned) {
@@ -452,7 +452,7 @@ globalThis.WaffleAPI = (() => {
       return lines.some(({points}) => {
         const [x0, y0, x1, y1] = A.bounds(points), near = ([x, y]) => x > x0 - .01 && x < x1 + .01 && y > y0 - .01 && y < y1 + .01;
         return went.some(([from, to]) => near(from) && A.wireArms(from, points) && !A.wireArms(to, points));
-      }) || start.items.some(i => placed(i.id) && S?.isFrame(i) && S.frameContents(start, i, defs).some(c => !placed(c.id)));
+      }) || start.items.some(i => placed(i.id) && S?.isFrame(i) && S.frameContents(start, i, defs).some(c => !placed(c.id) && !A.locks.is(c)));
     }
     // Whether the pins and tags on both lists are joined alike.
     function sameNets(a, b) {
@@ -550,6 +550,11 @@ globalThis.WaffleAPI = (() => {
           if (d.kind === "schematic" ? !hit.fresh : item.kind === "part") pose(hit, {x: +((was?.x ?? x) + op.dx).toFixed(6), y: +((was?.y ?? y) + op.dy).toFixed(6)}, n);
           else if (item.kind === "part") placeNew(d, item, {x: x + op.dx, y: y + op.dy});
           else A.moveItem(item, op.dx, op.dy);
+          if (d.lengthTuning && item.kind === "track") {
+            let of = steps.get(d); if (!of) steps.set(d, of = new Map());
+            const [, x, y] = of.get(op.id) || [op.id, 0, 0];
+            of.set(op.id, [op.id, x + op.dx, y + op.dy]);
+          }
           checkItem(d, item, n);
           break;
         }
@@ -607,6 +612,10 @@ globalThis.WaffleAPI = (() => {
     });
     place();
     for (const d of removed.keys()) drop(d);
+    for (const [d, of] of steps) {
+      // Not among the fields of the moved items: the proposal compares everything then.
+      if (A.moveMeanders(d, of.values())) moved?.clear();
+    }
     for (const [d, w] of wired) { const kept = new Set(d.items); WE.finish(d, defs, w.moved.filter(i => kept.has(i)), {beforePolys: w.before}); }
     try { if (!copyOnWrite) A.validate(project); }
     catch (e) { throw Error("The edit would leave the project invalid: " + e.message); }
@@ -873,7 +882,7 @@ globalThis.WaffleAPI = (() => {
       const P = globalThis.WaffleProposal;
       if (!P) throw Error("Proposals are unavailable in this build.");
       let itemPairs;
-      if (moved) {
+      if (moved?.size) {
         const order = new Map(live.documents.map((d,n) => [d.id,n]));
         itemPairs = [...moved].sort(([,a],[,b]) => order.get(a.d.id)-order.get(b.d.id) || a.at-b.at);
       }
@@ -1707,12 +1716,21 @@ globalThis.WaffleAPI = (() => {
     let p = A.validate(typeof project === "string" ? JSON.parse(project) : project), rev = 0, selection = [...(options.selection || [])];
     let current = options.documentId && p.documents.some(d => d.id === options.documentId) ? options.documentId : (p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
+    // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object.
+    function step(fn, done) {
+      const before = JSON.stringify(p), held = A.locks.held(p);
+      A.locks.begin();
+      try { fn(); } catch (e) { p = JSON.parse(before); throw e; }
+      const locked = A.locks.refused(A.locks.changes(held, p));
+      if (locked.length) { p = JSON.parse(before); host.info(A.locks.message(locked)); return false; }
+      rev++; done();
+    }
     const host = {
       project: () => p, documentId: () => current, revision: () => rev, selection: () => selection,
       select: ids => { selection = [...ids]; },
       activate: id => { current = id; },
-      edit(fn, label = "Edit") { const before = JSON.stringify(p); try { fn(); } catch (e) { p = JSON.parse(before); throw e; } rev++; steps.push(label); },
-      amend(fn, label = "Edit") { const before = JSON.stringify(p); try { fn(); } catch (e) { p = JSON.parse(before); throw e; } rev++; steps[steps.length - 1] += " + " + label; },
+      edit: (fn, label = "Edit") => step(fn, () => steps.push(label)),
+      amend: (fn, label = "Edit") => step(fn, () => { steps[steps.length - 1] += " + " + label; }),
       info: options.info || (() => {}),
       units: () => p.units
     };

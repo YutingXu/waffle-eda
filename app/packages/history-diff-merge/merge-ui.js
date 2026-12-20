@@ -249,7 +249,7 @@ globalThis.WaffleMergeUI = (() => {
           const {proposal} = P.build(o.ours, project, {allowV1:false});
           if (proposal) {
             const edit = (fn, label, touched, scope) => G.WaffleFolderProjectUI.atomicEdit(o.folder, () =>
-              host.edit(fn, "Resolve Git merge", touched, scope));
+              host.edit(G.Waffle.locks.declared("checked", fn), "Resolve Git merge", touched, scope));
             // The merged design is the user's own: keep its designators as Git merged them.
             const applied = P.applyChecked(host.project(), proposal, {validate:G.Waffle.validate, edit, designators:false});
             if (!applied) return;

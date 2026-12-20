@@ -106,6 +106,7 @@ globalThis.WaffleSheetSync = (() => {
   }
 
   function apply(project, rows, opts = {}) {
+    A().locks.automatic("synced");
     const so = SO(), defs = opts.defs || new Map((project.library || []).map(d => [d.id, d]));
     const docs = new Map((project.documents || []).map(d => [d.id, d])), touchedDocs = new Map(), bySymbol = new Map();
     const touch = (doc, item) => { if (!doc) return; let s = touchedDocs.get(doc); if (!s) touchedDocs.set(doc, s = new Set()); if (item) s.add(item); };

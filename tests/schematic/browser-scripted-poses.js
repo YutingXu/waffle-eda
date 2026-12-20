@@ -1,6 +1,6 @@
 "use strict";
 // Scripts that place objects while a board is shown: a board alone does not load the sheet transform, the first
-// script that moves something on the closed sheet does, and a component's layer is a flip that one undo takes back.
+// script that moves something on the closed sheet does, and a component's layer is a flip that one undo takes back. Then locked objects.
 // Run: node tests/schematic/browser-scripted-poses.js (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -47,6 +47,22 @@ module.exports = async function scriptedPoses(browser) {
       await act("redo"); assert.equal((await state()).design, after.design, name + ": redo");
       await act("undo");
     }
+    // Locks: a locked wire follows a typed place, and a locked part keeps a script out, whole.
+    const sheet = await page.evaluate(async () => {
+      const h = WaffleNavHost, d = h.project().documents.find(d => d.kind === "schematic");
+      await h.selectDocument(d.id);
+      h.edit(() => {d.items.find(i => i.id === "w").locked = true; d.items.find(i => i.id === "b").locked = true;}, "Lock");
+      return d.id;
+    });
+    let was = await state();
+    await page.evaluate(([id, y]) => {const h = WaffleNavHost; h.setField([h.project().documents.find(d => d.id === id).items.find(i => i.id === "a")], "y", y);}, [sheet, 10 * G]);
+    assert.deepEqual([(await item("a")).y, (await item("w")).points[0].map(v => Math.round(v / G)), (await state()).steps], [10 * G, [10, 10], was.steps + 1], "a locked wire follows");
+    await act("undo"); assert.equal((await state()).design, was.design);
+    await page.evaluate(([id, y]) => {const h = WaffleNavHost; h.setField([h.project().documents.find(d => d.id === id).items.find(i => i.id === "b")], "y", y);}, [sheet, 10 * G]);
+    assert.deepEqual([(await state()).design, (await state()).steps], [was.design, was.steps], "a typed place moves a locked part");
+    await script(`return api.transaction("Move", tx => {tx.update("a", {value: "9k"}); tx.add({kind: "part", def: "r", ref: "Z1", value: "", x: 0, y: 0, pinNets: {}}); tx.move("b", 0, ${2 * G});});`);
+    assert.deepEqual([(await state()).design, (await state()).steps], [was.design, was.steps], "a refused script leaves something behind");
+    assert.match(await page.evaluate(() => document.querySelector("#status").textContent), /2 objects are locked/);
     assert.deepEqual(errors, []);
     console.log("PASS scripted poses: the sheet transform loads with its first use, and one undo takes back a flip by layer");
   } finally {await page.close();}

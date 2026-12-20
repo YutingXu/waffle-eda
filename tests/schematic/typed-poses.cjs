@@ -256,6 +256,64 @@ async function proposals() {
   });
 }
 
+// ------------------------------------------------------------------ locked objects (Waffle.locks), through a host that checks every edit
+async function locked() {
+  const LOCK = {locked: true}, withLock = (id, items = between) => items.map(i => i.id === id ? {...i, ...LOCK} : i);
+  const open = (items, kind = "schematic") => {
+    const s = sheetOf([]), d = s.p.documents.find(x => x.kind === kind), said = [];
+    d.items = A.clone(items);
+    const h = WaffleAPI.headless(s.p, {documentId: d.id, extension: {id: "t", permissions: WaffleAPI.SCRIPT_PERMISSIONS}, info: text => said.push(text)});
+    const doc = () => h.project.documents.find(x => x.id === d.id);
+    return {h, said, doc, at: id => doc().items.find(i => i.id === id), whole: () => JSON.stringify([h.project, h.steps])};
+  };
+  for (const [route, run] of Object.entries(ROUTES)) if (!route.startsWith("API")) for (const [key, value] of [["y", 14 * G], ["angle", 90]]) await check(["a locked part", route, key].join(" · "), async () => {
+    const s = sheetOf(withLock("a")), before = JSON.stringify(s.sch.items), said = await run(s, "a", key, value);
+    assert.equal(JSON.stringify(s.sch.items), before);
+    if (route !== "live value") assert.match(said, /A is locked/); // it waits for the unlock
+  });
+  const SCRIPTS = {
+    move: tx => tx.move("a", 0, 4 * G), update: tx => tx.update("a", {y: 14 * G}), turn: tx => tx.update("a", {angle: 90}),
+    "one of several": tx => { tx.move("b", 0, G); tx.update("b", {value: "9k"}); tx.move("a", 0, G); tx.update("n", {text: "OUT"}); },
+    "with wires and a new part": tx => { tx.add(part("c", 30, 30)); tx.update("w", {points: [[12 * G, 14 * G], [20 * G, 10 * G]]}); tx.remove("v"); tx.move("a", 0, 4 * G); },
+  };
+  for (const [name, script] of Object.entries(SCRIPTS)) await check("a script and a locked part · " + name, async () => {
+    const s = open(withLock("a")), before = s.whole(), r = await s.h.api.transaction("Move", script);
+    assert.deepEqual([r.applied, r.blocked, s.said], [0, true, ["A is locked — unlock in Inspector"]]);
+    assert.equal(s.whole(), before, "something was left behind");
+  });
+  await check("a script and a locked part · a board, with a flip", async () => {
+    const s = open([part("r", 4, 4), part("q", 12, 4, LOCK)], "pcb"), before = s.whole();
+    const r = await s.h.api.transaction("Flip", tx => { tx.update("r", {layer: "Bottom"}); tx.update("q", {layer: "Bottom"}); });
+    assert.deepEqual([r.applied, s.said], [0, ["Q is locked — unlock in Inspector"]]);
+    assert.equal(s.whole(), before, "something was left behind");
+  });
+  await check("a script that unlocks the part moves it", async () => {
+    const s = open(withLock("a"));
+    await s.h.api.transaction("Move", tx => { tx.update("a", {locked: false}); tx.move("a", 0, 4 * G); });
+    assert.equal(s.at("a").y, 14 * G);
+  });
+  for (const [key, value] of [["y", 14 * G], ["angle", 90], ["mirror", true]]) await check("a locked wire follows its part · " + key, () => {
+    const s = open(withLock("w")), {host: edits} = s.h, defs = defsOf(s.h.project), before = A.pinGroups(s.doc().items, defs), was = JSON.stringify(s.at("w").points);
+    const done = E.setField({...edits, doc: s.doc, defs: () => defs, followDesignators: () => []}, [s.at("a")], key, value);
+    assert.notEqual(done, false, s.said.join());
+    assert.equal(s.h.steps.length, 1);
+    assert.notEqual(JSON.stringify(s.at("w").points), was);
+    assert.equal(s.at("w").locked, true);
+    assert.ok(A.sameGroups(before, A.pinGroups(s.doc().items, defs)));
+  });
+  await check("a locked wire and a script: refused as on the other scripted edits of it", async () => {
+    const s = open(withLock("w")), before = s.whole(), r = await s.h.api.transaction("Move", tx => tx.move("a", 0, 4 * G));
+    assert.deepEqual([r.applied, s.said], [0, ["Wire is locked — unlock in Inspector"]]);
+    assert.equal(s.whole(), before, "something was left behind");
+  });
+  await check("a frame leaves a locked member where it is, by script too", async () => {
+    const items = withLock("c", [...SHEETS.frame.items, part("c", 8, 12)]), s = sheetOf(items), o = open(items);
+    E.setField(host(s), [s.at("f")], "y", 2 * G);
+    await o.h.api.transaction("Move", tx => { tx.update("b", {value: "9k"}); tx.move("f", 0, -4 * G); tx.add(part("z", 60, 60)); });
+    for (const [at, how] of [[s.at, "typed"], [o.at, "script"]]) assert.deepEqual([at("f").y, at("c").y, at("a").y].map(y => Math.round(y / G * 1e6) / 1e6), [2, 12, 6], how);
+  });
+}
+
 // ------------------------------------------------------------------ issue 631: the API's layer is a flip
 async function sides() {
   const board = (items = [part("r", 4, 4, {angle: 90})]) => {
@@ -293,7 +351,7 @@ async function sides() {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await sides();
+  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await locked(); await sides();
   for (const f of failed) console.error("FAIL " + f);
   assert.equal(failed.length, 0, failed.length + " of " + checks + " checks failed");
   console.log("PASS typed-poses: " + checks + " checks, one sheet from every route");

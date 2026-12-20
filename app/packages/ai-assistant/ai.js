@@ -64,7 +64,7 @@ globalThis.WaffleAI=(()=>{
       requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
-    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(fn,label,touched,scope),
+    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(Waffle.locks.declared("checked",fn),label,touched,scope),
       transform:(d,poses)=>WafflePCBEdit.placeAll(d,ctx.project,poses,ctx.defs)});
   }
   // One-click MCP setup: the configuration each MCP client expects, where it lives, and how

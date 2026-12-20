@@ -233,7 +233,7 @@ globalThis.WaffleRuleGroups = (() => {
 
     let selected = null, filterQuery = "";
     const rules = () => R().effective(o.board(), o.project());
-    const run = (fn, done) => { try { let out; o.ctx.edit(() => { out = edit(o.board(), o.project(), fn); }, undefined, globalThis.WaffleProjectRules.touched(o.project())); if (done) o.say(done(out)); paint(); o.onChange?.(); } catch (e) { o.say(e.message); } };
+    const run = (fn, done) => { try { let out; Waffle.editOrThrow(o.ctx, () => { out = edit(o.board(), o.project(), fn); }, undefined, globalThis.WaffleProjectRules.touched(o.project())); if (done) o.say(done(out)); paint(); o.onChange?.(); } catch (e) { o.say(e.message); } };
     // A name for a new or renamed set: why it is refused, or nothing (rule-groups' own checks, as create and rename make).
     const refused = (name, except) => {
       if (!validName(name)) return "A rule set needs a name of up to 128 characters without leading or trailing spaces.";

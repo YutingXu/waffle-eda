@@ -198,6 +198,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const overrideChanges = backOn ? (result.backAnnotation?.channelOverrides || []) : [];
 
     function execute(touched = null) {
+      A().locks.automatic("annotate");
       const preRefDocs = AN()?.captureRefDocs?.(project), docTouched = new Map(), mentionRenames = [], syncedBoardIds = new Set();
       const mark = (doc, item) => { if (!doc || !item) return; let s = docTouched.get(doc); if (!s) docTouched.set(doc, s = new Set()); s.add(item); };
       for (const c of result.changes) {
@@ -362,7 +363,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const {d, status, primaryBtn: applyBtn, show} = createDialog("pcb-ov-dialog", "Board-level channel designators", "Apply & sync board", () => {
       if (duplicateKeys().size) return;
       const touched = [{fields: ["multichannel"]}];
-      ctx.edit(() => {
+      if (ctx.edit(() => {
         const boards = pcbDocs(project), beforeRefs = new Map();
         for (const doc of boards) for (const it of doc.items) if (it.kind === "part") beforeRefs.set(it, it.ref);
         for (const r of rows) { const val = (drafts.get(keyOf(r)) || "").trim(); mc.setOverride(project, r.instanceId, r.partKey, val && val !== r.formula ? val : null); }
@@ -371,7 +372,7 @@ globalThis.WafflePCBAnnotate = (() => {
           const changed = doc.items.filter(it => it.kind === "part" && beforeRefs.get(it) !== it.ref);
           if (changed.length) touched.push({doc, items: changed});
         }
-      }, "Update board-level channel designators", () => touched);
+      }, "Update board-level channel designators", () => touched) === false) return;
       const count = countOverrides();
       ctx.info(count ? "Saved " + count + " channel designator override" + (count === 1 ? "" : "s") + "." : "All channel designators reset to formula.");
       d.close();

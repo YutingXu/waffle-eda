@@ -45,7 +45,8 @@ async function main() {
   assert.equal((await invoke("set",{source:"10 mm",target:x})).result.diagnostic.code,"stale");
   current=true;
   second.locked=true;
-  assert.equal((await invoke("clear",{target:value})).result.diagnostic.code,"read_only");
+  assert.equal((await invoke("set",{source:"10 mm",target:x})).result.diagnostic.code,"read_only");
+  assert.equal((await invoke("inspect",{target:value})).result.writable,true,"a lock does not hold the value");
   second.locked=false;
   const clear=await invoke("clear",{target:value});
   assert.equal(clear.ops.length,1);

@@ -244,7 +244,7 @@ globalThis.WaffleDragReroute = (() => {
       const rec = W.owners[k], it = rec.parent || rec.item;
       if (!it || origin.has(it.id)) continue;
       origin.set(it.id, finite(it.x) ? [it.x, it.y] : null);
-      if (!rec.parent && Array.isArray(it.points)) trackFrom.set(it.id, it.points.map(p => [p[0], p[1]]));
+      if (!rec.parent && Array.isArray(it.points)) trackFrom.set(it.id, C.trackNow(it));
     }
     // Bus ribbons (bus-route.js): its tracks re-route as a group through its API when it offers one.
     const BR = globalThis.WaffleBusRoute, bus = {records:[], conns:new Set()};
@@ -722,19 +722,20 @@ globalThis.WaffleDragReroute = (() => {
         }
       }
       // Copper between two moving pads moves with them; where that lands on other copper it is walked
-      // around between its moved ends instead (or kept, and counted, when no clear walk exists).
+      // around between its moved ends instead (or kept, and counted, when no clear walk exists or the walk
+      // would undo a length-tuning meander).
       for (const ch of rigidChains) for (const x of ch.items) {
-        let P = x.item.points.map(p => [p[0] + dx, p[1] + dy]);
+        const row = C.movedTrack(x.item, dx, dy), P = row.points;
         if (on && P.length >= 2 && (dx || dy)) {
           const rec = W.owners[x.owner], base = C.isOctilinear(P, 0.01) ? (C.isOrthogonal(P) ? "90" : "45") : "any";
           const ctx = C.makeContext(W, rules, {layer:x.item.layer, hw:(x.item.width || 0) / 2, net:rec.net, netName:x.item.net || "", base, dirs:{"45":8, "90":4, any:16}[base]});
           if (C.pathHit(ctx, P, true)) {
             ctx.until = C.clock() + 6;
-            const r = C.walkaround(ctx, P[0], P[P.length - 1], false, {iterations:48, budget:120});
-            if (r.ok && dist(r.path[r.path.length - 1], P[P.length - 1]) < 1e-6 && polylineLength(r.path) <= 3 * dist(P[0], P[P.length - 1]) + 6) P = r.path; else bad++;
+            const r = C.meanderTrack(board, x.item) ? {ok:false} : C.walkaround(ctx, P[0], P[P.length - 1], false, {iterations:48, budget:120});
+            if (r.ok && dist(r.path[r.path.length - 1], P[P.length - 1]) < 1e-6 && polylineLength(r.path) <= 3 * dist(P[0], P[P.length - 1]) + 6) { row.points = pts6(r.path); delete row.arc; } else bad++;
           }
         }
-        modify.push({id:x.item.id, points:pts6(P)});
+        modify.push(row);
       }
       modify.push(...C.sceneModifications(W, shoves));
       for (const b of buses) {
@@ -745,7 +746,7 @@ globalThis.WaffleDragReroute = (() => {
       // The moved objects, so the plan also stands on its own (headless use).
       for (const [id, at] of origin) {
         if (at) modify.push({id, x:r6(at[0] + dx), y:r6(at[1] + dy)});
-        else if (trackFrom.has(id)) modify.push({id, points:pts6(trackFrom.get(id).map(p => [p[0] + dx, p[1] + dy]))});
+        else if (trackFrom.has(id)) modify.push(C.movedTrack(trackFrom.get(id), dx, dy));
       }
       const labels = lengthLabels(true), ms = now() - t1, out = preview();
       finish();

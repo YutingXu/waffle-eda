@@ -292,14 +292,14 @@ globalThis.WaffleSchPlace = (() => {
   // (stay: id -> why it cannot take it), and a frame that moves takes its contents.
   // Wires that are not among the objects keep their ends on what moved, and a net tag alone on a pin goes with it.
   // Nothing changes when a net would (refused says why), but a lone part without connections that gets a place on a
-  // wire in line goes into it, as one dropped there does (inserted). Locked objects stay unless includeLocked.
+  // wire in line goes into it, as one dropped there does (inserted). Locked objects stay, unless locked:true.
   // split:true lets a lone part cut a wire it lands across; false keeps every wire whole.
   // trial:true leaves the sheet as it was, for apply(touched) to carry out.
   // -> {items: the objects that change, kept: why others do not, stay, refused, wired: what the wire finish changed, inserted, apply}
-  function transformItems(doc, defs, ids, by, pivot, touched, {split = /** @type {boolean | null} */ (null), trial = false, query = null, includeLocked = false} = {}) {
+  function transformItems(doc, defs, ids, by, pivot, touched, {split = /** @type {boolean | null} */ (null), locked = false, trial = false, query = null} = {}) {
     const A = Waffle, set = new Set(ids), WE = globalThis.WaffleWireEdit, kept = new Set(), stay = new Map(), wired = [];
     const chosen = doc.items.filter(i => set.has(i.id) && i.kind !== "imageMarkup"), poses = by instanceof Map ? new Map() : null;
-    let items = chosen.filter(i => includeLocked || !i.locked);
+    let items = locked ? chosen : chosen.filter(i => !A.locks.is(i));
     if (items.length < chosen.length) kept.add("locked objects stay");
     if (poses) {
       for (const i of items) {

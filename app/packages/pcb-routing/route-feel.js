@@ -558,6 +558,48 @@ globalThis.WaffleRouteFeel = (() => {
     return {net: hit ? hit.net || "" : "", point: p};
   }
 
+  // ---------------------------------------------------------------- a route and a document read again
+  // A session holds the board it was begun on. When another window's edit reads that board again, restart() lays
+  // the route on the new one: begin() again, then the calls that brought the session here (a corner, a via, a
+  // width). Returns {session, whole}; not whole when a corner or via no longer fits, with what was laid before it.
+  const ASKS = new Set(["state", "commit", "cancel", "anchor", "presets", "result", "record", "refresh"]);
+  const LAYS = new Set(["click", "switchLayer", "addVia", "complete"]);
+  const MOVES = 64;
+  const took = r => r !== false && r?.ok !== false && r?.anchored !== false;
+  const headEnd = r => r?.end || r?.centre?.at(-1)?.at(-1);   // (a pair's is between its lines)
+  const sameEnd = (a, b) => !a || !b || Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
+  function restartable(begin) {
+    const s = begin(), log = [];   // {name, args, ok, end}; end: where a move took the head
+    let depth = 0, moves = [];
+    for (const name of Object.keys(s)) {
+      if (ASKS.has(name) || typeof s[name] !== "function") continue;
+      const f = s[name];
+      s[name] = (...args) => {
+        depth++; let r; try { r = f(...args); } finally { depth--; }
+        if (depth) return r;   // (a call the session makes itself)
+        // A head keeps to the side of an obstacle it was led round, so the way of the pointer to a corner counts too,
+        // thinned when it is long: the route is laid again at every edit of the other window.
+        if (name === "move") {
+          moves.push({name, args:[[args[0][0], args[0][1]]], ok:true, end:headEnd(r)});
+          if (moves.length > MOVES) moves = moves.filter((_, k) => (moves.length - 1 - k) % 2 === 0);
+        } else { log.push(...moves, {name, args, ok:took(r)}); moves = []; }
+        return r;
+      };
+    }
+    s.restart = () => {
+      const session = restartable(begin); let end, was;
+      const whole = WaffleRouter.core.realtime(() => log.every(({name, args, ok, ...c}) => {
+        if (LAYS.has(name) && ok && !sameEnd(end, was)) return false;
+        const r = session[name](...args);
+        if (name === "move") { end = headEnd(r); was = c.end; return true; }
+        end = was = null;
+        return took(r) === ok;
+      }), {action:true});
+      return {session, whole: !!whole};
+    };
+    return s;
+  }
+
   // ---------------------------------------------------------------- arc radius (editor.js route-arc: , and .)
   const ARC_MAX = 10;
   function arcRadius(st) {
@@ -1052,6 +1094,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}, returnPath: S.returnPath && {...S.returnPath}, chipText: S.chipText}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, restartable, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

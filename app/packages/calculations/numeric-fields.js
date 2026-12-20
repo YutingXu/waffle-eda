@@ -92,9 +92,11 @@ globalThis.WaffleNumericFields = (() => {
     if (entry) list.push(entry);
     if (list.length) project.numericExpressions = list; else delete project.numericExpressions;
   }
-  function writeAllowed(project, owner, doc, host) {
+  // target: the field, when it is to be judged alone; some fields of a locked object stay open (Waffle.locks).
+  function writeAllowed(project, owner, doc, host, target) {
     return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisions?.locked?.(project) &&
-      !["released","obsolete"].includes(project.revision?.status) && !doc.readOnly && !doc.locked && !owner.readOnly && !owner.locked &&
+      !["released","obsolete"].includes(project.revision?.status) && !doc.readOnly && !doc.locked && !owner.readOnly &&
+      !(owner.locked && (target?.scope !== "item" || Waffle.locks.holds(target.path[0]))) &&
       host?.folderProject?.()?.canEdit?.(doc.id) !== false && host?.canEdit?.(doc.id) !== false &&
       !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked([owner.id]);
   }
@@ -486,7 +488,7 @@ globalThis.WaffleNumericFields = (() => {
           if(controller.signal?.aborted)return null;
           const at=locate(project,entry.target);
           if(!at && tableTarget(entry.target))return {id,entry,result:error("This table cell is unavailable for a numeric edit.",[0,entry.source.length],"target")};
-          if (!at || !writeAllowed(project,at.owner,at.doc,host)) return null;
+          if (!at || !writeAllowed(project,at.owner,at.doc,host,entry.target)) return null;
           await prepareWriter(at);
           // project-rules.js is a file of the WaffleRules module.
           if(entry.target.scope==="rule" && !G.WaffleProjectRules)await G.WaffleLazy?.need("WaffleRules");
@@ -508,7 +510,7 @@ globalThis.WaffleNumericFields = (() => {
             const updated={...entry,watches:result.watches};evaluatedEntries.add(updated);indexes.set(entry,updated);
           }
           const at=locate(project,entry.target), current=readValue(at);
-          if(!at || !writeAllowed(project,at.owner,at.doc,host) || hasValue(current,result.value,entry))continue;
+          if(!at || !writeAllowed(project,at.owner,at.doc,host,entry.target) || hasValue(current,result.value,entry))continue;
           let value=result.value;
           if(result.watches.some(target=>target.scope==="query")) {
             let history=state.queryValues.get(id);
@@ -823,7 +825,7 @@ globalThis.WaffleNumericFields = (() => {
           if (spec.target && !spec.stage) {
             destination=locate(owner,spec.target);
             if(!destination && !tableTarget(spec.target) && !targetResolver(spec.target))destination=locate(owner,{...spec.target,path:["id"]});
-            if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host)) return reject("This field is read-only or its object is unavailable.");
+            if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host,spec.target)) return reject("This field is read-only or its object is unavailable.");
             if(typeof destination.unit==="string" && spec.tableUnit!==undefined && spec.tableUnit!==destination.unit) {
               return reject(changedColumnUnit);
             }
