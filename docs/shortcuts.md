@@ -394,7 +394,6 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `Mod+0` | Always |
 | Zoom in | `+` | Not on boards |
 |  | `Mod+=` | Always |
-|  | `Mod++` | Always |
 | Zoom out | `-` | Not on boards |
 |  | `Mod+-` | Always |
 | Zoom in at cursor | `PageUp` | Always |
@@ -854,7 +853,7 @@ Only the commands this preset changes are listed (191). Everything else is as in
 | Align to grid | `Ctrl+Shift+D` | Something selected |
 | Lasso select | `S` `L` | Not placing |
 | Flip to other side | `L` | On boards, either while moving or placing objects or in 3D view and something selected |
-|  | `F` | On boards, outside 3D view, either something selected or while placing or while dragging |
+|  | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
 | Nudge selection left | `Ctrl+Left` | Canvas focused, something selected |
@@ -1207,7 +1206,6 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Zoom in | `F11` | Always |
 |  | `+` | Not on boards |
 |  | `Mod+=` | Always |
-|  | `Mod++` | Always |
 | Zoom out | `F12` | Always |
 |  | `-` | Not on boards |
 |  | `Mod+-` | Always |

@@ -68,9 +68,8 @@ function load(files, extra = {}) {
   const {WaffleKeymap: K} = load(["keymap.js"], {localStorage: storage()});
   same(K.importJSON(fixture("keymap-v1.atrium-keys")), []);
   const out = JSON.parse(K.exportJSON());
-  assert.equal(out.format, "atrium-keys"); assert.equal(out.version, 2);
-  same(K.bindingsFor("save").map(b => b.key), ["Mod+S"]);
-  same(out.bindings.save, [{key: "Mod+S"}], "a version 1 list stays whole until its key set is loaded");
+  assert.equal(out.format, "atrium-keys"); assert.equal(out.version, 1);
+  same(out.bindings.save.map(b => b.key ?? b), ["Mod+S"]);
   same(K.importJSON(fixture("keymap-unversioned.atrium-keys")), [], "an unversioned key map is read as version 1");
   assert.throws(() => K.importJSON({format: "something-else"}), /not a Waffle key map/);
 }
@@ -87,14 +86,14 @@ function load(files, extra = {}) {
 
   same(importKeys([{key: "Mod+Alt+F10 K", when: "schematic"}, {key: "Mod+S", when: "schematic &&"}]),
     ["save: Context “schematic &&” ends early."]);
-  same(stored().save, {add: [{key: "Mod+Alt+F10 K", when: "schematic"}], remove: [{key: "Mod+S"}]});
+  same(stored().save, [{key: "Mod+Alt+F10 K", when: "schematic"}]);
   const mixed = fresh();
   assert.equal(mixed.resolve("Mod+Alt+F10 K", state), "save");
   assert.equal(mixed.resolve("Mod+Alt+F10 K", {...state, kind: "pcb"}), null);
   assert.equal(mixed.resolve("Mod+S", state), null);
 
   same(importKeys([]), []);
-  same(stored().save, {remove: [{key: "Mod+S"}]});
+  same(stored().save, []);
   assert.equal(fresh().resolve("Mod+S", state), null, "explicit unbind survives reload");
 }
 

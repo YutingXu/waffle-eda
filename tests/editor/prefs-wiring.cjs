@@ -243,7 +243,7 @@ async function checkAutosave() {
   assert.equal(b.format, "atrium-settings");
   assert.equal(b.prefs["general.units"], "mil");
   assert.equal(b.theme.preset, "light"); assert.equal(b.theme.accent, "#2bb3a3");
-  assert.deepEqual(b.keymap.bindings.save, {add:[{key:"Mod+Alt+9"}], remove:[{key:"Mod+S"}]});
+  assert.deepEqual(b.keymap.bindings.save, [{key:"Mod+Alt+9"}]);
   assert.deepEqual(b.layout.collapsedPanels, ["Projects"]);
   assert.equal(b.layout.pcbView.colors.Top, "#ff2200");
   assert.ok(!/apiKey|sk-abc/.test(text), "no secrets in the bundle");

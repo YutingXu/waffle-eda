@@ -63,7 +63,7 @@ globalThis.WaffleKeymapPresets = (() => {
       "zoom-in":[b("+")],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
       "grid-next":[b("N","!routing")],"grid-prev":[b("Shift+N","!routing")],"grid-picker":[],"toggle-units":[b("Mod+U")],
       // KiCad flips with F; Classic's L stays while something is on the cursor.
-      "flip-side":[...CLASSIC.filter(r=>r[1]==="flip-side").map(([key,,when])=>b(key,when)),b("F","pcb && !view3d && (selection || placing || dragging)")],
+      "flip-side":[...CLASSIC.filter(r=>r[1]==="flip-side").map(([key,,when])=>b(key,when)),b("F","pcb && !view3d && (selection || carrying)")],
       "swap-components":[b("Alt+S"),b("Mod+Alt+S")],cheatsheet:[b("Mod+?"),b("Mod+Shift+/")],unrouted:[],"goto-object":[],"goto-location":[],"command-palette":[b("Mod+Shift+P"),b("F1")]
     }});
   // VS Code-like: VS Code meanings everywhere, built on the Altium-style default (which already has
