@@ -89,7 +89,7 @@ globalThis.WaffleReleaseUI = (() => {
         const s = clone(current.set);
         if (current.preset || asNew) { s.from = current.preset ? current.set.name : current.set.from; s.name = uniqueName(current.preset ? current.set.name + " (custom)" : s.name + " copy"); }
         const v = J().normalise(s), write = () => { const p = live(); if (!current.preset && !asNew && current.original && current.original.toLowerCase() !== v.name.toLowerCase()) J().remove(p, current.original); J().save(p, v); };
-        if (typeof ctx.edit === "function") ctx.edit(write, undefined, JOBS); else write();
+        Waffle.editOrThrow(ctx, write, undefined, JOBS);
         current = {set: clone(v), preset: false, original: v.name, dirty: false};
         say("Saved " + v.name + " in the project.");
         paint();
@@ -99,7 +99,7 @@ globalThis.WaffleReleaseUI = (() => {
       const name = current.original;
       if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Delete the job set " + name + "? Releases made with it stay in the history.", {title: "Delete job set", confirmLabel: "Delete", danger: true})) return;
       const write = () => J().remove(live(), name);
-      if (typeof ctx.edit === "function") ctx.edit(write, undefined, JOBS); else write();
+      if (typeof ctx.edit !== "function") write(); else if (ctx.edit(write, undefined, JOBS) === false) { say(globalThis.WaffleNavHost.lastInfo(), true); return; }
       say("Deleted " + name + ".");
       pick(J().presets()[0], true);
     }
@@ -724,7 +724,7 @@ globalThis.WaffleReleaseUI = (() => {
         delete snap.releases;
         memory.snapshots.set(res.record.id, snap);
         const write = () => R().add(live(), res.record);
-        if (typeof ctx.edit === "function") ctx.edit(write, undefined, RELEASES); else write();
+        Waffle.editOrThrow(ctx, write, undefined, RELEASES);
         released = res;
         say("Released " + res.name + (res.ok ? "." : " with failed outputs (see Outputs).") + " Save the package below.", !res.ok);
         tab = "preflight";

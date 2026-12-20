@@ -1506,10 +1506,9 @@
    ],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. Typed coordinates (x X Y, ix, iy) are the editor's keyboard cursor; headless tools take coordinates.",
    "sources": [
-    "packages/editor-tools/command-bar.js menuItem",
+    "index.html",
     "packages/editor-tools/command-bar.js registerAction",
-    "shell/commands-keymap/keymap-presets.js menuItem",
-    "shell/commands-keymap/keymap-presets.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },

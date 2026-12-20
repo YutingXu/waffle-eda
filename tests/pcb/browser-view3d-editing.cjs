@@ -272,7 +272,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
 }
 
 // What a drag takes hold of, and that the picture then shows the document.
-async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2, settled, drag, turnView, pixel, lift, plain, check}) {
+async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2, at3, settled, drag, turnView, pixel, lift, plain, check}) {
   const PLAIN = {...DEF, id: "plain"}, raised = part("a", 20, 20), boxed = part("g", 40, 20, {def: "plain"});
   const openBoth = async selected => { await open([raised, boxed], selected, [BODY, PLAIN]); await open3D(); };
   // The box each component is drawn in, once the view has caught up.
@@ -338,6 +338,26 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     await turnView(0, 90); await act("view3d-snap-face");
     for (const id of ["a", "g"]) { const b = start[id]; await page.mouse.click(...await pixel([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]])); await frame(); }
     const a = (await state()).items.find(i => i.id === "a"); assert.ok(Math.abs(a.bodies3d[0].maxZ - 2 - (start.g[5] - start.a[5])) < 1e-3, JSON.stringify([a.bodies3d[0], start]));
+  });
+
+  // The script's edit stays, and the part goes back to where the board has it: the 3D view has let go of it.
+  for (const keys of [[], ["Space"], ["l"]]) await check("a script's edit during a 3D drag cancels it, after " + (keys.join() || "a move"), async () => {
+    const routed = track("ta", "A", [8, 20], [19, 20]), items = [raised, part("c", 40, 30), routed];
+    await open(items, ["a"], [BODY]); await page.mouse.move(...await at2([50, 8])); await open3D(); const start = await drawn();
+    await drag(true, [20, 20], MOVE, keys, async () => {
+      await page.evaluate(() => { const c = WaffleNavHost.doc().items.find(i => i.id === "c"); WaffleNavHost.edit(() => { c.value = "X"; }, "Script", [c]); }); await frame();
+      const s = await state(); assert.equal(await page.evaluate(() => !!WaffleNavHost.drag()), false, "nothing is held"); assert.match(s.status, /^Move cancelled\./);
+      await page.mouse.move(...await at3([20, 20], [10, 4])); await frame(); await page.mouse.up(); await frame();
+    });
+    const s = await state(); assert.deepEqual(plain(s.items), plain(items.map(i => i.id === "c" ? {...i, value: "X"} : i))); assert.equal(s.steps, 1); assert.deepEqual(await drawn(), start);
+    await drag(true, [20, 20], MOVE); const a = (await state()).items.find(i => i.id === "a"); assert.deepEqual([a.x, a.y, (await state()).steps], [28, 23, 2], "the next drag works");
+  });
+  await check("a locked part refuses a standoff and Snap face, and says so", async () => {
+    await open([{...raised, locked: true}, boxed], ["a"], [BODY, PLAIN]); await open3D(); const start = await drawn();
+    await page.locator(".v3d").getByRole("button", {name: "View options"}).click(); await page.getByLabel(/^3D model Z standoff/).fill("1"); await page.getByRole("button", {name: /^Apply Z standoff/}).click(); assert.match((await state()).status, /^a is locked/); await key("Escape");
+    await page.evaluate(() => WaffleNavHost.info("Ready")); await turnView(0, 90); await act("view3d-snap-face");
+    for (const id of ["a", "g"]) { const b = start[id]; await page.mouse.click(...await pixel([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]])); await frame(); }
+    const s = await state(); assert.match(s.status, /^a is locked/); assert.equal(s.steps, 0); assert.deepEqual(await drawn(), start);
   });
 
   for (const [whose, own] of [["its footprint's", {}], ["its own", {bodies3d: BODY.footprint.bodies3d}]]) for (const angle of [0, 30]) await check("a flipped part keeps " + whose + " body over its pads, at " + angle + "°", async () => {

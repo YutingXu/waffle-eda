@@ -5,6 +5,14 @@ require("../../app/kernel/model/model.js");
 require("../../app/packages/editor-tools/command-bar.js");
 const B=globalThis.WaffleCommandBar;
 
+// Edit > Coordinate entry is in the page, its command and its module known, before a preset is chosen (keymap-presets.js).
+{
+  require("../../app/shell/commands-keymap/keymap.js");
+  const html=require("node:fs").readFileSync(require("node:path").join(__dirname,"../../app/index.html"),"utf8"),edit=html.slice(html.indexOf('data-menu="edit"'),html.indexOf('data-menu="',html.indexOf('data-menu="edit"')+12));
+  assert.ok(edit.includes('data-action="command-bar"'),"the Edit menu has it");
+  assert.equal(globalThis.WaffleKeymapPresets,undefined);assert.ok(globalThis.WaffleKeymap.command("command-bar"));
+}
+
 // Parsing: x X Y, bare X Y, ix, iy, ixy, units, Allegro command words, errors.
 assert.deepEqual(B.parse("x 10 20","mm"),{op:"x",v:[10,20]});
 assert.deepEqual(B.parse("10, 20","mm"),{op:"x",v:[10,20]});

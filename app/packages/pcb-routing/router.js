@@ -3882,13 +3882,10 @@ globalThis.WaffleRouter = (() => {
   // pin's present pad, or its free pad or via, while that is still on the track's layer. Otherwise the
   // track stays where it was (an open the ratsnest shows), never on another pin. Returns the undo of it.
   function atDragStart(board, defs, ids, [dx, dy], ends) {
-    const PCB = globalThis.WafflePCBAppearance, byId = new Map(board.items.map(i => [i.id, i])), saved = [];
-    const put = (it, k, v) => { saved.push([it, k, it[k]]); it[k] = v; }, back = p => [round6(p[0] - dx), round6(p[1] - dy)];
-    for (const id of ids) {
-      const it = byId.get(id);
-      if (finite(it?.x)) { const [x, y] = back([it.x, it.y]); put(it, "x", x); put(it, "y", y); }
-      if (Array.isArray(it?.points)) put(it, "points", it.points.map(back));
-    }
+    const PCB = globalThis.WafflePCBAppearance, byId = new Map(board.items.map(i => [i.id, i])), saved = new Map();
+    // Put back by the move itself, so whatever a move changes goes back, and kept whole for the return.
+    const keep = it => { if (!saved.has(it)) saved.set(it, {...it}); };
+    for (const id of ids) { const it = byId.get(id); if (it) { keep(it); Waffle.moveItem(it, -dx, -dy); } }
     for (const {item, reversed, layer, pad} of ends) {
       const owner = pad && byId.get(pad.part), part = owner?.kind === "part" ? owner : null;
       const land = part ? Waffle.placedFootprint(defs, part, board)?.pads?.find(p => String(p.number) === String(pad.number)) : owner;
@@ -3897,9 +3894,18 @@ globalThis.WaffleRouter = (() => {
       if (on !== layer && !(on === "Multi" && span && span[0] <= at && at <= span[1])) continue;
       const it = byId.get(item.id) || item, pts = it.points.map(p => [p[0], p[1]]);
       pts[reversed ? pts.length - 1 : 0] = part ? Waffle.world([land.x, land.y], part) : [land.x, land.y];
-      put(it, "points", pts);
+      keep(it); it.points = pts;
     }
-    return () => { for (const [it, k, v] of saved.reverse()) it[k] = v; };
+    return () => { for (const [it, was] of saved) { for (const k of Object.keys(it)) if (!(k in was)) delete it[k]; Object.assign(it, was); } };
+  }
+  const trackNow = t => ({id:t.id, points:t.points.map(p => [p[0], p[1]]), arc:t.arc});
+  // The plan row of a track moved whole: its points and, for an arc track, its centre. t: {id, points, arc} before the move.
+  function movedTrack({id, points, arc}, dx, dy) {
+    const row = /** @type {any} */ ({id}), at = p => [round6(p[0]), round6(p[1])];
+    globalThis.Waffle.moveItem(row, dx, dy, {points, arc});
+    row.points = row.points.map(at);
+    if (row.arc) row.arc.c = at(row.arc.c);
+    return row;
   }
   // The tracks (ends, as first held) a restarted session no longer holds: no pad of theirs is on their layer now.
   const leftBehind = (ends, held) => { const n = (ends || []).filter(e => !held.has(e.item.id)).length; return n ? [n + (n === 1 ? " track" : " tracks") + " left behind"] : []; };
@@ -4032,16 +4038,16 @@ globalThis.WaffleRouter = (() => {
         if (c.status === "routed") routed++; else if (c.status === "violation") { routed++; bad++; } else rubber++;
       }
       for (const k of rigid) {
-        const it = W.owners[k].item, pts = rigidFrom.get(k).map(p => [p[0] + dx, p[1] + dy]);
+        const it = W.owners[k].item, row = movedTrack(rigidFrom.get(k), dx, dy), pts = row.points;
         pushed.push({id:it.id, kind:"track", points:pts, width:it.width, layer:it.layer, net:it.net || "", status:"rigid"});
-        hidden.push(it.id); modify.push({id:it.id, points:pts6(pts)});
+        hidden.push(it.id); modify.push(row);
       }
       // The moved objects themselves, so the plan also stands on its own (headless use).
       const seen = new Set();
       for (const k of moving) {
         const rec = W.owners[k], it = rec.parent || rec.item;
         if (!it || seen.has(it.id)) continue; seen.add(it.id);
-        if (Array.isArray(it.points)) { const from = trackFrom.get(it.id); if (from) modify.push({id:it.id, points:pts6(from.map(p => [p[0] + dx, p[1] + dy]))}); }
+        if (Array.isArray(it.points)) { const from = trackFrom.get(it.id); if (from) modify.push(movedTrack(from, dx, dy)); }
         else if (finite(it.x)) modify.push({id:it.id, x:round6(origin.get(it.id)[0] + dx), y:round6(origin.get(it.id)[1] + dy)});
       }
       const ms = now() - t1;
@@ -4067,8 +4073,8 @@ globalThis.WaffleRouter = (() => {
       origin.set(it.id, finite(it.x) ? [it.x, it.y] : null);
     }
     const carried = rigid.map(k => W.owners[k].item), ends = o.ends || [...conns, ...carried.map(item => ({item}))], left = leftBehind(ends, new Set([...conns.map(c => c.item.id), ...carried.map(i => i.id)]));
-    const trackFrom = new Map(moving.map(k => W.owners[k]).filter(r => !r.parent && Array.isArray(r.item?.points)).map(r => [r.item.id, r.item.points.map(p => [p[0], p[1]])]));
-    const rigidFrom = new Map(rigid.map(k => [k, W.owners[k].item.points.map(p => [p[0], p[1]])]));
+    const trackFrom = new Map(moving.map(k => W.owners[k]).filter(r => !r.parent && Array.isArray(r.item?.points)).map(r => [r.item.id, trackNow(r.item)]));
+    const rigidFrom = new Map(rigid.map(k => [k, trackNow(W.owners[k].item)]));
     function finish() {
       if (!alive) return;
       alive = false; resetTransient();
@@ -4671,7 +4677,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {clock, atDragStart, leftBehind, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, copyFeature, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {clock, atDragStart, leftBehind, trackNow, movedTrack, meanderTrack, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, copyFeature, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,

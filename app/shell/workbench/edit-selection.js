@@ -90,8 +90,9 @@ globalThis.WaffleEditSelection = (() => {
     const frameOf=new Map();
     if(!frameOnly && doc.kind==="schematic" && objects.some(i=>S?.isFrame(i))){
       const moved=new Set(objects);
+      // (A locked member stays where it is.)
       for(const item of objects)if(S.isFrame(item)){
-        for(const member of S.frameContents(doc,item,defs,query?.(S.frameBounds(item))))if(!moved.has(member)){moved.add(member);frameOf.set(member,item);}
+        for(const member of S.frameContents(doc,item,defs,query?.(S.frameBounds(item))))if(!moved.has(member)&&!A.locks.is(member)){moved.add(member);frameOf.set(member,item);}
       }
       objects=[...moved];
     }

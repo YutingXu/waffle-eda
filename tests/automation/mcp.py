@@ -3927,7 +3927,7 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         self.tool("run_command", {"command": "set_locked", "mode": "write", "args": {"document_id": pcb["id"], "ids": [added_ids[3]], "locked": True}})
         locked_err = self.tool("run_command", {
             "command": "edit_components",
-            "args": {"document_id": pcb["id"], "changes": [{"component_id": added_ids[3], "value": "10k"}]},
+            "args": {"document_id": pcb["id"], "changes": [{"component_id": added_ids[3], "value": "10k", "x": 10}]},
         }, error=True)
         self.assertIn("locked", locked_err.lower())
 

@@ -285,16 +285,6 @@ globalThis.WaffleView3DEdit = (() => {
     return true;
   }
 
-  function guardLocked(ctx, doc, ids, label) {
-    if (typeof ctx.guardLocked === "function") return ctx.guardLocked(ids, label);
-    const locked = selectedParts(doc, ids).filter(p => p.locked === true);
-    if (!locked.length) return true;
-    ctx.info?.(locked.length === 1
-      ? (locked[0].ref || "Component") + " is locked — unlock in Inspector"
-      : locked.length + " objects are locked — unlock in Inspector");
-    return false;
-  }
-
   // Raises parts by z, or sets their standoff to it (absolute), inside an edit: the parts it changed, and the document's
   // fields when they took their footprint's bodies over.
   function applyStandoff(doc, defs, ids, z, absolute) {
@@ -310,12 +300,11 @@ globalThis.WaffleView3DEdit = (() => {
     if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
       return {ok: false, updated: 0, changed: [], message: NO_STANDOFF};
     }
-    if (!guardLocked(ctx, doc, parts.map(p => p.id), "Set 3D standoff")) return {ok: false, changed: [], locked: true};
     let done;
     const ok = runEdit(ctx, () => { done = applyStandoff(doc, defs, ids, +standoffZ || 0, opts.absolute !== false); },
       opts.label || "Adjust 3D standoff", () => [{doc, ...done, library: false}]);
-    const changed = done?.items || [];
-    return {ok: !!ok && changed.length > 0, updated: changed.length, changed};
+    const changed = ok && done?.items || [];
+    return {ok: changed.length > 0, updated: changed.length, changed};
   }
 
   // ------------------------------------------------------------------ STEP planar face extraction
@@ -768,9 +757,8 @@ globalThis.WaffleView3DEdit = (() => {
     const theta = -(item.angle || 0) * D2R;
     const ref = [Math.cos(theta), Math.sin(theta), 0];
     const m3 = resolvedModel3d(item, def);
-    const flip = m3?.flip === "y" ? "y" : "x";
     const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1];
-    const rd = side === "Top" || flip === "x" ? ref : [-ref[0], -ref[1], 0];
+    const rd = side === "Bottom" && m3?.flip === "y" ? [-ref[0], -ref[1], 0] : ref;
     const yAxis = cross(axis, rd);
     const sz = seatingZOpt != null
       ? seatingZOpt
@@ -1048,7 +1036,6 @@ globalThis.WaffleView3DEdit = (() => {
     };
     const label = plan.summary || "Snap STEP face in 3D";
     if (!moves) {
-      if (!guardLocked(ctx, doc, [part.id], "Snap face in 3D")) return {ok: false, locked: true};
       let done;
       const ok = !!runEdit(ctx, () => { done = change(); }, label, () => [{doc, ...done}]);
       if (ok) ctx.info?.(label);
@@ -1056,7 +1043,7 @@ globalThis.WaffleView3DEdit = (() => {
     }
     const from = [part.x, part.y];
     ctx.drag.begin(part, from, hooks);
-    if (!ctx.drag.lift()) return {ok: false, locked: true};
+    if (!ctx.drag.lift()) return {ok: false};
     ctx.drag.ready(() => {
       ctx.drag.change(change);
       ctx.drag.move([to.x + from[0] - part.x, to.y + from[1] - part.y], true);
@@ -1235,7 +1222,7 @@ globalThis.WaffleView3DEdit = (() => {
       if (r.ok) {
         ctx.info?.("Set 3D standoff to " + fmtLen(standoffMm, displayUnit() === "mil" ? 1 : 3));
         viewer.refresh?.();
-      } else if (r.message && !r.locked) {
+      } else if (r.message) {
         ctx.info?.(r.message);
       }
       return r;
