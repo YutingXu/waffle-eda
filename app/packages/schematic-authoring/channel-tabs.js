@@ -98,6 +98,7 @@ globalThis.WaffleChannelTabs = (() => {
 
   function walkCrossRefs(project, touched, visitSheet) {
     let count = 0, sheets = 0;
+    G.Waffle.locks.automatic("crossReferences");
     for (const doc of project?.documents || []) {
       if (doc.kind !== "schematic") continue;
       const changed = visitSheet(doc);

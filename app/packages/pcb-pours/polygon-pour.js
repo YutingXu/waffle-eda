@@ -6968,6 +6968,8 @@ globalThis.WafflePolygonPour=(()=>{
       (repoured.length?" · repoured "+repoured.length+" pour"+(repoured.length===1?"":"s"):"")+".";
     return {ok:true,primaryId:primary.id,removedIds,created,cutouts,resultIds:[primary.id,...created],lockedIds:[],repoured,message:msg};
   }
+  // The area the outline of a pour shares with those of others.
+  const sharedArea=(p,others)=>intersection([orientPositive(outlineOf(p))],others.map(q=>orientPositive(outlineOf(q)))).map(cleanIsland).filter(Boolean).reduce((s,isl)=>s+islandArea(isl),0);
   function subtractPolygons(doc,defs,targetId,cutterIds,opts={}){
     const empty=(reason,message,extra={})=>({ok:false,targetId:null,created:[],cutouts:[],resultIds:[],lockedIds:[],repoured:[],reason,message,...extra});
     if(doc?.kind!=="pcb")return empty("not-pcb","Open a board layout first.");
@@ -6988,9 +6990,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(targetRing.length<3||Math.abs(ringArea2(targetRing))<1e-9||cutterRings.some(r=>r.length<3||Math.abs(ringArea2(r))<1e-9)){
       return empty("invalid","One of the polygons has an invalid outline.");
     }
-    const overlap=intersection([targetRing],cutterRings).map(cleanIsland).filter(Boolean);
-    const overlapArea=overlap.reduce((s,isl)=>s+islandArea(isl),0);
-    if(overlapArea<1e-6)return empty("no-overlap","The cutter polygon does not overlap the target polygon.");
+    if(sharedArea(target,cutters)<1e-6)return empty("no-overlap","The cutter polygon does not overlap the target polygon.");
     const rawPieces=difference([targetRing],cutterRings).map(cleanIsland).filter(Boolean);
     // Split any holed island into simple hole-free pieces rather than emitting a layer-wide
     // cutout polygon over the interior cutter pour (which would erase the cutter's own copper).
@@ -7029,9 +7029,17 @@ globalThis.WafflePolygonPour=(()=>{
   }
 
   // ----------------------------------------------- repour, order, staleness
-  function polygons(doc){
-    return (doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved)
-      .sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
+  // Every pour in the order they are filled, shelved ones too; polygons(doc): those that have copper.
+  const pourOrder=doc=>(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
+  const polygons=doc=>pourOrder(doc).filter(p=>!p.shelved);
+  // The pour filled first takes the copper where two overlap. Throws when the order `after` swaps a locked pour with one
+  // it overlaps on its layer, as that would change the locked copper. before, after: pourOrder lists.
+  function checkOrder(before,after){
+    const was=new Map(before.map((p,k)=>[p.id,k]));
+    after.forEach((p,k)=>{if(was.has(p.id)&&globalThis.Waffle.locks.is(p))after.forEach((q,n)=>{
+      if(!was.has(q.id)||q.layer!==p.layer||(n<k)===(was.get(q.id)<was.get(p.id))||sharedArea(p,[q])<1e-6)return;
+      throw Object.assign(Error("The new pour order would change the copper of a locked pour where "+(q.name||"another pour")+" overlaps it. "+globalThis.Waffle.locks.message([p])),{quiet:true});
+    });});
   }
   function hasher(){
     let h1=2166136261,h2=5381;
@@ -12000,10 +12008,12 @@ globalThis.WafflePolygonPour=(()=>{
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
           let result,item,only;
           ctx.edit(()=>{
+            const order=pourOrder(doc);
             item=existing&&(doc.items||[]).find(i=>i.id===existing.id);
             if(!item){item=base;doc.items.push(item);}
             for(const [k,v] of Object.entries(values)){if(v===undefined||(k==="name"&&!v))delete item[k];else item[k]=v;}
             validate(item);
+            checkOrder(order,pourOrder(doc));
             // Pour on commit in the same undo step: this polygon and every pour it
             // affects (a new pour fills at once; Altium pours on OK).
             only=affected(doc,[item.id],defs);
@@ -12032,7 +12042,7 @@ globalThis.WafflePolygonPour=(()=>{
     open({...base, outline: doc.outline.map(p => [...p])});
   }
 
-  return Object.freeze({DEFAULTS,command,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
+  return Object.freeze({DEFAULTS,command,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,pourOrder,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},

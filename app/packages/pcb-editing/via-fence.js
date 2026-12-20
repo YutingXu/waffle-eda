@@ -1650,7 +1650,7 @@ globalThis.WaffleViaFence = (() => {
           if (planDue) { (tWin()?.clearTimeout || clearTimeout)(timer); run(); }
           if (closed || !current || !rebind()) return;
           const p = current;
-          ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p));
+          if (ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)) === false) return;
           ctx.info?.((editing ? "Fence regenerated" : "Placed " + p.stats.placed + " fence vias") + (p.stats.skipped ? " · " + p.stats.skipped + " positions skipped" : ""));
           ctx.preview?.(null);
           sctx.close();
