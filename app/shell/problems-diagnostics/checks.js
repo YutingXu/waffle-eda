@@ -176,24 +176,21 @@ globalThis.WaffleChecks = (() => {
   function padAliases(check, rule, idStr, subject) {
     return subject.padFallback ? [keyRaw(check, rule, idStr, subject.padFallback), keyRaw(check, rule, idStr)] : [keyRaw(check, rule, idStr)];
   }
-  function fromDRC(x, doc) {
-    if (!x || !x.type) return null;
-    const d = typeof doc === "string" ? doc : doc?.id ?? null, check = checkId.drc(x), idStr = pairIds(x.id, x.otherId);
-    const objects = [], at = [];
-    if (x.id) objects.push({doc: d, id: x.id, role: "a"});
-    if (x.otherId && x.otherId !== x.id) objects.push({doc: d, id: x.otherId, role: "b"});
-    const q0 = pt(x.at), q1 = pt(x.otherAt);
-    if (q0) at.push({doc: d, point: q0});
-    if (q1 && (!q0 || q0[0] !== q1[0] || q0[1] !== q1[1])) at.push({doc: d, point: q1});
-    const measure = x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
-      x.actual != null ? {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"} : null;
-    // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
-    const net = x.net || (NET_KEYED.has(x.type) ? /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(x.title || "")?.[1] : null);
-    const subject = net ? {...x.subject, net} : x.subject, pad = check === ANNULAR_RING ? subject?.padKey : null;
+  // A DRC finding's Problems row. A board holds one for every finding, and most are only counted (check,
+  // severity, document: plain fields), so its derived fields (key, objects, points, text, subject, measure, the
+  // other keys) are read from the finding when asked, through accessors the rows share. A row has the fields
+  // make() gives, in the same order, with the same values; one written to becomes a plain field.
+  const NET_TITLE = /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/;
+  // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
+  const drcNet = x => x.net || (NET_KEYED.has(x.type) ? NET_TITLE.exec(x.title || "")?.[1] : null);
+  const drcSubject = (x, net = drcNet(x)) => net ? {...x.subject, net} : x.subject;
+  const drcPoints = x => { const q0 = pt(x.at), q1 = pt(x.otherAt); return [q0, q1]; };
+  function drcKeys(x) {
+    const check = checkId.drc(x), idStr = pairIds(x.id, x.otherId), net = drcNet(x), subject = drcSubject(x, net), pad = check === ANNULAR_RING ? subject?.padKey : null;
     // A short is one pair of nets in contact (or the nets an object of no net joins): its nets are part of
     // its identity, since one object pair can short several pairs (a part's pads under one copper area).
     const shortNets = x.type === "short" && Array.isArray(subject?.nets) ? subject.nets : null;
-    const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey;
+    const primitive = subject?.legendPrimitive, clearance = subject?.clearanceKey, [q0, q1] = drcPoints(x);
     const acuteLoc = x.type === "acuteAngle" ? q0 : null;
     const vipLoc = x.type === "viasUnderSmd" ? (x.otherAt ? q1 : q0) : null;
     const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") :
@@ -205,10 +202,46 @@ globalThis.WaffleChecks = (() => {
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
     // short of that island: the key that short had, from the ids of its island's least contact.
     const keys = pad ? padAliases(check, rule, idStr, subject) : shortNets ? [subject.island ? keyOf(check, rule, subject.island) : keyRaw(check, rule, idStr)] : null;
-    return make({key, keys, check, source: "drc", ruleId: x.ruleId, ruleName: x.ruleName, ruleSet: x.ruleSet,
-      severity: x.type === "unrouted" || x.warning ? "warning" : "error", domain: "layout", doc: d, objects, at, measure, detail: x.detail,
-      subject, text: (x.ruleName || x.typeTitle || title(check)) + ": " + (x.title || ""),
-      waiver: x.waived ? {id: x.waived.id, state: "holds"} : null}, x);
+    return {key, keys};
+  }
+  const DRC_FIELDS = {
+    key: v => drcKeys(v.raw).key,
+    objects: v => { const x = v.raw, d = v.doc, out = [];
+      if (x.id) out.push({doc: d, id: x.id, role: "a"});
+      if (x.otherId && x.otherId !== x.id) out.push({doc: d, id: x.otherId, role: "b"});
+      return out; },
+    at: v => { const [q0, q1] = drcPoints(v.raw), d = v.doc, out = [];
+      if (q0) out.push({doc: d, point: q0});
+      if (q1 && (!q0 || q0[0] !== q1[0] || q0[1] !== q1[1])) out.push({doc: d, point: q1});
+      return out; },
+    text: v => { const x = v.raw; return (x.ruleName || x.typeTitle || title(checkId.drc(x))) + ": " + (x.title || ""); },
+    subject: v => drcSubject(v.raw),
+    measure: v => { const x = v.raw; return x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
+      {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"}; },
+    keys: v => drcKeys(v.raw).keys
+  };
+  const DRC_ACCESSORS = Object.fromEntries(Object.entries(DRC_FIELDS).map(([k, read]) => [k, {enumerable: k !== "keys", configurable: true,
+    get() { return read(this); }, set(value) { Object.defineProperty(this, k, {value, writable: true, enumerable: k !== "keys", configurable: true}); }}]));
+  const present = val => val != null && val !== "";
+  function fromDRC(x, doc) {
+    if (!x || !x.type) return null;
+    const d = typeof doc === "string" ? doc : doc?.id ?? null, check = checkId.drc(x), A = DRC_ACCESSORS;
+    // (as make(): key, check, source, severity, domain, doc, objects, at, text, then the optional fields present)
+    const v = {};
+    Object.defineProperty(v, "key", A.key);
+    v.check = check; v.source = "drc"; v.severity = x.type === "unrouted" || x.warning ? "warning" : "error"; v.domain = "layout"; v.doc = d;
+    Object.defineProperties(v, {objects: A.objects, at: A.at, text: A.text});
+    if (present(x.ruleId)) v.ruleId = x.ruleId;
+    if (present(x.ruleName)) v.ruleName = x.ruleName;
+    if (present(x.ruleSet)) v.ruleSet = x.ruleSet;
+    if (present(drcNet(x) ? true : x.subject)) Object.defineProperty(v, "subject", A.subject);
+    if (x.delay || x.actual != null) Object.defineProperty(v, "measure", A.measure);
+    if (present(x.detail)) v.detail = x.detail;
+    if (x.waived) v.waiver = {id: x.waived.id, state: "holds"};
+    // Other keys the same finding had (a waiver made under one of them still finds it).
+    if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" && Array.isArray(drcSubject(x)?.nets)) Object.defineProperty(v, "keys", A.keys);
+    Object.defineProperty(v, "raw", {value: x, enumerable: false});
+    return v;
   }
   // ERC Messages rows {class, check, text, documentId, objectId, point}; Info rows (summary, notices) are not violations.
   const ERC_SEV = {Fatal: "fatal", Error: "error", Warning: "warning"};
