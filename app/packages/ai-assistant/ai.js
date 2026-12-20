@@ -36,6 +36,10 @@ globalThis.WaffleAI=(()=>{
     const version=await session.verifySavedVersion({purpose:"proposal"});
     if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
     await session.requireClosure({purpose:"proposal",assets:false});
+    if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit)){
+      await globalThis.WaffleLazy.need("WaffleRevisions");
+      await session.revisionStore();
+    }
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
   }
   function requireWholeProposal(proposal,select){

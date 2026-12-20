@@ -295,10 +295,20 @@ globalThis.WaffleTestpointManager = (() => {
     // Export CSV… and Clear all are the footer's utilities, after the table in tab order (as main's footer had them), so
     // Tab from the filter reaches a row's own Assign or Clear first; Export CSV… comes before Clear all.
     const clearText = res => "Cleared " + res.cleared + " testpoint assignment" + (res.cleared === 1 ? "" : "s") + Waffle.locks.kept(res.locked) + ".";
-    const clearAll = {label: "Clear all", role: "utility", run: () => { runEdit("Clear testpoints", doc => {
-      const res = clear(doc, {kind: state.kind, nets: state.selected.size ? [...state.selected] : undefined});
-      return {touched: res.touched, msg: clearText(res)};
-    }); return false; }};
+    const clearAll = {label: "Clear all", role: "utility", run: async () => {
+      const {kind, selected} = state, nets = selected.size ? [...selected] : undefined;
+      if (!nets) {
+        const target = board();
+        if (!await G.WaffleShell.confirm("This clears assignments on every net, including filtered-out nets. Locked items keep their assignments.",
+          {title: "Clear all " + (kind === "fab" ? "fabrication" : "assembly") + " testpoints?", confirmLabel: "Clear all", danger: true}) || !d.open) return false;
+        if (board() !== target) { setStatus("The board changed. Review the assignments and try again.", "warning"); return false; }
+      }
+      runEdit("Clear testpoints", doc => {
+        const res = clear(doc, {kind, nets});
+        return {touched: res.touched, msg: clearText(res)};
+      });
+      return false;
+    }};
     const exportCsv = {label: "Export CSV…", role: "utility", run: async () => {
       try {
         const doc = board(), name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";

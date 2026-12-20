@@ -171,6 +171,26 @@ globalThis.WaffleInsightsPCB = (() => {
   // Necks of one poured island (rings: Float64Array [x0,y0,x1,y1,…], outer ring first, then holes;
   // even-odd). A generator: yields between phases, returns [{at, a, b, width, sides:[wa, wb]}] or
   // null when the island is too large to resolve at the threshold.
+  // Sorts a[0..n) ascending, stably (insertion below 32, else a bottom-up merge through t). The values are finite
+  // (crossings of edges with finite ends on a row they cross): with a NaN the order would differ from Array sort's.
+  function sortRow(a, t, n) {
+    if (n < 32) {
+      for (let i = 1; i < n; i++) { const v = a[i]; let j = i - 1; while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; } a[j + 1] = v; }
+      return;
+    }
+    let src = a, dst = t;
+    for (let w = 1; w < n; w *= 2) {
+      for (let lo = 0; lo < n; lo += 2 * w) {
+        const mid = Math.min(lo + w, n), hi = Math.min(lo + 2 * w, n);
+        let i = lo, j = mid, k = lo;
+        while (i < mid && j < hi) dst[k++] = src[j] < src[i] ? src[j++] : src[i++];
+        while (i < mid) dst[k++] = src[i++];
+        while (j < hi) dst[k++] = src[j++];
+      }
+      const s = src; src = dst; dst = s;
+    }
+    if (src !== a) a.set(src.subarray(0, n));
+  }
   function* necksOf(rings, T, o = {}) {
     const MAX = o.maxCells || 700000, ratio = o.ratio || 2.5, minSide = o.minSide || 2 * T, minArea = o.minArea || 2 * minSide * minSide, verify = o.verify ?? 12;
     // o.due(): whether it is time to yield (the Insights engine's clock). Without it the loops
@@ -195,17 +215,22 @@ globalThis.WaffleInsightsPCB = (() => {
     const fill = start.slice(0, H), list = new Int32Array(start[H]);
     for (let k = 0; k < E; k++) { const a = rowOf(Math.min(ey0[k], ey1[k])), b = rowOf(Math.max(ey0[k], ey1[k])); for (let r = a; r <= b; r++) list[fill[r]++] = k; if (due && (k & 4095) === 4095 && due()) yield; }
     yield;
-    // Scanline fill at cell centres (even-odd).
-    const inside = new Uint8Array(C), xs = [], ascending = (a, b) => a - b;
+    // Scanline fill at cell centres (even-odd). (A row's crossings in a Float64Array, sorted in place: a stable
+    // sort, as Array sort is, without a number object for each comparison.)
+    const inside = new Uint8Array(C);
+    let xs = new Float64Array(64), tmp = new Float64Array(64), nx = 0;
     for (let r = 0; r < H; r++) {
       const yc = oy + (r + .5) * h;
-      xs.length = 0;
+      nx = 0;
       for (let q = start[r]; q < start[r + 1]; q++) {
         const k = list[q], ya = ey0[k], yb = ey1[k];
-        if ((ya <= yc) !== (yb <= yc)) xs.push(ex0[k] + (yc - ya) / (yb - ya) * (ex1[k] - ex0[k]));
+        if ((ya <= yc) !== (yb <= yc)) {
+          if (nx === xs.length) { const g = new Float64Array(2 * nx); g.set(xs); xs = g; tmp = new Float64Array(2 * nx); }
+          xs[nx++] = ex0[k] + (yc - ya) / (yb - ya) * (ex1[k] - ex0[k]);
+        }
       }
-      xs.sort(ascending);
-      for (let q = 0; q + 1 < xs.length; q += 2) {
+      sortRow(xs, tmp, nx);
+      for (let q = 0; q + 1 < nx; q += 2) {
         const c0 = Math.max(0, Math.ceil((xs[q] - ox) / h - .5)), c1 = Math.min(W - 1, Math.floor((xs[q + 1] - ox) / h - .5));
         for (let c = c0; c <= c1; c++) inside[r * W + c] = 1;
       }

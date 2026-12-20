@@ -147,7 +147,7 @@
   "packages/editor-tools/variants.js|catch": 5,
   "packages/erc/erc.js|catch": 2,
   "packages/fab-outputs/fab-outputs.js|.catch": 1,
-  "packages/fab-outputs/fab-outputs.js|catch": 14,
+  "packages/fab-outputs/fab-outputs.js|catch": 13,
   "packages/fab-outputs/fab-presets.js|.catch": 1,
   "packages/fab-outputs/fab-presets.js|catch": 2,
   "packages/fab-outputs/fab-profiles.js|catch": 11,

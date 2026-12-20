@@ -2142,7 +2142,7 @@ globalThis.WaffleFabOutputs = (() => {
     // Copper pours out of date or still settling: the analysis leaves them pending (no solve on this
     // thread) while settle() waits for the live repour or runs Repour All with its progress display;
     // the analysis refreshes by itself when the fill lands, and exports wait for it.
-    function load(fill) {
+    async function load(fill) {
       if (!options) {
         const pnpInit = WafflePickAndPlace.resolveProjectSettings({project: ctx.project, doc}, {});
         const pnpSeed = {
@@ -2154,8 +2154,20 @@ globalThis.WaffleFabOutputs = (() => {
         };
         options = {...defaults(), ...pnpSeed, fileStem: defaultStem(ctx.project, doc), ...(boardOptions.get(doc.id) || {})};
       }
-      try { model = analyse(ctx.project, doc, {pourFill:fill ? undefined : "defer", omitUnconnectedMidLayerPads:options.omitUnconnectedMidLayerPads}); modelVersion = version(); }
-      catch (e) { say(e.message); model = null; return; }
+      // Check each snapshot. A board switch or live edit can introduce the first scoped rule.
+      const board = doc;
+      try {
+        if (globalThis.WaffleGeometryReceipts.requiresRuleQuery(ctx.project, board)) {
+          model = null;
+          await globalThis.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
+          if (download.signal.aborted || board !== doc) return;
+        }
+        model = analyse(ctx.project, board, {pourFill: fill ? undefined : "defer", omitUnconnectedMidLayerPads: options.omitUnconnectedMidLayerPads});
+        modelVersion = version();
+      } catch (e) {
+        if (board === doc && !download.signal.aborted) { model = null; say(e.message); }
+        return;
+      }
       render();
       if (model.pours === "pending") ready().catch(() => {});
     }
@@ -2166,13 +2178,13 @@ globalThis.WaffleFabOutputs = (() => {
       say("Filling copper pours before making outputs…");
       const progress = p => { if (settling?.ac === ac && p.total) say("Filling copper pours: " + p.done + " of " + p.total + "…"); };
       const promise = (P?.settle ? P.settle(board, new Map(ctx.project.library.map(x => [x.id, x])), {project: ctx.project, signal: ac.signal, onProgress: progress}) : Promise.resolve())
-        .then(() => {
+        .then(async () => {
           if (ac.signal.aborted) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
           settling = null;
           if (board !== doc) return ready();
           say("");
           // Whatever is still out of date (a pour Repour All left, another board) is filled on a copy.
-          load(true);
+          await load(true);
           if (!model) throw Error(message || "The outputs could not be analysed.");
           return model;
         }, e => { if (settling?.ac === ac) { settling = null; if (e?.name !== "AbortError") say(e.message); } throw e; });
@@ -2310,39 +2322,28 @@ globalThis.WaffleFabOutputs = (() => {
         throw error;
       } finally { timing?.end(outcome); }
     }
+    // A file and the full ZIP use the same settled analysis and revision checks.
     async function save(file) {
-      if (busy) return;
-      busy = true;
-      try {
-        const selected = choice;
-        if (!settling && modelVersion && !sameVersion(modelVersion, version())) load();
-        if (!model) throw Error(message || "The outputs could not be analysed.");
-        await ready();
-        const source = modelVersion;
-        checkDownload(selected, source);
-        const {files} = await translated(file.name);
-        checkDownload(selected, source);
-        if (await ctx.exportFile(files[0].name, files[0].text, {manufacturing:true})) ctx.info?.("Exported " + files[0].name);
-      } catch (e) { if (e?.name !== "AbortError") say(e.message); }
-      finally { busy = false; }
-    }
-    // Export fab ZIP: every file in one archive; the dialog closes once it is saved.
-    async function exportAll() {
-      if (busy || !model) return false;
+      if (busy) return false;
       busy = true;
       try {
         const selected = choice;
         checkDownload(selected);
-        // Live edits may arrive while the modal is open. Refresh only a stale analysis; callers
-        // without an editor version fall back to the synchronous fresh build.
-        if (!settling && modelVersion && !sameVersion(modelVersion, version())) load();
+        if (!settling && (!model || modelVersion && !sameVersion(modelVersion, version()))) {
+          await load();
+          checkDownload(selected);
+        }
         if (!model) throw Error(message || "The outputs could not be analysed.");
         await ready();
         const source = modelVersion, check = () => checkDownload(selected, source);
         check();
-        say("Generating…");
-        const {files, details} = await translated();
+        if (!file) say("Generating…");
+        const {files, details} = await translated(file?.name);
         check();
+        if (file) {
+          if (await ctx.exportFile(files[0].name, files[0].text, {manufacturing:true})) ctx.info?.("Exported " + files[0].name);
+          return;
+        }
         const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
         say("");
         if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true})) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); return; }
@@ -2351,13 +2352,13 @@ globalThis.WaffleFabOutputs = (() => {
       return false;
     }
     const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open({...ctx, doc}); }}] : [];
-    d = globalThis.WaffleShell.dialog({title: title(), size: "large", height: 720, labelWidth: 160, className: "fab-dialog",
+    await load();
+    d = globalThis.WaffleShell.dialog({title: title(), status: message || stats, size: "large", height: 720, labelWidth: 160, className: "fab-dialog",
       tabs: {items: [["gerber", "Gerber"], ["drill", "NC drill"], ["assembly", "Assembly"], ["files", "Files"]], value: current, onChange: show},
       ...(boards.length > 1 ? {headActions: [K.toolbarField("Board", boardSelect)]} : {}), body: [warn, panel[current]],
       initialFocus: dialog => boards.length > 1 ? boardSelect : dialog.querySelector(".ui-tab[aria-selected=true]"),
-      actions: [...step3d, {label: "Cancel", role: "dismiss"}, {label: "Export fab ZIP", role: "primary", default: false, run: exportAll}],
+      actions: [...step3d, {label: "Cancel", role: "dismiss"}, {label: "Export fab ZIP", role: "primary", default: false, run: () => save()}],
       onClose() { choice++; settling?.abort(); download.abort(); }});
-    load();
     return d;
   }
 

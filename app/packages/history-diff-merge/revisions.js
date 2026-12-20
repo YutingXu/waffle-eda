@@ -256,11 +256,12 @@ globalThis.WaffleRevisions = (() => {
     return plain(w) && str(w.letter) && w.letter.trim() ? w : null;
   }
   const list = p => Array.isArray(p?.revisions) ? p.revisions.filter(r => plain(r) && str(r.id) && str(r.letter)) : [];
+  const normalizeLetter = letter => clean(letter).toUpperCase();
   function find(p, ref) {
     if (ref == null || ref === "") return null;
     if (plain(ref)) ref = ref.id || ref.letter;
-    const all = list(p), key = String(ref).trim().toUpperCase().replace(/^REV(ISION)?\s*/, "");
-    return all.find(r => r.id === ref) || all.slice().reverse().find(r => r.letter.toUpperCase() === key) || null;
+    const all = list(p), key = normalizeLetter(ref).replace(/^REV(ISION)?\s*/, "");
+    return all.find(r => r.id === ref) || all.slice().reverse().find(r => normalizeLetter(r.letter) === key) || null;
   }
   // A status from a newer Waffle is kept as written and treated as frozen (this build can't tell what it allows).
   const locked = p => { const w = working(p); return !!w && w.status != null && w.status !== "draft"; };
@@ -280,7 +281,7 @@ globalThis.WaffleRevisions = (() => {
   // own frozen copy (project.releaseDescriptors, format-2-model.js), which this build reads as letters only.
   const reserved = p => [...(Array.isArray(p?.releaseDescriptors) ? p.releaseDescriptors : []), ...unavailable(p)].map(r => r?.letter).filter(str);
   const labels = p => [...list(p).map(r => r.letter), working(p)?.letter, ...reserved(p)]
-    .filter(str).map(l => l.trim().toUpperCase()).filter(Boolean);
+    .filter(str).map(normalizeLetter).filter(Boolean);
   const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
   // The next label: the letter after the highest letter (A, B … Y, AA); without letters, the highest number plus one (1, 2, 3
   // → 4, in any order); without either, the last number of the highest label in a pattern such as 1.1 or A-1 plus one
@@ -298,12 +299,11 @@ globalThis.WaffleRevisions = (() => {
     }
     return letterAt(0);
   }
-  function checkLetter(p, letter, except) {
-    const l = clean(letter).toUpperCase();
-    if (l.length > LIMIT.letter && !clean(letter).includes(" ")) fail("Rev " + l + " is longer than " + LIMIT.letter + " characters. Choose a shorter label.");
+  function checkLetter(p, letter) {
+    const l = normalizeLetter(letter);
+    if (l.length > LIMIT.letter && !l.includes(" ")) fail("Rev " + l + " is longer than " + LIMIT.letter + " characters. Choose a shorter label.");
     if (!l || l.length > LIMIT.letter || !/^[A-Z0-9][A-Z0-9.\-]*$/.test(l)) fail("A revision is a short label such as A, B or 2 (letters, digits, '.' or '-').");
-    const taken = list(p).some(r => r.letter.toUpperCase() === l && r !== except) ||
-      reserved(p).some(letter => letter.trim().toUpperCase() === l);
+    const taken = list(p).some(r => normalizeLetter(r.letter) === l) || reserved(p).some(letter => normalizeLetter(letter) === l);
     if (taken) fail("Rev " + l + " already exists. Revisions are never reused; choose the next one (" + nextLetter(p) + ").");
     return l;
   }
@@ -686,7 +686,7 @@ globalThis.WaffleRevisions = (() => {
   }
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
-  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
+  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, list, find, locked, statusLabel, normalizeLetter, nextLetter, letterAt,
     validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, provideDesignFiles, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
