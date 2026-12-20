@@ -64,6 +64,17 @@ require("../support/async-suite.cjs")(async () => {
       if (ops.length && process.env.FIDELITY_TRACE) console.log(directory, JSON.stringify(ops).slice(0, 600));
       assert.deepEqual(ops.map(o => o.target + " " + (o.path || []).join(".") + " " + (o.id || "")), [], directory + ": Start from gives the design back exactly");
       assert.deepEqual(Save.plan(saved, before, restored, manifest, ops), [], directory + ": and a save after it writes nothing else");
+      // Several drafts: park the open draft (a new draft), then open it again: the design is back exactly.
+      if (RV.switchTo) {
+        const q = clone(before);
+        if (!RV.working(q) || RV.locked(q)) RV.newFrom(q, null, {letter: RV.nextLetter(q)});
+        const parked = RV.working(q).letter;
+        RV.newFrom(q, null, {});
+        RV.switchTo(q, parked);
+        const back = clone(q);
+        for (const k of WINDOW) { if (before[k] === undefined) delete back[k]; else back[k] = before[k]; }
+        assert.deepEqual(P.diff(before, back).map(o => o.target + " " + (o.path || []).join(".") + " " + (o.id || "")), [], directory + ": a draft parked and opened again is the design exactly");
+      }
       seen.push(directory);
     } finally { RV.provideDesignFiles(null); }
   }

@@ -510,7 +510,8 @@
       flush:()=>UNDO?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
-      updated(detail){refreshDefs();refresh();
+      // A change read from disk is a change of the design: the release checks keyed to the revision count no longer hold.
+      updated(detail){if(detail?.purpose==="disk")revision++;refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
         if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.
@@ -1180,7 +1181,9 @@
   // A release is a point Undo does not cross (revisions-ui.js): every edit that adds a released revision, whatever made
   // it (Release, a proposal, a merge, a restored version), seals the history, so a released label is never free again.
   const releasedIds=p=>new Set((Array.isArray(p?.revisions)?p.revisions:[]).filter(r=>r&&r.status!=="draft").map(r=>r.id));
-  function sealHistory(){if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
+  // read: changes read from disk are recorded first (as a change with no step of its own), so Undo stops after them and
+  // no later step holds them.
+  function sealHistory(read=false){if(read&&UNDO?.touch){UNDO.touch(project);UNDO.sync(project);}if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
   function edit(fn,label,touched,scope){
     if(globalThis.WaffleRevisions?.guard?.(project))return false;
     const {resume}=clearForEdit(touched);
@@ -1286,7 +1289,20 @@
   }
   // The wire paths and terminals of `items` before an edit, for schWireFinish to prune orphaned junctions along.
   const schSnapshot=(d,items)=>pcb()?[]:globalThis.WaffleWireEdit?.wireSnapshot?.(d,defs,items,b=>view.query(d,defs,b))||[];
-  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
+  // After any whole-design change (a draft opened, Undo or Redo of one, a history restore, a merge, a reload from disk)
+  // the current document may be gone. The other pane's document is shown if it is still there, else the first; tools,
+  // the selection, the document's view and the folder session's active document follow, as when a tab is chosen.
+  function ensureCurrent(){
+    // (A folder project's document that is listed and not loaded yet is still there: it is shown once it is read.)
+    if(docById(current)||!project.documents.length||folder()?.documentWindow?.(Infinity,null).some(d=>d.id===current))return;
+    // (The folder session's active document first: activating a pane paints the tabs and the Projects tree from it.)
+    const other=otherPane();
+    if(other&&docById(other.docId)){folder()?.focus(other.docId);activatePane(other);validatePanes();if(docById(current))return;}
+    const next=project.documents[0].id;
+    folder()?.focus(next);resetTools();current=next;single(null);restoreDocumentView();
+    globalThis.WaffleExtensions?.notify("activeDocumentChanged");navEmit("document");
+  }
+  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();ensureCurrent();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
     if(structure)renderExplorer();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
     // The project's name, in the header and the window title at once (showDirty says nothing when nothing changed).
@@ -3614,7 +3630,7 @@
     // The design's files as a save would leave them (folder-project.js designFiles): a revision's snapshot.
     designFiles:override=>folder()?.designFiles?.(override)||Promise.resolve(null),
     // A release is a point Undo does not cross (revisions-ui.js): a released revision's label is never free again.
-    sealHistory:()=>sealHistory(),
+    sealHistory:o=>sealHistory(!!o?.read),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     // lastInfo: what the status bar was last told; after edit() returned false, why.

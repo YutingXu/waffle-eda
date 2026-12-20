@@ -2,11 +2,15 @@
 // Board revisions in the editor (Project › Revisions…, the status-bar chip, the read-only banner).
 // The model lives in revisions.js (WaffleRevisions); this module is the UI and loads with it.
 //
-//   open(ctx, {view})   the Board revisions dialog: the working revision (notes, Release, New
-//                       revision from…), the frozen revisions (compare, start from, obsolete) and
-//                       the release flow (checks -> outputs -> freeze; a point Undo does not cross)
+//   open(ctx, {view})   the Board revisions dialog: the working revision (label, notes, Release, New draft,
+//                       New revision from…), the revisions (parked drafts: open, compare, release, delete;
+//                       frozen ones: compare, start from, obsolete) and the release flow (checks -> outputs ->
+//                       freeze; a point Undo does not cross)
 //   compareWith(ctx)    Compare with a revision…: picks a revision, opens the visual diff (diff-view.js)
-//   newFrom(ctx)        Start a new revision…  ·  release(ctx)  Release revision…
+//   newFrom(ctx)        Start a new revision… (an open draft is parked)  ·  release(ctx)  Release revision…
+//   switchDraft(ctx, ref) / deleteDraft(ctx, ref)   open or delete a parked draft
+// A new draft, a switch, a release and a delete are refused in a live collaboration session: the frozen chunks are
+// one shared value a session cannot carry past 1 MB (collab-crdt.js), and a switch would replace everyone's design.
 //   blocked(p)          called by WaffleRevisions.guard when an edit hits a released revision
 // No hover pop-ups: everything is a click, a key or a visible line of text (its dialogs opt out of cut-text tooltips).
 globalThis.WaffleRevisionsUI = (() => {
@@ -17,8 +21,35 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.load_failed": "The frozen revisions could not be read: {message}",
     "revisions.unavailable": "Rev {letter} is unavailable: {reason}",
     "revisions.unavailable_row": "Unavailable",
+    "revisions.live": "Leave the live session to start, open, relabel, release or delete a draft: board revisions are not shared in a session, so the others would not have it.",
+    "revisions.new_draft": "New draft",
+    "revisions.new_draft_title": "Park Rev {letter} with its edits and start a new draft from the working design",
+    "revisions.table": "Revisions",
+    "revisions.label": "Label",
+    "revisions.open": "Open",
+    "revisions.open_title": "Open Rev {letter}: Rev {open} is parked with its edits",
+    "revisions.open_only_title": "Open Rev {letter}",
+    "revisions.compare_title": "Compare Rev {letter} with another revision or the open draft",
+    "revisions.compare_prompt": "Compare Rev {letter} with",
+    "revisions.release": "Release…",
+    "revisions.release_title": "Open Rev {letter} and release it",
+    "revisions.delete": "Delete",
+    "revisions.delete_title": "Delete the draft Rev {letter}",
+    "revisions.delete_confirm": "Delete the draft Rev {letter} and its edits?",
+    "revisions.delete_heading": "Delete draft",
+    "revisions.deleted": "Rev {letter} is deleted. Undo brings it back.",
+    "revisions.opened": "Rev {letter} is open. Rev {parked} is parked with its edits.",
+    "revisions.opened_only": "Rev {letter} is open.",
+    "revisions.started": "Rev {letter} is a new draft{from}. Rev {parked} is parked with its edits.",
+    "revisions.parked_count": "{count} parked",
+    "revisions.label_saved": "The draft is Rev {letter} now.",
     "revisions.release_final": "Releasing Rev {letter} cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared. Mark it obsolete to retire it.",
+    "revisions.edit_refused": "This window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed.",
     "revisions.seal_warning": "Applying this releases Rev {letter}, which cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared.",
+    "revisions.checks_stale": "The design changed after the checks ran. Run the checks again before releasing.",
+    "revisions.busy": "The design kept changing while the open draft was being parked. Nothing changed; try again.",
+    "revisions.notes_of": "Notes of Rev {letter}",
+    "revisions.review_first": "Review the changed files first: another window saved documents this window has edits to.",
     "revisions.release_refused": "Rev {letter} was not released: this window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed."
   });
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
@@ -51,12 +82,23 @@ globalThis.WaffleRevisionsUI = (() => {
       sync(true);
       return out;
     };
-    return {live, info, edit, exportFile: ctx?.exportFile || host?.exportFile};
+    // A draft is parked, opened or started from the whole design: a folder project first reads every document and
+    // definition, and the frozen revisions' chunks.
+    const whole = async () => { await host?.requireProjectClosure?.({purpose: "release"}); await host?.requireRevisions?.(); };
+    return {live, info, edit, whole, exportFile: ctx?.exportFile || host?.exportFile};
   }
+  // A live collaboration session refuses starting, opening, releasing or deleting a draft (see the header).
+  const inSession = () => !!G.WaffleCollabLive?.active?.();
+  // What a whole-design change touches: every document, the library and the project's fields.
+  const DESIGN = () => host?.touchedAll;
 
   // ------------------------------------------------------------ status bar chip + banner
+  // The open Board revisions dialog's paint, so that a change from outside (another window's draft followed, a
+  // reload) shows in it at once.
+  let repaintDialog = null;
   function sync(force) {
     if (!hasDOM() || !host) return;
+    if (force) repaintDialog?.();
     const p = host.project?.(), R = RV();
     if (!p || !R) return;
     const w = R.working(p), sig = w ? w.letter + "|" + w.status + "|" + R.list(p).length : "-";
@@ -113,7 +155,8 @@ globalThis.WaffleRevisionsUI = (() => {
   function build(K, ctx, options) {
     document.querySelectorAll("dialog.revisions-dialog").forEach(d => d.close());
     const c = ctxOf(ctx), R = RV();
-    let view = options.view || "overview", shown = view, focusRow = 0, message = "", bad = false, stats = "";
+    // focusAfter: the revision whose row takes the focus at the next paint (after Open or Delete).
+    let view = options.view || "overview", shown = view, focusRow = 0, focusAfter = null, message = "", bad = false, stats = "";
     // The footer status: the last message, else how much the frozen revisions take.
     const line = () => message ? K.statusLine(message, {tone: bad ? "danger" : null}) : stats || null;
     const report = (m, error) => { message = m || ""; bad = !!error; d.update({status: line()}); };
@@ -128,13 +171,14 @@ globalThis.WaffleRevisionsUI = (() => {
     function paint() {
       const p = c.live(), w = R.working(p), revs = R.list(p), st = R.storeStats(p);
       if (shown !== view) { shown = view; message = ""; } // a message belongs to its view
-      const meta = w ? "Working: Rev " + w.letter + " · " + R.statusLabel(w.status) + (w.from ? " · from Rev " + w.from : "") + " · " + plural(revs.length, "frozen revision")
-        : "Revision tracking is off for this project";
+      const parked = revs.filter(r => r.status === "draft").length, frozenCount = revs.length - parked;
+      const meta = w ? "Working: Rev " + w.letter + " · " + R.statusLabel(w.status) + (R.fromLabel(p, w) ? " · from " + R.fromLabel(p, w) : "") + " · " + plural(frozenCount, "frozen revision") +
+        (parked ? " · " + T("revisions.parked_count", {count: parked}) : "") : "Revision tracking is off for this project";
       stats = view === "overview" && revs.length ? plural(revs.length, "revision") + " stored in " + size(st.bytes) + ": each revision keeps only the parts of the design that changed." : "";
       const [body, actions] = view === "release" ? releaseView(p) : w ? overview(p, w, revs) : start(p);
       d.update({body, actions, meta, status: line()});
     }
-    const frozen = (...content) => K.section("Frozen revisions", {}, ...content);
+    const frozen = (...content) => K.section(T("revisions.table"), {}, ...content);
 
     // No revisions yet: what a revision is, the first letter and Start Rev A.
     function start(p) {
@@ -155,8 +199,9 @@ globalThis.WaffleRevisionsUI = (() => {
     function overview(p, w, revs) {
       // The working revision, its actions on its heading row.
       const quiet = (label, fn, title) => K.button(label, {variant: "quiet", size: "sm", run: fn, title});
-      const acts = [w.status === "draft" ? quiet("Release Rev " + w.letter + "…", () => { view = "release"; paint(); })
-        : quiet("New revision from " + w.letter, () => newFrom(ctx, null).then(paint))];
+      const acts = w.status === "draft" ? [quiet("Release Rev " + w.letter + "…", () => { view = "release"; paint(); }),
+        quiet(T("revisions.new_draft"), () => newFrom(ctx, null).then(paint), T("revisions.new_draft_title", {letter: w.letter}))]
+        : [quiet("New revision from " + w.letter, () => newFrom(ctx, null).then(paint))];
       // A working revision saved as released without its frozen copy (by 0.8.0 to 0.8.6): what happened and the way out.
       const lost = w.status !== "draft" && !w.legacy && !R.find(p, w.letter);
       if (revs.length) acts.push(quiet("Compare with a revision…", () => compareWith(ctx)));
@@ -167,19 +212,33 @@ globalThis.WaffleRevisionsUI = (() => {
       notes.value = w.notes || "";
       if (w.status === "draft") notes.onchange = () => run(q => R.setNotes(q, notes.value), "Edit revision notes", () => "Notes saved.", REVISION);
       else notes.readOnly = true;
-      const started = [w.date, w.from ? "from Rev " + w.from : ""].filter(Boolean).join(" · "), status = K.el("span", "ui-prop-value");
+      const started = [w.date, R.fromLabel(p, w) ? "from " + R.fromLabel(p, w) : ""].filter(Boolean).join(" · "), status = K.el("span", "ui-prop-value");
       status.append(chipOf(w.status));
+      // A draft's label can change until it is released.
+      const label = w.status === "draft" && !w.legacy ? K.field({value: w.letter, label: T("revisions.label"), short: true}) : null;
+      if (label) {
+        label.maxLength = 8;
+        // Enter commits the field only (the dialog's default button is Close); the status chip follows the edit.
+        const commit = () => {
+          if (label.value.trim().toUpperCase() === w.letter) return;
+          if (inSession()) { report(T("revisions.live"), true); label.value = w.letter; return; }
+          run(q => R.relabel(q, "working", label.value), "Relabel revision", r => T("revisions.label_saved", {letter: r.letter}), REVISION);
+          sync(true);
+        };
+        label.onchange = commit;
+        label.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); commit(); } };
+      }
       const working = K.section("Rev " + w.letter, {actions: acts, note: w.status === "draft" ? null : "Rev " + w.letter + " is " + R.statusLabel(w.status).toLowerCase() + " and read-only."},
-        K.propRow("Status", status), ...started ? [K.propRow("Started", started, {clip: true})] : [], K.propRow("Notes", notes));
+        ...label ? [K.propRow(T("revisions.label"), label)] : [], K.propRow("Status", status), ...started ? [K.propRow("Started", started, {clip: true})] : [], K.propRow("Notes", notes));
       const away = R.unavailable(p).map(x => K.notice({tone: "warning", text: T("revisions.unavailable", {letter: x.letter ?? "?", reason: x.reason})}));
       return [[...lost ? [K.notice({tone: "warning", text: T("revisions.frozen_copy_lost", {letter: w.letter, status: R.statusLabel(w.status).toLowerCase()})})] : [], ...away,
-        working, frozen(revs.length ? table(revs) : K.empty({text: "Nothing frozen yet. Release Rev " + w.letter + " to freeze it; it then appears here, read-only, with its checks and outputs."}))],
+        working, frozen(...revs.length ? table(revs, w) : [K.empty({text: "Nothing frozen yet. Release Rev " + w.letter + " to freeze it; it then appears here, read-only, with its checks and outputs."})])],
         [{label: "Close", role: "dismiss"}]];
     }
-    function table(revs, p = c.live()) {
+    function table(revs, w, p = c.live()) {
       const t = K.el("table", "ui-table"), head = K.el("tr"), tb = K.el("tbody");
       t.dataset.flush = "";
-      t.setAttribute("role", "grid"); t.setAttribute("aria-label", "Frozen revisions");
+      t.setAttribute("role", "grid"); t.setAttribute("aria-label", T("revisions.table"));
       for (const h of ["Rev", "Status", "Date", "Notes", "Checks", "Stored", ""]) {
         const th = K.el("th", h === "Stored" ? "is-number" : null, h);
         th.scope = "col";
@@ -187,7 +246,9 @@ globalThis.WaffleRevisionsUI = (() => {
       }
       const thead = K.el("thead");
       thead.append(head);
-      revs.slice().reverse().forEach((r, i) => {
+      const ordered = revs.slice().reverse(), landing = ordered.findIndex(r => r.id === focusAfter);
+      if (landing >= 0) focusRow = landing;
+      ordered.forEach((r, i) => {
         const tr = K.el("tr");
         tr.tabIndex = i === focusRow ? 0 : -1;
         tr.setAttribute("aria-selected", String(i === focusRow));
@@ -195,21 +256,37 @@ globalThis.WaffleRevisionsUI = (() => {
         const fails = (r.checks || []).filter(x => x.status === "fail").length, over = (r.overrides || []).length;
         const checks = !r.checks?.length ? "—" : fails ? (over ? plural(over, "override") : plural(fails, "failure")) : "Passed";
         const action = (label, fn, title) => { const b = K.button(label, {size: "sm", run: fn, title}); b.setAttribute("aria-label", title); return b; };
-        const cmp = action("Compare", () => startDiff(ctx, r.id, "working"), "Compare Rev " + r.letter + " with the working design");
-        const from = action("Start from", () => newFrom(ctx, r.id).then(paint), "Start the next revision from Rev " + r.letter);
-        const flip = action(r.status === "obsolete" ? "Reinstate" : "Obsolete", () => run(q => R.setStatus(q, r.id, r.status === "obsolete" ? "released" : "obsolete"),
-          "Mark revision " + r.letter + " " + (r.status === "obsolete" ? "released" : "obsolete"), x => "Rev " + x.letter + " is " + R.statusLabel(x.status).toLowerCase() + ".", [{fields: ["revision", "revisions"]}]),
-          r.status === "obsolete" ? "Mark Rev " + r.letter + " released again" : "Mark Rev " + r.letter + " obsolete");
+        const cmp = action("Compare", () => compareFrom(ctx, r), T("revisions.compare_title", {letter: r.letter}));
         const cell = (content, cls) => { const td = K.el("td", cls); td.append(content); return td; };
         const tools = K.el("span", "ui-row-actions");
         tools.dataset.reveal = "";
-        // A revision whose frozen copy cannot be read keeps its status action only.
+        // A revision whose frozen copy cannot be read keeps only what needs no copy: Delete on a draft, a status on a release.
         const gone = R.unavailable(p).some(x => x.id === r.id);
-        tools.append(...gone ? [] : [cmp, from], flip);
-        tr.append(cell(r.letter), cell(chipOf(r.status)), cell(r.date || ""), cell(r.notes || "—"), cell(checks),
+        if (r.status === "draft") {
+          // A parked draft: open it (the open draft is parked), compare it, release it (it opens first), delete it.
+          // (Opening parks the open draft only when the working revision is a draft.)
+          const open = action(T("revisions.open"), () => switchDraft(ctx, r.id).then(x => { if (x) focusAfter = w.status === "draft" && !w.legacy ? w.id : ordered[i + 1]?.id ?? ordered[i - 1]?.id; paint(); }),
+            w.status === "draft" && !w.legacy ? T("revisions.open_title", {letter: r.letter, open: w.letter}) : T("revisions.open_only_title", {letter: r.letter}));
+          const rel = action(T("revisions.release"), () => switchDraft(ctx, r.id).then(x => { if (x) view = "release"; paint(); }), T("revisions.release_title", {letter: r.letter}));
+          // After a delete, focus goes to the row that took its place (or the one before it).
+          const del = action(T("revisions.delete"), () => deleteDraft(ctx, r.id).then(x => { if (x) focusAfter = ordered[i + 1]?.id ?? ordered[i - 1]?.id ?? null; paint(); }),
+            T("revisions.delete_title", {letter: r.letter}));
+          tools.append(...gone ? [] : [open, cmp, rel], del);
+        } else {
+          const from = action("Start from", () => newFrom(ctx, r.id).then(paint), "Start the next revision from Rev " + r.letter);
+          const flip = action(r.status === "obsolete" ? "Reinstate" : "Obsolete", () => run(q => R.setStatus(q, r.id, r.status === "obsolete" ? "released" : "obsolete"),
+            "Mark revision " + r.letter + " " + (r.status === "obsolete" ? "released" : "obsolete"), x => "Rev " + x.letter + " is " + R.statusLabel(x.status).toLowerCase() + ".", [{fields: ["revision", "revisions"]}]),
+            r.status === "obsolete" ? "Mark Rev " + r.letter + " released again" : "Mark Rev " + r.letter + " obsolete");
+          tools.append(...gone ? [] : [cmp, from], flip);
+        }
+        // The notes take the rest of the row and end in an ellipsis; the cell's title holds the whole note.
+        const note = cell(r.notes || "—", "revisions-notes");
+        if (r.notes) note.title = r.notes;
+        tr.append(cell(r.letter), cell(chipOf(r.status)), cell(r.date || ""), note, cell(checks),
           cell(gone ? T("revisions.unavailable_row") : r.stored ? "+" + size(r.stored.bytes) : "—", "is-number"), cell(tools));
         if (fails && !over) tr.children[4].dataset.state = "error";
-        tr.onfocus = () => { focusRow = i; };
+        // The selected row's notes in full below the table (a cut note's whole text, for the keyboard and touch too).
+        tr.onfocus = () => { focusRow = i; showNotes(r); };
         tr.onkeydown = e => {
           const rows = [...tb.rows];
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -222,13 +299,29 @@ globalThis.WaffleRevisionsUI = (() => {
         tb.append(tr);
       });
       t.append(thead, tb);
-      return t;
+      if (landing >= 0) { focusAfter = null; queueMicrotask(() => tb.rows[landing]?.focus()); }
+      const notesRow = K.el("div", "revisions-row-notes");
+      function showNotes(r) { notesRow.replaceChildren(...r?.notes ? [K.propRow(T("revisions.notes_of", {letter: r.letter}), r.notes)] : []); }
+      showNotes(ordered[focusRow]);
+      return [t, notesRow];
     }
     const chipOf = s => statusBadge(R.statusLabel(s), s);
 
     // ---------------------------------------------------------- release flow
-    const rel = {job: null, variants: "active", outputs: true, overrides: {}, checks: null, busy: false, files: null, folder: ""};
+    // The release state belongs to one draft and to the design its checks ran on (stamp, the editor's revision): opening
+    // another draft starts it again, and an edit after the checks clears them, so a release never records the checks of
+    // another draft or of an earlier design.
+    const rel = {job: null, variants: "active", outputs: true, overrides: {}, checks: null, busy: false, files: null, folder: "", draft: null, stamp: null};
+    const draftKey = w => w ? w.id || "legacy:" + w.letter : null;
+    const stampNow = () => host?.revision?.() ?? null;
+    function releaseFor(p) {
+      const key = draftKey(R.working(p));
+      if (rel.busy) return;
+      if (rel.draft !== key) Object.assign(rel, {overrides: {}, checks: null, files: null, folder: "", draft: key, stamp: null});
+      else if (rel.checks && !rel.files && rel.stamp !== stampNow()) Object.assign(rel, {overrides: {}, checks: null, stamp: null});
+    }
     function releaseView(p) {
+      releaseFor(p);
       const w = R.working(p), letter = w && !w.legacy ? w.letter : R.nextLetter(p);
       const J = G.WaffleOutputJobs;
       const names = J ? [...J.list(p).map(x => x.name), ...J.presets().map(x => x.name)] : ["Generic fab + assembly"];
@@ -286,8 +379,9 @@ globalThis.WaffleRevisionsUI = (() => {
     async function runChecks() {
       rel.busy = true; report("Running the checks…"); paint();
       try {
-        const pre = (await modules()).preflight(c.live(), rel.job, {variants: rel.variants, unsaved: false, git: {available: false}});
-        rel.checks = pre.checks.filter(x => x.id !== "git");
+        const Release = await modules(), key = draftKey(R.working(c.live())), stamp = stampNow();
+        const pre = Release.preflight(c.live(), rel.job, {variants: rel.variants, unsaved: false, git: {available: false}});
+        Object.assign(rel, {checks: pre.checks.filter(x => x.id !== "git"), draft: key, stamp, overrides: rel.draft === key ? rel.overrides : {}});
         const fails = rel.checks.filter(x => x.status === "fail").length;
         report(fails ? plural(fails, "check") + " failed: fix them, or give a reason to release anyway." : "All checks passed.", !!fails);
       } catch (e) { report(e.message, true); }
@@ -301,8 +395,14 @@ globalThis.WaffleRevisionsUI = (() => {
       try { Release = await modules(); }
       catch (e) { report(T("revisions.load_failed", {message: e.message}), true); return; }
       const overrides = Object.entries(rel.overrides).filter(([, r]) => r && r.trim().length >= 3).map(([check, reason]) => ({check, reason: reason.trim()}));
+      // Checks of another draft, or of the design before an edit, are not this release's.
+      if (rel.draft !== draftKey(R.working(c.live())) || rel.stamp !== stampNow()) {
+        Object.assign(rel, {overrides: {}, checks: null, stamp: null});
+        report(T("revisions.checks_stale"), true); paint(); return;
+      }
       const blocking = Release.blocking(rel.checks || [], overrides);
       if (blocking.length) { report("Fix or give a reason for: " + blocking.map(x => x.label).join(", ") + ".", true); return; }
+      if (reviewPending()) { report(T("revisions.review_first"), true); return; }
       rel.busy = true; paint();
       const p = c.live(), stamp = host?.revision?.(), date = new Date(), folder = R.outputsFolder(p, letter);
       let res = null;
@@ -343,6 +443,7 @@ globalThis.WaffleRevisionsUI = (() => {
     }
 
     paint();
+    repaintDialog = () => { if (d.open) paint(); else repaintDialog = null; };
     if (view === "release" && !rel.checks) runChecks();
     // The frozen revisions' chunks, read now so that a revision whose copy is missing or damaged shows as unavailable.
     if (c.live()?.revisions?.length) Promise.resolve(host?.requireRevisions?.()).then(() => { if (d.open) paint(); },
@@ -357,23 +458,62 @@ globalThis.WaffleRevisionsUI = (() => {
     if ((p?.documents || []).some(d => d.pcbDrawing?.pourSignatures || d.pcbDrawing?.sourceFill === true)) await G.WaffleLazy.need("WafflePolygonPour");
     return await host?.savedDocuments?.() || null;
   }
-  async function newFrom(ctx = {}, ref) {
-    const c = ctxOf(ctx), R = RV(), p = c.live(), w = R.working(p);
-    if (ref === undefined) return pick(ctx, "Start a new revision", "Start the next revision from", true, r => newFrom(ctx, r === "working" ? null : r));
-    const src = ref ? R.find(p, ref) : null;
-    // A frozen revision's design is in its chunks, which a folder project reads on demand.
-    if (src) try { await host?.requireRevisions?.(); } catch (e) { c.info(e.message); return null; }
-    let replace = false;
-    if (w?.status === "draft" && !w.legacy) {
-      if (!src) { c.info("Rev " + w.letter + " is still a draft: keep editing it, or release it first."); return null; }
-      if (!G.confirm?.("Rev " + w.letter + " is a draft. Starting from Rev " + src.letter + " replaces the draft's design with Rev " + src.letter + "'s. Undo restores it. Continue?")) return null;
-      replace = true;
+  // The open draft's files as a save would leave them, and the edit that parks it, with no edit landing in between: the
+  // files are planned again if the design changed while they were (an edit then would be missing from the parked draft
+  // and overwritten by the draft opened next), and the action is refused if it keeps changing.
+  // A document another window saved while this one has edits to it waits for review (Use mine, Use disk, Merge): until
+  // then the design is neither this window's nor the folder's, so no draft is parked, opened or released from it.
+  const reviewPending = () => (host?.folderProject?.()?.conflicts?.size ?? 0) > 0;
+  async function parkingEdit(c, parks, make) {
+    if (reviewPending()) throw Object.assign(Error(T("revisions.review_first")), {quiet: true});
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const stamp = host?.revision?.();
+      const saved = parks ? await snapshotReady(c.live()) : null, files = parks ? await host?.designFiles?.() || undefined : undefined;
+      if (host?.revision && host.revision() !== stamp) continue;
+      return make({saved, files});
     }
+    throw Object.assign(Error(T("revisions.busy")), {quiet: true});
+  }
+  // A new draft from the working design or from a revision (ref). An open draft is parked, with its edits.
+  async function newFrom(ctx = {}, ref) {
+    const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
+    if (ref === undefined) return pick(ctx, "Start a new revision", "Start the next revision from", true, r => newFrom(ctx, r === "working" ? null : r));
+    const parks = !!w && !w.legacy && w.status === "draft";
+    if ((parks || ref) && inSession()) { c.info(T("revisions.live")); return null; }
     try {
-      // Starting from a stored revision replaces the whole design with it.
-      const r = c.edit(q => R.newFrom(q, ref, {replaceDraft: replace}), src ? "New revision from " + src.letter : "New revision", src ? host?.touchedAll : REVISION);
-      c.info("Rev " + r.letter + " is a draft" + (r.from ? " from Rev " + r.from : "") + ". Edit away.");
+      await c.whole();
+      const src = ref ? R.find(c.live(), ref) : null;
+      const r = await parkingEdit(c, parks, opts => c.edit(q => R.newFrom(q, ref, opts), src ? "New revision from " + src.letter : "New revision", src || parks ? DESIGN() : REVISION));
+      if (!r) throw Error(T("revisions.edit_refused"));
+      const from = R.fromLabel(c.live(), r) ? " from " + R.fromLabel(c.live(), r) : "";
+      c.info(parks ? T("revisions.started", {letter: r.letter, from, parked: w.letter}) : "Rev " + r.letter + " is a draft" + from + ". Edit away.");
       host?.moduleLoaded?.();
+      return r;
+    } catch (e) { c.info(e.message); return null; }
+  }
+  // Open a parked draft; the open one is parked. One undo step.
+  async function switchDraft(ctx = {}, ref) {
+    const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
+    if (inSession()) { c.info(T("revisions.live")); return null; }
+    try {
+      await c.whole();
+      const target = R.find(c.live(), ref);
+      const r = await parkingEdit(c, !!w && !w.legacy && w.status === "draft", opts => c.edit(q => R.switchTo(q, ref, opts), "Open revision " + (target?.letter || ref), DESIGN()));
+      if (!r) throw Error(T("revisions.edit_refused"));
+      c.info(w?.status === "draft" && !w.legacy ? T("revisions.opened", {letter: r.letter, parked: w.letter}) : T("revisions.opened_only", {letter: r.letter}));
+      host?.moduleLoaded?.();
+      return r;
+    } catch (e) { c.info(e.message); return null; }
+  }
+  // Delete a parked draft, once the builder's confirmation says yes. One undo step.
+  async function deleteDraft(ctx = {}, ref) {
+    const c = ctxOf(ctx), R = RV(), r = R.find(c.live(), ref);
+    if (!r) return null;
+    if (inSession()) { c.info(T("revisions.live")); return null; }
+    if (!await G.WaffleShell.confirm(T("revisions.delete_confirm", {letter: r.letter}), {title: T("revisions.delete_heading"), confirmLabel: T("revisions.delete"), danger: true})) return null;
+    try {
+      c.edit(q => R.remove(q, r.id), "Delete revision " + r.letter, [{fields: ["revisions"]}]);
+      c.info(T("revisions.deleted", {letter: r.letter}));
       return r;
     } catch (e) { c.info(e.message); return null; }
   }
@@ -395,18 +535,23 @@ globalThis.WaffleRevisionsUI = (() => {
   function compareWith(ctx = {}) {
     return pick(ctx, "Compare with a revision", "Compare the working design with", false, r => startDiff(ctx, r, "working"));
   }
+  // Compare one revision with the open draft (or the working design) or another revision.
+  function compareFrom(ctx, r) {
+    return pick(ctx, "Compare with a revision", T("revisions.compare_prompt", {letter: r.letter}), true, other => startDiff(ctx, r.id, other), r.id);
+  }
   function release(ctx = {}) {
     const R = RV(), p = ctxOf(ctx).live(), w = R.working(p);
     if (R.locked(p)) { ctxOf(ctx).info(R.message(p)); return open(ctx); }
     return open(ctx, {view: w ? "release" : "overview"});
   }
   // A small list dialog: choose a frozen revision (and, to start a new revision, the working design).
-  async function pick(ctx, title, prompt, withWorking, done) {
+  // except: a revision the list leaves out (the one being compared).
+  async function pick(ctx, title, prompt, withWorking, done, except) {
     if (!hasDOM()) throw Error("Board revisions need a window.");
     const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
-    const c = ctxOf(ctx), R = RV(), p = c.live(), revs = R.list(p).slice().reverse(), w = R.working(p);
+    const c = ctxOf(ctx), R = RV(), p = c.live(), revs = R.list(p).slice().reverse().filter(r => r.id !== except), w = R.working(p);
     const opts = [];
-    if (withWorking && w && w.status !== "draft") opts.push({id: "working", text: "Rev " + w.letter + " (working, " + R.statusLabel(w.status).toLowerCase() + ")"});
+    if (withWorking && w) opts.push({id: "working", text: "Rev " + w.letter + " (" + (w.status === "draft" ? "open draft" : "working, " + R.statusLabel(w.status).toLowerCase()) + ")"});
     for (const r of revs) opts.push({id: r.id, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
     let d, body, actions, list = null;
     if (!opts.length && !(withWorking && w)) {
@@ -452,5 +597,5 @@ globalThis.WaffleRevisionsUI = (() => {
   // The warning a confirmation shows before an edit that releases these revisions (a proposal, a merge, a restore):
   // the release dialog's own wording (revisions.release_final).
   const sealWarning = letters => T("revisions.seal_warning", {letter: letters.join(", ")});
-  return Object.freeze({open, newFrom, compareWith, release, blocked, sync, sealWarning});
+  return Object.freeze({open, newFrom, switchDraft, deleteDraft, compareWith, release, blocked, sync, sealWarning});
 })();

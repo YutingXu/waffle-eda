@@ -298,6 +298,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           throw new codec.FormatError("read-only-format", "Save " + ref.name + " on its own to upgrade its native format.");
         if (change.deleted) {
           if (ref) {
+            // (A snapshot may leave out a member this window never read: m.omit, folder-project.js designFiles.)
+            if (!base && message.snapshot && (message.omit || []).includes(change.id)) { dropped.push(change.id); continue; }
             if (!base) throw Error("Read " + ref.name + " before removing it.");
             if (change.copyProof && change.copyProof.sha256 !== base.sha256)
               throw Error(ref.name + " has changed on disk. It could not be removed by Undo.");
@@ -650,7 +652,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         // written, every member as it would be written (the edited ones) or as saved (the others), and the manifest as a
         // snapshot holds it (format-2-model.js designManifest). {manifestPath, files: [{path, bytes}], payloads}.
         case "designFiles": {
-          const planned = plan({...m, revisions: null, snapshot: true});
+          const omitted = (m.omit || []).map(id => ({id, deleted: true, put: [], remove: []}));
+          const planned = plan({...m, changes: [...m.changes, ...omitted], revisions: null, snapshot: true});
           const draft = drafts.get(planned.token);
           drafts.delete(planned.token);
           const dropped = new Set(planned.dropped), paths = new Map();
@@ -666,11 +669,15 @@ globalThis.WaffleFolderProjectEngine = (() => {
           for (const row of planned.membership) paths.set(row.id, row.path);
           const physical = file => codec.serializePhysical?.(file) ?? codec.serialize(file);
           const files = [{path: manifest.path, bytes: codec.serialize(model.designManifest(draft.updates.get(manifest.file.header.id)?.file ?? manifest.file))}];
+          // (A member this window has not read: m.unread {path: bytes} when the session has its bytes from elsewhere, a
+          // revision's copy of it, else it says which it needs.)
+          const unread = [];
           for (const [id, path] of paths) {
-            const update = draft.updates.get(id), item = saved.get(id);
-            if (!update && !item) throw Error("Read the whole project before freezing it: " + path + " is not read yet.");
-            files.push({path: update?.path ?? path, bytes: update ? codec.serialize(update.file) : physical(item.file)});
+            const update = draft.updates.get(id), item = saved.get(id), given = !update && !item ? m.unread?.[path] : null;
+            if (!update && !item && !given) { unread.push(path); continue; }
+            files.push({path: update?.path ?? path, bytes: update ? codec.serialize(update.file) : given ? bytesOf({path, ...given}) : physical(item.file)});
           }
+          if (unread.length) return {unread};
           for (const [path, record] of opaque) files.push({path, bytes: bytesOf({path, ...record})});
           const payloads = planned.plan.filter(e => e.data && /^(assets|models)\//.test(e.path)).map(e => ({path: e.path, bytes: bytesOf(e)}));
           return {manifestPath: manifest.path, files, payloads};
