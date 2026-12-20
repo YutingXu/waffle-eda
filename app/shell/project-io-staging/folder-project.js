@@ -1635,9 +1635,18 @@ globalThis.WaffleFolderProject = (() => {
     }
     // The design's files as a save would leave them now (revisions.js: a revision's snapshot): planned, never written.
     async function designFiles(override = {}) {
-      const changes = [...dirty.values()].map(row => captureChange(row)), attachments = [...staged.values()];
-      const message = {changes,attachments,manifest:{...projectSettings(project),...override}};
-      let result = await worker.run("designFiles",message);
+      // Every change as Save All captures it: the pour certification a save computes (captureSavedCopper), and the
+      // compact table edits with the full ones as their fallback.
+      const use = [...dirty.values()], copper = captureSavedCopper(use);
+      const capture = compact => use.map(row => ({...captureChange(row,compact),...copper.get(row.id)?.change}));
+      const attachments = [...staged.values()];
+      let message = {changes:capture(true),attachments,manifest:{...projectSettings(project),...override}}, result;
+      try { result = await worker.run("designFiles",message); }
+      catch (error) {
+        if (!message.changes.some(change => change.tableCells?.length) || !staleTableEdit(error)) throw error;
+        message = {...message,changes:capture(false)};
+        result = await worker.run("designFiles",message);
+      }
       // Members of a kind this build does not know are carried by their saved bytes, read here.
       if (result.missing) {
         const opaque = {};
