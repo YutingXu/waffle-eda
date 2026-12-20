@@ -123,7 +123,7 @@ case $step in
     run "waffle.py --version" python3 native/linux/waffle.py --version
     run "standalone native member recovery" python3 native/tests/folder-transaction/linux-standalone.py
     run "host conformance: Linux backend and browser double" python3 -B native/tests/host-conformance/run.py --only linux,double --require linux,double
-    for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
+    for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
     run "GTK3 native editor startup" xvfb-run -a -s "-screen 0 1440x900x24" python3 native/tests/linux-harness/gdk-startup.py
