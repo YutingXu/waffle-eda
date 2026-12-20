@@ -1515,6 +1515,11 @@ globalThis.WaffleRules = (() => {
     if(core.length<=2)return [[core[0],core[core.length-1]]];
     return core.map((p,n)=>[p,core[(n+1)%core.length]]);
   }
+  // A feature's sides k = 0 .. sideCount(f)-1, from sideA(f,k) to sideB(f,k), read from its core as edges(core)
+  // lists them (a closed ring; a core of one or two points is one segment): a feature keeps no list of them.
+  const sideCount=f=>f.core.length<=2?1:f.core.length;
+  const sideA=(f,k)=>f.core[f.core.length<=2?0:k];
+  const sideB=(f,k)=>{const c=f.core,n=c.length;return n<=2?c[n-1]:c[(k+1)%n];};
   const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
   // Copper wholly inside a drill is measured to the hole wall: bore is the drill radius around
   // boreAxis (the drill centre, or a slot's two centres as A.drillCore gives them; connectivity.js inBore).
@@ -1542,16 +1547,20 @@ globalThis.WaffleRules = (() => {
     if(containsConvex(a.core[0],b.core))return {d:0,at:a.core[0]};
     if(containsConvex(b.core[0],a.core))return {d:0,at:b.core[0]};
     let best=null;const touch=a.radius+b.radius;
-    outer:for(const [p,q] of a.edges)for(const [r,s] of b.edges){
-      const c=closestSegments(p,q,r,s);if(!best||c.d<best.d){best=c;if(c.d<=touch)break outer;}
-    }
+    const na=sideCount(a),nb=sideCount(b);
+    outer:for(let i=0;i<na;i++){const p=sideA(a,i),q=sideB(a,i);for(let j=0;j<nb;j++){
+      const c=closestSegments(p,q,sideA(b,j),sideB(b,j));if(!best||c.d<best.d){best=c;if(c.d<=touch)break outer;}
+    }}
     return {d:Math.max(0,best.d-touch),at:mid(best.pa,best.pb)};
   }
+  // One feature of base's object from its pieces: the first piece's geometry and the box of all of them. A
+  // piece is read for its geometry alone (core, radius, box, and a bore: pieceGap, the pour and certificate
+  // checks), so one made by bare() carries no copy of its object's fields.
   function compound(base,parts){
-    if(parts.length===1)return parts[0];
+    if(parts.length===1)return {...base,...parts[0]};
     const box=[Infinity,Infinity,-Infinity,-Infinity];
     for(const f of parts){box[0]=Math.min(box[0],f.box[0]);box[1]=Math.min(box[1],f.box[1]);box[2]=Math.max(box[2],f.box[2]);box[3]=Math.max(box[3],f.box[3]);}
-    return {...parts[0],box,pieces:parts};
+    return {...base,...parts[0],box,pieces:parts};
   }
   // A mask opening as one feature, without its land's pieces: a custom land's outline (which may be
   // non-convex) as its convex pieces, else its core grown by its radius. null: not a simple polygon.
@@ -1594,9 +1603,10 @@ globalThis.WaffleRules = (() => {
     }
     return nets;
   }
+  const bare=(core,radius)=>feature(null,core,radius);
   function feature(base,core,radius){
     const b=A.bounds(core);
-    return {...base,core,edges:edges(core),radius,box:[b[0]-radius,b[1]-radius,b[2]+radius,b[3]+radius]};
+    return {...base,core,radius,box:[b[0]-radius,b[1]-radius,b[2]+radius,b[3]+radius]};
   }
   function padCore(p,center,angle,expansion=0,mirror=false){
     const L=WaffleResolvedLand, nominal=L.geometry(p);
@@ -1662,12 +1672,12 @@ globalThis.WaffleRules = (() => {
         return parent?points.map(p=>A.world(p,parent)):points;
       };
       const outer=project(exact.contour),holes=exact.cutouts.map(project);
-      const pieces=[...edges(outer).map(core=>feature(base,core,edge)),
-        ...holes.flatMap(loop=>edges(loop).map(core=>feature(base,core,0)))];
+      const pieces=[...edges(outer).map(core=>bare(core,edge)),
+        ...holes.flatMap(loop=>edges(loop).map(core=>bare(core,0)))];
       return {...compound(base,pieces),regions:[{outer,holes}]};
     }
     const pieces=fillPieces(pts);
-    return pieces&&compound(base,pieces.map(piece=>feature(base,piece,radius)));
+    return pieces&&compound(base,pieces.map(piece=>bare(piece,radius)));
   }
   // Distance from segment p-q to a filled polygon (0 when they overlap).
   function polygonDistance(p,q,poly){
@@ -2316,6 +2326,23 @@ globalThis.WaffleRules = (() => {
     const idx={byId,partPinNet,itemsByNet,unassigned,parts,rank,file,update:o=>updateNetIndex(idx,o)};
     return idx;
   }
+  // A polygon's possible thermal targets by its net (polygon-pour.js connectTarget takes a same-net pad or
+  // via only): the vias, pads and parts on the net, a part by its pin nets or by the own net of a footprint
+  // pad it names no net for, in board order. index: itemNetIndex(doc).
+  function thermalTargets(doc,defs,index){
+    const byNet=new Map();let padNets=null;
+    return net=>{
+      let list=byNet.get(net);if(list)return list;
+      if(!padNets){
+        padNets=new Map();
+        for(const part of index.parts)for(const p of A.placedFootprint(defs,part,doc)?.pads||[])
+          if(p.net&&!(part.pinNets&&own(part.pinNets,p.number)))(padNets.get(p.net)||padNets.set(p.net,new Set()).get(p.net)).add(part);
+      }
+      const set=new Set(index.itemsByNet.get(net));for(const part of padNets.get(net)||[])set.add(part);
+      list=[...set].filter(i=>i.kind==="via"||i.kind==="pad"||i.kind==="part").sort((a,b)=>index.rank.get(a.id)-index.rank.get(b.id));
+      byNet.set(net,list);return list;
+    };
+  }
   function violationNets(v,index,compiled,xsignals){
     if(!v)return [];
     if(v.net&&!v.xSignal&&!v.otherId&&!v.subject?.nets&&v.what!=="Intra-pair skew"&&v.what!=="Phase skew"){
@@ -2719,11 +2746,26 @@ globalThis.WaffleRules = (() => {
         const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
         else if(checked.state!=="current")notes.push("Thermal relief checks are waiting for copper verification.");
-        else for(const t of P.thermals(doc,defs,{project:options.project,compiled})){
-          const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
-          if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
-            detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
+        else{
+          // Polygon by polygon, each with the objects that can be its targets (thermalTargets): a pass costs
+          // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
+          // these; options.thermalsBy (a Map): each checked polygon's findings.
+          const regions=new Map(),only=options.thermalPolygons;let cx=null;
+          for(const g of doc.pcbDrawing.pours)if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
+          const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
+          // (in pour order, as thermals() walks the board's polygons)
+          const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
+          for(const [,polygon] of order){
+            const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
+            for(const t of P.thermals(view,defs,{project:options.project,compiled,connect:cx??=P.connectContext(doc,defs,{project:options.project,compiled})})){
+              const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
+              if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
+                detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
+            }
+            options.thermalsBy?.set(polygon.id,violations.slice(start));
+          }
         }
+        if(options.thermalsBy)options.thermalsBy.state=checked.state;
       }
     }
     // All matched paths in this pass use the same per-net copper and pad graphs.
@@ -4807,7 +4849,7 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

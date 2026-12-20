@@ -79,7 +79,7 @@ globalThis.WaffleForeignDrafts = (() => {
       const originals = new Map(checked.members.filter(row => row.kind === "source").map(row => [row.path,files.get(row.path)]));
       const hashes = new Map(checked.members.map(row => [row.path,row.physicalSha256]));
       const rows = [...checked.files].map(([id,bytes]) => ({id,bytes,hash:hashes.get(id) ?? codec.sha256(bytes)}));
-      return {rows,version:checked.version,indexes,originals};
+      return {rows,version:checked.version,indexes,originals,notes:retained.notes};
     } finally {
       signal?.removeEventListener("abort",cancel);
       job.close();
@@ -99,7 +99,7 @@ globalThis.WaffleForeignDrafts = (() => {
       timing?.ready();
       await scopes().write(scope,meta.id,record.head?.stamp,header,next.rows.filter(r => old.get(r.id) !== r.hash));
       record.head = header; record.revision = revision; record.model = model;
-      record.bindings=next.indexes; record.originals=next.originals;
+      record.bindings=next.indexes; record.originals=next.originals; record.notes=next.notes;
       outcome = "completed";
       return true;
     } catch (error) {
@@ -118,6 +118,11 @@ globalThis.WaffleForeignDrafts = (() => {
       // Capture the original projection before installing the editable project. Later
       // captures and first Save retain this proof even if a track or its copper changes.
       source.residuals = record.bindings.get(id).metadata.residuals || [];
+      // A binding too large to keep leaves its exact values out (import-sidecars.js prepareSteps): the report says so.
+      if (record.notes.length) {
+        source.report.notes = [...(source.report.notes || []),...record.notes];
+        for (const note of record.notes) G.WaffleNavHost.info(note);
+      }
       // The binding now holds the import's precision rows (import-sidecars.js exportProvenance reads them there).
       delete source.provenance.precision;
       return record.head.stamp;
