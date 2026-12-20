@@ -643,16 +643,15 @@ globalThis.WaffleProposal = (() => {
   }
   function applyV1(p, proposal, transform, touch) {
     const checked = inspectV1(proposal, p);
-    // Group geometry updates so a single proposed transform moves wire endpoints once.
-    const updates = new Map();
-    for (const {d, i, row} of checked) { if (!updates.has(i)) updates.set(i, {d, props: {}}); updates.get(i).props[row.field] = row.after; }
-    for (const [i, {d, props}] of updates) {
-      if (["x", "y", "angle"].some(k => k in props)) {
-        if (!transform) fail("This host cannot apply proposed geometry.");
-        const moved = transform(d, i, props);
-        touch?.(d, moved); // An older host's transform may not identify its connected wires.
-      } else { Object.assign(i, props); touch?.(d, [i]); }
+    // The components of a document take their places together, so wires between them and their nets are judged once.
+    const poses = new Map();
+    for (const {d, i, row: {field, after}} of checked) {
+      if (!["x", "y", "angle"].includes(field)) { i[field] = after; touch?.(d, [i]); continue; }
+      const list = poses.get(d) || poses.set(d, new Map()).get(d);
+      list.set(i.id, {...list.get(i.id), [field]: after});
     }
+    if (poses.size && !transform) fail("This host cannot apply proposed geometry.");
+    for (const [d, list] of poses) touch?.(d, transform(d, list));
     return checked.length;
   }
 
@@ -660,7 +659,7 @@ globalThis.WaffleProposal = (() => {
   // project binding and the applicable live guards are rechecked against the live project,
   // the proposal is first applied to a copy that must pass `validate`, then applied to `p`
   // inside `edit` (one undo step) and validated again.
-  // options: {select, validate(project), edit(fn), transform(doc, item, props), trial: false | copy(p), designators: false (see check)}
+  // options: {select, validate(project), edit(fn), transform(doc, poses: Map id → {x, y, angle}) → the items it changed, trial: false | copy(p), designators: false (see check)}
   function applyChecked(p, proposal, options = {}) {
     const {select, validate, edit = fn => fn(), transform} = options;
     const v1 = proposal?.version === 1;

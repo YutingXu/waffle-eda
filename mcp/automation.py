@@ -3189,7 +3189,7 @@ class Automation:
         if proposal.get("format2_base") != self.server.folder.proposal_base():
             raise ToolError("The proposal's saved folder base changed. Review a fresh proposal.", "stale_source")
         result = refused(self.js("apply_proposal", {"write": write, "offset": a.get("offset", 0), "limit": a.get("limit", 50)}, data,
-                                 modules=("folder-save-mcp",))[0])
+                                 modules=("folder-save-mcp",) + (("pcb-edit", "sch-place") if write else ()))[0])
         if write:
             return dict(self.finish("apply_proposal", a, {"proposal_sha256":digest}), proposal_sha256=digest, verification=verification())
         return dict(result, mode="plan", proposal_sha256=digest, source_sha256=self.loaded[0], verification=verification())

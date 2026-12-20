@@ -7,7 +7,10 @@ const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "source-file", "format-2-codec", "sch-objects", "sch-harness", "hierarchy", "pcb-appearance", "stackup", "viastack",
   "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "pcb-list", "rules", "project-rules", "note-fields", "calculation-intent", "calculation-core",
   "query-fields", "calculators", "calculation-helpers", "calculation-records", "calculation-graph", "calculation-design", "calculations", "numeric-fields",
-  "legacy-command-contract", "commands-headless", "erc", "proposal", "atrium-api"]);
+  "legacy-command-contract", "commands-headless", "erc", "proposal", "atrium-api", "ai"]);
+let AI;
+globalThis.WaffleButter = {register: (feature, commands) => { AI = commands; }};
+load(["ai-service"]);
 const A = Waffle, S = WaffleSchObjects, N = WaffleNumericFields, E = WafflePCBEdit, G = 2.54;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 let checks = 0;
@@ -221,6 +224,38 @@ async function transactions() {
   });
 }
 
+// ------------------------------------------------------------------ an AI proposal goes to the same writer
+async function proposals() {
+  const suggest = (s, field, value) => {
+    const live = JSON.stringify(s.p), {ops} = AI.draft({componentId: "a", field, value}, {project: s.p, selection: ["a"], documentId: s.sch.id});
+    assert.equal(JSON.stringify(s.p), live, "a draft changes nothing");
+    return WaffleProposal.apply(s.p, WaffleProposal.guarded(s.p, "butter.ai.draft", ops));
+  };
+  const version1 = changes => s => {
+    const proposal = {format: "atrium-ai", version: 1, project: s.p.name, changes: changes(s)};
+    WaffleAI.apply({project: s.p, defs: s.defs, edit: fn => fn()}, proposal);
+  };
+  const change = (s, id, field, after) => ({document: s.sch.id, id, field, before: s.at(id)[field], after});
+  for (const [key, value] of [["x", 5 * G], ["y", 14 * G], ["angle", 90]]) for (const [route, run] of [["draft", s => suggest(s, key, value)], ["proposal", version1(s => [change(s, "a", key, value)])]])
+    await check(["AI", route, key, value].join(" · "), () => {
+      const s = sheetOf(between.map(i => i.id === "a" ? {angle: 0, ...i} : i)), before = nets(s);
+      run(s);
+      assert.ok(Math.abs(s.sch.items.find(i => i.id === "a")[key] - value) < 1e-6);
+      assert.ok(A.sameGroups(before, nets(s)), "the nets changed");
+    });
+  for (const [route, run] of [["draft", s => suggest(s, "y", 20 * G)], ["proposal", version1(s => [change(s, "a", "y", 20 * G)])]]) await check("AI · " + route + " · refused", () => {
+    const {items} = SHEETS["onto another net"], s = sheetOf(items);
+    assert.throws(() => run(s), /would be joined/);
+    assert.deepEqual(s.sch.items, items);
+  });
+  await check("AI · several parts are judged together", () => {
+    const s = sheetOf([part("a", 10, 10), part("c", 10, 12), wire("w", [12, 10], [12, 12])]), before = nets(s);
+    version1(s => ["a", "c"].map(id => change(s, id, "y", s.at(id).y + 2 * G)))(s);
+    assert.deepEqual([s.at("a").y, s.at("c").y].map(y => Math.round(y / G * 1e6) / 1e6), [12, 14]);
+    assert.ok(A.sameGroups(before, nets(s)));
+  });
+}
+
 // ------------------------------------------------------------------ issue 631: the API's layer is a flip
 async function sides() {
   const board = (items = [part("r", 4, 4, {angle: 90})]) => {
@@ -258,7 +293,7 @@ async function sides() {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  await sameSheet(); await several(); await angles(); await transactions(); await sides();
+  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await sides();
   for (const f of failed) console.error("FAIL " + f);
   assert.equal(failed.length, 0, failed.length + " of " + checks + " checks failed");
   console.log("PASS typed-poses: " + checks + " checks, one sheet from every route");
