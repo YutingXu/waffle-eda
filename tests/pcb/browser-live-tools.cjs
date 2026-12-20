@@ -339,6 +339,28 @@ module.exports = async function liveTools(browser) {
       assert.deepEqual(await page.evaluate(() => __sent), [[4, 5], [5, 0]], "the route, then the command on the refreshed project");
     } finally { await page.evaluate(() => { globalThis.WaffleProjectWindowClient = __client; }); }
   });
+  await check("Via on a silkscreen layer says which layer it changed to; on a sheet it asks for a board", async () => {
+    await setup(BOARD); await page.evaluate(() => WaffleNavHost.setLayer("Silk")); await act("via"); assert.match(await status(), /^Vias go on copper: the layer is now Top/); assert.equal(await tool(), "via");
+    await setup([], [], "schematic"); await act("via"); assert.match(await status(), /^Open a board layout first/); assert.equal(await tool(), "select");
+  });
+  await check("a rubber stamp keeps how it was mirrored and turned for the next copy", async () => {
+    await setup([part("a", "J1", 10, 10)], ["a"], "schematic"); await act("copy"); await act("rubber-stamp", 200); await move([20, 12]); await key("x");
+    await click([20, 12]); await click([30, 12]); await click([40, 12]); await key("Escape");
+    const made = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part" && i.id !== "a").map(({id, ref, x, y, link, ...i}) => JSON.stringify(i)));
+    assert.equal(made.length, 3); assert.equal(new Set(made).size, 1, made.join(" ")); assert.match(made[0], /"mirror(?:ed)?":true/, "control: " + made[0]);
+  });
+  await check("L while a schematic move is held does not start the net label", async () => {
+    await setup([part("a", "J1", 10, 10)], ["a"], "schematic"); await act("move-selection", 200); if (await tool() === "pick-point") await click([10, 10]); await move([14, 12]);
+    assert.ok(await live()); await key("l"); assert.ok(await live(), "the move goes on"); assert.equal(await tool(), "select"); await key("Escape");
+  });
+  await check("Delete with the keyboard in a panel leaves the picked panel tab", async () => {
+    await setup([VIA]); await page.evaluate(() => WaffleLazy.need(["WafflePanel", "WafflePanelUI"]));
+    const at0 = await page.evaluate(() => { const h = WaffleNavHost, p = h.project(), doc = WafflePanel.create(p, {cols:2}); p.documents.push(doc); h.selectDocument(doc.id); h.view().fit(doc, h.defs(), "all"); h.redraw();
+      const t = WafflePanel.layout(p, doc).tabs[0].rect; return [(t[0] + t[2]) / 2, (t[1] + t[3]) / 2]; });
+    await wait(200); const tabs = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().panel.tabs)), before = await tabs();
+    await click(at0); await page.evaluate(() => { const b = document.querySelector('[data-dock-panel] button'); b.focus(); }); await key("Delete"); assert.equal(await tabs(), before, "the key is the panel's");
+    await page.evaluate(() => WaffleNavHost.canvas().focus()); await key("Delete"); assert.notEqual(await tabs(), before, "control: on the drawing it removes the tab");
+  });
   for (const t of ["via", "route"]) await check("the net typed for " + t + " goes with the tool", async () => {
     await setup([{...VIA, net:""}]); await act(t, 200);
     const net = page.locator('#inspector [aria-label="Net"]').first(); await net.fill("GND"); await net.press("Enter"); await wait(120);

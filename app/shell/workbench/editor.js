@@ -2421,7 +2421,12 @@
     case "route-diffpair":
       if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(!ensureCopperLayer())break;
-      setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":if(pcb()&&ensureCopperLayer())setTool(a);break;
+      setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":{
+      if(doc().kind==="schematic"){info("Open a board layout first.");break;}
+      const was=layer;
+      if(!pcb()||ensureCopperLayer())setTool(a);
+      if(layer!==was)info("Vias go on copper: the layer is now "+WafflePCBAppearance.name(layer)+". Escape returns to Select.");
+      break;}
     case "rotate":executeKey("rotate-cw");break;
     case "align-left":case "align-right":case "align-top":case "align-bottom":case "align-hcenter":case "align-vcenter":
     case "distribute-h":case "distribute-v":case "align-grid":case "make-row":case "make-column":alignCommand(a);break;

@@ -373,7 +373,7 @@ globalThis.WaffleKeymap = (() => {
     ["layer-mode","Cycle single-layer view","View",{when:"pcb"}],["unrouted","Show unrouted connections","View"],
     ["insert-palette","Insert or search…","Place",{palette:"insert"}],
     ["command-palette","Show all commands (quick search)","View",{inForms:true,short:"Quick search",palette:"command"}],
-    ["goto-object","Jump to object…","View",{short:"Object",palette:"@"}],["goto-location","Jump to location…","View",{short:"Location",palette:":"}],
+    ["goto-object","Jump to object…","View",{short:"Object",palette:"@"}],["goto-location","Jump to location…","View",{short:"Location",palette:":"}],["command-bar","Coordinate entry (x X Y, ix, iy)…","Edit",{short:"Coordinate entry"}],
     ["net-colours","Net colour override","View",{when:"pcb"}],
     ["cross-probe","Cross probe to the other document","Tools"],["cross-select","Cross select mode","Tools"],["context-menu","Object context menu","Edit"],
     ["select-net","Select net","Edit"],["highlight-net","Highlight net","View"],["net-properties","Net properties","View"],["delete-net-copper","Delete net copper (un-route net)","Routing",{when:"pcb",edits:"document"}],
@@ -516,7 +516,7 @@ globalThis.WaffleKeymap = (() => {
     ["Shift+PageUp","zoom-in-pointer","!pcb"],["Shift+PageDown","zoom-out-pointer","!pcb"],
     ["Shift+PageUp","zoom-in-pointer-fine","pcb"],["Shift+PageDown","zoom-out-pointer-fine","pcb"],
     ["L","flip-side","pcb && (carrying || view3d && selection)"],["L","view-config","pcb && !placing && !carrying && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
-    ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing"],
+    ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing && !dragging && !sticky"],
     ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],
     // ---- Altium chord pass (the Waffle Classic preset, keymap-presets.js, keeps the table from before it)
     // Reports: R M measure distance, R P measure primitives, R S measure selected objects, R B bill of materials.
