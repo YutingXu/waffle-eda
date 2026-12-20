@@ -45,10 +45,9 @@ WaffleNavCommon.ready(host => {
     if (!onCanvas(e) || (e.ctrlKey && e.button === 0) || host.tool() !== "select") return;
     const {clientX, clientY, target: returnFocus} = e, request = ++menuRequest;
     let hit = host.hit(returnFocus, clientX, clientY);
-    const own = hit?.item && hit.doc.id === host.currentId(), ids = own && host.picked(hit.item);
-    if (own && !ids.length) hit = {...hit, item:null};
-    else if (own && !host.selection().includes(hit.item.id))
-      host.select(ids, hit.item.id, {afterMenu:!!globalThis.WaffleCrossProbe && !!globalThis.WaffleContextMenu});
+    if (hit?.item && hit.doc.id === host.currentId()) hit = {...hit, item:host.pickAt(hit.point)};
+    if (hit?.item && hit.doc.id === host.currentId() && !host.selection().includes(hit.item.id))
+      host.select(host.picked(hit.item), hit.item.id, {afterMenu:!!globalThis.WaffleCrossProbe && !!globalThis.WaffleContextMenu});
     use(hit, X => X.openMenu(clientX, clientY, {
       target: hit?.item ? X.targetAt(hit.doc, host.defs(), hit.item, hit.point) : null,
       returnFocus, hit, clientX, clientY, pointer:true

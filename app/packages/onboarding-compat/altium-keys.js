@@ -232,7 +232,7 @@ globalThis.WaffleAltiumKeys = (() => {
     for (;;) {
       const p = await host.pickPoint(n ? "Deleted " + n + ". Click the next object to delete; Escape or right-click ends." : "Delete: click the objects to delete. Escape or right-click ends.");
       if (!p) {if (n) host.info("Deleted " + n + " object" + (n === 1 ? "" : "s") + ". Undo restores them."); return n;}
-      const ids = host.picked(host.hitAt(raw(p)));
+      const ids = host.picked(host.pickAt(raw(p)));
       if (!ids.length) continue;
       const before = host.doc().items.length;
       host.select(ids); host.act("delete");
@@ -314,7 +314,7 @@ globalThis.WaffleAltiumKeys = (() => {
     let item;
     if (sel) {host.select(ids); item = host.doc().items.find(i => ids.includes(i.id));}
     else {
-      item = host.hitAt(raw(p)); const ids = host.picked(item);
+      item = host.pickAt(raw(p)); const ids = host.picked(item);
       if (!ids.length) {host.info("Nothing to drag there."); return;}
       if (!host.selection().includes(item.id)) host.select(ids, item.id);
     }
@@ -325,8 +325,8 @@ globalThis.WaffleAltiumKeys = (() => {
   }
   // Double-click a board object: select it and edit it in the Properties panel.
   function boardProperties() {
-    const p = host.pointer(), hit = p && host.hitAt(p);
-    if (!hit || !host.selectable(hit)) return;
+    const p = host.pointer(), hit = p && host.pickAt(p);
+    if (!hit) return;
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select([hit.id], hit.id);
     // (Properties follows a selection in the frame: brought up to date now, to take the focus.)

@@ -1413,11 +1413,15 @@
   function selectable(i,opts=lineOpts()){return view.selectable(i,doc(),opts,defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   // What picking these objects selects: each with its whole union and group, less what the filter or a hidden layer
   // keeps out. Every route that picks by place asks it; navHost.select takes the ids as given.
-  function picked(items){
-    const opts=lineOpts(),hits=[].concat(items??[]).filter(i=>selectable(i,opts));
+  // allowed: what may be picked, where the 2D view does not decide it (the 3D view has layers of its own).
+  function picked(items,allowed){
+    const opts=lineOpts(),may=allowed||(i=>selectable(i,opts)),hits=[].concat(items??[]).filter(i=>may(i));
     if(!pcbEdit||!hits.some(i=>i.groupId||i.unionId))return hits.map(i=>i.id);
     return pcbEdit.mates(doc(),hits).filter(i=>may(i)).map(i=>i.id);
   }
+  // The object a pick at p takes: one the filter keeps out never hides what is under it.
+  const pickOpts=()=>({...lineOpts(),only:i=>!pcbEdit||pcbEdit.selectable(i)});
+  const pickAt=p=>view.hit(doc(),defs,p,pickOpts());
   function pruneSelection(){const opts=lineOpts();assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i,opts)).map(i=>i.id),selected,true);}
   // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
   // journal's index waits for the edit, so a caller there looks them up before it: nudgeSelection.)
@@ -2484,7 +2488,7 @@
       drag={kind:"text",id:e.pointerId,t,item:t.item,start:s,origin:p,before:null};return;
     }
     // A finger that starts on any selected object under it moves the selection (docs/design-system.md, Touch).
-    let hit=onGrip?selectedWire:e.pointerType==="touch"&&selectedIds.size?(l=>l.find(i=>selectedIds.has(i.id))||l[0])(hitList(view,doc(),p,lineOpts())):view.hit(doc(),defs,p,lineOpts());const ids=onGrip?[hit.id]:picked(hit);if(!ids.length)hit=null;
+    let hit=onGrip?selectedWire:e.pointerType==="touch"&&selectedIds.size?(l=>l.find(i=>selectedIds.has(i.id))||l[0])(hitList(view,doc(),p,pickOpts())):pickAt(p);const ids=onGrip?[hit.id]:picked(hit);if(!ids.length)hit=null;
     if(!hit){
       if(!e.shiftKey&&clearHighlight())info("Net highlight cleared.");
       const previous=new Set(selectedIds);
@@ -2945,7 +2949,7 @@
     c.addEventListener("dblclick",e=>{if(!mine()||tool!=="select")return;const p=view.screenToWorld(screen(e));
       // Altium: double-click a board object to edit it in Properties (Ctrl/⌘+double-click cross-probes).
       if(e.ctrlKey||e.metaKey)return;
-      if(pcb()){if(view.hit(doc(),defs,p,lineOpts())){pointer=p;act("board-properties");e.preventDefault();}return;}if(globalThis.WaffleSchObjects?.dblclick(view.hit(doc(),defs,p,lineOpts()),p,schCtx()))e.preventDefault();});
+      if(pcb()){if(pickAt(p)){pointer=p;act("board-properties");e.preventDefault();}return;}if(globalThis.WaffleSchObjects?.dblclick(pickAt(p),p,schCtx()))e.preventDefault();});
     c.addEventListener("focus",()=>{if(!mine())activatePane(pane());fitRevealed();});
   }
   let space=false; // the key that started Pan while held, until it is released
@@ -3093,7 +3097,7 @@
       case "nudge":nudgeSelection((view.flipped?.()?-1:1)*param[0]*doc().grid,param[1]*doc().grid);return;
       case "place-at-pointer":{
         pointer=param??pointerHere();clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));return;}
-      case "select-at-pointer":assignSelection(picked(view.hit(doc(),defs,pointerHere(),lineOpts())));chromeLater("selection");draw();return;
+      case "select-at-pointer":assignSelection(picked(pickAt(pointerHere())));chromeLater("selection");draw();return;
       case "tool-properties":{
         if(!pcb()&&globalThis.WaffleSchPlace?.popover(placeCtx()))return;
         globalThis.WaffleWorkbench?.revealPanel?.("properties");syncTools();
@@ -3402,7 +3406,7 @@
     isStarter:()=>starter,setPref(k,v){if(k==="pcb.trackWidth"){if(!routeWidthSet&&v>0)routeWidth=+v;return true;}v=!!v;if(k==="routing.liveReturnPath"){globalThis.WaffleNavCommon?.setChecked?.("return-path-live",v);if(v&&routeSession&&!globalThis.WaffleReturnPath)WaffleLazy.need("WaffleReturnPath").then(()=>draw(),()=>{});else draw();return true;}if(k==="schematic.hopOvers"){const d=doc();if(d?.kind==="schematic"&&!!d.hopOvers!==v)edit(()=>{if(v)d.hopOvers=true;else delete d.hopOvers;},undefined,[{doc:d,items:[],fields:["hopOvers"]}]);return true;}if(k==="pcb.rerouteOnDrag")dragPrefs.enabled=v;else if(k==="pcb.smartGuides")smartGuides=v;else if(k==="pcb.designatorsFollow")designatorFollow=v;else if(k==="pcb.showRatsnest"){if(showUnrouted!==v){showUnrouted=v;inspect();draw();navEmit("unrouted");}}else if(k==="pcb.hud"){if(pcbEdit?.state&&!!pcbEdit.state.hud!==v)pcbEdit.act("hud");}else return false;syncTools();return true;},
     highlight:()=>highlight,highlightMembers:schematicHighlight,highlightSelected:()=>!!highlight&&highlightSelectionVersion===selectionVersion,setHighlight,clearHighlight:()=>clearHighlight(),
     // altium-keys.js: point picks, hit tests in world coordinates and the live router's presets.
-    pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()),picked,
+    pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()),picked,pickAt,
     selectableItems:()=>doc().items.filter(i=>selectable(i)),beginStickyMove,drag:()=>drag,dragPreview:()=>dragPreview,setLayer:v=>setActiveLayer(v),
     routeTool:()=>routeSession?{presets:()=>routeSession?.presets?.()||null,state:()=>routeSession?.state||{},
       refresh(){routePointer=null;draw();},
@@ -3414,7 +3418,7 @@
     hit(c,x,y,all){
       const p=panes.find(q=>q.canvas===c);if(!p?.view)return null;
       const b=c.getBoundingClientRect(),pt=p.view.screenToWorld([x-b.left,y-b.top]),d=p===activePane?doc():docById(p.docId);if(!d)return null;
-      const o=p===activePane?lineOpts():{hidden:p.state.hidden,layer:p.state.layer,layerMode:p.state.layerMode};
+      const o=p===activePane?(all?pickOpts:lineOpts)():{hidden:p.state.hidden,layer:p.state.layer,layerMode:p.state.layerMode};
       // all: every object under the point, topmost first (touch taps cycle through them).
       if(all)return hitList(p.view,d,pt,o);
       return {doc:d,item:p.view.hit(d,defs,pt,o),point:pt,pane:paneInfo(p)};

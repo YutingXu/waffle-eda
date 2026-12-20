@@ -2617,7 +2617,8 @@ globalThis.WaffleCanvas = (() => {
         J.strong=doc.kind==="pcb"&&(i.kind==="part"?priority>0:ownLayer===current||ownLayer==="Multi"||hitLayer===current||hitLayer==="Multi");
         return J;
       }
-      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts)); // skip: ids already offered (touch cycling)
+      // skip: ids already offered (touch cycling). only: what may be hit, such as what the selection filter lets through.
+      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts))&&(!opts.only||opts.only(i));
       // The best single hit on a board, judging the fewest objects: each object's best possible rank (its
       // layer's, or its openings') and least possible distance (to its box, less a pixel) are known before
       // it is judged, so the objects are judged best first and those that cannot beat the best found are
