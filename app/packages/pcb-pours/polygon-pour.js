@@ -11336,6 +11336,9 @@ globalThis.WafflePolygonPour=(()=>{
     return !!fields&&before.kind===after.kind&&(before.kind!=="track"||!(before.points?.length>64||after.points?.length>64))&&sameObj(before,after,fields);
   }
   function forgetTilePreview(){
+    // The tile engine's sessions go with the page's state: nothing reads them until the next build.
+    // (No reply is awaited: the worker answers a message without an id to no one.)
+    if(tiles.worker)tiles.worker.postMessage({op:"clear"});else tiles.engine?.clear();
     tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;
     if(clearPatches())live.host?.redraw?.();
   }
