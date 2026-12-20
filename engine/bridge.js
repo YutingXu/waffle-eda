@@ -1,7 +1,7 @@
 // The standalone kernel instance is also serialised into the pour workers. All its dependencies
 // travel with the selected module, so workers need no fetch or filesystem access.
 function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
-  const stats = {calls: 0, fallbacks: 0};
+  const stats = {calls: 0, fallbacks: 0, retired: 0};
   let api = null, memory = null, compiled = null, failure = null, ready = null;
 
   function decode(text) {
@@ -54,14 +54,16 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // Size caps (the module checks them again): beyond these the JS fallback runs.
   const EMPTY = new Int32Array(0);
-  const LARGE_POUR_MAX_RETAINED = 256 * 1024 * 1024;
+  const RETAINED_MAX = 32 * 1024 * 1024;
 
-  // Releasing an oversized backing avoids pinning hundreds of MB after heavy pours (both
-  // refused and completed) and leaves room for the JS fallback. An instance cannot shrink
-  // its linear memory, but its compiled module can start a fresh one.
-  function retireLargePour() {
-    if (memory.buffer.byteLength < LARGE_POUR_MAX_RETAINED) return;
-    api = memory = null;
+  // An instance cannot shrink its linear memory, but its compiled module can start a fresh one. After
+  // a pour solve or a large broad phase (refused or completed) that left more than RETAINED_MAX, the
+  // next call starts a fresh instance, so the thread does not keep the memory of its largest solve
+  // (AFC v4: 156 MiB on the page after Repour All), and the JS fallback has room. Nothing reads the
+  // old memory afterwards: every view over it is made within one call and every result is a copy.
+  function retire() {
+    if (memory.buffer.byteLength <= RETAINED_MAX) return;
+    api = memory = null; stats.retired++;
     try { accept(new WebAssembly.Instance(compiled, {}), compiled); }
     catch (error) {
       compiled = null;
@@ -152,6 +154,8 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       return out;
     } catch (error) {
       return refuse(error);
+    } finally {
+      if (memory) retire();
     }
   }
   const gridPairs = (boxes, size, reach, split, owner) =>
@@ -286,7 +290,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       return refuse(error);
     } finally {
       // All returned arrays own their bytes. A trap already dropped the instance.
-      if (memory) retireLargePour();
+      if (memory) retire();
     }
   }
 
@@ -294,6 +298,8 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
     JSON.stringify(kind) + "," + JSON.stringify(base64) + ");\n" : "";
   return Object.freeze({
     get available() { return !!api; },
+    // The bytes of the instance's linear memory now (0 without one).
+    get memoryBytes() { return memory ? memory.buffer.byteLength : 0; },
     get components() { return !!api?.pour_component; },
     componentWords: MAX_POUR_VALUES,
     get failure() { return failure ? String(failure.message || failure) : null; },
