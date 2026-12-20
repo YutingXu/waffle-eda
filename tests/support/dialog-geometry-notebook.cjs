@@ -44,19 +44,21 @@ function cases(page) {
   }, action);
 
   const button = (root, name) => root.getByRole("button", {name, exact:true});
-  // Library buttons keep the library's height (24 px, 44 px on touch), measured on a button outside the editor: the
-  // editors' own stylesheets set none.
+  // Compare against a plain library button in the same kind of frame, outside the editor's styles.
   const libraryButtons = async dialog => {
     const sizes = await dialog.evaluate(root => {
       const reference = root.ownerDocument.createElement("button");
       reference.className = "ui-button"; reference.textContent = "Apply";
       reference.style.cssText = "position:fixed;inset:0 auto auto -10000px";
-      root.ownerDocument.body.append(reference);
+      const frame = root.ownerDocument.createElement("div");
+      frame.className = "shell-dialog";
+      frame.append(reference);
+      root.ownerDocument.body.append(frame);
       try {
         const height = reference.getBoundingClientRect().height;
         return [...root.querySelectorAll("button.ui-button:not([data-size])")].filter(node => node !== reference && node.getClientRects().length)
           .map(node => ({label:node.getAttribute("aria-label") || node.textContent.trim(), height:node.getBoundingClientRect().height, library:height}));
-      } finally { reference.remove(); }
+      } finally { frame.remove(); }
     });
     assert.ok(sizes.length);
     for (const {label, height, library} of sizes) assert.ok(Math.abs(height - library) <= 0.5, `${label} is ${height} px; the library's button is ${library} px`);

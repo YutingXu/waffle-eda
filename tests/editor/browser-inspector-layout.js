@@ -130,8 +130,14 @@ async function inspectorControls(page, {touch = false} = {}) {
   await reference.waitFor();
   // Compare settled faces: the float host's opening transition scales it for a moment.
   await classes.evaluate(panel => Promise.allSettled((panel.closest(".dock-float") || panel).getAnimations({subtree:true}).map(animation => animation.finished)));
-  const compare = async () => assert.deepEqual(await pick.evaluate(buttonFace), await reference.evaluate(buttonFace),
-    "Board Shape actions use the same face as an existing secondary Button");
+  const compare = async () => {
+    const {height:inspectorHeight, ...action} = await pick.evaluate(buttonFace);
+    const {height:toolHeight, ...secondary} = await reference.evaluate(buttonFace);
+    // The workbench keeps the full touch face. A tool paints a smaller button in the same hit area.
+    if (touch) assert.deepEqual([inspectorHeight, toolHeight], [44, 28]);
+    else assert.equal(inspectorHeight, toolHeight);
+    assert.deepEqual(action, secondary, "Board Shape actions use the same face as an existing secondary Button");
+  };
   await compare();
   const oldToken = await page.evaluate(() => {
     const style = document.documentElement.style, value = style.getPropertyValue("--button-face");
