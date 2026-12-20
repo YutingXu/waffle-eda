@@ -48,6 +48,7 @@ module.exports = async function oneChange(browser) {
     const act = async action => {await page.evaluate(action => {WaffleNavHost.act(action);}, action); await page.waitForTimeout(40);};
     const nudge = (dx, dy) => page.evaluate(step => {WaffleNavHost.executeKey("nudge", step);}, [dx, dy]);
     const quiet = async () => {
+      await page.waitForFunction(() => globalThis.WaffleChecks);
       for (let last = "", same = 0; same < 4;) {
         await page.waitForTimeout(80);
         const now = await page.evaluate(() => JSON.stringify(__count) + WaffleChecks.scheduler.running());
@@ -119,6 +120,53 @@ module.exports = async function oneChange(browser) {
     const nets = await page.evaluate(() => {const h = WaffleNavHost, c = Waffle.connectivity(h.doc(), h.defs()).byPin; return ["s/2", "a/1", "a/2", "t/1"].map(k => c.get(k));});
     check(near((await item("a")).y, 11) && nets[0] === nets[1] && nets[2] === nets[3] && nets[1] !== nets[2], "is not inserted: " + nets);
     await act("undo"); check((await state()).steps === 0 && (await item("x")).points.length === 2, "undo does not restore the wire");
+
+    // Six nudges each way over a ring of four wires, each between two parts: along the way, across it, loose and wired.
+    const pins = () => page.evaluate(() => {
+      const h = WaffleNavHost, groups = {};
+      for (const [pin, net] of Waffle.connectivity(h.doc(), h.defs()).byPin) (groups[net] ??= []).push(pin);
+      return Object.values(groups).map(g => g.sort().join(" ")).sort();
+    });
+    const RING = [["n", [8, 16], [32, 16], 0], ["s", [8, 24], [32, 24], 0], ["w", [16, 8], [16, 32], 90], ["e", [24, 8], [24, 32], 90]].flatMap(([id, from, to, angle]) => {
+      const out = angle ? [0, 2] : [2, 0];
+      return [part(id + 1, from[0] - out[0], from[1] - out[1], {angle}), part(id + 2, to[0] + out[0], to[1] + out[1], {angle}), wire("ring " + id, from, to)];
+    });
+    let inserted = 0;
+    for (const angle of [0, 90]) for (const wired of [[], [0], [1], [0, 1]]) for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      what = (wired.length ? "pins " + wired.map(n => n + 1) + " wired" : "a loose part") + ", turned " + angle + ", nudged " + [dx, dy];
+      const ends = angle ? [[20, 18], [20, 22]] : [[18, 20], [22, 20]], far = [[40, 1], [40, 39]];
+      await open([part("a", 20, 20, {angle}), ...RING, ...wired.flatMap(n => [part("t" + n, far[n][0] + 2, far[n][1]), wire("lead" + n, ends[n], [ends[n][0], far[n][1]], far[n])])], ["a"]);
+      const before = await pins(), rest = list => list.map(g => g.split(" ").filter(pin => !pin.startsWith("a/")).join(" ")).filter(Boolean).sort();
+      let was = before;
+      for (let n = 1; n <= 6; n++) {
+        await page.evaluate(() => WaffleNavHost.info("--"));
+        await nudge(dx, dy);
+        const now = await pins(), {status} = await state();
+        if (!wired.length && status === "A inserted into the wire.") {
+          inserted++;
+          const held = now.filter(g => g.includes("a/"));
+          check(held.length === 2 && held.every(g => g.split(" ").length === 2) && rest(was).length === rest(now).length - 1, "step " + n + " is inserted as " + now.join(", "));
+        } else check(String(now) === String(was), "step " + n + " (" + status + ") turns " + was.join(", ") + " into " + now.join(", "));
+        was = now;
+      }
+      const {steps} = await state();
+      for (let n = 0; n < steps; n++) await act("undo");
+      check(String(await pins()) === String(before), "undo does not restore the nets");
+    }
+    what = "nudges over the ring"; check(inserted === 4, inserted + " insertions");
+
+    // A pin on another part's pin, and a pin within a wire, are connected too.
+    for (const [on, items, end] of [["a pin", [part("b", 6, 6)], 11], ["a wire", [wire("v", [12, 2], [12, 14]), part("b", 14, 2)], 11]]) {
+      what = "a part with a pin on " + on;
+      await open([part("a", 10, 6), part("s", 2, end), part("t", 22, end), wire("x", [4, end], [20, end]), ...items], ["a"]);
+      const before = await pins();
+      for (let n = 0; n < 6; n++) {await nudge(0, 1); check(String(await pins()) === String(before), "step " + (n + 1) + " turns " + before.join(", ") + " into " + (await pins()).join(", "));}
+    }
+
+    what = "a part dropped in a wire";
+    await open([part("a", 10, 6), part("s", 2, 11), part("t", 22, 11), wire("x", [4, 11], [20, 11])], ["a"]);
+    await drag(at(10, 6), at(10, 11));
+    check((await state()).status === "A inserted into the wire.", "says " + (await state()).status);
 
     what = "a nudge with no way on";
     await open([part("a", 10, 10), ...Array.from({length:12}, (_, n) => [part("t" + n, 32, 11 + n), wire("x" + n, [11, 11 + n], [30, 11 + n])]).flat()], ["a"]);

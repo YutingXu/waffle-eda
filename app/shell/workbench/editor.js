@@ -1409,6 +1409,8 @@
     info("This text belongs to "+(doc().items.find(i=>i.id===fieldSel.id)?.ref||"its component")+". Drag it to move it, or hide it in Properties.");
     return true;
   }
+  // What a wire finish that set a part into a wire says: it returns the part with the wires it cut.
+  const insertedText=changed=>{const part=changed.find(i=>i.kind==="part");return part?(part.ref||"The part")+" inserted into the wire.":"";};
   // onward: on a sheet, a step that would land on another net goes on to the next free grid point.
   const NUDGE_ONWARD=8;
   function nudgeSelection(dx,dy,onward=false){
@@ -1420,14 +1422,17 @@
     go();
     const near=why;
     if(onward&&t.landed){
-      // A two-pin part that reaches a wire in line is inserted, as by a drop.
-      insert=!t.conflict({joins:true})&&!!globalThis.WaffleWireEdit?.inserts(d,defs,t.affected,beforePolys);
+      // A loose two-pin part that reaches a wire in line is inserted, as by a drop. One already connected would join nets.
+      const WE=globalThis.WaffleWireEdit;
+      t.restore();insert=t.affected.length===1&&!!WE?.loose(d,defs,t.affected[0]);go();
+      insert&&=!t.conflict({joins:true})&&WE.inserts(d,defs,t.affected,beforePolys);
       if(insert)why="";else while(why&&on<NUDGE_ONWARD){on++;go();}
     }
     t.restore();
     if(why){info("Not moved: "+near+". Edit › Move without wires leaves the wires behind.");return;}
-    let moved=[];
-    edit(()=>{t.settle();t.finish();const schAuto=schWireFinish(d,t.affected,insert,beforePolys);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    let moved=[],inserted="";
+    edit(()=>{t.settle();t.finish();const schAuto=schWireFinish(d,t.affected,insert,beforePolys);inserted=insertedText(schAuto);moved=[...t.affected,...schAuto,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+    if(inserted)info(inserted);
     if(on)info("Moved on "+on+(on===1?" grid point":" grid points")+" to the next free place: before it, "+near+".");
   }
   // What smart guides read at the start of a drag: the selected objects in list order (by the journal's places for
@@ -2796,6 +2801,7 @@
           }else if(d.translation){
             if(d.translation.finish())invalidateViews(sd);
             schAuto.push(...schWireFinish(sd,d.translation.affected,true,d.beforePolys||[]));
+            d.says=[insertedText(schAuto),d.says].filter(Boolean).join(" ");
           }
           if(schAuto.length)invalidateViews(sd);
         }else if(!d.segment&&d.translation){

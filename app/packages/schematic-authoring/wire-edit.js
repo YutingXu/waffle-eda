@@ -396,6 +396,13 @@ globalThis.WaffleWireEdit = (() => {
     if(added.length || removed.length || modified.length)return finish(added,removed,modified);
     return empty;
   }
+  // Whether an object is a part with nothing on any of its pins.
+  function loose(doc,defs,item){
+    if(item.kind!=="part")return false;
+    const nodes=[],{byWire}=A.connectivity(doc,defs,nodes),own=item.id+"/";
+    const others=new Set([...byWire.values(),...nodes.filter(([key])=>!key.startsWith(own)).map(([,net])=>net)]);
+    return nodes.every(([key,net])=>!key.startsWith(own)||!others.has(net));
+  }
   // Whether finish() would set a lone part into a wire: both its pins land on one net and the cut parts them.
   function inserts(doc,defs,items,beforePolys){
     const parts=items.filter(i=>i.kind==="part");
@@ -768,5 +775,5 @@ globalThis.WaffleWireEdit = (() => {
     const query=invalidate&&host?.view?.()?.query?b=>host.view().query(doc,defs,b):undefined;
     return finish(doc,defs,items,{...opts,query,invalidate});
   }
-  return {begin,place,endpointAt,splitForPart,inserts,autoJunctions,wireSnapshot,finish,finishForHost};
+  return {begin,place,endpointAt,splitForPart,loose,inserts,autoJunctions,wireSnapshot,finish,finishForHost};
 })();
