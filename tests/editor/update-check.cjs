@@ -238,6 +238,22 @@ require("../support/async-suite.cjs")(async () => {
   await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(200, enc("short")), noSubtle: true}), /wrong size/);
   await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(503, ""), noSubtle: true}), /could not be downloaded \(503\)/);
   assert.equal(handed.length, 1, "a truncated or changed download never reaches the host");
+  // Native release downloads use the same signature and checksum checks as fetch.
+  const reads = [], bodies = {...files, [offered.name]: bytes("Atrium-macOS.zip")};
+  const host = {...installing, async readUpdateFile(url, limit) {
+    reads.push([url, limit]);
+    return {ok: true, status: 200, bytes: bodies[url.split("/").pop()]};
+  }};
+  const native = {host, publicKey: TEST_KEY, url: FEED, current: "0.4.0"};
+  const checked = await U.check(native);
+  await U.install(offered, checked.signed, native);
+  assert.deepEqual(reads, [[FEED, 512 * 1024], [FEED + ".sig", 1024], [offered.url, offered.size]]);
+  assert.deepEqual(handed[1], handed[0]);
+  bodies["waffle-release.json"] = tampered;
+  await assert.rejects(U.check(native), /signature is not valid/);
+  bodies[offered.name] = evil;
+  await assert.rejects(U.install(offered, checked.signed, native), /does not match the signed checksum/);
+  assert.equal(handed.length, 2);
   if (process.versions.node) await checkManifestBuilder();
 
   // Open <dialog>s as the restart lock sees them: modal or not, their classes, a title.

@@ -268,6 +268,8 @@ namespace Waffle.Windows.Tests
             Throws(() => UpdateTrust.CheckPackage(offer, changed), "signed checksum", "wrong hash");
             // The .sig and manifest rules the page and the Linux host apply identically (manifest-rules.json).
             var rules = Fixture("manifest-rules.json");
+            foreach (Dictionary<string, object> c in (List<object>)rules["downloads"])
+                Check(UpdateTrust.ReleaseUrl("o/r", (string)c["url"], (bool)c["redirect"]) == (bool)c["ok"], "release URL: " + c["url"]);
             foreach (Dictionary<string, object> c in (List<object>)rules["signatures"])
                 Check((UpdateTrust.Signature((string)c["text"]) != null) == (bool)c["ok"], "signature rule: " + c["name"]);
             foreach (Dictionary<string, object> c in (List<object>)rules["manifests"])

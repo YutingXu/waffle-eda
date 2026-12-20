@@ -234,7 +234,7 @@ struct UpdateManifest {
     let assets: [Asset]
 
     static let maxBytes = 512 * 1024
-    private static let hosts = ["https://github.com/", "https://objects.githubusercontent.com/", "https://release-assets.githubusercontent.com/"]
+    fileprivate static let hosts = ["https://github.com/", "https://objects.githubusercontent.com/", "https://release-assets.githubusercontent.com/"]
 
     static func read(_ data: Data) -> UpdateManifest? {
         guard data.count <= maxBytes, let m = UpdateJSON.parse(data), m["format"]?.string == "atrium-release",
@@ -296,6 +296,7 @@ struct UpdateOffer {
 struct UpdatePins {
     let publicKey: Data?
     let leaf: String?
+    let repository: String?
 
     static let identifier = "org.waffle.editor"
 
@@ -303,15 +304,84 @@ struct UpdatePins {
     static func read(_ app: URL) -> UpdatePins {
         let resources = app.appendingPathComponent("Contents/Resources", isDirectory: true)
         let page = (try? String(contentsOf: resources.appendingPathComponent("app/shell/workbench/update-check.js"), encoding: .utf8)) ?? ""
-        let prefix = "  const PUBLIC_KEY = \"", line = page.split(separator: "\n", omittingEmptySubsequences: false)
-            .first { $0.hasPrefix(prefix) && $0.hasSuffix("\";") }.map { String($0.dropFirst(prefix.count).dropLast(2)) }
-        let key = line.flatMap { UpdateText.matches($0, "[0-9a-f]{64}") ? Data(hexDigits: $0) : nil }
+        func setting(_ name: String, _ pattern: String) -> String? {
+            let prefix = "  const \(name) = \""
+            guard let line = page.split(separator: "\n").first(where: { $0.hasPrefix(prefix) && $0.hasSuffix("\";") }) else { return nil }
+            let text = String(line.dropFirst(prefix.count).dropLast(2))
+            return UpdateText.matches(text, pattern) ? text : nil
+        }
+        let key = setting("PUBLIC_KEY", "[0-9a-f]{64}").flatMap { Data(hexDigits: $0) }
+        let repository = setting("RELEASE_REPOSITORY", "[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
         let leaf = (try? String(contentsOf: resources.appendingPathComponent("signing-leaf.txt"), encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return UpdatePins(publicKey: key, leaf: leaf.flatMap { UpdateText.matches($0, "[0-9a-f]{40}") ? $0 : nil })
+        return UpdatePins(publicKey: key, leaf: leaf.flatMap { UpdateText.matches($0, "[0-9a-f]{40}") ? $0 : nil }, repository: repository)
     }
 
     static func requirement(_ leaf: String) -> String { "identifier \"\(identifier)\" and certificate leaf = H\"\(leaf)\"" }
+}
+
+// GitHub's release redirects aren't readable by a webview. Keep the anonymous download on the
+// configured feed, validate each redirect before following it and bound the body as it arrives.
+final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let repository: String, limit: Int, done: ([String: Any], String?) -> Void
+    // URLSession runs these callbacks in order on its serial delegate queue.
+    private var redirects = 0, bytes = Data(), oversized = false
+
+    static func allows(_ url: String, repository: String, redirect: Bool) -> Bool {
+        guard !repository.isEmpty, UpdateManifest.hosts.contains(where: url.hasPrefix) else { return false }
+        guard url.hasPrefix("https://github.com/") else { return redirect }
+        let prefix = "https://github.com/\(repository)/releases/"
+        return url.hasPrefix(prefix) && UpdateText.matches(String(url.dropFirst(prefix.count)),
+            #"(?:latest/download|download/v[0-9]+\.[0-9]+\.[0-9]+)/[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,119}"#)
+    }
+
+    private init(repository: String, limit: Int, done: @escaping ([String: Any], String?) -> Void) {
+        self.repository = repository
+        self.limit = limit
+        self.done = done
+    }
+
+    static func read(_ request: [String: Any], app: URL, done: @escaping ([String: Any], String?) -> Void) {
+        guard let repo = UpdatePins.read(app).repository, let text = request["url"] as? String,
+              allows(text, repository: repo, redirect: false), let url = URL(string: text),
+              let limit = request["limit"] as? Int, (1...2_000_000_000).contains(limit) else {
+            done([:], "Invalid release file request.")
+            return
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 180
+        let delegate = UpdateDownload(repository: repo, limit: limit, done: done)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        session.dataTask(with: url).resume()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        redirects += 1
+        let allowed = Self.allows(request.url?.absoluteString ?? "", repository: repository, redirect: true)
+        completionHandler(redirects <= 5 && allowed ? request : nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if dataTask.countOfBytesExpectedToReceive > limit || data.count > limit - bytes.count {
+            oversized = true
+            dataTask.cancel()
+        } else { bytes.append(data) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer { session.finishTasksAndInvalidate() }
+        guard let status = (task.response as? HTTPURLResponse)?.statusCode, error == nil || oversized else {
+            done([:], "The release file could not be downloaded.")
+            return
+        }
+        var result: [String: Any] = ["status": status]
+        if status == 200 && !oversized { result["data"] = bytes.base64EncodedString() }
+        done(result, nil)
+    }
 }
 
 extension Data {

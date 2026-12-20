@@ -80,6 +80,10 @@ private let fm = FileManager.default
             try require(got == v["expect"] as! Bool, "Ed25519 vector \(v["name"]!): got \(got)")
         }
         let rules = try json(release.appendingPathComponent("manifest-rules.json"))
+        for d in rules["downloads"] as! [[String: Any]] {
+            let ok = UpdateDownload.allows(d["url"] as! String, repository: "o/r", redirect: d["redirect"] as! Bool)
+            try require(ok == d["ok"] as! Bool, "release URL \(d["url"]!)")
+        }
         let texts = rules["signatures"] as! [[String: Any]], manifests = rules["manifests"] as! [[String: Any]]
         for s in texts {
             try require((UpdateSignature.decode(s["text"] as? String) != nil) == s["ok"] as! Bool, ".sig rule \(s["name"]!)")

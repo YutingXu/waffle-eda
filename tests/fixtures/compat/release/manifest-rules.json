@@ -1,5 +1,19 @@
 {
  "about": "Release manifest and .sig rules every Waffle reader must apply identically (update-check.js; the Install Update hosts in native/windows/src/Core/SelfUpdate.cs and native/linux/self_update.py). A manifest is UTF-8 bytes (base64 here); ok means the rules accept it, before any signature or version comparison.",
+ "downloads": [
+  {"url": "https://github.com/o/r/releases/latest/download/waffle-release.json", "redirect": false, "ok": true},
+  {"url": "https://github.com/o/r/releases/download/v0.8.8/waffle-release.json.sig", "redirect": true, "ok": true},
+  {"url": "https://github.com/o/r/releases/download/v0.8.8/Waffle-0.8.8-windows.zip", "redirect": false, "ok": true},
+  {"url": "https://release-assets.githubusercontent.com/a?sig=abc", "redirect": true, "ok": true},
+  {"url": "https://objects.githubusercontent.com/a", "redirect": true, "ok": true},
+  {"url": "https://release-assets.githubusercontent.com/a", "redirect": false, "ok": false},
+  {"url": "https://github.com/o/rr/releases/latest/download/a", "redirect": true, "ok": false},
+  {"url": "https://github.com/o/r/releases/latest/download/../a", "redirect": false, "ok": false},
+  {"url": "https://github.com/o/r/releases/latest/download/a?x", "redirect": false, "ok": false},
+  {"url": "http://github.com/o/r/releases/latest/download/a", "redirect": false, "ok": false},
+  {"url": "https://release-assets.githubusercontent.com.example.org/a", "redirect": true, "ok": false},
+  {"url": "https://github.com@other.example/o/r/releases/latest/download/a", "redirect": true, "ok": false}
+ ],
  "signatures": [
   {
    "name": "canonical",

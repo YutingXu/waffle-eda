@@ -36,6 +36,8 @@ Ad hoc signing makes the app's identity the hash of that exact build. macOS then
 
 ## Release files for Install update
 
+The desktop hosts fetch release files from the configured GitHub repository because the webviews cannot read GitHub's download redirects. The hosts check each redirect and limit each response to the size requested by the page. The page and installer each verify the manifest signature and package checksum.
+
 Help › Check for updates… reads the latest release's `waffle-release.json` and its signature, and Install update downloads the package for the platform it runs on. So each release carries, beside the packages:
 
 - `Waffle-<version>-macOS.zip`, which `scripts/build-dmg.sh` packs from the disk image's signed app;

@@ -158,6 +158,8 @@ def test_offer():
     raises(lambda: su.check_package(offer, package[:-1] + b"x"), "signed checksum", "wrong hash")
     # The .sig and manifest rules the page and the Windows host apply identically.
     rules = json.loads((RELEASE_FIXTURES / "manifest-rules.json").read_text())
+    for case in rules["downloads"]:
+        assert su.release_url("o/r", case["url"], case["redirect"]) is case["ok"], case["url"]
     for case in rules["signatures"]:
         assert (su.signature_bytes(case["text"]) is not None) is case["ok"], "signature rule: " + case["name"]
     for case in rules["manifests"]:
@@ -187,6 +189,37 @@ def test_offer():
             except su.UpdateError:
                 read = False
             assert read is readable, "key line: " + what
+
+
+def test_download():
+    from unittest.mock import patch
+    from urllib.response import addinfourl
+
+    url = "https://github.com/o/r/releases/latest/download/waffle-release.json"
+    cdn = "https://release-assets.githubusercontent.com/file"
+    replies = []
+
+    def respond(handler, request):
+        expected, code, headers, data = replies.pop(0)
+        assert request.full_url == expected
+        response = addinfourl(io.BytesIO(data), headers, expected, code)
+        response.msg = "fixture"
+        return response
+
+    with tempfile.TemporaryDirectory() as folder, patch("urllib.request.HTTPSHandler.https_open", respond):
+        install_tree(Path(folder), "0.8.5")
+        def read(limit):
+            return su.read_update_file(folder, {"url": url, "limit": limit})
+
+        raises(lambda: read(3), "Invalid release", "no repository")
+        (Path(folder) / "app/shell/workbench/update-check.js").write_text('  const RELEASE_REPOSITORY = "o/r";\n')
+        raises(lambda: read(True), "Invalid release", "boolean length")
+        replies.extend([(url, 302, {"location": cdn}, b""), (cdn, 200, {}, b"abc")])
+        assert read(3) == {"status": 200, "data": "YWJj"}
+        replies.append((url, 200, {}, b"abcd"))
+        assert read(3) == {"status": 200}, "count the bytes even without Content-Length"
+        replies.append((url, 302, {"location": "https://example.org/x"}, b""))
+        raises(lambda: read(3), "Unexpected release", "untrusted redirect")
 
 
 def test_committed_key():
@@ -482,7 +515,7 @@ def test_relaunch():
         assert marker.read_text().strip() == "started", "the relaunch starts the new version once the old process is gone"
 
 
-for test in (test_ed25519, test_offer, test_committed_key, test_control_and_plan, test_sealed_copy, test_dpkg,
+for test in (test_ed25519, test_offer, test_download, test_committed_key, test_control_and_plan, test_sealed_copy, test_dpkg,
              test_install_codes, test_installer, test_question, test_relaunch):
     test()
 print("self_update: ok")
