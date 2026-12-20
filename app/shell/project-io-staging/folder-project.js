@@ -1127,8 +1127,12 @@ globalThis.WaffleFolderProject = (() => {
         const revisions = revisionPlan(projectEdit?.value);
         // Bytes a revision names that the design held only in memory (revisions.js revisionAssets): written with it.
         const revisionAssets = revisions && project.revisionAssets ? Object.entries(project.revisionAssets).map(([path,{data}]) => ({path,bytes:globalThis.WaffleBase64.decode(data)})) : undefined;
+        // A pasted image a frozen revision names stays staged until a save writes it, whether or not the design still
+        // shows it (revisions.js: a released revision keeps its assets from the moment of release).
+        const named = new Set((project.revisions || []).flatMap(r => (r.assets || []).map(a => a.sha256)));
+        const revisionAttachments = revisions || projectEdit ? [...staged.values()].filter(a => named.has(a.assetRef.sha256)) : [];
         const changes = capture(true), message={changes,attachments,upgradeOwnerId:activeUpgrade,
-          manifest:projectEdit?.value,importIndexes:sidecars?.refs,revisions,revisionAssets};
+          manifest:projectEdit?.value,importIndexes:sidecars?.refs,revisions,revisionAssets,revisionAttachments};
         const preparing = worker.run("plan",message);
         editorMs += stamp() - slice;
         let pending;
@@ -1219,7 +1223,7 @@ globalThis.WaffleFolderProject = (() => {
             indexedMembership = null;
             if (sidecarsDirty === sidecarEdit) sidecarsDirty = 0;
           }
-          for (const added of attachments)
+          for (const added of [...attachments,...revisionAttachments])
             if (pending.plan.some(p => p.assetToken === added.assetToken)) staged.delete(added.ownerId + "/" + added.assetRef.sha256);
           for (const id of selected) {
             const next = membership.get(id), record = saved.get(id);
@@ -1632,7 +1636,15 @@ globalThis.WaffleFolderProject = (() => {
     // The design's files as a save would leave them now (revisions.js: a revision's snapshot): planned, never written.
     async function designFiles(override = {}) {
       const changes = [...dirty.values()].map(row => captureChange(row)), attachments = [...staged.values()];
-      const result = await worker.run("designFiles",{changes,attachments,manifest:{...projectSettings(project),...override}});
+      const message = {changes,attachments,manifest:{...projectSettings(project),...override}};
+      let result = await worker.run("designFiles",message);
+      // Members of a kind this build does not know are carried by their saved bytes, read here.
+      if (result.missing) {
+        const opaque = {};
+        await withLease({purpose:"revisions"},async reader => { for (const path of result.missing) opaque[path] = (await reader.read([path]))[0]; });
+        result = await worker.run("designFiles",{...message,opaque:Object.fromEntries(Object.entries(opaque).map(([path,record]) => [path,{...record}]))});
+        if (result.missing) throw Error("A document of this project could not be read: " + result.missing[0] + ".");
+      }
       return {manifestPath:result.manifestPath,files:result.files.map(f => ({path:f.path,bytes:f.bytes})),payloads:result.payloads};
     }
     // The saved bytes of the documents with no unsaved edit: a revision's snapshot takes them as they are (revisions.js).

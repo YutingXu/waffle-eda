@@ -27,6 +27,8 @@ globalThis.WaffleMCPFolder = (() => {
       // A revision's chunk packs are read only when a command reads a revision (revisionPack below).
       opened.cursor = C.steps(root, {skipOptional: true,
         onNative(file, ref) { files.set(ref.path, file); },
+        // A member of a kind this build does not know: its bytes, which a revision's snapshot carries as they are.
+        onOpaque(ref, raw) { (opened.opaque ||= new Map()).set(ref.path, Uint8Array.from(raw)); },
         onBinding(binding) { opened.bindings.push(binding); },
       });
       return next(opened.cursor.next());

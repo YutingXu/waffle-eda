@@ -83,7 +83,8 @@ globalThis.WaffleFormat2Closure = (() => {
   }
   // skipOptional: optional members (revision chunk packs) are listed by the digest the manifest names and not read; the
   // project's version is the same either way.
-  function* steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead = 0, skipOptional = false} = {}) {
+  // onOpaque(ref, raw): a member of a kind this build does not know, with its bytes (a revision's snapshot carries them).
+  function* steps(manifest, {signal, onNative, onOpaque, onBinding, nativeCache, readAhead = 0, skipOptional = false} = {}) {
     if (manifest.header.kind !== "project") fail("invalid-member", "Expected a project manifest.");
     const required = new Map(), used = new Set([manifest.header.id]), available = new Map(), archives = [];
     const members = [], pending = [], legacyAliases = new Set(), unreadable = [];
@@ -182,7 +183,8 @@ globalThis.WaffleFormat2Closure = (() => {
         }
         if (ref.kind === "snapshot") archives.push(M.snapshot(file));
         if (archived) available.set(ref.path, file);
-        if (!opaque) {
+        if (opaque) onOpaque?.(ref, raw);
+        else {
           onNative?.(file, ref, raw);
           for (const dependency of M.dependencies(file, {archived})) enqueue(dependency);
         }
