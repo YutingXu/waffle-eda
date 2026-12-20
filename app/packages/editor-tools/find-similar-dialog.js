@@ -7,11 +7,7 @@ globalThis.WaffleFindSimilarDialog = (() => {
 
   async function open(ctx, spec) {
     const item = spec.item();
-    if (!item) {
-      const key = globalThis.WaffleKeymap?.hintFor("find-similar", spec.kind());
-      ctx.info("Select an object, then Find similar objects" + (key ? " (" + key + ")" : "") + ".");
-      return null;
-    }
+    if (!item) return null;
     const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = K.el;
     const rows = el("div"), within = K.checkbox("Only within the current selection"), box = within.firstElementChild;
     const head = spec.preface ? el("p") : null;

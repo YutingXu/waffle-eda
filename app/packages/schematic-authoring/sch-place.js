@@ -566,7 +566,6 @@ globalThis.WaffleSchPlace = (() => {
       info(report({items:items.filter(i => differs(before.get(i), i)), kept}, by)); draw();
       return;
     }
-    if (!selection.size) {info("Select objects to rotate or mirror, or press the key while placing or dragging."); return;}
     if (!guardLocked(selection)) return;
     const result = transformItems(doc(), defs(), selection, by, undefined, undefined, {trial:true, query});
     if (result.items.length) {const touched = new Set(); edit(() => result.apply(touched), undefined, touched);}
@@ -575,7 +574,7 @@ globalThis.WaffleSchPlace = (() => {
 
   return Object.freeze({prefs, setPrefs, toggleAutoIncrement, increment, nextFree, prefixOf, refsIn, beginPart, ghostPart, decorate, setTemplate,
     power, unusedPins, noErcUnused, noErcCommand, lastName, placed, labelGhost, placeLabel, label:() => label, setLabel:t => {label = String(t);}, POWER_PRESETS,
-    transformItems, transformCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
+    transformItems, transformCommand, report, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
 // Edit › Auto-increment toggle, registered once the navigation host exists.
 globalThis.WaffleNavHost?.registerAction?.("sch-auto-increment", () => {

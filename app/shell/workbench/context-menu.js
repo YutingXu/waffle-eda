@@ -52,19 +52,17 @@ globalThis.WaffleContextMenu = (() => {
   const tx = s => globalThis.WaffleI18n?.text?.(s, "menu") ?? s;
   const sub = (label, items, o = {}) => ({sub: label, items, ...o});
   const SEP = "-";
-  // Entries: [label, action, {when, enabled, check, label, run, kind}]. `kind` limits an entry
-  // to the schematic or the board; `when(ctx)` hides it, `enabled(ctx)` greys it out.
-  const has = ctx => ctx.sel.length > 0;
+  // Entries: [label, action, {when, enabled, check, label, run, kind, borrowed}]. `kind` limits an entry
+  // to the schematic or the board; `when(ctx)` hides it, `enabled(ctx)` greys it out, as does the action's own
+  // refusal (keymap.js SELECTION). `borrowed`: the entry does something else than its action, so it shows no key.
   const net = ctx => !!ctx.net;
-  const EDIT = [SEP, ["Cut", "cut", {enabled:has}], ["Copy", "copy", {enabled:has}], ["Duplicate", "duplicate", {enabled:has}], ["Delete", "delete", {enabled:has}]];
-  // Git (blame.js): who changed the object under the pointer, every change listed.
-  const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {run:showProperties}]];
-  // On a sheet, what can't turn is greyed out: a text frame, an embedded image, a lone junction.
-  const turns = ctx => ctx.kind !== "schematic" || WaffleSchObjects.turnable(ctx.doc.items.filter(i => ctx.sel.includes(i.id) || i === ctx.item));
-  const SHEET_TURN = [["Rotate selection", "rotate", {enabled:turns}], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
+  const EDIT = [SEP, ["Cut", "cut"], ["Copy", "copy"], ["Duplicate", "duplicate"], ["Delete", "delete"]];
+  const SHEET_TURN = [["Rotate selection", "rotate"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
   const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
+  // Git (blame.js): who changed the object under the pointer, every change listed.
+  const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
   // Filter panel (query.js): the query that matches this object and objects like it.
-  const FILTER = ["Filter by this", "query-panel", {run:filterByThis, enabled:ctx => ctx.item !== null}];
+  const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
   const hitMeander = ctx => !!meanderIdOf(ctx);
   const runMeander = (ctx, action) => {
@@ -97,7 +95,7 @@ globalThis.WaffleContextMenu = (() => {
   ];
   const TYPES = {
     part: [
-      ["Properties", "toggle-right", {run:showProperties}],
+      ["Properties", "toggle-right", {borrowed:true, run:showProperties}],
       ["Find similar objects…", "find-similar"],
       FILTER,
       ["Cross probe", "cross-probe", {label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}],
@@ -140,7 +138,7 @@ globalThis.WaffleContextMenu = (() => {
       ...EDIT, ...TAIL
     ],
     via: [
-      ["Properties", "toggle-right", {run:showProperties}],
+      ["Properties", "toggle-right", {borrowed:true, run:showProperties}],
       ["Edit via stack…", "viaStack", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
       ["Interactive bus routing", "route-bus", {kind:"pcb", when:ctx => ctx.item.kind === "via" || ctx.sel.length > 1}],
       ["Via templates…", "viaTemplates", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
@@ -161,8 +159,8 @@ globalThis.WaffleContextMenu = (() => {
       ["Pour properties…", "polygon-pour", {kind:"pcb", borrowed:true, when:ctx => !ctx.item?.cutout, run:pourProperties}],
       SEP,
       ["Slice polygon pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
-      ["Combine selected polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
-      ["Subtract polygons from selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canSubtractPours, run:runPourOp}],
+      ["Combine selected polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
+      ["Subtract polygons from selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
       SEP,
       ["Polygon pour manager", "pour-manager", {kind:"pcb"}],
       ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
@@ -243,17 +241,6 @@ globalThis.WaffleContextMenu = (() => {
     const P = globalThis.WafflePolygonPour, h = ctx.host;
     if (!P?.open) {h.act("polygon-pour"); return;}
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
-  }
-  function selectedPours(ctx) {
-    const byId = new Map((ctx.doc?.items || []).map(i => [i.id, i]));
-    return (ctx.sel || []).map(id => byId.get(id)).filter(i => i?.kind === "polygon" && !i.cutout);
-  }
-  function canCombinePours(ctx) {
-    const list = selectedPours(ctx);
-    return list.length >= 2 && list.every(p => p.layer === list[0].layer);
-  }
-  function canSubtractPours(ctx) {
-    return selectedPours(ctx).length >= 1 || (ctx.item?.kind === "polygon" && !ctx.item?.cutout);
   }
   function runPourOp(ctx, action) {
     const doc = ctx.doc, targetId = ctx.item?.id || null;
@@ -396,7 +383,7 @@ globalThis.WaffleContextMenu = (() => {
       const [label, action, o = {}] = e;
       if (o.kind && o.kind !== ctx.kind) continue;
       if (o.when && ctx.item !== undefined && !o.when(ctx, action)) continue;
-      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, borrowed:o.borrowed, keepInactive:!!o.keepInactive, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
+      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, borrowed:o.borrowed, keepInactive:!!o.keepInactive, enabled:ctx.item === undefined || (!o.enabled || o.enabled(ctx)) && (o.borrowed || !ctx.host.refusal?.(action)),
         checked:o.check && ctx.item !== undefined ? !!o.check(ctx, action) : null});
     }
     return trim(out);
@@ -504,7 +491,7 @@ globalThis.WaffleContextMenu = (() => {
         });
         wrap.append(t, inner); menu.append(wrap); continue;
       }
-      const b = NC().elementIn(targetDoc, "button", null, "nav-menu-item"); b.type = "button"; b.tabIndex = -1; if (e.action) b.dataset.menuAction = e.action;
+      const b = NC().elementIn(targetDoc, "button", null, "nav-menu-item"); b.type = "button"; b.tabIndex = -1; if (e.action) b.dataset.menuAction = e.action; if (e.borrowed) b.dataset.borrowed = "";
       b.setAttribute("role", e.checked == null ? "menuitem" : e.radio ? "menuitemradio" : "menuitemcheckbox");
       if (e.checked != null) b.setAttribute("aria-checked", String(e.checked));
       b.disabled = !e.enabled;
@@ -579,7 +566,7 @@ globalThis.WaffleContextMenu = (() => {
         return popup({host},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
       }
     }
-    const ctx = context(host, opts), list = resolve(TYPES[ctx.type] || TYPES.object, ctx);
+    const ctx = lastCtx = context(host, opts), list = resolve(TYPES[ctx.type] || TYPES.object, ctx);
     return popup(ctx, list, headOf(ctx), x, y, opts.returnFocus || host.canvas(), false, false, !!opts.pointer);
   }
 
@@ -959,29 +946,28 @@ globalThis.WaffleContextMenu = (() => {
   globalThis.WaffleKeymap?.onChange(() => {
     if (!root || !lastCtx) return;
     const kind = lastCtx.kind || lastCtx.doc?.kind;
-    for (const b of root.querySelectorAll("[data-menu-action]")) {
+    for (const b of root.querySelectorAll("[data-menu-action]:not([data-borrowed])")) {
       NC().shortcutBadge(b, WaffleKeymap.hintKey(b.dataset.menuAction, kind));
     }
     fitMenu(root);
   });
   // The net of the selection (or the highlight) when an action runs from the palette or a key.
+  const menuNet = host => lastCtx?.net && lastCtx.doc === host.doc() ? lastCtx.net : "";
   function netNow(host) {
-    if (lastCtx?.net && lastCtx.doc === host.doc()) return lastCtx.net;
-    const t = XP()?.targetForSelection?.(host.doc(), host.defs(), host.selection(), "");
-    return t?.net || host.highlight() || "";
+    return menuNet(host) || XP()?.netsOf(host.doc(), host.defs(), host.selection())[0] || host.highlight() || "";
   }
   function markerNow(host) {
     if (lastCtx?.marker) return lastCtx.marker;
     return globalThis.WaffleDRCView?.violations?.(host.currentId())?.[0] || null;
   }
   function highlightNet(host) {
-    const n = netNow(host); if (!n) {host.info("Select an object on a net first."); return;}
+    const n = netNow(host);
     const on = host.highlight() !== n; host.setHighlight(on ? n : "");
     const rest = XP().netsOf(host.doc(), host.defs(), host.selection()).filter(other => other !== n).join(", ");
     host.info(!on ? tx("Net highlight cleared.") : rest ? t("ctx.net_highlight_one", {net:n, rest}) : t("ctx.net_highlight", {net:n}));
   }
   function netProperties(host) {
-    const n = netNow(host); if (!n) {host.info("Select an object on a net first."); return;}
+    const n = netNow(host);
     const N = globalThis.WaffleNetsPanel;
     if (N?.reveal) N.reveal(n); else host.act("nets-panel");
   }
@@ -1134,7 +1120,7 @@ globalThis.WaffleContextMenu = (() => {
       "-",
       {label:tx(fit), action:fitAction},
       {label:tx("Fit all objects"), action:"fit-objects"},
-      {label:tx("Zoom to selected object"), action:"camera-zoom-selection", enabled:!!(h?.selection?.()?.length)}
+      {label:tx("Zoom to selected object"), action:"camera-zoom-selection", enabled:!h?.refusal?.("camera-zoom-selection")}
     ];
   }
   NC()?.ready?.(attach);
@@ -1144,5 +1130,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, TYPES, attach, fitMenu});
+  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu});
 })();

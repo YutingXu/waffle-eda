@@ -280,31 +280,13 @@ globalThis.WaffleToolWindow = (() => {
     }
   }
 
+  // Keys for the app, by the user's key map. Plain characters are the tool's own.
   function forwardShortcut(e) {
-    if (e.defaultPrevented || e.isComposing) return;
-    const mac = /Mac|iPhone|iPad/i.test(G.navigator?.platform || "");
-    const mod = mac ? (e.metaKey && !e.ctrlKey && !e.altKey) : (e.ctrlKey && !e.metaKey && !e.altKey);
-    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    const isSave = mod && !e.shiftKey && key === "s";
-    if (!isSave && e.target?.closest?.(EDITABLE)) return;
-    let action = null;
-    if (key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      action = e.shiftKey ? "focus-part-prev" : "focus-part-next";
-    } else if (isSave) {
-      action = "save";
-    } else if (mod && !e.shiftKey && key === "z") {
-      action = "undo";
-    } else if ((mod && e.shiftKey && key === "z") || (mod && !e.shiftKey && key === "y")) {
-      action = "redo";
-    }
-    if (!action) return;
-    e.preventDefault();
+    if (e.key?.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+    const page = G.document, at = page?.activeElement;
+    if (!G.WaffleNavHost?.toolShortcut?.(e)) return;
     e.stopPropagation();
-    if (action === "focus-part-next" || action === "focus-part-prev") G.focus?.();
-    if (G.WaffleNavHost?.act) G.WaffleNavHost.act(action);
-    else if (action === "focus-part-next" || action === "focus-part-prev") {
-      G.WaffleDock?.focusPart?.(action === "focus-part-prev" ? -1 : 1);
-    }
+    if (page.activeElement !== at) G.focus?.(); // Quick Search, Next part: the keyboard moved there.
   }
 
   function onChildEscape(e) {

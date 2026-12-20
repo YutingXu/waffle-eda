@@ -279,7 +279,7 @@ async function run(){
         const camera=view.camera(), before=toolQueries;
         assert.notDeepEqual(camera,originalCamera,"the pan moved the camera");
         pointerEvent(event,455,328,1);
-        assert.equal(toolQueries-before,event==="pointercancel"?1:0,"only cancellation refreshes the tool controls");
+        assert.equal(toolQueries,before,"a pan, finished or cancelled, leaves the tool controls alone");
         assert.deepEqual(view.camera(),camera,"release leaves the camera at its last moving position");
         assert.equal(host.canvas().style.cursor,originalCursor);
         assert.equal(host.drag(),null);

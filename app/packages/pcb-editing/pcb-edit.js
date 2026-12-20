@@ -272,7 +272,7 @@ globalThis.WafflePCBEdit = (() => {
   const isUnion = g => typeof g === "string" ? g.startsWith("union:") : !!unionOf(g);
   const unionOf = i => i?.unionId || (typeof i?.groupId === "string" && i.groupId.startsWith("union:") ? i.groupId : null);
   /**
-   * Everything clicking `item` selects: its group and union, and transitively the groups and
+   * Everything picking these objects selects: their groups and unions, and transitively the groups and
    * unions of those members (a union holding one via of a fence selects the whole fence).
    */
   function closure(doc, seeds) {
@@ -286,7 +286,7 @@ globalThis.WafflePCBEdit = (() => {
     }
     return out;
   }
-  const mates = (doc, item) => closure(doc, [item]);
+  const mates = (doc, items) => closure(doc, [].concat(items));
   /** op "create" | "break" | "add". Returns {set:[[id, unionId|null]], unionId, groupId (same), message}. */
   function unionPlan(doc, ids, op, primary) {
     const s = ids instanceof Set ? ids : new Set(ids), chosen = doc.items.filter(i => s.has(i.id));
@@ -1392,7 +1392,7 @@ globalThis.WafflePCBEdit = (() => {
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;
         case "snap-object": changeSnap("objects", !snapPrefs.objects); ctx.info("Object snap " + (snapPrefs.objects ? "on" : "off") + "."); return true;
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
-        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + " (Shift+H)."); return true;
+        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); { const key = globalThis.WaffleKeymap?.hintFor("hud", "pcb"); ctx.info("Heads-up display " + (hud ? "on" : "off") + (key ? " (" + key + ")" : "") + "."); return true; }
         case "teardrops": if (globalThis.WaffleTeardrops) WaffleTeardrops.open({doc: ctx.doc(), defs: ctx.defs(), project: ctx.project(), selection: [...ctx.selection()], edit: ctx.edit, info: ctx.info}); else ctx.info("This feature is unavailable in this build."); return true;
       }
       return false;

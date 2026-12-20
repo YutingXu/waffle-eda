@@ -104,7 +104,7 @@ module.exports = async function transform(browser) {
         await act(action);
         const held = await state();
         check(held.items === locked.items && held.steps === locked.steps, "changed");
-        check(/locked/.test(held.status) || same && action === "rotate back", "says " + held.status);
+        check(/locked/i.test(held.status) || same && action === "rotate back", "says " + held.status);
 
         // A nudge doesn't act on what is held; browser-sch-one-change.js checks a command given during a drag.
         if (action === "nudge") continue;
