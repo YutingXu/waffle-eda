@@ -3645,6 +3645,11 @@ globalThis.WaffleRules = (() => {
       disposeScopes();
       pane.replaceChildren();units.paint();
       paintStatus();
+      renderSelection();
+      const title=pane.querySelector(":scope > h3");
+      if(title)WaffleUI.nameTables(pane,title);
+    }
+    function renderSelection(){
       if(sel.kind==="rule"&&!byId(sel.id))sel={kind:"root"};
       if(sel.kind==="root")return summaryView(working.list,"Design rules","Every rule on this board by category and priority. Select a rule to edit it.");
       if(sel.kind==="hints")return hintView();
@@ -3661,7 +3666,6 @@ globalThis.WaffleRules = (() => {
     }
     function ruleTable(rules,{type,order}={}){
       const table=el("table",null,"ui-table rules-table rules-list"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
-      WaffleUI.labelBy(pane.querySelector("h3"),table);
       for(const [h,cls] of [["Name","rules-name-col"],["Priority","is-number rules-priority-col"],["Enabled","rules-col-center rules-enabled-col"],...(type?[["Type","rules-type-col"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order","rules-order-col"]]:[])]){
         const th=el("th",h);if(cls)th.className=cls;hr.append(th);
       }
@@ -4015,6 +4019,10 @@ globalThis.WaffleRules = (() => {
         else if(f.kind==="clearanceMatrix")extras.push(clearanceMatrix(r,f));
         else if(f.kind==="layerTable"&&(!f.optional||r[f.key]&&Object.keys(r[f.key]).length))extras.push(layerTable(r,f));
       }
+      for(const extra of extras){
+        const label=extra.querySelector(".rules-field-label");
+        if(label)WaffleUI.nameTables(extra,label);
+      }
       fs.append(grid,...extras);
       // A new minimum clearance shows at once in the matrix's empty cells.
       const mx=extras.find(x=>x.refresh);if(mx)fs.addEventListener("change",e=>{if(!mx.contains(e.target))mx.refresh();});
@@ -4128,9 +4136,13 @@ globalThis.WaffleRules = (() => {
       const box=el("div",null,"rules-layer-box");box.append(el("span",f.label,"rules-field-label"),el("small","Leave a cell empty to use the rule value. Rows apply to through-hole pads, surface-mount pads and vias respectively.","rules-note"),wrap);
       return box;
     }
+    function disclosure(title,cls){
+      const box=el("details",null,cls),summary=el("summary",title);
+      WaffleUI.labelBy(summary,box);
+      box.append(summary);return box;
+    }
     function connectHelp(){
-      const box=el("details",null,"rules-auto-help");box.open=true;
-      box.append(el("summary","How Auto (smart) decides"));
+      const box=disclosure("How Auto (smart) decides","rules-auto-help");box.open=true;
       const list=el("ol");
       for(const line of [
         "Per-pad overrides stored on the polygon win, then the highest-priority matching rule, then the polygon's Connect Style.",
@@ -4221,8 +4233,8 @@ globalThis.WaffleRules = (() => {
         list.replaceChildren();const needle=sourceQuery.trim().toLowerCase();
         const rows=sources.map((line,i)=>({line,i,r:D.describe(line)})).filter(({r})=>[r.name,r.kind,r.first,r.second].join(" ").toLowerCase().includes(needle));
         for(const {i,r} of rows.slice(0,100)){
-          const card=el("details",null,"source-rule"),scopeText=r.first+(r.second&&r.second!=="All"?" ↔ "+r.second:"");
-          card.append(el("summary",r.name+(r.enabled?"":" · Disabled")),el("p",r.kind+" · "+(scopeText||"Unspecified scope")+(r.priority?" · Priority "+r.priority:"")));
+          const card=disclosure(r.name+(r.enabled?"":" · Disabled"),"source-rule"),scopeText=r.first+(r.second&&r.second!=="All"?" ↔ "+r.second:"");
+          card.append(el("p",r.kind+" · "+(scopeText||"Unspecified scope")+(r.priority?" · Priority "+r.priority:"")));
           const actions=el("div",null,"rules-toolbar"),converted=conversions[i];
           if(r.candidate&&converted.rule&&!converted.warning){const c=r.candidate;
             actions.append(button("Use "+formatLength(c.value,unit)+" for "+c.label.toLowerCase(),safe(()=>{
@@ -4245,7 +4257,7 @@ globalThis.WaffleRules = (() => {
           }else card.append(el("small","Not converted: "+converted.reason,"rules-note"));
           if(converted.warning)card.append(el("small",converted.warning,"rules-note"));
           if(actions.childElementCount)card.append(actions);
-          const raw=el("details"),pairsList=el("dl",null,"rule-properties");raw.append(el("summary","Source fields"),pairsList);
+          const raw=disclosure("Source fields"),pairsList=el("dl",null,"rule-properties");raw.append(pairsList);
           raw.ontoggle=()=>{if(!raw.open||pairsList.childElementCount)return;for(const [key,value] of Object.entries(r.fields))pairsList.append(el("dt",key),el("dd",value||"—"));};
           card.append(raw);list.append(card);
         }
@@ -4367,7 +4379,9 @@ globalThis.WaffleRules = (() => {
       for(const h of ["Net class (tag)","Nets"])th.append(el("th",h));tt.append(th);tags.append(tt,tb);
       for(const [c,nets] of Object.entries(L.netClasses)){const tr=el("tr");tr.append(el("td",c),el("td",nets.join(", ")));tb.append(tr);}
       const w1=el("div",null,"rules-table-wrap"),w2=el("div",null,"rules-table-wrap");w1.append(table);w2.append(tags);
-      pane.append(el("h4","Signals"),M.signals.length?w1:el("p","No signals declared.","rules-help"),el("h4","Tags as net classes"),Object.keys(L.netClasses).length?w2:el("p","No tags.","rules-help"));
+      const signalTitle=el("h4","Signals"),tagTitle=el("h4","Tags as net classes");
+      WaffleUI.labelBy(signalTitle,table);WaffleUI.labelBy(tagTitle,tags);
+      pane.append(signalTitle,M.signals.length?w1:el("p","No signals declared.","rules-help"),tagTitle,Object.keys(L.netClasses).length?w2:el("p","No tags.","rules-help"));
     }
     // ---- Schematic: ERC checks as rules (severity per check), the connection matrix and net scope
     function schematicView(){
