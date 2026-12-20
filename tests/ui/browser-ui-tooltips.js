@@ -250,12 +250,12 @@ module.exports = async function tooltips(browser) {
 
     await gallery.goto(url);
     await gallery.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    // Finish opening the workbench before aiming at a cell. Its layout scroll dismisses a pending tooltip.
     await gallery.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await gallery.evaluate(() => WaffleNavHost.act("licenses"));
     const licence = gallery.locator(".about-third-party tr", {hasText:"DejaVu Sans"}).locator("td").last();
     await licence.waitFor();
-    await gallery.waitForFunction(() => !WaffleMotion.active());
+    // Scrolling during the dialog's opening animation can cause another scroll on hover and dismiss the tip.
+    await licence.evaluate(n => Promise.allSettled(n.closest("dialog").getAnimations().map(a => a.finished)));
     await shows(licence, await licence.textContent() + "\napp/shared/pdf-fonts/vendor/DEJAVU-LICENSE", "the full licence and its source file are both readable");
     await licence.evaluate(n => n.closest("dialog").close());
     await licence.waitFor({state:"detached"});
