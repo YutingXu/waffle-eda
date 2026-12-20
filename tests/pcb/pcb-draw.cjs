@@ -184,7 +184,7 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   let tool = "select";
   const host = {doc: () => d, project: () => ({documents: [d], library: [...defs.values()]}), defs: () => defs, selection: () => [], currentId: () => d.id,
     activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool, setTool: t => { tool = t; },
-    pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info() {}, redraw() {}, inspect() {}, canvas: () => canvas, hit: () => ({item: part}),
+    pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info() {}, redraw() {}, inspect() {}, canvas: () => canvas, hitAt: () => part,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
     edit: fn => fn(), registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
   const ev = (x, y) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}});
@@ -573,7 +573,7 @@ require("../support/async-suite.cjs")(async () => {
   const RM = WaffleRooms, RD = globalThis.WafflePCBDraw, acts = {};
   const part = (id, x, y) => ({id, kind: "part", ref: id.toUpperCase(), def: "d", x, y, angle: 0});
   const d = {...A.sheet("pcb", "Rooms"), items: [part("u1", 2, 2), part("u2", 8, 3), part("u3", 30, 30)]};
-  let tool = "select", sel = [], ptr = [0, 0], pick = null;
+  let tool = "select", sel = [], ptr = [0, 0], pick = null, live = null;
   const settle = () => new Promise(r => setImmediate(r));
   const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
   const host = {doc: () => d, project: () => ({documents: [d], library: []}), defs: () => new Map(), selection: () => sel, currentId: () => d.id,
@@ -582,18 +582,19 @@ require("../support/async-suite.cjs")(async () => {
     pickPoint: () => new Promise(r => { host.setTool("pick-point"); pick = r; }),
     pointer: () => ptr, snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
-    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
+    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { live = t; }};
   const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
   const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
   const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
   const clickAt = (x, y) => { fire("pointerdown", ev(x, y)); fire("pointerup", ev(x, y)); };
   const drag = (a, b) => { fire("pointerdown", ev(...a)); fire("pointermove", ev(...b)); fire("pointerup", ev(...b)); };
-  const key = k => fire("keydown", {key: k, code: k, target: canvas, preventDefault() {}, stopImmediatePropagation() {}});
+  // Escape is the editor's: it ends the shape under way, then the tool.
+  const key = k => { fire("keydown", {key: k, code: k, target: canvas, preventDefault() {}, stopImmediatePropagation() {}}); if (k === "Escape") { if (live.live()) live.finish(); else tool = "select"; } };
   try {
     RD.install(host); RM.install(host);
     // Rectangle, nothing selected: the parts whose origin is inside become members.
     acts["room-rect"](); clickAt(0, 0); clickAt(10, 10);
-    assert.equal(RM.list(d).length, 1); assert.deepEqual([...d.rooms[0].members].sort(), ["u1", "u2"]); assert.match(msgs.at(-1), /Room Room placed with 2 components/);
+    assert.equal(RM.list(d).length, 1); assert.deepEqual([...d.rooms[0].members].sort(), ["u1", "u2"]); assert.match(msgs.at(-1), /^Room placed with 2 components/);
     key("Escape");
     // The selection at tool start binds the first room only; the next one takes the parts inside it.
     sel = ["u3"]; acts["room-rect"](); sel = []; clickAt(0, 0); clickAt(5, 5); clickAt(0, 0); clickAt(10, 10);

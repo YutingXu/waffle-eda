@@ -69,6 +69,7 @@ globalThis.WaffleContextMenu = (() => {
     if (id) globalThis.WaffleLength?.setContextTarget?.(id, ctx.point);
     return ctx.host.act(action);
   };
+  const EDIT_OUTLINE = ["Edit outline", "board-edit-vertices", {kind:"pcb", borrowed:true, label:() => "Edit outline", run:editOutline}];
   const NET = [
     ["Select net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
       run:ctx => globalThis.WaffleLazy.need("WaffleAltiumKeys").then(K => {if (ctx.host.doc() === ctx.doc) K.selectNet(ctx.net);}, e => ctx.host.info(e.message))}],
@@ -154,8 +155,8 @@ globalThis.WaffleContextMenu = (() => {
     pour: [
       ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour this pour"), run:repourThis}],
       ["Repour all", "repour", {kind:"pcb"}],
-      ["Edit outline", "board-edit-vertices", {kind:"pcb", label:() => "Edit outline", run:editOutline}],
-      ["Pour properties…", "polygon-pour", {kind:"pcb", when:ctx => !ctx.item?.cutout, run:pourProperties}],
+      EDIT_OUTLINE,
+      ["Pour properties…", "polygon-pour", {kind:"pcb", borrowed:true, when:ctx => !ctx.item?.cutout, run:pourProperties}],
       SEP,
       ["Slice polygon pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
       ["Combine selected polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, enabled:canCombinePours, run:runPourOp}],
@@ -222,7 +223,7 @@ globalThis.WaffleContextMenu = (() => {
     ]
   };
   TYPES.pad = TYPES.via;
-  TYPES.region = TYPES.pour;
+  TYPES.region = [EDIT_OUTLINE, SEP, ...TYPES.object];
 
   // ------------------------------------------------------------------ helpers
   // A toggle's state is the one the menu bar shows (the editor and modules keep those in sync).
@@ -291,7 +292,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   // touched: what fn changes, for the undo journal. A Signals action writes the Signals store (project.signals).
   const SIGNALS = [{fields:["signals"]}];
-  function edit(ctx, fn, touched) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
+  function edit(ctx, fn, touched) { let msg = ""; ctx.host.settle?.(); try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
   // Rules and Constraints Editor (rules.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
     const L = globalThis.WaffleLazy, i = ctx.item;
@@ -361,7 +362,7 @@ globalThis.WaffleContextMenu = (() => {
     if (k === "track" || k === "arc") return "track";
     if (k === "via" || k === "pad") return "via";
     if (k === "polygon") return "pour";
-    if (k === "region" || k === "fill" || k === "keepout") return "region";
+    if (k === "graphic" && !item.dimension && item.points?.length > 2 && (item.fill || item.closed)) return "region";
     if (k === "wire" || k === "bus" || globalThis.Waffle.isNetTag(item)) return "wire";
     return "object";
   }
@@ -392,7 +393,7 @@ globalThis.WaffleContextMenu = (() => {
       const [label, action, o = {}] = e;
       if (o.kind && o.kind !== ctx.kind) continue;
       if (o.when && ctx.item !== undefined && !o.when(ctx, action)) continue;
-      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, keepInactive:!!o.keepInactive, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
+      out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, borrowed:o.borrowed, keepInactive:!!o.keepInactive, enabled:!o.enabled || ctx.item === undefined || o.enabled(ctx),
         checked:o.check && ctx.item !== undefined ? !!o.check(ctx, action) : null});
     }
     return trim(out);
@@ -509,7 +510,7 @@ globalThis.WaffleContextMenu = (() => {
       // it is the entry's description. A title that only repeats the label adds nothing and is not shown.
       if (e.title && e.title.trim() !== String(e.label).trim()) { b.dataset.tooltip = e.title; b.dataset.tooltipDescribe = ""; b.setAttribute("aria-description", e.title); }
       // The key comes only from the keymap: a command shows its `action`'s binding (tests/maintenance/shortcut_lint.py).
-      NC().shortcutBadge(b, e.action && K?.hintKey(e.action, kind));
+      NC().shortcutBadge(b, e.action && !e.borrowed && K?.hintKey(e.action, kind));
       b.onclick = () => {
         close();
         const run = async () => {

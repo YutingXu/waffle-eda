@@ -411,6 +411,7 @@ globalThis.WafflePCBList = (() => {
     const cur = host.doc(), rowsList = targets.map(t => typeof t === "string" ? {doc: cur, docId: cur.id, id: t} : {doc: t.doc || (t.docId === cur.id ? cur : null), ...t});
     const told = () => globalThis.WafflePCBEdit.resultText(res);
     let res = null;
+    host.settle?.();
     try {
       host.edit(() => {
         res = applyAcross(host.project?.(), host.defs(), rowsList, field, text, {unit: host.units()});
@@ -433,6 +434,7 @@ globalThis.WafflePCBList = (() => {
     const docs = new Map((host.project?.()?.documents || [host.doc()]).map(d => [d.id, d])), touchedByDoc = new Map();
     const res = {changed: 0, skipped: [], notes: []}, told = () => globalThis.WafflePCBEdit.resultText(res);
     let failed = 0;
+    host.settle?.();
     try {
       host.edit(() => {
         lines.forEach((v, k) => {

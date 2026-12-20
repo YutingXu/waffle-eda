@@ -339,6 +339,7 @@ globalThis.WaffleFindReplace = (() => {
     for (const c of [matchCase, wholeWord, regex, scope, ...Object.values(fieldBoxes)]) c.onchange = searchSoon;
     function replaceMatches(all) {
       if (composing) return;
+      H.settle?.();
       const previous = !all && shown?.key === JSON.stringify(options()) ? hits[current] : undefined;
       void request("find-replace",{replacement:repl.value,all,previous},(result,{project}) => {
         const {index,hit} = result;

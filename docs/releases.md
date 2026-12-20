@@ -11,4 +11,6 @@ Apricot Preview introduced native format 2.0 and its compatibility policy. Desig
 
 [Butter release notes](release-notes.md) · [Downloads](../../../releases)
 
+Each release has the disk image, `Waffle-<version>-macOS.zip`, the Windows ZIP and the Debian package, with `SHA256SUMS` and the release notes. Help › Check for updates… reads the release's `waffle-release.json` and `waffle-release.json.sig`, and Install update downloads the ZIP or package for its platform. [Release files](ci.md#release-files-for-install-update)
+
 The planned names after Butter are Caramel, Dark Chocolate, Espresso, Fig, Ginger and Hazelnut.

@@ -742,6 +742,7 @@ globalThis.WafflePCBEdit = (() => {
     const {doc = host.doc(), values} = o;
     const touched = new Set(), library = [], fields = [], widths = key === "width" && new Map(items.map(i => [i, i.width]));
     let r = null;
+    host.settle?.();
     try {
       const done = host.edit(() => {
         r = applyField(doc, host.project(), items.map(i => i.id), key, value, host.defs(), {values, touched, library, fields});
@@ -1188,7 +1189,7 @@ globalThis.WafflePCBEdit = (() => {
       // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it.
       if (mode === "drag" && drag.reroutePending) {
         ctx.info("Loading…");
-        drag.rerouteLoad.then(() => { if (ctx.drag() === drag && !drag.finishing) transformSelection(op); });
+        drag.rerouteLoad.then(() => { if (ctx.drag() === drag) transformSelection(op); });
         return;
       }
       let plan = transformPlan(d, ctx.defs(), ids, op);
