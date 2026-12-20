@@ -427,7 +427,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleDrawing"], "drawing-section", "drawing-detail", "drawing-break", "drawing-table", "drawing-text", "drawing-line", "drawing-title-block", "drawing-templates", "drawing-export-svg");
   on(["WaffleVariants"], "variants");
   // Board revisions (revisions.js) and their dialog, chip and banner (revisions-ui.js).
-  register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"],deps:["WaffleSHA256"]});
+  // A revision's snapshot is the native files of its design: the folder writer and reader, and their upgrades.
+  register("WaffleRevisions", {scripts: ["kernel/format2/format-2-upgrades.js", "packages/history-diff-merge/revisions.js"],deps:["WaffleSHA256","WaffleFormat2Closure","WaffleTranslatorProvenance"]});
   register("WaffleRevisionsUI", {scripts: ["packages/history-diff-merge/revisions-ui.js"], css: ["packages/history-diff-merge/revisions.css"], deps: ["WaffleRevisions", "WaffleVariants"]}, ["revisions", "revision-new", "revision-release", "revision-compare"]);
   on(["WaffleAutorouter"], "autoroute", "autoroute-all", "autoroute-area", "autoroute-component", "autoroute-connection", "autoroute-net", "fanout");
   on(["WaffleBlocks"], "blocks");

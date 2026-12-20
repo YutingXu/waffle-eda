@@ -481,7 +481,7 @@ globalThis.WaffleUndoStore = (() => {
   // Project fields outside the history: the frozen revisions' chunks (revisions.js) are immutable and named by their
   // content, so the store only grows; undo and redo move the revisions that name them, never a copy of the chunks. The
   // revisions a window cannot read (revisionsUnavailable) are what it found on disk, not an edit.
-  const UNTRACKED = new Set(["revisionStore", "revisionsUnavailable"]);
+  const UNTRACKED = new Set(["revisionStore", "revisionsUnavailable", "revisionAssets"]);
   const untracked = (n, k) => n.depth === 0 && UNTRACKED.has(k);
   // The untracked fields' places in the project's key order: each after the tracked key it follows (null: first).
   function anchorsOf(n) {

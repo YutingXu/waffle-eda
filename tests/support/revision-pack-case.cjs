@@ -4,8 +4,8 @@
 // is released, so the save writes a new pack, drops the old one from Rev A's setting (its file stays) and rewrites the
 // manifest. Prints {before, after, request} (paths to base64 bytes, the host's commit request). Every manifest, before
 // and after, names only packs that are present beside it.
-for (const name of ["model", "source-file", "sexpr", "zip", "format-2-models", "zipjs-deflate", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
-  "format-2-values", "format-2-model", "folder-project-engine"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
+for (const name of ["model", "source-file", "sexpr", "zip", "format-2-models", "zipjs-deflate", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
+  "format-2-values", "format-2-model", "revisions", "folder-project-engine"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, E = WaffleFolderProjectEngine;
 const b64 = bytes => Buffer.from(bytes).toString("base64");
 
@@ -23,7 +23,7 @@ const b64 = bytes => Buffer.from(bytes).toString("base64");
   // Rev A's pack, rewritten with as many chunks again that no revision reads.
   const [written] = M.manifest(saved.manifest).revisionPacks, live = M.revisionPackChunks(before[M.assetPath(written)], written);
   delete before[M.assetPath(written)];
-  const dead = Object.fromEntries(Array.from({length: 200}, (_, i) => "v" + JSON.stringify("unread " + i + " ".repeat(400))).map(t => [RV.chunkHash(t), t]));
+  const dead = Object.fromEntries(Array.from({length: 200}, (_, i) => "r" + JSON.stringify(["unread " + i + " ".repeat(400)])).map(t => [RV.chunkHash(t), t]));
   const lines = Object.entries({...live, ...dead}).sort(([a], [b]) => a < b ? -1 : 1).map(([h, t]) => h + " " + t + "\n").join("");
   const packBytes = WaffleFormat2Models.encode(Buffer.from(lines));
   const packA = {byteLength: packBytes.length, mediaType: written.mediaType, sha256: F.sha256(packBytes)};

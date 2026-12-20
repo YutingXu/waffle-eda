@@ -55,7 +55,7 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit", "pcb-draw"),  # sync-placement
-    "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
+    "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", "format-2-model", "format-2-upgrades", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -969,11 +969,14 @@ def run_command(automation, a):
             return dict(saved, command=name, document_id=head["details"]["document_id"], entities=head["details"]["entities"],
                         output_dir=str(folder), file_revision=automation.server.digest, report=head["report"], untrusted_design_text=True)
     plan = mode == "plan" and spec["kind"] == "edit"
+    extra = ()
     if name in REVISION_READERS and (REVISION_READERS[name] is None or js_args.get(REVISION_READERS[name])):
         automation.revision_store()
+        # A snapshot is written and read with the folder writer and reader, copper certification included.
+        extra = ("format-2-models", "translator-provenance", "polygon-pour")
     try:
         head, body = automation.js("command", {"command": name, "args": js_args, "plan": plan},
-                                   modules=spec["modules"] + (WHERE_MODULES if uses_where(js_args) else ()) + (("folder-save-mcp",) if plan else ()))
+                                   modules=spec["modules"] + extra + (WHERE_MODULES if uses_where(js_args) else ()) + (("folder-save-mcp",) if plan else ()))
     except ValueError as error:
         if "time limit" in str(error) or "memory limit" in str(error):
             raise

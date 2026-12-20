@@ -5,7 +5,7 @@
 //   open(ctx, {view})   the Board revisions dialog: the working revision (label, notes, Release, New draft,
 //                       New revision from…), the revisions (parked drafts: open, compare, release, delete;
 //                       frozen ones: compare, start from, obsolete) and the release flow (checks -> outputs ->
-//                       freeze, one undo step)
+//                       freeze; a point Undo does not cross)
 //   compareWith(ctx)    Compare with a revision…: picks a revision, opens the visual diff (diff-view.js)
 //   newFrom(ctx)        Start a new revision… (an open draft is parked)  ·  release(ctx)  Release revision…
 //   switchDraft(ctx, ref) / deleteDraft(ctx, ref)   open or delete a parked draft
@@ -34,13 +34,16 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.release_title": "Open Rev {letter} and release it",
     "revisions.delete": "Delete",
     "revisions.delete_title": "Delete the draft Rev {letter}",
-    "revisions.delete_confirm": "Delete the draft Rev {letter}? Its edits are lost. Undo brings it back.",
+    "revisions.delete_confirm": "Delete the draft Rev {letter} and its edits? Undo brings it back.",
     "revisions.delete_heading": "Delete draft",
     "revisions.deleted": "Rev {letter} is deleted.",
     "revisions.opened": "Rev {letter} is open. Rev {parked} is parked with its edits.",
     "revisions.started": "Rev {letter} is a new draft{from}. Rev {parked} is parked with its edits.",
     "revisions.parked_count": "{count} parked",
-    "revisions.label_saved": "The draft is Rev {letter} now."
+    "revisions.label_saved": "The draft is Rev {letter} now.",
+    "revisions.release_final": "Releasing Rev {letter} cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared. Mark it obsolete to retire it.",
+    "revisions.edit_refused": "This window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed.",
+    "revisions.release_refused": "Rev {letter} was not released: this window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed."
   });
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
@@ -283,7 +286,9 @@ globalThis.WaffleRevisionsUI = (() => {
       const outs = K.checkbox("Generate outputs into " + R.outputsFolder(p, letter) + "/", {checked: rel.outputs, onChange: on => { rel.outputs = on; }});
       outs.querySelector("input").id = "rev-outputs";
       const body = [K.el("p", null, "Releasing runs the checks of the job set, makes its outputs in " + R.outputsFolder(p, letter) + "/ and freezes Rev " + letter +
-        ". After that the design is read-only; New revision from " + letter + " starts the next revision. Undo reverses the release."),
+        ". After that the design is read-only; New revision from " + letter + " starts the next revision."),
+        // Release is a point Undo does not cross (editor.js sealHistory): said before the button, not after.
+        K.notice({tone: "warning", text: T("revisions.release_final", {letter})}),
         K.section("Release Rev " + letter, {quiet: true}, K.propRow("Job set", job), K.propRow("Variants", vs), K.propRow("", outs)),
         K.section("Checks", {}, rel.checks ? checksTable(rel.checks) : K.empty({text: "Not run yet."}))];
       const back = {label: "Back", role: "utility", run: () => { view = "overview"; paint(); return false; }};
@@ -357,14 +362,18 @@ globalThis.WaffleRevisionsUI = (() => {
             progress: e => { if (e.phase === "start") report("Rev " + letter + ": " + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
           if (host?.revision && host.revision() !== stamp) throw Error("The design changed while the outputs were made. Nothing was released; release again.");
         }
-        // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand.
+        // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand, and writes the design's
+        // native files, reusing the saved bytes of unchanged documents.
         await host?.requireRevisions?.();
+        const saved = await snapshotReady(c.live());
         if (host?.revision && host.revision() !== stamp) throw Error("The design changed while the release was prepared. Nothing was released; release again.");
-        c.edit(q => {
-          const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id});
+        const entry = c.edit(q => {
+          const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id, saved});
           if (res?.record) Release.add(q, res.record);
           return e;
         }, "Release revision " + letter, [{fields: ["revision", "revisions", "releases"]}]);
+        // The editor refuses an edit it cannot make (a read-only document, a collaboration lock, a mirrored window).
+        if (!entry || !R.find(c.live(), entry.id)) throw Error(T("revisions.release_refused", {letter}));
         // A release is a point Undo does not cross: its label is never free again (Altium has no un-release either).
         // Marking it obsolete retires it.
         host?.sealHistory?.();
@@ -391,6 +400,12 @@ globalThis.WaffleRevisionsUI = (() => {
   }
 
   // ------------------------------------------------------------ actions
+  // What writing a snapshot needs: the copper verifier for a board with certified pours (the folder writer certifies
+  // them, format-2-model.js), and the saved bytes of the documents with no unsaved edit (reused, not written again).
+  async function snapshotReady(p) {
+    if ((p?.documents || []).some(d => d.pcbDrawing?.pourSignatures || d.pcbDrawing?.sourceFill === true)) await G.WaffleLazy?.need?.("WafflePolygonPour");
+    return await host?.savedDocuments?.() || null;
+  }
   // A new draft from the working design or from a revision (ref). An open draft is parked, with its edits.
   async function newFrom(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
@@ -399,8 +414,10 @@ globalThis.WaffleRevisionsUI = (() => {
     if ((parks || ref) && inSession()) { c.info(T("revisions.live")); return null; }
     try {
       await c.whole();
+      const saved = parks ? await snapshotReady(c.live()) : null;
       const src = ref ? R.find(c.live(), ref) : null;
-      const r = c.edit(q => R.newFrom(q, ref), src ? "New revision from " + src.letter : "New revision", src || parks ? DESIGN() : REVISION);
+      const r = c.edit(q => R.newFrom(q, ref, {saved}), src ? "New revision from " + src.letter : "New revision", src || parks ? DESIGN() : REVISION);
+      if (!r) throw Error(T("revisions.edit_refused"));
       c.info(parks ? T("revisions.started", {letter: r.letter, from: r.from ? " from Rev " + r.from : "", parked: w.letter})
         : "Rev " + r.letter + " is a draft" + (r.from ? " from Rev " + r.from : "") + ". Edit away.");
       host?.moduleLoaded?.();
@@ -413,8 +430,10 @@ globalThis.WaffleRevisionsUI = (() => {
     if (inSession()) { c.info(T("revisions.live")); return null; }
     try {
       await c.whole();
+      const saved = await snapshotReady(c.live());
       const target = R.find(c.live(), ref);
-      const r = c.edit(q => R.switchTo(q, ref), "Open revision " + (target?.letter || ref), DESIGN());
+      const r = c.edit(q => R.switchTo(q, ref, {saved}), "Open revision " + (target?.letter || ref), DESIGN());
+      if (!r) throw Error(T("revisions.edit_refused"));
       c.info(T("revisions.opened", {letter: r.letter, parked: w?.status === "draft" && !w.legacy ? w.letter : "—"}));
       host?.moduleLoaded?.();
       return r;

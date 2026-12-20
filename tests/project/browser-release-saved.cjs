@@ -28,7 +28,7 @@ const LIVE = "Leave the live session to release a revision: board revisions are 
 const GZIP = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]);
 const packsOf = dir => fs.existsSync(path.join(dir, "assets")) ?
   fs.readdirSync(path.join(dir, "assets")).filter(name => fs.readFileSync(path.join(dir, "assets", name)).subarray(0, 10).equals(GZIP)).sort() : [];
-const revisionsOf = file => Object.entries(settingsOf(file)).filter(([key]) => key.startsWith("boardRevision.")).map(([, value]) => value)
+const revisionsOf = file => Object.entries(settingsOf(file)).filter(([key, value]) => key.startsWith("boardRevision.") && value.format === "waffle-revision-2").map(([, value]) => value)
   .sort((a, b) => a.order < b.order ? -1 : 1);
 const settingsOf = file => Object.fromEntries(fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line))
   .filter(row => row.kind === "projectSetting").map(row => [row.key, row.value]));
@@ -104,7 +104,7 @@ require("../support/async-suite.cjs")(async () => {
     await saveAll(page);
     const [packA] = packsOf(dir), saved = revisionsOf(manifest);
     assert.ok(packA, "Save all writes one chunk pack");
-    assert.deepEqual(saved.map(v => [v.format, v.entry.letter, v.packs.map(r => r.sha256)]), [["waffle-revision-1", "A", [packA]]]);
+    assert.deepEqual(saved.map(v => [v.format, v.entry.letter, v.packs.map(r => r.sha256)]), [["waffle-revision-2", "A", [packA]]]);
     assert.match(fs.readFileSync(manifest, "utf8"), /^\{"kind":"project","formatVersion":"2\.0"/, "the manifest stays 2.0");
 
     // A fresh window: Rev A released and read-only; Compare reads the pack on demand and finds nothing changed.
@@ -192,6 +192,16 @@ require("../support/async-suite.cjs")(async () => {
     await revisions(page).getByText(LIVE).waitFor();
     assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions.length), 3, "nothing was released");
     await page.evaluate(() => { globalThis.WaffleCollabLive = __live; delete globalThis.__live; });
+    // An edit the editor refuses (a read-only document, a collaboration lock, a mirrored window) releases nothing, says
+    // so, and leaves Undo as it was (review 2, P2).
+    const refusing = await page.evaluate(() => { const h = WaffleNavHost; globalThis.__edit = h.edit; h.edit = () => false; return h.edit !== __edit; });
+    assert.ok(refusing, "the test can make the editor refuse");
+    const sealsBefore = await page.evaluate(() => { let n = 0; const h = WaffleNavHost, s = h.sealHistory; h.sealHistory = () => { n++; return s(); }; globalThis.__seals = () => n; return 0; });
+    await revisions(page).getByRole("button", {name: "Release Rev D", exact: true}).click();
+    await revisions(page).getByText(/^Rev D was not released: this window can't change the design now/).waitFor();
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions.length), 3, "nothing was released");
+    assert.equal(await page.evaluate(() => __seals()), sealsBefore, "and Undo was not sealed");
+    await page.evaluate(() => { WaffleNavHost.edit = __edit; delete globalThis.__edit; });
     await page.keyboard.press("Escape");
     await close(page);
     await saveAll(page);
@@ -212,6 +222,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(await page.evaluate(async () => (await WaffleNavHost.folderProject().verifySavedVersion()).length), 64, "the saved version checks");
     fs.renameSync(path.join(tmp, "lost-pack"), path.join(dir, "assets", lostPack.sha256));
 
+    // A revision a newer Waffle wrote (a tag this build does not know) with its own pack: unavailable here, kept as it is,
+    // and Save As copies its record and its pack.
+    const futurePack = Buffer.from("a newer Waffle's pack"), futureSha = require("node:crypto").createHash("sha256").update(futurePack).digest("hex");
+    fs.writeFileSync(path.join(dir, "assets", futureSha), futurePack);
+    {
+      const [head, ...rows] = fs.readFileSync(manifest, "utf8").split("\n").filter(Boolean);
+      rows.push(JSON.stringify({kind: "projectSetting", id: "future-revision", key: "boardRevision.future", value: {format: "waffle-revision-9", order: "z",
+        entry: {id: "future", letter: "Q"}, packs: [{byteLength: futurePack.length, mediaType: "application/vnd.waffle.revision-chunks+zstd", sha256: futureSha}]}}));
+      rows.sort((a, b) => JSON.parse(a).id < JSON.parse(b).id ? -1 : 1);
+      fs.writeFileSync(manifest, [head, ...rows].join("\n") + "\n");
+    }
+
     // Save As with an unsaved release: Rev E released and not saved, then Save As a new folder. The copy holds every
     // revision with the packs it reads, and a fresh window reads Rev E back as it was frozen.
     page = await open();
@@ -229,6 +251,9 @@ require("../support/async-suite.cjs")(async () => {
     const copied = revisionsOf(copy);
     assert.deepEqual(copied.map(v => v.entry.letter), ["A", "B", "C", "D", "E"]);
     assert.ok(copied.every(v => v.packs.every(r => fs.existsSync(path.join(path.dirname(copy), "assets", r.sha256)))), "the copy holds every pack");
+    assert.ok(copied.every(v => (v.entry.assets || []).every(r => fs.existsSync(path.join(path.dirname(copy), "assets", r.sha256)))), "and every asset a revision names");
+    assert.ok(fs.readFileSync(copy, "utf8").includes('"key":"boardRevision.future"'), "the newer revision's record is copied");
+    assert.deepEqual(fs.readFileSync(path.join(path.dirname(copy), "assets", futureSha)), futurePack, "and its pack, byte for byte");
     host.pick(copy);
     const fresh = await host.session();
     sessions.push(fresh);
@@ -238,6 +263,23 @@ require("../support/async-suite.cjs")(async () => {
       await WaffleLazy.need("WaffleDiff"); await WaffleNavHost.requireProjectClosure({purpose: "release"}); await WaffleNavHost.requireRevisions();
       return WaffleRevisions.headless("compare_revisions", WaffleNavHost.project(), {before: "E"}).identical;
     }), true, "Rev E reads back from the copy as it was frozen");
+
+    // The folder loses its revisions while a window is open (a checkout of a commit from before the first release): the
+    // window follows, says which revisions the folder no longer has, and saves (review 2, P2).
+    {
+      page = await open();
+      await page.evaluate(() => WaffleNavHost.requireRevisions());
+      const kept = fs.readFileSync(manifest, "utf8").split("\n").filter(line => line && !line.includes('"key":"boardRevision.'));
+      fs.writeFileSync(manifest, kept.join("\n") + "\n");
+      await host.deliver(sessions.at(-1), [path.basename(manifest)]);
+      await page.waitForFunction(() => (document.getElementById("status")?.textContent || "").includes("no longer has Rev"), null, {timeout: 30000});
+      assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions), undefined, "the window has no revision the folder lost");
+      await act(page, "revisions");
+      await revisions(page).getByRole("button", {name: /^New revision from /}).click();
+      await close(page);
+      await saveAll(page);
+      assert.ok(!fs.readFileSync(manifest, "utf8").includes("boardRevision."), "and its next save writes none back");
+    }
 
     // A project already saved as released, with no frozen revision (what a release in 0.8.0 to 0.8.6 left).
     fs.rmSync(path.join(dir, "assets"), {recursive: true, force: true});

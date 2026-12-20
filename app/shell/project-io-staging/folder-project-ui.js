@@ -150,7 +150,7 @@ globalThis.WaffleFolderProjectUI = (() => {
   function installDraft(project,bundle,separate) {
     if (bundle.header.settings) {
       // A draft keeps only the frozen revisions' chunks no saved pack holds: they join the store the folder read.
-      const structural = new Set(["documents","library","blobs","layoutBlocks","revisionStore","revisionsUnavailable"]);
+      const structural = new Set(["documents","library","blobs","layoutBlocks","revisionStore","revisionsUnavailable","revisionAssets"]);
       const next = bundle.header.settings.value;
       for (const k of Object.keys(project)) if (!structural.has(k) && !(k in next)) delete project[k];
       for (const [k,v] of Object.entries(next)) if (!structural.has(k)) project[k] = v;

@@ -3266,6 +3266,8 @@
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     // The frozen revisions' chunks, which a folder project reads on demand (folder-project.js revisionStore).
     requireRevisions:()=>folder()?.revisionStore?.()||Promise.resolve(project.revisionStore),
+    // The saved bytes of unchanged documents, which a revision's snapshot reuses (folder-project.js savedOwners).
+    savedDocuments:()=>folder()?.savedOwners?.()||Promise.resolve(null),
     // A release is a point Undo does not cross (revisions-ui.js): a released revision's label is never free again.
     sealHistory:()=>{if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();},
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,

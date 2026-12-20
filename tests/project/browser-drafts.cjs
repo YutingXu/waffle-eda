@@ -55,7 +55,9 @@ require("../support/async-suite.cjs")(async () => {
   const close = async page => { await page.keyboard.press("Escape"); await revisions(page).waitFor({state: "detached"}); };
   const shot = async (page, name) => { if (process.env.SCREENS) await page.screenshot({path: path.join(process.env.SCREENS, name + ".png")}); };
   // The board's first part: where it is in the working design.
-  const partX = page => page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => i.kind === "part").x);
+  // (A snapshot holds native records: a coordinate reads back at the native resolution, 1 nm.)
+  const partX = page => page.evaluate(() => Math.round(WaffleNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => i.kind === "part").x * 1e6) / 1e6);
+  const at = x => Math.round(x * 1e6) / 1e6;
   const move = (page, x) => page.evaluate(x => {
     const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb"), part = board.items.find(i => i.kind === "part");
     h.edit(() => { part.x = x; }, "Move", [{doc: board, items: [part]}]);
@@ -81,30 +83,30 @@ require("../support/async-suite.cjs")(async () => {
     await close(page);
     await saveAll(page);
     const x0 = await partX(page);
-    await move(page, x0 + 2.54);
+    await move(page, at(x0 + 2.54));
 
     // New draft: Rev A is parked with its edit, Rev B opens with the same design; B is edited.
     await act(page, "revisions");
     await revisions(page).getByRole("button", {name: "New draft", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "B");
     assert.deepEqual(await state(page), {open: "B draft", list: ["A draft"]});
-    assert.equal(await partX(page), x0 + 2.54, "the new draft starts from the working design");
+    assert.equal(await partX(page), at(x0 + 2.54), "the new draft starts from the working design");
     await shot(page, "2-parked-draft");
     await close(page);
-    await move(page, x0 + 5.08);
+    await move(page, at(x0 + 5.08));
 
     // Open Rev A: B is parked with its edit; Undo and Redo take the switch back and forth.
     await act(page, "revisions");
     await rowAction(page, "Open Rev A: Rev B is parked with its edits");
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "A");
-    assert.deepEqual([await state(page), await partX(page)], [{open: "A draft", list: ["B draft"]}, x0 + 2.54]);
+    assert.deepEqual([await state(page), await partX(page)], [{open: "A draft", list: ["B draft"]}, at(x0 + 2.54)]);
     await close(page);
     await act(page, "undo");
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "B");
-    assert.deepEqual([await state(page), await partX(page)], [{open: "B draft", list: ["A draft"]}, x0 + 5.08], "Undo takes the switch back");
+    assert.deepEqual([await state(page), await partX(page)], [{open: "B draft", list: ["A draft"]}, at(x0 + 5.08)], "Undo takes the switch back");
     await act(page, "redo");
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "A");
-    assert.deepEqual([await state(page), await partX(page)], [{open: "A draft", list: ["B draft"]}, x0 + 2.54], "Redo makes it again");
+    assert.deepEqual([await state(page), await partX(page)], [{open: "A draft", list: ["B draft"]}, at(x0 + 2.54)], "Redo makes it again");
 
     // Compare Rev B with the open draft A in the visual diff.
     await act(page, "revisions");
@@ -174,10 +176,10 @@ require("../support/async-suite.cjs")(async () => {
     await shot(page, "6-reopened");
     await rowAction(page, "Open Rev A: Rev D is parked with its edits");
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "A", null, {timeout: 60000});
-    assert.equal(await partX(page), x0 + 2.54, "Rev A opens with its own design");
+    assert.equal(await partX(page), at(x0 + 2.54), "Rev A opens with its own design");
     await rowAction(page, "Open Rev C: Rev A is parked with its edits");
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "C");
-    assert.equal(await partX(page), x0 + 5.08, "Rev C opens with Rev B's design");
+    assert.equal(await partX(page), at(x0 + 5.08), "Rev C opens with Rev B's design");
     await close(page);
     await saveAll(page);
     page = await open();

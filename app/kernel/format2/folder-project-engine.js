@@ -437,6 +437,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
         const bytes = loadModelCodec().encode(model.raw);
         payloads.set(model.path,{bytes,sha256:codec.sha256(bytes)});
       }
+      // Assets and models a revision's files name whose bytes the design held only in memory (revisions.js): written
+      // as any asset is, by digest (a host keeps an identical file that is already there).
+      for (const {path, bytes} of message.revisionAssets || []) if (!payloads.has(path)) payloads.set(path,{bytes:bytesOf(bytes),sha256:codec.sha256(bytesOf(bytes))});
       const binary = [...payloads].map(([path,{bytes}]) => ({path,expected:null,data:dataOf(bytes)}));
       drafts.set(token, {updates,membership,dropped,detached,imports:[...importChanges.values()],assets,packs:newPacks.map(pack => pack.ref)});
       const plan = [...binary,...Array.from(assets.values(),asset=>asset.request),...targets], transferBytes = plan.reduce((total, entry) =>
@@ -624,6 +627,17 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "invalidateAsset": return grantedAssets.delete(m.sha256);
         // The frozen revisions' chunk packs, each checked against its reference: {store, packs: [{ref, hashes}], failed:
         // [{ref, reason}]}. A missing or damaged pack leaves the revisions that read it unavailable, not the project.
+        // The saved bytes of these documents, as a revision's snapshot reuses them (revisions.js): {id: {bytes, refs}}.
+        case "savedOwners": {
+          const out = {};
+          for (const id of m.ids || []) {
+            const item = saved.get(id);
+            if (!item || !isDoc(members.get(id)?.kind)) continue;
+            out[id] = {bytes: codec.serialize(item.file), refs: model.dependencies(item.file).filter(r => r.kind === "asset" || r.kind === "model")
+              .map(({sha256, mediaType, byteLength, kind}) => ({sha256, mediaType, byteLength, kind}))};
+          }
+          return out;
+        }
         case "revisionPacks": {
           const store = {}, packs = [], failed = [];
           for (const [i, ref] of m.refs.entries()) {
