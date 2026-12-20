@@ -11,12 +11,14 @@ const {pathToFileURL} = require("node:url");
 const appUrl = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 
 module.exports = async function outputDialogs(browser) {
-  const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: "reduce"});
   const errors = [];
-  page.on("pageerror", e => errors.push(e.message));
-  page.on("dialog", d => d.dismiss());
-  page.setDefaultTimeout(20000);
-  try {
+  let page;
+  async function openDemo() {
+    await page?.close();
+    page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: "reduce"});
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("dialog", d => d.dismiss());
+    page.setDefaultTimeout(20000);
     await page.goto(appUrl);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length);
@@ -33,6 +35,9 @@ module.exports = async function outputDialogs(browser) {
       WaffleNavHost.act = (name, ...rest) => { window.__acts.push(name); return act.call(WaffleNavHost, name, ...rest); };
       await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "pcb").id);
     });
+  }
+  try {
+    await openDemo();
     const run = action => page.evaluate(async action => {
       const host = WaffleNavHost, deps = WaffleLazy.forAction(action, host.doc()?.kind);
       if (deps) await WaffleLazy.need(deps);
@@ -288,8 +293,18 @@ module.exports = async function outputDialogs(browser) {
     }
     console.log("PASS Fabrication outputs and Export 3D model name the board chosen");
 
+    // A live edit can introduce the first scoped rule after the dialog took its snapshot.
+    await openDemo();
+    await run("fab");
+    await top().getByRole("tab", {name: "Gerber"}).waitFor();
+    await run("fab-preset");
+    await foot(top()).getByRole("button", {name: "Apply profile"}).click();
+    await top().getByRole("tab", {name: "Gerber"}).waitFor();
+    assert.deepEqual(await exportFabZip(), edited, "a live profile edit exports the same updated board as reopening");
+    console.log("PASS Fabrication outputs refreshes after the first scoped rule is applied while open");
+
     assert.deepEqual(errors, []);
-  } finally { await page.close(); }
+  } finally { await page?.close(); }
 };
 
 if (require.main === module) {
