@@ -37,8 +37,10 @@ globalThis.WaffleLinkRecord = (() => {
     if (!address(value)) throw Error("Choose a valid Waffle record link.");
     return "waffle://" + value.projectId + "/" + value.objectId + (value.fragment ? "#" + value.fragment : "");
   }
+  const NO_TARGETS = Object.freeze([]);
+  // The link addresses in a text (none, and nothing allocated, for a text with no link).
   function extract(text) {
-    if (typeof text !== "string") return [];
+    if (typeof text !== "string" || !text.includes("waffle://")) return NO_TARGETS;
     const out = new Map();
     for (const match of text.matchAll(scanPattern)) {
       const target = parse(match[0]);

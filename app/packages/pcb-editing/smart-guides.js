@@ -335,20 +335,37 @@ globalThis.WaffleGuides = (() => {
   }
 
   // ------------------------------------------------------------ align / distribute plans
+  // What the plans line up: each chosen object, a union or group as one. On a sheet, wires, buses, harnesses and
+  // junctions are left out: they follow what they join.
   function selection(doc, defs, ids) {
-    const want = ids instanceof Set ? ids : new Set(ids || []), out = [];
+    const want = ids instanceof Set ? ids : new Set(ids || []), seen = new Set(), out = [];
+    const line = item => doc.kind === "schematic" && ["wire", "bus", "signalharness", "junction"].includes(item.kind);
     for (const item of doc.items) {
-      if (!want.has(item.id) || A.isImplicitWire?.(item)) continue;
-      const box = itemBox(item, defs, doc.kind);
-      if (box) out.push({item, box, origin: originOf(item)});
+      if (!want.has(item.id) || seen.has(item.id) || line(item)) continue;
+      const members = item.groupId != null || item.unionId ? globalThis.WafflePCBEdit?.mates(doc, item) || [item] : [item];
+      for (const member of members) seen.add(member.id);
+      const box = A.bounds(members.map(i => itemBox(i, defs, doc.kind)).filter(Boolean).flatMap(b => [[b[0], b[1]], [b[2], b[3]]]));
+      if (box) out.push({item, ids: members.map(i => i.id), box, origin: originOf(item)});
     }
     return out;
   }
+  // A step for each object, as moves. On a sheet each stays on the grid, so its pins can still be wired; text
+  // frames and images sit anywhere, as when dragged.
+  function plan(doc, sel, step) {
+    const g = doc.kind === "schematic" ? doc.grid : 0, free = item => ["textframe", "image"].includes(item.kind);
+    return listed(sel.flatMap(s => {
+      const [dx, dy] = step(s).map((d, k) => round(g && Math.abs(d) > EPS && !free(s.item) ? A.snap(s.origin[k] + d, g) - s.origin[k] : d));
+      return together(s, dx, dy);
+    }), doc);
+  }
+  // One object's moves; the members of a union or group name it, as they move together or not at all.
+  const together = (s, dx, dy) => s.ids.map(id => ({id, dx, dy, ...(s.ids.length > 1 && {unit: s.item.id})}));
   // plan.locked: ids of locked objects the plan moves. The editor asks before applying
-  // (WafflePCBEdit guardLocked), as it does for drag, nudge and delete.
-  const plan = (list, doc) => {
+  // (WafflePCBEdit guardLocked), as it does for drag, nudge and delete. plan.labels: only net labels were chosen.
+  const listed = (list, doc) => {
     const moves = list.filter(m => Math.abs(m.dx) > 1e-12 || Math.abs(m.dy) > 1e-12), ids = new Set(moves.map(m => m.id));
-    return {moves, locked: doc ? doc.items.filter(i => i.locked === true && ids.has(i.id)).map(i => i.id) : []};
+    const chosen = new Set(list.map(m => m.id)), items = doc.items.filter(i => chosen.has(i.id));
+    return {moves, locked: items.filter(i => i.locked === true && ids.has(i.id)).map(i => i.id), labels: items.every(i => i.kind === "netlabel")};
   };
   const round = v => Math.round(v * 1e9) / 1e9 + 0;
   /**
@@ -360,7 +377,7 @@ globalThis.WaffleGuides = (() => {
   function align(doc, defs, ids, mode, opts = {}) {
     const sel = selection(doc, defs, ids);
     if (sel.length < 2) return {moves: []};
-    const ref = opts.to === "primary" ? sel.find(s => s.item.id === opts.primary)?.box : null;
+    const ref = opts.to === "primary" ? sel.find(s => s.ids.includes(opts.primary))?.box : null;
     const all = ref || sel.reduce((b, s) => [Math.min(b[0], s.box[0]), Math.min(b[1], s.box[1]), Math.max(b[2], s.box[2]), Math.max(b[3], s.box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
     const f = {
       left: s => [all[0] - s.box[0], 0], right: s => [all[2] - s.box[2], 0],
@@ -368,7 +385,7 @@ globalThis.WaffleGuides = (() => {
       hcenter: s => [(all[0] + all[2] - s.box[0] - s.box[2]) / 2, 0], vcenter: s => [0, (all[1] + all[3] - s.box[1] - s.box[3]) / 2]
     }[mode];
     if (!f) throw Error("Unknown alignment " + mode + ".");
-    return plan(sel.map(s => { const [dx, dy] = f(s); return {id: s.item.id, dx: round(dx), dy: round(dy)}; }), doc);
+    return plan(doc, sel, f);
   }
   /**
    * distribute(doc, defs, ids, axis) -> plan. Equal gaps between body boxes along "x"
@@ -382,14 +399,17 @@ globalThis.WaffleGuides = (() => {
     const sizes = sel.reduce((s, x) => s + x.box[a + 2] - x.box[a], 0);
     const gap = opts.gap != null ? opts.gap : (last.box[a + 2] - first.box[a] - sizes) / (sel.length - 1);
     let at = first.box[a];
-    return plan(sel.map(s => {
+    return plan(doc, sel, s => {
       const d = at - s.box[a]; at += s.box[a + 2] - s.box[a] + gap;
-      return {id: s.item.id, dx: a ? 0 : round(d), dy: a ? round(d) : 0};
-    }), doc);
+      return a ? [0, d] : [d, 0];
+    });
   }
   /** alignToGrid(doc, defs, ids, grid?) -> plan moving each object's origin onto the grid. */
   function alignToGrid(doc, defs, ids, grid = doc.grid) {
-    return plan(selection(doc, defs, ids).map(s => ({id: s.item.id, dx: round(A.snap(s.origin[0], grid) - s.origin[0]), dy: round(A.snap(s.origin[1], grid) - s.origin[1])})), doc);
+    return listed(selection(doc, defs, ids).flatMap(s => {
+      const [dx, dy] = s.origin.map(v => round(A.snap(v, grid) - v));
+      return together(s, dx, dy);
+    }), doc);
   }
   /**
    * array(doc, defs, ids, axis, pitch, opts) -> plan. "Make a row/column at pitch N":
@@ -404,59 +424,73 @@ globalThis.WaffleGuides = (() => {
     const at = s => opts.ref === "center" ? [(s.box[0] + s.box[2]) / 2, (s.box[1] + s.box[3]) / 2] : s.origin;
     sel.sort((p, q) => at(p)[a] - at(q)[a] || at(p)[b] - at(q)[b]);
     const start = at(sel[0]);
-    return plan(sel.map((s, i) => {
+    let i = 0;
+    return plan(doc, sel, s => {
       const p = at(s), d = [0, 0];
-      d[a] = start[a] + i * pitch - p[a];
+      d[a] = start[a] + i++ * pitch - p[a];
       if (opts.align !== false) d[b] = start[b] - p[b];
-      return {id: s.item.id, dx: round(d[0]), dy: round(d[1])};
-    }), doc);
+      return d;
+    });
   }
-  /** Apply a plan in place. Parts go through A.transformPart so schematic wires follow. */
-  function applyPlan(doc, defs, p, wiresOf, touched) {
-    const byId = new Map(doc.items.map(i => [i.id, i])), changed = [], movedImplicit = new Set(), affected = new Set();
-    const moveIds = new Set(p.moves.map(m => m.id)), doneIds = new Set();
-    const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null;
-    const beforePolys = WE?.wireSnapshot?.(doc, defs, p.moves.map(m => byId.get(m.id)).filter(Boolean)) || [];
-    for (const m of p.moves) {
-      const item = byId.get(m.id);
-      if (!item || movedImplicit.has(item)) continue;
-      if (item.kind === "part") {
-        const selected = new Set(doneIds);
-        for (const o of p.moves) if (Math.abs(o.dx - m.dx) < 1e-9 && Math.abs(o.dy - m.dy) < 1e-9) selected.add(o.id);
-        const wires = wiresOf?.(item)?.filter(w => !movedImplicit.has(w) && !moveIds.has(w.id));
-        const moved = A.transformPart(doc, item, defs.get(item.def), {x: round(item.x + m.dx), y: round(item.y + m.dy)}, wires, {defs, selected});
-        for (const obj of moved) {
-          if (A.isImplicitWire?.(obj)) { movedImplicit.add(obj); doneIds.add(obj.id); }
-          affected.add(obj);
-          touched?.add(obj);
-        }
-      } else {
-        A.moveItem(item, m.dx, m.dy);
-        affected.add(item);
-        touched?.add(item);
-      }
-      doneIds.add(m.id);
-      changed.push(item);
-    }
-    if (WE?.finish && (affected.size || beforePolys.length)) {
-      const wired = WE.finish(doc, defs, affected, {allowSplit: p.moves.length === 1, beforePolys});
-      for (const obj of wired) touched?.add(obj);
-    }
-    return changed;
+  const ROUTES = 1000;
+  /**
+   * Applies a plan in place; on a sheet attached wires follow, and an object whose move would change a net stays
+   * where it is. opts.trial: leaves the document as it was, for apply(touched) to carry out.
+   * -> {moves: those made, left: the ids that stayed, why: the first reason one did, apply}
+   */
+  function applyPlan(doc, defs, p, touched, {query = null, trial = false} = {}) {
+    const WE = doc.kind === "schematic" ? globalThis.WaffleWireEdit : null, units = new Map(), taken = [], rest = [];
+    for (const m of p.moves) {const key = m.unit ?? m.id; if (!units.has(key)) units.set(key, []); units.get(key).push(m);}
+    // How many wires each may route afresh: sets share one allowance, and each unit has its own part of ROUTES, so one
+    // that can't move uses up nobody else's.
+    const shared = {}, own = new Map([...units.values()].map(unit => [unit, {left: Math.min(200, Math.floor(ROUTES / units.size))}]));
+    let done = null, why = "";
+    // Takes the units that can move with those taken so far, halving a set that can't go whole.
+    const take = list => {
+      const steps = new Map([...taken, ...list].flat().map(m => [m.id, [m.dx, m.dy]])), items = doc.items.filter(i => steps.has(i.id));
+      const move = WaffleEditSelection.translation(doc, defs, items, {apart: true, query, routes: list.length > 1 ? shared : own.get(list[0]), labels: p.labels});
+      const beforePolys = WE?.wireSnapshot?.(doc, defs, move.affected, query) || [];
+      move.apply(item => steps.get(item.id));
+      const refused = move.conflict();
+      move.restore();
+      if (!refused) {taken.push(...list); done = {move, items, beforePolys};}
+      else if (list.length > 1) {const half = list.length >> 1; take(list.slice(0, half)); take(list.slice(half));}
+      else {why ||= refused; rest.push({unit: list[0], among: taken.length});}
+    };
+    if (units.size) take([...units.values()]);
+    // One left behind may have a place now that others have moved.
+    for (const one of rest.splice(0)) if (taken.length > one.among) take([one.unit]); else rest.push(one);
+    const result = {moves: taken.flat(), left: rest.flatMap(({unit}) => unit.map(m => m.id)), why, apply(touched) {
+      if (!done) return;
+      const {move, items, beforePolys} = done;
+      move.settle(); move.finish();
+      for (const item of items) if (Number.isFinite(item.x)) Object.assign(item, {x: round(item.x), y: round(item.y)});
+      const affected = move.affected, wired = WE?.finish?.(doc, defs, affected, {beforePolys, query}) || [];
+      for (const item of [...affected, ...wired]) touched?.add(item);
+    }};
+    if (!trial) result.apply(touched);
+    return result;
+  }
+  // What an applied plan did, for the status.
+  function outcome(doc, {moves, left, why}, moved = moves.length) {
+    if (!moved) return "Nothing moved: " + why + ".";
+    const names = [...new Set(left)].map(id => doc.items.find(i => i.id === id)).map(i => i.ref || i.text || i.name || "a " + i.kind);
+    const stay = names.length > 3 ? names.slice(0, 3).join(", ") + " and " + (names.length - 3) + " more" : names.join(", ");
+    return moved + (moved === 1 ? " object moved" : " objects moved") + (stay ? ", " + stay + " left in place: " + why + "." : "");
   }
 
-  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,guard,wires,followDesignators}) {
+  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,guard,query,followDesignators}) {
     const ids = doc().items.filter(item => selection.has(item.id) && !excluded?.(item)).map(item => item.id);
     const grid = action === "align-grid", units = A.units;
     const run = plan => {
       if (plan.locked?.length && !guard(plan.locked, () => run(plan))) return;
       if (!plan.moves.length) {info("Nothing to move."); return;}
-      const touched = new Set();
-      edit(() => {
-        applyPlan(doc(), defs(), plan, wires, touched);
-        for (const obj of followDesignators(plan.moves.map(move => move.id))) touched.add(obj);
+      const result = applyPlan(doc(), defs(), plan, null, {query, trial: true}), touched = new Set();
+      if (result.moves.length) edit(() => {
+        result.apply(touched);
+        for (const obj of followDesignators(result.moves.map(move => move.id))) touched.add(obj);
       }, undefined, touched);
-      info(plan.moves.length + (plan.moves.length === 1 ? " object moved" : " objects moved"));
+      info(outcome(doc(), result));
     };
     if (ids.length < (grid ? 1 : 2)) {
       info(grid ? "Select the objects to align to the grid." : "Select two or more objects.");
@@ -475,5 +509,5 @@ globalThis.WaffleGuides = (() => {
       ? distribute(doc(), defs(), ids, action === "distribute-h" ? "x" : "y") : align(doc(), defs(), ids, action.slice(6)));
   }
 
-  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, command, itemBox, style: STYLE};
+  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, outcome, command, itemBox, style: STYLE};
 })();

@@ -2,7 +2,7 @@
 // Find and Replace Text (find-replace.js): fields, scope, case / whole word / regex, and
 // Replace All across sheets as one edit.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "undo-store", "find-replace", "find-worker"])
+for (const m of ["model", "parts", "sch-objects", "undo-store", "pcb-edit", "find-replace", "find-worker"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, F = WaffleFindReplace, S = WaffleSchObjects;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
@@ -36,14 +36,14 @@ assert.throws(() => F.search(p, {query:"(", regex:true, scope:"project"}), /Inva
 // 3. Replace All with regex groups changes every sheet in one call.
 const before = JSON.stringify(p);
 const n = F.replace(p, re, "I2C_SDA_$1", {query:"^SDA_(\\w+)$", regex:true});
-assert.equal(n, 2); assert.equal(lbl.text, "I2C_SDA_1"); assert.equal(port.text, "I2C_SDA_IN");
+assert.equal(n.changed, 2); assert.equal(lbl.text, "I2C_SDA_1"); assert.equal(port.text, "I2C_SDA_IN");
 // Literal replacement treats $ as text.
 F.replace(p, F.search(p, {query:"10k", scope:"project"}), "4k7$", {query:"10k"});
 assert.equal(r1.value, "4k7$"); assert.equal(r2.value, "4k7$"); assert.equal(r1.parameters.MPN, "RC0603FR-074k7$L");
 assert.equal(txt.text, "Use 4k7$ pull-ups on SDA"); assert.equal(frame.text, "4k7$\nsecond line");
 assert.notEqual(JSON.stringify(p), before);
 // A designator is never replaced by an empty name.
-assert.equal(F.replace(p, F.search(p, {query:"R1", scope:"project"}), "", {query:"R1"}), 0); assert.equal(r1.ref, "R1");
+assert.equal(F.replace(p, F.search(p, {query:"R1", scope:"project"}), "", {query:"R1"}).changed, 0); assert.equal(r1.ref, "R1");
 A.validate(A.clone(p));
 
 // The worker retains the preview's matches, but only a checked edit on the live

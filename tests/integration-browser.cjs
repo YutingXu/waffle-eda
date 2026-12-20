@@ -599,6 +599,7 @@ async function main(){
     if(process.argv.includes("--command-edits-only")){await require("./editor/browser-command-edits.cjs")(browser);return;}
     if(process.argv.includes("--bus-reroute-only")){await require("./pcb/browser-bus-reroute.cjs")(browser);return;}
     if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
+    if(process.argv.includes("--schematic-transform-only")){await require("./schematic/browser-sch-transform.js")(browser);await require("./schematic/browser-sch-one-change.js")(browser);return;}
     const zoomCase=["settle","surfaces"].find(name=>process.argv.includes("--zoom-"+name+"-only"));
     if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
     if(process.argv.includes("--gpu-pour-lod-only")){await require("./canvas/browser-gpu-pour-lod.cjs")({requireHardware:process.argv.includes("--require-hardware")});return;}
@@ -910,6 +911,8 @@ async function main(){
     await require("./canvas/browser-view3d-open.js")(browser,["navigation","open","folder"]);
     await require("./editor/browser-editing-input.js")(browser);
     await require("./schematic/browser-sch-terminal-drag.js")(browser);
+    await require("./schematic/browser-sch-transform.js")(browser);
+    await require("./schematic/browser-sch-one-change.js")(browser);
     await require("./pcb/browser-route-no-op.cjs")(browser);
     await require("./pcb/browser-cold-drag-reroute.js")(browser);
     await require("./pcb/browser-track-slide.js")(browser);
@@ -923,6 +926,7 @@ async function main(){
     await require("./pcb/browser-waffle-icon.cjs")(browser);
     await require("./pcb/browser-board-transform.cjs")(browser);
     await require("./pcb/browser-keepout-restrictions.cjs")(browser);
+    await require("./pcb/browser-property-edits.cjs")(browser);
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
     await require("./pcb/browser-pcb-tool-dialogs.cjs")(browser);
     await require("./checks/browser-rule-check-selection.js")(browser);

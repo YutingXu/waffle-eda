@@ -4,7 +4,7 @@
 // net isolation vs shared power/toggled nets, row/col/grid layout on grid, frames,
 // ERC/connectivity/ECO compatibility, and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit"]) {
+for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit", "paste-plan", "edit-selection", "pcb-edit", "sch-author"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 
@@ -418,9 +418,11 @@ function makeChannelFixture() {
   C.settle(p, sch, defs);
   assert.ok(labels(sch).some(l => l.text === "TP_CH2") && labels(sch).some(l => l.text === "TP_CH4"), "new item inside Master frame clones into linked channels");
 
-  C.prepareSettle(sch);
-  sch.items = sch.items.filter(i => i.id !== newLabel.id);
-  C.settle(p, sch, defs);
+  // delete_items (sch-author.js) deletes as the editor does: a linked copy is refused, and the Master's takes its copies along.
+  const copy = labels(sch).find(l => l.text === "TP_CH2"), remove = id => WaffleSchAuthor.deleteItems(p, {document: sch.id, ids: [id]});
+  assert.throws(() => remove(copy.id), /is a linked channel and follows its master/);
+  assert.ok(sch.items.includes(copy));
+  remove(newLabel.id);
   assert.ok(!labels(sch).some(l => /^TP_CH/.test(l.text)), "deleting Master item removes cloned copies from linked channels");
 
   // F. Unlink CH3, add structural Master item (CH2/CH4 receive it, CH3 stays independent), then Relink CH3

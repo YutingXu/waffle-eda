@@ -30,7 +30,7 @@ for(const name of names){
     const members=S.frameContents(doc,frame,defs,view.query(doc,defs,S.frameBounds(frame)));assert.ok(members.includes(anchor));
     WaffleUndoStore.reset();
     const mark=WaffleUndoStore.mark(project),history=[],future=[];
-    const move=WaffleEditSelection.translation(doc,defs,[frame],part=>view.connectedWires(doc,defs,part),{query:b=>view.query(doc,defs,b)});
+    const move=WaffleEditSelection.translation(doc,defs,[frame],{query:b=>view.query(doc,defs,b)});
     move.apply(-3,1);assert.deepEqual([anchor.x,anchor.y],[-44,-41]);summary.groupedMoves++;
     WaffleUndoStore.checkpoint(history,future,mark);WaffleUndoStore.record(project,{doc,items:move.affected});view.invalidate(doc,move.affected);check();
     assert.ok(WaffleUndoStore.jump(history,future,WaffleUndoStore.mark(project),-1));WaffleUndoStore.record(project);view.invalidate(doc);check();
