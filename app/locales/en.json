@@ -3961,6 +3961,7 @@
   "revisions.release_live": "Leave the live session to release a revision: board revisions are not shared in a session, so the other editors would not have it.",
   "revisions.release_refused": "Rev {letter} was not released: this window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed.",
   "revisions.release_title": "Open Rev {letter} and release it",
+  "revisions.seal_warning": "Applying this releases Rev {letter}, which cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared.",
   "revisions.started": "Rev {letter} is a new draft{from}. Rev {parked} is parked with its edits.",
   "revisions.table": "Revisions",
   "revisions.unavailable": "Rev {letter} is unavailable: {reason}",

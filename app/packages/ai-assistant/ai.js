@@ -236,6 +236,9 @@ globalThis.WaffleAI=(()=>{
       const total=second?proposal.ops.length:first.length,excluded=new Set();let offset=0;
       const body=[];
       d.querySelector(".ui-dialog-title").textContent="Review proposed edits";
+      // A proposal that releases a revision seals Undo when it applies: said before Apply.
+      const sealing=second?P().releasesAdded(ctx.project,proposal):[];
+      if(sealing.length)body.push(K.notice({tone:"warning",text:(await globalThis.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing)}));
       const ver=second?verificationSummary(proposal):null;
       if(ver){
         const notice=K.notice({tone:ver.tone,title:ver.headline,live:true});

@@ -448,13 +448,25 @@ globalThis.WaffleProposal = (() => {
   // definitions (owner null; items: the definitions changed, added or removed).
   // A proposal keeps the board revisions' rule (revisions.js checkHistory): no frozen revision is deleted or changed
   // except its status, and a chunk it adds is named by its content. Judged on a copy, before anything is written.
-  function checkRevisions(p, proposal, chosen) {
+  function revisionsAfter(p, proposal, chosen) {
     const R = globalThis.WaffleRevisions, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && o?.op === "set" && o.target === "project" &&
       (o.path?.[0] === "revisions" || o.path?.[0] === "revisionStore"));
-    if (!ops.length) return;
+    if (!ops.length) return null;
     if (!R) fail("The proposal changes the board revisions, which needs the revisions model.");
     const copy = {revisions: clone(p.revisions), revisionStore: {}};
     for (const o of ops) write(copy, o.path, o);
+    return {R, copy};
+  }
+  // The letters of the revisions applying this proposal releases: its review says Undo stops there before it applies.
+  function releasesAdded(p, proposal, select) {
+    if (!Array.isArray(proposal?.ops)) return [];
+    const after = revisionsAfter(p, proposal, select ? new Set(select) : null);
+    return after ? after.R.releasesAdded(p.revisions, after.copy.revisions) : [];
+  }
+  function checkRevisions(p, proposal, chosen) {
+    const after = revisionsAfter(p, proposal, chosen);
+    if (!after) return;
+    const {R, copy} = after;
     R.checkHistory(p.revisions, copy.revisions);
     R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h]) => !Object.hasOwn(p.revisionStore || {}, h))));
   }
@@ -715,5 +727,5 @@ globalThis.WaffleProposal = (() => {
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

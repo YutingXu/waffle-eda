@@ -247,7 +247,16 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (await read(path,true)) throw Error("A file with that name already exists in the project folder.");
       return {path, ids:[...ids], diagnostic:codec.unsupportedMessage?.(file)};
     }
+    // New records' IDs, by scope, from one plan to the next until a save of them is accepted (format-2-model.js
+    // withIdMemo): a revision's snapshot (designFiles) and the save that follows give a new record the same ID.
+    const newIds = new Map();
     function plan(message) {
+      if (!model.withIdMemo) return planDraft(message);
+      const drawn = new Map(), out = model.withIdMemo(newIds, () => planDraft(message), drawn), draft = drafts.get(out.token);
+      if (draft) draft.drawn = [...drawn.keys()];
+      return out;
+    }
+    function planDraft(message) {
       const repairedBefore = codec.textRepairs();
       if (manifest.file.readOnly) throw new codec.FormatError("read-only-format", codec.unsupportedMessage?.(manifest.file) ||
         "This project requires a newer Waffle version and is read-only.");
@@ -461,6 +470,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const next = drafts.get(token);
       if (!next) return false;
       drafts.delete(token);
+      for (const scope of next.drawn || []) newIds.delete(scope);
       for (const id of [...next.dropped,...next.detached]) { saved.delete(id); members.delete(id); }
       for (const r of next.membership) members.set(r.id, {...r, kind: r.docKind || r.kind});
       for (const r of next.imports) members.set(r.id,{...r,kind:"import-index"});

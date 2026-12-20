@@ -16,7 +16,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "ff9db5633bf683a9f7e528527a4570a0cfe6a4c5607a9e1d998f2815eff20adf",
+  "contract": "f14414d6c67edb123b0ae8c005a032549179fede7b0dd5174d19b7828ad0fbc0",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -209,9 +209,9 @@
    "why": "Optional junction field auto (an automatic junction, #382) in the folder record schema; new immutable fixture format-2/auto-junctions"
   },
   {
-   "contract": "ff9db5633bf683a9",
+   "contract": "f14414d6c67edb12",
    "version": "2.0",
-   "why": "Board revisions (#577, #586): one boardRevision.<id> setting per revision tagged waffle-revision-2 (parked drafts too), whose snapshot is the design's native files as a save would leave them (manifest and members, assets by digest) in content-defined runs of lines and line pieces, chunked into optional deterministic-gzip packs (application/vnd.waffle.revision-chunks+gzip, any gzip read); limits in format-2.md; manifest stays 2.0; new immutable fixture format-2/revisions"
+   "why": "Board revisions (#577, #586): one boardRevision.<id> setting per revision tagged waffle-revision-2 (parked drafts too), whose snapshot is the design's native files as a save would leave them (manifest and members, assets by digest) in content-defined runs of lines and line pieces, chunked into optional deterministic-gzip packs (application/vnd.waffle.revision-chunks+gzip, any gzip read); limits in format-2.md; manifest stays 2.0; new immutable fixture format-2/revisions A new record's ID is kept from a planned save to the save that follows, and the working revision's setting row ID is derived from the manifest's."
   }
  ],
  "history": [

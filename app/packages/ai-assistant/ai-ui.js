@@ -192,7 +192,11 @@ globalThis.WaffleAskUI = (() => {
   async function reviewProposal(turn) {
     const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI"), h = host(), project = h.project();
     const context = {project, folderProject:h.folderProject?.(), currentProject:h.project, defs:h.defs(), edit:h.edit};
-    const outcome = await U.review({title:"Review suggested change",
+    // A proposal that releases a revision seals Undo when it applies: its review says so first.
+    let sealing = [];
+    try { sealing = G.WaffleProposal?.releasesAdded?.(project, turn.result.proposal) ?? []; } catch { /* silent: probe (AI.inspect below reports the proposal's problem) */ }
+    const warning = sealing.length ? (await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing) : undefined;
+    const outcome = await U.review({title:"Review suggested change", warning,
       source:"From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
       rows:() => AI.inspect(turn.result.proposal, project),
       note:turn.result.proposal.ops.length > 1 ? "Connected wires move with the component, so the changes apply together." : undefined,

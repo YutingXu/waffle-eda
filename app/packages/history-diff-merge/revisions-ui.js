@@ -43,6 +43,7 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.label_saved": "The draft is Rev {letter} now.",
     "revisions.release_final": "Releasing Rev {letter} cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared. Mark it obsolete to retire it.",
     "revisions.edit_refused": "This window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed.",
+    "revisions.seal_warning": "Applying this releases Rev {letter}, which cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared.",
     "revisions.release_refused": "Rev {letter} was not released: this window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed."
   });
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
@@ -526,5 +527,8 @@ globalThis.WaffleRevisionsUI = (() => {
     sync(true);
   }
   if (hasDOM()) G.WaffleNavCommon?.ready?.(install);
-  return Object.freeze({open, newFrom, switchDraft, deleteDraft, compareWith, release, blocked, sync});
+  // The warning a confirmation shows before an edit that releases these revisions (a proposal, a merge, a restore):
+  // the release dialog's own wording (revisions.release_final).
+  const sealWarning = letters => T("revisions.seal_warning", {letter: letters.join(", ")});
+  return Object.freeze({open, newFrom, switchDraft, deleteDraft, compareWith, release, blocked, sync, sealWarning});
 })();

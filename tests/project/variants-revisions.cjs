@@ -337,6 +337,24 @@ require("../support/async-suite.cjs")(async () => {
       assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /protected field/, field);
     }
   }
+  // An edit that releases a revision seals Undo, so a proposal, a merge or a restore that would make one says so in its
+  // confirmation first: each finds the letters it releases (fourth review of #577, P3).
+  {
+    require(require("../support/app-source-paths.cjs").appFile("proposal.js"));
+    require(require("../support/app-source-paths.cjs").appFile("history-edits.js"));
+    const P = globalThis.WaffleProposal, H = globalThis.WaffleHistoryEdits;
+    const before = A.clone(p), after = A.clone(p), released = after.revisions.find(r => r.status === "released");
+    assert.ok(released, "the fixture holds a released revision");
+    after.revisions.push({...A.clone(released), id: "rev-merged", letter: "M"});
+    assert.deepEqual(RV.releasesAdded(before.revisions, after.revisions), ["M"]);
+    assert.deepEqual(RV.releasesAdded(after.revisions, after.revisions), [], "nothing new, nothing sealed");
+    assert.deepEqual(RV.releasesAdded(before.revisions, [...before.revisions, {...A.clone(released), id: "d", letter: "N", status: "draft"}]), [], "a draft seals nothing");
+    const proposal = {format: "atrium-ai", version: 2, project: before.name, ops: P.diff(before, after)};
+    assert.deepEqual(P.releasesAdded(before, proposal), ["M"], "a proposal that brings it");
+    assert.deepEqual(P.releasesAdded(before, proposal, []), [], "unless that change is left out");
+    assert.deepEqual(H.releasesAdded(before, H.plan(before, after)), ["M"], "a restore that brings it");
+    assert.deepEqual(H.releasesAdded(before, H.plan(before, before)), []);
+  }
   // A native line longer than a chunk may be (a 9 Mi-character line): stored as pieces, read back as the line, and the
   // store stays valid and packs (third review of #577).
   {
@@ -352,6 +370,36 @@ require("../support/async-suite.cjs")(async () => {
     RV.validate(q);
     const plan = RV.packPlan(q, []), packs = WaffleFormat2Model.stageRevisionPacks({payloads: new Map(), models: new Map()}, plan.chunks);
     assert.ok(packs.length >= 1, "it packs");
+  }
+  // Pieces are cut in UTF-16 code units, never between the halves of a surrogate pair: through a real pack (written as
+  // a save writes it, read back as a reader does), every line comes back byte for byte (fourth review of #577, P1).
+  {
+    const M = WaffleFormat2Model, PIECE = 1 << 20, utf8 = new TextEncoder(), emoji = "\u{1F600}";
+    const roundTrip = (label, text) => {
+      const bytes = utf8.encode(text), files = [{path: "P.waffle", bytes: utf8.encode("{}\n")}, {path: "Big.wsch", bytes}];
+      const enc = RV.encode({manifestPath: "P.waffle", files, refs: []}, {});
+      const state = {payloads: new Map(), models: new Map()}, packs = M.stageRevisionPacks(state, [...enc.chunks]), store = {};
+      for (const pack of packs) {
+        Object.assign(store, M.revisionPackChunks(state.payloads.get(M.assetPath(pack.ref)).bytes, pack.ref));
+      }
+      assert.deepEqual(Buffer.from(RV.decode(store, enc.root).files.get("Big.wsch")), Buffer.from(bytes), label + " comes back byte for byte");
+      return {enc, packs, state};
+    };
+    for (let at = PIECE - 3; at <= PIECE + 2; at++) {
+      roundTrip("an emoji at code unit " + at, "x".repeat(at) + emoji + "x".repeat(100) + "\n");
+      roundTrip("a line of emoji after " + (at - PIECE + 3) + " units", "x".repeat(at - PIECE + 3) + emoji.repeat(PIECE / 2 + 7) + "\n");
+    }
+    roundTrip("a 2-byte character at the cut", "x".repeat(PIECE - 1) + "\u00e9" + "x".repeat(100) + "\n");
+    // Packs are bounded in UTF-8 bytes, as a reader bounds them: 18 MB of 3-byte characters is under the code-unit
+    // bound and over the byte bound, so it is written as two packs, each of which a reader takes.
+    const wide = Array.from({length: 6}, (_, i) => String.fromCharCode(0x4e00 + i).repeat(1048576 - 2 * i)).join("\n") + "\n";
+    const {enc, packs} = roundTrip("18 MB of CJK text", wide);
+    assert.ok(packs.length >= 2, "it is written as more than one pack");
+    for (const pack of packs) assert.ok(pack.hashes.reduce((n, h) => n + 34 + utf8.encode(enc.chunks.get(h)).length, 0) <= 16 * 1048576, "each pack is at most 16 MiB of UTF-8");
+    // Record text bounded by length is cut the same way.
+    const q = Waffle.project("Notes", []);
+    RV.start(q, {letter: "A", notes: "n".repeat(RV.LIMIT.notes - 1) + emoji});
+    assert.equal(q.revision.notes, "n".repeat(RV.LIMIT.notes - 1), "a note is never cut inside a character");
   }
   // A snapshot saved by a newer Waffle (a newer major format) is listed as unavailable before anyone opens it.
   {

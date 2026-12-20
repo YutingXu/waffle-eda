@@ -171,18 +171,39 @@ globalThis.WaffleFormat2Model = (() => {
   // many that owner allocated before, in the UUIDv7 form: the same design writes the same bytes, so an unchanged member
   // stores no new chunk, in any window or process.
   let seededIds = null;
+  const derivedId = text => {
+    const h = F.sha256(new TextEncoder().encode(text));
+    return h.slice(0, 8) + "-" + h.slice(8, 12) + "-7" + h.slice(13, 16) + "-" + (8 | parseInt(h[16], 16) & 3).toString(16) + h.slice(17, 20) + "-" + h.slice(20, 32);
+  };
   function seededId() {
     const owner = seededIds.owner ?? "", n = (seededIds.counts.get(owner) || 0) + 1;
     seededIds.counts.set(owner, n);
-    const h = F.sha256(new TextEncoder().encode("waffle-revision-id\0" + owner + "\0" + n));
-    return h.slice(0, 8) + "-" + h.slice(8, 12) + "-7" + h.slice(13, 16) + "-" + (8 | parseInt(h[16], 16) & 3).toString(16) + h.slice(17, 20) + "-" + h.slice(20, 32);
+    return derivedId("waffle-revision-id\0" + owner + "\0" + n);
   }
-  const newRecordId = () => seededIds ? seededId() : uuidAllocator().next();
-  function idPool(taken = []) {
+  // The working revision's setting row: one per project, so its ID is derived from the manifest's, and a snapshot
+  // (withRevisionRecord), the save that follows, the app and MCP all give it the same one.
+  const revisionSettingId = manifestId => derivedId("waffle-revision-setting\0" + manifestId);
+  // IDs a planned save allocates for new records, by scope (an owner, a project setting) and the order drawn there,
+  // kept by the planner's caller from one plan to the next until a save writes them (withIdMemo): a revision's
+  // snapshot, planned and not written, and the save that follows give a new record the same ID.
+  let idMemo = null;
+  function withIdMemo(memo, fn, drawn = new Map()) {
+    const was = idMemo;
+    idMemo = memo ? {memo, drawn} : null;
+    try { return fn(); } finally { idMemo = was; }
+  }
+  function newRecordId(scope) {
+    if (seededIds) return seededId();
+    if (!idMemo || scope == null) return uuidAllocator().next();
+    const n = idMemo.drawn.get(scope) || 0, list = idMemo.memo.get(scope) || [];
+    idMemo.drawn.set(scope, n + 1); idMemo.memo.set(scope, list);
+    return list[n] ??= uuidAllocator().next();
+  }
+  function idPool(taken = [], scope) {
     const ids = new Set(taken);
-    return preferred => {
+    return (preferred, at = scope) => {
       let id = preferred;
-      while (!id || ids.has(id)) id = newRecordId();
+      while (!id || ids.has(id)) id = newRecordId(at);
       ids.add(id);
       return id;
     };
@@ -596,7 +617,7 @@ globalThis.WaffleFormat2Model = (() => {
   function createDocument(doc, options = {}) {
     if (!Object.hasOwn(F.documentSuffix, doc.kind) || typeof doc.id !== "string" || !doc.id || !Array.isArray(doc.items)) fail("Invalid editor document.");
     const {state, blobs} = options, order = initialOrder(doc.items.length);
-    const recordId = options.allocate ?? idPool(legacyIds(doc, doc.id));
+    const recordId = options.allocate ?? idPool(legacyIds(doc, doc.id), "owner/" + doc.id);
     const values = documentSettings(doc);
     const outside = memberRecords(values, subdocuments, doc.id, recordId, state, blobs);
     const settingsId = recordId();
@@ -687,7 +708,7 @@ globalThis.WaffleFormat2Model = (() => {
     const claimed = new Set();
     function allocate(preferred) {
       let id = preferred;
-      while (!id || claimed.has(id) || id === base.header.id || base.get(id) && !earlier.has(id)) id = newRecordId();
+      while (!id || claimed.has(id) || id === base.header.id || base.get(id) && !earlier.has(id)) id = newRecordId("owner/" + base.header.id);
       claimed.add(id);
       return id;
     }
@@ -989,7 +1010,7 @@ globalThis.WaffleFormat2Model = (() => {
     const nested = attribution(source?.attribution);
     return nested ? {...credit, attribution: nested} : credit;
   }
-  function libraryRows(definition, {state, blobs, allocate = idPool([definition.id]), previous} = {}) {
+  function libraryRows(definition, {state, blobs, allocate = idPool([definition.id], "owner/" + definition.id), previous} = {}) {
     const id = definition.id;
     if (typeof id !== "string" || !id) fail("The component definition needs an ID.");
     const data = clone(fields(definition, new Set(["id", "name", "sourceName", "source", "attribution"])));
@@ -1039,7 +1060,7 @@ globalThis.WaffleFormat2Model = (() => {
     return {...result, id: file.header.id, name: file.header.name};
   }
   function createBlock(block, id, {state, blobs} = {}) {
-    const allocate = idPool([id, ...block.items.map(item => item.id)]), order = initialOrder(block.items.length);
+    const allocate = idPool([id, ...block.items.map(item => item.id)], "owner/" + id), order = initialOrder(block.items.length);
     const extra = fields(block, new Set(["format", "version", "id", "name", "size", "items", "library"]));
     if (block.format === "waffle-block" || block.version >= 2) {
       extra.blockFormat = "waffle-block";
@@ -1215,14 +1236,14 @@ globalThis.WaffleFormat2Model = (() => {
     })};
   }
   function projectRows(project, manifestId, references, state, releases, previous, revisionPacks, withoutRevisions = false) {
-    const allocate = idPool([manifestId, ...references.map(ref => ref.id), ...releases.map(row => row.id)]);
+    const allocate = idPool([manifestId, ...references.map(ref => ref.id), ...releases.map(row => row.id)], "manifest/" + manifestId);
     // Fields stored as their own records, or not at all, are not project settings.
     const rows = [...references, ...releases], skip = new Set([...UNSTORED, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
       "format", "version", "formatVersion", "rules", "signals", "review", "releaseDescriptors"]);
     const savedSettings = new Map(), prior = previous && priorMembers(previous);
     if (previous) for (const row of previous.records()) if (row.kind === "projectSetting") savedSettings.set(row.key, row.id);
     function setting(key, value) {
-      const kind = "projectSetting", id = allocate(savedSettings.get(key));
+      const kind = "projectSetting", id = allocate(savedSettings.get(key) ?? (key === "revision" ? revisionSettingId(manifestId) : undefined), "manifest/" + manifestId + "/" + key);
       const encode = (source, path = []) => V.encode(source, key, path, residual(state, manifestId, id, kind));
       rows.push({kind, id, key, value:key === "ruleSets" ?
         ruleSetValue(value, encode, {newer:previous?.newer, previous:previous?.get(id)?.value}) : encode(value)});
@@ -1522,7 +1543,7 @@ globalThis.WaffleFormat2Model = (() => {
     const value = V.encode(record, "revision");
     if (row) return JSON.stringify(row.value) === JSON.stringify(value) ? file : F.edit(file, {put: [{...row, value}]});
     const ids = new Set([file.header.id, ...[...file.records()].map(r => r.id)]), allocate = idPool([...ids]);
-    return F.edit(file, {put: [{kind: "projectSetting", id: allocate(), key: "revision", value}]});
+    return F.edit(file, {put: [{kind: "projectSetting", id: allocate(revisionSettingId(file.header.id)), key: "revision", value}]});
   }
   // A snapshot's files read as a project of their own format version, as Open reads a folder: the manifest, then each
   // member, a document raised by the registered native upgrades (format-2-upgrades.js) when it is an older minor.
@@ -1551,6 +1572,11 @@ globalThis.WaffleFormat2Model = (() => {
     return project;
   }
   // chunks: [hash, text] pairs (or a Map). Returns the pack's uncompressed bytes.
+  function utf8Length(s) {
+    let n = s.length;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c >= 0x80) n += c < 0x800 || c >= 0xd800 && c <= 0xdfff ? 1 : 2; }
+    return n;
+  }
   function revisionPack(chunks) {
     const rows = [...chunks].sort((a, b) => F.compare(a[0], b[0]));
     let text = "";
@@ -1607,7 +1633,8 @@ globalThis.WaffleFormat2Model = (() => {
     const out = [], rows = [...chunks].sort((a, b) => F.compare(a[0], b[0]));
     for (let i = 0; i < rows.length;) {
       let size = 0, j = i;
-      while (j < rows.length && (j === i || size + rows[j][0].length + rows[j][1].length + 2 <= PACK_RAW)) size += rows[j][0].length + rows[j++][1].length + 2;
+      // Measured in UTF-8 bytes, as a reader bounds it (PACK_READ): a chunk of BMP text is up to 3 bytes a code unit.
+      while (j < rows.length && (j === i || size + rows[j][0].length + utf8Length(rows[j][1]) + 2 <= PACK_RAW)) size += rows[j][0].length + utf8Length(rows[j++][1]) + 2;
       const part = rows.slice(i, j);
       out.push({ref: attach(state, packCodec().encode(revisionPack(part)), MEDIA.revisionChunks), hashes: part.map(([h]) => h)});
       i = j;
@@ -1894,7 +1921,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
-    parse, readOptions, createManifest, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
+    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();
