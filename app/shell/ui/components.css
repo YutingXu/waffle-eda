@@ -478,7 +478,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
    frame stays plain. Its rows keep their own height: a two-line row never shrinks to fit. */
 .ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:auto;grid-auto-rows:max-content}
-@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ctl-h-lg))}}
+@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ui-list-row-height,var(--ctl-h-lg)))}}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
 .ui-list[data-layout=flush][tabindex="0"] {outline:none}
@@ -577,7 +577,30 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where([aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(-90deg)}
 :where([dir=rtl] [aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(90deg)}
 :is(.ui-tree-row:not([aria-expanded])) > :is(.ui-disclosure) {visibility:hidden}
-@media (any-pointer:coarse) {:is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ctl-h-lg)}}
+@media (any-pointer:coarse) {
+  :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ui-list-row-height,var(--ctl-h-lg))}
+  :where(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
+    --ui-list-row-height:var(--row-h-touch);
+    & .ui-row {--ui-hit-height:var(--row-h-touch);--ui-hit-pad:var(--s-2)}
+    & .ui-table :where(tbody > tr) {
+      block-size:var(--row-h-touch);--ui-hit-height:var(--row-h-touch);--ui-hit-pad:1px;
+      --ui-table-field-height:var(--ctl-h-touch);
+    }
+    /* Keep the full hit area, including the hairline. Only a lone glyph gets the full 44 px
+       width. Adjacent actions can be in separate groups, as in Keyboard shortcuts. */
+    & .ui-table td:has(> .ui-row-actions) {overflow:visible}
+    /* A split table with 8 px cell insets can scroll sideways if the target extends past the edge. */
+    & :is(.ui-split-manager,.ui-split) .ui-table:not([data-flush]) {--ui-glyph-hit-end:calc(-1 * var(--s-8))}
+    & :is(.ui-row,.ui-table td) {
+      & > .ui-row-actions > .ui-icon-button {
+        position:relative;
+        &::after {content:"";position:absolute;inset:calc((100% - var(--row-h-touch)) / 2) 0}
+      }
+      &:not(:has(> .ui-row-actions ~ .ui-row-actions)) > .ui-row-actions > .ui-icon-button:only-child::after {
+        inline-size:var(--ctl-h-touch);inset-inline:auto var(--ui-glyph-hit-end,calc((100% - var(--ctl-h-touch)) / 2))}
+    }
+  }
+}
 
 button.ui-choice {--ui-checked-line:var(--accent);border:1px solid transparent;border-radius:var(--r-sm);background:var(--surface)}
 button.ui-choice-marker {--ui-checked-fill:var(--accent);--ui-checked-ink:currentColor;width:20px;height:14px;padding:0;border-color:var(--button-line);background:var(--field)}
@@ -611,10 +634,10 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td) > :is(.ui-badge,.ui-dot,.ui-count) {margin-block:calc(-1 * var(--s-8))}
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut)):not(:has(> :not(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut,.ui-badge,.ui-dot,.ui-count)))) {line-height:0}
 :where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut)):not(:has(> :not(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut,.ui-badge,.ui-dot,.ui-count)))) > :is(input,select,textarea,button,.ui-row-actions,.ui-field-measure,.ui-stepper,.ui-search,.ui-chip,.ui-shortcut,.ui-badge,.ui-dot,.ui-count) {vertical-align:middle}
-:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search))) {padding-block:var(--s-4) 3px}
-/* A table whose rows are a title over a detail line (K.row's .ui-row-text in a cell) gives every row the two-line list
-   row's height, its hairline included: 36 px, both lines on the table's 16 px line. */
-:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table):has(> tbody > tr > td > .ui-row-text) > tbody > tr > :where(td,th) {block-size:36px}
+:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table) :where(th,td):where(:has(> :is(input:not([type=checkbox],[type=radio]),select,.ui-field-measure,.ui-stepper,.ui-search))) {padding-block:var(--s-4) 3px;block-size:var(--ui-table-field-height,28px);--ui-hit-height:var(--ui-table-field-height);--ui-hit-pad:var(--s-4)}
+/* A title over a detail line sets a 36 px floor for the table's rows. A cell with a field
+   can still grow its row to the full touch height. */
+:where(dialog,[role=dialog],.ui-dialog,.ui-tool-surface) :is(.ui-table):has(> tbody > tr > td > .ui-row-text) > tbody > tr {block-size:36px}
 :is(.ui-table) :where(td) > :is(.ui-row-text) {display:grid;min-inline-size:0}
 :is(.ui-table) :where(td.is-number,th.is-number) {text-align:end}
 /* A row that is not in effect (an ignored column, an excluded part): aria-disabled dims its text and fields, at the
@@ -942,7 +965,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-tool-head-actions),:is(.ui-tool-controls) {display:flex;align-items:center;gap:var(--s-4);flex:none}
 /* Header actions sit on a title bar (the dock tab strip, or the header row): each is as tall as the strip's other
    controls whatever it holds. An icon beside its label would otherwise add the button's padding to its height. */
-:is(.ui-tool-head-actions) > :is(.ui-button) {--ui-control-height:var(--ctl-h-sm);padding-block:0}
+:is(.ui-tool-head-actions) > :is(.ui-button) {--ui-control-height:var(--ctl-h-sm);--ui-touch-room:0px;padding-block:0}
 :is(.ui-tool-controls) > :is(.ui-tool-close-btn) {
   inline-size:var(--ctl-h-sm);block-size:var(--ctl-h-sm);min-inline-size:var(--ctl-h-sm);min-block-size:var(--ctl-h-sm);
   border-radius:var(--chrome-control-radius);color:var(--ink);

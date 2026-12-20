@@ -79,7 +79,7 @@ module.exports = async function uiKit(browser) {
       });
       assert.deepEqual(presentation, {
         sheet:true, radius:true, surface:true, elevation:true, padding:true, fills:true,
-        sizes:{Delete:touch ? 44 : 20, Cancel:touch ? 44 : 24, Save:touch ? 44 : 28}
+        sizes:{Delete:touch ? 28 : 20, Cancel:touch ? 28 : 24, Save:28}
       });
       await field.press("Shift+Tab");
       assert.ok(await focused(dlg.getByRole("button", {name:"Save"})));
@@ -559,8 +559,9 @@ async function edges(page, frame) {
 }
 
 // The heights of the parts the capitals rule trims, and of each kind of line that holds a control: trimming a text to
-// its capitals pads it back, so no row, option, caption, button, tab or line changes height (within the engine's
-// 1/64 px layout unit). Inside a library frame (K.popover), where the rules apply.
+// its capitals pads it back, so no row, option, caption, button or tab changes height (within the engine's 1/64 px
+// layout unit); on touch a control paints at 28 px in a 44 px line (lists and tables 36 px). Inside a
+// library frame (K.popover), where the rules apply.
 function heights(page) {
   return page.evaluate(async () => {
     const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div"), flex = n => { const d = K.el("div"); d.style.display = "flex"; d.append(n); return d; };
@@ -569,6 +570,11 @@ function heights(page) {
     const t = K.el("table", "ui-table"), acts = K.el("span", "ui-row-actions");
     t.innerHTML = "<thead><tr><th>Net</th><th class='is-number'>Length</th><th></th></tr></thead><tbody><tr><td>VREF</td><td class='is-number'>1 mm</td><td></td></tr></tbody>";
     acts.append(K.iconButton("delete", "Remove", {size:"sm"})); t.tBodies[0].rows[0].cells[2].append(acts);
+    const fields = [K.field({value:"VREF"}), K.stepper({value:"3"})].map(control => {
+      const row = t.tBodies[0].insertRow();
+      row.insertCell().append(control);
+      return row;
+    });
     const parts = {row:K.list([K.row({title:"R12", meta:"0402", actions:[K.iconButton("delete", "Remove", {size:"sm"})], reveal:false})]),
       twoLine:K.list([K.row({title:"R12", detail:"10 kΩ", meta:"0402"})]), table:t, checkbox:K.checkbox("Snap"), radio:K.radioGroup([["a", "Top"]], {value:"a"}),
       switch:flex(K.switchRow("Snap to grid")), detail:K.checkbox("Include", {detail:"A sentence under it."}), prop:K.propRow("Package", "SOT-23-5"),
@@ -584,7 +590,7 @@ function heights(page) {
     host.append(...Object.values(parts), ...Object.values(lines));
     document.body.append(frame);
     const h = n => n.getBoundingClientRect().height, first = n => n.firstElementChild;
-    const out = {row:h(first(parts.row)), twoLine:h(first(parts.twoLine)), tableHead:h(t.tHead.rows[0]), tableRow:h(t.tBodies[0].rows[0]), checkbox:h(parts.checkbox),
+    const out = {row:h(first(parts.row)), twoLine:h(first(parts.twoLine)), tableHead:h(t.tHead.rows[0]), tableRow:h(t.tBodies[0].rows[0]), fieldCell:h(fields[0]), stepperCell:h(fields[1]), checkbox:h(parts.checkbox),
       radio:h(first(parts.radio)), switch:h(first(parts.switch)), detail:h(parts.detail), prop:h(parts.prop), propSwitch:h(parts.propSwitch), button:h(parts.button),
       buttonSm:h(parts.buttonSm), tab:h(first(parts.tab)), status:h(parts.status),
       tabStrip:h(lines.tabStrip), toolbar:h(lines.toolbar), sectionHead:h(sec.querySelector(".ui-section-head")), fieldRow:h(field), footer:h(foot),
@@ -592,6 +598,122 @@ function heights(page) {
     frame.remove();
     return out;
   });
+}
+
+// Stack lines with no gap and tap their edges. A control can take the rest of its line, but
+// pressing just beyond must still reach the next line.
+async function touchTargets(page) {
+  const at = await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), host = K.el("div");
+    window.taps = [];
+    const name = (node, n) => { node.dataset.tap = n; return node; };
+    document.addEventListener("click", window.tapListener = e => { const n = e.target.closest?.("[data-tap]"); if (n) window.taps.push(n.dataset.tap); }, true);
+    const tabs = K.tabs(["Physical", "Electrical"], {value:"Physical"}); [...tabs.querySelectorAll(".ui-tab")].forEach((t, i) => name(t, "tab " + (i + 1)));
+    const toolbar = K.toolbar([name(K.button("Export CSV", {size:"sm"}), "Export CSV"), name(K.button("Columns", {size:"sm"}), "Columns")]);
+    const table = K.el("table", "ui-table"); table.innerHTML = "<tbody><tr><td>1</td><td>Round</td></tr><tr><td>2</td><td>Square</td></tr></tbody>";
+    [...table.rows].forEach((tr, i) => {
+      name(tr, "table row " + (i + 1));
+      const actions = K.el("span", "ui-row-actions");
+      actions.append(name(K.iconButton("delete", "Remove pad", {size:"sm"}), "Remove pad " + (i + 1)));
+      tr.insertCell().append(actions);
+    });
+    const section = K.section("Pads", {actions:[name(K.button("Add pin", {variant:"quiet", size:"sm"}), "Add pin")]}, table);
+    const field = K.el("label", "ui-field-row"), input = name(K.field({value:"VREF"}), "field");
+    field.append(K.el("span", null, "Name"), input);
+    const buttons = K.el("div", "ui-dialog-actions");
+    buttons.append(name(K.button("Cancel"), "Cancel"), name(K.button("Save", {variant:"primary"}), "Save"));
+    const list = K.list([1, 2].map(n => name(K.row({title:"Copy " + n, press:() => {}, actions:[name(K.button("Restore", {size:"sm"}), "Restore " + n)], reveal:false}), "list row " + n)), {label:"Copies"});
+    const glyphs = K.list([1, 2].map(n => K.row({title:"Row " + n, meta:"0402", actions:[name(K.iconButton("delete", "Remove row " + n, {size:"sm"}), "Remove row " + n)]})), {label:"Rows"});
+    const footer = K.el("div", "ui-dialog-actions"); footer.append(name(K.button("Close"), "Close"));
+    const step = K.stepper({value:"4", min:0, max:9, label:"Copies"}), stepLine = K.el("div"); stepLine.append(step);
+    const small = name(K.button("More", {size:"sm"}), "More");
+    const header = K.el("div", "ui-tool-head-actions"); header.append(small);
+    const segments = K.segmented(["Top", "Bottom"], {value:"Top"});
+    const bottom = name(segments.lastElementChild, "Bottom");
+    const nav = K.el("nav"), navItem = K.button("General", {variant:"quiet"}); nav.append(navItem);
+    const strip = K.el("div", "ui-tabs ui-editor-tab-strip"), stripButton = K.button("More", {size:"sm"}); strip.append(stripButton);
+    const fixed = K.list(Array.from({length:12}, (_, i) => K.row({title:"Part " + i})), {label:"Parts", fixed:true});
+    host.append(tabs, toolbar, section, field, buttons, list, footer, glyphs, stepLine, header, segments, nav, strip, fixed);
+    const frame = K.popover({title:"Touch", table:true, body:[host], onClose() {}});
+    frame.style.cssText = "position:fixed;inset:10px auto auto 40px";
+    // A hand-built dialog keeps main's touch controls.
+    const handBuilt = K.el("dialog", "work-dialog ui-dialog"), plain = K.button("Apply"); handBuilt.append(plain); handBuilt.style.cssText = "position:fixed;inset:10px 10px auto auto";
+    document.body.append(frame, handBuilt); handBuilt.show();
+    window.touchFrame = frame; window.handBuilt = handBuilt;
+    const r = n => n.getBoundingClientRect().toJSON(), cs = getComputedStyle;
+    const project = document.querySelector(".project-actions > .ui-icon-button");
+    return {tab:r(tabs.querySelector(".ui-tab")), toolbarButton:r(toolbar.querySelector("button")), add:r(section.querySelector(".ui-section-actions button")),
+      row1:r(table.rows[0]), input:r(input), cancel:r(buttons.firstElementChild), save:r(buttons.lastElementChild),
+      listRow2:r(list.lastElementChild), restore2:r(list.lastElementChild.querySelector("button")), close:r(footer.firstElementChild),
+      glyph:r(glyphs.querySelector(".ui-icon-button")), glyphRow:r(glyphs.firstElementChild),
+      stepper:r(step), increase:r(step.increase), small:r(small), segments:r(segments), bottom:r(bottom),
+      pad:r(table.querySelector(".ui-icon-button")),
+      heights:{nav:r(navItem).height, strip:r(stripButton).height, handBuilt:r(plain).height, fixed:r(fixed).height},
+      reach:{nav:cs(navItem, "::before").content, strip:cs(stripButton, "::before").content, handBuilt:cs(plain, "::before").content, handBuiltMargin:cs(plain).marginTop},
+      radius:[cs(step.increase).borderStartEndRadius, cs(step).borderStartEndRadius],
+      project:project && [cs(project, "::after").height, cs(project).marginTop]};
+  });
+  const tap = async (x, y) => { await page.touchscreen.tap(x, y); return page.evaluate(() => window.taps.splice(0)); };
+  const mid = b => b.x + b.width / 2;
+  const own = async (b, n, y, why) => assert.deepEqual(await tap(mid(b), y), [n], why);
+  const not = async (b, n, y, why) => assert.ok(!(await tap(mid(b), y)).includes(n), why);
+  assert.deepEqual([at.tab.height, at.toolbarButton.height, at.cancel.height, at.glyphRow.height, at.stepper.height], [28, 28, 28, 36, 28], "touch: controls paint 28 px, rows are 36 px");
+  // A tab takes its room above (it sits on its strip's rule); the toolbar's button its 8 px either side.
+  await own(at.tab, "tab 1", at.tab.y - 15, "a tab answers 15 px above its face");
+  await own(at.toolbarButton, "Export CSV", at.toolbarButton.y - 7, "the toolbar's button answers 7 px above, in its own line");
+  await not(at.tab, "tab 1", at.tab.bottom + 1, "the tab strip's line ends at the tab: a tap 1 px below is not the tab's");
+  await own(at.toolbarButton, "Export CSV", at.toolbarButton.bottom + 7, "the toolbar's button answers 7 px below");
+  // A section head's action and the table under it.
+  await own(at.add, "Add pin", at.add.bottom + 7, "a heading action answers 7 px below its face");
+  await own(at.row1, "table row 1", at.row1.y + 2, "the table's first row keeps its top edge");
+  await not(at.add, "Add pin", at.row1.y + 2, "the heading's action does not reach into the table");
+  // A field row above a button row.
+  await own(at.cancel, "Cancel", at.cancel.y - 7, "a footer button answers 7 px above");
+  await not(at.cancel, "Cancel", at.input.bottom - 2, "and not on the field above it");
+  // Between two footer buttons: no hit area covers the gap; a tap at a face's edge is that button's.
+  assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button") ?? null, [at.cancel.right + 4, at.cancel.y + 14]), null);
+  assert.deepEqual(await tap(at.cancel.right - 2, at.cancel.y + 14), ["Cancel"]);
+  assert.deepEqual(await tap(at.save.x + 2, at.save.y + 14), ["Save"]);
+  // A list above a footer: the row's action reaches its row's edges and no further.
+  await own(at.restore2, "Restore 2", at.listRow2.bottom - 1, "a row's action answers at its row's bottom edge");
+  await not(at.close, "Close", at.listRow2.bottom - 1, "and the footer under it does not reach into the row");
+  await own(at.close, "Close", at.close.y - 7, "the footer's button answers 7 px above its face");
+  // Probe the outer edges of the 44 × 36 target. The table cell normally clips its contents.
+  for (const [glyph, row, label] of [[at.pad, at.row1, "Remove pad"], [at.glyph, at.glyphRow, "Remove row"]]) {
+    for (const dx of [-21, 21]) assert.deepEqual(await tap(mid(glyph) + dx, row.y + 18), [label + " 1"]);
+    await own(glyph, label + " 1", Math.floor(row.bottom) - 1, "the glyph reaches its row's bottom edge");
+    await own(glyph, label + " 2", row.bottom + 1, "the next row takes the next tap");
+  }
+  assert.equal(at.segments.height, 28);
+  await own(at.bottom, "Bottom", at.segments.y - 7, "a segment responds above its track");
+  await tap(mid(at.increase), at.stepper.y - 7);
+  assert.equal(await page.evaluate(() => window.touchFrame.querySelector(".ui-stepper input").value), "5", "a stepper's + answers 7 px above its box");
+  assert.deepEqual(at.radius, [at.radius[1], at.radius[1]], "the stepper's last button rounds its end corners as the stepper does (it no longer clips them)");
+  assert.equal(at.small.height, 20);
+  await not(at.small, "More", at.small.bottom + 2, "a tool header action keeps its own box");
+  assert.deepEqual(at.heights, {nav:44, strip:44, handBuilt:44, fixed:8 * 36}, "navigation items, the editor tab strip and hand-built dialogs keep 44 px; a fixed list shows eight 36 px rows");
+  assert.deepEqual(at.reach, {nav:"none", strip:"none", handBuilt:"none", handBuiltMargin:"0px"}, "and no room or reach there");
+  if (at.project) assert.deepEqual(at.project, ["44px", "0px"], "the Projects panel's actions keep their own 44 px hit areas");
+  await page.evaluate(() => { window.touchFrame.remove(); window.handBuilt.remove(); document.removeEventListener("click", window.tapListener, true); });
+
+  // A modified shortcut puts Add and Reset in separate action groups so only Add hides on desktop.
+  await page.evaluate(() => {
+    WaffleKeymap.replaceBinding("save", 0, "Mod+Alt+F7");
+    WaffleNavHost.act("keyboard-shortcuts");
+  });
+  const row = page.locator('.keymap-dialog [data-command="save"]'), add = row.locator(".km-add");
+  await add.scrollIntoViewIfNeeded();
+  assert.equal(await page.locator(".km-scroll").evaluate(n => n.scrollWidth - n.clientWidth), 0, "lone Add targets fit the scrolling table");
+  const box = await add.boundingBox();
+  await page.touchscreen.tap(mid(box), box.y + box.height / 2);
+  assert.equal(await row.getAttribute("data-state"), "recording", "the centre of Add starts recording and leaves the user binding intact");
+  await page.keyboard.press("Escape");
+  await row.getByRole("button", {name:"Reset Save project"}).tap();
+  assert.equal(await page.evaluate(() => WaffleKeymap.isModified("save")), false);
+  await row.locator(".km-ctx").tap();
+  assert.equal((await row.boundingBox()).height, 44, "an inline field grows even a two-line row");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
 }
 
 // The same pairings as the owner sees them: rendered pixels at device scale 2. The engine paints boxes and text on whole
@@ -760,13 +882,11 @@ async function alignmentScales(browser, touch) {
       for (const frame of ["plain", "banded", "main", "popover", "tool", "side"])
         for (const [check, off] of await edges(page, frame))
           assert.ok(Math.abs(off) <= (check.startsWith("E5") ? limit(check) : .5), `${frame}: ${check} is ${off} px off ${where}`);
-      // As on main, desktop and touch: the capitals rule changes no height. A caption stacked over its field is whole
-      // pixels (its line is rounded to whole pixels: 48.172 px on main); a table's head and rows in a dialog are 28 px
-      // (2026-12-19; 19.844 and 25 px on main).
+      // Measure each face as well as the space it reserves for taps.
       const expected = touch
-        ? {row:28, twoLine:35.031, tableHead:28, tableRow:28, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:44, buttonSm:44, tab:44, status:20,
-          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48, footer:44, listRow:48, propRow:48, segmented:44, stepper:44}
-        : {row:24, twoLine:35.031, tableHead:28, tableRow:28, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
+        ? {row:36, twoLine:36, tableHead:28, tableRow:36, fieldCell:44, stepperCell:44, checkbox:44, radio:44, switch:16.188, detail:44, prop:44, propSwitch:48, button:28, buttonSm:28, tab:28, status:20,
+          tabStrip:44, toolbar:44, sectionHead:45, fieldRow:48, footer:44, listRow:36, propRow:48, segmented:44, stepper:44}
+        : {row:24, twoLine:35.031, tableHead:28, tableRow:28, fieldCell:36, stepperCell:36, checkbox:24, radio:24, switch:16.188, detail:39.031, prop:32, propSwitch:32, button:24, buttonSm:20, tab:24, status:20,
           tabStrip:24, toolbar:32, sectionHead:24, fieldRow:48, footer:24, listRow:24, propRow:32, segmented:24, stepper:28};
       for (const [part, height] of Object.entries(await heights(page)))
         assert.ok(Math.abs(height - expected[part]) <= 1 / 64 + .001, `${part} is ${height} px tall, not ${expected[part]} ${where}`);
@@ -2013,6 +2133,7 @@ async function libraryParts(browser, touch) {
       assert.deepEqual(unit, {face:["1px", "0px"], height:28, unitEnd:9, baseline:true}, `a number's unit inside its field in a ${where} (${touch ? "touch" : "desktop"})`);
     for (const [check, off] of await emptyStates(page)) assert.ok(Math.abs(off) <= .5, `empty state: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
     for (const [check, off] of await managerLayouts(page)) assert.ok(Math.abs(off) <= .5, `manager layout: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
+    if (touch) await touchTargets(page);
     await sideList(page);
     await rowMenus(page);
     if (touch) { assert.deepEqual(errors, []); return; }
