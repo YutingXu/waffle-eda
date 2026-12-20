@@ -2697,6 +2697,7 @@ globalThis.WaffleSchChannels = (() => {
     const sec = ui.section(panel, "Channel");
     ui.row(sec, channel.label, roleText(group, channel) + (channel.role === "master" ? " of " + plural(group.channels.length, "channel") : "") + (stacked ? " · stacked" : ""));
 
+    const onSheet = () => [{doc, items: doc.items, fields: true}]; // a channel and the wires on it: this sheet only
     const ovrFields = channel.role === "linked" && masterId ? (channel.overrides?.[masterId] || []) : [];
     const mItem = master && masterId ? doc.items.find(i => i.id === master.members?.[masterId]) : null;
     if (ovrFields.length && mItem) {
@@ -2714,8 +2715,8 @@ globalThis.WaffleSchChannels = (() => {
         title.textContent = field + " overridden";
         sub.textContent = detail;
         acts.append(
-          B("Reset", () => host.edit(() => resetOverride(host.project(), doc, defs, item.id, f), "Reset channel override"), null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
-          B("Push", () => host.edit(() => pushOverrideToAll(host.project(), doc, defs, item.id, f), "Push override to all channels"), null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push}));
+          B("Reset", () => host.edit(() => resetOverride(host.project(), doc, defs, item.id, f), "Reset channel override", onSheet), null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
+          B("Push", () => host.edit(() => pushOverrideToAll(host.project(), doc, defs, item.id, f), "Push override to all channels", onSheet), null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push}));
         text.append(title, sub);
         row.append(text, acts);
         list.append(row);
@@ -2727,9 +2728,9 @@ globalThis.WaffleSchChannels = (() => {
     actions.className = "inspect-actions";
     if (channel.role === "linked") {
       if (mItem) actions.append(ui.button("Select " + masterLabel + " object", () => host.select?.([mItem.id], mItem.id)));
-      actions.append(ui.button("Unlink " + channel.label, () => host.edit(() => unlinkChannel(doc, group.id, channel.id), "Unlink " + channel.label)));
+      actions.append(ui.button("Unlink " + channel.label, () => host.edit(() => unlinkChannel(doc, group.id, channel.id), "Unlink " + channel.label, [{doc, items: [], fields: true}])));
     } else if (channel.role === "unlinked") {
-      actions.append(ui.button("Relink to " + masterLabel, () => host.edit(() => relinkChannel(host.project(), doc, defs, group.id, channel.id), "Relink " + channel.label)));
+      actions.append(ui.button("Relink to " + masterLabel, () => host.edit(() => relinkChannel(host.project(), doc, defs, group.id, channel.id), "Relink " + channel.label, onSheet)));
     }
     if (group.channels.length > 1) actions.append(ui.button(group.collapsed ? "Expand channels" : "Stack channels", () => toggleGroupCollapse(group.id)));
     actions.append(ui.button("Manage channel group…", () => openGroupPopover(group.id, channel.id)));

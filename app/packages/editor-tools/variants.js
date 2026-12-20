@@ -619,7 +619,7 @@ globalThis.WaffleVariants = (() => {
   function contextFrom(ctx) {
     const live = () => ctx?.currentProject?.() || host?.project?.() || ctx?.project;
     // touched: what the edit changes, for the undo journal; the variant list and the active variant unless said.
-    const edit = (fn, touched = [FIELDS]) => { if (typeof ctx?.edit === "function") ctx.edit(fn, undefined, touched); else if (host?.edit) host.edit(fn, undefined, touched); else fn(); };
+    const edit = (fn, touched = [FIELDS]) => Waffle.editOrThrow(typeof ctx?.edit === "function" ? ctx : host || {}, fn, undefined, touched);
     return {live, edit, info: m => (ctx?.info || host?.info)?.(m)};
   }
   function activate(c, id) {

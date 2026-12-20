@@ -3434,7 +3434,8 @@
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
-    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,
+    // lastInfo: what the status bar was last told; after edit() returned false, why.
+    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,executeKey,revealInspector,prepareWorkbench,
     // A transparent native window is occluded until its first frame is ready.
     async prepareLaunch(){
       await prepareWorkbench();

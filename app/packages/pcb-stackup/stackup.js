@@ -3144,7 +3144,7 @@ globalThis.WaffleStackup = (() => {
       let moved = 0;
       const touched = [{doc, items:[], fields:["sourceRuleLayers"]}];
       try {
-        ctx.edit(() => {
+        Waffle.editOrThrow(ctx, () => {
           moved = apply(doc, defs, result, touched);
           if (pendingRuleLayers !== undefined) {
             if (pendingRuleLayers && Object.keys(pendingRuleLayers).length) doc.sourceRuleLayers = JSON.parse(JSON.stringify(pendingRuleLayers));

@@ -271,7 +271,8 @@ interface WaffleModelAPI {
   readonly locks: {
     is(item: object | null | undefined): boolean;
     readonly AUTOMATIC: Readonly<Record<string, string>>;
-    readonly DERIVED: Readonly<Record<string, string>>;
+    readonly OPEN: Readonly<Record<string, string>>;
+    holds(field: string): boolean;
     begin(): void;
     automatic(why: string, items?: Iterable<{id: string}>): void;
     declared<T>(why: string, fn: () => T): () => T;
@@ -280,8 +281,11 @@ interface WaffleModelAPI {
     refused(changes: readonly {before: any; after: any}[]): any[];
     named(items: readonly object[]): string;
     message(items: readonly object[]): string;
+    headlessMessage(items: readonly object[]): string;
     kept(count: number): string;
   };
+  /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
+  editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   landWithin(round: boolean, w: number, h: number, ring: readonly (readonly number[])[]): boolean;
   triangulateRing<T extends readonly number[]>(points: readonly T[], area?: number, mode?: "paint"): T[][];

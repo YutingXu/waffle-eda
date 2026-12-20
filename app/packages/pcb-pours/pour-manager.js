@@ -288,7 +288,7 @@ globalThis.WafflePourManager = (() => {
     if (!doc) return;
     host.settle?.();
     const touched = [];
-    try { let out; host.edit(() => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
+    try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
   async function doRepour(ids) {
     if (busy) return;
@@ -306,9 +306,16 @@ globalThis.WafflePourManager = (() => {
     } catch (e) { say(e.message, true); } finally { busy = false; paint(); }
   }
   async function doShelve(ids, on) {
-    const done = change("", (doc, touched) => shelve(doc, ids, on, touched)) || [];
-    if (on) { say(t("pours.said.shelved", {n: done.length})); return; }
-    if (done.length) { await doRepour(done); say(t("pours.said.restored", {n: done.length})); }
+    let kept = "";
+    if (!ids) { // the whole board: locked pours stay as they are
+      const locks = G.Waffle.locks, all = order(boardDoc()).filter(p => !p.cutout && !!p.shelved !== !!on), free = all.filter(p => !locks.is(p));
+      ids = free.map(p => p.id); kept = locks.kept(all.length - free.length);
+    }
+    const done = change("", (doc, touched) => shelve(doc, ids, on, touched));
+    if (!done) return; // refused: change() said why
+    if (on) { say(t("pours.said.shelved", {n: done.length}) + kept); return; }
+    if (done.length) { await doRepour(done); say(t("pours.said.restored", {n: done.length}) + kept); }
+    else if (kept) say(kept.trim());
   }
   function select(ids, zoom) {
     selected.clear(); for (const id of ids) selected.add(id);

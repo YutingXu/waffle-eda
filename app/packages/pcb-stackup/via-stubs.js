@@ -217,7 +217,7 @@ globalThis.WaffleViaStubs = (() => {
       const byId = new Map(ctx.doc.items.map(i => [i.id, i])), locks = globalThis.Waffle.locks;
       const over = rep.rows.filter(r => r.status === "over" && r.recommend), flagged = over.filter(r => !locks.is(byId.get(r.id))), kept = locks.kept(over.length - flagged.length);
       if (!flagged.length) { say("No via needs back-drilling." + kept); return; }
-      ctx.edit(() => { for (const r of flagged) setBackdrill(byId.get(r.id), r.recommend); }, undefined, [{doc: ctx.doc, items: flagged.map(r => r.id)}]);
+      if (ctx.edit(() => { for (const r of flagged) setBackdrill(byId.get(r.id), r.recommend); }, undefined, [{doc: ctx.doc, items: flagged.map(r => r.id)}]) === false) { say(globalThis.WaffleNavHost.lastInfo()); return; }
       say(paint() + " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added" + kept + ".");
     }});
     const table = el("table", "ui-table vstub-table"), tbody = el("tbody"), hr = el("tr");
@@ -237,8 +237,8 @@ globalThis.WaffleViaStubs = (() => {
         bd.type = "checkbox"; bd.setAttribute("aria-label", "Back-drill via " + (n + 1) + " on " + r.net);
         bd.checked = !!r.backdrill; bd.disabled = !r.backdrill && !r.recommend;
         bd.onchange = () => {
-          ctx.edit(() => { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, bd.checked ? r.recommend || {from: "bottom", toLayer: r.used.at(-1)} : null); }, undefined, [{doc: ctx.doc, items: [r.id]}]);
-          say(paint());
+          const accepted = ctx.edit(() => { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, bd.checked ? r.recommend || {from: "bottom", toLayer: r.used.at(-1)} : null); }, undefined, [{doc: ctx.doc, items: [r.id]}]) !== false, counts = paint();
+          say(accepted ? counts : globalThis.WaffleNavHost.lastInfo());
         };
         const cell = el("td"); cell.append(bd);
         if (r.backdrills?.length) cell.append(" " + r.backdrills.map(b => b.side + " → " + b.stopLayer).join(", "));
