@@ -465,7 +465,7 @@ async function queryConsumers(page,requested) {
     WaffleHost.exportFile = async (name,text) => { window.queryBOMExport = {name,text}; return true; };
   });
   await bom.getByRole("combobox",{name:"Export format"}).selectOption("csv");
-  await bom.getByRole("button",{name:"Export",exact:true}).click();
+  await bom.getByRole("button",{name:"Export…",exact:true}).click();
   const exported = await page.waitForFunction(() => window.queryBOMExport).then(handle => handle.jsonValue());
   assert.match(exported.name,/-BOM\.csv$/);
   assert.match(exported.text,/\bR1\b/);
@@ -510,7 +510,7 @@ async function queryConsumers(page,requested) {
     const tbody = document.querySelector(".bom-dialog .ui-sheet-grid tbody");
     return tbody?.textContent.includes("R2") && !tbody.textContent.includes("R1");
   });
-  await bom.getByRole("button",{name:"Close",exact:true}).click();
+  await bom.getByRole("button",{name:"Cancel",exact:true}).click();
   await selectDoc(page,"analog");
   const near = "pad on layer Top near U3 within 1 mm";
   await open("@");

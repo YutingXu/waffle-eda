@@ -525,7 +525,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     A.transformPart(copyDoc, u1a, dual, {angle: 90}, undefined, {defs});
     assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1a.id + "/8"), "VCC");
     assert.ok(vccWires().some(w => A.same(w.points[0], p8(u1a))));
-    WaffleSchPlace.mirrorItems(copyDoc, defs, new Set([u1a.id]), "x");
+    WaffleSchPlace.transformItems(copyDoc, defs, new Set([u1a.id]), "x");
     assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1a.id + "/8"), "VCC");
     assert.equal(A.connectivity(copyDoc, defs).byPin.get(u1b.id + "/8"), "VCC");
     assert.ok(vccWires().every(w => w.points.length === 2), "mirror leaves other implicit wires valid");

@@ -8,7 +8,7 @@ for (const name of [
   "model", "connectivity", "parts", "sch-objects", "hierarchy", "spatial", "placement",
   "undo-store", "pcb-appearance", "sch-appearance", "canvas", "nav-common", "crossprobe",
   "paste-plan", "edit-selection", "paste-special", "selection-clipboard",
-  "sch-place", "wire-edit", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
+  "sch-place", "wire-edit", "auto-wire", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
   "smart-guides", "pcb-list", "query", "palette-actions", "legacy-command-contract", "commands-headless",
   "component-swap", "footprint-wizard", "library-panel", "generic-parts",
   "rules", "pcb-edit", "eco", "pin-swap", "atrium-api"
@@ -105,14 +105,14 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   A.validate(project);
 }
 
-// 3. Mirror X and Y via WaffleSchPlace.mirrorItems + stationary zero-length wire preservation.
+// 3. Mirror X and Y via WaffleSchPlace.transformItems + stationary zero-length wire preservation.
 {
   const {project, doc, defs, def, part, wEp, w7, pinAt, netOf} = makeFixture();
   const other = A.instantiate(project, def, [80, 25.4]), wOther = impWire(pinOf(other, def, "EP"), "GND");
   doc.items.push(other, wOther);
   for (const axis of ["x", "y"]) {
     const touched = new Set();
-    SP.mirrorItems(doc, defs, new Set([part.id]), axis, undefined, touched);
+    SP.transformItems(doc, defs, new Set([part.id]), axis, undefined, touched);
     assert.ok(touched.has(wEp) && touched.has(w7));
     assert.deepEqual([netOf(part, "EP"), netOf(part, "7"), netOf(part, "B1"), netOf(part, "1")], ["GND", "GND", "GND", "SIG_IN"]);
     assert.ok(A.same(wEp.points[0], pinAt("EP")) && A.same(w7.points[0], pinAt("7")));
@@ -251,7 +251,7 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   assert.ok(!G.align(doc, defs, [part.id, wEp.id, u2.id], "top").moves.some(m => m.id === wEp.id));
   assert.ok(!G.alignToGrid(doc, defs, [part.id, wEp.id], 5.08).moves.some(m => m.id === wEp.id));
   const touched = new Set();
-  G.applyPlan(doc, defs, {moves: [{id: part.id, dx: 2.54, dy: 0}, {id: wEp.id, dx: 2.54, dy: 0}, {id: w7.id, dx: 2.54, dy: 0}]}, null, touched);
+  G.applyPlan(doc, defs, {moves: [{id: part.id, dx: 2.54, dy: 0}, {id: wEp.id, dx: 2.54, dy: 0}, {id: w7.id, dx: 2.54, dy: 0}]}, touched);
   assert.ok(A.same(wEp.points[0], pinAt("EP")) && A.same(w7.points[0], pinAt("7")) && touched.has(wEp) && touched.has(w7));
   assert.deepEqual([netOf(part, "EP"), netOf(part, "7")], ["GND", "GND"]);
   A.validate(project);
@@ -276,14 +276,14 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   A.validate(fSel.project); A.validate(project);
 }
 
-// 13. Multi-part mirrorItems: sequential transform & shared implicit wire at same pin coordinate.
+// 13. Multi-part transformItems: sequential transform & shared implicit wire at same pin coordinate.
 {
   const symDef = TWO_PIN_DEF("def-mirror-pair");
   const project = A.project("MirrorMulti", [symDef]), doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
   const u1 = A.instantiate(project, symDef, [0, 0]), u2 = A.instantiate(project, symDef, [20.32, 0]);
   const wA = impWire([5.08, 0], "VCC_A"), wB = impWire([25.4, 0], "VCC_B"), touched = new Set();
   doc.items.push(u1, u2, wA, wB);
-  SP.mirrorItems(doc, defs, new Set([u1.id, u2.id]), "x", [10.16, 0], touched);
+  SP.transformItems(doc, defs, new Set([u1.id, u2.id]), "x", [10.16, 0], touched);
   assert.ok(touched.has(wA) && touched.has(wB));
   assert.ok(A.same(wA.points[0], A.pins(u1, symDef, "schematic")[1].at) && A.same(wB.points[0], A.pins(u2, symDef, "schematic")[1].at));
   const c = netMap(doc, defs);
@@ -294,7 +294,7 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   const a1 = A.instantiate(p2, symDef, [0, 0]), a2 = Object.assign(A.instantiate(p2, symDef, [10.16, 0]), {mirror: true});
   const wShared = impWire([5.08, 0], "VDD"); d2.items.push(a1, a2, wShared);
   assert.ok(A.same(A.pins(a1, symDef, "schematic")[1].at, [5.08, 0]) && A.same(A.pins(a2, symDef, "schematic")[1].at, [5.08, 0]));
-  SP.mirrorItems(d2, defs2, new Set([a1.id, a2.id]), "x", [10.16, 0]);
+  SP.transformItems(d2, defs2, new Set([a1.id, a2.id]), "x", [10.16, 0]);
   assert.ok(A.same(wShared.points[0], [15.24, 0]));
   assert.deepEqual([netMap(d2, defs2).byPin.get(a1.id + "/2"), netMap(d2, defs2).byPin.get(a2.id + "/2")], ["VDD", "VDD"]);
   A.validate(p2);
@@ -311,7 +311,7 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   const u1 = A.instantiate(project, detDef, [25.4, 25.4]), pAt = n => pinOf(u1, detDef, n);
   const p1 = pAt("1"), p2 = pAt("2"), p3 = pAt("3"), wVdd = impWire(p3, "VDD"), nlVdd = mkNl(p3, "VDD");
   doc.items.push(u1, mkWire([p1[0] - 5.08, p1[1]], p1, "SIG_A"), mkWire(p2, [p2[0] + 5.08, p2[1]], "SIG_B"), wVdd, nlVdd);
-  SP.mirrorItems(doc, defs, new Set([u1.id]), "x");
+  SP.transformItems(doc, defs, new Set([u1.id]), "x");
   const c = netMap(doc, defs);
   assert.deepEqual([c.byPin.get(u1.id + "/1"), c.byPin.get(u1.id + "/2"), c.byPin.get(u1.id + "/3")], ["SIG_A", "SIG_B", "VDD"]);
   assert.ok(A.same(wVdd.points[0], pAt("3")) && A.same([nlVdd.x, nlVdd.y], pAt("3")) && c.nets.every(n => !n.conflict));
@@ -521,7 +521,7 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
 
     commit(() => A.transformPart(doc, part, def, {x: part.x + 5.08, y: part.y}, undefined, {defs}));
     const afterMove = A.clone(doc.items); assert.ok(A.same(wEp.points[0], pinAt("EP")));
-    commit(() => { const t = new Set(); SP.mirrorItems(doc, defs, new Set([part.id]), "x", undefined, t); return [...t]; });
+    commit(() => { const t = new Set(); SP.transformItems(doc, defs, new Set([part.id]), "x", undefined, t); return [...t]; });
     const afterMirror = A.clone(doc.items); assert.ok(A.same(wEp.points[0], pinAt("EP")));
     commit(() => { const drag = ES.translation(doc, defs, [part]); drag.apply(2.54, -2.54); drag.finish(); return drag.affected; });
     const afterDrag = A.clone(doc.items); assert.ok(A.same(wEp.points[0], pinAt("EP")));
@@ -668,12 +668,12 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
 // 29. Multi-part smart-guides.applyPlan(): pin overlap, shared pin different/same deltas.
 {
   const symDef = TWO_PIN_DEF("def-guides-pair");
-  for (const useWiresOf of [false, true]) {
+  {
     const project = A.project("GuidesOverlap", [symDef]), doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
     const u1 = A.instantiate(project, symDef, [0, 0]), u2 = A.instantiate(project, symDef, [15.24, 0]);
     const wA = impWire([5.08, 0], "VCC_A"), wB = impWire([20.32, 0], "VCC_B");
     doc.items.push(u1, u2, wA, wB);
-    G.applyPlan(doc, defs, {moves: [{id: u1.id, dx: 15.24, dy: 0}, {id: u2.id, dx: 15.24, dy: 0}]}, useWiresOf ? () => doc.items.filter(i => i.kind === "wire") : null);
+    G.applyPlan(doc, defs, {moves: [{id: u1.id, dx: 15.24, dy: 0}, {id: u2.id, dx: 15.24, dy: 0}]});
     assert.ok(A.same(wA.points[0], A.pins(u1, symDef, "schematic")[1].at) && A.same(wB.points[0], A.pins(u2, symDef, "schematic")[1].at));
     const c = netMap(doc, defs);
     assert.deepEqual([c.byPin.get(u1.id + "/2"), c.byPin.get(u2.id + "/2"), c.byPin.get(u1.id + "/1"), c.byPin.get(u2.id + "/1")], ["VCC_A", "VCC_B", undefined, undefined]);
@@ -695,14 +695,14 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   sharedCase("GuidesSharedSameDelta", impWire([5.08, 0], "GND"), 5.08, 5.08, "GND", true);
 }
 
-// 30. Multi-part mirrorItems() carries netlabels cleanly across swapping pins.
+// 30. Multi-part transformItems() carries netlabels cleanly across swapping pins.
 {
   const symDef = TWO_PIN_DEF("def-mirror-tags", "OUT", {electrical: 2});
   for (const withImplicit of [false, true]) {
     const project = A.project("MirrorTags", [symDef]), doc = project.documents[0], defs = new Map([[symDef.id, symDef]]);
     const u1 = A.instantiate(project, symDef, [0, 0]), u2 = A.instantiate(project, symDef, [20.32, 0]);
     doc.items.push(u1, u2, mkNl([5.08, 0], "SIG_A"), mkNl([25.4, 0], "SIG_B"), ...(withImplicit ? [impWire([5.08, 0], "SIG_A"), impWire([25.4, 0], "SIG_B")] : []));
-    SP.mirrorItems(doc, defs, new Set([u1.id, u2.id]), "x", [10.16, 0]);
+    SP.transformItems(doc, defs, new Set([u1.id, u2.id]), "x", [10.16, 0]);
     const c = netMap(doc, defs);
     assert.deepEqual([c.byPin.get(u1.id + "/2"), c.byPin.get(u2.id + "/2"), c.byPin.get(u1.id + "/1"), c.byPin.get(u2.id + "/1")], ["SIG_A", "SIG_B", undefined, undefined]);
     A.validate(project);
