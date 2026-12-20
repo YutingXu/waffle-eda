@@ -447,13 +447,14 @@ class Smoke(unittest.TestCase):
                                 or len(name.parts) == 1 and name.suffix == ".waffle-ai", name)
 
     # What these commands write on a locked object is not the user's edit of it (Waffle.locks in model.js).
-    LOCKED_ALLOWED = {"set_locked": "unlocks", "annotate": "automatic", "sync_sheet_entries": "automatic", "sheet_cross_refs": "automatic", "repour": "derived"}
+    LOCKED_ALLOWED = {"set_locked": "unlocks", "annotate": "automatic", "sync_sheet_entries": "automatic", "sheet_cross_refs": "automatic"}
 
     def test_edit_commands_keep_locked_objects(self):
         # Every edit command of the smoke table on the sample with every object locked: none changes, and where the same
-        # command changes the unlocked sample, the answer says what stopped it.
+        # command changes the unlocked sample, the answer says what stopped it. Fields a lock leaves open may change.
         # With every second object locked, the locked ones do not change either.
         design, free = read_design(self.path), self.path
+        open_fields = load("mcp_locks", ROOT / "tests/automation/mcp-locks.py").open_fields()
         ids = {i["id"] for d in design["documents"] for i in d["items"]}
         for d in design["documents"]:
             for i in d["items"][1::2]:
@@ -473,7 +474,7 @@ class Smoke(unittest.TestCase):
             file = json.loads(r.stdout).get("proposal_file") if r.returncode == 0 else None
             proposal = json.loads(Path(file).read_text()) if file else {}
             return {c["id"] for c in proposal.get("ops", proposal.get("changes", [])) if c.get("target", "item") == "item" and c.get("id") in ids
-                    and c.get("path", [""])[0] != "copperBasis"}, r.stdout + r.stderr
+                    and (c.get("field") or c.get("path", [""])[0]) not in open_fields}, r.stdout + r.stderr
         reasons = 0
         for name, args, mode, _must in self.cases():
             if mode not in ("plan", "proposal") or name in self.LOCKED_ALLOWED:
