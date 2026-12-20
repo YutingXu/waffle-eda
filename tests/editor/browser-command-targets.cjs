@@ -33,11 +33,19 @@ const SCH = [
 const of = (...kinds) => items => items.some(i => kinds.includes(i.kind));
 const some = items => items.length > 0, two = items => items.length > 1, part = of("part");
 const onNet = items => items.some(i => i.net && i.kind !== "part"), pours = items => items.filter(i => i.kind === "polygon").length;
+const each = (names, test) => Object.fromEntries(names.split(" ").map(name => [name, test]));
 const ALLOWED = {
+  ...each("align-right align-top align-bottom align-hcenter align-vcenter distribute-v make-row make-column spacing-h-more spacing-h-less spacing-v-more spacing-v-less", two),
+  ...each("selmem-add-1 selmem-add-2 selmem-add-3 selmem-add-4 selmem-add-5 selmem-add-6 selmem-add-7 selmem-add-8 selmem-add-9 nudge move-selection sch-move-detach", some),
+  ...each("rotate rotate-cw rotate-ccw", items => items.some(i => !["wire", "sheetsymbol"].includes(i.kind))),
+  ...each("object-history mirror-x mirror-y flip-side route-corridor", some),
+  ...each("swap-variant swap-variant-back", part), "swap-components-origin":items => items.filter(i => i.kind === "part").length > 1,
+  ...each("highlight-net net-properties", items => onNet(items) || items.some(i => i.kind === "wire")),
+  "drc-check-net":items => onNet(items) || part(items), "cross-probe":items => onNet(items) || part(items) || items.some(i => i.kind === "wire"),
   cut:some, copy:some, duplicate:some, delete:some, "find-similar":some, "camera-zoom-selection":some, "align-grid":some,
   "align-left":two, "align-dialog":two, "distribute-h":two, "swap-components":items => items.filter(i => i.kind === "part").length > 1,
   "swap-variant-pick":part, "swap-library":part, "rename-object":items => items.length === 1, "sch-hierarchy-down":of("sheetsymbol"),
-  lock:some, unlock:some, "union-create":two, "union-break":items => items.some(i => i.unionId), "union-add":items => items.some(i => i.unionId) && items.some(i => !i.unionId),
+  lock:some, unlock:some, "union-create":two, "union-break":items => items.some(i => i.unionId), "union-add":items => new Set(items.map(i => i.unionId)).size > 1,
   "designators-place":items => !items.length || part(items), "arrange-rect":part, "polygon-combine":items => pours(items) > 1, "polygon-subtract":items => pours(items) > 0,
   "repour-selected":items => pours(items) > 0, "measure-selected":of("track", "graphic"), "delete-net-copper":onNet};
 
@@ -45,7 +53,7 @@ async function opened(browser) {
   const page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"}), errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.setDefaultTimeout(15000);
-  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.efficiency":"always", "general.startPage":"never"}})));
+  await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.efficiency":"always", "general.startPage":"never"}})));
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw", "WafflePCBEdit", "WafflePalette", "WaffleContextMenu", "WaffleCrossProbe", "WaffleAltiumKeys", "WaffleAltiumTools", "WaffleSelectionMemory"]));
@@ -57,7 +65,11 @@ async function opened(browser) {
       await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(d.id);
       const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx:30, cy:20, scale:14}); WaffleNavHost.redraw(); WaffleNavHost.canvas().focus();
     }, {defs:[DEF, ...more], kind, items});
-    await page.waitForFunction(k => WaffleNavHost.doc().kind === k && document.activeElement === WaffleNavHost.canvas(), kind);
+    // A dialog whose module was still loading can open over the new project: it is closed here.
+    await page.waitForFunction(k => {
+      for (const d of document.querySelectorAll("dialog[open]")) d.close();
+      WaffleNavHost.canvas().focus(); return WaffleNavHost.doc().kind === k && document.activeElement === WaffleNavHost.canvas();
+    }, kind);
   };
   const select = async ids => {
     // A change first, so that controls which joined the page since the last one are brought up to date too.
@@ -89,19 +101,22 @@ const SURFACES = async actions => {
   return {out, hints:Object.fromEntries(actions.map(a => [a, K.hintKey(a, kind)]))};
 };
 // The command itself, from a key: what it says, and whether the document or the selection changed.
-const RUN = async action => {
+const RUN = async ([action, param]) => {
   const H = WaffleNavHost, before = JSON.stringify([H.doc().items, H.selection()]);
-  H.info(""); H.executeKey(action);
+  H.info(""); H.executeKey(action, param);
   await new Promise(r => setTimeout(r, 30));
   return {changed:JSON.stringify([H.doc().items, H.selection()]) !== before, said:document.querySelector("#status").textContent, dialog:!!document.querySelector("dialog[open]")};
 };
 
 async function commands(h) {
-  const seen = new Set();
+  const seen = new Set(), asked = new Set();
   for (const [kind, all, mixed] of [["pcb", PCB, ["part", "part2", "track", "pour", "string"]], ["schematic", SCH, ["part", "part2", "wire", "text"]]]) {
-    const actions = Object.keys(ALLOWED);
     const states = [[], ...all.map(i => [i.id]), mixed, ...(kind === "pcb" ? [["pour", "pour2"], ["u1", "u2"], ["u1", "u2", "track"]] : [])];
     await h.setup(kind, all);
+    // Every command of this editor that states a need, and how a key runs it.
+    const params = new Map(await h.page.evaluate(kind => WaffleKeymap.commands().filter(c => c.needs && c.whenTest?.({kind, tool:"select"}, true) !== false).map(c => [c.action, c.param]), kind)), actions = [...params.keys()];
+    assert.deepEqual(actions.filter(a => !ALLOWED[a]), [], kind + ": commands this test does not know");
+    for (const a of actions) asked.add(a);
     for (const ids of states) {
       const chosen = ids.map(id => all.find(i => i.id === id)), name = kind + " [" + ids + "] ";
       await h.select(ids);
@@ -112,13 +127,13 @@ async function commands(h) {
         if (r.key !== null && r.surface !== "toolbar") assert.equal(r.key, hints[r.action], name + r.surface + " " + r.action + ": shown key");
       }
       for (const action of actions.filter(a => !ALLOWED[a](chosen))) {
-        if (kind === "schematic" && !out.some(r => r.action === action)) continue;
         await h.select(ids);
-        const r = await h.page.evaluate(RUN, action);
-        assert.ok(!r.changed && !r.dialog && /^(?:Select|The selection)/.test(r.said), name + action + " from a key: " + JSON.stringify(r));
+        const r = await h.page.evaluate(RUN, [action, params.get(action)]);
+        assert.ok(!r.changed && !r.dialog && /^(?:Select|The selection|Nothing here)/.test(r.said), name + action + " from a key: " + JSON.stringify(r));
       }
     }
   }
+  assert.deepEqual(Object.keys(ALLOWED).filter(a => !asked.has(a)), [], "every need was asked");
   for (const want of ["menu delete", "context menu delete", "palette delete", "menu polygon-combine", "context menu polygon-combine", "palette swap-components"]) assert.ok(seen.has(want), "no " + want + " was seen");
   // One action from each surface leaves the same board.
   for (const action of ["delete", "lock", "align-left", "union-create"]) {
@@ -156,7 +171,40 @@ async function commands(h) {
   assert.match(await h.page.evaluate(() => document.querySelector("#status").textContent), /^R1, R2: .*Not changed, another library part: R9\.$/);
 }
 
-// 2. Only the drawing hears Delete; Save, Undo and search reach as far as each makes sense.
+// 2. No other editing command wants a selection: with nothing selected it does not ask for one, nor does it stay
+// silent when it changes selected objects. One that does needs `needs` on its row in keymap.js.
+const ELSEWHERE = new Set(["File", "Place", "Window", "Project", "Reports", "Help"]);
+async function unstated(h) {
+  const wrong = [];
+  for (const [kind, all, mixed] of [["pcb", PCB, ["part", "part2", "track", "string"]], ["schematic", SCH, ["part", "part2", "wire", "text"]]]) {
+    await h.setup(kind, all);
+    const list = await h.page.evaluate(([kind, elsewhere]) => WaffleKeymap.commands().filter(c => !c.needs && !c.run && !c.focus && c.builtin && !elsewhere.includes(c.category) &&
+      c.whenTest?.({kind, tool:"select"}, true) !== false).map(c => [c.action, c.param]), [kind, [...ELSEWHERE]]);
+    for (const [action, param] of list) {
+      const run = async ids => {
+        const r = await h.page.evaluate(async ([ids, action, param]) => {
+          const H = WaffleNavHost, items = JSON.stringify(H.doc().items), camera = JSON.stringify(H.view().camera());
+          H.select(ids, ids[0]); H.info(""); const selection = String(H.selection());
+          H.executeKey(action, param); await new Promise(r => setTimeout(r, 25));
+          const changed = JSON.stringify(H.doc().items) !== items;
+          return {changed, said:document.querySelector("#status").textContent, left:!H.doc().items.length || H.doc().kind,
+            idle:!changed && H.tool() === "select" && String(H.selection()) === selection && JSON.stringify(H.view().camera()) === camera && !document.querySelector("dialog[open], .ui-popover, .nav-menu")};
+        }, [ids, action, param]);
+        if (r.idle && r.left === kind) return r;
+        await h.page.evaluate(() => WaffleContextMenu.close());
+        await h.page.keyboard.press("Escape"); await h.page.keyboard.press("Escape");
+        await h.setup(kind, all);
+        return r;
+      };
+      const none = await run([]);
+      if (/^Select (?!.*(?:click|Escape))/i.test(none.said)) wrong.push(kind + " " + action + " asks: " + none.said);
+      else if (none.idle && !none.said && (await run(mixed)).changed) wrong.push(kind + " " + action + " is silent");
+    }
+  }
+  assert.deepEqual(wrong, [], "commands that need a selection and do not say so on their row");
+}
+
+// 3. Only the drawing hears Delete; Save, Undo and search reach as far as each makes sense.
 async function focusPlaces(h) {
   const {page} = h;
   const places = {
@@ -196,7 +244,7 @@ const KEPT_OUT = ([state, on]) => {
   if (state === "filter") WafflePCBEdit.setFilter("tracks", !on); else WaffleNavHost.hiddenLayers()[on ? "add" : "delete"]("Top");
   WaffleNavHost.redraw();
 };
-// 3. Every route that selects by place: a member brings its union; a filtered kind or a hidden layer is never picked.
+// 4. Every route that selects by place: a member brings its union; a filtered kind or a hidden layer is never picked.
 async function routes(h) {
   const {page} = h, member = [14, 30], track = [15, 20];
   const drag = async (a, b, options) => {await page.mouse.move(...await h.at(a)); await page.mouse.down(options); await page.mouse.move(...await h.at([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])); await page.mouse.move(...await h.at(b)); await page.mouse.up(options);};
@@ -242,6 +290,95 @@ async function routes(h) {
   assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "part").x), 10, "Escape puts the part back");
 }
 
+// In every docked panel but Properties, Delete and Cut leave the board alone and say so, whatever has the focus;
+// on a row that has just selected its own object they act on that object.
+async function panels(h) {
+  const {page} = h, mod = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Meta" : "Control");
+  const CONTROLS = {projects:"focus-projects", nets:"nets-panel", signals:"signals-panel", views:"views-panel", filter:"query-panel", messages:"messages", pours:"pour-manager",
+    components:"components-panel", library:"library-panel"};
+  const status = () => page.evaluate(() => document.querySelector("#status").textContent);
+  const shown = async (id, selector) => {
+    const node = page.locator(`[data-dock-panel="${id}"]`).locator(selector).filter({visible:true}).first();
+    for (let n = 0; n < 3 && !await node.isVisible(); n++) {await page.evaluate(a => {WaffleNavHost.act(a);}, CONTROLS[id]); await node.waitFor({timeout:2000}).catch(() => {});}
+    return node;
+  };
+  for (const id of Object.keys(CONTROLS)) {
+    await h.setup("pcb", PCB); const control = await shown(id, "button:enabled, [tabindex='0']");
+    for (const key of ["Delete", mod + "+x"]) {
+      await h.select(["string"]); await control.evaluate(n => {WaffleNavHost.info(""); n.focus();});
+      await page.keyboard.press(key); await page.waitForTimeout(60);
+      assert.ok((await h.items()).includes("string"), id + ": " + key + " leaves the board alone");
+      assert.match(await status(), /leave the drawing alone/, id + ": " + key + " says why");
+    }
+  }
+  await h.setup("pcb", PCB); await h.select(["string"]);
+  await page.evaluate(() => WaffleWorkbench.revealPanel("properties"));
+  await page.locator('[data-dock-panel="properties"] button:enabled').filter({visible:true}).first().focus();
+  await page.keyboard.press("Delete"); await page.waitForTimeout(60);
+  assert.ok(!(await h.items()).includes("string"), "Properties shows the selection, so Delete there acts on it");
+  for (const [id, pick] of [["pours", row => row.click()],
+    ["components", async row => {await row.focus(); await page.keyboard.press("ArrowDown");}]]) {
+    await h.setup("pcb", PCB); await h.select([]); await pick(await shown(id, "[role=option]")); await page.waitForTimeout(80);
+    const [chosen] = await h.selection(); assert.ok(chosen, id + ": the row selects its object");
+    assert.ok(await page.evaluate(() => document.activeElement !== WaffleNavHost.canvas()), id + ": the row keeps the keys");
+    await page.keyboard.press("Delete"); await page.waitForTimeout(80);
+    assert.deepEqual(PCB.map(i => i.id).filter(i => i !== chosen), await h.items(), id + ": Delete takes the row's object");
+    // What a later command selects is not the row's.
+    await page.evaluate(() => WaffleNavHost.info("")); await page.keyboard.press(mod + "+a"); await page.keyboard.press("Delete"); await page.waitForTimeout(80);
+    assert.equal((await h.items()).length, PCB.length - 1, id + ": Delete after Select all in a panel");
+  }
+}
+
+// What a command needs is asked afresh when only the first object, the highlight or the filter has moved.
+async function moving(h) {
+  const {page} = h, enabled = a => page.evaluate(a => {WaffleNavHost.flushChrome(); return !document.querySelector('.menubar [data-action="' + a + '"]').disabled;}, a);
+  const status = () => page.evaluate(() => document.querySelector("#status").textContent), click = async p => page.mouse.click(...await h.at(p));
+  await h.setup("schematic", SCH); await h.select(["part", "sheet"]);
+  assert.equal(await enabled("sch-hierarchy-down"), false);
+  await click([44.45, 34.29]); await page.waitForTimeout(80);
+  assert.deepEqual(await h.selection(), ["part", "sheet"]); assert.equal(await enabled("sch-hierarchy-down"), true, "the sheet symbol just clicked");
+  await h.setup("pcb", PCB); await h.select([]); assert.equal(await enabled("delete-net-copper"), false);
+  await page.evaluate(() => WaffleNavHost.setHighlight("A")); assert.equal(await enabled("delete-net-copper"), true, "a highlighted net");
+  // A track the filter keeps out does not hide the part under it.
+  await h.setup("pcb", [...PCB, {id:"over", kind:"track", points:[[6,10],[14,10]], width:.6, layer:"Top", net:"A"}]); await h.select([]);
+  await page.evaluate(KEPT_OUT, ["filter", true]);
+  for (const button of ["left", "right"]) {
+    await h.select([]); await page.mouse.click(...await h.at([10, 10]), {button}); await page.waitForTimeout(150);
+    await page.evaluate(() => WaffleContextMenu.close());
+    assert.deepEqual(await h.selection(), ["part"], button + " click through a filtered track");
+  }
+  await page.evaluate(KEPT_OUT, ["filter", false]);
+  // Enter on a command the selection does not suit says what it needs.
+  await h.setup("pcb", PCB); await h.select(["string"]);
+  await page.keyboard.press("F1"); await page.keyboard.type("break union"); await page.waitForTimeout(250); await page.keyboard.press("Enter"); await page.waitForTimeout(100);
+  assert.equal(await status(), "The selection has no union.");
+}
+
+// A grouped change is one change: one undo step, one edit announced, and the pours refilled once at most.
+async function grouped(h) {
+  const {page} = h, copper = PCB.filter(i => i.kind !== "polygon" || i.id === "pour");
+  const pair = ["part", "part2"], CASES = [["union-create", ["part", "track", "string"]], ["union-add", ["u1", "u2", "part", "string"]], ["union-break", ["u1", "u2"]],
+    ["delete", ["part", "track", "via", "u1"]], ["cut", ["part", "track"]], ["nudge-right", ["part", "track", "via", "string"]], ["rotate-cw", ["part", "track", "string"]],
+    ["flip-side", ["part", "track", "string"]], ["lock", ["part", "track", "via"]], ["align-left", ["part", "via", "string"]], ["distribute-h", ["part", "part2", "via", "string"]],
+    ["spacing-h-more", [...pair, "via"]], ["align-grid", ["part", "via", "string"]], ["swap-components", pair], ["delete-net-copper", ["track"]], ["designators-place", pair]];
+  const state = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
+  for (const [id, ids] of CASES) {
+    await h.setup("pcb", copper.map(i => i.id === "string" ? {...i, x:44.13} : i.id === "via" ? {...i, x:28.21, y:22.13} : i.id === "part2" ? {...i, y:11} : i));
+    await page.waitForTimeout(300); await h.select(ids);
+    const before = await state();
+    const seen = await page.evaluate(async id => {
+      const H = WaffleNavHost, seen = {edits:0, refills:0}, off = H.on("change", d => {seen[d?.source === "pours" ? "refills" : "edits"]++;});
+      const c = WaffleKeymap.command(id); H.executeKey(c.action, c.param);
+      await new Promise(r => setTimeout(r, 700)); off?.(); return seen;
+    }, id);
+    const after = await state();
+    assert.notEqual(after, before, id + " changed something");
+    assert.equal(seen.edits, 1, id + ": one edit announced"); assert.ok(seen.refills <= 1, id + ": " + seen.refills + " refills");
+    await page.evaluate(() => {WaffleNavHost.act("undo");}); await page.waitForTimeout(80);
+    assert.deepEqual(JSON.parse(await state()).filter(i => i.kind !== "polygon"), JSON.parse(before).filter(i => i.kind !== "polygon"), id + ": one undo puts it all back");
+  }
+}
+
 // Between the sheet and the board: Cross Select Mode carries the selection over a document switch, and Cross probe
 // takes every selected part.
 async function crossed(h) {
@@ -262,7 +399,7 @@ async function crossed(h) {
 module.exports = async function commandTargets(browser) {
   const h = await opened(browser);
   try {
-    for (const part of [commands, focusPlaces, routes, crossed]) if (!process.env.ONLY || process.env.ONLY === part.name) await part(h);
+    for (const part of [commands, unstated, focusPlaces, panels, routes, moving, grouped, crossed]) if (!process.env.ONLY || process.env.ONLY === part.name) await part(h);
     assert.deepEqual(h.errors, []);
   } finally { await h.page.close(); }
 };
