@@ -346,6 +346,7 @@ globalThis.WaffleAPI = (() => {
     const writable = hit => {
       if (copyOnWrite && !hit.owned) {
         const original = hit.item;
+        if (hit.d.items[hit.at] !== original) hit.at = hit.d.items.indexOf(original);
         hit.item = hit.d.items[hit.at] = {...original}; hit.owned = true;
         if (moved) moved.set(original, hit);
       }
@@ -356,23 +357,124 @@ globalThis.WaffleAPI = (() => {
       if (!hit || removed.get(hit.d)?.has(op.id)) throw Error("Operation " + (n + 1) + " (" + op.op + "): object " + op.id + " does not exist.");
       return [hit.d, op.op === "remove" ? hit.item : writable(hit)];
     };
-    // Draft on copies of the wires, junctions and pin tags (power ports, ports, off sheet
-    // connectors and net labels: Waffle.pinTags) the shared transform can move.
-    // Schematic transforms and removals finish their wires once all operations are applied (WaffleWireEdit.finish).
-    const isolated = new Set(), movable = new Set(["wire", "junction", "power", "port", "offsheet", "netlabel"]), wired = new Map();
-    const WE = globalThis.WaffleWireEdit;
+    // Draft on copies of what a move can take along: everything on a sheet, and the dimensions of a board.
+    const isolated = new Set(), wired = new Map(), WE = globalThis.WaffleWireEdit;
+    function isolate(d) {
+      if (!copyOnWrite || isolated.has(d)) return;
+      for (const [at, item] of d.items.entries()) if (d.kind === "schematic" || item.dimension?.refs)
+        writable(where.get(item.id) || {d, item, at});
+      isolated.add(d);
+    }
+    // Removals, and what a script placed by itself, finish their wires once all operations are applied (WaffleWireEdit.finish).
     const finishing = d => { let w = wired.get(d); if (!w) wired.set(d, w = {moved: [], before: []}); return w; };
-    function transform(d, item, change) {
-      if (copyOnWrite && d.kind === "schematic" && !isolated.has(d)) {
-        for (const [at, item] of d.items.entries()) if (movable.has(item.kind))
-          writable(where.get(item.id) || {d, item, at});
-        isolated.add(d);
-      }
-      const deleted = removed.get(d), contacts = deleted && d.items.filter(i => !deleted.has(i.id));
-      const w = d.kind === "schematic" && WE ? finishing(d) : null;
+    // A sheet this transaction moves or draws on: base, its objects (copies, by id) without those moves and drawings,
+    // and drawn, the ids of those whose points it wrote.
+    const sheets = new Map(), isNew = i => !!where.get(i.id)?.fresh;
+    function sheetOf(d) {
+      let s = sheets.get(d);
+      if (!s) { isolate(d); sheets.set(d, s = {base: new Map(d.items.filter(i => !isNew(i)).map(i => [i.id, {...i}])), drawn: new Set()}); }
+      return s;
+    }
+    // A part this transaction adds to a sheet is still being placed: it takes its place as given.
+    function placeNew(d, item, change) {
+      const {base, drawn} = sheetOf(d), w = WE && finishing(d); drop(d);
       if (w) w.before.push(...WE.wireSnapshot(d, defs, [item]));
-      const moved = A.transformPart(d, item, defs.get(item.def), change, undefined, {defs, query: contacts && (() => contacts)});
+      const moved = A.transformPart(d, item, defs.get(item.def), change, undefined, {defs});
+      for (const i of moved) if (!isNew(i)) {
+        if (base.has(i.id)) drawn.add(i.id); else where.set(i.id, {d, item: i, owned: true, fresh: true});
+      }
       if (w) w.moved.push(...moved);
+    }
+    // Places, angles and sides of objects wait until every operation is read, so their order does not matter, then go
+    // to the one writer together, as one edit of them all would. A sheet's objects keep their wires and their nets.
+    const poses = new Map();
+    function pose(hit, change, n) {
+      const {d, item} = hit, list = poses.get(d) || poses.set(d, new Map()).get(d);
+      if (d.kind === "schematic") sheetOf(d);
+      list.set(item.id, {item, n, to: {...list.get(item.id)?.to, ...change}});
+    }
+    function place() {
+      for (const [d, list] of poses) {
+        const E = globalThis.WafflePCBEdit;
+        if (!E) throw Error("Moving components is unavailable in this build.");
+        isolate(d); drop(d);
+        if (copyOnWrite && [...list.values()].some(p => p.to.side)) {
+          // A change of side writes the board's drawing records, and may restamp a mirrored footprint.
+          if (d.pcbDrawing) d.pcbDrawing = A.clone(d.pcbDrawing);
+          project.library.forEach((def, at, library) => { if (def.mirrorOf) defs.set(def.id, library[at] = {...def}); });
+        }
+        const move = ids => {
+          try { E.placeAll(d, project, new Map([...list].filter(([id]) => !ids?.has(id)).map(([id, p]) => [id, p.to])), defs); }
+          catch (e) { throw Error((e.id ? labelOf(list.get(e.id).n) : "") + e.message + (e.refused && !ids ? " Write the wires and the move in one transaction." : "")); }
+        };
+        if (d.kind === "schematic") placeOnSheet(d, list, move); else move();
+        for (const {item, n} of list.values()) checkItem(d, item, n);
+      }
+    }
+    // A script that also draws or removes something may have written all of the new state. When that keeps the nets and
+    // leaves no line behind, it stays as written. Otherwise the objects move as a drag moves them, with the rest as it
+    // was, and then what the script drew goes in.
+    function placeOnSheet(d, list, move) {
+      const {base, drawn} = sheetOf(d), {items} = d, fresh = items.filter(isNew), old = items.filter(i => !isNew(i));
+      if (!drawn.size && !fresh.length && !removed.get(d)?.size) return move();
+      const start = {...d, items: [...base.values()]}, before = WE?.wireSnapshot(start, defs, start.items.filter(i => list.has(i.id))) || [];
+      const whole = WafflePCBEdit.putOnSheet(d, list.values()), left = stranded(start, base, old, id => list.has(id) || drawn.has(id));
+      const keeps = whole && (sameNets(start.items, items) || sameNets(old.map(i => base.get(i.id)), old));
+      const written = new Map(items.map(i => [i, {...i}]));
+      const become = (i, as) => { for (const k of Object.keys(i)) if (!(k in as)) delete i[k]; Object.assign(i, as); };
+      if (!keeps || left) try {
+        for (const i of old) become(i, base.get(i.id));
+        d.items = old.slice();
+        move(drawn);
+        const now = new Set(d.items);
+        for (const i of old) if (drawn.has(i.id)) { become(i, written.get(i)); if (!now.has(i)) d.items.push(i); }
+        d.items.push(...fresh);
+        return;
+      } catch (e) {
+        if (!keeps) throw e;
+        for (const [i, as] of written) become(i, as);
+        d.items = items;
+      }
+      const w = WE && finishing(d);
+      if (w) { w.before.push(...before); w.moved.push(...old.filter(i => list.has(i.id))); }
+    }
+    // Whether something the script did not place would have gone along with what it moved: a line on a place that
+    // moved away, or the contents of a frame. A join of no length on such a place goes along here.
+    function stranded(start, base, old, placed) {
+      const S = globalThis.WaffleSchObjects, LINES = ["wire", "bus", "signalharness"];
+      const contacts = i => i.points ? [i.points[0], i.points.at(-1)] : [...A.terminalContacts(i, defs), ...(S?.KINDS.has(i.kind) ? S.hotspots(i) : [])];
+      const went = old.filter(i => placed(i.id)).flatMap(i => {
+        const to = contacts(i);
+        return contacts(base.get(i.id)).map((at, n) => [at, to[n]]).filter(([at, to]) => to && !A.same(at, to));
+      });
+      const at = new Map(went.map(([from, to]) => [A.pointKey(from), to])), lines = old.filter(i => LINES.includes(i.kind) && !placed(i.id));
+      for (const i of lines) if (A.isImplicitWire(i)) { const to = at.get(A.pointKey(i.points[0])); if (to) i.points = [to.slice(), to.slice()]; }
+      return lines.some(({points}) => {
+        const [x0, y0, x1, y1] = A.bounds(points), near = ([x, y]) => x > x0 - .01 && x < x1 + .01 && y > y0 - .01 && y < y1 + .01;
+        return went.some(([from, to]) => near(from) && A.wireArms(from, points) && !A.wireArms(to, points));
+      }) || start.items.some(i => placed(i.id) && S?.isFrame(i) && S.frameContents(start, i, defs).some(c => !placed(c.id) && !A.locks.is(c)));
+    }
+    // Whether the pins and tags on both lists are joined alike.
+    function sameNets(a, b) {
+      const to = new Map(), from = new Map(), now = A.pinGroups(b, defs);
+      for (const [key, x] of A.pinGroups(a, defs)) {
+        const y = now.get(key);
+        if (y === undefined) continue;
+        if ((to.get(x) ?? y) !== y || (from.get(y) ?? x) !== x) return false;
+        to.set(x, y); from.set(y, x);
+      }
+      return true;
+    }
+    const labelOf = n => "Operation " + (n + 1) + " (" + ops[n].op + "): ";
+    // Takes the removed objects off a document.
+    function drop(d) {
+      const ids = new Set(removed.get(d)), gone = ids.size ? d.items.filter(i => ids.has(i.id)) : [];
+      if (!gone.length) return;
+      if (d.kind === "schematic") {
+        for (const w of A.implicitPinWires(d, defs, gone, {selected: ids})) { ids.add(w.id); gone.push(w); }
+        if (WE) finishing(d).before.push(...WE.wireSnapshot(d, defs, gone));
+      }
+      d.items = d.items.filter(i => !ids.has(i.id));
     }
     // A one-item project validates a single object with the real rules, cheaply.
     const checkItem = (d, item, n) => {
@@ -386,7 +488,7 @@ globalThis.WaffleAPI = (() => {
     };
     ops.forEach((op, n) => {
       if (!plain(op)) throw Error("Operation " + (n + 1) + " is not an object.");
-      const label = "Operation " + (n + 1) + " (" + op.op + "): ";
+      const label = labelOf(n);
       switch (op.op) {
         case "add": {
           const d = docFor(op.doc), item = op.item;
@@ -401,7 +503,7 @@ globalThis.WaffleAPI = (() => {
             if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(def) : (def.name || def.id) + " is marked obsolete and cannot be placed."));
           }
           checkItem(d, copy, n);
-          where.set(copy.id, {d, item: copy, at: d.items.length, owned: true}); d.items.push(copy); added.push(copy.id);
+          where.set(copy.id, {d, item: copy, at: d.items.length, owned: true, fresh: true}); d.items.push(copy); added.push(copy.id);
           break;
         }
         case "remove": {
@@ -419,17 +521,34 @@ globalThis.WaffleAPI = (() => {
             const obsolete = targetDef && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(targetDef) : String(targetDef.state || "").trim().toLowerCase() === "obsolete");
             if (obsolete) throw Error(label + (globalThis.WaffleLibraryStore?.obsoleteMessage ? WaffleLibraryStore.obsoleteMessage(targetDef) : (targetDef.name || targetDef.id) + " is marked obsolete and cannot be placed."));
           }
-          for (const [k, v] of Object.entries(op.set)) {
+          const hit = where.get(op.id), to = {}, part = item.kind === "part", sheet = d.kind === "schematic" && !hit.fresh && Number.isFinite(item.x);
+          const placed = part && d.kind === "pcb" ? ["x", "y", "angle", "mirror", "layer"] : !sheet ? [] : part ? ["x", "y", "angle", "mirror"] : ["x", "y", "angle"];
+          const set = Object.entries(op.set), rest = set.filter(([k]) => !placed.includes(k));
+          // Points are a drawing, as they are at the end; any other field holds from the start.
+          const draws = d.kind === "schematic" && "points" in op.set && !hit.fresh, was = draws ? null : sheets.get(d)?.base.get(op.id);
+          if (draws) { sheetOf(d).drawn.add(op.id); poses.get(d)?.delete(op.id); }
+          for (const [k, v] of rest) {
             if (FROZEN.has(k)) throw Error(label + "the " + k + " of an object cannot change.");
-            if (v === null || v === undefined) delete item[k]; else item[k] = JSON.parse(JSON.stringify(v));
+            for (const i of was ? [item, was] : [item]) if (v === null || v === undefined) delete i[k]; else i[k] = JSON.parse(JSON.stringify(v));
           }
+          for (const [k, v] of set) if (placed.includes(k)) {
+            if (k === "mirror") to.mirror = !!v;
+            else if (k === "layer") to.side = v ?? "Top";
+            else {
+              to[k] = v ?? (k === "angle" ? 0 : null);
+              if (!Number.isFinite(to[k])) throw Error(label + k + " must be a number.");
+            }
+          }
+          if (Object.keys(to).length) pose(hit, to, n);
           checkItem(d, item, n);
           break;
         }
         case "move": {
           const [d, item] = found(op, n);
           if (!Number.isFinite(op.dx) || !Number.isFinite(op.dy)) throw Error(label + "dx and dy must be numbers.");
-          if (item.kind === "part") transform(d, item, {x: item.x + op.dx, y: item.y + op.dy});
+          const hit = where.get(op.id), [x, y] = item.points?.[0] || [item.x, item.y], was = poses.get(d)?.get(op.id)?.to;
+          if (d.kind === "schematic" ? !hit.fresh : item.kind === "part") pose(hit, {x: +((was?.x ?? x) + op.dx).toFixed(6), y: +((was?.y ?? y) + op.dy).toFixed(6)}, n);
+          else if (item.kind === "part") placeNew(d, item, {x: x + op.dx, y: y + op.dy});
           else A.moveItem(item, op.dx, op.dy);
           if (d.lengthTuning && item.kind === "track") {
             let of = steps.get(d); if (!of) steps.set(d, of = new Map());
@@ -444,7 +563,8 @@ globalThis.WaffleAPI = (() => {
           if (item.kind !== "part") throw Error(label + "only components can be transformed.");
           const change = {};
           for (const k of ["x", "y", "angle"]) if (op.set?.[k] != null) { if (!Number.isFinite(op.set[k])) throw Error(label + k + " must be a number."); change[k] = op.set[k]; }
-          transform(d, item, change);
+          const hit = where.get(op.id);
+          if (d.kind === "schematic" && hit.fresh) placeNew(d, item, change); else pose(hit, change, n);
           checkItem(d, item, n);
           break;
         }
@@ -490,15 +610,8 @@ globalThis.WaffleAPI = (() => {
         default: throw Error(label + "unknown operation.");
       }
     });
-    for (const [d, ids] of removed) {
-      const drop = new Set(ids);
-      if (d.kind === "schematic" && A.implicitPinWires) {
-        const gone = d.items.filter(i => ids.has(i.id));
-        for (const w of A.implicitPinWires(d, defs, gone, {selected: ids})) drop.add(w.id);
-      }
-      if (d.kind === "schematic" && WE) finishing(d).before.push(...WE.wireSnapshot(d, defs, d.items.filter(i => drop.has(i.id))));
-      d.items = d.items.filter(i => !drop.has(i.id));
-    }
+    place();
+    for (const d of removed.keys()) drop(d);
     for (const [d, of] of steps) {
       // Not among the fields of the moved items: the proposal compares everything then.
       if (A.moveMeanders(d, of.values())) moved?.clear();
@@ -842,6 +955,9 @@ globalThis.WaffleAPI = (() => {
         if (o?.op === "add" || o?.op === "document") named.add(o.doc || docOf().id);
         else if (o?.id) ids.add(o.id);
       }
+      // The sheet transform comes with a sheet, or with the first script that changes objects of one.
+      if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id))))
+        return WaffleLazy.need("WaffleSchPlace").then(() => commit(label, ops, select, mode));
       const work = {...live, library: [...live.library], documents: live.documents.map(d => {
         const target = named.has(d.id) || ids.size && d.items.some(i => ids.has(i.id));
         if (!target) return d;

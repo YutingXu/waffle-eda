@@ -132,7 +132,7 @@ globalThis.WaffleLazy = (() => {
     // (validatorsFor), with the outputs that plot text, and on such a text's first draw.
     WaffleVectorize: {scripts: ["shared/geometry-graphics/vectorize.js"]},
     WafflePCBTextRich: {scripts: ["packages/pcb-editing/pcb-text-rich.js"], deps: ["WaffleVectorize", "WafflePCBText"]},
-    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleStackup"]},
+    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleStackup"]}, // on a sheet, poses also need WaffleSchPlace
     WaffleFindSimilarDialog: {scripts: ["packages/editor-tools/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["packages/pcb-editing/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
     WafflePCBPours: {scripts: ["packages/pcb-pours/pcb-pours.js"], deps: ["WaffleBase64"]},
@@ -224,7 +224,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDesignWorker: {scripts:["shell/loader-workers/design-worker-client.js"],deps:["WaffleWorkerPool","WaffleUndoStore"]},
     WaffleDesignWorkerSource: {scripts:["design-worker-source.js"]},
     WaffleDRCWorkerSource: {scripts:["drc-worker-source.js"]},
-    WaffleLivePourClient: {scripts: ["packages/pcb-pours/live-pour-client.js"], deps: ["WaffleWorkerPool"]},
+    WaffleLivePourClient: {scripts: ["packages/drc/finding-table.js", "packages/pcb-pours/live-pour-client.js"], deps: ["WaffleWorkerPool"]},
     // Repour All's progress animation, fetched with the worker pool.
     WafflePourAnim: {scripts: ["packages/pcb-pours/pour-anim.js"], deps: ["WaffleMotion"]},
     // Fast pour preview (pour-preview.js) for Repour All's progress.
@@ -313,7 +313,7 @@ globalThis.WaffleLazy = (() => {
     WaffleAIProvidersDesktop: {scripts:["packages/ai-assistant/ai-provider-desktop.js"], deps:["WaffleExtensions","WaffleLinkRecord","WaffleAbout"]},
     WaffleWindowWorkspace: {scripts: ["shell/project-io-staging/window-workspace.js"]},
     WaffleProjectWindowClient: {scripts: ["shell/project-io-staging/project-window-client.js"], deps:["WaffleWindowWorkspace"]},
-    WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit"]},
+    WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit", "WafflePCBEdit", "WaffleSchPlace"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
     WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleKiCadRecords", "WaffleSchematicOutput", "WaffleRules", "WafflePCBDraw", "WaffleZip", "WaffleVariants", "WafflePCBTextRich"]},
     WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], css: ["packages/review/revision.css"], deps: ["WaffleDiff", "WaffleLandContours", "WaffleUIKit"]},
@@ -357,7 +357,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSwap: {scripts: ["packages/library/component-swap.js"], deps: ["WafflePCBEdit"]},
     WaffleExtensionPaletteDeclarations: {scripts:["shell/extension-host/extension-palette-declarations.js"]},
     WaffleExtensionPalette: {scripts:["shell/extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
-    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64"]},
+    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64", "WafflePCBEdit"]},
     WaffleTeardrops: {scripts: ["packages/pcb-editing/teardrops.js"], deps: ["WaffleRouter"]},
     WaffleAbout: {scripts: ["shell/workbench/about.js"], deps: ["WaffleCanvasGPUPref"]},
     WaffleInputDiagnostics: {scripts:["shell/canvas-host/input-diagnostics.js"]},

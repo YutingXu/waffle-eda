@@ -181,4 +181,18 @@ with tempfile.TemporaryDirectory(prefix="waffle-macro-native-") as out:
         assert updated["width"] == 0.39
         assert any(item["id"] == power["value"]["id"] for document in final["documents"] for item in document["items"])
 
+        # A step that places a component on a sheet: its wires follow.
+        sheet = next(document for document in final["documents"] if document["id"] == sch)
+        part = next(item for item in sheet["items"] if item["id"] == "s-R1")
+        placing = deepcopy(composed)
+        placing["parameters"] = {}
+        placing["selection"] = [part["id"]]
+        placing["macro"]["steps"] = [{"id":steps[0]["id"], "command":"butter.numericFields.set", "args":{
+            "target":{"scope":"item", "documentId":sch, "itemId":part["id"], "path":["y"]}, "source":f"={part['y'] + 5.08} mm"}}]
+        ops = json.loads(Path(call(client, "run", placing, "proposal")["proposal_file"]).read_text())["ops"]
+        changed = {op["id"]:op["path"][0] for op in ops if op["target"] == "item" and op["op"] == "set"}
+        pins = [[round(part["x"] + side * 5.08, 6), part["y"]] for side in (-1, 1)]
+        ends = [item["id"] for item in sheet["items"] if item["kind"] == "wire" and any(pin in item["points"] for pin in pins)]
+        assert changed.get(part["id"]) == "y" and len(ends) == 2 and all(changed.get(wire) == "points" for wire in ends), ops
+
 print("PASS CLI/stdio argument parity, durable record, item composition, mixed native proposal and complete rollback on late failure")
