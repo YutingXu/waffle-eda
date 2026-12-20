@@ -656,4 +656,26 @@ function makeBoard() {
   }
 }
 
+// 12. Without removedIds, pruneOrphanMeanders drops what a set of every item's id would: random records naming
+// tracks, partners and item lists that are on the board, gone, or missing, items without ids among them.
+{
+  let seed = 0x3e1;
+  const r = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
+  const id = () => r() < .05 ? undefined : "t" + Math.floor(r() * 40);
+  let dropped = 0;
+  for (let trial = 0; trial < 400; trial++) {
+    const items = Array.from({length: Math.floor(r() * 30)}, () => ({id: id(), kind: "track"}));
+    const meanders = Array.from({length: 1 + Math.floor(r() * 6)}, (_, k) => ({id: "m" + k, source: {
+      ...(r() < .7 && {trackId: id()}), ...(r() < .3 && {partnerTrackId: id()}), ...(r() < .4 && {itemIds: Array.from({length: Math.floor(r() * 4)}, id)})}}));
+    const present = new Set(items.map(i => i.id)), gone = x => !present.has(x);
+    const want = meanders.filter(d => { const s = d.source; return !(s.trackId && gone(s.trackId) || s.partnerTrackId && gone(s.partnerTrackId) || Array.isArray(s.itemIds) && s.itemIds.length && s.itemIds.every(gone)); }).map(d => d.id);
+    const board = {items, lengthTuning: {meanders}};
+    const n = A.pruneOrphanMeanders(board);
+    assert.equal(n, meanders.length - want.length, "trial " + trial);
+    assert.deepEqual((board.lengthTuning.meanders || []).map(d => d.id), want, "trial " + trial);
+    dropped += n;
+  }
+  assert.ok(dropped > 100);
+}
+
 console.log("PASS editable length-tuning objects: window preservation, canvas resize handles, editable inspector, removal & cleanup.");
