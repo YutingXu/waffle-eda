@@ -3119,28 +3119,6 @@ globalThis.WaffleSchChannels = (() => {
     host.registerAction("sch-repeat-channels", () => openDialog());
     host.registerAction("sch-toggle-channel-collapse", () => toggleGroupCollapse(groupToStack()));
 
-    if (G.WaffleKeymap?.registerCommand) {
-      try {
-        G.WaffleKeymap.registerCommand({
-          id: "channels:repeat",
-          title: "Repeat selection as channels…",
-          category: "Edit",
-          when: "schematic",
-          action: "sch-repeat-channels",
-          defaultKeys: []
-        });
-        G.WaffleKeymap.registerCommand({
-          id: "channels:toggle-collapse",
-          title: "Stack or expand channels",
-          category: "View",
-          when: "schematic",
-          action: "sch-toggle-channel-collapse",
-          needs: ["Select a channel of the group to stack or expand.", () => !!groupToStack()],
-          defaultKeys: []
-        });
-      } catch {}
-    }
-
     if (unbindEvents) return;
     // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
     // group card follow it onto the new project, else they end.
@@ -3372,6 +3350,7 @@ globalThis.WaffleSchChannels = (() => {
     relayoutGroup,
     setGroupCollapsed,
     toggleGroupCollapse,
+    groupToStack,
     hiddenItems,
     hiddenIds,
     openGroupPopover,

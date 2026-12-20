@@ -39,6 +39,8 @@
     <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.18362.2007" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <!-- ZipArchive for installing an update (src/Core/SelfUpdate.cs); part of .NET Framework 4.8. -->
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="tests/**" />
@@ -73,6 +75,8 @@
     <Copy SourceFiles="@(WaffleLoader)" DestinationFolder="$(WaffleStage)/runtimes/%(WaffleLoader.Dir)/native" />
     <Copy SourceFiles="@(WaffleApp)" DestinationFiles="@(WaffleApp->'$(WaffleStage)/app/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Exec Command="&quot;$(WafflePython)&quot; -B &quot;$(WaffleRoot)/scripts/package_payload.py&quot; stage &quot;$(WaffleStage)&quot; --preserve-times" />
+    <!-- Last before zipping: the list of every shipped file (src/Core/SelfUpdate.cs PortableUpdate.FileList). -->
+    <Exec Command="&quot;$(WafflePython)&quot; -B &quot;$(WaffleRoot)/scripts/package_payload.py&quot; inventory &quot;$(WaffleStage)&quot;" />
     <Delete Files="$(WaffleDist)/Waffle-$(Version)-windows.zip" />
     <ZipDirectory SourceDirectory="$(WaffleStage)" DestinationFile="$(WaffleDist)/Waffle-$(Version)-windows.zip" />
     <Message Importance="high" Text="$(WaffleDist)/Waffle-$(Version)-windows.zip" />

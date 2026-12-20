@@ -482,7 +482,7 @@ globalThis.WaffleTableEditor=(()=>{
     active=dialog;refresh();return true;
   }
   const LP=G.WaffleLeaveProject;
-  LP?.draft("table-editor",LP.order.notebook,{state:()=>active?.unapplied?.()??null,message:"Discard the table entry you have not applied?",discard:()=>active?.close()});
+  LP?.draft("table-editor",LP.order.notebook,{state:()=>active?.unapplied?.()??null,message:"Discard the table entry you have not applied?",label:"the table entry",discard:()=>active?.close()});
   return Object.freeze({open});
 })();
 if(typeof module!=="undefined")module.exports=globalThis.WaffleTableEditor;

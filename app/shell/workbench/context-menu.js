@@ -45,9 +45,6 @@ globalThis.WaffleContextMenu = (() => {
     "ctx.filter": "Filter: {query}",
     "ctx.net_selected": "Net {net}: {count} objects selected.",
     "ctx.net_highlight": "Highlighting net {net}.",
-    "ctx.net_no_copper": "Net {net} has no unlocked tracks or vias.",
-    "ctx.net_deleted_one": "Deleted 1 track and via object on net {net}. Undo restores them.",
-    "ctx.net_deleted": "Deleted {count} track and via objects on net {net}. Undo restores them.",
     "ctx.signal_show": "Show signal {name}",
     "ctx.signal_declare": "Declare signal from {net}",
     "ctx.pair_declare": "Declare differential pair {name} ({positive}, {negative})"
@@ -72,6 +69,7 @@ globalThis.WaffleContextMenu = (() => {
     if (id) globalThis.WaffleLength?.setContextTarget?.(id, ctx.point);
     return ctx.host.act(action);
   };
+  const EDIT_OUTLINE = ["Edit outline", "board-edit-vertices", {kind:"pcb", borrowed:true, label:() => "Edit outline", run:editOutline}];
   const NET = [
     ["Select net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
       run:ctx => {if (ctx.host.doc() === ctx.doc) selectNet(ctx.host, ctx.net);}}],
@@ -90,7 +88,6 @@ globalThis.WaffleContextMenu = (() => {
     ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
       run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}), SIGNALS)); }}],
   ];
-  const EDIT_OUTLINE = ["Edit outline", "board-edit-vertices", {kind:"pcb", borrowed:true, label:() => "Edit outline", run:editOutline}];
   const TYPES = {
     part: [
       ["Properties", "toggle-right", {borrowed:true, run:showProperties}],
@@ -278,7 +275,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   // touched: what fn changes, for the undo journal. A Signals action writes the Signals store (project.signals).
   const SIGNALS = [{fields:["signals"]}];
-  function edit(ctx, fn, touched) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
+  function edit(ctx, fn, touched) { let msg = ""; ctx.host.settle?.(); try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
   // Rules and Constraints Editor (rules.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
     const L = globalThis.WaffleLazy, i = ctx.item;
@@ -972,15 +969,6 @@ globalThis.WaffleContextMenu = (() => {
     const N = globalThis.WaffleNetsPanel;
     if (N?.reveal) N.reveal(n); else host.act("nets-panel");
   }
-  function deleteNetCopper(host) {
-    const n = netNow(host), d = host.doc();
-    if (!n || d.kind !== "pcb") {host.info("Select a track or via on a net first."); return;}
-    const copper = new Set(["track", "arc", "via"]), gone = d.items.filter(i => copper.has(i.kind) && i.net === n && !i.locked);
-    if (!gone.length) {host.info(t("ctx.net_no_copper", {net:n})); return;}
-    const ids = new Set(gone.map(i => i.id));
-    host.edit(() => {d.items = d.items.filter(i => !ids.has(i.id)); globalThis.Waffle.pruneOrphanMeanders(d, ids);}, undefined, gone);
-    host.select([]); host.info(gone.length === 1 ? t("ctx.net_deleted_one", {net:n}) : t("ctx.net_deleted", {count:gone.length, net:n}));
-  }
   async function drcFix(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to fix it."); return;}
     if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes")) await WaffleLazy.need("WaffleDRCFixes");
@@ -1029,7 +1017,7 @@ globalThis.WaffleContextMenu = (() => {
     host.registerAction("select-net", () => selectNet(host));
     host.registerAction("highlight-net", () => highlightNet(host));
     host.registerAction("net-properties", () => netProperties(host));
-    host.registerAction("delete-net-copper", () => deleteNetCopper(host));
+    host.registerAction("delete-net-copper", async () => {const net = netNow(host); (await WaffleLazy.need("WaffleAltiumKeys")).unrouteCommand("net", net);});
     host.registerAction("drc-fix", () => drcFix(host));
     host.registerAction("drc-explain", () => drcExplain(host));
     host.registerAction("drc-ignore", () => drcIgnore(host));

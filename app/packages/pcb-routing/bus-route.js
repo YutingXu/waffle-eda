@@ -1380,7 +1380,7 @@ globalThis.WaffleBusRoute = (() => {
         const placedViaCount = placed.mp.reduce((s, p) => s + (p.parts?.length || 1), 0);
         return {ok: true, layer: next, vias: placedViaCount, pattern: st.pattern, message: PATTERN_NAMES[st.pattern] + " · " + placedViaCount + " vias · " + next};
       },
-      addVia() { return {ok: false, message: "Change layer (L or + / −) to drop a via array under the bus."}; },
+      addVia() { return {ok: false, message: "Change layer" + layerKeys(" (", " / ", ")") + " to drop a via array under the bus."}; },
       // Ctrl+click: connect the ribbon to the destination pads nearest p, spreading to them; swaps pins to remove crossings.
       complete(p, opt = {}) {
         if (st.done) return {ok: true, done: true};
@@ -1470,7 +1470,8 @@ globalThis.WaffleBusRoute = (() => {
       cycleMode(step = 1) { st.mode = C.MODES[(C.MODES.indexOf(st.mode) + C.MODES.length + step) % C.MODES.length]; st.last = null; return st.mode; },
       setMode(m) { if (C.MODES.includes(m)) { st.mode = m; st.last = null; } return st.mode; },
       setCorner(c) { if (C.CORNERS.includes(c)) { st.corner = c; st.last = null; ctxCache.clear(); } return st.corner; },
-      setWidth(w) { if (finite(w) && w > 0 && !leg().frozen && st.legs.length === 1) { st.width = w; st.last = null; } return st.width; },
+      // null once the width is fixed.
+      setWidth(w) { if (leg().frozen || st.legs.length > 1) return null; if (finite(w) && w > 0) { st.width = w; st.last = null; } return st.width; },
       setVia(vv) { if (vv && finite(vv.diameter) && vv.diameter > 0) st.via = {diameter: vv.diameter, drill: finite(vv.drill) ? vv.drill : vv.diameter / 2}; return {...st.via}; },
       setArcRadius(r) { st.arcRadius = finite(r) && r > 0 ? r : null; st.last = null; return st.arcRadius; },
       presets() { return R.presets(board, nets[0], leg().layer, {defs, rules: o.rules, project: o.project, nets}); },
@@ -1951,6 +1952,11 @@ globalThis.WaffleBusRoute = (() => {
       busRouting: !!host.routeSessionNow?.()?.bus || !!host.liveRoute?.()?.preview?.bus, canProperties: true};
     return K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
   }
+  // The keys that change the layer of a route, as the active key map has them.
+  function layerKeys(before, between, after) {
+    const keys = ["layer-next", "layer-prev"].map(a => globalThis.WaffleKeymap?.hintFor?.(a, "pcb")).filter(Boolean);
+    return keys.length ? before + keys.join(between) + after : "";
+  }
   function coach() {
     if (hintShown || typeof document === "undefined") return;
     hintShown = true;
@@ -2071,7 +2077,8 @@ globalThis.WaffleBusRoute = (() => {
       }
       for (const [id, pinNets] of byPart) plan.modify.push({id, pinNets});
       remember(d, rec, plan);
-      setTimeout(() => {
+      // Once the editor has placed the route (a refused edit leaves the board as it was).
+      plan.applied = () => {
         const P = host.project(), PS = globalThis.WafflePinSwap;
         // derive: part of the route's undo step (one undo restores board and schematic together), and only once the
         // editor has applied the swaps (a refused edit leaves the board as it was).
@@ -2082,8 +2089,7 @@ globalThis.WaffleBusRoute = (() => {
           if (host.derive) host.derive(() => PS.backAnnotate(P, d, null, touched), {touched});
           else host.edit(() => PS.backAnnotate(P, d, null, touched), undefined, () => touched);
         } catch { /* the board keeps the swap */ }
-        if (plan.message) host.info(plan.message);
-      }, 0);
+      };
       return plan;
     };
     s.cancel = () => { current = null; cancel0(); panelSync(); };
@@ -2431,7 +2437,7 @@ globalThis.WaffleBusRoute = (() => {
     h.on?.("doc", () => { if (tunePreview) clearTunePreview(); });
     globalThis.WaffleKeymap?.onChange(() => { if (panelShown) panelSync(true); });
   }
-  // Keys inside a bus session (editor action bus-key), and the menu commands if lazy.js has not stubbed them.
+  // Keys inside a bus session (editor action bus-key).
   const KEYS = [["bus-neck", "Bus routing: neck down / spread out", "N", "neck"], ["bus-via-pattern", "Bus routing: cycle via array pattern (in-line, staggered)", "B", "pattern"],
     ["bus-reverse", "Bus routing: reverse the member order", "Alt+/", "reverse"]];
   function registerKeys() {
@@ -2439,14 +2445,9 @@ globalThis.WaffleBusRoute = (() => {
     if (!K?.registerCommand) return;
     const when = "pcb && busRouting";
     for (const [action, title, key] of KEYS) try { const id = "bus:" + action.slice(4); if (!K.command?.(id)) K.registerCommand({id, title, category: "Routing", action, when, defaultKeys: [{key, when}]}); } catch { /* registered */ }
-    // What these need is known here, so they replace lazy.js's stubs.
-    for (const [id, action, title, category, key, needs] of [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M"],
-      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, ["Select tracks of the bus (two or more nets), or route a bus first.", f => f.kind !== "pcb" || netsToTune(f.items).length > 1]],
-      ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null, ["Select a track of a bus routed in this session (Route › Interactive bus routing).", f => f.kind !== "pcb" || f.items.some(i => owns(i.id))]]])
-      K.registerCommand({id, title, category, action, when: "pcb", defaultKeys: key ? [key] : [], needs});
   }
   registerKeys();
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({begin, route, tuneGroup, owns, recordOf, updateRecord, reroutePlan, zones, zoneGeometry, applySwaps: applySwapsToBoard, groups, busNets, endpoints, membersNear, membersFromSelection, gather, offsetPath, pairsOf, moveInOrder, octant, restart, interactive,
+  return Object.freeze({begin, route, tuneGroup, netsToTune, owns, recordOf, updateRecord, reroutePlan, zones, zoneGeometry, applySwaps: applySwapsToBoard, groups, busNets, endpoints, membersNear, membersFromSelection, gather, offsetPath, pairsOf, moveInOrder, octant, restart, interactive,
     PATTERNS: PATTERNS.slice(), PATTERN_NAMES, attach});
 })();

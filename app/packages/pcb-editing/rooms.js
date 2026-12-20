@@ -493,9 +493,9 @@ globalThis.WaffleRooms = (() => {
     }
     if (a === "rooms-lock") {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id)));
-      const target = picked.length ? picked : rooms, lock = !target.every(r => r.locked);
+      const target = picked.length ? picked : rooms, lock = !target.every(r => r.locked), all = picked.length || rooms.length < 2 ? "" : "all ";
       H.edit(() => {for (const r of target) {if (lock) r.locked = true; else delete r.locked;}}, undefined, roomsHint(doc));
-      H.info((lock ? "Locked " : "Unlocked ") + target.length + " room" + (target.length === 1 ? "" : "s") + "."); return;
+      H.info((lock ? "Locked " : "Unlocked ") + all + target.length + " room" + (target.length === 1 ? "" : "s") + "."); return;
     }
     if (a === "room-delete") return deleteCommand(doc);
   }
@@ -535,10 +535,6 @@ globalThis.WaffleRooms = (() => {
       NC.menuItem("design", "room-delete", "Rooms: Delete room", {after:"rooms-show", scope:"pcb"});
       NC.setChecked?.("rooms-show", shown);
     }
-    const K = globalThis.WaffleKeymap;
-    if (K?.registerCommand) for (const [id, title, key] of [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"],
-      ["rooms-lock", "Lock or unlock rooms", null], ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]])
-      try {K.registerCommand({id:"rooms:" + id, title, category:"Design", when:"pcb", action:id, defaultKeys:key ? [key] : []});} catch {}
     if (typeof window !== "undefined") {
       window.addEventListener("pointerdown", onDown, true);
       window.addEventListener("pointermove", onMove, true);

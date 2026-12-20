@@ -21,6 +21,10 @@ namespace Waffle.Windows
         public const int ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3;
         public const uint IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000;
 
+        public const int APPMODEL_ERROR_NO_PACKAGE = 15700;
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetCurrentPackageFullName(ref int length, StringBuilder name);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security,
                                                          uint disposition, uint flags, IntPtr template);

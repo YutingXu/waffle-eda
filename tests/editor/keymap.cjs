@@ -446,6 +446,9 @@ KM.setBindings("toggle-units",[{key:"P"}]);c=KM.conflicts();assert.equal(c.lengt
 assert.equal(KM.resolve("P",sch),"prefix","the sequence prefix hides the single key");
 KM.setBindings("toggle-units",[{key:"D"}]);assert.equal(KM.resolve("D",sch),"prefix","D U (Update PCB Document) makes D a prefix in schematics too");
 assert.equal(KM.conflicts().length,5/*D R, D S E, D K, D U, D C*/);
+// A command that acts on the selection, or turns it, says what it needs on the same row as that it edits.
+assert.deepEqual(KM.commands().filter(c=>/^(?:selection|turn)$/.test(c.edits)&&!c.needs).map(c=>c.id),[]);
+assert.ok(KM.commands().some(c=>c.edits==="selection")&&KM.commands().some(c=>c.edits==="turn"));
 // What a command needs from the selection, and how far its key reaches, are on its own row; a name nobody knows is refused.
 assert.throws(()=>KM.registerCommand({id:"test:need",title:"x",needs:"somme"}),/unknown reach or need/);
 assert.throws(()=>KM.registerCommand({id:"test:reach",title:"x",reach:"view"}),/unknown reach or need/);

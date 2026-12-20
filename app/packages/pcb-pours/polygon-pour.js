@@ -10407,6 +10407,7 @@ globalThis.WafflePolygonPour=(()=>{
     const d=host.doc?.();
     if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
     const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
+    host.settle?.();
     const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
     let r;
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
@@ -11334,6 +11335,9 @@ globalThis.WafflePolygonPour=(()=>{
     return !!fields&&before.kind===after.kind&&(before.kind!=="track"||!(before.points?.length>64||after.points?.length>64))&&sameObj(before,after,fields);
   }
   function forgetTilePreview(){
+    // The tile engine's sessions go with the page's state: nothing reads them until the next build.
+    // (No reply is awaited: the worker answers a message without an id to no one.)
+    if(tiles.worker)tiles.worker.postMessage({op:"clear"});else tiles.engine?.clear();
     tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;
     if(clearPatches())live.host?.redraw?.();
   }
@@ -11950,7 +11954,7 @@ globalThis.WafflePolygonPour=(()=>{
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
     const draw = globalThis.WafflePCBDraw;
     if (selected?.kind === "polygon" && !draw?.drawPour) { open({...base, polygon: selected}); return; }
-    if (draw?.drawPour(base)) return;
+    if (draw?.drawPour()) return;
     if (!doc.outline?.length) { info("Set the board perimeter first."); return; }
     open({...base, outline: doc.outline.map(p => [...p])});
   }

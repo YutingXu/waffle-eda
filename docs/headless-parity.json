@@ -540,7 +540,6 @@
    "reason": "edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators.",
    "sources": [
     "packages/annotate/pcb-annotate.js menuItem",
-    "packages/annotate/pcb-annotate.js registerCommand",
     "lazy.js"
    ],
    "status": "interactive"
@@ -719,7 +718,7 @@
    ],
    "menus": [],
    "sources": [
-    "packages/pcb-routing/bus-route.js"
+    "lazy.js"
    ],
    "status": "tool",
    "target": "route_bus"
@@ -1296,36 +1295,6 @@
    ],
    "status": "tool",
    "target": "diff_designs"
-  },
-  {
-   "action": "channels:repeat",
-   "commands": [
-    "channels:repeat"
-   ],
-   "labels": [
-    "Repeat selection as channels\u2026"
-   ],
-   "menus": [],
-   "reason": "repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators.",
-   "sources": [
-    "packages/schematic-authoring/channels.js registerCommand"
-   ],
-   "status": "interactive"
-  },
-  {
-   "action": "channels:toggle-collapse",
-   "commands": [
-    "channels:toggle-collapse"
-   ],
-   "labels": [
-    "Stack or expand channels"
-   ],
-   "menus": [],
-   "reason": "collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel.",
-   "sources": [
-    "packages/schematic-authoring/channels.js registerCommand"
-   ],
-   "status": "interactive"
   },
   {
    "action": "cheatsheet",
@@ -4970,7 +4939,6 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction",
     "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
@@ -4987,7 +4955,6 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
-    "packages/onboarding-compat/altium-keys.js registerAction",
     "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
@@ -5435,7 +5402,7 @@
     "index.html",
     "packages/library/library-panel.js registerAction",
     "packages/library/library-workspace.js registerAction",
-    "packages/library/library-panel.js"
+    "lazy.js"
    ],
    "status": "tool",
    "target": "list_library"
@@ -6218,7 +6185,6 @@
    "reason": "renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints.",
    "sources": [
     "packages/annotate/pcb-annotate.js menuItem",
-    "packages/annotate/pcb-annotate.js registerCommand",
     "lazy.js"
    ],
    "status": "interactive"
@@ -8889,12 +8855,17 @@
   },
   {
    "action": "sch-toggle-channel-collapse",
-   "commands": [],
-   "labels": [],
+   "commands": [
+    "channels:toggle-collapse"
+   ],
+   "labels": [
+    "Stack or expand channels"
+   ],
    "menus": [],
    "reason": "collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel.",
    "sources": [
-    "packages/schematic-authoring/channels.js registerAction"
+    "packages/schematic-authoring/channels.js registerAction",
+    "lazy.js"
    ],
    "status": "interactive"
   },
@@ -11523,9 +11494,9 @@
  "summary": {
   "command": 138,
   "headless": 317,
-  "interactive": 347,
+  "interactive": 345,
   "missing": 0,
   "tool": 179,
-  "total": 664
+  "total": 662
  }
 }

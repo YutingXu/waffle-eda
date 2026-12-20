@@ -292,7 +292,7 @@ globalThis.WaffleAltiumTools = (() => {
     info("Auto Route Room " + (room.name || "") + ": " + plural(parts.length, "component") + " chosen. Press Route Component to start.");
   }
 
-  // + / −: copper and non-copper layers. Routing never leaves copper.
+  // + / −: copper and non-copper layers. A route steps through the layers its rules allow.
   function shownOthers() {
     if (typeof document !== "undefined") {
       const dom = [...document.querySelectorAll("#layer-tabs .layer-tab:not(.copper)[aria-pressed=true]")].map(b => b.dataset.layer).filter(l => l && l !== "Multi");
@@ -302,8 +302,9 @@ globalThis.WaffleAltiumTools = (() => {
   }
   function stepLayer(action) {
     const d = host.doc(); if (d.kind !== "pcb") return;
+    if (host.liveRoute()) {host.executeKey("route-" + action); return;}
     const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
-    const copper = host.copperLayers().filter(l => !hidden.has(l)), others = host.liveRoute() ? [] : shownOthers().filter(l => !hidden.has(l));
+    const copper = host.copperLayers().filter(l => !hidden.has(l)), others = shownOthers().filter(l => !hidden.has(l));
     const cur = host.activeLayer();
     const next = layerCycle(copper, others, cur, action === "layer-prev" ? -1 : 1);
     if (!next) {info("Show a layer first."); return;}
@@ -311,7 +312,7 @@ globalThis.WaffleAltiumTools = (() => {
     const tool = host.tool?.();
     host.setLayer(next);
     // A tool change (Route becomes Place Line on a non-signal layer) has its own prompt: keep it.
-    if (!host.liveRoute() && host.tool?.() === tool) info("Current layer: " + name(next));
+    if (host.tool?.() === tool) info("Current layer: " + name(next));
   }
 
   // Shift+Space and Tab while moving (M S, M D or a held drag).
