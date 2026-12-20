@@ -345,6 +345,71 @@ test("copper changed under one track of a net reads the net's other tracks on it
   s.ed.edit(() => { f.points = rect(0, 0, 7, 10); }, s.on([f])); s.check("the fill cut back under the first track");
   s.ed.edit(() => { f.points = rect(0, 0, 14, 10); }, s.on([f])); s.check("the fill put back");
 });
+test("a refill reads again only the tracks whose pieces read the layer whose copper changed", () => {
+  // Poured planes: GND on Inner 1 with a cutout under part of CLK1, P3V3 on Inner 3, GND on part of Top. CLK0
+  // (Top) reads Inner 1 alone, CLK1 (Top, over the cutout) reads on past it to Inner 3, CLK2 (Inner 2) reads
+  // Inner 1 and Inner 3, CLK3 (Bottom) reads Inner 4. P3V3 refilled smaller reads CLK1 and CLK2 again; the GND
+  // on Top refilled reads none of them (a track never reads its own layer); the cutout moved off CLK1 and
+  // refilled reads CLK1 again, and CLK2 over the cutout's new place.
+  const s = session(() => {
+    const p = plainBoard([track("a", "CLK0", "Top", [[5, 30], [50, 30]]), track("b", "CLK1", "Top", [[5, 10], [50, 10]]), track("c", "CLK2", "Inner 2", [[5, 20], [50, 20]]),
+      track("d", "CLK3", "Bottom", [[5, 25], [50, 25]]), {id: "cut", kind: "polygon", net: "GND", layer: "Inner 1", cutout: true, points: rect(20, 8, 30, 12)},
+      {id: "gt", kind: "polygon", net: "GND", layer: "Top", points: rect(0, 33, 60, 40)}]);
+    for (const i of p.documents[0].items) if (i.kind === "polygon") i.removeDeadCopper = false;
+    return p;
+  });
+  s.ed.edit(() => { PP.apply(s.doc, defs, {project: s.ed.project}); });
+  s.check("open");
+  const item = id => s.doc.items.find(i => i.id === id), results = () => Object.fromEntries(["CLK0", "CLK1", "CLK2", "CLK3"].map(n => [n, keptOf(s.c, s.doc).result(n)]));
+  const step = (where, id, edit, reread) => {
+    s.ed.edit(edit, s.on([item(id)]));
+    s.check(where);
+    const before = results();
+    assert.ok(refill(s) > 0, where + ": a pour is stale");
+    const res = s.check(where + ", refilled"), after = results();
+    assert.equal(res.mode, "incremental", where + ": the analysis follows the refill");
+    for (const n of Object.keys(before)) assert.equal(after[n] !== before[n], reread.includes(n), where + ": " + n + (reread.includes(n) ? " is read again" : " is kept"));
+  };
+  step("P3V3 on Inner 3 made smaller", "g3", () => { item("g3").points = rect(0, 0, 40, 40); }, ["CLK1", "CLK2"]);
+  step("GND on Top made smaller", "gt", () => { item("gt").points = rect(0, 35, 60, 40); }, []);
+  step("the cutout under CLK1 moved under CLK2", "cut", () => { item("cut").points = rect(20, 18, 30, 22); }, ["CLK1", "CLK2"]);
+  s.ed.go(-1); s.check("undo");
+});
+test("a layer's copper index makes again only the poured regions a refill replaced, and reads as an even-odd count of every ring", () => {
+  // Inner 3 (a Plane layer): P3V3 on the left, GND on the right with a cutout, a P3V3 island between them;
+  // Inner 2: a drawn fill. P3V3 is made smaller and refilled: its region is new, GND's and the island's stay.
+  const p = plainBoard([{id: "g3r", kind: "polygon", net: "GND", layer: "Inner 3", points: rect(46, 0, 60, 40)}, {id: "isl", kind: "polygon", net: "P3V3", layer: "Inner 3", points: rect(42, 2, 44.5, 6)},
+    {id: "c3", kind: "polygon", layer: "Inner 3", cutout: true, points: rect(49, 20, 52, 26)}, {id: "f2", kind: "graphic", fill: true, net: "GND", layer: "Inner 2", points: rect(5, 5, 9, 9)}]), doc = p.documents[0];
+  doc.items.find(i => i.id === "g3").points = rect(0, 0, 41, 40);
+  for (const i of doc.items) if (i.kind === "polygon") i.removeDeadCopper = false;
+  PP.apply(doc, defs, {project: p});
+  const copper = new Map(), index = key => drain(SI.contextSteps(doc, defs, {project: p, copper, trust: new Set()})).layer(key);
+  const before = index("Inner 3"), parts = before.parts, was = (doc.pcbDrawing.pours || []).filter(r => r.layer === "Inner 3");
+  assert.equal(parts.size, was.length, "a part for each poured region");
+  doc.items.find(i => i.id === "g3").points = rect(0, 0, 30, 40);
+  PP.apply(doc, defs, {project: p, only: PP.inspectCopper(doc, defs, {project: p}).stale.slice(), derived: true});
+  const after = index("Inner 3"), now = (doc.pcbDrawing.pours || []).filter(r => r.layer === "Inner 3");
+  let reused = 0, remade = 0;
+  for (const r of now) if (was.includes(r)) { assert.equal(after.parts.get(r), parts.get(r), "an unchanged region keeps its part"); reused++; } else { assert.ok(!parts.has(r)); remade++; }
+  assert.ok(reused >= 2 && remade >= 1, "reused " + reused + ", remade " + remade);
+  // Against every ring read whole: the first region (poured, then drawn) with an odd number of edges right of
+  // a point, and the places a segment crosses an edge; a fresh index of the layer reads the same.
+  const fresh = SI.copperIndex(doc, defs, "Inner 3", "Plane"), rings = now.map(r => WafflePCBPours.contours(r)), r = rng(17);
+  const odd = (list, x, y) => { let c = 0; for (const q of list) for (let i = 0, n = q.length / 2; i < n; i++) { const j = (i + 1) % n, x1 = q[2 * i], y1 = q[2 * i + 1], x2 = q[2 * j], y2 = q[2 * j + 1]; if ((y1 > y) !== (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1)) c ^= 1; } return c; };
+  const crossings = (ax, ay, bx, by) => { const out = []; for (const list of rings) for (const q of list) for (let i = 0, n = q.length / 2; i < n; i++) { const j = (i + 1) % n, ex = q[2 * j] - q[2 * i], ey = q[2 * j + 1] - q[2 * i + 1], dx = bx - ax, dy = by - ay, den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-15) continue; const wx = q[2 * i] - ax, wy = q[2 * i + 1] - ay, t = (wx * ey - wy * ex) / den, u = (wx * dy - wy * dx) / den; if (t > 1e-9 && t < 1 - 1e-9 && u >= -1e-12 && u <= 1 + 1e-12) out.push(t); } return out.sort((x, y) => x - y); };
+  for (let k = 0; k < 3000; k++) {
+    const x = r() * 64 - 2, y = r() * 44 - 2, want = rings.findIndex(list => odd(list, x, y));
+    assert.equal(after.at(x, y), want, "at " + x + ", " + y);
+    assert.equal(fresh.at(x, y), want);
+    if (k % 10) continue;
+    const bx = x + (r() - .5) * 40, by = y + (r() - .5) * 20, a = after.cuts(x, y, bx, by, []).sort((p, q) => p - q);
+    assert.deepEqual(a, crossings(x, y, bx, by), "cuts " + [x, y, bx, by]);
+    assert.deepEqual(fresh.cuts(x, y, bx, by, []).sort((p, q) => p - q), a);
+  }
+  const fill = index("Inner 2");
+  assert.ok(fill.at(7, 7) >= 0 && fill.net(fill.at(7, 7)) === "GND" && fill.at(12, 7) < 0, "the drawn fill");
+});
 test("partial vias in a chain are read as one layer change, as the chain gains and loses a via", () => {
   // CLK2 goes Top → Inner 2 through a blind via and on to Bottom through a buried one 1 mm away,
   // joined on Inner 2: one layer change Top → Bottom, read at the chain's first via.
