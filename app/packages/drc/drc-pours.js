@@ -43,14 +43,20 @@ globalThis.WaffleDRCPours = (() => {
       }
     }
     let fast = null;
-    return {inside: (x, y) => (fast ??= bandsOf(rings, cell))(x, y), prepare() { fast ??= bandsOf(rings, cell); }, query: gridQuery(m, cell, key)};
+    return {inside: (x, y) => (fast ??= bandsOf(rings, cell))(x, y), prepare() { fast ??= bandsOf(rings, cell); }, query: gridQuery(m, cell, key, rings)};
   }
-  const gridQuery = (m, cell, key) => (b, fn) => {
-    const seen = new Set();
-    for (let x = Math.floor(b[0] / cell); x <= Math.floor(b[2] / cell); x++) for (let y = Math.floor(b[1] / cell); y <= Math.floor(b[3] / cell); y++) {
-      const l = m.get(key(x, y)); if (!l) continue;
-      for (let k = 0; k < l.length; k += 2) { const id = l[k] * 1e7 + l[k + 1]; if (seen.has(id)) continue; seen.add(id); fn(l[k], l[k + 1]); }
-    }
+  // Each edge once per query, in the cells' order: an edge is marked by the query's stamp, at its place
+  // among the rings' edges.
+  const gridQuery = (m, cell, key, rings) => {
+    let at = null, seen = null, stamp = 0;
+    return (b, fn) => {
+      if (!at) { at = new Uint32Array(rings.length + 1); for (let r = 0; r < rings.length; r++) at[r + 1] = at[r] + (rings[r].length >> 1); seen = new Uint32Array(at[rings.length]); }
+      if (++stamp === 0xffffffff) { seen.fill(0); stamp = 1; }
+      for (let x = Math.floor(b[0] / cell); x <= Math.floor(b[2] / cell); x++) for (let y = Math.floor(b[1] / cell); y <= Math.floor(b[3] / cell); y++) {
+        const l = m.get(key(x, y)); if (!l) continue;
+        for (let k = 0; k < l.length; k += 2) { const e = at[l[k]] + l[k + 1]; if (seen[e] === stamp) continue; seen[e] = stamp; fn(l[k], l[k + 1]); }
+      }
+    };
   };
   // The ring boxes of a region ([x0, y0, x1, y1] per ring): the pour engine's (kept per run, shared by
   // every version of an island), else computed here and kept with the region's data.
@@ -96,7 +102,7 @@ globalThis.WaffleDRCPours = (() => {
       }
       return odd;
     };
-    return {inside: localInside, prepare() {}, query: gridQuery(m, cell, key)};
+    return {inside: localInside, prepare() {}, query: gridQuery(m, cell, key, rings)};
   }
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {
@@ -130,7 +136,7 @@ globalThis.WaffleDRCPours = (() => {
       const inRing = G.WaffleGeometry.inRing, q = [rings[0][0], rings[0][1]];
       if (f.regions.some(({outer, holes}) => inRing(q, outer) && !holes.some(h => inRing(q, h)))) return {d: 0, at: q};
     }
-    const pieces = f.pieces || [f];
+    const pieces = f.pieces || [f], bound = {d: Infinity};
     let best = {d: Infinity, at: null};
     for (const p of pieces) {
       const K = R().kit, cp = copperPoint(p);
@@ -141,8 +147,18 @@ globalThis.WaffleDRCPours = (() => {
         if ((!p.bore || boreDist(p, q).d >= p.bore) && K.containsConvex(q, p.core)) return {d: 0, at: q};
       }
       const reach = p.radius + Math.min(need, best.d);
+      // (An edge whose bounds are farther from the core's, or a side's from the edge's, than the nearest found,
+      // past rounding, cannot be nearer.)
+      let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+      for (const q of p.core) { if (q[0] < cx0) cx0 = q[0]; if (q[0] > cx1) cx1 = q[0]; if (q[1] < cy0) cy0 = q[1]; if (q[1] > cy1) cy1 = q[1]; }
       grid.query([p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], (r, i) => {
-        const ring = rings[r], n = ring.length >> 1, j = (i + 1) % n, a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
+        const ring = rings[r], n = ring.length >> 1, j = (i + 1) % n;
+        if (!p.bore && best.d < Infinity) {
+          const ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
+          const gx = Math.max(0, Math.min(ax, bx) - cx1, cx0 - Math.max(ax, bx)), gy = Math.max(0, Math.min(ay, by) - cy1, cy0 - Math.max(ay, by));
+          if (Math.hypot(gx, gy) - p.radius > best.d + 1e-9) return;
+        }
+        const a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
         if (p.bore) {
           const da = boreDist(p, a), db = boreDist(p, b);
           if (da.d < p.bore && db.d < p.bore) {
@@ -156,7 +172,18 @@ globalThis.WaffleDRCPours = (() => {
           }
         }
         for (let e = 0, ne = K.sideCount(p); e < ne; e++) {
-          const c = G.WaffleGeometry.closestSegments(K.sideA(p, e), K.sideB(p, e), a, b), d = Math.max(0, c.d - p.radius);
+          const sa = K.sideA(p, e), sb = K.sideB(p, e);
+          if (best.d < Infinity) {
+            const gx = Math.max(0, Math.min(a[0], b[0]) - Math.max(sa[0], sb[0]), Math.min(sa[0], sb[0]) - Math.max(a[0], b[0]));
+            const gy = Math.max(0, Math.min(a[1], b[1]) - Math.max(sa[1], sb[1]), Math.min(sa[1], sb[1]) - Math.max(a[1], b[1]));
+            if (Math.hypot(gx, gy) - p.radius > best.d + 1e-9) continue;
+          }
+          // (Past a gap found, the closest pair is sought below it, with room for rounding: a pair no nearer
+          // gives the bound back, and the gap is compared as before.)
+          if (best.d < Infinity) bound.d = best.d + p.radius + 1e-9;
+          const c = best.d < Infinity ? G.WaffleGeometry.closestSegments(sa, sb, a, b, bound) : G.WaffleGeometry.closestSegments(sa, sb, a, b);
+          if (c === bound) continue;
+          const d = Math.max(0, c.d - p.radius);
           if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};
         }
       });
@@ -468,7 +495,10 @@ globalThis.WaffleDRCPours = (() => {
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
         mode = "incremental";
-        const removed = new Map(), added = new Map(), refs = new Set();
+        // refs: objects checked against every region (the changed items' and those a scope named); again:
+        // objects checked against the regions of the polygons whose regions changed (those near changed
+        // copper, and those holding a finding of such a polygon). Their findings of other polygons stand.
+        const removed = new Map(), added = new Map(), refs = new Set(), again = new Set();
         for (const id of ids) {
           const old = st.byItem.get(id);
           if (old) { removed.set(id, old); for (const rec of old) refs.add(rec.ref); }
@@ -490,8 +520,7 @@ globalThis.WaffleDRCPours = (() => {
               !(rec.f.box[0] > q[2] || rec.f.box[2] < q[0] || rec.f.box[1] > q[3] || rec.f.box[3] < q[1]);
             const [x0, y0, x1, y1] = cellsOf(q, cell);
             for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++)
-              for (const rec of st.grid.get(fk(x, y)) || []) if (!removed.has(rec.id) && !added.has(rec.id) && hit(rec)) refs.add(rec.ref);
-            for (const list of added.values()) for (const rec of list) if (hit(rec)) refs.add(rec.ref);
+              for (const rec of st.grid.get(fk(x, y)) || []) if (!removed.has(rec.id) && !added.has(rec.id) && hit(rec)) again.add(rec.ref);
           }
         }
         // Findings of a polygon whose regions changed in any way are re-checked (a tie between two
@@ -501,23 +530,34 @@ globalThis.WaffleDRCPours = (() => {
           const a = before.get(key) || [], b = after.get(key) || [];
           if (a.length !== b.length || a.some((r, k) => r !== b[k])) replaced.add(key);
         }
-        for (const e of st.entries.values()) if (replaced.has(e.polygon)) refs.add(e.rec.ref);
-        const recs = [];
-        for (const ref of refs) {
-          const id = ref.slice(0, ref.lastIndexOf("#")), list = added.get(id) || (removed.has(id) ? null : st.byItem.get(id));
-          for (const rec of list || []) if (rec.ref === ref) recs.push(rec);
-        }
-        objects = recs.length;
+        for (const e of st.entries.values()) if (replaced.has(e.polygon)) again.add(e.rec.ref);
+        // (Changed copper is a polygon's whose regions changed; were it ever another's, its objects are
+        // checked against every region.)
+        if (!replaced.size && again.size) { for (const ref of again) refs.add(ref); again.clear(); }
+        for (const ref of refs) again.delete(ref);
+        const recsOf = set => {
+          const out = [];
+          for (const ref of set) {
+            const id = ref.slice(0, ref.lastIndexOf("#")), list = added.get(id) || (removed.has(id) ? null : st.byItem.get(id));
+            for (const rec of list || []) if (rec.ref === ref) out.push(rec);
+          }
+          return out;
+        };
+        const recs = recsOf(refs), both = again.size ? recs.concat(recsOf(again)) : recs;
+        objects = both.length;
         const fresh = new Map();
         yield {part: true};
-        if (recs.length) for (const r of regions) if (yield* region(r, recs, false, note(fresh, r))) checked++;
+        if (both.length) for (const r of regions) {
+          const list = replaced.has(r.polygon) ? both : recs;
+          if (list.length && (yield* region(r, list, false, note(fresh, r)))) checked++;
+        }
         // Commit (no yield from here on): records, their grid, findings in steps() order.
         const {byItem, grid} = st;
         for (const [id, list] of removed) { for (const rec of list) gridEdit(grid, rec, cell, false); byItem.delete(id); }
         for (const [id, list] of added) { for (const rec of list) gridEdit(grid, rec, cell, true); byItem.set(id, list); }
         const position = keepPours && st.read.position ? st.read.position : new Map(regions.map((r, k) => [r, k])), entries = [];
         positions = position;
-        for (const [key, e] of st.entries) if (!refs.has(e.rec.ref) && position.has(e.region)) entries.push([key, e]);
+        for (const [key, e] of st.entries) if (!refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.polygon)) && position.has(e.region)) entries.push([key, e]);
         entries.push(...fresh);
         entries.sort(([, a], [, b]) => position.get(a.region) - position.get(b.region) || scanOrder(a, b));
         next = {byItem, grid, entries: new Map(entries)};
