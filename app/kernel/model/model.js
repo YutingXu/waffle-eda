@@ -2381,13 +2381,18 @@ globalThis.Waffle = (() => {
   function transformMeanders(board, placed){
     const list=board.lengthTuning?.meanders;
     if(!list?.length)return null;
+    // Whose tracks are whose, then one pass over the board: how each record's own tracks were placed.
+    const owners=new Map(),ways=new Map();
+    const name=(key,m)=>{if(key)owners.set(key,[...owners.get(key)||[],m]);};
+    for(const m of list)if(m){for(const id of [m.source?.trackId,m.source?.partnerTrackId,...(m.source?.itemIds||[])])name(id,m);name("meander:"+m.id,m);ways.set(m,new Set());}
+    const note=(key,id)=>{const own=owners.get(key);if(own)for(const m of own)ways.get(m).add(placed.get(id));};
+    for(const {id,groupId} of board.items){note(id,id);if(groupId)note(groupId,id);}
     let concerned=false,dropped=0;
     const next=list.filter(Boolean).flatMap(m=>{
-      const s=m.source||{},named=new Set([s.trackId,s.partnerTrackId,...(s.itemIds||[])]);
-      const own=board.items.filter(i=>named.has(i.id)||i.groupId==="meander:"+m.id),T=own.map(i=>placed.get(i.id)).find(Boolean);
+      const s=m.source||{},way=ways.get(m),T=[...way].find(Boolean);
       if(!T)return [m];
       concerned=true;
-      if(own.some(i=>placed.get(i.id)!==T)){dropped++;return [];}
+      if(way.size>1){dropped++;return [];}
       const source={...s};
       for(const k of ["a","b","pa","pb"])if(s[k])source[k]=T.at(s[k]);
       return [{...m,...(m.layer&&{layer:T.layer(m.layer)}),source,...(T.mirror&&m.params?.side&&{params:{...m.params,side:-m.params.side}})}];
