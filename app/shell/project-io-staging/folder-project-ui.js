@@ -13,6 +13,14 @@ globalThis.WaffleFolderProjectUI = (() => {
   // Workflows that read the whole project: each waits for every member and definition before it opens.
   const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
+  // A field as clone(object) would copy it (undefined where JSON leaves the field out), and an object's fields as
+  // field(key, value) gives them, in their order.
+  const jsonField = value => { const s = JSON.stringify(value); return s === undefined ? undefined : JSON.parse(s); };
+  const fields = (object, field) => {
+    const out = {};
+    for (const k of Object.keys(object)) { const v = field(k, object[k]); if (v !== undefined) out[k] = v; }
+    return out;
+  };
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
   const conflicts = new Map();
@@ -38,8 +46,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     };
     function settings(change, doc) {
       // Owner settings do not carry its placed objects. The worker retains their saved rows.
-      const {items, ...rest} = doc; void items;
-      change.settings = clone(rest);
+      // Poured regions are replaced, never edited in place (polygon-pour.js; undo-store.js shares them the same
+      // way), so the settings hold the board's regions by reference: a JSON copy would keep a second copy of all
+      // poured copper and join every region's copper as text. The message to the worker copies them when sent.
+      change.settings = fields(doc, (k, v) => k === "items" ? undefined :
+        k === "pcbDrawing" && Array.isArray(v?.pours) ? fields(v, (j, x) => j === "pours" ? x.slice() : jsonField(x)) : jsonField(v));
       change.name = doc.name;
     }
     function step(r) {

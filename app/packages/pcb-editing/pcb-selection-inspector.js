@@ -11,7 +11,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
     label: "Texts", note: "Notes", textframe: "Text frames", frame: "Frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations",
     compilemask: "Compile masks", blanket: "Blankets", directive: "Directives", harnessconnector: "Harness connectors", signalharness: "Signal harnesses"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
-    const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
+    const {isLocked, applyLock, lockPlan, unionOf, sharedFields, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs, setField} = globalThis.WafflePCBEdit;
     const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
     const renderKeepoutRestrictions = (parent, items) => WaffleNavCommon.renderKeepoutRestrictions(
       parent, items, (key, on) => ctx.edit(() => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on), undefined, items), {doc: parent.ownerDocument}
@@ -31,13 +31,6 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const placed = footprint(item), at = placed ? group("Placement") : section;
       let side = isBottom(item) ? "Bottom" : "Top", sides = null;
       if (placed) {
-        const go = () => {
-          const doc = ctx.doc(); let changed = [], library = [];
-          ctx.edit(() => {
-            const plan = flipPlan(doc, ctx.defs(), [item.id], {about:"each"}), parts = applyFlip(doc, ctx.project(), plan, ctx.defs());
-            changed = parts.concat(ctx.afterFlip?.(parts.map(p => p.id)) || []); library = plan.library;
-          }, undefined, () => [{doc, items:changed, library}]);
-        };
         // Side: a segmented control (docs/ui-library.md › Segmented controls). Changing side moves a placed
         // part: locked parts ask first, as drag and nudge do, and the pressed segment stays until the flip.
         const row = el("div", null, "ui-prop-row");
@@ -45,6 +38,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         sides.setAttribute("role", "group"); sides.setAttribute("aria-label", "Side");
         for (const v of ["Top", "Bottom"]) {
           const b = el("button", v, "ui-segment"); b.type = "button"; b.value = v; b.setAttribute("aria-pressed", String(v === side));
+          const go = () => setField(ctx, [item], "side", v);
           b.onclick = () => { if (v !== side && guardLocked([item.id], "Flip", go)) go(); };
           sides.append(b);
         }
@@ -70,32 +64,22 @@ globalThis.WafflePCBSelectionInspector = (() => {
     }
     function copperFields(s, item, group) {
       const {field, row} = globalThis.WaffleNavHost.ui, {inspect, info, len} = ctx;
-      const edit = fn => ctx.edit(fn, undefined, [item]);
-      const d = ctx.doc(), defs = ctx.defs(), project = ctx.project(), rebinds = globalThis.WaffleNavHost.ui.rebinds;
-      let selVer = ctx.selectionVersion?.();
+      const edit = fn => ctx.edit(fn, undefined, [item]), doc = ctx.doc(), set = (key, v) => setField(ctx, [item], key, v, {doc});
+      const rebinds = globalThis.WaffleNavHost.ui.rebinds;
       const unitLabel = name => name + " (" + ctx.unit() + ")";
       if(item.kind==="track" && !isKeepout(item)){
         // Track: Net, Layer, Width and Locked; the mask openings in their own group.
         const outer=i=>i.layer==="Top" || i.layer==="Bottom", masked=outer(item), own=[item];
-        field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true,key:"net"});
-        const onLayer=field(s,"Layer",item.layer||"Top",v=>edit(()=>item.layer=v),{values:ctx.layers()});
-        field(s,unitLabel("Width"),item.width,v=>{
-          const changed = item.width !== v;
-          const accepted = edit(() => item.width = v);
-          if (changed && accepted !== false && !item.locked && item.width === v) {
-            const sameSel = ctx.doc() === d && (selVer == null || ctx.selectionVersion?.() === selVer);
-            const args = sameSel ? {width:v} : {width:v, ids:[item.id], ...(ctx.doc() !== d ? {documentId:d.id} : {})};
-            globalThis.WaffleMacros?.recordCurrent("butter.macros.set-track-width", args, {changed:1}, "write");
-          }
-          return accepted;
-        },{length:true,min:.001,key:"width"});
+        field(s,"Net",item.net||"",v=>set("net",v),{allowEmpty:true,key:"net"});
+        const onLayer=field(s,"Layer",item.layer||"Top",v=>set("layer",v),{values:ctx.layers()});
+        field(s,unitLabel("Width"),item.width,v=>set("width",v),{length:true,min:.001,key:"width"});
         const lock=lockToggle(s, own);
         // The form serves another track whose net, width, layer, path, lock and mask openings differ (Properties
         // in editor.js, showForm): the fields that show one of those are given its value. The mask openings are
         // offered on the outer layers only, so a track of the other sort is built its own form. (A curved
         // track's curve is the drawing module's to show; nothing here reads it.)
         rebinds?.({free:["net","width","layer","points","arc","locked","maskExpansion","pasteExpansion"],can:next=>outer(next)===masked&&[...onLayer.options].some(o=>o.value===(next.layer||"Top")),
-          to(next){item=own[0]=next;selVer=ctx.selectionVersion?.();onLayer._show(next.layer||"Top");lock.checked=isLocked(next);lock.indeterminate=false;}});
+          to(next){item=own[0]=next;onLayer._show(next.layer||"Top");lock.checked=isLocked(next);lock.indeterminate=false;}});
         if(masked){
           const mask=group("Mask expansion");
           for(const [key,label] of [["maskExpansion","Solder mask"],["pasteExpansion","Paste mask"]]){
@@ -106,9 +90,9 @@ globalThis.WafflePCBSelectionInspector = (() => {
           }
         }
       }
-      if(item.kind==="via"||item.kind==="pad")field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true,key:"net"});
+      if(item.kind==="via"||item.kind==="pad")field(s,"Net",item.net||"",v=>set("net",v),{allowEmpty:true,key:"net"});
       if(item.kind==="pad"){
-        const shown=padFields(s,()=>item,edit,unitLabel);
+        const shown=padFields(s,()=>item,edit,set,unitLabel);
         // The form serves another pad whose openings are made the same (Properties in editor.js, showForm): the
         // switches show its paste and plating, and the fields act on it.
         rebinds?.({free:"*",can:next=>shown.serves(next),to(next){item=next;shown.show(next);}});
@@ -118,15 +102,15 @@ globalThis.WafflePCBSelectionInspector = (() => {
       // The form serves another via that differs in where it is, its net and its lock (Properties in editor.js, showForm).
       rebinds?.({free:["x","y","net","locked"],to(next){item=next;}});
       if(!VS){
-        field(s,unitLabel("Diameter"),item.diameter,v=>{if(v<=item.drill){info("Diameter must exceed drill size.");inspect();return;}edit(()=>item.diameter=v);},{length:true,min:.001,key:"diameter"});
-        field(s,unitLabel("Drill"),item.drill,v=>{if(v>=item.diameter){info("Drill size must be smaller than the diameter.");inspect();return;}edit(()=>item.drill=v);},{length:true,min:.001,key:"drill"});
+        field(s,unitLabel("Diameter"),item.diameter,v=>set("diameter",v),{length:true,min:.001,key:"diameter"});
+        field(s,unitLabel("Drill"),item.drill,v=>set("drill",v),{length:true,min:.001,key:"drill"});
         return;
       }
-      viaStackSection(s,item,VS);
+      viaStackSection(s,item,VS,set);
     }
     // A pad's mask and paste openings and its plating, in place (blank follows the design rules). pad() is the
     // pad shown. Returns which pads the rows serve (those with the same rows) and how they show another.
-    function padFields(s,pad,edit,unitLabel){
+    function padFields(s,pad,edit,set,unitLabel){
       const {field}=globalThis.WaffleNavHost.ui,item=pad(),smd=!(item.drill>0),outer=item.layer==="Top"||item.layer==="Bottom",paste=smd&&outer&&!item.noPaste,first=s.lastChild;
       const expansion=(key,label,title)=>{
         const input=field(s,unitLabel(label),item[key],v=>edit(()=>{const item=pad();if(v==null)delete item[key];else item[key]=v;}),{length:true,allowEmpty:true,key});
@@ -138,7 +122,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         WaffleNavCommon.appendSwitchRow(s,"Paste",!item.noPaste,on=>edit(()=>{const item=pad();if(on)delete item.noPaste;else item.noPaste=true;}));
         if(!item.noPaste)expansion("pasteExpansion","Paste expand","Blank follows the paste mask rule. A signed length grows or shrinks the stencil opening on each edge.");
       }
-      if(!smd)plated=WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>edit(()=>{const item=pad();if(on)delete item.plated;else item.plated=false;}));
+      if(!smd)plated=WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>set("plated",on));
       // After the pad's size and hole (the board drawing adds those when the fields land in the section).
       const rows=[];for(let n=first?first.nextSibling:s.firstChild;n;n=n.nextSibling)rows.push(n);
       queueMicrotask(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
@@ -151,18 +135,18 @@ globalThis.WafflePCBSelectionInspector = (() => {
     // The via's whole construction in place, as Altium's via Properties: template, span, lands, drill,
     // protection and back-drill. Each change is one undo step and detaches the via from its template, as
     // the Via Stack dialog does; Cross-section… keeps the drawing and the per-layer land shapes.
-    function viaStackSection(itemSection,item,VS){
+    function viaStackSection(itemSection,item,VS,set){
       const {field,row,section}=globalThis.WaffleNavHost.ui,{inspect,info}=ctx;
       const d=ctx.doc(),defs=ctx.defs(),project=ctx.project(),keys=VS.keysOf(d,item,defs),mode=VS.modeOf(item);
       // Its own section after the via's: the fields may be built in a fragment that lands in the via's section.
       const s=section(itemSection,"Via Stack");s.classList.add("pcb-via-stack");
       queueMicrotask(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
       const unitLabel=name=>name+" ("+ctx.unit()+")";
-      const change=fn=>ctx.edit(()=>{fn();delete item.template;if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);
+      const change=fn=>ctx.edit(()=>{delete item.template;fn();if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);
       const check=(label,on,set)=>WaffleNavCommon.appendSwitchRow(s,label,!!on,set);
       // Template.
       const templates=VS.templates(d,project);
-      const tpl=field(s,"Template",item.template&&VS.find(d,item.template,project)?item.template:"",v=>{const t=VS.find(d,v,project);ctx.edit(()=>{if(!t){delete item.template;return;}VS.applyTemplate(item,t);if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);},
+      const tpl=field(s,"Template",item.template&&VS.find(d,item.template,project)?item.template:"",v=>{const t=VS.find(d,v,project);change(()=>{if(t)VS.applyTemplate(item,t);});},
         {values:[["","— None —"],...templates.map(t=>[t.id,t.name+(t.source==="builtin"?" (stock)":"")])]});
       tpl.setAttribute("aria-label","Via template");
       // Span.
@@ -178,7 +162,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       // Long mode names (Altium's), so a select rather than a segmented control.
       field(s,"Pad stack",mode,m=>{if(VS.modeOf(item)!==m)change(()=>VS.setMode(item,m,keys));},{values:VS.MODES});
       if(mode==="simple"){
-        field(s,unitLabel("Diameter"),item.diameter,v=>{if(v<=item.drill){info("Diameter must exceed drill size.");inspect();return;}change(()=>{item.diameter=v;});},{length:true,min:.001,key:"diameter"});
+        field(s,unitLabel("Diameter"),item.diameter,v=>set("diameter",v),{length:true,min:.001,key:"diameter"});
         field(s,"Shape",item.shape||"round",v=>change(()=>{if(v==="round")delete item.shape;else item.shape=v;}),{values:VS.SHAPES});
       }else{
         const span=keys.filter(k=>VS.inSpan(item,k));
@@ -189,7 +173,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
           field(s,unitLabel("Land · "+label),item.padStack?.[k]?.diameter??item.diameter,v=>{if(v<=item.drill){info("A land must exceed the drill size.");inspect();return;}change(()=>{item.padStack[k]={...item.padStack[k],diameter:v};});},{length:true,min:.001});
         }
       }
-      field(s,unitLabel("Drill"),item.drill,v=>{if(v>=VS.minDiameter(item,keys)){info("Drill size must be smaller than the smallest land.");inspect();return;}change(()=>{item.drill=v;});},{length:true,min:.001,key:"drill"});
+      field(s,unitLabel("Drill"),item.drill,v=>set("drill",v),{length:true,min:.001,key:"drill"});
       // Protection (IPC-4761) and the mask on each side.
       const ipc=VS.IPC[item.ipc4761]||VS.IPC.none;
       field(s,"IPC-4761",ipc.id,v=>change(()=>{if(v==="none"){delete item.ipc4761;delete item.ipcSides;}else item.ipc4761=v;}),{values:Object.values(VS.IPC).map(t=>[t.id,t.label])});
@@ -245,7 +229,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       globalThis.WaffleNavHost.ui.rebinds?.({free:["x","y","net","locked"],to(next){item=next;const v=verdict();if(v.reads!==shown.reads)say(v);shown=v;}});
     }
     function inspectMulti(panel, section) {
-      const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids, ctx.selectedItems?.()), selVer = ctx.selectionVersion?.();
+      const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids, ctx.selectedItems?.());
       const allKeepout = ctx.pcb() && info.items.length > 1 && info.items.every(isKeepout);
       if (info.kinds.size > 1 && !allKeepout) {
         // Kind chips: narrow the selection to one kind, as Altium's selection filter chips.
@@ -258,28 +242,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
       }
       const s = info.kinds.size > 1 && !allKeepout ? section : globalThis.WaffleNavHost.ui.section(panel, (allKeepout ? "Keep-outs" : kindLabel(info.kind)) + " · " + info.items.length);
-      const apply = (key, value, values) => {
-        const touched = new Set(info.items), library = [];
-        const macros = info.kind === "track" && !allKeepout && key === "width" && globalThis.WaffleMacros;
-        const before = macros ? new Map(info.items.map(item => [item.id, item.width])) : null;
-        const accepted = ctx.edit(() => applyField(d, ctx.project(), ids, key, value, ctx.defs(), {values, touched, library}), undefined,
-          () => [{doc:d, items:touched, library}]);
-        if (macros && accepted !== false) {
-          const unlocked = info.items.filter(item => !item.locked);
-          const groups = new Map();
-          for (const item of unlocked) if (item.width !== before.get(item.id)) {
-            if (!groups.has(item.width)) groups.set(item.width, []);
-            groups.get(item.width).push(item.id);
-          }
-          for (const [width, changed] of groups) {
-            const sameSel = ctx.doc() === d && (selVer == null || ctx.selectionVersion?.() === selVer);
-            const wholeSelection = sameSel && groups.size === 1 && unlocked.length === info.items.length &&
-              unlocked.every(item => item.width === width);
-            const args = wholeSelection ? {width} : {width, ids:changed, ...(ctx.doc() !== d ? {documentId:d.id} : {})};
-            macros.recordCurrent("butter.macros.set-track-width", args, {changed:changed.length}, "write");
-          }
-        }
-      };
+      const apply = (key, value, values) => setField(ctx, info.items, key, value, {doc: d, values});
       const commit = (key, value) => {
         // Side and rotation move placed parts: locked parts refuse edits in place.
         if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate")) { ctx.inspect(); return; }

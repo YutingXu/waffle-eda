@@ -58,7 +58,7 @@ test("dangling contacts follow the placed land through preview, commit and Undo"
   ]}};
   const p={format:"atrium",version:1,name:"Antennae",documents:[d],library:[def]}, lib=new Map([[def.id,def]]);
   const placed={...F4.part,angle:-F4.part.angle,id:"placed",kind:"part",def:def.id,ref:"U1",pinNets:{"1":"A"}};
-  d.items=[placed]; WafflePCBEdit.applyFlip(d,p,WafflePCBEdit.flipPlan(d,lib,[placed.id]),lib);
+  d.items=[placed]; WafflePCBEdit.applyTransform(d,p,WafflePCBEdit.transformPlan(d,lib,[placed.id], {mirror: true}),lib);
   const empty=mirroredLandPoint(F5.witness,row), occupied=mirroredLandPoint([.5,.1],row);
   const endpoint=[-8,-2], target=pad("target","A",...endpoint);
   const feeder=track("feeder","A",[occupied,endpoint],.12);
@@ -236,6 +236,18 @@ test("annular ring: enlarge the via within the rule", () => {
   assert.ok(v);
   fixWith(b, v);
   assert.equal(drc(b, defs, ["annularRing"]).length, 0);
+});
+
+test("annular ring: a stacked via and pad grow every land that is too small, and keep the larger ones", () => {
+  const b = board([{...via("v", "A", 0, 0, 1.6, .6), stackMode: "tmb", padStack: {Top: {diameter: 1.6}, Mid: {diameter: .7}, Bottom: {diameter: 1.6}}},
+    {id: "p", kind: "pad", x: 9, y: 0, w: 1.6, h: 1.6, drill: .6, layer: "Multi", net: "A", number: "1", stackMode: "tmb", padStack: {Top: {w: 1.6, h: 1.6}, Mid: {w: .7, h: .9}, Bottom: {w: 0, h: 0}}}]);
+  for (const id of ["v", "p"]) { const [fix] = F.fixesFor(b, defs, {}, {type: "annularRing", id, required: .15, at: [0, 0]}); F.apply(b, {library: []}, fix); }
+  const [v, p] = b.items;
+  assert.deepEqual([v.diameter, v.padStack.Top.diameter, v.padStack.Mid.diameter, v.padStack.Bottom.diameter], [1.6, 1.6, .902, 1.6]);
+  assert.deepEqual([p.w, p.padStack.Top.w, p.padStack.Mid, p.padStack.Bottom], [1.6, 1.6, {w: .902, h: .902}, {w: 0, h: 0}]);
+  v.locked = true; v.padStack.Mid.diameter = .7;
+  const [fix] = F.fixesFor(b, defs, {}, {type: "annularRing", id: "v", required: .15, at: [0, 0]});
+  assert.throws(() => F.apply(b, {library: []}, fix), /is locked/);
 });
 
 test("annular ring: enlarge the footprint pad", () => {

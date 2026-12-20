@@ -8,9 +8,13 @@
 //   GitHub Release and verifies the signature with PUBLIC_KEY, embedded below. With no key (the
 //   placeholder until the maintainer sets one) nothing is fetched and nothing is trusted; a
 //   manifest whose signature is missing or wrong is ignored.
-// - Never installs anything. A download starts only on click; its size and SHA-256 must match the
-//   signed manifest; then the file is handed to the user (a save panel) to run the platform's
-//   installer. Rolling back is documented in docs/upgrading.md.
+// - A download starts only on click; its size and SHA-256 must match the signed manifest. Then
+//   the file is handed to the user (a save panel) to run the platform's installer, or, where the
+//   host can install it (WaffleHost.capabilities.installUpdate: the macOS app's ZIP, the Windows
+//   portable zip and the Linux .deb), Install update hands the signed manifest and the bytes to the
+//   host, which checks them again itself before it asks to restart (native/macos/Updater.swift,
+//   native/windows/src/Core/SelfUpdate.cs, native/linux/self_update.py). Rolling back is
+//   documented in docs/upgrading.md.
 //
 // The loader requests startup() on a version change or when an opted-in daily check is due.
 globalThis.WaffleUpdate = (() => {
@@ -18,7 +22,7 @@ globalThis.WaffleUpdate = (() => {
   const APP_VERSION = "0.8.7";             // app/about.js VERSION (tests/update-check.cjs keeps them equal)
   // Ed25519 public key that signs release manifests: 64 hex digits from
   // `scripts/release-manifest.py keygen`. Empty: update checks are not available in this build.
-  const PUBLIC_KEY = "";
+  const PUBLIC_KEY = "7d128edc4ea2da4046ec17ed5ea29ce6866de98d3ad0b356e1a8f5d6e0343fa4";
   // Filled by release packaging from the repository that publishes the signed assets.
   const RELEASE_REPOSITORY = "";
   const MANIFEST_URL = RELEASE_REPOSITORY ? "https://github.com/" + RELEASE_REPOSITORY + "/releases/latest/download/waffle-release.json" : "";
@@ -44,9 +48,13 @@ globalThis.WaffleUpdate = (() => {
     "update.available": "Waffle {version} is available.",
     "update.available_on": "Waffle {version} is available ({date}\u0029.",
     "update.download": "Download {file} ({size} MB)",
+    "update.install": "Install update ({size} MB)",
     "update.downloading": "Downloading {file}…",
     "update.saved": "Checked and saved. {how}",
-    "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}."
+    "update.never_installs": "Waffle never installs updates by itself. To go back to this version later, see {where}.",
+    "update.installs_on_click": "Waffle installs an update only when you click Install update. To go back to this version later, see {where}.",
+    "update.close_first": "Close “{title}”, then click Install update again.",
+    "update.save_first": "Save or close {title}, then click Install update again."
   });
 
   // ---- versions --------------------------------------------------------------------------------------
@@ -127,14 +135,17 @@ globalThis.WaffleUpdate = (() => {
   function times(point, n) { let r = [0n, 1n, 1n, 0n], q = point; while (n > 0n) { if (n & 1n) r = add(r, q); q = add(q, q); n >>= 1n; } return r; }
   function encode([X, Y, Z]) { const z = inv(Z), x = X * z % P; let y = Y * z % P; const out = new Uint8Array(32); for (let i = 0; i < 32; i++) { out[i] = Number(y & 255n); y >>= 8n; } out[31] |= Number(x & 1n) << 7; return out; }
   let BASE;
-  const hex = s => typeof s === "string" && /^([0-9a-f]{2})*$/i.test(s) ? Uint8Array.from(s.match(/../g) || [], b => parseInt(b, 16)) : null;
-  // message, signature: Uint8Array; publicKey: Uint8Array(32) or 64 hex digits. True only for a valid signature.
+  const hex = s => typeof s === "string" && /^([0-9a-f]{2})*$/.test(s) ? Uint8Array.from(s.match(/../g) || [], b => parseInt(b, 16)) : null;
+  const identity = p => encode(p).every((b, i) => b === (i === 0 ? 1 : 0));
+  // message, signature: Uint8Array; publicKey: Uint8Array(32) or 64 lower-case hex digits. True only for a valid
+  // signature. A small-order key, which with R = identity and S = 0 would verify any message, is refused.
+  // tests/fixtures/compat/release/ed25519-vectors.json holds the cases the hosts' verifiers share.
   function verify(message, signature, publicKey) {
     try {
       const pub = typeof publicKey === "string" ? hex(publicKey) : publicKey;
       if (!pub || pub.length !== 32 || !(signature instanceof Uint8Array) || signature.length !== 64) return false;
       const A = decode(pub), R = decode(signature.subarray(0, 32)), S = le(signature.subarray(32));
-      if (!A || !R || S >= L) return false;
+      if (!A || !R || S >= L || identity(times(A, 8n))) return false;
       BASE ||= decode(Uint8Array.from({length: 32}, (_, i) => i === 0 ? 0x58 : 0x66));
       const all = new Uint8Array(64 + message.length); all.set(signature.subarray(0, 32)); all.set(pub, 32); all.set(message, 64);
       const k = mod(le(sha512(all)), L), left = encode(times(BASE, S)), right = encode(add(R, times(A, k)));
@@ -143,14 +154,22 @@ globalThis.WaffleUpdate = (() => {
   }
 
   // ---- the release manifest --------------------------------------------------------------------------------
+  // The hosts apply the same rules before installing (native/windows/src/Core/SelfUpdate.cs UpdateTrust,
+  // native/linux/self_update.py): a strict x.y.z version, integer values, and one canonical signature.
+  const VERSION_OK = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/, SIGNATURE_OK = /^[A-Za-z0-9+/]{85}[AQgw]==$/;
   const URL_OK = /^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//;
+  const MAX_MANIFEST = 512 * 1024;
+  // As the hosts' JSON readers: every number finite, and no value more than 64 levels below the top.
+  const readable = (v, depth = 0) => depth <= 64 &&
+    (typeof v === "number" ? Number.isFinite(v) : !v || typeof v !== "object" || Object.values(v).every(x => readable(x, depth + 1)));
   function parseManifest(text) {
     let m;
     try { m = JSON.parse(text); } catch { throw Error("The release manifest is not valid JSON."); }
     const bad = why => { throw Error("The release manifest is not usable: " + why + "."); };
+    if (!readable(m)) bad("a number or nesting no Waffle host reads");
     if (!m || m.format !== "atrium-release") bad("unknown format");
     if (m.version !== 1) bad("version " + m.version + " needs a newer Waffle to read");
-    if (typeof m.app !== "string" || !/^\d+\.\d+\.\d+([-+][\w.-]+)?$/.test(m.app)) bad("no app version");
+    if (typeof m.app !== "string" || !VERSION_OK.test(m.app)) bad("no app version");
     if (!Array.isArray(m.assets) || m.assets.length > 50) bad("no downloads");
     for (const a of m.assets) {
       if (!a || typeof a.name !== "string" || !/^[\w.+-]{1,120}$/.test(a.name) || typeof a.url !== "string" || !URL_OK.test(a.url)) bad("a download has no https GitHub address");
@@ -159,8 +178,37 @@ globalThis.WaffleUpdate = (() => {
     if (m.notes != null && (!Array.isArray(m.notes) || !m.notes.every(n => typeof n === "string" && n.length <= 500))) bad("notes must be text");
     return m;
   }
-  const b64 = s => { const t = G.atob(String(s).trim()); return Uint8Array.from(t, c => c.charCodeAt(0)); };
-  const bytesOf = async res => new Uint8Array(await res.arrayBuffer());
+  // The .sig file: one padded base64 signature, then optional trailing whitespace.
+  const signatureText = text => { const s = text.replace(/[ \t\r\n]+$/, ""); return SIGNATURE_OK.test(s) ? s : null; };
+  const b64 = s => Uint8Array.from(G.atob(s), c => c.charCodeAt(0));
+  const utf8 = bytes => new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
+  // The manifest's bytes: at most 512 KiB of strict UTF-8, no byte-order mark, then parseManifest's rules.
+  function readManifest(bytes) {
+    if (bytes.length > MAX_MANIFEST) throw Error("The release manifest is too large.");
+    let text;
+    try { text = utf8(bytes); } catch { throw Error("The release manifest is not valid JSON."); }
+    return parseManifest(text);
+  }
+  const MAX_SIGNATURE = 1024;
+  // A body read as it arrives, refused past max bytes (a stated Content-Length first), so a huge or endless body never
+  // fills the page's memory. -> the bytes, or null when the body is longer than max.
+  async function bytesOf(res, max) {
+    const stated = Number(res.headers?.get?.("content-length"));
+    if (stated > max) return null;
+    const reader = res.body.getReader(), parts = [];
+    let total = 0;
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > max) { reader.cancel().catch(() => { /* silent: best-effort-cleanup */ }); return null; }
+      parts.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  }
   const request = {credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "follow"};
   // {status: "unavailable" | "up-to-date" | "available", manifest?, notes}. Throws on network or signature problems.
   // o: {fetch, publicKey, url, current} (tests); the app passes nothing.
@@ -172,12 +220,15 @@ globalThis.WaffleUpdate = (() => {
     const [doc, sig] = await Promise.all([get(url, request), get(url + ".sig", request)]);
     if (!doc.ok) throw Error("The release manifest could not be downloaded (" + doc.status + ").");
     if (!sig.ok) throw Error("The release manifest is not signed, so it was ignored.");
-    const body = await bytesOf(doc);
-    let signature;
-    try { signature = b64(new TextDecoder().decode(await bytesOf(sig))); } catch { signature = null; }
-    if (!signature || !verify(body, signature, key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
-    const manifest = parseManifest(new TextDecoder().decode(body));
-    return {status: compare(manifest.app, current) > 0 ? "available" : "up-to-date", manifest, notes: notes(manifest)};
+    const body = await bytesOf(doc, MAX_MANIFEST);
+    if (!body) throw Error("The release manifest is too large.");
+    let text = null;
+    try { text = signatureText(utf8(await bytesOf(sig, MAX_SIGNATURE))); } catch {} // silent: probe (unreadable or long text is refused below)
+    if (!text || !verify(body, b64(text), key)) throw Error("The release manifest's signature is not valid, so it was ignored.");
+    const manifest = readManifest(body);
+    // signed: the exact bytes and signature, for a host that checks them itself before installing.
+    return {status: compare(manifest.app, current) > 0 ? "available" : "up-to-date", manifest, notes: notes(manifest),
+      signed: {manifest: body, signature: text}};
   }
 
   // ---- compatibility notes ------------------------------------------------------------------------------------
@@ -205,19 +256,75 @@ globalThis.WaffleUpdate = (() => {
     windows: "Unzip it and replace the old Waffle folder. Quit Waffle first.",
     source: "Unpack it in place of the old copy."
   };
-  // Only on click. Verifies size and SHA-256 against the signed manifest, then saves the file for the user.
-  async function download(asset, o = {}) {
+  // Only on click. Verifies size and SHA-256 against the signed manifest.
+  async function fetchChecked(asset, o) {
     const get = o.fetch || G.fetch?.bind(G);
     const res = await get(asset.url, request);
     if (!res.ok) throw Error(asset.name + " could not be downloaded (" + res.status + ").");
-    const bytes = await bytesOf(res);
-    if (bytes.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
+    const bytes = await bytesOf(res, asset.size);
+    if (bytes?.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
     const digest = G.crypto?.subtle && !o.noSubtle ? Array.from(new Uint8Array(await G.crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("") : sha256(bytes);
     if (digest !== asset.sha256) throw Error(asset.name + " does not match the signed checksum, so it was discarded.");
+    return bytes;
+  }
+  // Saves the checked file for the user.
+  async function download(asset, o = {}) {
+    const bytes = await fetchChecked(asset, o);
     const save = o.save || ((name, data) => G.WaffleIO.exportFile(name, data));
     const saved = await save(asset.name, bytes);
     return {saved: saved !== false, how: HOW[asset.platform] || HOW.source};
   }
+  // The host's install capability for an offered version: {canInstall, platform, reason, asset}, asset
+  // naming the one download it installs; null where the host has none (macOS, a browser). o.host: tests.
+  async function installer(version, o = {}) {
+    const h = o.host || G.WaffleHost;
+    if (!h?.capabilities?.installUpdate) return null;
+    try { return await h.updateCapability(version); } catch { return null; } // silent: probe (no answer offers Download)
+  }
+  // Only on click of a version the user was shown: the host checks the signed manifest and the bytes
+  // again, asks to restart (Save All first), and answers {outcome: "restarting" | "cancelled" | "download", reason?}.
+  async function install(asset, signed, o = {}) {
+    const bytes = await fetchChecked(asset, o);
+    return (o.host || G.WaffleHost).installUpdate({manifest: signed.manifest, signature: signed.signature, data: bytes});
+  }
+
+  // ---- before the host restarts into an update ----------------------------------------------------------------------
+  // An open modal other than this dialog and Home may hold edits not yet applied, so it is closed first. Modeless
+  // surfaces (dock and floating tools, document tabs, stage cards) are open <dialog>s too; they hold nothing of their
+  // own, or say so as a project switch's participant (the Symbol, Footprint and Rules editor tabs, a table entry):
+  // holder() asks those. -> the modal's title, or null.
+  const RESTART_OK = ".update-dialog, .sp-dialog";
+  function blockingDialog(doc = G.document) {
+    const d = [...(doc?.querySelectorAll?.("dialog[open]") || [])].find(n => n.matches(":modal") && !n.matches(RESTART_OK));
+    return d ? (d.getAttribute("aria-label") || d.querySelector(".ui-dialog-title, h2")?.textContent?.trim() || "the open dialog") : null;
+  }
+  // Unsaved work outside the project's own changes, which Save All does not save: its name for the user ("“R_0603”",
+  // "Rules and constraints"), or null.
+  const quoted = label => /^the /.test(label) ? label : "“" + label + "”";
+  function holder(editor = G.WaffleNavHost, leave = G.WaffleLeaveProject) {
+    const held = leave.holding(editor, {reason: "close"});
+    return held ? quoted(held) : null;
+  }
+  // The page's documents: the editor and its torn-off tool windows.
+  const documentsOf = doc => doc === G.document ? G.WaffleHostDocuments.list() : [doc];
+  // One window, after Save All (native/macos/main.swift lockForUpdate): {locked: true} with the input of every one
+  // of its documents made inert, or why not: {dialog: title}, {saving: true} (a save still finishing), {unsaved:
+  // holder} (unsaved work Save All doesn't save), {unsaved: true} or {loading: true}. Fields being edited are
+  // committed first (their blur), so what they held is counted. o: {document, editor, leave} (tests).
+  function lockForRestart({document: doc = G.document, editor = G.WaffleNavHost, leave = G.WaffleLeaveProject} = {}) {
+    if (!doc?.documentElement || doc.readyState === "loading") return {loading: true};
+    const docs = documentsOf(doc);
+    for (const d of docs) d.activeElement?.blur?.();
+    for (const d of docs) { const dialog = blockingDialog(d); if (dialog) return {dialog}; }
+    if (editor.savedWritePending?.() || editor.folderProject?.()?.pendingSave) return {saving: true};
+    const held = holder(editor, leave);
+    if (held) return {unsaved: held};
+    if (editor.hasAnyDirty?.() || editor.isDirty()) return {unsaved: true};
+    for (const d of docs) d.documentElement.inert = true;
+    return {locked: true};
+  }
+  // The lock ends (a refusal, a cancel): every document takes input again.
+  function unlockRestart(doc = G.document) { for (const d of documentsOf(doc)) d.documentElement.inert = false; }
 
   // ---- state ------------------------------------------------------------------------------------------------------
   const storage = o => { if (o?.storage) return o.storage; try { return G.localStorage || null; } catch { return null; } };
@@ -307,22 +414,26 @@ globalThis.WaffleUpdate = (() => {
       seen();
     } catch {}
   }
-  async function open(host) {
+  // o: as check() (tests); the app passes nothing.
+  async function open(host, o = {}) {
     const S = G.WaffleShell;
     if (!S?.dialog) { host?.info?.(t("update.version_notes", {version: APP_VERSION, notes: notes().join(" ")})); return null; }
     const K = await G.WaffleLazy.need("WaffleUIKit");
     const [opens, extensions] = notes();
+    // Once the host answers "restarting", Waffle is quitting: nothing may start a second check or install.
+    let restarting = false;
     const now = K.button("Check now", {variant: "quiet", size: "sm", disabled: !enabled(), title: "Turn on update checks first. Nothing is sent until you do."});
-    const toggle = K.switchRow("Check daily", {checked: enabled(), hideLabel: true, onChange: on => { G.WafflePrefs?.set?.(PREF, on); now.disabled = !on; }});
+    const toggle = K.switchRow("Check daily", {checked: enabled(), hideLabel: true, onChange: on => { G.WafflePrefs?.set?.(PREF, on); now.disabled = !on || restarting; }});
     toggle.querySelector("input").id = "update-check-auto";
     // Checking…, the answer or an error; a check that cannot run is a warning notice.
     const status = el("div", null, "update-status"), result = el("div", null, "update-result");
     status.setAttribute("role", "status");
     const say = (text, warning) => status.replaceChildren(...(!text ? [] : warning ? [K.notice({tone: "warning", text})] : [el("p", text)]));
+    const mb = a => Math.max(1, Math.round(a.size / 1048576));
     now.onclick = async () => {
       now.disabled = true; say("Checking…"); result.replaceChildren();
       try {
-        const r = await check();
+        const r = await check(o);
         writeState({...readState(), lastCheck: Date.now(), latest: r.manifest?.app});
         if (r.status === "unavailable") { say(r.reason, true); return; }
         if (r.status === "up-to-date") { say(t("update.up_to_date", {version: APP_VERSION})); return; }
@@ -331,21 +442,42 @@ globalThis.WaffleUpdate = (() => {
         const list = el("ul", null, "update-notes"); for (const n of [...(m.notes || []), ...r.notes]) list.append(el("li", n));
         result.append(list);
         const mine = m.assets.filter(a => a.platform === platform()), shown = mine.length ? mine : m.assets;
+        // Install only for the one download the host names for this version; otherwise its reason, and Download.
+        const can = await installer(m.app, o), named = can?.canInstall ? m.assets.filter(a => a.name === can.asset) : [];
+        if (named.length === 1) {
+          const a = named[0], b = K.button(t("update.install", {size: mb(a)}));
+          b.onclick = async () => {
+            // What Save All can't settle, named before the host is asked (the Windows and Linux hosts run no lock).
+            const blocked = blockingDialog(), held = !blocked && holder();
+            if (blocked) { say(t("update.close_first", {title: blocked}), true); return; }
+            if (held) { say(t("update.save_first", {title: held}), true); return; }
+            b.disabled = true; say(t("update.downloading", {file: a.name}));
+            try {
+              const done = await install(a, r.signed, o);
+              restarting = done?.outcome === "restarting";
+              if (restarting) say("Restarting Waffle…");
+              else if (done?.outcome === "download") say(done.reason, true);
+              else say("Install cancelled.");
+            } catch (e) { say(e.message, true); }
+            finally { b.disabled = restarting; if (restarting) now.disabled = true; }
+          };
+          result.append(b);
+        } else if (can?.reason) result.append(el("p", can.reason));
         for (const a of shown) {
-          const b = K.button(t("update.download", {file: a.name, size: Math.max(1, Math.round(a.size / 1048576))}));
+          const b = K.button(t("update.download", {file: a.name, size: mb(a)}));
           b.onclick = async () => {
             b.disabled = true; say(t("update.downloading", {file: a.name}));
-            try { const d = await download(a); say(d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."); }
+            try { const d = await download(a, o); say(d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."); }
             catch (e) { say(e.message, true); }
             finally { b.disabled = false; }
           };
           result.append(b);
         }
-        result.append(el("p", t("update.never_installs", {where: ROLLBACK})));
+        result.append(el("p", t(named.length === 1 ? "update.installs_on_click" : "update.never_installs", {where: ROLLBACK})));
       } catch (e) { say(e.message, true); }
-      finally { now.disabled = !enabled(); }
+      finally { now.disabled = !enabled() || restarting; }
     };
-    if (!PUBLIC_KEY) say("This build has no release signing key, so it can\u2019t check for updates.", true);
+    if (!(o.publicKey ?? PUBLIC_KEY)) say("This build has no release signing key, so it can\u2019t check for updates.", true);
     return S.dialog({title: "Check for updates", className: "update-dialog", labelWidth: 120, body: [
       K.section("This version", {},
         K.propRow("Version", t("update.version", {version: APP_VERSION})),
@@ -358,6 +490,6 @@ globalThis.WaffleUpdate = (() => {
       {label: "Close", role: "primary"}]}); // i18n-ignore: common button
   }
   G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
-  return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, check, notes, download,
-    platform, startup, open});
+  return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, readManifest, signatureText, check, notes, download,
+    installer, install, blockingDialog, holder, lockForRestart, unlockRestart, platform, startup, open});
 })();

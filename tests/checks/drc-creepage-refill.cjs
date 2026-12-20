@@ -57,7 +57,8 @@ const calls = [], drc0 = R.drc;
 R.drc = (d, f, rr, o) => { calls.push(o?.types ? o.types.slice().sort().join(",") : "all"); return drc0(d, f, rr, o); };
 try {r=update();} finally { R.drc=drc0; }
 assert.equal(r.mode, "copper", "a refill re-runs the copper checks only");
-assert.ok(calls.length === 1 && calls[0].split(",").includes("creepage") && !calls[0].split(",").includes("clearance"), "creepage, not clearance: " + JSON.stringify(calls));
+// (then Polygon Connect, for the polygons whose regions the refill replaced)
+assert.ok(calls.length === 2 && calls[0].split(",").includes("creepage") && calls[1] === "polygonConnect" && !calls.some(c => c.split(",").includes("clearance")), "creepage, not clearance: " + JSON.stringify(calls));
 const marks = creep(r.violations), full = fullCheck();
 assert.ok(marks.length >= 1, "the refilled pour is 2.65 mm from ground: the online creepage marker appears without another edit");
 assert.ok(marks.some(v => [v.id, v.otherId].includes("hv") && [v.id, v.otherId].includes("gnd")), "between the pour and the ground track: " + JSON.stringify(marks.map(v => v.title)));

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
@@ -12,6 +13,7 @@ namespace Waffle.Windows
         [STAThread]
         static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == PortableUpdate.WorkerFlag) return PortableUpdate.Worker(new WinUpdateSystem(), args);
             if(args.Length>0 && args[0]=="--folder-mcp") {
                 if(args.Length!=2) return 2;
                 var utf8 = new UTF8Encoding(false);
@@ -35,8 +37,15 @@ namespace Waffle.Windows
             try { translators = TranslatorFiles.Parse(File.ReadAllText(Path.Combine(root, "app", "translators.json"))); }
             catch (IOException) { translators = new TranslatorFiles(); }
             var fs = new WinFs();
-            string startup = null, startupLink = null;
-            foreach (var arg in args)
+            string startup = null, startupLink = null, readyName = null, failure = null;
+            var rest = new List<string>();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == PortableUpdate.ReadyFlag && i + 1 < args.Length) readyName = args[++i];
+                else if (args[i] == PortableUpdate.FailedFlag && i + 1 < args.Length) failure = PortableUpdate.FailureMessage(args[++i]);
+                else rest.Add(args[i]);
+            }
+            foreach (var arg in rest)
             {
                 if (arg == "--version") { MessageBox.Show("Waffle " + Application.ProductVersion, "Waffle"); return 0; }
                 if (arg.StartsWith("waffle:", StringComparison.OrdinalIgnoreCase))
@@ -76,7 +85,15 @@ namespace Waffle.Windows
             }
             catch (ArgumentException) when (qualification) { return 2; }
             Directory.CreateDirectory(support);
-            using (var windows = new ProjectWindows(root, support, startup, translators, startupLink, qualification))
+            // An update the worker is waiting on, or one a stopped worker left half done (src/Core/SelfUpdate.cs).
+            PortableUpdate.Readiness readiness = null;
+            if (!qualification)
+            {
+                var updates = new WinUpdateSystem();
+                readiness = readyName != null ? PortableUpdate.ForLaunch(root, readyName, updates) : PortableUpdate.Recover(root, updates);
+                if (failure != null) MessageBox.Show(failure, "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            using (var windows = new ProjectWindows(root, support, startup, translators, startupLink, qualification, readiness))
             using (var links = qualification ? null : new LinkRouting(windows.RouteLink))
                 Application.Run(windows);
             return 0;
@@ -91,8 +108,12 @@ namespace Waffle.Windows
         readonly bool qualification;
         readonly List<MainWindow> windows = new List<MainWindow>();
 
-        public ProjectWindows(string root, string support, string startup, TranslatorFiles translators, string startupLink = null, bool qualification = false)
+        PortableUpdate.Readiness readiness;
+
+        public ProjectWindows(string root, string support, string startup, TranslatorFiles translators, string startupLink = null, bool qualification = false,
+                              PortableUpdate.Readiness readiness = null)
         {
+            this.readiness = readiness;
             this.root = root;
             this.support = support;
             this.translators = translators;
@@ -138,6 +159,9 @@ namespace Waffle.Windows
         MainWindow NewWindow(IList<string> paths, string link, WorkspaceWindows group, string id, string tab)
         {
             var next = new MainWindow(root, support, paths, Open, translators, recent, link, qualification);
+            if (!qualification) next.UpdateUi = new WinUpdateUi(next, root, () => windows.ToList());
+            next.UpdateReadiness = readiness;
+            readiness = null;
             next.ConfigureWorkspace((g,key,document) => NewWindow(Array.Empty<string>(), null, g, key, document), group, id, tab);
             windows.Add(next);
             next.FormClosed += (sender, e) => { windows.Remove(next); if (windows.Count == 0) ExitThread(); };

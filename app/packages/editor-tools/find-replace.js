@@ -6,7 +6,7 @@
 //
 //   WaffleFindReplace.search(project, {query, scope, docId, selection, matchCase, wholeWord, regex, fields})
 //     -> [{docId, docName, id, kind, field, key, label, text, index, length}]
-//   WaffleFindReplace.replace(project, hits, replacement, options) -> number of fields changed
+//   WaffleFindReplace.replace(project, hits, replacement, options) -> {changed, skipped: [{docId, id, reason, locked}]}
 // fields: {designators, comments, labels, parameters, text} (all true by default).
 globalThis.WaffleFindReplace = (() => {
   const FIELD_LABELS = {designators:"Designators", comments:"Comments", labels:"Net labels and ports", parameters:"Parameters", text:"Text"};
@@ -81,12 +81,6 @@ globalThis.WaffleFindReplace = (() => {
     if (p[0] === "entries") return i.entries?.[+p[1]]?.name;
     return i[key];
   }
-  function set(i, key, v) {
-    const p = key.split(".");
-    if (p[0] === "parameters") i.parameters[p.slice(1).join(".")] = v;
-    else if (p[0] === "entries") i.entries[+p[1]].name = v;
-    else i[key] = v;
-  }
   function documents(project, o) {
     const docs = project?.documents || [];
     if (o.scope === "project") return docs;
@@ -147,37 +141,37 @@ globalThis.WaffleFindReplace = (() => {
   // The worker proposes changes to one committed snapshot. Check every target before
   // writing any of them, and give the editor the exact document and item footprint.
   function prepareChanges(project, changes) {
-    const scopes = new Map(), writes = [];
+    const scopes = new Map();
     for (const change of changes) {
-      const {docId,docIndex,id,itemIndex,key,text,next} = change;
+      const {docId,docIndex,id,itemIndex,key,text} = change;
       const doc = project.documents[docIndex], item = doc?.items[itemIndex];
       if (doc?.id !== docId || item?.id !== id || get(item,key) !== text) throw Error("The design changed. Find the text again.");
       let items = scopes.get(doc);
       if (!items) scopes.set(doc,items = new Set());
       items.add(item);
-      writes.push({item,key,next});
     }
     const touched = [...scopes].map(([doc,items]) => ({doc,items:[...items]}));
     return {touched, documents:touched.map(({doc}) => doc.id), items:touched.flatMap(scope => scope.items.map(item => item.id)),
-      apply() { for (const {item,key,next} of writes) set(item,key,next); }};
+      apply: () => write(project,changes)};
+  }
+  // Writes the planned texts as any other property edit: a locked object, or a designator that would clash, is
+  // skipped with its reason.
+  function write(project, changes) {
+    const E = globalThis.WafflePCBEdit, defs = new Map(project.library.map(d => [d.id, d])), fields = new Map(), out = {changed:0, skipped:[], notes:[]};
+    for (const {docId,id,key,next} of changes) {
+      const at = JSON.stringify([docId,key]);
+      if (!fields.has(at)) fields.set(at,{docId,key,values:new Map()});
+      fields.get(at).values.set(id,next);
+    }
+    for (const {docId,key,values} of fields.values()) {
+      const r = E.applyField(project.documents.find(d => d.id === docId),project,new Set(values.keys()),key,undefined,defs,{values});
+      out.changed += r.changed;
+      out.skipped.push(...r.skipped.map(s => ({docId,...s})));
+    }
+    return out;
   }
   // Replace every match inside each hit's field. With regex on, $1… refer to groups.
-  function replace(project, hits, replacement, o = {}) {
-    const re = matcher(o);
-    if (!re) return 0;
-    const byDoc = new Map((project?.documents || []).map(d => [d.id, d]));
-    let n = 0;
-    const value = String(replacement ?? "");
-    for (const h of hits) {
-      const item = byDoc.get(h.docId)?.items.find(i => i.id === h.id);
-      if (!item) continue;
-      const text = get(item, h.key);
-      if (typeof text !== "string") continue;
-      const next = replacementFor(re,text,value,o.regex);
-      if (next !== text && replaceable(h.field,next)) {set(item, h.key, next); n++;}
-    }
-    return n;
-  }
+  const replace = (project, hits, replacement, o = {}) => write(project,replacementPlan(hits,replacement,o));
 
   // ------------------------------------------------------------------ tool
   // A floating tool (WaffleShell.openTool): its dock tab is its title and closes it. A second open (Find text, Find
@@ -345,25 +339,32 @@ globalThis.WaffleFindReplace = (() => {
     for (const c of [matchCase, wholeWord, regex, scope, ...Object.values(fieldBoxes)]) c.onchange = searchSoon;
     function replaceMatches(all) {
       if (composing) return;
+      H.settle?.();
       const previous = !all && shown?.key === JSON.stringify(options()) ? hits[current] : undefined;
       void request("find-replace",{replacement:repl.value,all,previous},(result,{project}) => {
         const {index,hit} = result;
-        const n = result.changes.length;
-        if (!n) {
+        if (!result.changes.length) {
           H.info("Nothing replaced.");
           void showSearch({at:index});
           return;
         }
         const edit = prepareChanges(project,result.changes);
         writing = true;
-        let committed;
-        try {committed = H.edit(edit.apply,all ? "Replace All Text" : "Replace Text",edit.touched,{documents:edit.documents,items:edit.items});}
-        finally {writing = false;}
+        let committed, done;
+        try {
+          committed = H.edit(() => {
+            done = edit.apply();
+            if (!done.changed) throw Object.assign(Error(WafflePCBEdit.resultText(done)),{quiet:true});
+          },all ? "Replace All Text" : "Replace Text",edit.touched,{documents:edit.documents,items:edit.items});
+        } catch (e) {
+          if (!e.quiet) throw e;
+          H.info(e.message); say(e.message,"danger");
+        } finally {writing = false;}
         if (!committed) return;
         shown = undefined;
         clearResults();
-        const changed = n + (n === 1 ? " field" : " fields");
-        H.info(all ? "Replace all: " + changed + " changed (one undo step)." : hit
+        const n = done.changed, changed = n + (n === 1 ? " field" : " fields"), skipped = WafflePCBEdit.resultText(done);
+        H.info(all ? "Replace all: " + changed + " changed (one undo step)." + (skipped ? " " + skipped : "") : hit
           ? "Replaced in " + hit.label.toLowerCase() + " " + hit.text + "." : "Text replaced.");
         say(changed + " replaced.");
         void showSearch({at:index,probe:!all,replaced:all ? n : null});

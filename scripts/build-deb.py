@@ -58,7 +58,7 @@ def install_shared(root, install, base):
     linux_only = (
         "native/bridge.js", "native/external_tools.py", "native/linux/waffle.py",
         "native/linux/folder_project.py", "native/linux/notebook_media.py",
-        "native/linux/lan_relay.py", "collab/relay/waffle_relay.py",
+        "native/linux/lan_relay.py", "native/linux/self_update.py", "collab/relay/waffle_relay.py",
     )
     for name in (*relative_companions(root), *linux_only):
         install(name, base + name, executable=name in ("native/linux/waffle.py", "mcp/server.py"))

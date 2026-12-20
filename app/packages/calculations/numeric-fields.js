@@ -120,7 +120,10 @@ globalThis.WaffleNumericFields = (() => {
     return locals;
   }
   const lower=value=>String(value ?? "").toLowerCase();
-  const padFields=new Set(["w","h","drill","slotLength","slotAngle"]);
+  const padFields=new Set(["w","h","drill","slotLength","slotAngle"]),boardFields=new Set([...padFields,"diameter","x","y","angle"]);
+  // The size and place of a board object belong to the property writer (WafflePCBEdit.applyField).
+  const onBoard=at=>at.doc.kind==="pcb" && at.owner===at.object && boardFields.has(at.field);
+  const prepareBoard=at=>onBoard(at) && !(G.WafflePCBEdit && G.WaffleViaStack) ? G.WaffleLazy?.need(["WafflePCBEdit","WaffleViaStack"]) : undefined;
   function namedField(at,target) {
     if(target.path[0]==="parameters")return at.field==="value" ? at.object.name ?? target.path.at(-2) : at.field;
     return at.field;
@@ -244,7 +247,7 @@ globalThis.WaffleNumericFields = (() => {
     }
     const result = convert(raw,spec,span);
     if (!result.ok) return result;
-    const destination=spec.target?.path?.length===1 && ["drill","slotLength","slotAngle"].includes(spec.target.path[0]) && locate(project,spec.target);
+    const destination=spec.target?.path?.length===1 && ["slotLength","slotAngle"].includes(spec.target.path[0]) && locate(project,spec.target);
     if(destination?.owner?.kind==="pad") {
       const field=spec.target.path[0], next=G.Waffle.padDimensions(destination.owner,field,result.value);
       result.value=next[field] ?? 0;
@@ -331,23 +334,52 @@ globalThis.WaffleNumericFields = (() => {
       if(dest)dest.object[dest.field]=value;
     }
   }
+  // Sets fields of objects on one board, rows of {row, owner, field, value}, on one copy of the board. Returns
+  // accepted, the rows with the objects they change (move), and refused, the reason of each object that keeps all its
+  // values. A pass sets one field of every object; a hole that waits for its land takes another.
+  function boardPlan(project, doc, rows) {
+    const writer=G.WafflePCBEdit;
+    if (!writer) throw Error("The board property writer is unavailable.");
+    const owners=new Set(rows.map(r=>r.owner)), copies=new Map(), touched=new Set(), refused=new Map(), defs=new Map((project.library||[]).map(d=>[d.id,d]));
+    const board={...doc,items:doc.items.map(i=>{
+      if(!owners.has(i) && !i.dimension?.refs)return i;
+      const copy=owners.has(i) ? G.Waffle.clone(i) : {...i};copies.set(copy,i);return copy;
+    })};
+    for(let left=rows;left.length;) {
+      const next=[];refused.clear();
+      for(const field of new Set(left.map(r=>r.field))) {
+        const some=left.filter(r=>r.field===field), values=new Map(some.map(r=>[r.owner.id,r.value ?? 0]));
+        const why=new Map(writer.applyField(board,project,new Set(values.keys()),field,undefined,defs,{values,touched}).skipped.map(s=>[s.id,s.reason]));
+        for(const r of some)if(why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
+      }
+      if(next.length===left.length)break;
+      left=next;
+    }
+    const kept=rows.filter(r=>!refused.has(r.owner));
+    // The copy holds what a refused object took of its other values: plan the rest without it.
+    if(refused.size && kept.length+refused.size<rows.length)return {accepted:kept.length ? boardPlan(project,doc,kept).accepted : [],refused};
+    const moves=[...touched].map(next=>{
+      const original=copies.get(next);
+      for(const r of kept)if(r.owner===original && r.value==null)delete next[r.field];  // a zero that is not stored
+      return {original,next,follows:!owners.has(original),
+        fields:[...new Set([...Object.keys(original),...Object.keys(next)])].filter(k=>JSON.stringify(original[k])!==JSON.stringify(next[k]))};
+    });
+    return {accepted:kept.map(r=>({...r.row,move:moves.filter(m=>m.follows || m.original===r.owner)})),refused};
+  }
   // A live update has the same cross-field limits as a direct edit. Check coupled
   // values together before notifying the editor or touching an imported rule record.
-  function validateChanges(project, changes, host, reject) {
-    const rules=new Map(), vias=new Map(), accepted=[];
+  // Returns the rows that may change; one of a board object holds its planned change (move).
+  function validateChanges(project, changes, reject) {
+    const rules=new Map(), boards=new Map(), accepted=[];
     for(const row of changes){
-      const {entry,at}=row;
-      const group=entry.target.scope==="rule" ? rules : at.owner.kind==="via" && at.object===at.owner && ["diameter","drill"].includes(at.field) ? vias : null;
+      const {entry,at}=row, rule=entry.target.scope==="rule", group=rule ? rules : onBoard(at) ? boards : null, by=rule ? at.owner : at.doc;
       if(!group){accepted.push(row);continue;}
-      let values=group.get(at.owner);if(!values)group.set(at.owner,values=[]);values.push(row);
+      let values=group.get(by);if(!values)group.set(by,values=[]);values.push(row);
     }
-    for(const [via,rows] of vias){
-      const next={...via};
-      for(const {at,value} of rows)next[at.field]=value;
-      const stack=G.WaffleViaStack;
-      const diameter=next.stackMode==="full" || next.stackMode==="tmb" ? stack?.minDiameter(next,stack.keysOf(rows[0].at.doc,next,host?.defs?.())) : next.diameter;
-      if(!Number.isFinite(diameter) || next.drill>=diameter)reject(rows,"Drill size must be smaller than the via land diameter.");
-      else accepted.push(...rows);
+    for(const [doc,rows] of boards){
+      const plan=boardPlan(project,doc,rows.map(row=>({row,owner:row.at.owner,field:row.at.field,value:row.entry.omitZero && row.value===0 ? undefined : row.value})));
+      accepted.push(...plan.accepted);
+      for(const [owner,why] of plan.refused)reject(rows.filter(row=>row.at.owner===owner),why);
     }
     for(const [rule,rows] of rules){
       try{
@@ -361,11 +393,8 @@ globalThis.WaffleNumericFields = (() => {
   function planGeometryMove(project, at, value) {
     const {owner,object,doc,field}=at, A=G.Waffle;
     if (owner!==object || !A) return null;
-    if(owner.kind==="pad" && padFields.has(field))
-      return [{original:owner,next:A.padDimensions(owner,field,value),fields:[...new Set([field,"drill","layer","slotLength","slotAngle","holeOnly","plated"])]}];
     if (!["x","y","angle"].includes(field)) return null;
     if (owner.kind==="part") {
-      if (doc.kind!=="schematic") return [{original:owner,next:{...owner,[field]:value},fields:[field]}];
       const defs=new Map(project.library?.map(d=>[d.id,d])), definition=defs.get(owner.def);
       const terminals=new Set(A.pins(owner,definition,doc.kind).map(pin=>A.pointKey(pin.at)));
       const originals=new Map(), junctionCopies=new Map(), wires=[];
@@ -401,12 +430,12 @@ globalThis.WaffleNumericFields = (() => {
     return move.affected.map(next=>({original:originals.get(next.id),next,
       fields:next.points ? next.arc ? ["points","arc"] : ["points"] : ["x","y"]}));
   }
-  function applyNumber(project, entry, at, value, host) {
+  function applyNumber(project, {entry,at,value,move}, host) {
     if(at.write)return at.write(value) ? [at.owner] : null;
     const {object,field,doc,owner} = at;
-    const move=planGeometryMove(project,at,value);
+    move??=planGeometryMove(project,at,value);
     if (move) {
-      if (move.some(({original})=>!writeAllowed(project,original,doc,host))) return null;
+      if (move.some(({original,follows})=>!follows && !writeAllowed(project,original,doc,host))) return null;
       const defs=doc.kind==="schematic"?new Map((project.library||[]).map(d=>[d.id,d])):null;
       const WE=doc.kind==="schematic"?G.WaffleWireEdit:null;
       const beforePolys=WE?.wireSnapshot?WE.wireSnapshot(doc,defs,move.map(r=>r.original)):[];
@@ -487,7 +516,7 @@ globalThis.WaffleNumericFields = (() => {
           const at=locate(project,entry.target);
           if(!at && tableTarget(entry.target))return {id,entry,result:error("This table cell is unavailable for a numeric edit.",[0,entry.source.length],"target")};
           if (!at || !writeAllowed(project,at.owner,at.doc,host)) return null;
-          if(at.owner.kind==="via" && ["full","tmb"].includes(at.owner.stackMode) && !G.WaffleViaStack)await G.WaffleLazy?.need("WaffleViaStack");
+          await prepareBoard(at);
           // project-rules.js is a file of the WaffleRules module.
           if(entry.target.scope==="rule" && !G.WaffleProjectRules)await G.WaffleLazy?.need("WaffleRules");
           state.evaluations++;
@@ -524,7 +553,7 @@ globalThis.WaffleNumericFields = (() => {
           }
           proposed.push({id,entry,at,value});
         }
-        const changes=validateChanges(project,proposed,host,(rows,message)=>{
+        const changes=validateChanges(project,proposed,(rows,message)=>{
           for(const {id,entry} of rows){
             // A sibling change can make this result legal even when its source did not move.
             index(id,[...dependenciesOf(indexes.get(entry) || entry),{scope:"numeric-field",address:entry.target}]);
@@ -542,7 +571,7 @@ globalThis.WaffleNumericFields = (() => {
               if(entry.target.scope==="rule")continue;
               let message="The addressed field could not accept the number.";
               try {
-                const items=applyNumber(project,entry,at,value,host);
+                const items=applyNumber(project,row,host);
                 if(items) {touched[position].items=items;applied.push({...row,items});continue;}
               } catch(e) {
                 if(!at.write)throw e;
@@ -858,7 +887,12 @@ globalThis.WaffleNumericFields = (() => {
                 host.edit(()=>remember(owner,spec.target,r.entry),"Set live expression",[{fields:["numericExpressions"]}]);
               } else {
                 if(originalType==="number")input.type="text";input.value=text;
-                return reject("The edited field did not accept this value.");
+                let why="The edited field did not accept this value.";
+                if(at) {
+                  const loading=prepareBoard(at);if(loading)await loading;
+                  validateChanges(owner,[{entry:r.entry,at,value:r.value}],(_,reason)=>{why=reason;});
+                }
+                return reject(why);
               }
             }
             if (spec.stage) spec.stage(r.entry,spec.target);
@@ -980,7 +1014,7 @@ globalThis.WaffleNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareBoard,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});

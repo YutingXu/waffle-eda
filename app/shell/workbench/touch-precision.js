@@ -133,15 +133,16 @@ globalThis.WaffleTouchPrecision = (() => {
 
   // Capture and prepare once, only after the drag threshold. Release commits the normal
   // paste plan, including fresh references and ids. Cancellation has no project writes.
-  function duplicate(h, start) {
+  // turn(ids, at): applies what R and L did to the copy on the way, and returns what it changed for the undo journal.
+  function duplicate(h, start, turn) {
     const doc = h.doc(), project = h.project(), ids = new Set(h.selection());
     let copy, plan, at, released = false;
     const current = () => h.doc() === doc && h.project() === project;
     const requested = () => current() && (released || h.drag()?.copy === gesture);
     function place() {
       if (!plan || !current()) return;
-      let placed, wired = [];
-      h.edit(() => { placed = plan.commit(at); wired = globalThis.WafflePastePlan?.finish(doc, h, placed) || []; }, undefined, () => globalThis.WafflePastePlan?.touched(doc, placed, plan, wired));
+      let placed, wired = [], turned = [];
+      h.edit(() => { placed = plan.commit(at); turned = turn?.(placed, at) || []; wired = globalThis.WafflePastePlan?.finish(doc, h, placed) || []; }, undefined, () => [...globalThis.WafflePastePlan?.touched(doc, placed, plan, wired) || [], ...turned]);
       h.select(placed);
     }
     const gesture = {
