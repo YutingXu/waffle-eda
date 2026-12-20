@@ -158,8 +158,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
     return [...out];
   }
-  const moved = (doc, {moves, left, why}, locked) => ({document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
-    locked_moved: (locked || []).filter(id => !left.includes(id)), ...(left.length ? {skipped: left, kept: [why]} : {})});
+  const moved = (doc, {moves, left, why, dropped}, locked) => ({document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
+    locked_moved: (locked || []).filter(id => !left.includes(id)), ...(left.length ? {skipped: left, kept: [why]} : {}), ...(dropped && {meander_records_dropped: dropped})});
   const unmoved = why => fail("Nothing changed: " + why + ".");
   function guided(fn) {
     return (p, a) => {
