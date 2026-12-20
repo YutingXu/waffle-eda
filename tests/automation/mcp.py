@@ -620,10 +620,50 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertTrue(refused.get("isError"), after)
             self.assertRegex(refused["content"][0]["text"], "never deleted|frozen: only its status")
             self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
+        # What the window found unreadable is no proposal's to set: dropping or forging it is refused (review 2, P1).
+        prop = self.tool("run_command", {"command": "set_revision_status", "args": {"revision": "D", "status": "obsolete"}})
+        path = Path(prop["proposal_file"])
+        proposal = json.loads(path.read_text())
+        proposal["ops"] = [{"op": "set", "target": "project", "path": ["revisionsUnavailable"],
+                            "after": [{"key": "boardRevision.Z", "value": {"format": "waffle-revision-2"}}]}]
+        path.write_text(json.dumps(proposal))
+        refused = self.request("tools/call", {"name": "apply_proposal", "arguments": {"file": path.name, "mode": "write",
+                               "proposal_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "source_sha256": revision(self.path)}}, 180)["result"]
+        self.assertTrue(refused.get("isError"))
+        self.assertIn("protected field", refused["content"][0]["text"])
+        self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
         # Obsolete stays the way to retire it.
         self.tool("run_command", {"command": "set_revision_status", "mode": "write", "source_sha256": revision(self.path),
                                   "args": {"revision": "D", "status": "obsolete"}}, timeout=120)
         self.assertEqual([(r["letter"], r["status"]) for r in read_design(self.path)["revisions"]], [("D", "obsolete")])
+
+    def test_folder_project_incomplete_revision_pack(self):
+        """Review 2, P2: a revision whose packs are intact but do not hold every chunk it needs is unavailable, and saves
+        go on (the next release saves, the revision stays)."""
+        import gzip
+        overrides = [{"check": c, "reason": "review"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.start("--allow-write")
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        self.stop_server()
+        rows = [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+        row = next(r for r in rows if r.get("key", "").startswith("boardRevision."))
+        [ref] = row["value"]["packs"]
+        lines = gzip.decompress((self.dir / "assets" / ref["sha256"]).read_bytes()).decode("utf-8").splitlines(keepends=True)
+        root = row["value"]["entry"]["root"]
+        smaller = gzip.compress("".join(line for line in lines if not line.startswith(root)).encode("utf-8"))
+        name = hashlib.sha256(smaller).hexdigest()
+        (self.dir / "assets" / name).write_bytes(smaller)
+        row["value"]["packs"] = [{"byteLength": len(smaller), "mediaType": ref["mediaType"], "sha256": name}]
+        self.path.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+        self.start("--allow-write")
+        compared = self.request("tools/call", {"name": "run_command", "arguments": {"command": "compare_revisions", "args": {"before": "D"}}}, 120)["result"]
+        self.assertTrue(compared.get("isError"))
+        self.assertIn("Rev D is unavailable: its frozen copy is incomplete", compared["content"][0]["text"])
+        self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"letter": "E"}}, timeout=60)
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "E", "overrides": overrides}}, timeout=120)
+        self.assertEqual([r["letter"] for r in read_design(self.path)["revisions"]], ["D", "E"], "D is kept, E saved")
 
     def test_folder_project_damaged_revision_pack(self):
         """Review of #577, P3: a missing or damaged chunk pack leaves that revision unavailable; every other tool works,

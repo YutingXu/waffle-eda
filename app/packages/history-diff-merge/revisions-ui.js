@@ -4,7 +4,7 @@
 //
 //   open(ctx, {view})   the Board revisions dialog: the working revision (notes, Release, New
 //                       revision from…), the frozen revisions (compare, start from, obsolete) and
-//                       the release flow (checks -> outputs -> freeze, one undo step)
+//                       the release flow (checks -> outputs -> freeze; a point Undo does not cross)
 //   compareWith(ctx)    Compare with a revision…: picks a revision, opens the visual diff (diff-view.js)
 //   newFrom(ctx)        Start a new revision…  ·  release(ctx)  Release revision…
 //   blocked(p)          called by WaffleRevisions.guard when an edit hits a released revision
@@ -17,7 +17,8 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.load_failed": "The frozen revisions could not be read: {message}",
     "revisions.unavailable": "Rev {letter} is unavailable: {reason}",
     "revisions.unavailable_row": "Unavailable",
-    "revisions.release_final": "Releasing Rev {letter} cannot be undone. Undo stops at the release, so the edits before it can no longer be undone either. Mark it obsolete to retire it."
+    "revisions.release_final": "Releasing Rev {letter} cannot be undone. Undo stops at the release: the edits before it can no longer be undone, and Redo and the other branches of the history are cleared. Mark it obsolete to retire it.",
+    "revisions.release_refused": "Rev {letter} was not released: this window can't change the design now (it is read-only, locked by a collaborator or mirrors another window). Nothing changed."
   });
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
@@ -318,11 +319,13 @@ globalThis.WaffleRevisionsUI = (() => {
         await host?.requireRevisions?.();
         const saved = await snapshotReady(c.live());
         if (host?.revision && host.revision() !== stamp) throw Error("The design changed while the release was prepared. Nothing was released; release again.");
-        c.edit(q => {
+        const entry = c.edit(q => {
           const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id, saved});
           if (res?.record) Release.add(q, res.record);
           return e;
         }, "Release revision " + letter, [{fields: ["revision", "revisions", "releases"]}]);
+        // The editor refuses an edit it cannot make (a read-only document, a collaboration lock, a mirrored window).
+        if (!entry || !R.find(c.live(), entry.id)) throw Error(T("revisions.release_refused", {letter}));
         // A release is a point Undo does not cross: its label is never free again (Altium has no un-release either).
         // Marking it obsolete retires it.
         host?.sealHistory?.();

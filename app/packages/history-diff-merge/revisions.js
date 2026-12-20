@@ -302,6 +302,8 @@ globalThis.WaffleRevisions = (() => {
     if (!w || w.legacy) w = start(p, {letter: opts.letter || (w?.legacy ? w.letter : undefined), date: opts.date});
     if (w.status !== "draft") fail("Rev " + w.letter + " is already " + statusLabel(w.status).toLowerCase() + ". Start the next revision first.");
     checkLetter(p, w.letter);
+    // A writer stays inside what readers read (format-2.md, Limits).
+    if (list(p).length >= LIMIT.revisions) fail("A project keeps at most " + LIMIT.revisions + " revisions. Rev " + w.letter + " can't be released.");
     if (opts.notes != null) setNotes(p, opts.notes);
     const date = today(opts.date);
     const design = frozenDesign(p, date);
@@ -398,6 +400,9 @@ globalThis.WaffleRevisions = (() => {
   // into the new packs, so reading the revisions never reads mostly dead chunks. Every chunk a revision reaches must be
   // in the store, else this fails and nothing is saved: a saved manifest never names a revision whose chunks no pack holds.
   // skip: revisions that are unavailable (their pack missing or damaged): they keep their saved packs as they are.
+  // FAN: the packs a revision may read after a save. One that would read more has its chunks written again into the
+  // save's new packs, so it reads those alone (bounded work: one revision's design). The reader takes 64 (format-2-model.js).
+  const FAN = 32;
   function packPlan(p, packs = [], skip = new Set(unavailable(p).map(x => x.id))) {
     const entries = list(p).filter(r => !skip.has(r.id)), live = new Set(), reached = new Map();
     if (entries.length) loaded(p);
@@ -410,12 +415,14 @@ globalThis.WaffleRevisions = (() => {
       if (bytes && 2 * bytes >= all) { keep.push(pack.ref); kept.push(pack); for (const h of pack.hashes) covered.add(h); }
       else drop.push(pack.ref);
     }
-    const chunks = [...live].filter(h => !covered.has(h)).sort().map(h => [h, p.revisionStore[h]]);
-    const byEntry = {};
+    const fresh = new Set([...live].filter(h => !covered.has(h))), byEntry = {};
+    const sets = kept.map(pack => pack.set ??= new Set(pack.hashes));
     for (const [id, own] of reached) {
-      const sets = kept.map(pack => pack.set ??= new Set(pack.hashes));
-      byEntry[id] = {keep: kept.filter((pack, i) => [...own].some(h => sets[i].has(h))).map(pack => pack.ref.sha256), fresh: [...own].some(h => !covered.has(h))};
+      let keepIn = kept.filter((pack, i) => [...own].some(h => sets[i].has(h))).map(pack => pack.ref.sha256);
+      if (keepIn.length + 1 > FAN) { for (const h of own) fresh.add(h); keepIn = []; }
+      byEntry[id] = {keep: keepIn, fresh: !keepIn.length || [...own].some(h => fresh.has(h))};
     }
+    const chunks = [...fresh].sort().map(h => [h, p.revisionStore[h]]);
     return {chunks, keep, drop, entries: byEntry};
   }
   // Drop chunks no revision uses (after an undo or a hand edit). Returns the count removed.

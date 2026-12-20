@@ -241,6 +241,60 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(q.revisions[0].status, "obsolete");
     }
   }
+  // What the window found unreadable, and bytes waiting for a save, are no proposal's to set (review 2, P1).
+  {
+    require(require("../support/app-source-paths.cjs").appFile("proposal.js"));
+    const P = globalThis.WaffleProposal;
+    for (const field of ["revisionsUnavailable", "revisionAssets"]) {
+      const q = A.clone(p), after = A.clone(p); after[field] = field === "revisionAssets" ? {"assets/x": {mediaType: "image/png", data: ""}} : [{key: "boardRevision.Z", value: {}}];
+      assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /protected field/, field);
+    }
+  }
+  // A release applied from a proposal file in the editor is a point Undo does not cross, as Release is (review 2, P3).
+  {
+    require(require("../support/app-source-paths.cjs").appFile("ai.js"));
+    const q = example(); RV.start(q, {letter: "A", date});
+    const after = A.clone(q); RV.freeze(after, {date, time: 1});
+    const P = globalThis.WaffleProposal, proposal = {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)};
+    let seals = 0;
+    const was = globalThis.WaffleNavHost;
+    globalThis.WaffleNavHost = {sealHistory: () => { seals++; }};
+    try {
+      WaffleAI.apply({project: q, edit: fn => fn()}, proposal);
+      assert.deepEqual([RV.list(q).map(r => r.status), seals], [["released"], 1]);
+      const q2 = example(), edit = A.clone(q2); edit.name = "Renamed";
+      WaffleAI.apply({project: q2, edit: fn => fn()}, {format: "atrium-ai", version: 2, project: q2.name, ops: P.diff(q2, edit)});
+      assert.equal(seals, 1, "an ordinary proposal leaves Undo alone");
+    } finally { globalThis.WaffleNavHost = was; }
+  }
+  // 500 releases, one save each, each changing one scattered track: no revision ever reads more packs than the writer's
+  // limit (32; the reader takes 64), and every revision reads back from its own packs (review 2, P1).
+  {
+    const q = Waffle.project("Fan-in", []), board = q.documents.find(d => d.kind === "pcb");
+    for (let i = 0; i < 400; i++) board.items.push({id: "t" + String(i).padStart(4, "0"), kind: "track", points: [[i, 0], [i + 1, 1]], width: 0.15, layer: "Top", net: "N" + (i % 20)});
+    RV.start(q, {letter: "1", date});
+    let packs = [], packsOf = {}, most = 0;
+    const M = WaffleFormat2Model;
+    for (let k = 0; k < 500; k++) {
+      if (k) { RV.newFrom(q, null, {date}); board.items[(k * 7919) % 400].width = 0.2 + k / 10000; }
+      RV.freeze(q, {date, time: k + 1});
+      const plan = RV.packPlan(q, packs), fresh = M.stageRevisionPacks({payloads: new Map(), models: new Map()}, plan.chunks), keep = new Set(plan.keep.map(r => r.sha256));
+      packs = [...packs.filter(x => keep.has(x.ref.sha256)), ...fresh];
+      const byId = new Map(packs.map(x => [x.ref.sha256, x]));
+      packsOf = M.revisionPacksOf(plan, fresh);
+      most = Math.max(most, ...Object.values(packsOf).map(x => x.length));
+      for (const [id, refs] of Object.entries(packsOf)) for (const ref of refs) assert.ok(byId.has(ref.sha256), "a revision reads only listed packs");
+    }
+    assert.ok(most <= 32 && most > 8, "at most 32 packs per revision, and the case reaches the limit (" + most + ")");
+    assert.equal(RV.list(q).length, 500);
+    assert.throws(() => { RV.newFrom(q, null, {date}); RV.freeze(q, {date}); }, /at most 500 revisions/, "the 501st revision is refused");
+    const chunksOf = new Map(packs.map(x => [x.ref.sha256, x.hashes]));
+    for (const r of RV.list(q).filter((_, i) => i % 50 === 0 || i === 499)) {
+      const own = {};
+      for (const ref of packsOf[r.id]) for (const h of chunksOf.get(ref.sha256)) own[h] = q.revisionStore[h];
+      RV.decode(own, r.root);
+    }
+  }
   // A label longer than eight characters says so.
   assert.throws(() => RV.newFrom(A.clone(p), null, {letter: "REVISION9", replaceDraft: true}), /longer than 8 characters/);
   // Revisions this build cannot read: listed with the reason, their letters taken, never shown as a design.

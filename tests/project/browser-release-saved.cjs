@@ -189,6 +189,16 @@ require("../support/async-suite.cjs")(async () => {
     await revisions(page).getByText(LIVE).waitFor();
     assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions.length), 3, "nothing was released");
     await page.evaluate(() => { globalThis.WaffleCollabLive = __live; delete globalThis.__live; });
+    // An edit the editor refuses (a read-only document, a collaboration lock, a mirrored window) releases nothing, says
+    // so, and leaves Undo as it was (review 2, P2).
+    const refusing = await page.evaluate(() => { const h = WaffleNavHost; globalThis.__edit = h.edit; h.edit = () => false; return h.edit !== __edit; });
+    assert.ok(refusing, "the test can make the editor refuse");
+    const sealsBefore = await page.evaluate(() => { let n = 0; const h = WaffleNavHost, s = h.sealHistory; h.sealHistory = () => { n++; return s(); }; globalThis.__seals = () => n; return 0; });
+    await revisions(page).getByRole("button", {name: "Release Rev D", exact: true}).click();
+    await revisions(page).getByText(/^Rev D was not released: this window can't change the design now/).waitFor();
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions.length), 3, "nothing was released");
+    assert.equal(await page.evaluate(() => __seals()), sealsBefore, "and Undo was not sealed");
+    await page.evaluate(() => { WaffleNavHost.edit = __edit; delete globalThis.__edit; });
     await page.keyboard.press("Escape");
     await close(page);
     await saveAll(page);
@@ -250,6 +260,23 @@ require("../support/async-suite.cjs")(async () => {
       await WaffleLazy.need("WaffleDiff"); await WaffleNavHost.requireProjectClosure({purpose: "release"}); await WaffleNavHost.requireRevisions();
       return WaffleRevisions.headless("compare_revisions", WaffleNavHost.project(), {before: "E"}).identical;
     }), true, "Rev E reads back from the copy as it was frozen");
+
+    // The folder loses its revisions while a window is open (a checkout of a commit from before the first release): the
+    // window follows, says which revisions the folder no longer has, and saves (review 2, P2).
+    {
+      page = await open();
+      await page.evaluate(() => WaffleNavHost.requireRevisions());
+      const kept = fs.readFileSync(manifest, "utf8").split("\n").filter(line => line && !line.includes('"key":"boardRevision.'));
+      fs.writeFileSync(manifest, kept.join("\n") + "\n");
+      await host.deliver(sessions.at(-1), [path.basename(manifest)]);
+      await page.waitForFunction(() => (document.getElementById("status")?.textContent || "").includes("no longer has Rev"), null, {timeout: 30000});
+      assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions), undefined, "the window has no revision the folder lost");
+      await act(page, "revisions");
+      await revisions(page).getByRole("button", {name: /^New revision from /}).click();
+      await close(page);
+      await saveAll(page);
+      assert.ok(!fs.readFileSync(manifest, "utf8").includes("boardRevision."), "and its next save writes none back");
+    }
 
     // A project already saved as released, with no frozen revision (what a release in 0.8.0 to 0.8.6 left).
     fs.rmSync(path.join(dir, "assets"), {recursive: true, force: true});

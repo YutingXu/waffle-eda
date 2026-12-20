@@ -1507,8 +1507,14 @@ globalThis.WaffleHeadless = (() => {
     folder.revisionStore = null;
     for (const p of [S.base, S.work]) if (p) {
       p.revisionStore = {...read, ...p.revisionStore};
-      const kept = (p.revisionsUnavailable || []).filter(x => !x.id);
-      if (kept.length || away.length) p.revisionsUnavailable = [...kept, ...away];
+      const kept = (p.revisionsUnavailable || []).filter(x => !x.id), incomplete = [];
+      // A revision whose packs do not hold every chunk it needs is unavailable too, never a refused save.
+      for (const r of p.revisions || []) {
+        if (away.some(x => x.id === r.id)) continue;
+        try { globalThis.WaffleRevisions.reach(p.revisionStore, r.root, new Set(), true); }
+        catch { incomplete.push({id: r.id, letter: r.letter, reason: "its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); }
+      }
+      if (kept.length || away.length || incomplete.length) p.revisionsUnavailable = [...kept, ...away, ...incomplete];
     }
     S.baseCache.clear(); touched();
     return {chunks: Object.keys(S.base.revisionStore).length};

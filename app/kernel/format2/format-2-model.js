@@ -920,6 +920,10 @@ globalThis.WaffleFormat2Model = (() => {
     const seen = new Map(members.map(ref => [ref.path, ref]));
     const register = ref => {
       const previous = seen.get(ref.path);
+      // A member the design needs that a revision names too is required, as the design gives it.
+      if (previous?.optional && !ref.optional && previous.kind === ref.kind && previous.sha256 === ref.sha256) {
+        members[members.indexOf(previous)] = ref; seen.set(ref.path, ref); return;
+      }
       if (previous && (previous.kind !== ref.kind || previous.sha256 !== ref.sha256 ||
           previous.byteLength !== ref.byteLength || previous.mediaType !== ref.mediaType)) fail("Conflicting member data " + ref.path + ".");
       if (!previous) { members.push(ref); seen.set(ref.path, ref); }
@@ -928,8 +932,15 @@ globalThis.WaffleFormat2Model = (() => {
       if (Array.isArray(value)) for (const item of value) visit(item, optional);
       else if (object(value)) {
         if (Object.hasOwn(value, "mediaType") && Object.hasOwn(value, "sha256") && Object.hasOwn(value, "byteLength")) {
-          const ref = binaryMember(value);
-          register(optional ? {...ref, optional: true} : ref);
+          // A revision's reference stands alone: one this build cannot read, or that disagrees with another's length,
+          // harms only the revision that made it (its read checks the length; the closure checks the digest).
+          if (!optional) { register(binaryMember(value)); return; }
+          let ref;
+          try { ref = binaryMember(value); } catch { /* silent: probe (that revision is unavailable) */ return; }
+          const previous = seen.get(ref.path);
+          if (previous && (previous.kind !== ref.kind || previous.sha256 !== ref.sha256)) return;
+          if (previous?.optional && previous.byteLength !== ref.byteLength) { const {byteLength, ...rest} = previous; void byteLength; members[members.indexOf(previous)] = rest; seen.set(ref.path, rest); return; }
+          if (!previous) register({...ref, optional: true});
         } else for (const [key, item] of Object.entries(value)) if (!key.startsWith("x-")) visit(item, optional);
       }
     }
@@ -946,7 +957,7 @@ globalThis.WaffleFormat2Model = (() => {
         // A board revision's packs, whatever Waffle wrote them, are optional: one missing, damaged or unreadable leaves
         // that revision unavailable, never the project (format-2-closure.js).
         if (row.kind === "projectSetting" && typeof row.key === "string" && row.key.startsWith(REVISION_KEY)) {
-          try { visit(row.value, true); } catch { /* silent: probe (a reference this build cannot read: the revision is unavailable) */ }
+          visit(row.value, true);
           continue;
         }
         visit(row);
@@ -1394,7 +1405,9 @@ globalThis.WaffleFormat2Model = (() => {
     for ([key, value] of values) {
       try { value = V.decode(value, key); } catch { /* silent: probe */ away(null, "The revision record cannot be read."); continue; }
       const entry = value?.entry;
-      if (!object(value) || value.format !== REVISION_FORMAT) { away(value, "Made by a newer Waffle (" + String(value?.format ?? "no format") + ")."); continue; }
+      // A record a newer Waffle wrote is an object with a format tag; anything else is damage.
+      if (!object(value) || typeof value.format !== "string") { away(value, "The revision record is damaged."); continue; }
+      if (value.format !== REVISION_FORMAT) { away(value, "Made by a newer Waffle (" + value.format + ")."); continue; }
       if (!object(entry) || typeof entry.id !== "string" || revisionKey(entry.id) !== key || typeof entry.letter !== "string" || !/^[0-9a-f]{32}$/.test(entry.root ?? "")) { away(value, "The revision record is damaged."); continue; }
       if (!REVISION_STATUS.has(entry.status)) { away(value, "Its status " + entry.status + " is from a newer Waffle."); continue; }
       if (!Array.isArray(value.packs) || value.packs.length > PACK_LIMIT || value.packs.some(ref => !object(ref) || ref.mediaType !== MEDIA.revisionChunks)) {
@@ -1414,9 +1427,15 @@ globalThis.WaffleFormat2Model = (() => {
   }
   // The revision settings of a project, each with its packs (revisionPacks[id], else its saved ones while its root is
   // the saved root) and an order key that keeps a saved one where it can.
+  // The records this build cannot read are written back from the saved manifest (previous), as they are: never from the
+  // project, whose revisionsUnavailable says what it shows and is no way to add, change or drop a record. A full write
+  // with no saved manifest (a copy) takes them from the project it copies.
   function revisionRows(project, previous, revisionPacks, setting) {
-    for (const x of Array.isArray(project.revisionsUnavailable) ? project.revisionsUnavailable : [])
-      if (typeof x?.key === "string" && x.key.startsWith(REVISION_KEY) && x.value !== undefined) setting(x.key, x.value);
+    const kept = previous ? readRevisions([...previous.records()].filter(row => row.kind === "projectSetting" && typeof row.key === "string" &&
+      row.key.startsWith(REVISION_KEY)).map(row => [row.key, row.value])).unavailable : Array.isArray(project.revisionsUnavailable) ? project.revisionsUnavailable : [];
+    const written = new Set();
+    for (const x of kept)
+      if (typeof x?.key === "string" && x.key.startsWith(REVISION_KEY) && x.value !== undefined && !written.has(x.key)) { written.add(x.key); setting(x.key, x.value); }
     const entries = project.revisions;
     if (!Array.isArray(entries)) return;
     const saved = new Map();
@@ -1425,6 +1444,7 @@ globalThis.WaffleFormat2Model = (() => {
     let last = "";
     for (const entry of entries) {
       const key = revisionKey(entry.id), before = saved.get(key);
+      if (written.has(key)) fail("Rev " + entry.letter + " collides with a revision this Waffle cannot read.");
       const packs = revisionPacks?.[entry.id] ?? (before?.entry?.root === entry.root ? before.packs : null);
       if (!Array.isArray(packs)) fail("Rev " + entry.letter + " has no saved frozen copy. Read the frozen revisions, then save again.");
       const order = typeof before?.order === "string" && before.order > last ? before.order : between(last, null);
@@ -1524,16 +1544,28 @@ globalThis.WaffleFormat2Model = (() => {
   }
   // The deterministic gzip of the 3D models (format-2-models.js): a fixed 10-byte header, one DEFLATE stream, CRC-32
   // and length. A pack is named by the digest of these stored bytes; its lines name each chunk by its own digest.
-  const GZIP_HEAD = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255], PACK_READ = 32 * 1048576;
+  const PACK_READ = 32 * 1048576;
+  // Read: any single-member gzip stream (RFC 1952, whatever its optional header fields), since a pack is named by its
+  // stored bytes and another compressor gives another name for the same chunks. Written: the deterministic one.
   function packInflate(stored) {
     packCodec();
-    if (stored.length < 20 || GZIP_HEAD.some((b, i) => stored[i] !== b)) fail("A revision chunk pack is not a Waffle gzip stream.");
+    const damaged = () => fail("A revision chunk pack is damaged.");
+    if (stored.length < 18 || stored[0] !== 0x1f || stored[1] !== 0x8b || stored[2] !== 8 || stored[3] & 0xe0) damaged();
+    let at = 10;
+    const flags = stored[3];
+    if (flags & 4) at += 2 + (stored[at] | stored[at + 1] << 8);
+    for (const bit of [8, 16]) if (flags & bit) { while (at < stored.length && stored[at]) at++; at++; }
+    if (flags & 2) at += 2;
+    if (at > stored.length - 8) damaged();
     const trailer = new DataView(stored.buffer, stored.byteOffset + stored.length - 8, 8), n = trailer.getUint32(4, true);
+    // DEFLATE expands at most 1032 to 1: a length beyond that is a broken trailer (a truncated pack), not a big one.
+    if (n > (stored.length - at) * 1032) damaged();
     if (n > PACK_READ) fail("A revision chunk pack is larger than this Waffle reads.");
     const I = G.WaffleImportFormats, Z = G.WaffleZip;
     if (!I?.inflate || !Z?.crc32) fail("Load the chunk pack codec (format-2-models.js).");
-    const raw = I.inflate(stored.subarray(GZIP_HEAD.length, -8), n, n, true);
-    if (raw.length !== n || Z.crc32(raw) !== trailer.getUint32(0, true)) fail("A revision chunk pack is damaged.");
+    let raw;
+    try { raw = I.inflate(stored.subarray(at, -8), n, n, true); } catch { /* silent: probe (the stream is the answer) */ damaged(); }
+    if (raw.length !== n || Z.crc32(raw) !== trailer.getUint32(0, true)) damaged();
     return raw;
   }
   // A pack's chunks as {hash: text}, its bytes checked against ref (digest and length) when one is given.

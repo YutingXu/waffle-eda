@@ -16,7 +16,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "8739d331357171f9b1a1564c7f8fa5433ec2527dc15f35d98786befc8b0381c4",
+  "contract": "ac7bab47f469bf4210cfbcd027e77a584a218b6456e49fa982f60b43a2846966",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -209,9 +209,9 @@
    "why": "Optional junction field auto (an automatic junction, #382) in the folder record schema; new immutable fixture format-2/auto-junctions"
   },
   {
-   "contract": "8739d331357171f9",
+   "contract": "ac7bab47f469bf42",
    "version": "2.0",
-   "why": "Board revisions (#577, #586): one boardRevision.<id> setting per revision tagged waffle-revision-2, whose snapshot is the native files of the design (manifest and members, assets by digest) in content-defined runs of lines, chunked into optional deterministic-gzip packs (application/vnd.waffle.revision-chunks+gzip); manifest stays 2.0; new immutable fixture format-2/revisions"
+   "why": "Board revisions (#577, #586): one boardRevision.<id> setting per revision tagged waffle-revision-2, whose snapshot is the native files of the design (manifest and members, assets by digest) in content-defined runs of lines, chunked into optional deterministic-gzip packs (application/vnd.waffle.revision-chunks+gzip, any gzip read); limits in format-2.md; manifest stays 2.0; new immutable fixture format-2/revisions"
   }
  ],
  "history": [

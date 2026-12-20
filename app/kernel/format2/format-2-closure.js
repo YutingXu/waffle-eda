@@ -92,9 +92,11 @@ globalThis.WaffleFormat2Closure = (() => {
       const previous = required.get(key);
       if (previous) {
         if (path !== previous.path) fail("invalid-member", "Colliding project member path " + path + ".");
-        compatible(ref, previous);
+        if (!previous.optional || !ref.optional) compatible(ref.optional ? {...ref, byteLength: undefined, mediaType: undefined} : ref,
+          previous.optional ? {...previous, byteLength: undefined, mediaType: undefined} : previous);
         // A member a revision names (optional) that the design needs too is required: missing, it fails as any member.
         if (previous.optional && !ref.optional) {
+          previous.byteLength = ref.byteLength; previous.mediaType = ref.mediaType;
           previous.optional = false;
           const at = members.findIndex(member => member.path === previous.path);
           if (at >= 0 && members[at].unavailable) fail("missing-member", "Missing project member " + previous.path + ".");
@@ -124,8 +126,8 @@ globalThis.WaffleFormat2Closure = (() => {
       // A 3D model a revision names is verified as any model when it is there (its digest names the inflated bytes).
       if (ref.optional && (ref.kind !== "model" || !present)) {
         const raw = input?.bytes ?? input, data = present ? bytes(raw, ref.path) : null;
-        const ok = data && data.length === ref.byteLength && (input?.[checkedDigest] ?? F.sha256(data)) === ref.sha256;
-        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength, optional: true,
+        const ok = data && (ref.byteLength === undefined || data.length === ref.byteLength) && (input?.[checkedDigest] ?? F.sha256(data)) === ref.sha256;
+        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: data?.length ?? ref.byteLength, optional: true,
           ...(ok ? {} : {unavailable: present ? "damaged" : "missing"})});
         continue;
       }

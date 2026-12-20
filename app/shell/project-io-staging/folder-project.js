@@ -1293,6 +1293,13 @@ globalThis.WaffleFolderProject = (() => {
             if (why) away.push({id:r.id,letter:r.letter,reason:"its frozen copy (assets/" + (revisionPacksOf[r.id].find(ref => failed.has(ref.sha256)).sha256.slice(0,12)) + "…) is " +
               why + ". Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
           }
+          // A revision whose packs are there but do not hold every chunk it needs is unavailable too, never a refused save.
+          const R = globalThis.WaffleRevisions, store = project.revisionStore || {};
+          for (const r of project.revisions || []) {
+            if (away.some(x => x.id === r.id) || !R?.reach) continue;
+            try { R.reach(store,r.root,new Set(),true); }
+            catch { /* silent: probe (the revision is unavailable, and says so) */ away.push({id:r.id,letter:r.letter,reason:"its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); }
+          }
           if (away.length) project.revisionsUnavailable = away; else delete project.revisionsUnavailable;
           return project.revisionStore;
         } finally { revisionLoad = null; }
@@ -1425,7 +1432,6 @@ globalThis.WaffleFolderProject = (() => {
             // Packs saved by someone else: the chunks read from the old list are read again from the new one.
             if (JSON.stringify(next.revisionPacks) !== JSON.stringify(revisionPacks)) {
               revisionPacks = next.revisionPacks || []; revisionPacksOf = next.revisionPacksOf || {}; packIndex = null;
-              savedRevisions = clone(next.project.revisions || []);
               delete project.revisionStore;
             }
             await unlist(leaving, refs, outcome);
@@ -1435,9 +1441,21 @@ globalThis.WaffleFolderProject = (() => {
             // The project's manifest fields become the manifest's: one it no longer carries is gone here too.
             // (Revisions this window found unreadable in its packs stay so until the packs are read again.)
             const unread = (project.revisionsUnavailable || []).filter(x => x.id);
+            // The board revisions are the folder's: one saved before and gone from it (a checkout of an older commit, a
+            // hand edit) leaves the window too, with a note; one made here and not saved yet stays. The records this build
+            // cannot read are the folder's alone.
+            const folderRevisions = next.project.revisions || [], had = new Set(savedRevisions.map(r => r.id)), now = new Set(folderRevisions.map(r => r.id));
+            const gone = (project.revisions || []).filter(r => had.has(r.id) && !now.has(r.id));
+            const mine = (project.revisions || []).filter(r => !had.has(r.id) && !now.has(r.id));
             for (const key of next.removed) delete project[key];
             Object.assign(project,settings);
-            if (unread.length && project.revisionStore) project.revisionsUnavailable = [...(project.revisionsUnavailable || []).filter(x => !x.id),...unread];
+            if (folderRevisions.length || mine.length) project.revisions = [...folderRevisions,...mine]; else delete project.revisions;
+            const readable = new Set(folderRevisions.map(r => r.id));
+            const away = [...(next.project.revisionsUnavailable || []),...(project.revisionStore ? unread.filter(x => readable.has(x.id)) : [])];
+            if (away.length) project.revisionsUnavailable = away; else delete project.revisionsUnavailable;
+            savedRevisions = clone(folderRevisions);
+            if (gone.length) notify("diagnostic",{path:manifestPath,message:"The saved project no longer has Rev " + gone.map(r => r.letter).join(", Rev ") +
+              " (changed outside Waffle). " + (gone.length === 1 ? "It is" : "They are") + " gone from this window too."});
             notify("loaded",{kind:"project",purpose:"disk"});
           }
         }
