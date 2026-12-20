@@ -90,7 +90,7 @@ globalThis.WaffleSchFields = (() => {
     const nearby = view.query(doc, defs, [p[0] - tol, p[1] - tol, p[0] + tol, p[1] + tol]);
     for (let n = nearby.length - 1; n >= 0; n--) {
       const part = nearby[n];
-      if (part.kind !== "part" || opts.hidden?.has?.(part.id) || opts.selectable && !opts.selectable(part)) continue;
+      if (part.kind !== "part" || part.locked || opts.hidden?.has?.(part.id) || opts.selectable && !opts.selectable(part)) continue;
       const def = defOf(defs, part);
       for (const f of list(part, def, posOf(part, def)).reverse()) {
         // Text drawn too small to read is not drawn, so it cannot be picked either.
@@ -259,7 +259,7 @@ globalThis.WaffleSchFields = (() => {
   }
 
   // ------------------------------------------------------------------ Properties panel
-  // ctx: {doc, defs, edit(fn, touched), field(parent, label, value, update, opt), section(parent, title),
+  // ctx: {doc, defs, edit(fn, touched), set(part, key, value), field(parent, label, value, update, opt), section(parent, title),
   //       row(parent, label, value), select(id)}
   const check = (parent, text, on, update) => WaffleNavCommon.appendSwitchRow(parent, text, on, update);
   function inspect(panel, ctx, ref) {
@@ -267,8 +267,8 @@ globalThis.WaffleSchFields = (() => {
     if (!f) return false;
     const part = f.item, key = ref.key, s = ctx.section(panel, label(key) + " · " + (part.ref || "Part"));
     const edit = fn => ctx.edit(() => fn(part), [part]);
-    if (key === "ref") ctx.field(s, "Text", part.ref || "", v => edit(p => {p.ref = v;}));
-    else if (key === "value") ctx.field(s, "Text", part.value || "", v => edit(p => {p.value = v;}), {allowEmpty:true});
+    if (key === "ref") ctx.field(s, "Text", part.ref || "", v => ctx.set(part, "ref", v));
+    else if (key === "value") ctx.field(s, "Text", part.value || "", v => ctx.set(part, "value", v), {allowEmpty:true});
     else ctx.field(s, "Value", String(part.parameters?.[paramName(key)] ?? ""), v => edit(p => {p.parameters = {...p.parameters, [paramName(key)]:v};}), {allowEmpty:true});
     check(s, "Visible", true, on => edit(p => {
       if (on) return;

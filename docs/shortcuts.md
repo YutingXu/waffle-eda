@@ -1167,7 +1167,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Undo | `F7` | Not routing |
 |  | `Mod+Z` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
-| Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate |
+| Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate, not dragging |
 | Rotate anticlockwise | `Ctrl+R` | Selection can rotate, not routing |
 |  | `Space` | Selection can rotate, not routing |
 | Coordinate entry (x X Y, ix, iy)… | `X` | On boards or not placing, not dragging |

@@ -2027,7 +2027,7 @@
    ],
    "sources": [
     "index.html",
-    "shell/workbench/context-menu.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -9035,7 +9035,6 @@
    ],
    "sources": [
     "index.html",
-    "shell/workbench/context-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",

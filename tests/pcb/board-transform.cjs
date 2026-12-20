@@ -277,7 +277,7 @@ test("a flipped exposed-copper mark is in the bottom Gerbers and clears a pour",
   refill(); assert.deepEqual(verify(), [], "the refilled pour clears it");
 });
 // ---------------------------------------------------------------- plain moves (issue 621)
-for (const n of ["rooms", "smart-guides", "drag-reroute", "proposal", "atrium-api"]) require(appFile(n + ".js"));
+for (const n of ["edit-selection", "rooms", "smart-guides", "drag-reroute", "proposal", "atrium-api"]) require(appFile(n + ".js"));
 const STEP = [3.5, -1.25];
 const near = (a, b, what) => assert.deepEqual(JSON.parse(JSON.stringify(a, (_, v) => typeof v === "number" ? +v.toFixed(5) + 0 : v)), JSON.parse(JSON.stringify(b, (_, v) => typeof v === "number" ? +v.toFixed(5) + 0 : v)), what);
 test("a move gives every kind the fields the shared transform gives it", () => {
