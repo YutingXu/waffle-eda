@@ -1,6 +1,20 @@
 import Cocoa
 import UniformTypeIdentifiers
 
+private let refused = work.appendingPathComponent("refused",isDirectory:true)
+
+// O_SEARCH works even during the refusal. Neither the scratch directory nor its fixture may be a link.
+func setRefusedFolderMode(_ mode: mode_t) -> Bool {
+    let flags = O_SEARCH | O_NOFOLLOW | O_CLOEXEC
+    let root = Darwin.open(work.path,flags)
+    guard root >= 0 else { return false }
+    defer { close(root) }
+    let folder = openat(root,refused.lastPathComponent,flags)
+    guard folder >= 0 else { return false }
+    defer { close(folder) }
+    return fchmod(folder,mode) == 0
+}
+
 extension Harness {
     func legacyFolderOpen() async {
         let folder = work.appendingPathComponent("proj",isDirectory:true)
@@ -14,12 +28,11 @@ extension Harness {
         // A project folder the host may not open (permissions, or macOS privacy) ends the Finder open it started:
         // the page leaves its opening state and says why in a dialog, and the next Finder open uses this window.
         // The folder can be searched (its manifest reads) but not listed, so the folder itself fails to open.
-        let refused = work.appendingPathComponent("refused",isDirectory:true)
         let manifest = refused.appendingPathComponent("Refused.waffle")
         do { try await prepareProject(manifest) }
         catch { log(false,"prepared a project for a Finder retry",error); return }
-        try! fm.setAttributes([.posixPermissions:0o100],ofItemAtPath:refused.path)
-        defer { try? fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path) }
+        guard setRefusedFolderMode(0o100) else { log(false,"deny access to the fixture folder"); return }
+        defer { _ = setRefusedFolderMode(0o700) }
         let reason = """
             const reason = [...document.querySelectorAll('dialog[open]')].find(d =>
                 d.textContent.includes('Couldn’t open this file') && d.textContent.includes('project folder'));
@@ -70,7 +83,7 @@ extension Harness {
         _ = await page.js(reason + "reason.querySelector('button[data-variant=primary]').click(); return true")
         let home = await until(10) { await page.truthy("return !!document.querySelector('dialog.sp-dialog[open]')") }
         log(home,"Home resumes after dismissing the launch refusal")
-        try! fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path)
+        guard setRefusedFolderMode(0o700) else { log(false,"restore access to the fixture folder"); return }
         d.application(NSApp,open:[manifest])
         let retried = await until(15) {
             guard await page.bound(to: manifest) else { return false }
