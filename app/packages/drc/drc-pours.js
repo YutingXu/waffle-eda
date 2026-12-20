@@ -153,7 +153,7 @@ globalThis.WaffleDRCPours = (() => {
       const inRing = G.WaffleGeometry.inRing, q = [rings[0][0], rings[0][1]];
       if (f.regions.some(({outer, holes}) => inRing(q, outer) && !holes.some(h => inRing(q, h)))) return {d: 0, at: q};
     }
-    const pieces = f.pieces || [f];
+    const pieces = f.pieces || [f], bound = {d: Infinity};
     let best = {d: Infinity, at: null};
     for (const p of pieces) {
       const K = R().kit, cp = copperPoint(p);
@@ -195,7 +195,12 @@ globalThis.WaffleDRCPours = (() => {
             const gy = Math.max(0, Math.min(a[1], b[1]) - Math.max(sa[1], sb[1]), Math.min(sa[1], sb[1]) - Math.max(a[1], b[1]));
             if (Math.hypot(gx, gy) - p.radius > best.d + 1e-9) continue;
           }
-          const c = G.WaffleGeometry.closestSegments(sa, sb, a, b), d = Math.max(0, c.d - p.radius);
+          // (Past a gap found, the closest pair is sought below it, with room for rounding: a pair no nearer
+          // gives the bound back, and the gap is compared as before.)
+          if (best.d < Infinity) bound.d = best.d + p.radius + 1e-9;
+          const c = best.d < Infinity ? G.WaffleGeometry.closestSegments(sa, sb, a, b, bound) : G.WaffleGeometry.closestSegments(sa, sb, a, b);
+          if (c === bound) continue;
+          const d = Math.max(0, c.d - p.radius);
           if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};
         }
       });
