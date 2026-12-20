@@ -328,6 +328,8 @@ globalThis.WaffleMCPFolderSave = (() => {
     const physical = file => (F.serializePhysical || F.serialize)(file), utf8 = new TextEncoder();
     const bytes = new Map([[manifestPath, physical(saved.root)]]);
     for (const [path, file] of saved.files) bytes.set(path, physical(file));
+    // A member of a kind this build does not know is carried by its saved bytes: no edit here could have changed it.
+    for (const [path, raw] of saved.opaque || []) bytes.set(path, raw);
     const ops = P.diff(before, design), payloads = [];
     for (const e of ops.length ? plan(saved, before, design, manifestPath, ops) : []) {
       if (/^(assets|models)\//.test(e.path)) { if (e.data) payloads.push({path: e.path, bytes: globalThis.WaffleBase64.decode(e.data)}); continue; }
@@ -344,6 +346,9 @@ globalThis.WaffleMCPFolderSave = (() => {
         bytes.set(e.path, utf8.encode(parts.join("")));
       }
     }
+    // A snapshot never leaves part of the design out: every member the manifest names is here.
+    for (const ref of saved.manifest.members) if (ref.kind !== "import-index" && !bytes.has(ref.path))
+      throw Error("The design's file " + ref.path + " was not read, so no revision can be made of it. Read the project again.");
     return {manifestPath, files: [...bytes].map(([path, b]) => ({path, bytes: b})), payloads};
   }
   return Object.freeze({plan, unsaved, designFiles});

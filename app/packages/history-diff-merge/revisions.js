@@ -187,7 +187,10 @@ globalThis.WaffleRevisions = (() => {
   function fromFiles(given, record) {
     const M = model(), F = G.WaffleFormat2, refs = new Map(), files = [];
     for (const {path, bytes} of given.files) {
-      let file = M.parse(bytes, path === given.manifestPath ? {kind: "project"} : {}), out = bytes;
+      let file = null, out = bytes;
+      // A member of a kind this build does not know is carried as it is (the closure does not follow its references either).
+      try { file = M.parse(bytes, path === given.manifestPath ? {kind: "project"} : {}); }
+      catch (error) { if (path === given.manifestPath || error?.code !== "invalid-format" && !/Unknown native file kind/.test(error?.message)) throw error; files.push({path, bytes}); continue; }
       if (path === given.manifestPath) { file = M.designManifest(file); if (record) file = M.withRevisionRecord(file, record); out = F.serialize(file); }
       for (const r of M.dependencies(file)) if (r.kind === "asset" || r.kind === "model") refs.set(r.sha256 + " " + r.mediaType, {byteLength: r.byteLength, mediaType: r.mediaType, sha256: r.sha256});
       files.push({path, bytes: out});

@@ -440,6 +440,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
       // Assets and models a revision's files name whose bytes the design held only in memory (revisions.js): written
       // as any asset is, by digest (a host keeps an identical file that is already there).
       for (const {path, bytes} of message.revisionAssets || []) if (!payloads.has(path)) payloads.set(path,{bytes:bytesOf(bytes),sha256:codec.sha256(bytesOf(bytes))});
+      // Staged attachments a frozen revision names (a pasted image released, then deleted from the design before a
+      // save): written with this save, as the design's own would have been.
+      for (const {assetRef, assetToken} of message.revisionAttachments || []) {
+        const path = "assets/" + assetRef.sha256;
+        if (!payloads.has(path) && !assets.has(assetRef.sha256) && !grantedAssets.has(assetRef.sha256))
+          assets.set(assetRef.sha256,{ref:assetRef,request:{path,expected:null,assetToken}});
+      }
       const binary = [...payloads].map(([path,{bytes}]) => ({path,expected:null,data:dataOf(bytes)}));
       drafts.set(token, {updates,membership,dropped,detached,imports:[...importChanges.values()],assets,packs:newPacks.map(pack => pack.ref)});
       const plan = [...binary,...Array.from(assets.values(),asset=>asset.request),...targets], transferBytes = plan.reduce((total, entry) =>
@@ -635,7 +642,15 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const draft = drafts.get(planned.token);
           drafts.delete(planned.token);
           const dropped = new Set(planned.dropped), paths = new Map();
-          for (const [id, ref] of members) if (!dropped.has(id) && (isDoc(ref.kind) || ref.kind === "library" || ref.kind === "block")) paths.set(id, ref.path);
+          // (A member of a kind this build does not know is carried by its saved bytes: m.opaque {path: bytes}, which
+          // the session reads when this says which it needs. No edit here could have changed it.)
+          const opaque = new Map();
+          for (const [id, ref] of members) if (!dropped.has(id)) {
+            if (isDoc(ref.kind) || ref.kind === "library" || ref.kind === "block") paths.set(id, ref.path);
+            else if (ref.kind === "opaque") opaque.set(ref.path, m.opaque?.[ref.path]);
+          }
+          const missing = [...opaque].filter(([, bytes]) => !bytes).map(([path]) => path);
+          if (missing.length) return {missing};
           for (const row of planned.membership) paths.set(row.id, row.path);
           const physical = file => codec.serializePhysical?.(file) ?? codec.serialize(file);
           const files = [{path: manifest.path, bytes: codec.serialize(model.designManifest(draft.updates.get(manifest.file.header.id)?.file ?? manifest.file))}];
@@ -644,6 +659,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
             if (!update && !item) throw Error("Read the whole project before freezing it: " + path + " is not read yet.");
             files.push({path: update?.path ?? path, bytes: update ? codec.serialize(update.file) : physical(item.file)});
           }
+          for (const [path, record] of opaque) files.push({path, bytes: bytesOf({path, ...record})});
           const payloads = planned.plan.filter(e => e.data && /^(assets|models)\//.test(e.path)).map(e => ({path: e.path, bytes: bytesOf(e)}));
           return {manifestPath: manifest.path, files, payloads};
         }

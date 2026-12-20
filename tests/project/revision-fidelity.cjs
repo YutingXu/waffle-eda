@@ -22,7 +22,7 @@ const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => e.is
 
 require("../support/async-suite.cjs")(async () => {
   const fixtures = JSON.parse(fs.readFileSync(path.join(ROOT, "projects.json"), "utf8"));
-  const seen = [];
+  const seen = [], opaqueSeen = [];
   for (const {directory, manifest} of fixtures) {
     const dir = path.join(ROOT, directory), files = new Map(walk(dir).map(f => [f, new Uint8Array(fs.readFileSync(path.join(dir, f)))]));
     const root = M.parse(files.get(manifest), {kind: "project"});
@@ -30,7 +30,8 @@ require("../support/async-suite.cjs")(async () => {
     const read = M.manifest(root), members = new Map();
     for (const ref of read.members) if (files.has(ref.path) && (F.documentSuffix[ref.kind] || ref.kind === "library" || ref.kind === "block"))
       members.set(ref.path, M.parse(files.get(ref.path), {kind: ref.kind, id: ref.id}));
-    const saved = {root, manifest: read, version: "fidelity", files: members};
+    const opaque = new Map(read.members.filter(ref => ref.kind === "opaque" && files.has(ref.path)).map(ref => [ref.path, files.get(ref.path)]));
+    const saved = {root, manifest: read, version: "fidelity", files: members, opaque};
     let before = M.projectOfFiles(files, manifest);
     if (read.releases.length) before.releaseDescriptors = M.releaseDescriptors(read.releases);
     before = clone(before); // (as a session holds it: plain JSON)
@@ -47,6 +48,10 @@ require("../support/async-suite.cjs")(async () => {
       // revision record it is frozen as).
       const own = RV.snapshot(p, RV.frozenDesign(p, "2026-12-20"));
       for (const f of own.files) if (f.path !== manifest) assert.deepEqual(Buffer.from(f.bytes), Buffer.from(files.get(f.path)), directory + ": " + f.path + " is the saved file");
+      // No part of the design is left out: every member, of a kind this build knows or not (opaque, carried as saved).
+      const held = new Set(own.files.map(f => f.path));
+      for (const ref of read.members) if (ref.kind !== "import-index" && files.has(ref.path)) assert.ok(held.has(ref.path), directory + ": the snapshot holds " + ref.path);
+      if (opaque.size) opaqueSeen.push(directory + " (" + [...opaque.keys()].join(", ") + ")");
       const entry = RV.freeze(p, {date: "2026-12-20", time: 1});
       // It compares identical with the working design.
       const c = RV.compare(p, entry.id, "working");
@@ -74,5 +79,6 @@ require("../support/async-suite.cjs")(async () => {
     } finally { RV.provideDesignFiles(null); }
   }
   for (const name of ["forward-bytes", "future", "workshop", "notebook", "query-parameter"]) assert.ok(seen.includes(name), name + " is covered");
+  assert.ok(opaqueSeen.some(x => x.startsWith("future")), "a fixture with an opaque member is covered: " + opaqueSeen.join("; "));
   console.log("revision-fidelity: ok (" + seen.join(", ") + ")");
 }, {exit: true});
