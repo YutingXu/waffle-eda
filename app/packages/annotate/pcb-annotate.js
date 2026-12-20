@@ -433,10 +433,6 @@ if (globalThis.document) {
     const N = globalThis.WaffleNavCommon;
     N?.menuItem?.("tools", "pcb-annotate", "Annotation » Positional re-annotate PCB…", {scope: "pcb"});
     N?.menuItem?.("tools", "board-channel-overrides", "Annotation » Board-level channel designators…");
-    try {
-      globalThis.WaffleKeymap?.registerCommand?.({id: "pcb-annotate", title: "Positional re-annotate PCB…", category: "Tools", action: "pcb-annotate", when: "pcb", defaultKeys: []});
-      globalThis.WaffleKeymap?.registerCommand?.({id: "board-channel-overrides", title: "Board-level channel designators…", category: "Tools", action: "board-channel-overrides", when: "", defaultKeys: []});
-    } catch {}
   };
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", register, {once: true});
   else register();

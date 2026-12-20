@@ -1014,10 +1014,6 @@ globalThis.WaffleMultichannel = (() => {
       NC.menuItem("design", "mc-sync", "Update board from channels", {separator:true});
       NC.menuItem("design", "room-replicate", "Rooms: Copy room formats…", {after:"mc-sync", scope:"pcb"});
     }
-    const K = globalThis.WaffleKeymap;
-    if (K?.registerCommand) for (const [id, title, cat, key, when] of [["multichannel", "Multichannel…", "Project", null, ""],
-      ["mc-sync", "Update board from channels", "Design", "D M U", ""], ["room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]])
-      try {K.registerCommand({id:"multichannel:" + id, title, category:cat, when, action:id, defaultKeys:key ? [key] : []});} catch {}
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});

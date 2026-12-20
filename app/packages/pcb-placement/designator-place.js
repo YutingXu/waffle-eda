@@ -137,7 +137,7 @@ globalThis.WaffleDesignators = (() => {
   }
   function placeSelection(doc, defs, {project, selection, edit, info}) {
     const ids = doc.items.filter(item => item.kind === "part" && selection.has(item.id)).map(item => item.id);
-    const result = plan(doc, defs, {ids: ids.length ? ids : undefined, project});
+    const result = plan(doc, defs, {ids: selection.size ? ids : undefined, project});
     let changed = [];
     if (result.moves.length) edit(() => { changed = apply(doc, result); }, undefined, () => changed);
     const missing = result.unplaced.length ? " No room for " + result.unplaced.slice(0, 8).join(", ") +

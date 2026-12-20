@@ -834,12 +834,12 @@ globalThis.WafflePrefs = (() => {
       for (const k in values) if (k !== "schematic.hopOvers" && LIVE.test(k)) apply(k, values[k]);
       for (const k of Object.keys(SNAP)) if (k in values && globalThis.WafflePCBEdit?.snapPrefs?.[SNAP[k]] !== values[k]) apply(k, values[k]);
       const K = globalThis.WaffleKeymap;
-      const add = (id, title, run, defaultKeys) => {
+      const add = (id, title, run, defaultKeys, reach) => {
         if (id === "preferences") h?.registerAction?.("preferences-page", run);
         else h?.registerAction?.(id, run);
-        try { if (!K?.command?.(id)) K?.registerCommand?.({id, title, run, defaultKeys, category: "File"}); } catch {}
+        try { if (!K?.command?.(id)) K?.registerCommand?.({id, title, run, defaultKeys, reach, category: "File"}); } catch {}
       };
-      add("preferences", "Preferences…", () => open(), ["Mod+,", "T P"]);
+      add("preferences", "Preferences…", () => open(), ["Mod+,", "T P"], "views");
       add("start-page", "Start page", () => openStartPage());
       add("new-from-template", "New project from template…", newProject);
       add("import-vscode-theme", "Import VS Code theme…", () => vscode("themeDialog"));

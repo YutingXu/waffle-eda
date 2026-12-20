@@ -600,7 +600,7 @@ globalThis.WaffleCamera = (() => {
   // ---------------------------------------------------------------- attach
   function attach(H) {
     reload(); subscribe();
-    const command=(id,title,run)=>{
+    const command=(id,title,run,needs)=>{
       H.registerAction(id,()=>{
         const view=H.view(), owner=H.doc();
         const keyboard=globalThis.document?.documentElement?.dataset?.motionInput==="keyboard";
@@ -609,13 +609,13 @@ globalThis.WaffleCamera = (() => {
           if(H.view()===view&&H.doc()===owner)run(keyboard);
         },e=>H.info(e.message));
       });
-      return globalThis.WaffleKeymap?.registerCommand?.({id:"camera:"+id,title,category:"View",action:id});
+      return globalThis.WaffleKeymap?.registerCommand?.({id:"camera:"+id,title,category:"View",action:id,needs});
     };
     command("camera-zoom-selection","Zoom to selected object",keyboard=>{
       const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
       const box=item?globalThis.WaffleNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.WaffleCanvasInput?.documentHit(H.doc())?.box;
       if(box) globalThis.WaffleCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
-    });
+    },"shown");
     for(const [id,title,step] of [["left","Rotate view anticlockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
       command("camera-turn-"+id,title,()=>{const v=H.view();takeCamera(v);v.rotate(step?step*Math.PI/12:-(v.camera().rotation||0));H.redraw();});
     }

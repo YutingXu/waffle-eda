@@ -342,7 +342,9 @@
   },
   {
    "action": "arrange-rect",
-   "commands": [],
+   "commands": [
+    "arrange-rect"
+   ],
    "labels": [
     "Arrange within rectangle"
    ],
@@ -351,7 +353,8 @@
    ],
    "reason": "two corner clicks on the canvas; headless placement in a region is propose_placement constraints.region.",
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -537,7 +540,6 @@
    "reason": "edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators.",
    "sources": [
     "packages/annotate/pcb-annotate.js menuItem",
-    "packages/annotate/pcb-annotate.js registerCommand",
     "lazy.js"
    ],
    "status": "interactive"
@@ -716,7 +718,7 @@
    ],
    "menus": [],
    "sources": [
-    "packages/pcb-routing/bus-route.js"
+    "lazy.js"
    ],
    "status": "tool",
    "target": "route_bus"
@@ -1293,36 +1295,6 @@
    ],
    "status": "tool",
    "target": "diff_designs"
-  },
-  {
-   "action": "channels:repeat",
-   "commands": [
-    "channels:repeat"
-   ],
-   "labels": [
-    "Repeat selection as channels\u2026"
-   ],
-   "menus": [],
-   "reason": "repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators.",
-   "sources": [
-    "packages/schematic-authoring/channels.js registerCommand"
-   ],
-   "status": "interactive"
-  },
-  {
-   "action": "channels:toggle-collapse",
-   "commands": [
-    "channels:toggle-collapse"
-   ],
-   "labels": [
-    "Stack or expand channels"
-   ],
-   "menus": [],
-   "reason": "collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel.",
-   "sources": [
-    "packages/schematic-authoring/channels.js registerCommand"
-   ],
-   "status": "interactive"
   },
   {
    "action": "cheatsheet",
@@ -2608,6 +2580,17 @@
    ],
    "status": "tool",
    "target": "edit_drawing"
+  },
+  {
+   "action": "drawing-only",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
+   "sources": [
+    "shell/workbench/editor.js executeKey"
+   ],
+   "status": "interactive"
   },
   {
    "action": "drawing-section",
@@ -5419,7 +5402,7 @@
     "index.html",
     "packages/library/library-panel.js registerAction",
     "packages/library/library-workspace.js registerAction",
-    "packages/library/library-panel.js"
+    "lazy.js"
    ],
    "status": "tool",
    "target": "list_library"
@@ -5704,8 +5687,7 @@
     "mirror-x"
    ],
    "labels": [
-    "Mirror horizontally",
-    "Mirror horizontally (X)"
+    "Mirror horizontally"
    ],
    "menus": [
     "edit"
@@ -5723,8 +5705,7 @@
     "mirror-y"
    ],
    "labels": [
-    "Mirror vertically",
-    "Mirror vertically (Y)"
+    "Mirror vertically"
    ],
    "menus": [
     "edit"
@@ -6204,7 +6185,6 @@
    "reason": "renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints.",
    "sources": [
     "packages/annotate/pcb-annotate.js menuItem",
-    "packages/annotate/pcb-annotate.js registerCommand",
     "lazy.js"
    ],
    "status": "interactive"
@@ -7097,16 +7077,20 @@
   },
   {
    "action": "repour-selected",
-   "commands": [],
+   "commands": [
+    "repour-selected"
+   ],
    "labels": [
-    "Polygon pours \u2192 Repour selected"
+    "Polygon pours \u2192 Repour selected",
+    "Repour selected polygons"
    ],
    "menus": [
     "tools"
    ],
    "sources": [
     "packages/pcb-pours/polygon-pour.js menuItem",
-    "packages/pcb-pours/polygon-pour.js registerAction"
+    "packages/pcb-pours/polygon-pour.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "pour_polygons"
@@ -8871,12 +8855,17 @@
   },
   {
    "action": "sch-toggle-channel-collapse",
-   "commands": [],
-   "labels": [],
+   "commands": [
+    "channels:toggle-collapse"
+   ],
+   "labels": [
+    "Stack or expand channels"
+   ],
    "menus": [],
    "reason": "collapses or expands a channel group's stacked view in the editor; the stack only hides the copies from view and picking, so headless reads see every channel.",
    "sources": [
-    "packages/schematic-authoring/channels.js registerAction"
+    "packages/schematic-authoring/channels.js registerAction",
+    "lazy.js"
    ],
    "status": "interactive"
   },
@@ -10287,8 +10276,7 @@
     "swap-variant-pick"
    ],
    "labels": [
-    "Change footprint\u2026",
-    "Choose footprint variant\u2026"
+    "Change footprint\u2026"
    ],
    "menus": [
     "edit"
@@ -11505,9 +11493,9 @@
  "summary": {
   "command": 138,
   "headless": 317,
-  "interactive": 346,
+  "interactive": 345,
   "missing": 0,
   "tool": 179,
-  "total": 663
+  "total": 662
  }
 }

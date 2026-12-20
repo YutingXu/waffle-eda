@@ -233,11 +233,11 @@ globalThis.WaffleAltiumKeys = (() => {
     for (;;) {
       const p = await host.pickPoint(n ? "Deleted " + n + ". Click the next object to delete; Escape or right-click ends." : "Delete: click the objects to delete. Escape or right-click ends.");
       if (!p) {if (n) host.info("Deleted " + n + " object" + (n === 1 ? "" : "s") + ". Undo restores them."); return n;}
-      const hit = host.hitAt(raw(p));
-      if (!hit || !host.selectableItems().includes(hit)) continue;
+      const ids = host.picked(host.pickAt(raw(p)));
+      if (!ids.length) continue;
       const before = host.doc().items.length;
-      host.select([hit.id]); host.act("delete");
-      if (host.doc().items.length < before) n++;
+      host.select(ids); host.act("delete");
+      n += before - host.doc().items.length;
     }
   }
   async function areaSelect(outside) {
@@ -246,15 +246,11 @@ globalThis.WaffleAltiumKeys = (() => {
     const b = await host.pickPoint("Click the opposite corner.", {from:a});
     if (!b) return;
     const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-    let ids;
-    if (!outside) ids = host.enclosed(box).map(i => i.id);
-    else {
-      const d = host.doc(), defs = host.defs();
-      ids = host.selectableItems().filter(i => {
-        const bb = A().bounds(A().itemPoints(i, defs.get(i.def), d.kind));
-        return bb && (bb[2] < box[0] || bb[0] > box[2] || bb[3] < box[1] || bb[1] > box[3]);
-      }).map(i => i.id);
-    }
+    const d = host.doc(), defs = host.defs();
+    const ids = host.picked(outside ? host.selectableItems().filter(i => {
+      const bb = A().bounds(A().itemPoints(i, defs.get(i.def), d.kind));
+      return bb && (bb[2] < box[0] || bb[0] > box[2] || bb[3] < box[1] || bb[1] > box[3]);
+    }) : host.enclosed(box));
     host.select(ids);
     host.info(ids.length + " object" + (ids.length === 1 ? "" : "s") + " selected " + (outside ? "outside" : "inside") + " the area.");
   }
@@ -263,8 +259,9 @@ globalThis.WaffleAltiumKeys = (() => {
     if (d.kind !== "pcb") {host.info("Un-Route works on a board layout."); return;}
     if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (host.doc() !== d) return;}
     let ids = sel(), point = null;
-    const need = {connection:i => routed(i), component:i => i.kind === "part", room:() => true}[scope];
-    if (need && !d.items.some(i => ids.includes(i.id) && need(i))) {
+    const need = {connection:() => d.items.some(i => ids.includes(i.id) && routed(i)), component:() => d.items.some(i => ids.includes(i.id) && i.kind === "part"),
+      room:() => !globalThis.WaffleRooms || WaffleRooms.roomFor(d, {selection:ids})}[scope];
+    if (need && !need()) {
       const p = await host.pickPoint({connection:"Un-Route Connection: click a track or via of the connection.", component:"Un-Route Component: click a component.",
         room:"Un-Route Room: click inside the room."}[scope] + " Escape cancels.");
       if (!p) return;
@@ -322,15 +319,14 @@ globalThis.WaffleAltiumKeys = (() => {
   async function stickyMove(sel, detach = sel) {
     const d = host.doc();
     if (d.kind === "panel") return;
-    if (sel && !host.selection().length) {host.info("Select the objects to move first."); return;}
     const ids = host.selection();
     const p = await host.pickPoint(sel ? (detach && d.kind === "schematic" ? "Move without wires: click the reference point." : "Move Selection: click the reference point.") : "Drag: click the object to drag."); if (!p) return;
     let item;
     if (sel) {host.select(ids); item = host.doc().items.find(i => ids.includes(i.id));}
     else {
-      item = host.hitAt(raw(p)); if (item && !host.selectableItems().includes(item)) item = null;
-      if (!item) {host.info("Nothing to drag there."); return;}
-      if (!host.selection().includes(item.id)) host.select([item.id], item.id);
+      item = host.pickAt(raw(p)); const ids = host.picked(item);
+      if (!ids.length) {host.info("Nothing to drag there."); return;}
+      if (!host.selection().includes(item.id)) host.select(ids, item.id);
     }
     if (!item) return;
     const isDetach = d.kind === "schematic" && !!detach;
@@ -339,8 +335,7 @@ globalThis.WaffleAltiumKeys = (() => {
   }
   // Double-click a board object: select it and edit it in the Properties panel.
   function boardProperties() {
-    const p = host.pointer(); let hit = p && host.hitAt(p);
-    if (hit && !host.selectableItems().includes(hit)) hit = null;
+    const p = host.pointer(), hit = p && host.pickAt(p);
     if (!hit) return;
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select([hit.id], hit.id);
@@ -388,7 +383,7 @@ globalThis.WaffleAltiumKeys = (() => {
   function closeMenu(refocus = true) {if (!menu) return; const m = menu; menu = null; m.remove(); if (refocus) host?.canvas()?.focus();}
   function chooser(kind) {
     const R = host.routeTool?.();
-    if (!R) {host.info("Shift+W and Shift+V choose a track width or via size while routing."); return;}
+    if (!R) {host.info("Start a route to choose its track width or via size."); return;}
     const ps = R.presets();
     if (!ps) {host.info("This routing mode has no presets."); return;}
     const U = A().units, unit = host.units(), f = v => U.format(v, unit);

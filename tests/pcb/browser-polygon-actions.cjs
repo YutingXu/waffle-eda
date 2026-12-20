@@ -166,14 +166,19 @@ module.exports = async function run(browser) {
     await page.keyboard.press("Escape");
     await ctxMenu.waitFor({state: "hidden"});
 
-    // Unselected pour context menu when a non-polygon item (via v1) is selected:
-    // Subtract must be enabled and Slice must seed sliceIds = [ctxTarget] rather than slicing all pours.
-    await page.evaluate(() => {
-      const H = WaffleNavHost, d = H.doc();
-      H.select(["v1"], "v1");
-      const p2 = d.items.find(i => i.id === "p2");
-      WaffleContextMenu.open(H, 200, 200, {hit: {item: p2, doc: d, point: [35, 15]}});
-    });
+    // Right-clicking a pour while only via v1 is selected picks the pour:
+    // Subtract must be enabled and Slice must seed sliceIds = [p2] rather than slicing all pours.
+    const rightClickP2 = async () => {
+      const at = await page.evaluate(() => {
+        const H = WaffleNavHost, v = H.view(), box = H.canvas().getBoundingClientRect();
+        H.select(["v1"], "v1");
+        v.restoreCamera({...v.camera(), cx: 35, cy: 15}); H.redraw();
+        const p2 = H.doc().items.find(i => i.id === "p2"), [a, b] = p2.points, p = v.worldToScreen([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+        return [box.left + p[0], box.top + p[1]];
+      });
+      await page.mouse.click(...at, {button: "right"});
+    };
+    await rightClickP2();
     await ctxMenu.waitFor({state: "visible"});
     const unselState = await page.evaluate(() => {
       const m = document.querySelector(".nav-menu[role=menu]");
@@ -181,7 +186,7 @@ module.exports = async function run(browser) {
       const slcBtn = m.querySelector('[data-menu-action="polygon-slice"]');
       return {subDisabled: subBtn?.disabled, slcDisabled: slcBtn?.disabled};
     });
-    assert.deepEqual(unselState, {subDisabled: false, slcDisabled: false}, "Subtract & Slice enabled on unselected pour even with via selected");
+    assert.deepEqual(unselState, {subDisabled: false, slcDisabled: false}, "Subtract & Slice enabled on a right-clicked pour even with a via selected");
     await ctxMenu.locator('[data-menu-action="polygon-slice"]').click();
     await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "polygon-slice");
     const seededSliceIds = await page.evaluate(() => WafflePCBDraw.session.sliceIds);
@@ -190,12 +195,7 @@ module.exports = async function run(browser) {
     await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
 
     // Subtract from context menu on unselected pour with via selected -> enters pick-point targeting p2!
-    await page.evaluate(() => {
-      const H = WaffleNavHost, d = H.doc();
-      H.select(["v1"], "v1");
-      const p2 = d.items.find(i => i.id === "p2");
-      WaffleContextMenu.open(H, 200, 200, {hit: {item: p2, doc: d, point: [35, 15]}});
-    });
+    await rightClickP2();
     await ctxMenu.waitFor({state: "visible"});
     await ctxMenu.locator('[data-menu-action="polygon-subtract"]').click();
     await page.waitForFunction(() => WaffleNavHost.tool() === "pick-point");
