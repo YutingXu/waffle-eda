@@ -15,18 +15,24 @@ extension Harness {
         // the page leaves its opening state and says why in a dialog, and the next Finder open uses this window.
         // The folder can be searched (its manifest reads) but not listed, so the folder itself fails to open.
         let refused = work.appendingPathComponent("refused",isDirectory:true)
-        try? fm.createDirectory(at:refused,withIntermediateDirectories:true)
-        try? fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path)
-        try! Data("{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p0\",\"name\":\"Refused\"}\n".utf8)
-            .write(to:refused.appendingPathComponent("Refused.waffle"))
+        let manifest = refused.appendingPathComponent("Refused.waffle")
+        do { try await prepareProject(manifest) }
+        catch { log(false,"prepared a project for a Finder retry",error); return }
         try! fm.setAttributes([.posixPermissions:0o100],ofItemAtPath:refused.path)
-        d.application(NSApp,openFiles:[refused.appendingPathComponent("Refused.waffle").path])
-        let explained = await until(12) { await self.truthy("""
-            return !globalThis.__waffleOpeningProject && WaffleNavHost.isStarter() &&
-                [...document.querySelectorAll('dialog[open]')].some(d => /Couldn’t open this file/.test(d.textContent) && /project folder/.test(d.textContent));
-            """) }
-        if !explained { note("Refused state " + String(describing:await js("return {opening:globalThis.__waffleOpeningProject,status:document.getElementById('status')?.textContent,dialog:[...document.querySelectorAll('dialog[open]')].map(d=>d.textContent.slice(0,140))}"))) }
-        log(explained,"a refused Finder open ends the page's opening state and shows why")
+        defer { try? fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path) }
+        let reason = """
+            const reason = [...document.querySelectorAll('dialog[open]')].find(d =>
+                d.textContent.includes('Couldn’t open this file') && d.textContent.includes('project folder'));
+            """
+        let explained = reason + "return !!reason && !globalThis.__waffleOpeningProject && WaffleNavHost.isStarter();"
+        let state = """
+            return {opening:globalThis.__waffleOpeningProject,starter:WaffleNavHost.isStarter(),
+                    status:document.getElementById('status')?.textContent,
+                    dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.textContent.slice(0,140))};
+            """
+        d.application(NSApp,openFiles:[manifest.path])
+        let ended = await until(12) { await self.truthy(explained) }
+        log(ended,"a refused Finder open ends the page's opening state and shows why",ended ? nil : await js(state))
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
         let good = folder.appendingPathComponent("Current.waffle")
         let sheet = folder.appendingPathComponent("Power.wsch")
@@ -37,7 +43,7 @@ extension Harness {
         // own: the refusal replies first (its dialog), and only then does the host issue the queued Open.
         // The folder queue is held so the refusal cannot land before the document is queued.
         d.folderQueue.suspend()
-        d.application(NSApp,openFiles:[refused.appendingPathComponent("Refused.waffle").path])
+        d.application(NSApp,openFiles:[manifest.path])
         let reading = await until(8) { self.d.incoming.isEmpty }
         d.application(NSApp,openFiles:[sheet.path])
         let queued = reading && d.incoming.map(canon) == [canon(sheet)]
@@ -45,27 +51,40 @@ extension Harness {
         log(queued,"a Finder document waits behind an open the host is still reading")
         let followed = await until(15) {
             guard self.d.visibleFolder?.manifest.path == canon(good) else { return false }
-            return await self.truthy("""
-                return !globalThis.__waffleOpeningProject && WaffleNavHost.doc().id === 's1' &&
-                    [...document.querySelectorAll('dialog[open]')].some(d => /Couldn’t open this file/.test(d.textContent) && /project folder/.test(d.textContent));
-                """) }
-        if !followed { note("Queued state " + String(describing:await js("return {opening:globalThis.__waffleOpeningProject,starter:WaffleNavHost.isStarter(),status:document.getElementById('status')?.textContent,dialog:[...document.querySelectorAll('dialog[open]')].map(d=>d.textContent.slice(0,140))}"))) }
-        log(followed,"after the refusal's reason is shown, the queued document opens in this window without another Open")
-        try? fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path)
+            return await self.truthy(reason + "return !!reason && !globalThis.__waffleOpeningProject && WaffleNavHost.doc().id === 's1';")
+        }
+        log(followed,"after the refusal's reason is shown, the queued document opens in this window without another Open",
+            followed ? nil : await js(state))
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
+
+        // The next Finder project starts a new window. Retry that exact URL after access
+        // returns: a stale openingProjectPath would just focus the window (#599).
+        d.application(NSApp,open:[manifest])
+        guard let other = NSApp.windows.compactMap({ $0.delegate as? Desktop }).first(where: { $0 !== d }) else {
+            log(false,"Finder starts a second project window"); return
+        }
+        let page = Harness(other)
+        guard await until(15, { await page.truthy(explained) }) else {
+            log(false,"the launch refusal releases the second window and explains why",await page.js(state)); return
+        }
+        _ = await page.js(reason + "reason.querySelector('button[data-variant=primary]').click(); return true")
+        let home = await until(10) { await page.truthy("return !!document.querySelector('dialog.sp-dialog[open]')") }
+        log(home,"Home resumes after dismissing the launch refusal")
+        try! fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:refused.path)
+        d.application(NSApp,open:[manifest])
+        let retried = await until(15) {
+            guard await page.bound(to: manifest) else { return false }
+            return await page.truthy("""
+                return !globalThis.__waffleOpeningProject && !document.querySelector('dialog[open]') &&
+                    !WaffleNavHost.isStarter() && WaffleNavHost.project().name === 'Refused';
+                """)
+        }
+        log(retried,"Finder retries the refused manifest in that window with a working folder grant",retried ? nil : await page.js(state))
         d.application(NSApp,openFiles:[good.path])
         let current = await until(12) {
-            for editor in NSApp.windows.compactMap({ $0.delegate as? Desktop }) where editor.visibleFolder?.manifest.path == canon(good) {
-                if await Harness(editor).truthy("return !!WaffleHost.folderGitGrant && WaffleNavHost.project().name==='Current' && WaffleNavHost.doc().id==='s1'") { return true }
-            }
-            return false
+            guard await self.bound(to: good) else { return false }
+            return await self.truthy("return WaffleNavHost.project().name==='Current' && WaffleNavHost.doc().id==='s1'")
         }
-        if !current {
-            for editor in NSApp.windows.compactMap({ $0.delegate as? Desktop }) {
-                self.note("Open state " + String(describing:await Harness(editor).js("return {grant:!!globalThis.WaffleHost?.folderGitGrant,name:globalThis.WaffleNavHost?.project().name,doc:globalThis.WaffleNavHost?.doc()?.id,status:document.getElementById('status')?.textContent,dialog:[...document.querySelectorAll('dialog[open]')].map(d=>d.textContent.slice(0,140))}")))
-            }
-        }
-        log(current,"Finder opens the declared sheet of the current project")
-        log(d.visibleFolder?.manifest.path == canon(good),"after a refused open, the next Finder open still uses this window")
+        log(current,"Finder keeps the first project in its original window")
     }
 }
