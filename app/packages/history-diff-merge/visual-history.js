@@ -107,9 +107,16 @@ globalThis.WaffleVisualHistory = (() => {
       }).catch(e=>{if(active())host.info(e.message);});
     }
     const sameFile=s=>!s?.fileSession || s.fileSession===host.fileSession?.();
-    function apply(keepLine){
+    async function apply(keepLine){
       if(!chosen?.plan||chosen.commit||chosen.origin!==host.project()||session!==host.fileSession?.()||!sameFile(chosen.state))return;
       const selected=chosen;
+      // A restore that brings back a released revision seals Undo when it applies: said before, in its own confirmation.
+      const sealing=G.WaffleHistoryEdits.releasesAdded(host.project(),selected.plan);
+      if(sealing.length){
+        const warning=(await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing);
+        if(!await G.WaffleShell.confirm(warning,{title:keepLine?"Fork from this step?":"Restore this step?",confirmLabel:keepLine?"Fork":"Restore"}))return;
+        if(selected!==chosen||selected.origin!==host.project())return;
+      }
       const r=G.WaffleHistoryEdits.reviewedRestore(host,U(),{keep:!!keepLine,markFirst:true,project:host.project(),mark:{fileSession:session,current:host.currentId()},baseline:selected.baseline,read:selected.readState,plan:selected.plan,label:(keepLine?"Fork from ":"Restore ")+selected.label,anchor:selected.state});
       if(r.failed){host.info(r.failed.message);return;}
       if(r.cancelled){host.info("This history line changed. Select the step again to review it.");clear();return;}

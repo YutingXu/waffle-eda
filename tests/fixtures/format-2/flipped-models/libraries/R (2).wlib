@@ -1,0 +1,5 @@
+{"kind":"library","formatVersion":"2.0","id":"01a29234-4744-730c-9406-7acc60a06b2b","name":"R","requires":[]}
+{"kind":"pad","id":"01a29234-4bfe-7f92-bd06-1d5f9a3ddb93","order":"K","value":{"angle":0,"h":1000000,"layer":"Bottom","number":"1","shape":"rect","w":800000,"x":1000000,"y":0}}
+{"kind":"pad","id":"01a29234-4bfe-7f92-bd06-1d5f9a3ddb94","order":"e","value":{"angle":0,"h":1000000,"layer":"Bottom","number":"2","shape":"rect","w":800000,"x":-1500000,"y":0}}
+{"kind":"shape","id":"01a29234-4bfe-7f92-bd06-1d5f9a3ddb95","order":"V","side":"footprint","value":{"kind":"path","layer":"Bottom silk","points":[[2000000,-1000000],[-2000000,-1000000],[-2000000,1000000]],"width":150000}}
+{"kind":"librarySettings","id":"01a29234-4bfe-7f92-bd06-1d5f9a3ddb96","value":{"footprint":{"model3d":{"file":"pin1.step","model":{"byteLength":6380,"mediaType":"model/step","sha256":"60acef43b163afdf0a4e79f33533bd5750ccd4db83711b4acdbeb6e92d68c001"},"offset":[0,0,0],"rotation":[0,0,0]},"name":"R","pads":[],"shapes":[]},"mirrorOf":"01900000-0000-7000-8000-000000000301","mirrorSig":"9264f371","prefix":"R","symbol":{"pins":[],"shapes":[]}}}

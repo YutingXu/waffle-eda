@@ -122,6 +122,15 @@ async function walk(browser, profile, shots) {
     await page.locator(".panel-ask .ui-notice", {hasText:"Undone"}).waitFor();
     assert.equal(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).value, part.id), part.value);
 
+    // A refused suggestion: the answer stays, with the reason.
+    await input.fill("Move it.");
+    await input.press("Enter");
+    const refused = page.locator(".panel-ask .ui-section", {hasText:"Left out."});
+    await refused.waitFor();
+    assert.match(await refused.textContent(), /Suggested change.*The proposed value has the wrong type\./s);
+    assert.match(await page.locator(".panel-ask").textContent(), /R1 sits better further left\./);
+    assert.equal(await page.locator(".panel-ask .ui-notice", {hasText:"could not be sent"}).count(), 0);
+
     // Out of date: the selection changes while the provider works.
     await input.fill("Hold this one too.");
     await input.press("Enter");

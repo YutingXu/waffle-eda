@@ -49,7 +49,13 @@ function storedRoundTrip(storage,revision,readRetained) {
 }
 function readDesign(root, read, revision) {
   if (!revision) return projectFromRecords(root, read, storedProject(read));
-  const release = M.manifest(root).releases.find(r => r.value.notes === revision || r.value.letter === revision);
+  const saved = M.manifest(root), frozen = saved.project.revisions?.find(r => r.letter === revision);
+  if (frozen) { // A board revision: its snapshot is chunks in the packs it names (revisions.js).
+    const chunks = saved.revisionPacksOf[frozen.id].map(ref => M.revisionPackChunks(read(M.assetPath(ref)), ref));
+    const {files, manifestPath} = WaffleRevisions.decode(Object.assign({}, ...chunks), frozen.root);
+    return projectFromRecords(M.parse(files.get(manifestPath)), file => files.get(file), storedProject(read));
+  }
+  const release = saved.releases.find(r => r.value.notes === revision || r.value.letter === revision);
   if (!release) throw Error("No such CAD test revision: " + revision);
   const readVerified = ref => {
     const bytes = read(ref.path || M.assetPath(ref));

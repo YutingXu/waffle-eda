@@ -1323,6 +1323,7 @@ globalThis.WaffleHeadless = (() => {
   // copy only when the command succeeds; plan runs on a scratch copy and counts the changes.
   function editorCommand(a) {
     const C = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js");
+    globalThis.WaffleRevisions?.provideDesignFiles?.(designFiles);
     const kind = C.kind(a.command, a.args);
     if (!kind) fail("Unknown command " + a.command + ".");
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
@@ -1503,6 +1504,38 @@ globalThis.WaffleHeadless = (() => {
     }
     return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
+  // A revision's snapshot is the design as a save would leave it (revisions.js): the saved files with this design's
+  // edits written as folder-save.js plans them, nothing renumbered or rewritten that a save would not touch. Null where
+  // no folder is bound (revisions.js then writes the design as a first save would).
+  const designFiles = p => {
+    const folder = globalThis.WaffleMCPFolder?.saved?.(), Save = globalThis.WaffleMCPFolderSave;
+    if (!folder?.version || !Save?.designFiles || !S.base || folder.version !== S.digest || !folder.files) return null;
+    return Save.designFiles(folder, S.base, p);
+  };
+  // The frozen revisions' chunks the folder reader read on demand (folder-project.js revision_pack) join the session's
+  // project as its saved state, not an edit: the working copy and the saved base share them.
+  function adoptRevisionStore(a) {
+    const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
+    if (!S.base || folder?.version !== S.digest || a.digest !== S.digest) fail("The folder snapshot differs from the current edit base.");
+    const read = folder.revisionStore || {}, away = folder.unavailable || [], R = need("WaffleRevisions", "packages/history-diff-merge/revisions.js");
+    folder.revisionStore = null;
+    for (const p of [S.base, S.work]) if (p) {
+      p.revisionStore = {...read, ...p.revisionStore};
+      const kept = (p.revisionsUnavailable || []).filter(x => !x.id), incomplete = [];
+      // A revision whose packs do not hold every chunk it needs is unavailable too, never a refused save.
+      for (const r of p.revisions || []) {
+        if (away.some(x => x.id === r.id)) continue;
+        try { R.reach(p.revisionStore, r.root, new Set(), true); }
+        catch { incomplete.push({id: r.id, letter: r.letter, reason: "its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); continue; }
+        // A snapshot that needs a newer reader is listed as unavailable, not found out on use.
+        const newer = R.snapshotReadable(p.revisionStore, r.root);
+        if (newer) incomplete.push({id: r.id, letter: r.letter, reason: newer});
+      }
+      if (kept.length || away.length || incomplete.length) p.revisionsUnavailable = [...kept, ...away, ...incomplete];
+    }
+    S.baseCache.clear(); touched();
+    return {chunks: Object.keys(S.base.revisionStore).length};
+  }
   function commit(a) {
     if (!S.work) fail("There are no changes to keep.");
     S.base = S.work; S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
@@ -1536,7 +1569,7 @@ globalThis.WaffleHeadless = (() => {
     if (a.write) {
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
       Waffle.locks.automatic("checked");
-      P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, i, props) => Waffle.transformPart(d, i, defs.get(i.def), props)});
+      P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
       S.work = copy; touched(); return {};
     }
     let total, items;
@@ -1895,7 +1928,7 @@ globalThis.WaffleHeadless = (() => {
     route, autoroute, fanout, replicate_layout: replicateLayout, extract_layout_block: extractLayoutBlock, transplant_layout_block: transplantLayoutBlock, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
     ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
-    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
+    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
   let nextCalculation=0;

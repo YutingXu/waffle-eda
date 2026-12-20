@@ -68,5 +68,15 @@
     "directory": "auto-junctions",
     "manifest": "Auto Junctions.waffle",
     "sha256": "3730aed42ef2200d724e46c9b7398109f89e082695c27aa93dd84107dd38dfe3"
+  },
+  {
+    "directory": "revisions",
+    "manifest": "Revisions.waffle",
+    "sha256": "7f627efa6384719381e557101640a318b6ce8d5c12c9fffd7eaea9512f58e850"
+  },
+  {
+    "directory": "flipped-models",
+    "manifest": "Flipped Models.waffle",
+    "sha256": "d7452229cd552120301b6215a0d4b7e4d5a7e53464b8c82a97169e103cb50cc8"
   }
 ]

@@ -104,12 +104,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     delete item.sourceLink;
   }
 
-  function cleanDef(def) {
-    const copy = A().clone(def);
-    delete copy.mirrorOf;
-    delete copy.mirrorSig;
-    return copy;
-  }
+  const cleanDef = (def, defs) => A().clone(A().pcbMirror.standalone(def, defs));
 
   // ------------------------------------------------------------------ stackup snapshot
   function captureStackup(doc, defs) {
@@ -370,7 +365,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       if (!usedDefs.has(defId)) {
         const def = defs.get(defId);
         if (def) {
-          const copy = cleanDef(def);
+          const copy = cleanDef(def, defs);
           copy.id = "sch-def-" + (usedDefs.size + 1);
           usedDefs.set(defId, copy);
         }
@@ -711,7 +706,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         const origDef = defs.get(src.def);
         if (!Waffle.placedFootprint(defs, src, doc)) fail("Component " + src.ref + " has no footprint definition.");
         if (!defMap.has(origDef.id)) {
-          const defCopy = cleanDef(origDef);
+          const defCopy = cleanDef(origDef, defs);
           defCopy.id = "blk-def-" + (libOut.length + 1);
           if (origDef.mirrorOf) defCopy._wasMirrored = true;
           collectBlobs(origDef);
@@ -720,6 +715,10 @@ globalThis.WaffleLayoutTransplant = (() => {
           libOut.push(defCopy);
         }
         copy.def = defMap.get(origDef.id);
+        if (copy.model3d) {
+          const {offset, rotation} = A().pcbMirror.modelOn(src, origDef, origDef.model3d || A().resolveFootprint(origDef, src)?.model3d, defs);
+          Object.assign(copy.model3d, {offset, rotation});
+        }
         delete copy.link;
         counts.parts++;
         layersUsed.add(copy.layer === "Bottom" ? "Bottom" : "Top");

@@ -5,7 +5,7 @@
 // against the live project, and a proposal that would leave an invalid project changes nothing.
 //   scripts/test-jsc.sh security-proposals        or      node tests/automation/security-proposals.cjs
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "proposal", "atrium-api", "ai"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "proposal", "atrium-api", "ai"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, P = WaffleProposal;
 const base = WaffleParts.example(), board = base.documents.find(d => d.kind === "pcb"), sheet = base.documents.find(d => d.kind === "schematic");
 const track = board.items.find(i => i.kind === "track"), part = sheet.items.find(i => i.kind === "part");

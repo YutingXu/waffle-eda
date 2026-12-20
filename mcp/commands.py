@@ -29,10 +29,7 @@ def _mod(name, *deps, optional=True):
 
 
 MODULES.update({
-    "auto-wire": _mod("packages/schematic-authoring/auto-wire", "model", "sch-objects"),
     "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "pcb-edit", "teardrops"),
-    "sch-harness": _mod("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy"),
-    "sch-place": _mod("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
@@ -57,7 +54,7 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit", "pcb-draw"),  # sync-placement
-    "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
+    "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", "format-2-model", "format-2-upgrades", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -209,11 +206,11 @@ COMMANDS = {
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
                            "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
                            "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
-                           "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
+                           "On a sheet attached wires follow, and nothing changes if a net would. Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
                            "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
                            "show_ref shows or hides the designator. Does not move, turn or flip locked parts or change their texts' places unless include_locked is true. "
                            "A schematic part moved off the sheet grid stays at the exact mm given, with a warning naming its off-grid pins.",
-                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc"),
+                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc", "sch-place"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
@@ -262,8 +259,7 @@ COMMANDS = {
                         "frozen revision (its design replaces the working one; a draft is replaced only with replace_draft).", "edit", (),
                         dict({"from": S(80, description="Revision letter or ID to start from; omitted: the working design.")}, letter=S(8), notes=S(4000), replace_draft=BOOL),
                         allows_locked_revision=True, group="revisions and variants"),
-    "release_revision": cmd("Release the working revision: refused for now (read_only_revision in plan, proposal and write), as a folder project cannot "
-                            "save a frozen revision yet. It runs the job set's checks (DRC, ERC, BOM, variants), refuses on a failed check without an override, "
+    "release_revision": cmd("Release the working revision. It runs the job set's checks (DRC, ERC, BOM, variants), refuses on a failed check without an override, "
                             "then freezes the design as a read-only snapshot (stored content-addressed in the project). Its outputs come from the release tool "
                             "with the arguments returned under outputs (output_dir <project>-outputs/<rev>).", "edit", ("release",),
                             dict(notes=S(4000), job=S(80, description="Output job set whose checks gate the release (default: the first saved one, else Generic fab + assembly)."),
@@ -271,8 +267,7 @@ COMMANDS = {
                                  overrides={"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": False, "required": ["check", "reason"],
                                             "properties": {"check": {"enum": ["drc", "erc", "bom", "variants", "outputs"]}, "reason": S(500, minLength=3)}}}),
                             allows_locked_revision=True, group="revisions and variants"),
-    "set_revision_status": cmd("Mark a frozen revision obsolete or released again: refused for now (read_only_revision), as a folder project cannot save "
-                               "a frozen revision yet. Its snapshot never changes.", "edit", (),
+    "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                allows_locked_revision=True, group="revisions and variants"),
     "variant_edit": cmd("Edit assembly variants (Variant Management): create, rename or delete a variant, or set parts in one: fitted true/false, an "
@@ -917,6 +912,11 @@ def tool_named(automation, tool, a):
             raise ValueError('steps[%d].tool "%s" is a command, not a tool: give it as {"tool": "run_command", "args": {"command": "%s", "args": {...}}}.' % (i, name, name))
 
 
+# Commands that read or freeze a frozen revision's chunks, which a folder project reads on demand (automation.revision_store),
+# with the argument that makes them do so (None: always).
+REVISION_READERS = {"compare_revisions": None, "release_revision": None, "new_revision": "from", "variant_bom": "revision"}
+
+
 def run_command(automation, a):
     from automation import refused, validate
     name, args = a["command"], a.get("args", {})
@@ -962,9 +962,14 @@ def run_command(automation, a):
             return dict(saved, command=name, document_id=head["details"]["document_id"], entities=head["details"]["entities"],
                         output_dir=str(folder), file_revision=automation.server.digest, report=head["report"], untrusted_design_text=True)
     plan = mode == "plan" and spec["kind"] == "edit"
+    extra = ()
+    if name in REVISION_READERS and (REVISION_READERS[name] is None or js_args.get(REVISION_READERS[name])):
+        automation.revision_store()
+        # A snapshot is written and read with the folder writer and reader, copper certification included.
+        extra = ("format-2-models", "translator-provenance", "polygon-pour", "folder-save-mcp")
     try:
         head, body = automation.js("command", {"command": name, "args": js_args, "plan": plan},
-                                   modules=spec["modules"] + (WHERE_MODULES if uses_where(js_args) else ()) + (("folder-save-mcp",) if plan else ()))
+                                   modules=spec["modules"] + extra + (WHERE_MODULES if uses_where(js_args) else ()) + (("folder-save-mcp",) if plan else ()))
     except ValueError as error:
         if "time limit" in str(error) or "memory limit" in str(error):
             raise

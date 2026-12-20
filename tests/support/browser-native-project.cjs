@@ -29,7 +29,14 @@ async function saveFirstProjectZIP(page) {
     .getByRole("button",{name:"Save as Waffle project…",exact:true}).click();
   const portable = page.getByRole("button",{name:"Download ZIP",exact:true});
   await portable.waitFor();
-  const [download] = await Promise.all([page.waitForEvent("download"),portable.click()]);
+  return downloadedZIP(page, () => portable.click());
+}
+
+// A project opened from a ZIP is saved to one without a question.
+const saveProjectZIP = page => downloadedZIP(page, () => page.getByRole("button",{name:"Save",exact:true}).click());
+
+async function downloadedZIP(page, save) {
+  const [download] = await Promise.all([page.waitForEvent("download"),save()]);
   const name = download.suggestedFilename();
   assert.match(name,/\.zip$/);
   assert.equal(await download.failure(),null);
@@ -43,4 +50,4 @@ async function readProjectZIP(bytes) {
   return {manifest:WaffleFormat2Model.parse(files.get(manifest)),files};
 }
 
-module.exports = {projectZIP,openProjectZIP,saveFirstProjectZIP,readProjectZIP};
+module.exports = {projectZIP,openProjectZIP,saveFirstProjectZIP,saveProjectZIP,readProjectZIP};

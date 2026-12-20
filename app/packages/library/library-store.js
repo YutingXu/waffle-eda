@@ -371,7 +371,7 @@ globalThis.WaffleLibraryStore = (() => {
   }
 
   // ------------------------------------------------------------------ content hashes
-  const SKIP = new Set(["id", "libraryRef", "mirrorOf", "mirrorSig", "rev", "sourceName"]);
+  const SKIP = new Set(["id", "libraryRef", "mirrorOf", "mirrorSig", "modelTurned", "rev", "sourceName"]);
   // The def as compared: provenance left out, each 3D model as its SHA-256.
   function normalised(def) {
     const out = {};

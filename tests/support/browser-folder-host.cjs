@@ -30,6 +30,7 @@ function snapshot(dir) {
 function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
   const grants = new Map();
   let picked = null, create = null, seq = 0, held = null;
+  const staged = new Map();
   const offer = manifest => {
     const grant = "grant-" + grants.size;
     grants.set(grant, manifest);
@@ -45,6 +46,18 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
         fs.mkdirSync(path.dirname(manifest), {recursive: true});
         return offer(manifest);
       }
+      // Attachments a page stages (a pasted image): held by token until a commit writes one or the page drops it.
+      case "stage": {
+        const bytes = Buffer.from(q.data, "base64"), assetToken = "staged-" + (++seq);
+        staged.set(assetToken, bytes);
+        return {assetToken, ownerId: q.ownerId, assetRef: {sha256: sha(bytes), mediaType: q.mediaType, byteLength: bytes.length}};
+      }
+      case "drop": staged.delete(q.assetToken); return true;
+      case "readAsset": {
+        const bytes = q.assetToken ? staged.get(q.assetToken) : fs.readFileSync(member(q.grant, "assets/" + q.assetRef.sha256));
+        const cut = bytes.subarray(q.offset || 0, (q.offset || 0) + (q.length ?? bytes.length));
+        return {data: cut.toString("base64"), offset: q.offset || 0, length: cut.length, eof: (q.offset || 0) + cut.length === bytes.length};
+      }
       case "read": if (held && q.paths.includes(held.path)) { held.waiting = true; await held.done; }
         return {files: q.paths.flatMap(file => {
         const f = member(q.grant, file);
@@ -59,7 +72,8 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
           assert.equal(item.expected, was ? sha(was) : null, "the app's base for " + item.path + " is the file on disk");
           if (item.remove) { fs.unlinkSync(f); continue; }
           let next;
-          if (item.text != null) next = Buffer.from(item.text);
+          if (item.assetToken) { next = staged.get(item.assetToken); assert.ok(next, "a staged attachment is held for " + item.path); }
+          else if (item.text != null) next = Buffer.from(item.text);
           else if (item.data != null) next = Buffer.from(item.data, "base64");
           else {
             let at = 0; const pieces = [];
@@ -85,6 +99,11 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
         folderRead: q => call("read", q), folderCommit: q => call("commit", q),
         folderReadLease: async q => ({lease: q.grant + "/lease"}), folderRelease: async () => true,
         folderAdopt: async () => true, folderClose: async () => true, folderLocalState: async () => ({}),
+        folderReadAsset: q => call("readAsset", q), folderDropAsset: q => call("drop", q),
+        notebookTransfer: async ({grant, ownerId, file, mediaType}) => {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          return call("stage", {grant, ownerId, mediaType, data: btoa(String.fromCharCode(...bytes))});
+        },
         setDirty() {}, finishedOpening() {}, markOpened() {}, clearProjectPath() {}};
     });
     await page.goto(url);

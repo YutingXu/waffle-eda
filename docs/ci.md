@@ -50,7 +50,7 @@ WAFFLE_UPDATE_KEY=<the update signing key> python3 scripts/release-manifest.py s
 python3 scripts/release-manifest.py verify dist/preview-<version>/waffle-release.json
 ```
 
-`verify` checks the signature with the `PUBLIC_KEY` committed in `app/shell/workbench/update-check.js`, under the same rules as the app and the three hosts. Upload to the release tagged `v<version>` in that repository: the disk image and its `.sha256`, the macOS ZIP, the Windows ZIP, the Debian package, `Release-Notes.md` and `SHA256SUMS`, then `waffle-release.json` and `waffle-release.json.sig` last, so the feed never names a file that isn't there yet.
+`verify` checks the signature with the `PUBLIC_KEY` committed in `app/shell/workbench/update-check.js`, under the same rules as the app and the three hosts. `sign`, `verify` and `keygen` need an `openssl` that signs with Ed25519 (OpenSSL 3 or later). They use the first one that can, from `PATH` and then Homebrew, or the one `WAFFLE_OPENSSL` names; macOS's own `/usr/bin/openssl` is LibreSSL and cannot. Upload to the release tagged `v<version>` in that repository: the disk image and its `.sha256`, the macOS ZIP, the Windows ZIP, the Debian package, `Release-Notes.md` and `SHA256SUMS`, then `waffle-release.json` and `waffle-release.json.sig` last, so the feed never names a file that isn't there yet.
 
 ## Release source privacy
 

@@ -3,7 +3,7 @@
 // command set the same thing on the same object, refuse the same things for the same reason, and leave alone
 // what a lock holds. Then what fabrication sees of the edits that once made a wrong board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
+for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "auto-wire", "edit-selection", "sch-place", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
   "erc", "legacy-command-contract", "commands-headless", "zip", "fab-outputs"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, E = WafflePCBEdit, L = WafflePCBList, F = WaffleFindReplace, H = WaffleCommandsHeadless;
@@ -43,7 +43,7 @@ const ITEMS = {
 function scene(name, locked) {
   const p = A.clone(base), {sheet, ...item} = ITEMS[name], d = p.documents.find(x => x.kind === (sheet ? "schematic" : "pcb"));
   const own = {...A.clone(item), id: "own", ...(locked ? {locked: true} : {})}, twin = {...A.clone(item), id: "twin"};
-  if (item.kind === "part") { twin.ref = "R2"; twin.x += 15.24; }
+  if (item.kind === "part") { twin.ref = "R2"; twin.x += 15.24; twin.y += 15.24; }
   d.items.push(own, twin);
   return {p, d, own, twin, defs: new Map(p.library.map(x => [x.id, x]))};
 }
@@ -151,7 +151,7 @@ const TABLE = [
   {on: "part", key: "mirror", value: true, mcp: {mirror: true}, refused: /not mirrored in place/},
   {on: "part", key: "value", value: "2k", list: "value", find: true, mcp: {value: "2k"}, becomes: {value: "2k"}},
   {on: "part", key: "ref", value: "R7", values: true, list: "name", find: true, mcp: {ref: "R7"}, becomes: {ref: "R7"}},
-  {on: "symbol", key: "x", value: 50.8, list: "x", mcp: {x: 50.8}, becomes: {x: 50.8}},
+  {on: "symbol", key: "x", value: 63.5, list: "x", mcp: {x: 63.5}, becomes: {x: 63.5}},
   {on: "symbol", key: "angle", value: 90, list: "rotation", mcp: {angle: 90}, becomes: {angle: 90}},
   {on: "symbol", key: "mirror", value: true, list: "mirrored", typed: "Yes", mcp: {mirror: true}, becomes: {mirror: true}},
   {on: "symbol", key: "ref", value: "R2", list: "name", find: true, mcp: {ref: "R2"}, only: ["Properties", LIST, FIND, MCP, PART_TEXT], refused: /already in use/},

@@ -60,16 +60,12 @@ globalThis.WaffleAI=(()=>{
   }
   function apply(ctx,proposal,select){
     if(proposal?.editor_source)return applyEditorProposal(proposal,ctx.project,select);
-    if(v2(proposal)&&proposal.summary?.command==="butter.ai.draft"&&proposal.ops?.some(op=>op.path?.[0]==="points"))
+    if(v2(proposal)&&proposal.summary?.command==="butter.ai.draft"&&proposal.ops?.some(op=>op.op!=="set"||op.path?.[0]==="points"))
       requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
     return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(Waffle.locks.declared("checked",fn),label,touched,scope),
-      transform:(d,i,props)=>{
-        const WE=globalThis.WaffleWireEdit,beforePolys=WE?.wireSnapshot?.(d,ctx.defs,[i])||[];
-        const moved=Waffle.transformPart(d,i,ctx.defs.get(i.def),props,undefined,{defs:ctx.defs});
-        return WE?.finish?[...moved,...WE.finish(d,ctx.defs,moved,{beforePolys})]:moved;
-      }});
+      transform:(d,poses)=>WafflePCBEdit.placeAll(d,ctx.project,poses,ctx.defs)});
   }
   // One-click MCP setup: the configuration each MCP client expects, where it lives, and how
   // to add it. Waffle never edits another app's files: it copies the text and says where it goes.
@@ -236,6 +232,9 @@ globalThis.WaffleAI=(()=>{
       const total=second?proposal.ops.length:first.length,excluded=new Set();let offset=0;
       const body=[];
       d.querySelector(".ui-dialog-title").textContent="Review proposed edits";
+      // A proposal that releases a revision seals Undo when it applies: said before Apply.
+      const sealing=second?P().releasesAdded(ctx.project,proposal):[];
+      if(sealing.length)body.push(K.notice({tone:"warning",text:(await globalThis.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing)}));
       const ver=second?verificationSummary(proposal):null;
       if(ver){
         const notice=K.notice({tone:ver.tone,title:ver.headline,live:true});
