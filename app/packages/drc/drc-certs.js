@@ -123,22 +123,66 @@ globalThis.WaffleDRCCerts = (() => {
     const NT = () => globalThis.WaffleNetTies;
     let ties = NT()?.drcTies?.(doc, defs) || null;
     const tiePart = i => !!i && !!NT()?.isTiePart?.(i, defs);
-    // ---- uniform grid over feature boxes (local broad phase)
+    // ---- uniform grid over feature boxes (local broad phase). Built as sorted cell keys with each cell's
+    // features, in board order, in one array (KEYS, START, IDS). A feature an edit adds or moves is listed
+    // under its new cells in MORE and stays where it was in the built cells (a visit's box test passes it
+    // over there); the grid is built again once MORE and those moves pass a quarter of it. A huge feature
+    // (more than 65,536 cells) is in EVERY. fn(list, from, to) visits one cell's features.
     let size = Math.max(reach, .05), indexed = false;
-    const cells = new Map(), OFF = 1048576, SPAN = 2097152, key = (x, y) => (x + OFF) * SPAN + (y + OFF), cell = v => Math.floor(v / size);
+    let KEYS = new Float64Array(0), START = new Int32Array(1), IDS = new Int32Array(0), moved = 0;
+    const MORE = new Map(), EVERY = [], OFF = 1048576, SPAN = 2097152, key = (x, y) => (x + OFF) * SPAN + (y + OFF), cell = v => Math.floor(v / size);
+    function builtCell(k) {
+      let lo = 0, hi = KEYS.length - 1;
+      while (lo <= hi) {const mid = (lo + hi) >> 1, v = KEYS[mid]; if (v < k) lo = mid + 1; else if (v > k) hi = mid - 1; else return mid;}
+      return -1;
+    }
     function cellsOf(b, grow, fn) {
       const x0 = cell(b[0] - grow), y0 = cell(b[1] - grow), x1 = cell(b[2] + grow), y1 = cell(b[3] + grow);
-      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 65536) {for (const c of cells.values()) fn(c); return;}
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {const c = cells.get(key(x, y)); if (c) fn(c);}
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 65536) {
+        for (let c = 0; c < KEYS.length; c++) fn(IDS, START[c], START[c + 1]);
+        for (const m of MORE.values()) fn(m, 0, m.length);
+        fn(EVERY, 0, EVERY.length);
+        return;
+      }
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const k = key(x, y), c = builtCell(k), m = MORE.get(k);
+        if (c >= 0) fn(IDS, START[c], START[c + 1]);
+        if (m) fn(m, 0, m.length);
+      }
     }
     function gridEach(f, fn) {
       const b = feats[f].box, x0 = cell(b[0]), y0 = cell(b[1]), x1 = cell(b[2]), y1 = cell(b[3]);
       if ((x1 - x0 + 1) * (y1 - y0 + 1) > 65536) {fn(-1); return;} // huge: kept in the "everywhere" list
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) fn(key(x, y));
     }
-    const EVERY = -1;
-    function gridAdd(f) {gridEach(f, k => {let c = cells.get(k); if (!c) cells.set(k, c = []); c.push(f);});}
-    function gridRemove(f) {gridEach(f, k => {const c = cells.get(k); if (c) {const i = c.indexOf(f); if (i >= 0) {c[i] = c[c.length - 1]; c.pop();}}});}
+    function gridAdd(f) {gridEach(f, k => {if (k === -1) {EVERY.push(f); return;} let m = MORE.get(k); if (!m) MORE.set(k, m = []); m.push(f);});}
+    function gridRemove(f) {
+      const out = (l, k) => {const i = l.indexOf(f); if (i >= 0) {l[i] = l[l.length - 1]; l.pop(); if (k != null && !l.length) MORE.delete(k);}};
+      gridEach(f, k => {if (k === -1) out(EVERY); else {const m = MORE.get(k); if (m) out(m, k);}});
+      moved++;
+    }
+    // The grid over the live features, in board order within each cell.
+    function buildGrid() {
+      let n = 0;
+      EVERY.length = 0; MORE.clear(); moved = 0;
+      for (let f = 0; f < feats.length; f++) if (alive[f]) gridEach(f, k => {if (k === -1) EVERY.push(f); else n++;});
+      const keys = new Float64Array(n), ids = new Int32Array(n);
+      n = 0;
+      for (let f = 0; f < feats.length; f++) if (alive[f]) gridEach(f, k => {if (k !== -1) {keys[n] = k; ids[n++] = f;}});
+      const order = new Uint32Array(n);
+      for (let k = 0; k < n; k++) order[k] = k;
+      order.sort((a, b) => keys[a] - keys[b] || a - b);
+      let cells = 0;
+      for (let k = 0; k < n; k++) if (!k || keys[order[k]] !== keys[order[k - 1]]) cells++;
+      KEYS = new Float64Array(cells); START = new Int32Array(cells + 1); IDS = new Int32Array(n);
+      for (let k = 0, c = -1; k < n; k++) {
+        const at = order[k];
+        if (!k || keys[at] !== keys[order[k - 1]]) {KEYS[++c] = keys[at]; START[c] = k;}
+        IDS[k] = ids[at];
+      }
+      START[cells] = n;
+    }
+    const gridStale = () => MORE.size + moved > Math.max(4096, KEYS.length >> 2);
     // ---- certificates
     function need(a, b) {
       const r = R.clearanceRule(a, b); if (!r) return null;
@@ -180,9 +224,9 @@ globalThis.WaffleDRCCerts = (() => {
       stats.requeries++;
       for (const i of fs) {
         const seen = new Set(), b = feats[i].box;
-        const visit = c => {for (const j of c) if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (featItem[j] === featItem[i] && featOrd[j] < featOrd[i]) continue; if (boxGap(b, feats[j].box) < band) certify(i, j);}};
+        const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (featItem[j] === featItem[i] && featOrd[j] < featOrd[i]) continue; if (boxGap(b, feats[j].box) < band) certify(i, j);}}};
         cellsOf(b, band, visit);
-        const every = cells.get(EVERY); if (every) visit(every);
+        visit(EVERY, 0, EVERY.length);
       }
     }
     function featuresOf(item) {return X.extract({...doc, items: [item]}, defs, {project}).copper;}
@@ -215,16 +259,16 @@ globalThis.WaffleDRCCerts = (() => {
       for (let i = 0; i < feats.length; i += stride) {const b = feats[i].box; sample.push(Math.max(b[2] - b[0], b[3] - b[1]));}
       sample.sort((a, b) => a - b); size = Math.max(sample[Math.floor(sample.length * .75)] || 0, reach, .05);
     }
-    for (let f = 0; f < feats.length; f++) gridAdd(f);
+    buildGrid();
     indexed = true;
     stats.candidates = 0;
     if (CR.length) {
-      const stamp = new Int32Array(feats.length).fill(-1), every = cells.get(EVERY) || [];
+      const stamp = new Int32Array(feats.length).fill(-1);
       for (let k = 0; k < feats.length; k += CHUNK) {
         for (let i = k; i < Math.min(feats.length, k + CHUNK); i++) {
           const b = feats[i].box;
-          const visit = c => {for (const j of c) if (j > i && stamp[j] !== i) {stamp[j] = i; if (boxGap(b, feats[j].box) < band) {stats.candidates++; certify(i, j);}}};
-          cellsOf(b, band, visit); visit(every);
+          const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j > i && stamp[j] !== i) {stamp[j] = i; if (boxGap(b, feats[j].box) < band) {stats.candidates++; certify(i, j);}}}};
+          cellsOf(b, band, visit); visit(EVERY, 0, EVERY.length);
         }
         pause(); yield; resume();
       }
@@ -279,6 +323,7 @@ globalThis.WaffleDRCCerts = (() => {
           if (was || bad(p)) out = null;
         }
       }
+      if (gridStale()) buildGrid();
       return {ms: performance.now() - t, narrow: stats.narrow - was.narrow, rechecked: stats.rechecked - was.rechecked, advanced: stats.advanced - was.advanced, requeries: stats.requeries - was.requeries, resolved: stats.resolved - was.resolved};
     }
     // A rule edit: resolve each stored pair's rule and gap again. Exact distances give the verdict by
