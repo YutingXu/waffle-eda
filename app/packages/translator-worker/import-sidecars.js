@@ -391,13 +391,23 @@ globalThis.WaffleImportSidecars = (() => {
       "Missing or corrupt retained original " + item.name + " (" + item.sha256 + ").");
     return raw(bytes);
   }
+  // An import whose exact values were left out (omitted) has none: no rows, no grid rule, no witness. Every writer
+  // (prepareSteps) and reader (exportProvenance) of an import's exact values takes them from here.
+  function exactOf(entry) {
+    const {files, precision, ...provenance} = entry.provenance || {};
+    if (!entry.omitted) return {provenance, files, precision, lost:false};
+    const {exactGrid, exactWitness, ...rest} = provenance;
+    void exactGrid; void exactWitness;
+    return {provenance:rest, files, precision:undefined, lost:true};
+  }
   function* prepareSteps(entries, {locate,signal} = {}) {
     const refs=[], files=new Map(), originals=new Map(), notes=[], kept=new Set();
     for (const e of entries) {
       signal?.throwIfAborted();
       if (e.adopted === false) continue;
       // An unsaved import's own precision (translator-adapters.js settle) is bound as its residuals.
-      const {files:provided, precision:quantized, ...provenance} = e.provenance || {};
+      const {files:provided, provenance, precision:quantized, lost} = exactOf(e);
+      const exactRows = lost ? [] : e.residuals?.length ? e.residuals : quantized?.rows ?? [];
       if (!provided?.length) continue;
       check(provided.length <= MAX_FILES,"Too many files in retained import.");
       const id = e.scopeId || e.index?.ref.id || entryRefs.get(e) || G.WaffleUUID.next();
@@ -422,7 +432,7 @@ globalThis.WaffleImportSidecars = (() => {
         } else check(old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
       }
       const meta = {kind:"projection",id:"projection",documents:e.documents,names:e.names,report:e.report,provenance,
-        ...(e.binding ? {binding:e.binding} : {}), ...(e.residuals?.length || quantized?.rows.length ? {residuals:e.residuals?.length ? e.residuals : quantized.rows} : {}),
+        ...(e.binding ? {binding:e.binding} : {}), ...(exactRows.length ? {residuals:exactRows} : {}),
         ...(e.ruleRows?.length ? {ruleRows:e.ruleRows} : {}), ...(e.omitted ? {omitted:e.omitted} : {})};
       const compare = cachedCompare(), write = canonicalWriter(compare);
       // The reader's bounds are kept here, so a project never holds an index it cannot read back.
@@ -488,13 +498,13 @@ globalThis.WaffleImportSidecars = (() => {
   }
   function exportProvenance(entry) {
     // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
-    const {precision:quantized,...provenance}=entry.provenance||{};
-    const rows=entry.residuals ?? entry.binding?.residuals ?? quantized?.rows ?? [];
+    const {provenance:exact,files,precision:quantized,lost}=exactOf(entry), provenance=files ? {...exact,files} : exact;
+    const rows=lost ? [] : entry.residuals ?? entry.binding?.residuals ?? quantized?.rows ?? [];
     // Exact values left out at import ride on the group as the note every output repeats (exportNotes).
     const lacking=entry.omitted?.exactValues ? {exactNote:t("import_bindings.exportOmitted",{file:entry.names?.[0] ?? entry.scopeId,
       count:String(entry.omitted.exactValues)}),exactDocuments:entry.documents || []} : {};
     // An import with a source grid has exact values even without rows (format-2-model.js exactValue).
-    if(!rows.length && !provenance.exactGrid)return entry.omitted ? {...entry.provenance,...lacking} : entry.provenance;
+    if(!rows.length && !provenance.exactGrid)return entry.omitted ? {...provenance,...lacking} : entry.provenance;
     return {...provenance,...lacking,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
   }
   // An import record the project opened without, as a group that holds only that note.

@@ -372,28 +372,28 @@ globalThis.WaffleFormat2Model = (() => {
     return (path, quantity, unit, value) => {
       const property = "/" + path.map(part => String(part).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
       // A value the import's source grid gives back needs no row (gridReproduces), only its witness.
-      if (state.grid && gridReproduces(state.grid, {unit, nativeValue: value, ...quantity})) return state.witness.add(owner, id, property, value);
+      if (state.grid && gridReproduces(state.grid, {unit, nativeValue: value, ...quantity})) return state.witness.add(owner, id, recordKind, property, value);
       state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity,
         fingerprint: residualFingerprint(owner, id, property, value)});
     };
   }
-  // The grid rule's witness: for each value the grid gives back, a 64-bit hash of its owner, item id, property and
+  // The grid rule's witness: for each value the grid gives back, a 64-bit hash of its owner, item id, item kind, property and
   // native value (WaffleGeometry.fnvDjb2: FNV-1a and djb2 lanes), grouped by item. At export the rule applies to a
   // field only if the hash of its current value is in its item's set: an edited value, a new or pasted item or a
   // value another build changed keeps its stored value, as a row that no longer matches does. Text: "w1:", the number
   // of values, ":" and the base64 of [u32 items text bytes][items text: owner \t id \n ...][u32 count per item][u32 lane pairs, sorted].
   const WITNESS_LIMIT = 64 * 1048576;
-  const witnessHash = (owner, id, property, value) => G.WaffleGeometry.fnvDjb2(owner + "\0" + id + "\0" + property + "\0" + value);
+  const witnessHash = (owner, id, kind, property, value) => G.WaffleGeometry.fnvDjb2(owner + "\0" + id + "\0" + kind + "\0" + property + "\0" + value);
   function gridWitness() {
     const items = new Map(), keys = [];
     let lanes = new Uint32Array(1 << 16), slots = new Uint32Array(1 << 15), n = 0;
     return {
-      add(owner, id, property, value) {
+      add(owner, id, kind, property, value) {
         const key = owner + "\t" + id;
         let slot = items.get(key);
         if (slot === undefined) { slot = keys.length; items.set(key, slot); keys.push(key); }
         if (2 * n + 2 > lanes.length) { const next = new Uint32Array(lanes.length * 2); next.set(lanes); lanes = next; const s = new Uint32Array(slots.length * 2); s.set(slots); slots = s; }
-        const [a, b] = witnessHash(owner, id, property, value);
+        const [a, b] = witnessHash(owner, id, kind, property, value);
         lanes[2 * n] = a; lanes[2 * n + 1] = b; slots[n++] = slot;
       },
       // The witness text, or null past WITNESS_LIMIT (its values then keep their stored nanometres).
@@ -434,10 +434,10 @@ globalThis.WaffleFormat2Model = (() => {
     for (let i = 0; i < count; i++) { const c = view.getUint32(countsAt + 4 * i, true); index.set(keys[i], [at, c]); at += c; }
     if (2 * at !== (size - pairsAt) / 4 || at !== values) return null;
     const lane = k => view.getUint32(pairsAt + 4 * k, true);
-    return {has(owner, id, property, value) {
+    return {has(owner, id, kind, property, value) {
       const range = index.get(owner + "\t" + id);
       if (!range) return false;
-      const [a, b] = witnessHash(owner, id, property, value);
+      const [a, b] = witnessHash(owner, id, kind, property, value);
       let lo = range[0], hi = range[0] + range[1] - 1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1, x = lane(2 * mid), y = lane(2 * mid + 1);

@@ -209,7 +209,7 @@ globalThis.WaffleTranslatorPrecision = (() => {
         }
         // The grid gives back only the value its import witnessed: an edited, new or pasted value keeps its stored nanometres.
         // Two imports witnessing one field are ambiguous, as two rows for it are.
-        const witnesses = unit === "nm" ? scopes.filter(s => s.witness.has(owner, item.id, property, value)) : [];
+        const witnesses = unit === "nm" ? scopes.filter(s => s.witness.has(owner, item.id, kind, property, value)) : [];
         const grid = witnesses.length === 1 ? witnesses[0].grid : null;
         const exact = M.exactValue({owner, id:item.id, recordKind:kind, property, unit, value}, entry.row, grid);
         if (!exact) continue;

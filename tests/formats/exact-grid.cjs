@@ -62,6 +62,10 @@ for (const id of ["drawn", "pasted"]) assert.deepEqual(at("gerber", {...track, i
 assert.deepEqual(at("gerber", {...track}).points, [[0.0000635, 0.00000254], [0.000063, 0]], "an undone edit takes its tick again");
 assert.deepEqual(at("gerber", {...track, points:[[0.000003, 0.000064], [0.000063, 0]]}).points, [[0.000003, 0.000064], [0.000063, 0]],
   "an item rebuilt under its id with other values keeps them, though each is some tick's");
+// An item of another kind under the imported id (a track replaced by a via that kept its id) is not the imported one.
+const members = M.witnessOf(witness);
+assert.equal(members.has(doc.id, "t", "track", "/points/0/0", 64), true, "the imported track's value is witnessed");
+assert.equal(members.has(doc.id, "t", "via", "/points/0/0", 64), false, "the same id, property and value of another kind is not");
 // Two imports covering one document each answer for their own items.
 const other = Waffle.project("Other"), otherBoard = other.documents.find(d => d.kind === "pcb");
 otherBoard.id = doc.id; otherBoard.items = [{kind:"track", id:"u", layer:"Top", width:0.00000254, points:[[0.00000254, 0.0000635], [0, 0]]}];
