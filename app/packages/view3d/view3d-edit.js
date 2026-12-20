@@ -272,7 +272,7 @@ globalThis.WaffleView3DEdit = (() => {
     const doc = docOf(ctx), defs = defsOf(ctx);
     const chosen = selectedParts(doc, ids);
     if (!chosen.length) return {ok: false, changed: [], message: "Select a component with a 3D model."};
-    const free = G.Waffle.locks.group(doc, chosen), parts = free.items;
+    const free = G.Waffle.locks.group(chosen), parts = free.items;
     if (free.refusal) return {ok: false, changed: [], message: free.refusal};
     if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
       return {ok: false, updated: 0, changed: [], message: NO_STANDOFF};

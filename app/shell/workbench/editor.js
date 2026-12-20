@@ -1192,10 +1192,8 @@
   }
   // The locked objects (Waffle.locks) an edit changed since `before`, its snapshot. hint: what it declared. Until the
   // undo store has loaded, the snapshot's own text has the objects as they were.
-  function lockBroken(before,hint){
-    const changes=UNDO?UNDO.lockedChanges(hint):before.project.includes('"locked":true')?A.locks.changes(A.locks.held(JSON.parse(before.project)),project):[];
-    return A.locks.refused(changes);
-  }
+  const lockedChanges=(before,hint)=>UNDO?UNDO.lockedChanges(hint):before.project.includes('"locked":true')?A.locks.changes(A.locks.held(JSON.parse(before.project)),project):[];
+  const lockBroken=(before,hint)=>A.locks.refused(lockedChanges(before,hint));
   // Says which locked objects refused an edit, once it is back as it was, and again when the command that made the
   // edit has finished: most commands report what they did without asking whether it was accepted.
   function sayLocked(items){
@@ -1260,8 +1258,10 @@
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    const hint=hintOf(touched,d0,settle,retuned,chExtra);
+    if(chExtra.length)A.locks.settled(lockedChanges(before,hint));
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
-    change({touched:hintOf(touched,d0,settle,retuned,chExtra)});
+    change({touched:hint});
     chNote(chNotes.join(" "));
     if([...releasedIds(project)].some(id=>!frozenBefore.has(id)))sealHistory();
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
@@ -1669,7 +1669,7 @@
   function storeSelection(copy,cut){
     if(!copy)return;
     const explicit=copy.items.filter(item=>!A.isImplicitWire?.(item)||selectedIds.has(item.id));
-    const free=cut?A.locks.group(doc(),selectedItems()):null,taken=new Set(free?.items.map(i=>i.id));
+    const free=cut?A.locks.group(selectedItems()):null,taken=new Set(free?.items.map(i=>i.id));
     if(cut && (copy.doc!==current || taken.size!==explicit.length || explicit.some(item=>!taken.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
     if(cut && !deleteSelection())return;
@@ -2369,7 +2369,7 @@
   function liftDrag(e={}){
     // A locked object is not a handle to drag the others by.
     if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
-    const free=drag.segment?A.locks.group(doc(),[drag.item]):unlocked();if(!free){drag=null;return false;}
+    const free=drag.segment?A.locks.group([drag.item]):unlocked();if(!free){drag=null;return false;}
     drag.items=free.items;drag.free=free;
     if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());
     drag.before=snapshot();
@@ -2890,7 +2890,7 @@
       drawPointer();return;
     }
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.free=A.locks.group(doc(),[drag.item]);drag.before=snapshot();}
+      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
       const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
       const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
       drag.resize.move(p,step);
@@ -3101,7 +3101,7 @@
         else{
           const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
           const ch=chSettle(hint);
-          if(ch.length)invalidateViews(doc(),ch);
+          if(ch.length){invalidateViews(doc(),ch);A.locks.settled(lockedChanges(d.before,hint));}
           // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
           const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
           // A pointer move names its own step.

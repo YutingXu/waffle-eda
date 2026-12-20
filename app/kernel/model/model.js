@@ -2544,8 +2544,8 @@ globalThis.Waffle = (() => {
       copperBasis: "what a pour's copper was last calculated from, written with every repour",
     });
     const holds = field => !Object.hasOwn(OPEN, field);
-    // checked: the locked objects that followed what they are attached to in the edit checked last.
-    let all = false, exempt = new Set(), attached = new Set(), checked = [];
+    // checked: the locked objects that moved with the edit checked last (id -> object), as they followed from it.
+    let all = false, exempt = new Set(), attached = new Set(), checked = new Map();
     function begin() { all = false; exempt = new Set(); attached = new Set(); }
     function automatic(why, items) {
       if (!Object.hasOwn(AUTOMATIC, why)) throw Error("Unknown automatic edit " + why + ".");
@@ -2568,7 +2568,7 @@ globalThis.Waffle = (() => {
     // after null for an object that was removed.
     function refused(changes) {
       const changed = changes.filter(({before, after}) => is(before) && (!after || is(after)) && !(after && sameFields(before, after)));
-      checked = changed.filter(c => c.after && attached.has(c.before.id)).map(c => c.after);
+      checked = new Map(changed.filter(c => c.after && attached.has(c.before.id)).map(c => [c.after.id, c.after]));
       return all ? [] : changed.filter(c => !exempt.has(c.before.id)).map(c => c.before);
     }
     const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
@@ -2588,33 +2588,37 @@ globalThis.Waffle = (() => {
       const said = [n && n + " locked kept", opened && some(opened, "connection") + " opened", followed.length && some(followed.length, wires ? "locked wire" : "locked object") + " followed"].filter(Boolean);
       return said.length ? " (" + said.join(", ") + ")" : "";
     }
-    // Called before an edit of a document: the function it returns gives, once the edit has settled, what the command
-    // adds to its report. left: the ids of the locked objects the command passed over. Whatever moved the locked ones,
-    // in the edit or in what follows from it (a dimension, a linked copy), they are judged by where they ended. An
-    // owner window's answer comes later, so the ones that followed in the edit itself count too.
-    function watch(doc) {
-      const before = checked, was = held({documents: [doc]});
+    // Called before an edit: the function it returns gives, once the edit has settled, what the command adds to its
+    // report. left: the ids of the locked objects the command passed over. Those that moved all the same are not kept.
+    function watch() {
+      const before = checked;
       return (left, opened) => {
-        const moved = changes(was, {documents: [doc]}).filter(c => c.after && is(c.after) && !samePlace(c.before, c.after)).map(c => c.after);
-        const followed = new Map([...(checked === before ? [] : checked), ...moved].map(i => [i.id, i]));
+        const followed = checked === before ? new Map() : checked;
         return kept(left.filter(id => !followed.has(id)).length, {opened, followed: [...followed.values()]});
       };
+    }
+    // What follows from an edit changes locked objects after the check (a linked copy, a dimension): it tells here how
+    // they were and are ([{before, after}]), and they are judged by where they ended.
+    function settled(changes) {
+      for (const {before, after} of changes) if (is(before) && after && is(after)) {
+        if (samePlace(before, after)) checked.delete(after.id); else checked.set(after.id, after);
+      }
     }
     // As sameFields, to the rounding of a recalculated position. (A dimension's anchor only notes where its points were.)
     const placed = v => JSON.stringify(v, (k, x) => k === "anchor" ? undefined : typeof x === "number" ? +x.toFixed(6) : x);
     const samePlace = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || placed(a[k]) === placed(b[k]));
-    // What an edit of several objects of a document changes: the unlocked ones (items). Every such edit by a person asks here.
+    // What an edit of several objects changes: the unlocked ones (items). Every such edit by a person asks here.
     // refusal: why it changes nothing, when all are locked or when a union or group, which moves and goes together, has
     // a locked object among those that would move (moves: their ids; all when left out).
     // kept, read after the edit, is what it adds to its report. opened: a function that counts the opened connections.
     // blame: what it adds when the sheet's nets stopped it, as a locked object that stayed behind may be why.
-    function group(doc, items, {moves = null} = {}) {
-      const said = watch(doc), held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId;
+    function group(items, {moves = null} = {}) {
+      const said = watch(), held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId;
       const unions = new Set(free.filter(i => !moves || moves.has(i.id)).map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
       const refusal = tied.length ? "Grouped objects stay together. " + message(tied) : held.length && !free.length ? message(held) : null;
       return {items: refusal ? [] : free, held, refusal, blame: held.length ? " " + message(held) + "." : "", opened: () => 0, get kept() { return said(held.map(i => i.id), this.opened()); }};
     }
-    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, watch, group, followed: () => checked});
+    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, watch, settled, group, followed: () => [...checked.values()]});
   })();
   /** host.edit for a panel that reports its own result. edit() returns false when the change was refused (a locked
    *  object, a read-only document, a collaborator's hold) and the status bar says why; this throws that reason

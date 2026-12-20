@@ -40,7 +40,7 @@ test("a lock holds every field of an object but the open ones", () => {
 
 test("an edit of several objects takes the unlocked ones and counts the rest", () => {
   const free = via("a", 1), held = via("b", 2, {locked: true}), tied = o => [{...free, unionId: "u"}, {...held, unionId: "u"}, ...o];
-  const says = (items, o) => { const {items: taken, kept, refusal} = L.group({items}, items, o); return [ids(taken), kept, refusal]; };
+  const says = (items, o) => { const {items: taken, kept, refusal} = L.group(items, o); return [ids(taken), kept, refusal]; };
   assert.deepEqual(says([free]), [["a"], "", null]);
   assert.deepEqual(says([free, held]), [["a"], " (1 locked kept)", null]);
   assert.deepEqual(says([held]), [[], " (1 locked kept)", "N via is locked — unlock in Inspector"]);
@@ -54,22 +54,21 @@ test("an edit of several objects takes the unlocked ones and counts the rest", (
 
 test("what is kept is counted once the edit has settled, from where each locked object ended", () => {
   const wire = (id, x) => ({id, kind: "wire", points: [[0, 0], [x, 0]], locked: true}), w = wire("w", 1), z = wire("z", 1);
-  const dim = {id: "d", kind: "graphic", points: [[0, 0], [1, 0]], dimension: {refs: [null, null]}, locked: true}, doc = {id: "doc", items: [via("a", 1), w, z, dim]};
-  const set = item => { doc.items = doc.items.map(i => i.id === item.id ? item : i); };
-  const all = L.group(doc, doc.items), parts = L.group(doc, [doc.items[0]]);
+  const dim = {id: "d", kind: "graphic", points: [[0, 0], [1, 0]], dimension: {refs: [null, null]}, locked: true}, items = [via("a", 1), w, z, dim];
+  const edit = (...moved) => { L.begin(); L.automatic("attached", [w]); return ids(L.refused(moved.map(i => ({before: i, after: wire(i.id, 3)})))); };
+  const all = L.group(items), parts = L.group([items[0]]);
   assert.deepEqual([all.kept, parts.kept], [" (3 locked kept)", ""], "no edit yet");
-  set(wire("w", 2));
-  assert.deepEqual([all.kept, parts.kept], [" (2 locked kept, 1 locked wire followed)", " (1 locked wire followed)"], "whatever moved it, and whenever");
-  set({...dim, points: [[0, 0], [1 + 1e-9, 0]], dimension: {...dim.dimension, anchor: [[0, 0], [1, 0]]}});
+  assert.deepEqual([edit(w, z), ids(L.followed())], [["z"], ["w"]], "only what is attached may follow in the edit");
+  assert.deepEqual([all.kept, parts.kept], [" (2 locked kept, 1 locked wire followed)", " (1 locked wire followed)"]);
+  L.settled([{before: dim, after: {...dim, points: [[0, 0], [1 + 1e-9, 0]], dimension: {...dim.dimension, anchor: [[0, 0], [1, 0]]}}}]);
   assert.equal(parts.kept, " (1 locked wire followed)", "rounding and the note of where a dimension was are no move");
-  set({...dim, points: [[0, 0], [2, 0]]}); set({...z, locked: undefined, points: []});
-  assert.equal(parts.kept, " (2 locked objects followed)", "an object unlocked meanwhile is not one");
-  assert.equal(L.group(doc, doc.items).kept, " (2 locked kept)", "the next edit starts from here");
-  // An owner window puts the edit back and answers later: what followed in the edit counts.
-  const later = L.group(doc, doc.items);
-  L.begin(); L.automatic("attached", [w]);
-  assert.deepEqual([ids(L.refused([{before: w, after: wire("w", 3)}, {before: z, after: wire("z", 3)}])), ids(L.followed())], [["z"], ["w"]], "only what is attached may follow");
-  assert.equal(later.kept, " (1 locked kept, 1 locked wire followed)");
+  L.settled([{before: dim, after: {...dim, points: [[0, 0], [2, 0]]}}, {before: z, after: {...z, locked: undefined, points: []}}, {before: z, after: null}]);
+  assert.deepEqual([all.kept, parts.kept], [" (1 locked kept, 2 locked objects followed)", " (2 locked objects followed)"], "what follows from the edit counts; an object unlocked or gone does not");
+  L.settled([{before: w, after: w}]);
+  assert.equal(parts.kept, " (1 locked object followed)", "back where it was: it did not move");
+  const next = L.group(items);
+  assert.equal(next.kept, " (3 locked kept)", "the next edit starts from here");
+  assert.deepEqual([edit(), next.kept], [[], " (3 locked kept)"], "attached, but it stayed");
 });
 
 test("automatic work is declared for the edit in progress, whole or by object, with a reason from the list", () => {
