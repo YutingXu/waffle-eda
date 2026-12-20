@@ -494,7 +494,7 @@ globalThis.WaffleGuides = (() => {
     const grid = action === "align-grid", units = A.units;
     const run = all => {
       const {free, plan, stuck} = unlockedPlan(all, ids, unlocked); if (!free) return;
-      if (!plan.moves.length) {info(stuck || "Nothing to move."); return;}
+      if (!plan.moves.length) {if (stuck) info(stuck); else info("Nothing to move."); return;}
       const result = applyPlan(doc(), defs(), plan, null, {query, trial: true}), touched = new Set();
       if (result.moves.length && edit(() => {
         result.apply(touched);

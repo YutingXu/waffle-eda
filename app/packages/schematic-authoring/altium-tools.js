@@ -251,7 +251,7 @@ globalThis.WaffleAltiumTools = (() => {
   function applyPlan(plan, label, grid) {
     const d = host.doc(), defs = host.defs(), G = globalThis.WaffleGuides, {free, plan:{moves}, stuck} = G.unlockedPlan(plan, host.selection(), host.unlocked);
     if (!free) return 0;
-    if (!moves.length && !grid) {info(stuck || "Nothing to move."); return 0;}
+    if (!moves.length && !grid) {if (stuck) info(stuck); else info("Nothing to move."); return 0;}
     const query = b => host.view().query(d, defs, b), result = G.applyPlan(d, defs, {...plan, moves}, null, {query, trial:true});
     if (moves.length && !result.moves.length) {info(G.outcome(d, result) + free.blame); return 0;}
     let n = result.moves.length, offGrid = "";

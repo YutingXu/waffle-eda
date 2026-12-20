@@ -3003,7 +3003,7 @@
         if(plan.modify.length||plan.add.length||plan.remove.length)WaffleRouter.apply(doc(),plan,touched);
         d.routing=plan.message;
         return touched;
-      }catch(error){d.routing=error.message;return false;}
+      }catch(error){info(d.routing=error.message);return false;}
     }
     if(!globalThis.WaffleRouter?.dragSession&&needsDragReroute(d)){
       const touched=stretchAttachedTracks(d);
