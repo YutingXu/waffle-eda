@@ -517,7 +517,7 @@ globalThis.WafflePCBEdit = (() => {
     let copper = null, drawn = null; const keys = new Map();
     const read = () => copper ??= WaffleStackup.copperLayers(doc, defs);
     const others = () => drawn ??= new Set(doc.items.flatMap(i => {
-      const f = defs.get(i.def)?.footprint;
+      const f = i.kind === "part" ? A().placedFootprint(defs, i, doc) : null;
       return [i, ...f?.shapes || [], ...f?.pads || []].map(x => x.layer).filter(l => !isCopper(l));
     }));
     const find = name => globalThis.WafflePCBAppearance.canonicalLayer(name, read()) ?? (others().has(name) ? name : null);
