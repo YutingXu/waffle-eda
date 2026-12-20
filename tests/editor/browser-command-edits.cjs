@@ -31,7 +31,7 @@ module.exports = async function commandEdits(browser) {
       {id:"p2", kind:"polygon", layer:"Top", net:"GND", points:[[38, 4], [50, 4], [50, 14], [38, 14]], closed:true, clearance:.2}]
       : [part("r1", 20, 20), part("r2", 40, 27.5), part("r3", 60, 22.5), {id:"w", kind:"wire", points:[[25, 20], [35, 20]]}, {id:"n", kind:"netlabel", text:"N", x:30, y:20}];
     const p = Waffle.project("Sweep", [def]), d = p.documents.find(d => d.kind === kind);
-    d.grid = .5; if (kind === "pcb") d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; d.items = items;
+    d.grid = .5; if (kind === "pcb") {d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; d.rooms = [{id:"room", name:"Room", points:[[5, 5], [28, 5], [28, 18], [5, 18]]}];} d.items = items;
     if (kind === "pcb") WafflePolygonPour.apply(d, new Map([["r", def]]), {project:p});  // (a stale pour is refilled in the background, under any command)
     await h.replaceProject(p, {force:true, copy:true}); h.selectDocument(d.id);
     const need = WaffleLazy.forAction(action, kind); if (need) await WaffleLazy.need(need).catch(() => {});

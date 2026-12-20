@@ -981,8 +981,8 @@ globalThis.WaffleLazy = (() => {
     WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"]],
     WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb", "document"],
       ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb", "document"]],
-    WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
-      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"]),
+    WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F", "document"], ["rooms-lock", "Lock or unlock rooms", null, "document"],
+      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null, "document"]].map(([id, t, k, edits]) => ["rooms:" + id, id, t, "Design", k, "pcb", edits]),
     WafflePCBAnnotate: [["pcb-annotate", "pcb-annotate", "Positional re-annotate PCB…", "Tools", null, "pcb"],
       ["board-channel-overrides", "board-channel-overrides", "Board-level channel designators…", "Tools", null]]
   };
