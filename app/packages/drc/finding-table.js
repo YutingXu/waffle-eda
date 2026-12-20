@@ -5,7 +5,8 @@
 // objects' labels of a pair finding, which recur across the findings of an object), its numbers and points
 // in a Float64 stream, and any other value (a subject, a fix) by reference. read(row) gives back an equal
 // finding: the same keys, in the same order, with the same values. A table is cloned whole (its streams and
-// lists) and read where it arrives.
+// lists) and read where it arrives. (Two fields holding one point array, as the certificate store's at and
+// otherAt, read back as two equal arrays; values held by reference keep what they share.)
 //   WaffleFindingTable.of(list) -> table;  WaffleFindingTable.read(table, row) -> finding;  .list(table) -> findings
 globalThis.WaffleFindingTable = (() => {
   const SEP = " \u2194 ";
@@ -66,7 +67,9 @@ globalThis.WaffleFindingTable = (() => {
         case UNDEF: x = undefined; break;
         case REF: x = t.refs[t.ints[i++]]; break;
       }
-      out[keys[k]] = x;
+      // (A finding's own "__proto__" field stays a field.)
+      if (keys[k] === "__proto__") Object.defineProperty(out, "__proto__", {value: x, writable: true, enumerable: true, configurable: true});
+      else out[keys[k]] = x;
     }
     return out;
   }

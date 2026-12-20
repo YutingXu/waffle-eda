@@ -153,18 +153,20 @@ globalThis.WaffleMessages = (() => {
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
     } catch {return v.text;}
   }
-  // A finding's text for the view is made when the view reads it (its rows are made for every finding; it
-  // paints the few in view): an accessor the rows share, which a write turns into the row's own text.
+  // A finding's text for the view is made when the view first reads it (its rows are made for every finding;
+  // it paints the few in view): an accessor the rows share, which a read or a write turns into the row's own
+  // text. (The rows are made again once the module that formats design rule messages has loaded.)
+  const ownText = (m, value) => (Object.defineProperty(m, "text", {value, writable:true, enumerable:true, configurable:true}), value);
   const TEXT = {enumerable:true, configurable:true,
-    get() {const v = this.problem; return (v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, TEXT_UNIT.get(this));},
-    set(value) {Object.defineProperty(this, "text", {value, writable:true, enumerable:true, configurable:true});}};
+    get() {const v = this.problem; return ownText(this, (v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, TEXT_UNIT.get(this)));},
+    set(value) {ownText(this, value);}};
   const TEXT_UNIT = new WeakMap();
   // Rows for the Problems view, cached by the store's revision and the chips.
   function problemRows() {
     const C = K();
     if (!C) return [];
     const p = project(), unit = unitOf(), report = C.problemReport(p);
-    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length].join("|");
+    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length, !!globalThis.WaffleDRC?.message].join("|");
     if (problemCache.key === key && problemCache.project === p) return problemCache.rows;
     if (problemCache.project !== p) {state.expandedPairs.clear(); state.selectedPair = null;}
     const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), time = new Date();

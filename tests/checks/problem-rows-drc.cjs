@@ -35,6 +35,11 @@ cases.forEach((x, k) => {
   assert.equal(v.raw, x, "row " + k + " keeps its finding");
   assert.equal(JSON.stringify({...v}), want.json, "row " + k + " copied");
   assert.equal(v.check, "layout." + x.type);
+  // Read once, a field is the row's own: the same value on every read, the fields in the same order.
+  const fresh = K.fromDRC(x, "doc"), keys = Object.keys(fresh), objects = fresh.objects;
+  assert.equal(fresh.objects, objects, "row " + k + " keeps what it read");
+  assert.deepEqual(Object.keys(fresh), keys, "row " + k + " fields in their order after a read");
+  assert.equal(JSON.stringify(structuredClone(K.fromDRC(x, "doc"))), want.json, "row " + k + " cloned");
 });
 // A written field is the row's own value from then on.
 const v = K.fromDRC(cases[0], "doc");
