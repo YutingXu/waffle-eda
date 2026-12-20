@@ -114,7 +114,15 @@ globalThis.WaffleMCPFolderSave = (() => {
     return delta.splices ? {path, edits: delta.splices} : own(delta.file, path);
   }
 
-  function plan(saved, before, after, manifestPath, ops, itemPositions) {
+  // New records' IDs are kept with the saved state from one plan to the next (format-2-model.js withIdMemo): a
+  // revision's snapshot (designFiles) and the save that follows give a new record the same ID.
+  const newIds = new WeakMap();
+  function plan(saved, ...rest) {
+    if (!M.withIdMemo) return planWith(saved, ...rest);
+    if (!newIds.has(saved)) newIds.set(saved, new Map());
+    return M.withIdMemo(newIds.get(saved), () => planWith(saved, ...rest));
+  }
+  function planWith(saved, before, after, manifestPath, ops, itemPositions) {
     const root = saved.root;
     checkWritable(root);
     if (!saved.version) throw readOnly();
