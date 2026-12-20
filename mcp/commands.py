@@ -211,7 +211,7 @@ COMMANDS = {
                            "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
                            "Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
                            "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
-                           "show_ref shows or hides the designator. Refuses locked parts unless include_locked is true. "
+                           "show_ref shows or hides the designator. Does not move, turn or flip locked parts or change their texts' places unless include_locked is true. "
                            "A schematic part moved off the sheet grid stays at the exact mm given, with a warning naming its off-grid pins.",
                            "edit", ("pcb-edit", "pcb-text", "teardrops", "erc"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={

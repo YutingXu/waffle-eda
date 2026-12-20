@@ -131,7 +131,7 @@ globalThis.WaffleTestpointManager = (() => {
       (c.isDedicatedTP ? 1000 : c.kind === "pad" ? 500 : c.kind === "via" ? 400 : c.drill > 0 ? 300 : 100) +
       (side === preferSide ? 50 : 0) + Math.min(20, (MR().landSizeOnSide(c, side) ?? c.diameter ?? 0) * 10);
 
-    const touchedSet = new Set(), skipped = [];
+    const touchedSet = new Set(), skipped = [], locked = new Set();
     let assigned = 0;
     for (const name of [...byNet.keys()].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}))) {
       if (onlyNets && !onlyNets.has(name)) continue;
@@ -147,6 +147,7 @@ globalThis.WaffleTestpointManager = (() => {
       const options = [];
       for (const c of e.candidates) {
         if (c[kind]) continue;
+        if (Waffle.locks.is(c.item)) { locked.add(c.item); continue; }
         for (const side of allowedSides) {
           const sr = styleRuleFor(compiled, styleType, c, side);
           if (MR().sideEligible(c, side, sr)) options.push({c, side, reqSpacing: Math.max(minSpacing, sr?.clearance || 0), score: score(c, side)});
@@ -168,33 +169,35 @@ globalThis.WaffleTestpointManager = (() => {
     }
 
     const touched = [...touchedSet];
-    return {kind, assigned, skipped, touched, touchedIds: touched.map(i => i.id), report: analyze(doc, defs, rules, opts)};
+    return {kind, assigned, skipped, locked: locked.size, touched, touchedIds: touched.map(i => i.id), report: analyze(doc, defs, rules, opts)};
   }
 
   function clear(doc, opts = {}) {
     if (doc?.kind !== "pcb") fail("Open a PCB layout to clear testpoints.");
     const kind = opts.kind || "both", onlyNets = opts.nets ? new Set(opts.nets) : null, touched = [];
-    let cleared = 0;
+    let cleared = 0, locked = 0;
     for (const item of doc.items || []) {
+      const keep = Waffle.locks.is(item);
       let hit = false;
       if (item.kind === "via" || item.kind === "pad") {
         if (onlyNets && !onlyNets.has(item.net)) continue;
         for (const [k, f] of [["fab", "fabTestpoint"], ["assy", "assyTestpoint"]]) {
-          if ((kind === "both" || kind === k) && item[f]) { delete item[f]; hit = true; cleared++; }
+          if ((kind !== "both" && kind !== k) || !item[f]) continue;
+          if (keep) locked++; else { delete item[f]; hit = true; cleared++; }
         }
       } else if (item.kind === "part") {
         for (const [k, mapField] of [["fab", "padFabTestpoints"], ["assy", "padAssyTestpoints"]]) {
           if ((kind !== "both" && kind !== k) || !item[mapField]) continue;
           for (const pin of Object.keys(item[mapField])) {
             if (onlyNets && !onlyNets.has(item.pinNets?.[pin])) continue;
-            delete item[mapField][pin]; hit = true; cleared++;
+            if (keep) locked++; else { delete item[mapField][pin]; hit = true; cleared++; }
           }
-          if (!Object.keys(item[mapField]).length) delete item[mapField];
+          if (!keep && !Object.keys(item[mapField]).length) delete item[mapField];
         }
       }
       if (hit) touched.push(item);
     }
-    return {cleared, touched, touchedIds: touched.map(i => i.id)};
+    return {cleared, locked, touched, touchedIds: touched.map(i => i.id)};
   }
 
   function csvCell(v) {
@@ -287,13 +290,14 @@ globalThis.WaffleTestpointManager = (() => {
     const btn = (label, fn, variant = "secondary", size) => G.WaffleUI.nativeButton(label, null, null, null, {variant, size, run: fn});
     const autoRun = () => runEdit("Auto-assign testpoints", doc => {
       const res = autoAssign(doc, defs(), R().effective(doc, project()), {project: project(), kind: state.kind, side: state.side, nets: state.selected.size ? [...state.selected] : undefined});
-      return {touched: res.touched, msg: "Assigned " + res.assigned + " " + (state.kind === "assy" ? "assembly" : "fabrication") + " testpoint" + (res.assigned === 1 ? "" : "s") + (res.skipped.length ? " (" + res.skipped.length + " skipped)." : ".")};
+      return {touched: res.touched, msg: "Assigned " + res.assigned + " " + (state.kind === "assy" ? "assembly" : "fabrication") + " testpoint" + (res.assigned === 1 ? "" : "s") + (res.skipped.length ? " (" + res.skipped.length + " skipped)" : "") + Waffle.locks.kept(res.locked) + "."};
     });
     // Export CSV… and Clear all are the footer's utilities, after the table in tab order (as main's footer had them), so
     // Tab from the filter reaches a row's own Assign or Clear first; Export CSV… comes before Clear all.
+    const clearText = res => "Cleared " + res.cleared + " testpoint assignment" + (res.cleared === 1 ? "" : "s") + Waffle.locks.kept(res.locked) + ".";
     const clearAll = {label: "Clear all", role: "utility", run: () => { runEdit("Clear testpoints", doc => {
       const res = clear(doc, {kind: state.kind, nets: state.selected.size ? [...state.selected] : undefined});
-      return {touched: res.touched, msg: "Cleared " + res.cleared + " testpoint assignment" + (res.cleared === 1 ? "" : "s") + "."};
+      return {touched: res.touched, msg: clearText(res)};
     }); return false; }};
     const exportCsv = {label: "Export CSV…", role: "utility", run: async () => {
       try {
@@ -347,9 +351,12 @@ globalThis.WaffleTestpointManager = (() => {
         const tdAct = el("td"), acts = el("span", null, "ui-row-actions"), actBtn = btn(list.length ? "Clear" : "Assign", ev => {
           ev.stopPropagation();
           runEdit((list.length ? "Clear" : "Assign") + " testpoint on " + row.net, doc2 => {
-            if (list.length) return {touched: clear(doc2, {kind: state.kind, nets: [row.net]}).touched, msg: "Cleared testpoint on " + row.net + "."};
+            if (list.length) {
+              const res = clear(doc2, {kind: state.kind, nets: [row.net]});
+              return {touched: res.touched, msg: res.locked ? clearText(res) : "Cleared testpoint on " + row.net + "."};
+            }
             const res = autoAssign(doc2, defs(), R().effective(doc2, project()), {project: project(), kind: state.kind, side: state.side, nets: [row.net]});
-            return {touched: res.touched, msg: res.assigned ? "Assigned testpoint on " + row.net + "." : "No eligible candidate on " + row.net + "."};
+            return {touched: res.touched, msg: res.assigned ? "Assigned testpoint on " + row.net + "." : "No eligible candidate on " + row.net + Waffle.locks.kept(res.locked) + "."};
           });
         }, "secondary", "sm");
         actBtn.disabled = !list.length && !row.candidateCount;

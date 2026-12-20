@@ -369,12 +369,14 @@ globalThis.WaffleUndoStore = (() => {
   // An element's value changed: its own value in the sum and the next one's (which reads its hash).
   function leaf(n, i) {
     n.hr = undefined; shadowGen++;
+    if (n.locked) holdLock(n, i);
     if (!n.hs) return;
     n.hs[i] = undefined;
     if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); }
   }
   function reshape(n, removed, inserted) {
     n.hr = undefined; shadowGen++;
+    if (n.locked) { for (const op of removed) n.locked.delete(op[1]); for (const op of inserted) holdLock(n, op[0]); }
     // The position map (place) follows the change: an object after it is then off by at most
     // the number of elements that came or went, which place() looks across.
     if (n.at) {
@@ -410,7 +412,7 @@ globalThis.WaffleUndoStore = (() => {
     n.sum = undefined; n.hp = null; if (n.hs) n.hs = new Array(n.vals.length);
     for (const v of n.vals) if (v?.sh) v.hash = undefined;
   }
-  // Warm-up: every element's hash, in idle slices; marks store root hashes from then on.
+  // Warm-up: the locked objects and every element's hash, in idle slices; marks store root hashes from then on.
   let warm = false, warming = 0;
   function* lists(n) {
     if (n.t === "o") { for (const kid of n.kids.values()) if (typeof kid === "object") yield* lists(kid); return; }
@@ -423,6 +425,7 @@ globalThis.WaffleUndoStore = (() => {
     let k = 0;
     for (const n of lists(r)) {
       const V = n.vals, hs = n.hs ??= new Array(V.length);
+      if (n === n.doc?.kids.get("items")) lockedOf(n);
       for (let i = 0; i < V.length; i++) if (hs[i] === undefined) { hs[i] = valHash(V[i]); if (deadline && ++k % 256 === 0 && deadline.timeRemaining() < 1) return false; }
     }
     nodeHash(r);
@@ -876,6 +879,41 @@ globalThis.WaffleUndoStore = (() => {
     if (i < 0 || n.twins?.has(isObj(item) ? item.id : item)) return -1;
     const e = doc.items[i];
     return e === item || typeof item === "string" && isObj(e) && e.id === item ? i : -1;
+  }
+  // The objects of a list that the shadow holds locked (Waffle.locks): found once, in the warm-up or by the
+  // first edit, then followed by leaf() and reshape().
+  // (A lock written inside another field only makes an object looked at.)
+  function holdLock(n, i) {
+    const v = n.vals[i], held = typeof v === "string" ? v.includes('"locked":true') : !!v?.table && v.shell.includes('"locked":true');
+    if (held) n.locked.add(n.refs[i]); else n.locked.delete(n.refs[i]);
+  }
+  function lockedOf(n) {
+    if (!n.locked) { n.locked = new Set(); for (let i = 0; i < n.vals.length; i++) holdLock(n, i); }
+    return n.locked;
+  }
+  // What an edit, asked before it is recorded, did to locked objects: [{before, after}], after null for one that left
+  // its document. With a hint it reads the locked objects the hint names; without one, or when a list changed in a way
+  // the names do not explain, every locked object of the list. Nothing is locked: it reads nothing.
+  function lockedChanges(hint) {
+    const L = root?.kids.get("documents"), out = [];
+    if (L?.t !== "l") return out;
+    const named = hint && new Map();
+    if (hint) for (const h of [hint].flat()) if (h?.doc) named.set(h.doc, [...(named.get(h.doc) || []), ...(h.items || [])]);
+    for (const d of L.vals) {
+      const n = d?.kids?.get("items"), doc = d?.ref;
+      if (n?.t !== "a" || named && !named.has(doc)) continue;
+      const locked = lockedOf(n);
+      if (!locked.size) continue;
+      const told = named && declaredItems(doc, named.get(doc)), here = told ? null : new Set(doc.items);
+      let byId;
+      for (const [e, present] of told ? told.items : [...locked].map(e => [e, here.has(e)])) {
+        if (!locked.has(e)) continue;
+        const was = n.vals[place(n, e)];
+        if (present && js(e) === (was.table ? snapshotJSON(was) : was)) continue;
+        out.push({before: parse(was), after: present ? e : (byId ??= new Map(doc.items.map(i => [i?.id, i]))).get(e.id) ?? null});
+      }
+    }
+    return out;
   }
   const NONE = new Set();
   // A declared sync of a document's items: the content of the items the edit names, in list order.
@@ -2650,7 +2688,7 @@ globalThis.WaffleUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, pause, activate, dispose, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),

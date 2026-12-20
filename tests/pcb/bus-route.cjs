@@ -360,6 +360,31 @@ test("re-route bus: after U2 moves, the bus is routed again from its pads' new p
   assert.deepEqual(drc(b, defs, BYTE).filter(x => x.type !== "matchedLengths").map(x => x.type + " " + (x.net || "")), []);
 });
 
+test("a bus with a locked track: tuning and re-routing leave it, work on the others and count it", () => {
+  const {board, defs, BYTE} = makeAtriumDDRBoard();
+  const s = B.begin(board, defs, {nets: BYTE, near: [18, 25], layer: "Top"});
+  s.move([26, 24.6]); s.click(); s.move([40, 24.6]); s.click(); s.complete([43, 25]);
+  const rec = s.record(), plan = s.commit(), b = applyAll(clone(board), plan);
+  rec.ids = plan.add.map(i => i.id);
+  const pairs = B.pairsOf(b, BYTE), single = BYTE.find(n => !pairs.get(n)), tracks = n => b.items.filter(i => i.kind === "track" && i.net === n);
+  for (const t of tracks(single)) t.locked = true;
+  const n = tracks(single).length, kept = JSON.stringify(tracks(single));
+  const t = B.tuneGroup(b, defs, BYTE);
+  assert.ok(t.plan.modify.length, "the others are tuned");
+  assert.ok(!t.plan.modify.some(c => tracks(single).some(x => x.id === c.id)));
+  assert.equal(t.locked, n); assert.ok(t.report.endsWith(" (" + n + " locked kept)"), t.report);
+  b.items.find(i => i.id === "U2").x += 0.6; R.invalidate(b);
+  const out = B.reroutePlan(b, defs, rec);
+  assert.equal(out.locked, n);
+  assert.deepEqual(new Set(out.r.plan.add.map(i => i.net)), new Set(BYTE.filter(x => x !== single)));
+  R.apply(b, {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify});
+  assert.equal(JSON.stringify(tracks(single)), kept);
+  B.updateRecord(b, rec, out.r.plan.add);
+  assert.ok(tracks(single).every(i => rec.ids.includes(i.id)), "it stays in the bus");
+  for (const x of BYTE) for (const i of tracks(x)) i.locked = true;
+  assert.throws(() => B.reroutePlan(b, defs, rec), /tracks are locked/);
+});
+
 test("Backspace removes the last ribbon segment, cancel clears everything; the board is never touched", () => {
   const {board, defs, BYTE} = makeAtriumDDRBoard();
   const items = JSON.stringify(board.items);
