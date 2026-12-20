@@ -478,8 +478,13 @@ globalThis.WaffleProposal = (() => {
     const reached = new Set();
     for (const r of entries) {
       if (added.has(r.letter)) {
-        try { R.readSnapshot(copy.revisionStore, r.root); }
+        let frozen;
+        try { frozen = R.readSnapshot(copy.revisionStore, r.root); }
         catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
+        // Its frozen copy is the release (freezeEntry writes its record released): a status set on a parked draft's
+        // entry alone would be a release with no checks and a frozen copy that is still a draft.
+        if (frozen.revision?.id !== r.id || frozen.revision?.status !== r.status && !(r.status === "obsolete" && frozen.revision?.status === "released"))
+          fail("Rev " + r.letter + "'s frozen copy is not released. Apply the complete release or use Release revision.");
         if (w && !locked && R.normalizeLetter(w.letter) === R.normalizeLetter(r.letter))
           fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
       } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);

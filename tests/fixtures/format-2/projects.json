@@ -78,5 +78,10 @@
     "directory": "flipped-models",
     "manifest": "Flipped Models.waffle",
     "sha256": "d7452229cd552120301b6215a0d4b7e4d5a7e53464b8c82a97169e103cb50cc8"
+  },
+  {
+    "directory": "drafts",
+    "manifest": "Drafts.waffle",
+    "sha256": "924bd5f240d59cbb4c55b6bc24e04c146eac7054d4404b121b3eaec9546b3cb7"
   }
 ]
