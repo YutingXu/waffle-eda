@@ -2801,8 +2801,9 @@ globalThis.WafflePolygonPour=(()=>{
     // Rows of removed shapes stay until they outnumber the live ones; then the table is compacted.
     // pack: {keys:[string], shapes:Int32Array [key,cls,sign,off,len]*, anchors:Int32Array [key,off,len]*, data:Int32Array}
     const W=10,CLS=0,SIGN=1,SRC=2,OFF=3,LEN=4,BOX=5,NEXT=9,DEAD=1,GLOBAL=2,ANCHOR=4;
+    // The table grows by an eighth (an edit adds a few rows); a session's first build leaves no spare rows.
     function grow(s){
-      const cap=Math.max(1024,2*s.cap),I=new Int32Array(cap*W),F=new Uint8Array(cap);
+      const cap=s.cap+Math.max(1024,s.cap>>3),I=new Int32Array(cap*W),F=new Uint8Array(cap);
       I.set(s.I);F.set(s.F);s.I=I;s.F=F;s.cap=cap;
     }
     function tileBox(s,t){const c=t%s.cols,r=(t-c)/s.cols,x=s.gx0+c*s.TS,y=s.gy0+r*s.TS;return [x,y,x+s.TS,y+s.TS];}
@@ -2845,7 +2846,7 @@ globalThis.WafflePolygonPour=(()=>{
     function compact(s){
       const at=new Int32Array(s.n).fill(-1);let n=0,words=0;
       for(let i=0;i<s.n;i++)if(!(s.F[i]&DEAD)){at[i]=n++;words+=s.I[i*W+LEN];}
-      const I=new Int32Array(Math.max(1024,n)*W),F=new Uint8Array(Math.max(1024,n)),data=new Int32Array(words);let w=0;
+      const I=new Int32Array(n*W),F=new Uint8Array(n),data=new Int32Array(words);let w=0;
       for(let i=0;i<s.n;i++){
         const j=at[i];if(j<0)continue;
         const o=i*W,p=j*W,len=s.I[o+LEN],off=s.I[o+OFF];
@@ -2857,7 +2858,7 @@ globalThis.WafflePolygonPour=(()=>{
       const lists=l=>{for(let t=0;t<l.length;t++){const c=l[t];if(!c)continue;let k=0;for(const i of c)if(at[i]>=0)c[k++]=at[i];c.length=k;if(!k)l[t]=undefined;}};
       lists(s.cellShapes);lists(s.cellAnchors);
       s.global=new Set([...s.global].map(i=>at[i]));
-      s.I=I;s.F=F;s.cap=Math.max(1024,n);s.n=n;s.dead=0;s.packs=[data];
+      s.I=I;s.F=F;s.cap=n;s.n=n;s.dead=0;s.packs=[data];
     }
     // init: a pour's full keyed shape set and its frame and settings.
     function init(p){
@@ -2867,6 +2868,7 @@ globalThis.WafflePolygonPour=(()=>{
         byKey:new Map(),global:new Set(),cellShapes:[],cellAnchors:[],tiles:new Array(p.cols*p.rows).fill(null),dirty:new Set(),changed:new Set(),kept:null,stats:{},epoch:0,offsetCache:new Map()};
       sessions.set(s.id,s);
       addPack(s,p.pack);
+      s.I=s.I.slice(0,s.n*W);s.F=s.F.slice(0,s.n);s.cap=s.n;
       for(let t=0;t<s.cols*s.rows;t++)s.dirty.add(t);
       return s;
     }
@@ -3124,7 +3126,7 @@ globalThis.WafflePolygonPour=(()=>{
           s.dirty.clear();
           const tt=now();if(relabel)stitch(s);
           if(n){s.epoch++;s.offsetCache.clear();}
-          if(s.dead>4096&&2*s.dead>s.n)compact(s);
+          if(s.dead>256&&2*s.dead>s.n)compact(s);
           stats.pours[s.id]={tiles:n,solve:elapsed+tt-ts,stitch:now()-tt,...s.stats};
         };
         if(w&&n&&!relabel){
