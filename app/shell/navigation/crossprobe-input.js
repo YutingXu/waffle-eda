@@ -31,7 +31,6 @@ WaffleNavCommon.ready(host => {
   document.addEventListener("pointerdown", e => {
     alt = onCanvas(e) && e.altKey && e.button === 0 ? {x:e.clientX, y:e.clientY, c:e.target} : null;
     menuRequest++;
-    globalThis.WaffleCrossProbe?.closeMenuIfOutside(e.target);
   }, true);
   document.addEventListener("pointerup", e => {
     const a = alt; alt = null;
@@ -45,9 +44,10 @@ WaffleNavCommon.ready(host => {
   document.addEventListener("contextmenu", e => {
     if (!onCanvas(e) || (e.ctrlKey && e.button === 0) || host.tool() !== "select") return;
     const {clientX, clientY, target: returnFocus} = e, request = ++menuRequest;
-    const hit = host.hit(returnFocus, clientX, clientY);
-    if (hit?.item && !host.selection().includes(hit.item.id) && hit.doc.id === host.currentId())
-      host.select([hit.item.id], null, {afterMenu:!!globalThis.WaffleCrossProbe && !!globalThis.WaffleContextMenu});
+    let hit = host.hit(returnFocus, clientX, clientY);
+    if (hit?.item && hit.doc.id === host.currentId()) hit = {...hit, item:host.pickAt(hit.point)};
+    if (hit?.item && hit.doc.id === host.currentId() && !host.selection().includes(hit.item.id))
+      host.select(host.picked(hit.item), hit.item.id, {afterMenu:!!globalThis.WaffleCrossProbe && !!globalThis.WaffleContextMenu});
     use(hit, X => X.openMenu(clientX, clientY, {
       target: hit?.item ? X.targetAt(hit.doc, host.defs(), hit.item, hit.point) : null,
       returnFocus, hit, clientX, clientY, pointer:true

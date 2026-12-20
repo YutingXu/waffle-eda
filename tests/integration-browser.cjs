@@ -900,6 +900,7 @@ async function main(){
     await require("./checks/browser-problem-hover.js")(browser);
     await require("./editor/browser-canvas-hover.js")(browser);
     await require("./editor/browser-cursor-ownership.js")(browser);
+    await require("./editor/browser-command-targets.cjs")(browser);
     await require("./editor/browser-mirror-window-tools.js")(browser);
     await require("./checks/browser-annular-problems.js")(browser);
     await require("./checks/browser-drc-messages.js")(browser);
@@ -926,6 +927,7 @@ async function main(){
     await require("./pcb/browser-waffle-icon.cjs")(browser);
     await require("./pcb/browser-board-transform.cjs")(browser);
     await require("./pcb/browser-keepout-restrictions.cjs")(browser);
+    await require("./pcb/browser-property-edits.cjs")(browser);
     await require("./pcb/browser-stackup-field-solver.cjs")(browser);
     await require("./pcb/browser-pcb-tool-dialogs.cjs")(browser);
     await require("./checks/browser-rule-check-selection.js")(browser);

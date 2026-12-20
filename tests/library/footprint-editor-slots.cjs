@@ -186,6 +186,7 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
     selection: () => sel, select: ids => { sel = [...ids]; },
     canvas: () => doc.createElement("canvas"),
     edit: fn => { fn(); return true; },
+    setField: (items, key, value) => WafflePCBEdit.setField(host, items, key, value),
     redraw() {}, info() {},
     inspect() { inspectCount++; },
     registerAction() {}, addRenderer() {}, on() {}

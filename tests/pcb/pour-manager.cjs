@@ -2,7 +2,7 @@
 // Pour Manager model (app/packages/pcb-pours/pour-manager.js): rows, inline edits, pour order, affected pours,
 // repour through the engine's public API, poured area and the preview thumbnail.
 const assert=require("node:assert/strict");
-for(const m of ["model","spatial","pcb-appearance","pcb-pours","polygon-pour","pour-manager"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","spatial","pcb-appearance","pcb-pours","stackup","polygon-pour","pcb-edit","pour-manager"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const PP=WafflePolygonPour,M=WafflePourManager;
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
@@ -106,9 +106,10 @@ const doc=board([via("v1",25,20,"GND"),via("v2",15,15,"VCC"),gnd,vcc,bot,cut]),d
 }
 // A plane pour moved to another layer takes that layer's plane number; off a plane layer it pours positive.
 {
-  const layers=["Signal","Plane","Signal","Plane","Plane","Signal"].map((type,i,a)=>({type,key:i===0?"Top":i===a.length-1?"Bottom":"Inner "+i}));
+  const stackup=WaffleStackup.preset("6"),types=["Signal","Plane","Signal","Plane","Plane","Signal"];
+  stackup.layers.filter(l=>l.key).forEach((l,i)=>{l.type=types[i];});
   const a=PP.make(rect(2,2,48,38),{net:"GND",layer:"Inner 1",powerPlane:{sourceLayer:"PLANE1"}}),b=PP.make(rect(2,2,48,38),{net:"VCC",layer:"Inner 3",powerPlane:{sourceLayer:"PLANE2"}});
-  const d={...board([a,b]),stackup:{layers}};
+  const d={...board([a,b]),stackup};
   M.setField(d,a.id,"layer","Inner 4");assert.deepEqual(a.powerPlane,{sourceLayer:"PLANE1"},"the only plane pour keeps its free number");
   M.setField(d,a.id,"layer","Inner 3");assert.deepEqual(a.powerPlane,{sourceLayer:"PLANE2"},"another plane layer's number");
   M.setField(d,a.id,"layer","Top");assert.equal(a.layer,"Top");assert.equal(a.powerPlane,undefined,"positive off a plane layer");
