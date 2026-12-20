@@ -564,7 +564,7 @@ class HeadlessToolTests(HeadlessFixture):
         manifest = self.path.read_text(encoding="utf-8")
         self.assertTrue(manifest.startswith('{"kind":"project","formatVersion":"2.0"'), "the manifest stays 2.0")
         self.assertIn('"key":"boardRevision.', manifest)
-        self.assertIn('"format":"waffle-revision-1"', manifest)
+        self.assertIn('"format":"waffle-revision-2"', manifest)
         first = packs()
         self.assertEqual(len(first), 1, "one chunk pack")
         state = listed()

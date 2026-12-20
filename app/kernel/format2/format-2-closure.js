@@ -93,6 +93,14 @@ globalThis.WaffleFormat2Closure = (() => {
       if (previous) {
         if (path !== previous.path) fail("invalid-member", "Colliding project member path " + path + ".");
         compatible(ref, previous);
+        // A member a revision names (optional) that the design needs too is required: missing, it fails as any member.
+        if (previous.optional && !ref.optional) {
+          previous.optional = false;
+          const at = members.findIndex(member => member.path === previous.path);
+          if (at >= 0 && members[at].unavailable) fail("missing-member", "Missing project member " + previous.path + ".");
+          if (at >= 0 && members[at].deferred) { members.splice(at, 1); pending.push(previous); }
+          else if (at >= 0) delete members[at].optional;
+        }
         return;
       }
       required.set(key, ref);
@@ -104,19 +112,20 @@ globalThis.WaffleFormat2Closure = (() => {
       cancel(signal);
       const ref = pending[index];
       if (ref.optional && skipOptional) {
-        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength, deferred: true});
+        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength, deferred: true, optional: true});
         continue;
       }
       const ahead = readAhead && ref.kind !== "source" && !ref.optional ?
         pending.slice(index + 1, index + readAhead).filter(next => next.kind !== "source" && !next.optional) : [];
       const input = yield {ref, ahead};
-      // An optional member (a revision's chunk pack) that is missing or damaged is reported with the digest the
-      // manifest names, so the project's version is the same: the revisions that read it are unavailable, not the project.
-      if (ref.optional) {
-        const raw = input?.bytes ?? input;
-        const present = raw instanceof ArrayBuffer || ArrayBuffer.isView(raw), data = present ? bytes(raw, ref.path) : null;
+      // An optional member (a revision's chunk pack, or an asset only a revision names) that is missing or damaged is
+      // reported with the digest the manifest names: the revisions that read it are unavailable, not the project.
+      const present = ref.optional && (input?.bytes ?? input) != null && (ArrayBuffer.isView(input?.bytes ?? input) || (input?.bytes ?? input) instanceof ArrayBuffer);
+      // A 3D model a revision names is verified as any model when it is there (its digest names the inflated bytes).
+      if (ref.optional && (ref.kind !== "model" || !present)) {
+        const raw = input?.bytes ?? input, data = present ? bytes(raw, ref.path) : null;
         const ok = data && data.length === ref.byteLength && (input?.[checkedDigest] ?? F.sha256(data)) === ref.sha256;
-        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength,
+        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength, optional: true,
           ...(ok ? {} : {unavailable: present ? "damaged" : "missing"})});
         continue;
       }
@@ -166,11 +175,13 @@ globalThis.WaffleFormat2Closure = (() => {
           for (const dependency of M.dependencies(file, {archived})) enqueue(dependency);
         }
       }
-      members.push({path: ref.path, kind: ref.kind, sha256, physicalSha256, length});
+      members.push({path: ref.path, kind: ref.kind, sha256, physicalSha256, length, ...(ref.optional ? {optional: true} : {})});
     }
     for (const index of archives) validateArchive(index, available);
     members.sort((a, b) => F.compare(a.path, b.path));
-    return {sha256: F.projectDigest(manifest, members), members};
+    // An optional member (named by a revision only) is outside the version: the manifest names it by digest, and whether
+    // it was read, is missing or is damaged leaves the version as it is.
+    return {sha256: F.projectDigest(manifest, members.filter(member => !member.optional)), members};
   }
   async function verify(manifest, read, {signal, verifyModel, loadModels, onNative, onBinding, nativeCache, readBatch, proveModels, accelerateDigests} = {}) {
     const cursor = steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead:readBatch ? 8 : 0});

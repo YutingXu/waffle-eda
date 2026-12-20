@@ -46,7 +46,7 @@ globalThis.WaffleCollabCRDT = (() => {
   // Project fields each window keeps to itself: the board revisions and their chunks (revisions.js), read from its own
   // folder. They can pass the 1 MB a value may carry, and a session refuses every revision change (revisions-ui.js), so
   // a session never sends them, ignores them from an older peer and leaves them where they are when it patches.
-  const LOCAL_KEYS = new Set(["revisions", "revisionStore", "revisionsUnavailable"]);
+  const LOCAL_KEYS = new Set(["revisions", "revisionStore", "revisionsUnavailable", "revisionAssets"]);
   const maxAuthors = 256;
   const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
     authors: maxAuthors, writers: maxAuthors + 1, clock: 2 ** 48, skew: 1e6, gap: 40000, objects: 2e6});

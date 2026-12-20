@@ -3,6 +3,7 @@
 
 import gzip
 import hashlib
+import tempfile
 import io
 import json
 import re
@@ -116,24 +117,29 @@ class IndependentReader(unittest.TestCase):
             self.assertEqual(record["id"], record["value"]["id"])
             self.assertTrue(record["value"]["presetKey"].startswith("fp-jlcpcb-2l-"))
 
-    def test_workshop_members(self):
-        folder = ROOT / "workshop"
-        header, _, refs, _ = read_file(folder / "Reference.waffle")
-        found = set()
+    def check_members(self, folder, manifest):
+        """A project's manifest and members, read and checked as Open reads them; returns the member headers by kind."""
+        header, _, refs, issues = read_file(folder / manifest)
+        self.assertFalse(issues)
+        found = {}
         for ref, _ in refs.values():
             if ref["kind"] not in ("document", "library", "layoutBlock"):
                 continue
             path = Path(ref["path"])
             self.assertFalse(path.is_absolute() or ".." in path.parts)
-            member, _, _, diagnostics = read_file(folder / path)
+            member, _, records, diagnostics = read_file(folder / path)
             self.assertEqual(member["id"], ref["id"])
             root_major, root_minor = version(header["formatVersion"])
             major, minor = version(member["formatVersion"])
             self.assertEqual(major, root_major)
             self.assertLessEqual(minor, root_minor)
             self.assertFalse(diagnostics)
-            found.add(member["kind"])
-        self.assertEqual(found, {"schematic", "pcb", "library", "drawing", "panel", "block"})
+            found.setdefault(member["kind"], []).append((member, records))
+        return header, refs, found
+
+    def test_workshop_members(self):
+        _, _, found = self.check_members(ROOT / "workshop", "Reference.waffle")
+        self.assertEqual(set(found), {"schematic", "pcb", "library", "drawing", "panel", "block"})
 
     def test_golden_project_digest(self):
         folder = ROOT / "golden"
@@ -210,11 +216,12 @@ class IndependentReader(unittest.TestCase):
         self.assertEqual([record.get("auto") for record, _ in junctions], [True, None])
 
     def test_board_revisions(self):
-        # Board revisions: each revision is its own setting, boardRevision.<id>, a value {format: "waffle-revision-1",
-        # order, entry, packs}: the entry with its chunk root, and the chunk packs it reads. A pack is an asset, the
-        # deterministic gzip (fixed 10-byte header) of "<32 hex> <chunk>" lines, sorted and unique. A chunk's name is
-        # the first 128 bits of its text's SHA-256; every chunk a root reaches is in that revision's packs; the
-        # manifest stays 2.0.
+        # Board revisions: each revision is its own setting, boardRevision.<id>, a value {format: "waffle-revision-2",
+        # order, entry, packs}: the entry with its snapshot's root and the assets it names, and the chunk packs it reads.
+        # A pack is an asset, the deterministic gzip (fixed 10-byte header) of "<32 hex> <chunk>" lines, sorted and
+        # unique; a chunk's name is the first 128 bits of its text's SHA-256. A snapshot is the native files of the
+        # design: "s" names its manifest and files, "f" a file's runs of lines, "r" a run (its lines joined by U+001E). Its files are checked with the
+        # same code as a project's own, and every asset it names is in the project. The manifest stays 2.0.
         folder = ROOT / "revisions"
         header, _, project, issues = read_file(folder / "Revisions.waffle")
         self.assertFalse(issues)
@@ -222,48 +229,55 @@ class IndependentReader(unittest.TestCase):
         settings = {record["key"]: record["value"] for record, _ in project.values() if record["kind"] == "projectSetting"}
         self.assertFalse({"revisions", "revisionEntries", "revisionPacks"} & set(settings))
         values = sorted((value for key, value in settings.items() if key.startswith("boardRevision.")), key=lambda v: v["order"])
-        chunks = {}
 
         def pack(ref):
             raw = (folder / "assets" / ref["sha256"]).read_bytes()
             self.assertEqual((ref["mediaType"], ref["byteLength"], hashlib.sha256(raw).hexdigest()),
                              ("application/vnd.waffle.revision-chunks+gzip", len(raw), ref["sha256"]))
             self.assertEqual(raw[:10], bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255]))
-            text = gzip.decompress(raw).decode("utf-8")
             previous, own = "", {}
-            for line in text.split("\n")[:-1]:
+            for line in gzip.decompress(raw).decode("utf-8").split("\n")[:-1]:
                 name, body = line[:32], line[33:]
-                self.assertRegex(line, r"^[0-9a-f]{32} [valo]")
+                self.assertRegex(line, r"^[0-9a-f]{32} [srf]")
                 self.assertGreater(name, previous)
                 self.assertEqual(hashlib.sha256(body.encode("utf-8")).hexdigest()[:32], name)
                 own[previous := name] = body
             return own
 
-        def node(name, held):
-            tag, body = held[name][0], held[name][1:]
-            if tag == "v":
-                return json.loads(body)
-            if tag == "a":
-                return [item for part in json.loads(body) for item in json.loads(held[part][1:])]
-            if tag == "l":
-                return [node(part, held) for part in json.loads(body)]
-            value = json.loads(body)
-            return {**node(value["r"], held), **{key: node(part, held) for key, part in value["k"].items()}}
-
         self.assertEqual([(v["format"], v["entry"]["letter"], v["entry"]["status"]) for v in values],
-                         [("waffle-revision-1", "A", "released"), ("waffle-revision-1", "B", "released")])
+                         [("waffle-revision-2", "A", "released"), ("waffle-revision-2", "B", "released")])
         self.assertTrue(all(key == "boardRevision." + value["entry"]["id"] for key, value in settings.items() if key.startswith("boardRevision.")))
         self.assertEqual(settings["revision"]["letter"], "C")
-        widths = []
+        widths, images = [], []
         for value in values:
             held = {}
             for ref in value["packs"]:
                 held.update(pack(ref))
-            design = node(value["entry"]["root"], held)
-            self.assertEqual((design["revision"]["letter"], design["revision"]["status"]), (value["entry"]["letter"], "released"))
-            board = next(doc for doc in design["documents"] if doc["kind"] == "pcb")
-            widths.append(board["items"][0]["width"])
-        self.assertEqual(widths, [0.2, 0.4], "Rev B keeps its own widened track")
+            snap = json.loads(held[value["entry"]["root"]][1:])
+            with tempfile.TemporaryDirectory() as tmp:
+                for name in snap["f"]:
+                    file = json.loads(held[name][1:])
+                    lines = [line for run in file["r"] for line in held[run][1:].split("\x1e")]
+                    target = Path(tmp) / file["p"]
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(("\n".join(lines) + ("\n" if file["n"] else "")).encode("utf-8"))
+                manifest, refs, found = self.check_members(Path(tmp), snap["m"])
+                self.assertEqual(manifest["id"], header["id"])
+                rows = {record["key"]: record["value"] for record, _ in refs.values() if record["kind"] == "projectSetting"}
+                self.assertEqual((rows["revision"]["letter"], rows["revision"]["status"]), (value["entry"]["letter"], "released"))
+                self.assertFalse(any(key.startswith("boardRevision.") for key in rows), "a snapshot holds no revision")
+                (board, records), = found["pcb"]
+                widths.append(next(record["width"] for record, _ in records.values() if record["kind"] == "track"))
+                (_, sheet), = found["schematic"]
+                images.append(sum(record["kind"] == "image" for record, _ in sheet.values()))
+            self.assertEqual(snap["a"], value["entry"]["assets"])
+            for ref in value["entry"]["assets"]:
+                raw = (folder / "assets" / ref["sha256"]).read_bytes()
+                self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), (ref["byteLength"], ref["sha256"]), "the project keeps the asset")
+        self.assertEqual(widths, [200_000, 400_000], "Rev B keeps its own widened track")
+        self.assertEqual(images, [1, 0], "Rev A keeps the image the working design dropped")
+        live = {record["kind"] for record, _ in read_file(folder / "Schematic.wsch")[2].values()}
+        self.assertNotIn("image", live)
 
     def test_capabilities_are_checked_before_body(self):
         header = b'{"kind":"pcb","formatVersion":"2.0","id":"p","requires":["continuation-parts-v1"]}\n'

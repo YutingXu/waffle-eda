@@ -16,7 +16,8 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.release_live": "Leave the live session to release a revision: board revisions are not shared in a session, so the other editors would not have it.",
     "revisions.load_failed": "The frozen revisions could not be read: {message}",
     "revisions.unavailable": "Rev {letter} is unavailable: {reason}",
-    "revisions.unavailable_row": "Unavailable"
+    "revisions.unavailable_row": "Unavailable",
+    "revisions.release_final": "Releasing Rev {letter} cannot be undone. Undo stops at the release, so the edits before it can no longer be undone either. Mark it obsolete to retire it."
   });
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
@@ -236,7 +237,9 @@ globalThis.WaffleRevisionsUI = (() => {
       const outs = K.checkbox("Generate outputs into " + R.outputsFolder(p, letter) + "/", {checked: rel.outputs, onChange: on => { rel.outputs = on; }});
       outs.querySelector("input").id = "rev-outputs";
       const body = [K.el("p", null, "Releasing runs the checks of the job set, makes its outputs in " + R.outputsFolder(p, letter) + "/ and freezes Rev " + letter +
-        ". After that the design is read-only; New revision from " + letter + " starts the next revision. Undo reverses the release."),
+        ". After that the design is read-only; New revision from " + letter + " starts the next revision."),
+        // Release is a point Undo does not cross (editor.js sealHistory): said before the button, not after.
+        K.notice({tone: "warning", text: T("revisions.release_final", {letter})}),
         K.section("Release Rev " + letter, {quiet: true}, K.propRow("Job set", job), K.propRow("Variants", vs), K.propRow("", outs)),
         K.section("Checks", {}, rel.checks ? checksTable(rel.checks) : K.empty({text: "Not run yet."}))];
       const back = {label: "Back", role: "utility", run: () => { view = "overview"; paint(); return false; }};
@@ -310,11 +313,13 @@ globalThis.WaffleRevisionsUI = (() => {
             progress: e => { if (e.phase === "start") report("Rev " + letter + ": " + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
           if (host?.revision && host.revision() !== stamp) throw Error("The design changed while the outputs were made. Nothing was released; release again.");
         }
-        // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand.
+        // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand, and writes the design's
+        // native files, reusing the saved bytes of unchanged documents.
         await host?.requireRevisions?.();
+        const saved = await snapshotReady(c.live());
         if (host?.revision && host.revision() !== stamp) throw Error("The design changed while the release was prepared. Nothing was released; release again.");
         c.edit(q => {
-          const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id});
+          const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id, saved});
           if (res?.record) Release.add(q, res.record);
           return e;
         }, "Release revision " + letter, [{fields: ["revision", "revisions", "releases"]}]);
@@ -344,6 +349,12 @@ globalThis.WaffleRevisionsUI = (() => {
   }
 
   // ------------------------------------------------------------ actions
+  // What writing a snapshot needs: the copper verifier for a board with certified pours (the folder writer certifies
+  // them, format-2-model.js), and the saved bytes of the documents with no unsaved edit (reused, not written again).
+  async function snapshotReady(p) {
+    if ((p?.documents || []).some(d => d.pcbDrawing?.pourSignatures || d.pcbDrawing?.sourceFill === true)) await G.WaffleLazy?.need?.("WafflePolygonPour");
+    return await host?.savedDocuments?.() || null;
+  }
   async function newFrom(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), p = c.live(), w = R.working(p);
     if (ref === undefined) return pick(ctx, "Start a new revision", "Start the next revision from", true, r => newFrom(ctx, r === "working" ? null : r));

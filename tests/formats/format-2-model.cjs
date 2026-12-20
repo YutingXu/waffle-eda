@@ -500,7 +500,7 @@ async function main() {
     assert.equal(root.manifest.header.formatVersion, "2.0", "revisions leave the manifest at 2.0");
     assert.ok(settings.includes("boardRevision." + entry.id) && !settings.some(key => /^revision(s|Entries|Packs)$/.test(key)), settings.join());
     const value = rows.find(row => row.key === "boardRevision." + entry.id).value;
-    assert.deepEqual([value.format, typeof value.order, value.entry.root], ["waffle-revision-1", "string", entry.root]);
+    assert.deepEqual([value.format, typeof value.order, value.entry.root], ["waffle-revision-2", "string", entry.root]);
     assert.deepEqual(saved.project.revisions, [entry]);
     assert.ok(!("revisionPacks" in saved.project) && !("revisionStore" in saved.project));
     assert.equal(saved.releases.length, 0, "a new save writes no release snapshot");
@@ -513,8 +513,15 @@ async function main() {
     assert.deepEqual([...bytes.subarray(0, 10)], [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255], "the model codec's deterministic gzip");
     const chunks = M.revisionPackChunks(bytes, pack);
     assert.deepEqual(Object.keys(chunks), Object.keys(project.revisionStore).sort(), "the pack holds every chunk the revision reaches");
-    assert.equal(WaffleRevisions.canon(WaffleRevisions.designOf({...saved.project, revisionStore: chunks}, entry.id)),
-      WaffleRevisions.canon(WaffleRevisions.designOf(project, entry.id)), "the saved revision reads back as frozen");
+    const snap = WaffleRevisions.decode(chunks, entry.root);
+    assert.deepEqual(snap.files, WaffleRevisions.decode(project.revisionStore, entry.root).files, "the saved revision reads back as frozen");
+    // A snapshot is a project: its files pass the same closure verifier (its assets are the project's, by digest).
+    const snapRoot = M.parse(snap.files.get(snap.manifestPath), {kind: "project"});
+    const snapVersion = await C.verify(snapRoot, p => snap.files.get(p) ?? read(p), {verifyModel: bytes => bytes});
+    assert.ok(snapVersion.members.some(m => m.path.endsWith(".wpcb")) && snapVersion.members.every(m => !m.unavailable));
+    // Every asset and model its files name is a member of the project's closure while the revision exists.
+    assert.ok(entry.assets.length > 0, "the fixture's revision names assets");
+    for (const ref of entry.assets) assert.ok(verified.members.some(m => m.path.endsWith(ref.sha256) || m.path.includes(ref.sha256)), "the closure keeps " + ref.sha256);
     for (const damaged of [bytes.slice(0, -1), Uint8Array.from([...bytes].map((b, i) => i === 40 ? b ^ 1 : b))])
       assert.throws(() => M.revisionPackChunks(damaged, pack), /does not match/);
     // A missing or damaged pack leaves the version as it is and the member marked, never the project refused.
@@ -536,6 +543,7 @@ async function main() {
     const row = rows.find(row => row.key === "boardRevision." + entry.id);
     for (const [why, value, reason] of [
       ["tag", {...row.value, format: "waffle-revision-9"}, /newer Waffle \(waffle-revision-9\)/],
+      ["v1", {...row.value, format: "waffle-revision-1"}, /\(waffle-revision-1\)/],
       ["status", {...row.value, entry: {...row.value.entry, status: "approved"}}, /status approved is from a newer Waffle/],
       ["media", {...row.value, packs: [{...row.value.packs[0], mediaType: "application/vnd.waffle.revision-chunks+zstd"}]}, /newer Waffle reads/],
     ]) {

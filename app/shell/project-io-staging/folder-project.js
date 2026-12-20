@@ -25,7 +25,7 @@ globalThis.WaffleFolderProject = (() => {
   // frozen revisions' chunks, which a save writes as chunk packs (revisionPlan) and a private draft keeps only as far
   // as no pack holds them (draftCursor).
   function projectSettings(project) {
-    const {documents, library, blobs, revisionStore, ...settings} = project; void documents; void library; void blobs; void revisionStore;
+    const {documents, library, blobs, revisionStore, revisionAssets, ...settings} = project; void documents; void library; void blobs; void revisionStore; void revisionAssets;
     return JSON.parse(JSON.stringify(settings));
   }
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
@@ -830,7 +830,9 @@ globalThis.WaffleFolderProject = (() => {
         const ignore = await read(".waffle/.gitignore");
         const sidecars = copySidecars ? await o.prepareSidecars({grant,prior:importIndexes(),read,signal}) : null;
         if (settings && project.revisionStore) await revisionStore();
-        const stagedPlan = await worker.run("plan",{changes,attachments,manifest:settings,importIndexes:sidecars?.refs,revisions:revisionPlan(settings)});
+        const revisions = revisionPlan(settings);
+        const stagedPlan = await worker.run("plan",{changes,attachments,manifest:settings,importIndexes:sidecars?.refs,revisions,
+          revisionAssets:revisions && project.revisionAssets ? Object.entries(project.revisionAssets).map(([path,{data}]) => ({path,bytes:globalThis.WaffleBase64.decode(data)})) : undefined});
         try {
           const plan = [];
           const copiedHashes = new Map(original.members.map(file => [file.path,file.sha256]));
@@ -1123,8 +1125,10 @@ globalThis.WaffleFolderProject = (() => {
         if (projectEdit && project.revisionStore) await revisionStore();
         let slice = stamp();
         const revisions = revisionPlan(projectEdit?.value);
+        // Bytes a revision names that the design held only in memory (revisions.js revisionAssets): written with it.
+        const revisionAssets = revisions && project.revisionAssets ? Object.entries(project.revisionAssets).map(([path,{data}]) => ({path,bytes:globalThis.WaffleBase64.decode(data)})) : undefined;
         const changes = capture(true), message={changes,attachments,upgradeOwnerId:activeUpgrade,
-          manifest:projectEdit?.value,importIndexes:sidecars?.refs,revisions};
+          manifest:projectEdit?.value,importIndexes:sidecars?.refs,revisions,revisionAssets};
         const preparing = worker.run("plan",message);
         editorMs += stamp() - slice;
         let pending;
@@ -1172,6 +1176,8 @@ globalThis.WaffleFolderProject = (() => {
           timing = null;
           for (const {doc,stamp} of copper.values()) savedCopper.set(doc,stamp);
           manifestHash = reply.hashes?.[manifestPath] || manifestHash;
+          if (revisionAssets) for (const {path} of revisionAssets) delete project.revisionAssets?.[path];
+          if (project.revisionAssets && !Object.keys(project.revisionAssets).length) delete project.revisionAssets;
           if (revisions) {
             const kept = new Set(revisions.keep.map(ref => ref.sha256)), added = pending.revisionPacks || [];
             packIndex = [...packIndex.filter(pack => kept.has(pack.ref.sha256)),...added];
@@ -1587,7 +1593,13 @@ globalThis.WaffleFolderProject = (() => {
       offPower?.(); listeners.clear();
       await host.folderClose?.({grant});
     }
-    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,revisionStore,
+    // The saved bytes of the documents with no unsaved edit: a revision's snapshot takes them as they are (revisions.js).
+    async function savedOwners() {
+      const ids = project.documents.map(d => d.id).filter(id => !dirty.has(id) && saved.has(id));
+      if (!ids.length) return new Map();
+      return new Map(Object.entries(await worker.run("savedOwners",{ids})));
+    }
+    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,revisionStore,savedOwners,
       savedRevisions:() => clone(savedRevisions),
       importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),

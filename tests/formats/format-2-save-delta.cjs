@@ -118,7 +118,8 @@ async function sharedDocumentSettings() {
     // boardRevision.<id> setting names the revision and its pack; a revision whose chunks the session never read is
     // refused, and so is a changed project identity (folder-save.js unsaved). Every writer keeps the history rule.
     if (!useCRLF) {
-      const R = WaffleRevisions, before=project(rollback.doc);
+      // (Without the fixture's foreign extension numbers, which only a delta save keeps: a snapshot is a full write.)
+      const R = WaffleRevisions, before=JSON.parse(JSON.stringify(project(rollback.doc),(k,v)=>k.startsWith("x-")?undefined:v));
       for (const [after,wanted] of [[{...before,id:"another-project"},/id, format/],[{...before,formatVersion:"9.9"},/id, format/]]) {
         const ops=P.diff(before,after), message=S.unsaved(ops);
         assert.match(message,wanted);

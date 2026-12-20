@@ -3936,6 +3936,7 @@
   "review.write_a_comment_first": "Write a comment first.",
   "revisions.frozen_copy_lost": "Rev {letter} is marked {status}, but its frozen copy was not saved: Waffle 0.8.0 to 0.8.6 did not keep it. Start a new revision to continue editing.",
   "revisions.load_failed": "The frozen revisions could not be read: {message}",
+  "revisions.release_final": "Releasing Rev {letter} cannot be undone. Undo stops at the release, so the edits before it can no longer be undone either. Mark it obsolete to retire it.",
   "revisions.release_live": "Leave the live session to release a revision: board revisions are not shared in a session, so the other editors would not have it.",
   "revisions.unavailable": "Rev {letter} is unavailable: {reason}",
   "revisions.unavailable_row": "Unavailable",

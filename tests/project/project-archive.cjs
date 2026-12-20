@@ -59,16 +59,18 @@ async function main(){
   sheet.id="sch";pcb.id="pcb";pcb.name="Layout";
   sheet.items.push({id:"photo",kind:"image",x:1,y:1,w:3,h:2,src:"data:image/png;base64,AQIV"});
   WaffleRevisions.freeze(project,{letter:"A",date:"2026-01-01",time:1});
-  sheet.items=[]; // The release alone keeps this image: its chunks, in the revision chunk pack the Zip must carry.
+  sheet.items=[]; // The release alone keeps this image: an asset its snapshot names by digest, which the Zip must carry.
   const native=WaffleFormat2Model.fromEditor(project,{importIndexes:[r]});
   const assetPath="assets/"+await S.sha(Uint8Array.of(1,2,21));
   const packPath=WaffleFormat2Model.assetPath(WaffleFormat2Model.manifest(native.manifest).revisionPacks[0]);
-  assert.match(dec.decode(require("node:zlib").gunzipSync(native.assets.find(a=>a.path===packPath).bytes)),/data:image\/png;base64,AQIV/);
+  assert.deepEqual(project.revisions[0].assets.map(a=>"assets/"+a.sha256),[assetPath],"the revision names the image");
+  assert.ok(native.assets.some(a=>a.path===assetPath),"the save writes the image only the revision holds");
+  assert.match(dec.decode(require("node:zlib").gunzipSync(native.assets.find(a=>a.path===packPath).bytes)),/"src":"assets\/|"sha256":"[0-9a-f]{64}"/);
   const all=new Map([...native.files.map(f=>[f.path,F.serialize(f.file)]),...native.assets.map(a=>[a.path,a.bytes]),
     [r.path,p.files.get(r.path)],[S.IGNORE,enc.encode(S.ignoreText+"# team comment\n")],
     [".waffle/cache/work",enc.encode(shared)],["untracked.wsch",enc.encode(shared)]]);
   const read=async k=>all.get(k),verify=()=>Z.verifyClosure({manifestPath:"Board.waffle",read,original:async()=>source});
-  const checked=await verify();assert.ok(checked.files.has(packPath));assert.equal(checked.members.filter(k=>k.path===S.logical(sha)).length,1);
+  const checked=await verify();assert.ok(checked.files.has(packPath));assert.ok(checked.files.has(assetPath),"the closure keeps the image the revision names");assert.equal(checked.members.filter(k=>k.path===S.logical(sha)).length,1);
   const origins=[];
   const grouped=await WaffleFormat2Closure.verify(native.manifest, (path,ref) => {
     if(ref.kind!=="source")return read(path);

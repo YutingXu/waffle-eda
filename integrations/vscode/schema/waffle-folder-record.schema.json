@@ -6895,7 +6895,7 @@
                           ],
                           "properties": {
                             "format": {
-                              "const": "waffle-revision-1"
+                              "const": "waffle-revision-2"
                             }
                           }
                         },
@@ -6961,6 +6961,13 @@
                                     }
                                   }
                                 },
+                                "assets": {
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#/$defs/assetRef"
+                                  },
+                                  "description": "The assets and 3D models its snapshot's files name, by digest."
+                                },
                                 "checks": {
                                   "type": "array",
                                   "items": {
@@ -7018,7 +7025,7 @@
                               },
                               "uniqueItems": true,
                               "maxItems": 64,
-                              "description": "The chunk packs this revision reads. A pack of media type application/vnd.waffle.revision-chunks+gzip is the deterministic gzip of one line per chunk: a 32-hex hash, a space and the chunk text, sorted by hash."
+                              "description": "The chunk packs this revision reads. A pack of media type application/vnd.waffle.revision-chunks+gzip is the deterministic gzip of one line per chunk: a 32-hex hash, a space and the chunk text, sorted by hash. The chunks hold the native files of the revision's design (format-2.md, Board revisions)."
                             }
                           }
                         }
