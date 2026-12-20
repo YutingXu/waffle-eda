@@ -897,11 +897,21 @@ globalThis.WaffleSI = (() => {
   }
   // The copper layers a segment's pieces read, as a range of the main stack's copper layers (lo * 256 + hi; the
   // segment's own layer, inside it, is never read): on each side up to its nominal reference (the layers a run
-  // takes as its reference lie between: nominalRefs), the whole side where the reference is void under a piece
-  // (referencePieces reads on past it) or the side has none, and every layer across a rigid-flex region.
-  // Copper that changes on a layer outside the range leaves the pieces as they are.
+  // takes as its reference lie between: nominalRefs), the whole side where the side has none, and every layer
+  // across a rigid-flex region. Where the reference is void under a piece, referencePieces reads on past it
+  // along that piece alone: copperReach gives {r, v, box}, the range without those pieces (r), with them (v),
+  // and the box of those pieces, or r alone where there is no void. Copper that changes on a layer outside the
+  // range (or past r outside the box) leaves the pieces as they are.
   const copperKeys = ctx => memo(ctx, "cu", () => subOf(ctx, null).layers.filter(S().isCopper).map(l => l.key));
+  // (kept with the context by layer and profile, a span for each pair of void sides: read once per segment)
   function copperSpan(ctx, key, profile, voidUp, voidDown) {
+    const byKey = ctx.spans ??= new Map(), byProfile = byKey.get(key) ?? byKey.set(key, new Map()).get(key), p = profile ?? "";
+    let four = byProfile.get(p);
+    if (!four) byProfile.set(p, four = [-1, -1, -1, -1]);
+    const v = (voidUp ? 1 : 0) + (voidDown ? 2 : 0);
+    return four[v] >= 0 ? four[v] : four[v] = spanOf(ctx, key, profile, voidUp, voidDown);
+  }
+  function spanOf(ctx, key, profile, voidUp, voidDown) {
     const cu = copperKeys(ctx), at = cu.indexOf(key), last = cu.length - 1;
     if (at < 0) return last;
     const [up, down] = nominalRefs(ctx, key, null, profile).refs, u = up ? cu.indexOf(up) : -1, d = down ? cu.indexOf(down) : -1;
@@ -913,13 +923,28 @@ globalThis.WaffleSI = (() => {
   function copperReach(ctx, s, pieces) {
     const last = copperKeys(ctx).length - 1;
     if (!pieces.length) return last;
-    let lo = Infinity, hi = -1;
+    let lo = Infinity, hi = -1, vlo = Infinity, vhi = -1, box = null;
     for (const p of pieces) {
       if (p.stack) return last;
-      const r = copperSpan(ctx, s.layer, p.profile, p.up.status === "void", p.down.status === "void");
+      const r = copperSpan(ctx, s.layer, p.profile, false, false), vu = p.up.status === "void", vd = p.down.status === "void";
       lo = Math.min(lo, r >> 8); hi = Math.max(hi, r & 255);
+      if (!vu && !vd) continue;
+      const v = copperSpan(ctx, s.layer, p.profile, vu, vd);
+      vlo = Math.min(vlo, v >> 8); vhi = Math.max(vhi, v & 255);
+      box ??= [Infinity, Infinity, -Infinity, -Infinity];
+      box[0] = Math.min(box[0], p.a[0], p.b[0]); box[1] = Math.min(box[1], p.a[1], p.b[1]); box[2] = Math.max(box[2], p.a[0], p.b[0]); box[3] = Math.max(box[3], p.a[1], p.b[1]);
     }
-    return lo * 256 + hi;
+    const r = lo * 256 + hi;
+    return box ? {r, v: Math.min(lo, vlo) * 256 + Math.max(hi, vhi), box: growBox(box, 1e-6)} : r;
+  }
+  // The copper layers a net's run on a layer reads for its references (nominalRefs' along: those between the layer
+  // and its nominal references, every layer on a side without one): copper changed on one of them can change the
+  // references of every track of the net on the layer.
+  function runSpan(ctx, key) {
+    const cu = copperKeys(ctx), at = cu.indexOf(key), last = cu.length - 1;
+    if (at < 0) return last;
+    const [up, down] = nominalRefs(ctx, key, null, null).refs, u = up ? cu.indexOf(up) : -1, d = down ? cu.indexOf(down) : -1;
+    return (u >= 0 && u < at ? u + 1 : 0) * 256 + (d > at ? d - 1 : last);
   }
   function analyzeSegment(ctx, s, endHoles) {
     const o = ctx.opts, pair = ctx.pairOf.get(s.net), out = [];
@@ -1954,7 +1979,7 @@ globalThis.WaffleSI = (() => {
     }
     // The tracks of a pair's net whose walk or uncoupled pieces changed since its runs were read (N.uc:
     // their places along the walk are read again; ALL, too many: every place).
-    const ALL = Object.freeze(new Set());
+    const ALL = Object.freeze(new Set()), NO_RUNS = ALL;
     const changedIn = (N, net, id) => { if (!pairOf.has(net) || N.uc === ALL) return; (N.uc ??= new Set()).add(id); if (N.uc.size > 64) N.uc = ALL; };
     const entry = (N, id, n) => { let T = N.tracks?.get(id); if (!T || T.n !== n) (N.tracks ??= new Map()).set(id, T = {n, ev: null, xt: null, unc: null, rc: null}); return T; };
     // Two lists of a segment's uncoupled pieces (uncoupledOf) that read the same.
@@ -2164,17 +2189,22 @@ globalThis.WaffleSI = (() => {
       }
       // The segments over copper of layer key that changed in a box whose pieces read that layer (copperReach:
       // kept with the net where it is not the segment's layer's), every segment over it where the layer is not known.
+      // Copper changed on a layer a net's run reads (runSpan) has every track of the net on that layer read again
+      // (N.runs).
       const cuAt = new Map(copperKeys(pc).map((k, i) => [k, i]));
+      const inSpan = (x, r) => x >= r >> 8 && x <= (r & 255);
       const copperChanged = (box, key) => {
         const x = key == null ? undefined : cuAt.get(key);
         for (const u of view.itemsIn([box], track, TRACKS)) {
-          const ss = segmentsOf(u, order, 0, []), N = x === undefined ? null : nets.get(u.net), T = N?.tracks?.get(u.id), rc = T?.n === ss.length ? T.rc : null;
+          const ss = segmentsOf(u, order, 0, []), N = nets.get(u.net), T = N?.tracks?.get(u.id), rc = T?.n === ss.length ? T.rc : null;
           for (const s of ss) {
             if (!meet(growBox(segBox(s), s.w / 2 + 1e-6), box)) continue;
-            if (N) {
-              const r = rc?.[s.k] ?? copperSpan(pc, s.layer, null, false, false);
-              if (x < r >> 8 || x > (r & 255) || x === cuAt.get(s.layer)) continue;
+            if (N && x !== undefined) {
+              if (x === cuAt.get(s.layer)) continue;
+              const e = rc?.[s.k], r = e == null ? copperSpan(pc, s.layer, null, false, false) : typeof e === "number" ? e : e.r;
+              if (!inSpan(x, r) && !(e?.box && inSpan(x, e.v) && meet(e.box, box))) continue;
             }
+            if (N && (x === undefined || inSpan(x, runSpan(pc, s.layer)) && x !== cuAt.get(s.layer))) (N.runs ??= new Set()).add(s.layer);
             touch(u.net, u.id, SEG, s.k);
           }
         }
@@ -2352,9 +2382,9 @@ globalThis.WaffleSI = (() => {
         return {seg, xt, via, sug, marked};
       };
       const mine = work(N, own.t, own.v);
-      // A track's references read its net's whole run on its layer (runOf): a run that changed, or one with a
-      // track worked out again (copper changed under it), has every track of the net on that layer worked out.
-      const runs = new Set([...N.runs || [], ...[...mine.seg.keys()].map(t => t.layer)]);
+      // A track's references read its net's whole run on its layer (runOf): a run that changed (an edit of one of its
+      // tracks, copper changed on a layer the run reads: follow), has every track of the net on that layer worked out.
+      const runs = N.runs || NO_RUNS;
       for (const t of own.t) if (runs.has(t.layer)) mine.seg.set(t, null);
       // A pair is read from both nets: the partner's segments marked for their pieces are worked out too.
       let M = null, theirs = null, their = null;

@@ -349,12 +349,13 @@ test("a refill reads again only the tracks whose pieces read the layer whose cop
   // Poured planes: GND on Inner 1 with a cutout under part of CLK1, P3V3 on Inner 3, GND on part of Top. CLK0
   // (Top) reads Inner 1 alone, CLK1 (Top, over the cutout) reads on past it to Inner 3, CLK2 (Inner 2) reads
   // Inner 1 and Inner 3, CLK3 (Bottom) reads Inner 4. P3V3 refilled smaller reads CLK1 and CLK2 again; the GND
-  // on Top refilled reads none of them (a track never reads its own layer); the cutout moved off CLK1 and
-  // refilled reads CLK1 again, and CLK2 over the cutout's new place.
+  // on Top refilled reads none of them (a track never reads its own layer), nor does a small P3V3 pour under
+  // CLK1 but away from the cutout (past Inner 1, CLK1 reads Inner 3 only over the cutout); the cutout moved
+  // off CLK1 and refilled reads CLK1 again, and CLK2 over the cutout's new place.
   const s = session(() => {
     const p = plainBoard([track("a", "CLK0", "Top", [[5, 30], [50, 30]]), track("b", "CLK1", "Top", [[5, 10], [50, 10]]), track("c", "CLK2", "Inner 2", [[5, 20], [50, 20]]),
       track("d", "CLK3", "Bottom", [[5, 25], [50, 25]]), {id: "cut", kind: "polygon", net: "GND", layer: "Inner 1", cutout: true, points: rect(20, 8, 30, 12)},
-      {id: "gt", kind: "polygon", net: "GND", layer: "Top", points: rect(0, 33, 60, 40)}]);
+      {id: "gt", kind: "polygon", net: "GND", layer: "Top", points: rect(0, 33, 60, 40)}, {id: "p3s", kind: "polygon", net: "P3V3", layer: "Inner 3", points: rect(45, 8, 48, 12)}]);
     for (const i of p.documents[0].items) if (i.kind === "polygon") i.removeDeadCopper = false;
     return p;
   });
@@ -371,6 +372,7 @@ test("a refill reads again only the tracks whose pieces read the layer whose cop
     for (const n of Object.keys(before)) assert.equal(after[n] !== before[n], reread.includes(n), where + ": " + n + (reread.includes(n) ? " is read again" : " is kept"));
   };
   step("P3V3 on Inner 3 made smaller", "g3", () => { item("g3").points = rect(0, 0, 40, 40); }, ["CLK1", "CLK2"]);
+  step("a small P3V3 pour under CLK1, away from the cutout, made larger", "p3s", () => { item("p3s").points = rect(44, 7, 49, 13); }, []);
   step("GND on Top made smaller", "gt", () => { item("gt").points = rect(0, 35, 60, 40); }, []);
   step("the cutout under CLK1 moved under CLK2", "cut", () => { item("cut").points = rect(20, 18, 30, 22); }, ["CLK1", "CLK2"]);
   s.ed.go(-1); s.check("undo");
