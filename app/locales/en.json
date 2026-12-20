@@ -3375,7 +3375,6 @@
   "plural.layer": "{count, plural, one {# layer} other {# layers}}",
   "plural.line": "{count, plural, one {# line} other {# lines}}",
   "plural.mcad_change": "{count, plural, one {# MCAD change} other {# MCAD changes}}",
-  "plural.meander": "{count, plural, one {# meander} other {# meanders}}",
   "plural.mechanical_change": "{count, plural, one {# mechanical change} other {# mechanical changes}}",
   "plural.member": "{count, plural, one {# member} other {# members}}",
   "plural.more": "{count, plural, one {# more} other {# more}}",
