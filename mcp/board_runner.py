@@ -113,7 +113,7 @@ MODULES = ModuleTable({
     "calculation-graph": _app("packages/calculations/calculation-graph", "calculation-core", "calculation-design", "calculation-helpers"),
     "calculation-checks": _app("packages/calculations/calculation-checks", "calculation-graph", "design-query-record"),
     "calculations": _app("packages/calculations/calculations", "calculation-intent", "calculation-checks"),
-    "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "edit-selection"),
+    "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "edit-selection", "pcb-edit"),
     "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
     "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
     "altium-records": _app("shared/parsers/altium-records", "geometry"),

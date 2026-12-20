@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-for (const file of ["model","parts","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","sch-objects","hierarchy","undo-store","signals","rules","project-rules","note-fields","calculation-intent",
+for (const file of ["model","parts","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","sch-objects","hierarchy","undo-store","signals","pcb-appearance","stackup","viastack","pcb-edit","rules","project-rules","note-fields","calculation-intent",
   "calculation-core","query-fields","calculators","calculation-helpers","calculation-records","calculation-graph","calculation-design","calculations","numeric-fields","command-bar"])
   require(require("../support/app-source-paths.cjs").appFile(file+".js"));
 const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
@@ -59,7 +59,44 @@ const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
   assert.deepEqual([1,2].map(n=>nets.byPin.get(part.id+"/"+n)),["IN","GND"]);
   assert.ok(nets.nets.every(n=>!n.conflict));
 }
+async function liveBoardValues() {
+  // A live value that updates later is an edit by the property writer: lands per layer follow, the hole keeps its
+  // ring, a hole and its land can grow together, and a dimension attached to a part follows it.
+  const A=Waffle,R=WaffleParts.catalogue.find(d=>d.id==="std-r"),project=A.project("Live board values",[R]),doc=project.documents.find(d=>d.kind==="pcb");
+  doc.stackup=WaffleStackup.preset("4");
+  const lands=(outer,inner)=>({Top:{w:outer,h:outer},Mid:{w:inner,h:inner},Bottom:{w:outer,h:outer}}), rings=(outer,inner)=>({Top:{diameter:outer},Mid:{diameter:inner},Bottom:{diameter:outer}});
+  const pad={id:"pad",kind:"pad",x:0,y:0,w:2,h:2,drill:.8,layer:"Multi",stackMode:"tmb",padStack:lands(2,1.2)};
+  const via={id:"via",kind:"via",x:9,y:0,diameter:1.6,drill:.6,layer:"Multi",stackMode:"tmb",padStack:rings(1.6,1.2)};
+  const part={id:"part",kind:"part",def:R.id,ref:"R1",x:20,y:20};
+  const note={id:"note",kind:"graphic",layer:"Mechanical",width:.1,points:[[22,20],[40,20]],locked:true,dimension:{type:"aligned",offset:2,refs:[{id:"part",local:[2,0],at:[22,20]},null]}};
+  doc.items.push(pad,via,part,note);
+  const set=async values=>{
+    for(const [id,field,source] of values){
+      const target={scope:"item",documentId:doc.id,itemId:id,path:[field]},r=await N.evaluate("="+source,{...(field==="angle"?{unit:"deg"}:mm),target},{project});
+      N.remember(project,target,r.entry);
+    }
+    project.numericExpressions=A.clone(project.numericExpressions); // as read from a file: not evaluated yet
+    const live=N.attachHost({project:()=>project,revision:()=>0,on:()=>{},derive:fn=>fn()});
+    for(const [id,field] of values)live.inspect({scope:"item",documentId:doc.id,itemId:id,path:[field]});
+    for(let n=0;n<200 && (live.queued || live.pending.size || live.batch);n++)await Promise.resolve();
+    return values.map(([id,field])=>N.issue(project,{scope:"item",documentId:doc.id,itemId:id,path:[field]})?.message);
+  };
+  await set([["pad","w","3 mm"],["pad","h","3 mm"]]);
+  assert.deepEqual([pad.w,pad.h,pad.padStack],[3,3,lands(3,1.2)]);
+  assert.match((await set([["pad","drill","1.5 mm"]]))[0],/hole must fit inside the pad, with a ring on every layer/);
+  assert.equal(pad.drill,.8);
+  await set([["via","diameter","2.4 mm"]]);
+  assert.deepEqual([via.diameter,via.padStack],[2.4,rings(2.4,1.2)]);
+  assert.match((await set([["via","drill","1.4 mm"]]))[0],/smaller than the smallest land/);
+  assert.equal(via.drill,.6);
+  via.stackMode="simple";delete via.padStack;
+  await set([["via","drill","2.6 mm"],["via","diameter","3 mm"]]);
+  assert.deepEqual([via.drill,via.diameter],[2.6,3],"a hole and its land grow together");
+  await set([["part","x","25 mm"],["part","angle","90 deg"]]);
+  assert.deepEqual([part.x,part.angle,doc.items.find(i=>i.id==="note").dimension.refs[0].at],[25,90,[25,22]]);
+}
 async function main() {
+  await liveBoardValues();
   const noScan={get documents(){throw Error("A constant or local input scanned the project");}};
   const evaluate=(s,spec={})=>N.evaluate(s,spec,{project:noScan});
   assert.equal((await evaluate("10mil + 0.1mm",mm)).value,.354);
