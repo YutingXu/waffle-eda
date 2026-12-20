@@ -4171,6 +4171,15 @@ globalThis.WafflePolygonPour=(()=>{
     const arcSink=options.arcs===false?null:previous?.arcs?Array.from(previous.arcs):[];
     let extent=workExtent;
     const include=b=>{extent=Math.max(extent,reachFromOrigin(b));};
+    // A kept shape's record: its integer shape and its box in mm, four numbers in a page of boxes (the
+    // record holds the page and its place there: no array a shape).
+    let boxPage=null,boxUsed=0;
+    const boxRecord=(box,e)=>{
+      if(!boxPage||boxUsed===boxPage.length){boxPage=new Float64Array(1024);boxUsed=0;}
+      const at=boxUsed;boxPage[at]=box[0];boxPage[at+1]=box[1];boxPage[at+2]=box[2];boxPage[at+3]=box[3];boxUsed+=4;
+      return {boxes:boxPage,at,areaInteger:e};
+    };
+    const includeRecord=r=>{const b=r.boxes,o=r.at;extent=Math.max(extent,Math.abs(b[o]-ox),Math.abs(b[o+2]-ox),Math.abs(b[o+1]-oy),Math.abs(b[o+3]-oy));};
     const floats=ringPages(Float64Array),arcIds=ringPages(Int32Array),integers=ringPages(Int32Array);
     // At the usual 10 nm resolution, write the integer ring as the source is
     // visited. Verify the frame against every actual extent before using it.
@@ -4188,7 +4197,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(contrib&&cur!=="*")contrib.add(cur);
       if(gatherScale!=null){
         const e=intShape(s,gatherScale,ox,oy,integers);collect(e,s);
-        if(sourceRecords)shapes.push({areaBox:box,areaInteger:e});
+        if(sourceRecords)shapes.push(boxRecord(box,e));
       }else{
         const flat=floats(s.flat.length);flat.set(s.flat);s.flat=flat;
         if(s.av){const av=arcIds(s.av.length);av.set(s.av);s.av=av;}
@@ -4532,7 +4541,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(reuseOk&&old&&!sourceRecords.has(id)&&old.item===i&&old.def===def&&old.footprint===footprint&&old.decision===decision&&!reuseChanged.has(id)){
         const base=anchors.length;
         if(old.shapes!==AREA_NONE){old.inputAt=input.length;old.anchorAt=base;old.spokeAt=spokes.length;}
-        for(const s of old.shapes){include(s.areaBox);shapes.push(s);if(gatherScale!=null)collect(s.areaInteger,s);}
+        for(const s of old.shapes){includeRecord(s);shapes.push(s);if(gatherScale!=null)collect(s.areaInteger,s);}
         for(const a of old.anchors)anchors.push(a);
         for(const k of old.spokes||[])spokes.push({areaInteger:k.areaInteger,anchor:base+k.offset});
         sourceRecords.set(id,old);reusedItems++;
@@ -4616,7 +4625,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(gatherScale==null)for(let i=0;i<shapes.length;i++){
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
       const s=shapes[i],e="areaInteger" in s?s.areaInteger:intShape(s,S,ox,oy,integers);
-      shapes[i]=sourceRecords?{areaBox:s.areaBox,areaInteger:e}:null;
+      shapes[i]=sourceRecords?"areaInteger" in s?s:boxRecord(s.areaBox,e):null;
       collect(e,s);
     }
     // The spokes set aside (stage 3): integer rings, each with the index of its probe anchor.
@@ -4679,8 +4688,8 @@ globalThis.WafflePolygonPour=(()=>{
           const e=record?.areaInteger;if(!e)continue;
           if(e.cls===CLS.A||e.cls===CLS.B){take(e);continue;}
           if(e.cls!==CLS.O||e.hatch)continue;
-          const b=record.areaBox;
-          if(over([Math.floor((b[0]-ox)*S)-1,Math.floor((b[1]-oy)*S)-1,Math.ceil((b[2]-ox)*S)+1,Math.ceil((b[3]-oy)*S)+1])&&over(boxOf(e.ring)))take(e);
+          const b=record.boxes,o=record.at;
+          if(over([Math.floor((b[o]-ox)*S)-1,Math.floor((b[o+1]-oy)*S)-1,Math.ceil((b[o+2]-ox)*S)+1,Math.ceil((b[o+3]-oy)*S)+1])&&over(boxOf(e.ring)))take(e);
         }
         else if(spokeRings.length)for(const e of input)if(e.cls===CLS.A||e.cls===CLS.B||e.cls===CLS.O&&!e.hatch&&over(boxOf(e.ring)))take(e);
         // anchors: stage 2's, each probe replaced by its land.
