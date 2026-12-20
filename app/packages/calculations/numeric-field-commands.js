@@ -75,7 +75,7 @@
     if (!target || !project) return null;
     await N().prepareTarget(target);
     const at = N().locate(project,target);
-    if (at) await N().prepareBoard(at);
+    if (at) await N().prepareWriter(at);
     const spec = at && describe(project,target,at);
     return spec ? {at,spec} : null;
   }
@@ -120,14 +120,16 @@
     return setField("project",["numericExpressions"],project,"numericExpressions",next.length ? next : undefined);
   }
 
-  function itemOperations(at, target, after, project, move = N().planGeometryMove(project,at,after)) {
+  function itemOperations(at, target, after, move) {
     const {doc, owner, object, field} = at;
     const identity = {document:doc.id, id:owner.id};
     if (move) {
-      if (move.some(({original,follows})=>!follows && !N().writeAllowed(project,original,doc)))
-        throw Object.assign(Error("The movement would change a locked object."),{code:"read_only"});
-      return move.flatMap(({original,next,fields})=>fields.flatMap(key=>
-        setField("item",[key],original,key,next[key]).map(op=>({...op,document:doc.id,id:original.id}))));
+      let last = doc.items.at(-1).id;
+      return move.flatMap(({original,next,gone,fields})=>{
+        if (gone) return [{op:"remove",target:"item",document:doc.id,id:original.id,before:copy(original)}];
+        if (!original) { const after_id = last; last = next.id; return [{op:"add",target:"item",document:doc.id,after_id,value:copy(next)}]; }
+        return fields.flatMap(key=>setField("item",[key],original,key,next[key]).map(op=>({...op,document:doc.id,id:original.id})));
+      });
     }
     if (target.path[0] === "parameters" && Array.isArray(owner.parameters) && target.path[1]?.id) {
       const parameters = owner.parameters.map(p=>p.id === target.path[1].id ? {...p,[field]:after} : p);
@@ -160,10 +162,10 @@
     if (context.isCurrent?.() === false || !now || now.owner !== at.owner || !Object.is(N().readValue(now),before) ||
         binding !== N().stored(project,target)) return refuse("stale","This numeric field changed during evaluation.");
     if (!N().writeAllowed(project,now.owner,now.doc)) return refuse("read_only","This numeric field is read-only.");
-    let diagnostic;
+    let diagnostic, code;
     const candidate = {entry:{target,omitZero:spec.omitZero},at,value:result.value};
-    const [accepted] = N().validateChanges(project,[candidate],(_,message)=>{diagnostic=message;});
-    if (diagnostic) return refuse("constraint",diagnostic);
+    const [accepted] = N().validateChanges(project,[candidate],(_,message,why)=>{diagnostic=message;code=why;});
+    if (diagnostic) return refuse(code || "constraint",diagnostic);
     const next = spec.omitZero && result.value === 0 || spec.omitEmpty && result.value === null
       ? undefined : result.marking ?? (spec.textValue && result.value !== null ? String(result.value) : result.value);
     let ops;
@@ -172,7 +174,7 @@
       else if (at.write) return refuse("unsupported_target","This field requires its collection editor.");
       else if (target.scope === "rule") ops = ruleOperation(project,target,at,next);
       else if (target.scope === "document") ops = setField("document",target.path,at.object,at.field,next).map(op=>({...op,id:at.doc.id}));
-      else ops = itemOperations(at,target,next,project,accepted.move);
+      else ops = itemOperations(at,target,next,accepted.move);
     } catch (e) {return refuse(e.code || "constraint",e.message);}
     return {result, ops:ops.concat(bind(project,target,result.entry))};
   }
