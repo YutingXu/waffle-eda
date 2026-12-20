@@ -89,7 +89,7 @@ globalThis.WaffleFootprintEditor = (() => {
     // and is no participant, as on main.
     const live = () => dlg.open && dlg.isConnected;
     const leave = reveal && WaffleLeaveProject.register("library-editor:" + ++editors, {order: "tabs",
-      unsaved: t => !t.sameProject && !t.inactive && live() && unsaved(),
+      unsaved: t => !t.sameProject && !t.inactive && live() && unsaved(), label: () => name(),
       ask: t => t.sameProject || t.inactive || !live() || !unsaved() || (reveal(), settle()),
       keep: () => { discarded = null; }});
     if (leave) dlg.addEventListener("close", leave, {once: true});

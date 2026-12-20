@@ -212,7 +212,7 @@ LABELS = {
     "fit-document": ["Fit document"],
     "fit-objects": ["Fit all objects", "Fit objects"],
     "flip-board": ["Flip board", "Flip board view"],
-    "flip-side": ["Flip to other side", "Flip component to other side"],
+    "flip-side": ["Flip to other side"],
     "focus-pane-next": ["Focus next pane"],
     "focus-pane-other": ["Focus other pane", "Focus other pane (cycle)"],
     "focus-pane-prev": ["Focus previous pane"],

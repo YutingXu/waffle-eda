@@ -164,6 +164,31 @@ async function coldDragReroute(browser) {
     }
   }
 
+  // 1b. A turn while the router loads waits for it, so the tracks follow the turned pads
+  {
+    const {context, page, errors, coords} = await setupBoardPage(browser, {holdRouter: true});
+    try {
+      await page.mouse.move(...coords.start);
+      await page.mouse.down();
+      await page.mouse.move(...coords.target, {steps: 4});
+      await page.evaluate(() => WaffleLazy.need("WafflePCBEdit"));
+      await page.keyboard.press("Space");
+      await page.evaluate(() => releaseRouterScripts());
+      await page.waitForFunction(() => !!WaffleNavHost.drag()?.reroute && WaffleNavHost.doc().items.find(i => i.id === "U1").angle === 270);
+      await page.mouse.up();
+      await page.waitForFunction(() => !WaffleNavHost.editInProgress());
+      const after = await page.evaluate(() => {
+        const h = WaffleNavHost, part = h.doc().items.find(i => i.id === "U1");
+        return {pad: Waffle.pins(part, h.defs().get(part.def), "pcb")[0].at, end: h.doc().items.find(i => i.id === "t1").points[0], steps: h.undoSteps().history.length};
+      });
+      assert.ok(Math.hypot(after.end[0] - after.pad[0], after.end[1] - after.pad[1]) < 1e-4, "the track ends on the turned pad: " + JSON.stringify(after));
+      assert.equal(after.steps, coords.historyCount + 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+
   // 2. Drop before WaffleRouter finishes loading + re-entrant pointer/capture races
   {
     const {context, page, errors, coords} = await setupBoardPage(browser, {holdRouter: true});
