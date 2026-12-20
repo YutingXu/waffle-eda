@@ -174,17 +174,19 @@ async function run(browser, only) {
   });
 
   // ---------------------------------------------------------------- 3D, MCAD, back-drilling, imports and drafts
-  await check("3D moves and standoff", async () => {
+  // (A drag in 3D is the 2D drag: tests/pcb/browser-view3d-editing.cjs.)
+  await check("3D standoff", async () => {
+    const solid = R.map(p => ({...p, bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "b", minZ: 0, maxZ: 2, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}]}));
     for (const locked of [["p1"], []]) {
-      await start("pcb", R, locked); const was = await items(), before = await steps();
+      await start("pcb", solid, locked); const was = await items(), before = await steps();
       const ok = await page.evaluate(async () => {
-        await WaffleLazy.need(["WaffleView3DEdit"]); const h = WaffleNavHost, ctx = {doc: h.doc(), defs: h.defs(), edit: h.edit, info: h.info, guardLocked: () => true};
-        return WaffleView3DEdit.moveParts(ctx, ["p1", "p2"], 3, 0).ok;
+        await WaffleLazy.need(["WaffleView3DEdit"]); const h = WaffleNavHost, ctx = {doc: h.doc(), defs: h.defs(), edit: h.edit, info: h.info};
+        return WaffleView3DEdit.setPartStandoff(ctx, ["p1", "p2"], 3).ok;
       });
       assert.equal(ok, !locked.length);
       assert.equal(await steps(), before + (locked.length ? 0 : 1));
       if (locked.length) { assert.deepEqual(await items(), was); assert.equal(await status(), "R1 is locked — unlock in Inspector"); }
-      else assert.deepEqual((await items()).slice(0, 2).map(i => i.x), [13, 33]);
+      else assert.deepEqual((await items()).slice(0, 2).map(i => i.bodies3d[0].minZ), [3, 3]);
     }
   });
   await check("MCAD panel: accepting all moves leaves a locked part and names it", async () => {

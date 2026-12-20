@@ -1241,7 +1241,9 @@ globalThis.WaffleDRCView = (() => {
     const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex, key = stamp(d);
     let result, checkedNets, compiled = opts.compiled || null;
     if (hosted()) {
-      const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly});
+      // Overtaken by an edit, another check or Clear DRC markers: there is nothing to show.
+      const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly}).catch(e => { if (!e.cancelled) throw e; });
+      if (!checked) return null;
       result = checked.result; checkedNets = result?.checkedNets || checked.checkedNets || nets;
       if (!compiled && R()?.compiled) compiled = R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});
     } else {

@@ -503,6 +503,7 @@ interface Definition {
   prefix?: string;
   value?: string;
   mirrorOf?: string;
+  modelTurned?: boolean;
   [k: string]: unknown;
 }
 /** Placed-pin geometry returned by Waffle.pins(): the definition pin or pad, in world coordinates. */

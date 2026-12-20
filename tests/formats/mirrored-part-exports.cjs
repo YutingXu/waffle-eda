@@ -13,7 +13,8 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
   "pcb-import", "sexpr", "import-easyeda", "import-link", "io", "import-rules", "translator-table", "translator-registry", "translator-provenance",
   "translator-adapters", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "export-easyeda", "export-easyeda-standard",
-  "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
+  "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
+  "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, a + " differs from " + b);
 const nearPoint = (p, q, tol) => { near(p[0], q[0], tol); near(p[1], q[1], tol); };
@@ -283,5 +284,156 @@ for (const angle of [0, 30, 90]) {
     const corners = part.body.loops[0].flatMap(e => [e.a, e.b]).map(([x, y]) => [m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])]);
     A.bounds(corners).forEach((v, n) => near(v, A.bounds(regionPoints.map(p => A.world(p, item)))[n], 1e-3));
   }
+}
+// ---- A part flipped to the other side: its body stays over its copper in 3D, STEP and Altium, whoever owns the body -----
+for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own of [false, true]) {
+  const {project, doc, item, fp} = design(mirror, 30, angle), what = JSON.stringify({mirror, angle, own});
+  const body = {type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top", minZ: .2, maxZ: 1, at: [2, 3], angle: 25, rotation: [0, 0, 0], dz: 0, contour, rings: [regionPoints], modelId: "m1"};
+  (own ? item : fp).bodies3d = [body];
+  WafflePCBEdit.transform(doc, project, ["p1"], {mirror: true});
+  // The copper region was drawn with the body's outline, so wherever the board puts it the body belongs. Places are from the part.
+  const part = doc.items[0], region = project.library.find(d => d.id === part.def).footprint.shapes[1].points;
+  const here = (p, i) => [p[0] - i.x, p[1] - i.y], onRegion = region.map(p => here(A.world(p, part), part)).map((p, k, all) => [p, all[(k + 1) % all.length]]);
+  const follows = (points, where) => { for (const p of points) assert.ok(onRegion.some(([a, b]) => WaffleGeometry.pointSegmentDistanceSquared(...p, ...a, ...b) < 4e-4), what + " " + where + ": " + p + " is off the copper"); };
+  const solid = WaffleSTEP.model(project, doc.id, {models: false}).parts.find(p => p.id === "p1"), m = solid.matrix;
+  follows(solid.body.loops[0].map(({a: [x, y]}) => here([m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])], part)), "STEP");
+  assert.deepEqual([solid.side, solid.body.z0, solid.body.z1], ["Bottom", -1, -.2]);
+  const back = WafflePCB.read("flipped.pcbdoc", null, WaffleAltiumExport.exportBoard(project, doc).content).documents[0].items.find(i => i.kind === "part" && i.bodies3d), [b] = back.bodies3d;
+  follows(b.rings[0].map(p => here(A.world(p, back), back)), "Altium"); assert.deepEqual([b.side, back.layer], ["Bottom", "Bottom"]);
+}
+// ---- A part with one attached model (model3d): it stays over the same pads on either side, after any number of flips -----
+{
+  // The model covers pad 1 alone, and is longer on one side, so half a turn or a reflection shows.
+  const box = [3, -1, 6, .8], corners = [[3, -1], [6, -1], [6, .8], [3, .8]], offset = [.5, .25, 0];
+  const stepText = (() => {
+    const doc = {id: "s", kind: "pcb", name: "m", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []}, m = WaffleSTEP.model({name: "m", documents: [doc], library: []}, "s", {components: false});
+    m.board.bodies = [{name: "S", prism: {loops: [corners.map((a, k) => ({a, b: corners[(k + 1) % 4]}))], z0: 0, z1: 1}}]; m.parts = []; m.layers = [];
+    return WaffleSTEP.step(m, {deterministic: true});
+  })();
+  const want = [box[0] + offset[0], -box[3] - offset[1], box[2] + offset[0], -box[1] - offset[1]];
+  // How the library draws a bottom part: reflected in Y with a model that turns over about X (KiCad), or in X and about Y.
+  const DRAWN = {Top: p => p, "Bottom, about X": p => [p[0], -p[1]], "Bottom, about Y": p => [-p[0], p[1]]};
+  for (const [drawn, map] of Object.entries(DRAWN)) for (const angle of [0, 90, 33]) for (const own of [false, true]) {
+    const side = drawn.slice(0, 6).replace(/[^a-z]/gi, ""), project = A.project("Model", []), doc = project.documents.find(d => d.kind === "pcb");
+    doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40], [0, 0]];
+    const model3d = {file: "m.step", stepText, offset, rotation: [0, 0, 0], ...(drawn.endsWith("Y") && {flip: "y"})};
+    const pads = [[4, 0], [-4, 0], [0, 3]].map(map).map(([x, y], k) => ({number: String(k + 1), x, y, w: 1, h: 1, shape: "rect", layer: side}));
+    project.library.push({id: "d1", name: "D1", prefix: "U", symbol: {pins: [], shapes: []}, ...(!own && {model3d}), footprint: {name: "FP", pads, shapes: []}});
+    doc.items.push({id: "p1", kind: "part", def: "d1", ref: "U1", value: "", x: 20, y: 15, angle, layer: side, pinNets: {}, ...(own && {model3d})});
+    // A board point in the frame the library footprint was made in, from where its three pads now are.
+    const frame = (part, library) => {
+      const fp = library.find(d => d.id === part.def).footprint, [a, b, c] = ["1", "2", "3"].map(n => L.place(fp.pads.find(p => p.number === n), part).at);
+      const o = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], u = [(a[0] - b[0]) / 8, (a[1] - b[1]) / 8], v = [(c[0] - o[0]) / 3, (c[1] - o[1]) / 3];
+      return q => [(q[0] - o[0]) * u[0] + (q[1] - o[1]) * u[1], (q[0] - o[0]) * v[0] + (q[1] - o[1]) * v[1]];
+    };
+    const follows = when => {
+      const what = JSON.stringify({drawn, angle, own, when}), local = frame(doc.items[0], project.library);
+      const m = WaffleSTEP.model(project, doc.id, {}).parts.find(p => p.id === "p1"), at = (M, [x, y, z]) => [0, 1, 2].map(k => M[k] * x + M[k + 4] * y + M[k + 8] * z + M[k + 12]);
+      assert.equal(m.source, "model", what);
+      A.bounds(corners.map(p => at(m.matrix, at(m.model.placement.matrix, [...p, 0]))).map(p => local([p[0], -p[1]]))).forEach((v, k) => near(v, want[k], 1e-3));
+      const read = WafflePCB.read("model.pcbdoc", null, WaffleAltiumExport.exportBoard(project, doc).content), back = read.documents[0].items.find(i => i.kind === "part"), [b] = back.bodies3d, there = frame(back, read.library);
+      const origin = A.world(b.at, back), turn = (b.angle + b.rotation[2] - (back.angle || 0)) * Math.PI / 180, o = there(origin), x = there([origin[0] + Math.cos(turn), origin[1] - Math.sin(turn)]);
+      nearPoint(o, [offset[0], -offset[1]], 1e-3); nearPoint([x[0] - o[0], x[1] - o[1]], [1, 0], 1e-3);
+      assert.equal(b.side, doc.items[0].layer || "Top", what);
+    };
+    const flip = () => WafflePCBEdit.transform(doc, project, ["p1"], {mirror: true});
+    follows("as drawn"); flip(); assert.notEqual(doc.items[0].layer || "Top", side); follows("flipped");
+    WafflePCBEdit.transform(doc, project, ["p1"], {turn: 90}); follows("flipped and turned");
+    flip(); assert.equal(doc.items[0].def, "d1"); follows("flipped back");
+  }
+}
+// ---- A board saved by 0.8.7, which left attached models of flipped parts half a turn off -----------------------------
+// Its parts: top; flipped; twice (flipped twice); hand (flipped, its model turned back by hand); raised (flipped, a
+// standoff); snapped (flipped, stood against wall by Snap face); wall (flipped); lib-top and lib-flipped (a footprint
+// whose model has a pose of its own). The model is over pad 1 at 1 mm from the part's origin.
+{
+  const fs = require("node:fs"), path = require("node:path"), M = WaffleFormat2Model, dir = path.join(__dirname, "../fixtures/format-2/flipped-models");
+  const saved = p => new Uint8Array(fs.readFileSync(path.join(dir, p)));
+  // The box 0.8.7 drew each model in, in the 3D view (Y up).
+  const DREW = {top: [10.6, -8.5, 1.545, 11.4, -7.5, 2.545], flipped: [20.538, -9.133, -1.035, 21.73, -7.867, -.035], twice: [30.6, -8.5, 1.545, 31.4, -7.5, 2.545],
+    hand: [42.6, -8.5, -1.035, 43.4, -7.5, -.035], raised: [50.6, -8.5, -2.035, 51.4, -7.5, -1.035], snapped: [38.4, -20.5, -1.435, 39.4, -19.5, -.635],
+    wall: [38.6, -28.5, -1.035, 39.4, -27.5, -.035], "lib-top": [12.6, -34.5, 1.545, 13.4, -33.5, 2.545], "lib-flipped": [22.6, -34.5, -1.035, 23.4, -33.5, -.035]};
+  const open = read => {
+    const {project, members} = M.manifest(M.parse(read("Flipped Models.waffle")));
+    const libraries = p => p.startsWith("libraries/");
+    for (const m of members.filter(m => !libraries(m.path))) project.documents.push(M.document(M.parse(read(m.path)), {name: m.name}));
+    for (const l of members.filter(m => libraries(m.path))) { const d = M.library(M.parse(read(l.path))), m = d.footprint.model3d; m.stepText = new TextDecoder().decode(WaffleFormat2Models.decode(read("models/" + m.model.sha256 + ".step.gz"), m.model)); project.library.push(d); }
+    return {project, doc: project.documents.find(d => d.kind === "pcb")};
+  };
+  const save = project => { const files = new Map(M.fromEditor(project, {encodeModel: raw => raw}).files.map(f => [f.path, WaffleFormat2.serialize(f.file)])); return p => files.get(p) ?? (p.startsWith("models/") ? saved(p) : undefined); };
+  const by = (doc, ref) => doc.items.find(i => i.ref === ref), corners = [-1.4, -.6].flatMap(x => [-.5, .5].flatMap(y => [0, 1].map(z => [x, y, z])));
+  const at = (M, [x, y, z]) => [0, 1, 2].map(k => M[k] * x + M[k + 4] * y + M[k + 8] * z + M[k + 12]);
+  const drawn = ({project, doc}) => Object.fromEntries(WaffleSTEP.model(project, doc.id, {}).parts.map(p => { const c = corners.map(q => at(p.matrix, at(p.model.placement.matrix, q))); return [p.ref, [0, 1, 2].map(k => Math.min(...c.map(q => q[k]))).concat([0, 1, 2].map(k => Math.max(...c.map(q => q[k]))))]; }));
+  const same = (got, want, what, refs = Object.keys(DREW)) => { for (const r of refs) got[r].forEach((v, k) => assert.ok(Math.abs(v - want[r][k]) < 2e-3, what + ": " + r + " " + got[r].map(v => v.toFixed(3)) + " for " + want[r])); };
+  // The part's model seen from its pads: [along them, across them, above the board].
+  const seen = (b, ref) => {
+    const part = by(b.doc, ref), fp = b.project.library.find(d => d.id === part.def).footprint, [p, q] = ["1", "2"].map(n => L.place(fp.pads.find(p => p.number === n), part).at), x = drawn(b)[ref];
+    const u = [(q[0] - p[0]) / 2.5, (q[1] - p[1]) / 2.5], d = [(x[0] + x[3]) / 2 - p[0], -(x[1] + x[4]) / 2 - p[1]];
+    return [d[0] * u[0] + d[1] * u[1], Math.abs(d[0] * u[1] - d[1] * u[0]), part.layer === "Bottom" ? -x[5] : x[2] - 1.51];
+  };
+  const turned = ([x0, y0, z0, x1, y1, z1], [x, y]) => [2 * x - x1, -2 * y - y1, z0, 2 * x - x0, -2 * y - y0, z1];
+  const b = open(saved), WANT = {...DREW, flipped: turned(DREW.flipped, [22, 8]), wall: turned(DREW.wall, [40, 28]), raised: turned(DREW.raised, [52, 8])};
+  same(drawn(b), WANT, "opened: a model nobody placed is over its pad, raised or not, any other stays");
+  assert.ok(["flipped", "wall", "raised", "hand", "top", "twice"].every(r => Math.hypot(...seen(b, r).slice(0, 2)) < 1e-3));
+  const native = WafflePCB.read("old.pcbdoc", null, WaffleAltiumExport.exportBoard(b.project, b.doc).content).documents[0].items.filter(i => i.kind === "part");
+  for (const i of native) { const {at: [x, y], angle = 0, rotation} = i.bodies3d[0], own = by(b.doc, i.ref).model3d, odd = ["flipped", "wall", "raised", "lib-top", "lib-flipped", "hand"].includes(i.ref); near(x, 0); near(y, 0); if (!own || i.ref !== "snapped") sameAngle(angle + rotation[2], odd ? 180 : 0); }
+
+  // An edit of something else is that edit, and nothing is left to write.
+  const before = JSON.parse(JSON.stringify(b.project)), track = b.doc.items.find(i => i.kind === "track"); track.width = .3;
+  WafflePCBEdit.settle(b.doc, b.project, new Map(b.project.library.map(d => [d.id, d])));
+  before.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track").width = .3; assert.deepEqual(JSON.parse(JSON.stringify(b.project)), before);
+  const written = save(b.project); same(drawn(open(written)), WANT, "saved and opened again");
+  const rows = bytes => Buffer.from(bytes).toString().replace(/^({"kind":"\w+","id":)"[^"]+"/gm, "$1");   // a full rewrite numbers the rows anew
+  for (const p of ["R", "R (2)", "R turned", "R turned (2)"].map(n => "libraries/" + n + ".wlib")) assert.equal(rows(written(p)), rows(saved(p)), p);
+
+  // A flip carries the model along with the pads, there and back, saved in between.
+  const flip = (b, ref) => WafflePCBEdit.transform(b.doc, b.project, [by(b.doc, ref).id], {mirror: true});
+  for (const ref of Object.keys(DREW)) {
+    let c = open(saved); const was = ref === "lib-flipped" ? seen(c, "lib-top") : seen(c, ref), others = Object.keys(DREW).filter(r => r !== ref);
+    for (const side of [1, 2]) {
+      flip(c, ref); seen(c, ref).forEach((v, k) => assert.ok(Math.abs(v - was[k]) < 2e-3, ref + " flipped " + side + ": " + seen(c, ref) + " for " + was)); same(drawn(c), WANT, ref + " flipped", others);
+      c = open(save(c.project)); seen(c, ref).forEach((v, k) => near(v, was[k], 2e-3));
+    }
+  }
+  // A standoff places nothing: the model stays over its pads at its height, on either side, set in 0.8.7 or here, also at 0,
+  // and where the library's model has a pose of its own.
+  const raise = (b, ref, z, absolute = false) => assert.ok(WaffleView3DEdit.setPartStandoff({doc: b.doc, defs: new Map(b.project.library.map(d => [d.id, d])), edit: f => { f(); return true; }, info() {}}, [by(b.doc, ref).id], z, {absolute}).ok);
+  const follows = (b, ref, was, what) => seen(b, ref).forEach((v, k) => assert.ok(Math.abs(v - was[k]) < 2e-3, ref + " " + what + ": " + seen(b, ref) + " for " + was));
+  for (const [ref, how] of [["raised", "in 0.8.7"], ["raised", "and lowered to 0"], ["flipped", "raised"], ["top", "raised"], ["top", "raised and lowered"], ["flipped", "raised and lowered"], ["lib-top", "raised"], ["hand", "raised"]]) {
+    let c = open(saved); const was = seen(c, ref), z = was[2];
+    if (how.startsWith("raised")) { raise(c, ref, by(c.doc, ref).layer === "Bottom" ? -.5 : .5); was[2] = z + .5; follows(c, ref, was, how); }
+    if (how.endsWith("lowered") || how.endsWith("to 0")) { raise(c, ref, 0, true); was[2] = how.endsWith("to 0") ? z - 1 : z; follows(c, ref, was, how); }
+    for (let k = 1; k < 5; k++) { flip(c, ref); follows(c, ref, was, how + ", flipped " + k); c = open(save(c.project)); follows(c, ref, was, how + ", flipped " + k + " and opened"); }
+  }
+  // lib-flipped keeps its old picture, raised or not, and is right from the first flip.
+  { const c = open(saved), was = seen(c, "lib-flipped"), right = seen(c, "lib-top"); raise(c, "lib-flipped", -.5); was[2] += .5; right[2] += .5; follows(c, "lib-flipped", was, "raised");
+    for (let k = 1; k < 4; k++) { flip(c, "lib-flipped"); follows(c, "lib-flipped", right, "raised, flipped " + k); } }
+  // A model turned by hand so that a flip brings it to the library's pose is still placed.
+  { let c = open(saved); by(c.doc, "top").model3d = {offset: [0, 0, 0], rotation: [0, 0, 180]}; const was = seen(c, "top");
+    for (let k = 1; k < 4; k++) { flip(c, "top"); c = open(save(c.project)); follows(c, "top", was, "turned by hand, flipped " + k); } }
+  // IDF and IDX name the model and take its height from the footprint when the part has only a pose.
+  { const c = open(saved), mcad = ref => { const {height, model} = WaffleMCAD.snapshot(c.project, c.doc).parts.find(p => p.ref === ref); return [height, model]; };
+    assert.deepEqual(["top", "raised", "hand"].map(mcad), [[1, "pin1.step"], [2, "pin1.step"], [1, "pin1.step"]]);
+    flip(c, "lib-top"); assert.ok(by(c.doc, "lib-top").model3d); assert.deepEqual(mcad("lib-top"), [1, "pin1.step"]);
+    for (const d of c.project.library) d.footprint.model3d.rotation = [90, 0, 0]; const lying = c.doc.items.find(i => i.ref === "twice"); lying.model3d = {offset: [0, 0, 1.25]}; assert.equal(mcad("twice")[0], 1.75); }
+  // 0.8.7 copied the model's text onto a raised part; an opened footprint has a reference until the text is needed.
+  { const {project, doc} = open(saved), part = by(doc, "raised"), {stepText, ...base} = project.library.find(d => d.id === part.def).footprint.model3d;
+    assert.ok(stepText && part.model3d.stepText && base.model); assert.equal(A.pcbMirror.modelPlaced(part, base), false);
+    assert.equal(A.pcbMirror.modelPlaced({model3d: {...part.model3d, file: "other.step"}}, base), true); }
+  // A layout block has the definition cut loose, and its raised part as it stood.
+  { const c = open(saved), raised = by(c.doc, "raised"), was = seen(c, "raised"), block = WaffleLayoutTransplant.extract(c.project, {document_id: c.doc.id, region: [raised.x - 4, raised.y - 4, raised.x + 4, raised.y + 4], include_rules: false});
+    const part = block.items.find(i => i.ref === "raised"); c.project.library.push(block.library.find(d => d.id === part.def)); c.doc.items = [{...part, x: 20, y: 20}]; follows(c, "raised", was, "in a layout block"); }
+  // Pasted into another project, a bottom part comes without the definition it mirrors.
+  for (const ref of ["flipped", "lib-flipped"]) {
+    const c = open(saved), id = by(c.doc, ref).def, was = seen(c, ref); c.project.library = c.project.library.filter(d => d.id === id); c.doc.items = [by(c.doc, ref)];
+    for (const how of ref === "flipped" ? ["pasted", "flipped", "flipped back"] : ["pasted"]) { if (how !== "pasted") flip(c, ref); seen(c, ref).forEach((v, k) => assert.ok(Math.abs(v - was[k]) < 2e-3, ref + " " + how + ": " + seen(c, ref))); }
+  }
+  // A new pad size in the library leaves the old pose as it looked; a new pose is the library's on both sides.
+  const c = open(saved), lib = c.project.library.find(d => d.name === "R turned" && !d.mirrorOf), sync = () => WafflePCBEdit.refreshMirrors(c.project);
+  lib.footprint.pads[0].w = .9; assert.equal(sync().length, 1); same(drawn(c), WANT, "a pad edited in the library");
+  lib.footprint.model3d.rotation = [0, 0, 90]; assert.equal(sync().length, 1); seen(c, "lib-flipped").forEach((v, k) => near(Math.abs(v), Math.abs(seen(c, "lib-top")[k]), 2e-3));
+  // A copy that is cut loose keeps the picture.
+  const one = open(saved), part = by(one.doc, "flipped"), loose = {...A.pcbMirror.standalone(one.project.library.find(d => d.id === part.def), new Map(one.project.library.map(d => [d.id, d]))), id: "loose"};
+  assert.equal(loose.mirrorOf, undefined); one.project.library.push(loose); part.def = "loose"; same(drawn(one), WANT, "cut loose");
 }
 console.log("mirrored-part-exports: ok");

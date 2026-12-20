@@ -792,7 +792,8 @@ globalThis.WaffleKeymap = (() => {
     if(id===presetName){bindingRevision++;changed(false);}
   }
   let presetsLoading=null;
-  const say=e=>globalThis.WaffleNavHost?.info?.(e.message);
+  const host=()=>globalThis.WaffleNavHost; // none until the editor has started
+  const say=e=>host()?.info(e.message);
   function loadPresets(){
     const L=globalThis.WaffleLazy;
     if(!L?.need){if(globalThis.document&&!presetsLoading)globalThis.setTimeout?.(()=>{if(!PRESETS[presetName])loadPresets();},0);return null;}
@@ -940,7 +941,7 @@ globalThis.WaffleKeymap = (() => {
     if(!PRESETS[presetName])return "";
     const t=table(),list=t.byCommand.get(action)||[];
     // A rotate key is named beside something to rotate.
-    const s={...(IDLE[kind]||IDLE.schematic),rotatable:action.startsWith("rotate-"),...state};
+    const idle=IDLE[kind]||IDLE.schematic,s={...idle,view3d:idle.kind==="pcb"&&!!host()?.in3D(),rotatable:action.startsWith("rotate-"),...state};
     for(const rec of [...list,...(t.byAction.get(action)||[]).filter(r=>r.id!==action)]){
       const focus=rec.command.focus;
       if(focus){
