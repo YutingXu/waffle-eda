@@ -147,7 +147,8 @@ globalThis.WaffleDRCPours = (() => {
         if ((!p.bore || boreDist(p, q).d >= p.bore) && K.containsConvex(q, p.core)) return {d: 0, at: q};
       }
       const reach = p.radius + Math.min(need, best.d);
-      // (An edge whose bounds are farther from the core's than the nearest found, past rounding, cannot be nearer.)
+      // (An edge whose bounds are farther from the core's, or a side's from the edge's, than the nearest found,
+      // past rounding, cannot be nearer.)
       let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
       for (const q of p.core) { if (q[0] < cx0) cx0 = q[0]; if (q[0] > cx1) cx1 = q[0]; if (q[1] < cy0) cy0 = q[1]; if (q[1] > cy1) cy1 = q[1]; }
       grid.query([p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], (r, i) => {
@@ -171,7 +172,13 @@ globalThis.WaffleDRCPours = (() => {
           }
         }
         for (let e = 0, ne = K.sideCount(p); e < ne; e++) {
-          const c = G.WaffleGeometry.closestSegments(K.sideA(p, e), K.sideB(p, e), a, b), d = Math.max(0, c.d - p.radius);
+          const sa = K.sideA(p, e), sb = K.sideB(p, e);
+          if (best.d < Infinity) {
+            const gx = Math.max(0, Math.min(a[0], b[0]) - Math.max(sa[0], sb[0]), Math.min(sa[0], sb[0]) - Math.max(a[0], b[0]));
+            const gy = Math.max(0, Math.min(a[1], b[1]) - Math.max(sa[1], sb[1]), Math.min(sa[1], sb[1]) - Math.max(a[1], b[1]));
+            if (Math.hypot(gx, gy) - p.radius > best.d + 1e-9) continue;
+          }
+          const c = G.WaffleGeometry.closestSegments(sa, sb, a, b), d = Math.max(0, c.d - p.radius);
           if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};
         }
       });
