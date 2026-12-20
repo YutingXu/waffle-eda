@@ -46,3 +46,6 @@ native/tests/macos-harness/target/
 # Generated collaboration deployment scripts (python3 scripts/gen-collab-launch.py)
 /deploy/collab-server/launch-script.sh
 /deploy/collab-server/waffle-setup.sh
+
+# Release signing keys stay outside the repository (docs/format-versioning.md, "Updates")
+*.pem

@@ -214,6 +214,7 @@ globalThis.WaffleDocViews = (() => {
   }
   // A participant of every project switch, after what commits its input (shell/project-io-staging/leave-project.js); a same-project replace keeps the views.
   G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => t.sameProject || t.inactive || mayDiscard(),
-    unsaved: t => !t.sameProject && !t.inactive && unsaved(), keep: t => { if (!t.inactive) keep(); }});
+    unsaved: t => !t.sameProject && !t.inactive && unsaved(), label: () => [...views.values()].find(v => v.unsaved?.())?.title,
+    keep: t => { if (!t.inactive) keep(); }});
   return Object.freeze({open, show, hide, close, decorate, showCanvas, mayDiscard, keep, focusPane, rememberOrder, move, isOpen: id => views.has(id), isShown: id => !!views.get(id) && !views.get(id).el.hidden});
 })();
