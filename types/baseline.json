@@ -478,9 +478,6 @@
     "app/packages/schematic-authoring/sch-author.js": {
       "TS2559": 1
     },
-    "app/packages/schematic-authoring/sch-place.js": {
-      "TS2345": 2
-    },
     "app/kernel/runtime/extension-host-worker.js": {
       "TS2683": 1
     },

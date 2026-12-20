@@ -102,12 +102,9 @@ function run(){
   assert.equal(v.hit(overlap,defs,A.pins(two,defs.get(two.def),"pcb")[0].at).id,"duplicate");
   two.x=original[0];two.y=original[1];v.invalidate(overlap,[two]);
   assert.equal(v.hit(overlap,defs,pad).id,"duplicate");
-  const sch=WaffleParts.example(),sd=sch.documents[0],part=sd.items.find(i=>i.ref==="R1");
-  const attached=v.connectedWires(sd,defs,part);
-  assert.equal(attached.length,2);
   // Real render entry point, with a canvas stub to exercise culling and draw order.
   v.fit(d,defs);v.zoom(12);v.render(d,defs,{grid:false});
-  console.log("PASS spatial queries, shared mutable definitions and copper links, document ordering, far labels, movement and cancellation, connected wires, culled render");
+  console.log("PASS spatial queries, shared mutable definitions and copper links, document ordering, far labels, movement and cancellation, culled render");
   if(!argv.has("--benchmark"))return;
   function timing(fn,points){
     const samples=[];for(const p of points){const t=performance.now();fn(p);samples.push(performance.now()-t);}

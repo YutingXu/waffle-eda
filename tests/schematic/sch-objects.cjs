@@ -5,7 +5,7 @@
 // (model.js connectivity and validation hooks).
 const assert = require("node:assert/strict");
 const {load, defsOf: defsFor} = require("./support/helpers.cjs");
-load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic"]);
+load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 function blank(name = "SCH") {const p = A.project(name, WaffleParts.catalogue); return {p, sch:p.documents[0], pcb:p.documents[1]};}
@@ -138,7 +138,7 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.equal(tool, "sch-place");
   S.click([0, 0]); S.click([10, 5]);
   assert.equal(S.preview([20, 5]).kind, "bus");
-  assert.equal(S.finish(), true);
+  assert.equal(S.finish(), "Placed");
   const bus = sch.items.find(i => i.kind === "bus");
   assert.deepEqual(bus.points, [[0, 0], [10, 0], [10, 5]], "orthogonal corners like wires");
   S.command("sch-noerc", ctx); S.click([3, 3]);
@@ -149,7 +149,7 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   S.command("sch-arc", ctx); S.click([0, 0]); S.click([5, 0]); S.click([0, -5]);
   const arc = sch.items.filter(i => i.kind === "graphic").at(-1);
   assert.deepEqual(arc.points[0], [5, 0]); assert.deepEqual(arc.points.at(-1).map(v => Math.round(v)), [0, -5]);
-  S.command("sch-bus-entry", ctx); S.rotate(1); S.click([2, 2]);
+  S.command("sch-bus-entry", ctx); WaffleSchPlace.transformCommand("rotate-cw", {...ctx, tool:"sch-place"}); S.click([2, 2]);
   assert.equal(sch.items.find(i => i.kind === "busentry").angle, 90);
   A.validate(p);
 }

@@ -509,10 +509,10 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Component classes… | `D` `C` | On boards |
 | Design rules… | `D` `R` | Always |
 | Layer stack manager… | `D` `K` | On boards |
-| Update board from channels | `D` `M` `U` | Always |
-| Copy room formats (replicate layout)… | `D` `M` `C` | On boards |
 | Move room | `D` `M` `M` | On boards |
 | Fit rooms to components | `D` `M` `F` | On boards |
+| Update board from channels | `D` `M` `U` | Always |
+| Copy room formats (replicate layout)… | `D` `M` `C` | On boards |
 
 ### Tools
 
@@ -1167,7 +1167,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Undo | `F7` | Not routing |
 |  | `Mod+Z` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
-| Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate |
+| Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate, not dragging |
 | Rotate anticlockwise | `Ctrl+R` | Selection can rotate, not routing |
 |  | `Space` | Selection can rotate, not routing |
 | Rename designator or net | — | |
@@ -1513,10 +1513,10 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Component classes… | — | |
 | Design rules… | `Mod+K` `Mod+R` | Always |
 | Layer stack manager… | `Mod+K` `Mod+L` | On boards |
-| Update board from channels | — | |
-| Copy room formats (replicate layout)… | — | |
 | Move room | — | |
 | Fit rooms to components | — | |
+| Update board from channels | — | |
+| Copy room formats (replicate layout)… | — | |
 
 ### Tools (Modern (Mac))
 
@@ -1647,10 +1647,10 @@ Only the commands this preset changes are listed (34). Everything else is as in 
 | Component classes… | — | |
 | Design rules… | — | |
 | Layer stack manager… | — | |
-| Update board from channels | — | |
-| Copy room formats (replicate layout)… | — | |
 | Move room | — | |
 | Fit rooms to components | — | |
+| Update board from channels | — | |
+| Copy room formats (replicate layout)… | — | |
 
 ### Project (Altium + RTS camera (WASD, edge scroll))
 

@@ -286,6 +286,7 @@ globalThis.WafflePourManager = (() => {
   function change(label, fn) {
     const doc = boardDoc();
     if (!doc) return;
+    host.settle?.();
     const touched = [];
     try { let out; host.edit(() => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
@@ -296,6 +297,7 @@ globalThis.WafflePourManager = (() => {
     try {
       const t0 = Date.now(), doc = boardDoc(), P = PP();
       if (!doc) return;
+      host.settle?.();
       if (!P.polygons(doc).length) fail("This board has no poured polygons (shelved and cutout polygons do not pour).");
       const only = ids ? affected(doc, ids) : undefined;
       const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);

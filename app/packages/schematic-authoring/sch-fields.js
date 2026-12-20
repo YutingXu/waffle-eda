@@ -90,7 +90,7 @@ globalThis.WaffleSchFields = (() => {
     const nearby = view.query(doc, defs, [p[0] - tol, p[1] - tol, p[0] + tol, p[1] + tol]);
     for (let n = nearby.length - 1; n >= 0; n--) {
       const part = nearby[n];
-      if (part.kind !== "part" || opts.hidden?.has?.(part.id) || opts.selectable && !opts.selectable(part)) continue;
+      if (part.kind !== "part" || part.locked || opts.hidden?.has?.(part.id) || opts.selectable && !opts.selectable(part)) continue;
       const def = defOf(defs, part);
       for (const f of list(part, def, posOf(part, def)).reverse()) {
         // Text drawn too small to read is not drawn, so it cannot be picked either.

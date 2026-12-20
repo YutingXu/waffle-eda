@@ -59,8 +59,7 @@
     const target = readAddress(url), {project} = context;
     function collect(history) {
       const complete = covered(context);
-      const indexed = desktop(context)?.index(project.id) ?? L.fromProject(project);
-      const page = indexed.backlinkPage(target, {offset, limit, excludeCommits:includeGit});
+      const page = context.services.backlinkPage(target, {offset, limit, excludeCommits:includeGit});
       if (includeGit) {
         const commits = L.createIndex(context.project.id);
         commits.importCommits(history?.commits ?? []);
@@ -68,7 +67,7 @@
         page.total += git.total;
         page.rows.push(...git.rows);
       }
-      return {target, status:L.resolve(context.project, target, indexed, {complete}).status, complete,
+      return {target, status:resolveTarget(context, target, complete).status, complete,
         offset, ...page,
         ...(includeGit && {git:{status:history?.status ?? "unavailable", snapshot:history?.snapshot, offset:gitOffset,
           complete:history?.status === "not-repository" || gitOffset === 0 && history?.status === "ready" && !history.more &&
