@@ -43,17 +43,17 @@ assert.deepEqual(record(S.prepareSync([restored])).metadata.omitted, {exactValue
 // An import with a grid rule loses the rule and its witness with its rows: over the limit it exports as on main.
 const grid = {unit:"nm", numerator:127, denominator:50};
 const gridded = S.prepareSync([entry({residuals:[...rows(999), {...row(999), samples:new Array(MAX_CELLS).fill(7)}],
-  provenance:{version:1, exactGrid:grid, exactWitness:"w1:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]);
+  provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]);
 const griddedRecord = record(gridded);
-assert.deepEqual(griddedRecord.metadata.omitted, {exactValues:1000});
+assert.deepEqual(griddedRecord.metadata.omitted, {exactValues:1500}, "the values the rule gave back are left out too, and counted");
 assert.equal(griddedRecord.metadata.provenance.exactGrid, undefined, "the grid rule is left out with the rows");
 assert.equal(griddedRecord.metadata.provenance.exactWitness, undefined, "and so is its witness");
 const griddedGroup = S.exportProvenance(S.restore(griddedRecord));
 assert.equal(griddedGroup.precision, undefined, "an output has no exact values from it");
-assert.equal(griddedGroup.exactNote, leftOut, "only the note");
+assert.equal(griddedGroup.exactNote, leftOut.replace("1000", "1500"), "only the note");
 // Within the limit both stay.
-const within = record(S.prepareSync([entry({residuals:rows(10), provenance:{version:1, exactGrid:grid, exactWitness:"w1:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]));
-assert.deepEqual([within.metadata.provenance.exactGrid, within.metadata.provenance.exactWitness], [grid, "w1:AAAAAAAAAAA="]);
+const within = record(S.prepareSync([entry({residuals:rows(10), provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]));
+assert.deepEqual([within.metadata.provenance.exactGrid, within.metadata.provenance.exactWitness], [grid, "w1:500:AAAAAAAAAAA="]);
 
 // Exactly at the limit, the values are written and read back.
 const base = Number(cells) - MAX_CELLS;

@@ -380,8 +380,8 @@ globalThis.WaffleFormat2Model = (() => {
   // The grid rule's witness: for each value the grid gives back, a 64-bit hash of its owner, item id, property and
   // native value (WaffleGeometry.fnvDjb2: FNV-1a and djb2 lanes), grouped by item. At export the rule applies to a
   // field only if the hash of its current value is in its item's set: an edited value, a new or pasted item or a
-  // value another build changed keeps its stored value, as a row that no longer matches does. Text: "w1:" and the
-  // base64 of [u32 items text bytes][items text: owner \t id \n ...][u32 count per item][u32 lane pairs, sorted].
+  // value another build changed keeps its stored value, as a row that no longer matches does. Text: "w1:", the number
+  // of values, ":" and the base64 of [u32 items text bytes][items text: owner \t id \n ...][u32 count per item][u32 lane pairs, sorted].
   const WITNESS_LIMIT = 64 * 1048576;
   const witnessHash = (owner, id, property, value) => G.WaffleGeometry.fnvDjb2(owner + "\0" + id + "\0" + property + "\0" + value);
   function gridWitness() {
@@ -406,16 +406,22 @@ globalThis.WaffleFormat2Model = (() => {
         view.setUint32(4 + text.length, keys.length, true);
         bytes.set(new Uint8Array(counts.buffer), 8 + text.length);
         bytes.set(new Uint8Array(pairs.buffer), 8 + text.length + 4 * counts.length);
-        const encoded = "w1:" + G.WaffleBase64.encode(bytes);
+        const encoded = "w1:" + n + ":" + G.WaffleBase64.encode(bytes);
         return encoded.length <= WITNESS_LIMIT ? encoded : null;
       },
     };
   }
+  // How many values a witness text holds, without decoding it; null for one that is not a witness.
+  function witnessCount(text) {
+    const count = typeof text === "string" && text.length <= WITNESS_LIMIT ? /^w1:(\d{1,9}):/.exec(text.slice(0, 13)) : null;
+    return count ? Number(count[1]) : null;
+  }
   // The witness text read back as a membership test, or null for a missing, oversized or malformed witness.
   function witnessOf(text) {
-    if (typeof text !== "string" || !text.startsWith("w1:") || text.length > WITNESS_LIMIT) return null;
+    const values = witnessCount(text);
+    if (values === null) return null;
     let bytes;
-    try { bytes = G.WaffleBase64.decode(text.slice(3)); } catch { return null; } // silent: probe (no witness)
+    try { bytes = G.WaffleBase64.decode(text.slice(text.indexOf(":", 3) + 1)); } catch { return null; } // silent: probe (no witness)
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), size = bytes.byteLength;
     if (size < 8) return null;
     const textBytes = view.getUint32(0, true);
@@ -426,7 +432,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (keys.length !== count) return null;
     let at = 0;
     for (let i = 0; i < count; i++) { const c = view.getUint32(countsAt + 4 * i, true); index.set(keys[i], [at, c]); at += c; }
-    if (2 * at !== (size - pairsAt) / 4) return null;
+    if (2 * at !== (size - pairsAt) / 4 || at !== values) return null;
     const lane = k => view.getUint32(pairsAt + 4 * k, true);
     return {has(owner, id, property, value) {
       const range = index.get(owner + "\t" + id);
@@ -2011,7 +2017,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
-    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual, gridReproduces, exactValue, witnessOf,
+    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual, gridReproduces, exactValue, witnessOf, witnessCount,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
 })();

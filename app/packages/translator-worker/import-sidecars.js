@@ -441,8 +441,10 @@ globalThis.WaffleImportSidecars = (() => {
       let {index, overflow} = least > MAX_CELLS ? {overflow:least+" table cells or more, at most "+MAX_CELLS} : attempt(meta);
       if (overflow && (meta.residuals || provenance.exactWitness)) {
         // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm. The grid
-        // rule and its witness go too: no value of the import is then exact, as without the rule.
-        const count = meta.residuals?.length ?? 0, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
+        // rule and its witness go too: no value of the import is then exact, as without the rule, and the note counts both.
+        // The witness names its count in its header (format-2-model.js gridWitness), so it is not decoded here.
+        const witnessed = Number(/^w1:(\d{1,9}):/.exec(String(provenance.exactWitness ?? "").slice(0, 13))?.[1] ?? 0);
+        const count = (meta.residuals?.length ?? 0) + witnessed, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
         const {residuals, ...rest} = meta, {exactGrid, exactWitness, ...plain} = provenance;
         void residuals; void exactGrid; void exactWitness;
         // The record says so too (omitted), and later outputs from the project repeat it (exportNotes).
