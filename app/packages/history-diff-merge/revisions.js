@@ -403,6 +403,8 @@ globalThis.WaffleRevisions = (() => {
     const letter = checkLetter(p, opts.letter || (w?.status === "draft" && !w.legacy && opts.replaceDraft ? w.letter : nextLetter(p)));
     if (src) {
       const design = designOf(p, src.id);
+      // (The design put back whole, as Undo does: a locked object takes the revision's state; Waffle.locks.)
+      G.Waffle?.locks?.automatic?.("restored");
       for (const k of Object.keys(p)) if (!KEEP.has(k)) delete p[k];
       for (const k of Object.keys(design)) if (!KEEP.has(k)) p[k] = design[k];
       if (p.activeVariant != null && !(p.variants || []).some(v => v?.id === p.activeVariant)) delete p.activeVariant;

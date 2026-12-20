@@ -254,6 +254,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (!model.withIdMemo) return planDraft(message);
       const drawn = new Map(), out = model.withIdMemo(newIds, () => planDraft(message), drawn), draft = drafts.get(out.token);
       if (draft) draft.drawn = [...drawn.keys()];
+      // A snapshot plans the whole design: a scope it did not draw is a record the design no longer has.
+      if (message.snapshot) for (const scope of [...newIds.keys()]) if (!drawn.has(scope)) newIds.delete(scope);
       return out;
     }
     function planDraft(message) {

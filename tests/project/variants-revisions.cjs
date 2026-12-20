@@ -314,6 +314,19 @@ require("../support/async-suite.cjs")(async () => {
     RV.start(q, {letter: "A", notes: "n".repeat(RV.LIMIT.notes - 1) + emoji});
     assert.equal(q.revision.notes, "n".repeat(RV.LIMIT.notes - 1), "a note is never cut inside a character");
   }
+  // Start from puts a design back whole, as Undo does: a locked object goes back to the revision's state, which the
+  // lock rule (Waffle.locks) counts a restore, not an edit of a locked object.
+  {
+    const L = Waffle.locks, q = example(), lock = q.documents[0].items.find(i => i.kind === "part");
+    lock.locked = true;
+    RV.start(q, {date}); RV.freeze(q, {date}); RV.newFrom(q, null, {date});
+    lock.x += 2.54; // (moved while it was unlocked, then locked again)
+    const held = L.held(q);
+    L.begin();
+    RV.newFrom(q, "A", {replaceDraft: true, date});
+    assert.ok(L.changes(held, q).length > 0, "the locked part goes back");
+    assert.deepEqual(L.refused(L.changes(held, q)), [], "Start from is not refused by it");
+  }
   // A snapshot saved by a newer Waffle (a newer major format) is listed as unavailable before anyone opens it.
   {
     const enc = (head) => RV.encode({manifestPath: "P.waffle", files: [{path: "P.waffle", bytes: new TextEncoder().encode(head + "\n")}], refs: []}, {});
