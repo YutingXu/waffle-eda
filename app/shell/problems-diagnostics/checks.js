@@ -573,9 +573,13 @@ globalThis.WaffleChecks = (() => {
     return {total:list.length + stale.length, bad:list.some(v => v.severity === "fatal" || v.severity === "error")};
   }
   // A layer's findings by document (their doc), read from its whole list: [violations, their raw items].
+  // (A layer of one document's findings, as a board's are, gives its own lists.)
   function byDocument(layer) {
     if (!layer.byDocument) {
       const list = listOf(layer), raws = layer.raws, by = layer.byDocument = new Map();
+      let one = 0;
+      while (one < list.length && list[one].doc === list[0].doc) one++;
+      if (one === list.length) { if (list.length) by.set(list[0].doc, [list, raws]); return by; }
       for (let k = 0; k < list.length; k++) {
         const v = list[k];
         let row = by.get(v.doc);
