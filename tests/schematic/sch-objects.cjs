@@ -138,7 +138,7 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.equal(tool, "sch-place");
   S.click([0, 0]); S.click([10, 5]);
   assert.equal(S.preview([20, 5]).kind, "bus");
-  assert.equal(S.finish(), true);
+  assert.equal(S.finish(), "Placed");
   const bus = sch.items.find(i => i.kind === "bus");
   assert.deepEqual(bus.points, [[0, 0], [10, 0], [10, 5]], "orthogonal corners like wires");
   S.command("sch-noerc", ctx); S.click([3, 3]);

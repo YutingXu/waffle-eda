@@ -2018,7 +2018,7 @@ void main(){
         case "view3d-collisions": setCollisions(!coll.on); return true;
         case "view3d-step-preview": setPreview(!preview).catch(e => { preview = null; hud.textContent = "STEP preview failed: " + e.message; }); return true;
       }
-      if (BLOCKED.test(a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
+      if (BLOCKED.test(a) || Object.hasOwn(globalThis.WafflePCBDraw?.TOOLS || {}, a)) { ctx.info?.("Press 2 to return to the 2D layout for that command."); return true; }
       return false;
     }
     function refresh() {
