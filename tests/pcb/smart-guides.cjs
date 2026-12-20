@@ -5,6 +5,8 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/packages/library/parts.js");
+require("../../app/shell/workbench/edit-selection.js");
+require("../../app/packages/pcb-editing/pcb-edit.js");
 require("../../app/packages/pcb-editing/smart-guides.js");
 const G = globalThis.WaffleGuides, A = globalThis.Waffle;
 const now = () => globalThis.performance.now();
@@ -144,6 +146,21 @@ test("align to grid and make a row / column at pitch", () => {
   G.applyPlan(doc, defs, col);
   assert.deepEqual([a, b, c].map(i => i.y).sort((p, q) => p - q), [1.01, 2.51, 4.01]);
   assert.throws(() => G.array(doc, defs, [a.id], "x", 0));
+});
+
+test("a union or group lines up as one object", () => {
+  for (const link of [{unionId: "u"}, {groupId: "g"}]) {
+    const a = part("std-c", 5, 3, 0, link), b = part("std-c", 9, 4, 0, link), c = part("std-c", 0, 10), d = part("std-c", 20, 20);
+    const doc = board([a, b, c, d]), ids = [a.id, b.id, c.id, d.id], gap = () => [b.x - a.x, b.y - a.y];
+    for (const plan of [...["left", "right", "top", "bottom", "hcenter", "vcenter"].map(m => () => G.align(doc, defs, ids, m)),
+      () => G.distribute(doc, defs, ids, "x"), () => G.distribute(doc, defs, ids, "y"), () => G.array(doc, defs, ids, "x", 12), () => G.alignToGrid(doc, defs, ids, .7)]) {
+      G.applyPlan(doc, defs, plan());
+      close(gap()[0], 4); close(gap()[1], 1);
+    }
+    const left = G.align(doc, defs, ids, "left", {to: "primary", primary: b.id});
+    close(left.moves.find(m => m.id === c.id).dx, a.x - c.x, 1e-9, "the primary is the whole union");
+    assert.deepEqual(G.align(doc, defs, [a.id, b.id], "left").moves, [], "one union has nothing to line up with");
+  }
 });
 
 test("align plans move schematic wires with their parts", () => {

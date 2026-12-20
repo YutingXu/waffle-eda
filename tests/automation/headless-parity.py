@@ -222,6 +222,10 @@ class Inventory(unittest.TestCase):
                 loaded(name, modules)
             self.assertIn("stackup", modules, command)
 
+    def test_rotate_says_what_it_does_on_a_sheet(self):
+        # tests/schematic/sch-transform.cjs checks the turn itself.
+        self.assertRegex(C.COMMANDS["rotate"]["description"], r"default 90 degrees clockwise.*on a sheet the selection turns as one about its centre")
+
     def test_loaded_worker_contract_matches_python_handlers_and_policy(self):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})

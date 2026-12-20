@@ -211,7 +211,8 @@ async function journeys(browser) {
     wire = await item("w1");
     assert.deepEqual([wire.locked, wire.points.at(-1)[1]], [true, (await item("p2")).y], "a locked wire stays on the pin of a part that moves");
     assert.ok(wire.points.at(-1)[1] > 30);
-    // The same with commands that move, turn and mirror the part. (A locked net tag stays, with a wire back to the pin.)
+    // The same with commands that move, turn and mirror the part. (A locked net tag stays, with a wire back to the pin.
+    // A mirror would put the other pin on it, so that one is refused.)
     const tagged = [part("p1", "R1", 25.4, 25.4), part("p2", "R2", 55.88, 50.8), {id: "w", kind: "wire", points: [[20.32, 25.4], [10.16, 25.4]]}, {id: "n", kind: "netlabel", x: 30.48, y: 25.4, text: "N"}];
     for (const [action, select] of [["align-right", ["p1", "p2"]], ["rotate", ["p1"]], ["mirror-x", ["p1"]]]) {
       const ended = [];
@@ -219,6 +220,14 @@ async function journeys(browser) {
         await page.evaluate(a => lockTest.open(...a), ["schematic", tagged, locked, select]);
         await act(action); await page.waitForTimeout(200);
         ended.push((await state()).items.map(({locked: _, ...i}) => i));
+      }
+      if (action === "mirror-x") {
+        assert.deepEqual(ended[1], tagged, "a mirror that would join a locked net tag to the other pin changes nothing");
+        assert.ok(await page.evaluate(() => lockTest.status()), "and says why");
+        await page.evaluate(a => lockTest.open(...a), ["schematic", tagged, ["w"], select]);
+        await act(action); await page.waitForTimeout(200);
+        assert.deepEqual((await item("w")).points, ended[0][2].points, "a locked wire stays on the pin of a mirrored part");
+        continue;
       }
       const [free, held] = ended;
       assert.notDeepEqual(free[2].points, tagged[2].points, action + " moves the wire on the part's pin");

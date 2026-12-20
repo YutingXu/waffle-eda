@@ -101,7 +101,8 @@ globalThis.WaffleEditorDemand = (() => {
       // Schematic sheets use the same retained artwork (selection and edit frames repaint only the
       // damaged boxes), so a project opened straight onto a sheet does not repaint whole sheets.
       if (!requested.has("WaffleCanvasFast") && visibleKind("schematic")) demand("WaffleCanvasFast");
-      if (visibleKind("schematic")) demand("WaffleConnectionPreview");
+      // Rotate and mirror act at once, also in a drag.
+      if (visibleKind("schematic")) for (const name of ["WaffleConnectionPreview", "WaffleSchPlace"]) demand(name);
       if (!requested.has("WaffleDrawing") && visibleKind("drawing")) demand("WaffleDrawing");
       warmQueryIndex(p, view);
       if (view === lastDoc && p === lastProject) return;
