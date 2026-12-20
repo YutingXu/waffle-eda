@@ -486,6 +486,8 @@
       async closeOtherNativeFolderForSave(){
         const other=workspaceProjects.find(e=>e!==activeEntry&&e.isNativeFolder());
         if(!other)return true;
+        // A first save must not evict a native project whose editor tabs may still be kept.
+        if(other===globalThis.WaffleDocViews?.parkedOwner)return false;
         const savingEntry=activeEntry;
         if(!entryDirty(other)){
           await Promise.resolve(closeOtherEntry(other,{closingPromise:true})).catch(()=>{});

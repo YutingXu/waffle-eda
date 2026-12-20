@@ -128,6 +128,29 @@ globalThis.WaffleLeaveProject = (() => {
     return G.confirm?.("Close " + label + " without saving?") ? "Don’t Save" : null;
   }
 
+  // Save All, including the first save of a new or imported project, uses the active
+  // journal and file session. A temporary activation must not commit the close answers.
+  async function saveForClose(host, session) {
+    if (!session || session.disposed) return false;
+    const owner = host.activeSession(), away = session !== owner;
+    const resume = away ? G.WaffleDocViews?.parkForClose() : null;
+    let saved = false;
+    try {
+      if (away) {
+        // No other draft may be discarded by the temporary project switch.
+        const held = holding(host, {reason: "activate", settled: true});
+        if (held) { host.info("Finish editing " + held + " before saving " + session.name + "."); return false; }
+        if (!await host.activateProject(session.id) || host.activeSession() !== session) return false;
+      }
+      saved = await host.saveAll() !== false && host.activeSession() === session && !host.isDirty();
+    } finally {
+      try {
+        if (away && host.activeSession() === session) await host.activateProject(owner.id);
+      } finally { resume?.(); }
+    }
+    return saved && host.activeSession() === owner;
+  }
+
   // What every participant reads of a switch (its reason, the session it leaves, the answers given so far).
   function transaction(host, o, stateOf) {
     const reason = o.reason || "switch";
@@ -153,12 +176,16 @@ globalThis.WaffleLeaveProject = (() => {
 
   function begin(host, o = {}) {
     let state = "open", stale = false;
-    const t = transaction(host, o, () => state), startProject = o.session?.project;
+    const t = transaction(host, o, () => state);
+    let startProject = o.session?.project;
     // Another project replacing this one ends the transaction; a same-project replace keeps it.
     // Session-targeted transactions survive focus switches between open projects (including promotion to active)
     // and only go stale if that session is closed or replaced by another project object.
     const off = host?.on?.("replace", detail => {
-      if (detail?.sameProject) return;
+      if (detail?.sameProject) {
+        if (o.session && !t.inactive) startProject = o.session.project;
+        return;
+      }
       if (o.session) { if (o.session.project !== startProject) stale = true; }
       else stale = true;
     });
@@ -216,5 +243,5 @@ globalThis.WaffleLeaveProject = (() => {
     discard: () => { for (const {dialog} of notebookDialogs()) try { dialog.close(); } catch { /* already closed */ } }
   });
 
-  return Object.freeze({begin, unsaved, holding, register, draft, editor, same, order, notebookDialogs, confirmSave});
+  return Object.freeze({begin, unsaved, holding, register, draft, editor, same, order, notebookDialogs, confirmSave, saveForClose});
 })();

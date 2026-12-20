@@ -258,11 +258,6 @@
   // cancelled panel or a failed save is false and the window stays open. With report, the outcome
   // also goes to the host as {action:"saveForClose", saved} (WebKitGTK and WebView2 cannot await a
   // script's promise); the page's "dirty" report always comes first.
-  async function saveEntry(editor, id) {
-    if (editor.activeProjectId?.() !== id && !await editor.activateProject?.(id)) return false;
-    if (editor.activeProjectId?.() !== id) return false;
-    return !editor.isDirty?.() || (await (editor.saveAll?.() ?? editor.saveProject?.()) !== false && !editor.isDirty?.());
-  }
   const editorWork = host => globalThis.WaffleLeaveProject?.unsaved(host, {reason:"close", settled:true});
   window.__waffleSaveForClose = async report => {
     let saved = false;
@@ -273,21 +268,17 @@
           // An editor changed while the native project question was up. Save-for-close
           // still requires a clean window, even if a discard would permit ordinary close.
           saved = await window.__waffleReviewClose("", false) && !editorWork(editor) && !editor.hasAnyDirty?.();
-        } else if (typeof editor.projects !== "function") {
+        } else if (typeof editor.sessions !== "function") {
           saved = await (editor.saveAll?.() ?? editor.saveProject()) !== false && !editor.isDirty?.();
         } else {
-          const list = editor.projects() || [];
-          const dirtyIds = list.filter(p => p.dirty).sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0)).map(p => p.id);
-          if (!dirtyIds.length) {
-            saved = !editor.hasAnyDirty?.() && !editor.isDirty?.();
-          } else {
-            saved = true;
-            for (const id of dirtyIds) {
-              if (!editor.projectEntryInfo?.(id)) continue;
-              if (!await saveEntry(editor, id)) { saved = false; break; }
+          const owner = editor.activeSession();
+          saved = true;
+          for (const session of [owner, ...editor.sessions().filter(s => s !== owner)]) {
+            if (!session.disposed && session.isDirty() && !await globalThis.WaffleLeaveProject.saveForClose(editor, session)) {
+              saved = false; break;
             }
-            if (saved && (editor.hasAnyDirty?.() || editorWork(editor))) saved = false;
           }
+          if (saved && (editor.hasAnyDirty() || editor.isDirty() || editorWork(editor))) saved = false;
         }
       }
     } catch { saved = false; }
@@ -301,47 +292,40 @@
     const host=globalThis.WaffleNavHost;
     let approved=false;
     const deferred=[];
-    const startEntryId=host?.activeProjectId?.()||null;
     let leave;
     try {
       if (host && typeof id === "string") {
-        leave = globalThis.WaffleLeaveProject.begin(host, {reason:"close", settled:true});
+        const LP = globalThis.WaffleLeaveProject;
+        leave = LP.begin(host, {reason:"close", settled:true, session:host.activeSession()});
         const reviewed = new Set();
         let nextId = id;
-        approved = await leave.ask() && leave.current();
+        approved = await leave.ask() && leave.current() && !leave.inactive;
         while (approved && nextId) {
           if (reviewed.has(nextId)) { approved = false; break; }
           reviewed.add(nextId);
-          if (host.importSession?.()?.id !== nextId) {
-            const match = host.projects?.().find(p => host.projectEntryInfo?.(p.id)?.importedId === nextId);
-            if (!match || !await host.activateProject?.(match.id)) { approved = false; break; }
-          }
-          if (host.importSession?.()?.id !== nextId) { approved = false; break; }
-          const ok = await globalThis.WaffleForeignDrafts.review(host, true);
+          const session = host.sessions().find(s => s.imported?.id === nextId);
+          if (!session) { approved = false; break; }
+          const ok = await globalThis.WaffleForeignDrafts.review(host, true, session);
           deferred.push(nextId);
           if (ok !== true) { approved = false; break; }
-          nextId = host.projects?.().map(p => host.projectEntryInfo?.(p.id))
-            .find(e => e?.importedId && !reviewed.has(e.importedId) && e.needsForeignReview)?.importedId || null;
+          nextId = host.sessions().find(s => s.needsForeignReview() && !reviewed.has(s.imported.id))?.imported.id;
         }
         // Saving a tab can dirty a previously clean project. Check the editors and projects
         // after each answer, retaining a project discard only for the revision it covered.
         const discarded = new Map();
         while (approved) {
-          if (leave.current()) {
-            if (!await leave.ready() || !leave.current()) { approved = false; break; }
-          } else if (host.activeProjectId?.() === startEntryId || editorWork(host)) {
-            approved = false; break;
-          }
-          const next = host.projects().find(p => p.dirty && !host.projectEntryInfo(p.id)?.imported &&
-            (!discarded.has(p.id) || discarded.get(p.id) !== p.revision));
+          if (!await leave.ready() || !leave.current() || leave.inactive) { approved = false; break; }
+          const next = host.sessions().find(s => s.isDirty() && !s.imported && discarded.get(s) !== s.authoredRevision);
           if (!next) break;
-          const choice = await globalThis.WaffleLeaveProject.confirmSave(next.name);
-          if (choice === "Don’t Save") discarded.set(next.id, next.revision);
-          else if (choice !== "Save" || !await saveEntry(host, next.id)) approved = false;
+          const revision = next.authoredRevision;
+          const choice = await LP.confirmSave(next.name);
+          if (!leave.current() || leave.inactive || next.disposed) { approved = false; break; }
+          if (choice === "Don’t Save") discarded.set(next, revision);
+          else if (choice !== "Save" || !await LP.saveForClose(host, next)) approved = false;
         }
         if (approved && id) {
           if (deferDiscard) {
-            deferredForeignCloses.set(id, {ids: deferred, startEntryId});
+            deferredForeignCloses.set(id, deferred);
           } else {
             for (let i = 0; i < deferred.length; i++) {
               if (await globalThis.WaffleForeignDrafts.finishReview(host, deferred[i], true) !== true) {
@@ -354,8 +338,6 @@
         }
         if (!approved) {
           for (const rid of deferred) await globalThis.WaffleForeignDrafts.finishReview(host, rid, false);
-          if (startEntryId && host.activeProjectId?.() !== startEntryId && host.projects?.().some(p => p.id === startEntryId))
-            await host.activateProject?.(startEntryId);
           host.syncHostDirty?.();
         } else if (!id) {
           host.syncHostDirty?.();
@@ -386,18 +368,13 @@
   };
   window.__waffleFinishForeignClose = async (id, commit) => {
     const host = globalThis.WaffleNavHost;
-    const entry = deferredForeignCloses.get(id);
+    const ids = deferredForeignCloses.get(id) || [id];
     deferredForeignCloses.delete(id);
-    const ids = entry?.ids?.length ? entry.ids : [id];
     let ok = true;
     for (const rid of ids) {
       if (await globalThis.WaffleForeignDrafts.finishReview(host, rid, commit) !== true) ok = false;
     }
-    if (!commit) {
-      if (entry?.startEntryId && host?.activeProjectId?.() !== entry.startEntryId && host?.projects?.().some(p => p.id === entry.startEntryId))
-        await host.activateProject?.(entry.startEntryId);
-      host?.syncHostDirty?.();
-    }
+    if (!commit) host?.syncHostDirty?.();
     return ok;
   };
   let dropInput, dropIntent = 0;
