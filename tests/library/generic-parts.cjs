@@ -314,6 +314,7 @@ function board() {
   require("../../app/packages/library/generic-parts-ui.js");
   const sheet = A.sheet("schematic", "Sheet 1"), p = {format: "atrium", version: 1, name: "Place", units: "mm", library: [], documents: [sheet]};
   let tool = "select";
+  globalThis.WaffleSchPlace = {setTemplate() {}};
   const host = {project: () => p, doc: () => sheet, derive(fn) { fn(); }, info() {}, tool: () => tool, selectDocument() {}, placeDef() { tool = "place"; return true; }};
   for (const placed of [false, true]) {
     let check;

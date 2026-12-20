@@ -168,6 +168,9 @@ MODULES = ModuleTable({
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "stackup", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
+    "auto-wire": _app("packages/schematic-authoring/auto-wire", "model", "sch-objects", optional=True),
+    "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy", optional=True),
+    "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", optional=True),
     "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "wire-edit", "parts", "eco", "pcb-edit"),
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book

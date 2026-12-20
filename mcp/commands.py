@@ -29,10 +29,7 @@ def _mod(name, *deps, optional=True):
 
 
 MODULES.update({
-    "auto-wire": _mod("packages/schematic-authoring/auto-wire", "model", "sch-objects"),
     "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "pcb-edit", "teardrops"),
-    "sch-harness": _mod("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy"),
-    "sch-place": _mod("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
