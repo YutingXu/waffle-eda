@@ -6600,7 +6600,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6616,7 +6616,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6632,7 +6632,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"

@@ -1189,6 +1189,7 @@ declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js
 declare var WaffleSupportPlace: WaffleGen<"WaffleSupportPlace">; // app/support-placement.js
+declare var WaffleSupportPlaceUI: WaffleGen<"WaffleSupportPlaceUI">; // app/packages/pcb-placement/support-placement-ui.js
 declare var WaffleSwap: WaffleGen<"WaffleSwap">; // app/component-swap.js
 declare var WaffleSymbolEditor: WaffleGen<"WaffleSymbolEditor">; // app/symbol-editor.js
 declare var WaffleSymbols: WaffleGen<"WaffleSymbols">; // app/symbols.js

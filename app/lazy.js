@@ -296,7 +296,9 @@ globalThis.WaffleLazy = (() => {
     WaffleECO: {scripts: ["packages/eco-netlist/eco.js"], deps: ["WaffleNetIntent", "WaffleMultichannel", "WaffleComponentMatch"]},
     WaffleECOView: {scripts: ["packages/eco-netlist/eco-view.js"], css: ["packages/eco-netlist/eco.css"], deps: ["WaffleECO"]},
     WaffleSyncStatus: {scripts: ["shell/navigation/sync-status.js"], css: ["shell/navigation/sync.css"]},
-    WaffleSupportPlace: {scripts: ["packages/pcb-placement/support-placement.js"], css: ["packages/pcb-placement/support-placement.css"], deps: ["WaffleNetIntent", "WafflePCBDraw"]},
+    WaffleSupportPlace: {scripts: ["packages/pcb-placement/support-placement.js"], deps: ["WaffleNetIntent", "WafflePCBDraw"]},
+    // The placement card and the Placement role in Properties (support-placement-ui.js) on the support placement engine.
+    WaffleSupportPlaceUI: {scripts: ["packages/pcb-placement/support-placement-ui.js"], css: ["packages/pcb-placement/support-placement.css"], deps: ["WaffleSupportPlace"]},
     WaffleArrange: {scripts: ["packages/pcb-placement/arrange.js"], deps: ["WafflePCBDraw"]},
     WaffleAnnotate: {scripts: ["packages/annotate/annotate.js"], css: ["packages/annotate/annotate.css"], deps: ["WaffleECOView"]},
     WaffleAutorouter: {scripts: ["packages/pcb-autorouter/autorouter.js", "packages/pcb-autorouter/fanout.js"], css: ["packages/pcb-autorouter/autorouter.css"], deps: ["WaffleRules", "WaffleConnectivity"]},
@@ -678,7 +680,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleECOView", "WaffleRooms"], "eco-reverse");
   on(["WaffleArrange"], "arrange-board", "arrange-rect");
   on(["WaffleArrange", "WaffleRooms"], "arrange-room");
-  on(["WaffleSupportPlace"], "place-decoupling", "place-terminations", "place-support");
+  on(["WaffleSupportPlaceUI"], "place-decoupling", "place-terminations", "place-support");
   on(["WaffleLibrary"], "component-new");
   on(["WaffleECO"], "save");
   on(["WaffleECOView"], "sync-settings");
