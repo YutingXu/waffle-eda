@@ -1156,6 +1156,7 @@ globalThis.WaffleViaFence = (() => {
     if (!doc || doc.kind !== "pcb") { ctx.info?.("Open a board layout first."); return null; }
     ensureCss();
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
 
     let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window, offs = [];
     // The tool stays open while the design changes under it. Undo, redo and a Mirror's forwarded
@@ -1173,6 +1174,7 @@ globalThis.WaffleViaFence = (() => {
 
     return globalThis.WaffleShell.openTool({
       id: "via-fence",
+      isCurrent: ctx.isCurrent,
       title: "Via fencing",
       labelWidth: 120,
       scope: "pcb",

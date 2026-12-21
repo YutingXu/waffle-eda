@@ -341,11 +341,11 @@ globalThis.WaffleForeignDrafts = (() => {
   }
   async function resolveClose(host,pending,choice,deferDiscard=false,session=null) {
     const isInactive=()=>!!(session && host?.activeSession && session!==host.activeSession());
-    const same=()=>isInactive() ? (!session.disposed && session.imported?.id===pending.id) : pendingOf(host)?.id===pending.id;
+    const same=()=>isInactive() ? (!session.disposed && session.imported===pending) : pendingOf(host)===pending;
     const rev=()=>isInactive() ? session.revision : host.revision();
     if (!same() || !["save","keep","discard"].includes(choice)) return false;
     if (choice==="save") {
-      if (isInactive()) return await LP.saveForClose(host,session) && (!session.imported || session.imported.id===pending.id);
+      if (session) return await LP.saveForClose(host,session) && (!session.imported || session.imported===pending);
       return await host.saveProject()!==false && !host.isDirty() && (!pendingOf(host) || pendingOf(host).id===pending.id);
     }
     const record=sessionRecord(pending);
@@ -375,7 +375,10 @@ globalThis.WaffleForeignDrafts = (() => {
     const pending=inactive ? session.imported : (session?.imported || pendingOf(host));
     if (!pending) return Promise.resolve(false);
     if (reviews.has(pending.id)) return reviews.get(pending.id);
-    const work=G.WaffleForeignDraftUI.closeChoice(pending).then(c=>resolveClose(host,pending,c,deferDiscard,session))
+    const revision=()=>session && session!==host.activeSession?.() ?
+      session.authoredRevision ?? session.revision : G.WaffleProjectSession.authoredRevision(host);
+    const shown=revision();
+    const work=G.WaffleForeignDraftUI.closeChoice(pending).then(c=>revision()===shown && resolveClose(host,pending,c,deferDiscard,session))
       .catch(e=>{host.info?.(e.message);return false;}).finally(()=>reviews.delete(pending.id));
     reviews.set(pending.id,work); return work;
   }

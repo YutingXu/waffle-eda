@@ -37,6 +37,11 @@ globalThis.WaffleDocViews = (() => {
       views.set(id, v);
       place(v);
       o.mount?.(box);
+      const editor = box.querySelector(":scope > dialog");
+      if (editor?.unsaved) {
+        v.editor = editor;
+        v.draft = G.WaffleProjectSession.holdDraft(host());
+      }
     } else {
       if (o.title != null && o.title !== v.title) {
         v.title = o.title;
@@ -99,7 +104,7 @@ globalThis.WaffleDocViews = (() => {
   let parkedOwner = null;
   function parkForClose() {
     if (parkedOwner) throw Error("Another project is still saving.");
-    const parked = [...views.values()].filter(v => v.el.querySelector(":scope > dialog[open]")?.unsaved?.());
+    const parked = [...views.values()].filter(v => v.editor?.open && v.editor.unsaved());
     if (!parked.length) return;
     const h = host(), owner = h.activeSession();
     parkedOwner = owner;
@@ -233,6 +238,11 @@ globalThis.WaffleDocViews = (() => {
     G.WaffleNavCommon?.ready?.(h => {
       h.on?.("document", () => { showCanvas(); decorate(); });
       h.on?.("panes", decorate);
+      // Board revisions share the project session. Retire clean editors on a
+      // draft switch (including undo), but never throw away unsaved work.
+      h.on?.("change", () => {
+        for (const v of views.values()) if (v.editor && !v.draft() && !v.editor.unsaved()) close(v.id);
+      });
       h.on?.("replace", detail => { if (!detail?.sameProject) for (const id of [...views.keys()]) close(id, {reason: "replace"}); });
     });
   }

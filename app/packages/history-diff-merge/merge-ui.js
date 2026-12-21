@@ -103,10 +103,11 @@ globalThis.WaffleMergeUI = (() => {
   // A field's caption and its values with their unit (lengths in mm, angles in degrees).
   const LENGTHS = new Set(["x", "y", "width", "height", "drill", "diameter", "clearance", "size", "length", "radius"]), ANGLES = new Set(["angle", "rotation"]);
   const valueOf = (k, v) => typeof v === "number" ? show(v) + (LENGTHS.has(k) ? " mm" : ANGLES.has(k) ? "°" : "") : show(v);
-  async function open(host, o) {
+  async function open(host, o, current = o.active || G.WaffleProjectSession.capture(host, {revision:true})) {
     const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     // Field captions as Compare shows them.
     const {fieldLabel} = G.WaffleDiffModel || await G.WaffleLazy.need("WaffleDiffModel");
+    if (!current()) return null;
     const result = M().merge(o.base, o.ours, o.theirs, {nativeConflicts:o.nativeConflicts});
     const labels = {base: "Base", ours: "Ours", theirs: "Theirs", ...(o.labels || {})};
     const choices = {};
@@ -139,7 +140,7 @@ globalThis.WaffleMergeUI = (() => {
     const resolved = () => M().resolve(result, choices, copyIds);
     const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: () => applyResult().then(() => false)};
     const compareResult = async () => {
-      try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}); } catch (e) { host.info(e.message); }
+      try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}, {active:current}); } catch (e) { host.info(e.message); }
       return false;
     };
     const d = G.WaffleShell.dialog({title: (conflictCount ? "Resolve merge conflicts" : "Merge result") + " · " + (o.merging || labels.theirs + " into " + labels.ours),
@@ -218,17 +219,19 @@ globalThis.WaffleMergeUI = (() => {
       detail.replaceChildren(title, about, cols, choice, canvasRow);
     }
     async function canvas(c, which) {
-      try { await G.WaffleGit.compare({project: o.base, label: labels.base}, {project: o[which], label: labels[which]}, {doc: c.docId, focus: c.objectId}); }
+      try { await G.WaffleGit.compare({project: o.base, label: labels.base}, {project: o[which], label: labels[which]}, {doc: c.docId, focus: c.objectId, active:current}); }
       catch (e) { host.info(e.message); }
     }
     function scheduleChecks() {
       clearTimeout(checkTimer);
+      const id = ++checkTicket;
       checkTimer = setTimeout(async () => {
-        const id = ++checkTicket;
+        if (!ready()) return;
         status("Checking the merged design…");
         if (!baseline) baseline = await checks(o.ours);
+        if (id !== checkTicket || !ready()) return;
         const now = await checks(resolved());
-        if (id !== checkTicket || !d.open) return;
+        if (id !== checkTicket || !ready()) return;
         const part = (name, n, b) => n == null ? "" : name + " " + n + (b != null && b !== n ? " (" + (n > b ? "+" : "") + (n - b) + " vs ours)" : "");
         const open_ = result.conflicts.filter(x => !choices[x.id]).length;
         status([open_ ? open_ + " unresolved (ours kept)" : "All conflicts resolved", part("DRC", now.drc, baseline.drc), part("ERC errors", now.erc, baseline.erc)].filter(Boolean).join(" · "));
@@ -237,7 +240,7 @@ globalThis.WaffleMergeUI = (() => {
     function repaint() { paintList(); paintDetail(); scheduleChecks(); }
     function ready() {
       if (!d.open) return false;
-      if (!o.active || o.active()) return true;
+      if (current()) return true;
       status("The working design changed. Reopen merge review.");
       return false;
     }
@@ -275,7 +278,7 @@ globalThis.WaffleMergeUI = (() => {
         return;
       }
       d.close();
-      if (await host.replaceProject(project, {dirty: true})) host.info("The merged design is in the editor. Check it, then save.");
+      if (await host.replaceProject(project, {dirty: true, current})) host.info("The merged design is in the editor. Check it, then save.");
     }
     repaint();
     return {dialog: d, result, choices, take: (id, which) => { const i = result.conflicts.findIndex(c => c.id === id); if (i >= 0) { selected = i; take(which); } }, resolved};
@@ -329,9 +332,8 @@ globalThis.WaffleMergeUI = (() => {
       return null;
     };
     if (!GIT?.available()) return explain("Merge conflicts are read from Git: open a project saved in a Git repository in the desktop app while a merge is in progress. Merge three files… merges any base, ours and theirs files.");
-    const bound = GIT.bound(), folder = host.folderProject?.(), current = host.project();
-    const revision = host.revision();
-    const active = () => bound() && host.folderProject?.() === folder && host.project() === current && host.revision() === revision;
+    const bound = GIT.bound(), folder = host.folderProject?.(), current = G.WaffleProjectSession.capture(host, {revision:true});
+    const active = () => bound() && current();
     const st = await GIT.status();
     if (!active()) throw Error("The active project changed. Reopen merge review.");
     if (!st.conflicted) return explain("This project is not in a merge conflict" + (st.mergeHead ? "." : ": no merge is in progress.") + " With the Waffle merge driver set up (Project › Git › Set up merge driver…), Git merges different objects by itself and leaves only objects changed on both sides for this view.");
@@ -354,15 +356,18 @@ globalThis.WaffleMergeUI = (() => {
       labels: {base: "Base", ours: "Ours" + (st.ref ? " (" + st.ref.replace(/^refs\/heads\//, "") + ")" : ""), theirs: "Theirs" + (st.mergeHead ? " (" + GIT.short(st.mergeHead) + ")" : "")}});
   }
   async function openFiles(host) {
-    const pick = async what => {
+    const current = G.WaffleProjectSession.capture(host, {revision:true});
+    const archive = await G.WaffleLazy.need("WaffleProjectArchiveUI");
+    const pick = what => {
+      if (!current()) return null;
       host.info("Choose the " + what + " project ZIP…");
-      return (await G.WaffleLazy.need("WaffleProjectArchiveUI")).chooseReference();
+      return archive.chooseReference();
     };
     const base = await pick("base (common ancestor)"); if (!base) return null;
     const ours = await pick("ours"); if (!ours) return null;
     const theirs = await pick("theirs"); if (!theirs) return null;
     return open(host, {base: base.project, ours: ours.project, theirs: theirs.project, merging: theirs.name + " into " + ours.name,
-      labels: {base: "Base · " + base.name, ours: "Ours · " + ours.name, theirs: "Theirs · " + theirs.name}});
+      labels: {base: "Base · " + base.name, ours: "Ours · " + ours.name, theirs: "Theirs · " + theirs.name}}, current);
   }
   const run = (h, fn) => () => fn(h).catch(e => h.info(e.message));
   function attach(h) {

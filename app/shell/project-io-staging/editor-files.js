@@ -57,13 +57,12 @@ globalThis.WaffleEditorFiles = (() => {
     }
     return false;
   }
-  async function openInGerberViewer(items, {host, info, title, source, zipBytes, zipName}) {
+  async function openInGerberViewer(files, {host, info, title, source}, options) {
     const viewer = await WaffleLazy.need("WaffleGerberViewer");
     const standalone = host.isStarter?.() === true;
-    const opts = zipBytes
-      ? {zip: zipBytes, name: zipName || title || "package.zip", standalone, title: title || zipName || "Gerber Viewer", source: source || zipName}
-      : {files: items, standalone, title: title || "Gerber Viewer", source};
-    const inst = await viewer.open(opts);
+    options.current?.();
+    options.beforeCommit?.();
+    const inst = await viewer.open({files, standalone, title: title || "Gerber Viewer", source});
     const count = inst?.lastLoadedCount?.() ?? inst?.layers?.()?.length ?? 0;
     info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber Viewer` : "Opened Gerber Viewer");
     return true;
@@ -451,7 +450,7 @@ globalThis.WaffleEditorFiles = (() => {
         options.current?.();
         const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";
         const source = selection.map(f => f.name).join(", ");
-        return await openInGerberViewer(items, {host, info, title, source});
+        return await openInGerberViewer(items, {host, info, title, source}, options);
       }
       if (first.folderProject || selection.length === 1 && /\.zip$/i.test(first.name) && !options.into) {
         if (options.into || selection.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
@@ -470,7 +469,7 @@ globalThis.WaffleEditorFiles = (() => {
             let camError = null;
             try { camFiles = globalThis.WaffleGerberParser.extractArchive(bytes); } catch (e) { camError = e; }
             if (!camFiles.length) throw camError || zipError;
-            opened = await openInGerberViewer(camFiles, {host, info, title: first.name, source: first.name});
+            opened = await openInGerberViewer(camFiles, {host, info, title: first.name, source: first.name}, options);
           }
         }
         const session = first.memberPath && host.folderProject?.();
@@ -490,7 +489,11 @@ globalThis.WaffleEditorFiles = (() => {
         if (selection.length !== 1) throw Error("Open or add one Waffle document or component file at a time.");
         const into = options.into || options.drop && !host.isStarter();
         const UI = await WaffleLazy.need("WaffleNativeMemberUI");
-        return await UI.open(first,{host,openFolder,into,current:options.current,beforeCommit:options.beforeCommit});
+        const current = () => {
+          options.current?.();
+          if (into && options.documentCurrent && !options.documentCurrent()) throw Error(t("import_save.editor.changed_during_open"));
+        };
+        return await UI.open(first,{host,openFolder,into,current,beforeCommit:options.beforeCommit});
       }
       const reader = await WaffleLazy.need("WaffleDesignReader");
       return await reader.open(selection,options,host,{

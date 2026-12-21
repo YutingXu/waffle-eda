@@ -13,9 +13,31 @@ async function open(browser, touch) {
   await page.evaluate(async () => {
     const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
     await WaffleLazy.need("WaffleSheetWidgetEditor"); const i = WaffleSheetWidgets.make("table", [12, 20]);
-    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await WafflePrefs.set("butter.tables", true); h.select([i.id], i.id); WaffleSheetWidgetEditor.open(i.id, h);
+    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await WafflePrefs.set("butter.tables", true); h.select([i.id], i.id);
+    await WaffleSheetWidgetEditor.open(i.id, h);
   });
-  await page.getByRole("button", {name:"Upgrade to full table"}).click();
+  const upgrade = page.getByRole("button", {name:"Upgrade to full table"});
+  if (!touch) {
+    // Close the first editor and reopen the same table before the upgrade module arrives.
+    const dispatched = await upgrade.evaluate(async button => {
+      const lazy = WaffleLazy, h = WaffleNavHost, id = h.selection()[0];
+      const editor = await lazy.need("WaffleButterEditor");
+      let resume, calls = 0;
+      const pending = new Promise(resolve => { resume = resolve; });
+      globalThis.WaffleLazy = {...lazy, need:(name, options) => name === "WaffleButterEditor" ? pending : lazy.need(name, options)};
+      try {
+        globalThis.WaffleButterEditor = {apply:() => { calls++; }};
+        button.click();
+        button.closest("dialog").close();
+        await WaffleSheetWidgetEditor.open(id, h);
+        resume(editor);
+        await pending;
+        return calls;
+      } finally { globalThis.WaffleLazy = lazy; globalThis.WaffleButterEditor = editor; }
+    });
+    assert.equal(dispatched, 0, "a closed editor cannot upgrade the reopened table");
+  }
+  await upgrade.click();
   const dialog = page.getByRole("dialog", {name:"Edit table", exact:true});
   await dialog.getByRole("grid").waitFor();
   return {page, dialog};

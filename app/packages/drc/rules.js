@@ -3425,6 +3425,7 @@ globalThis.WaffleRules = (() => {
   // at a time. With project rules (project-rules.js) it edits the project's rule book: this board's rules,
   // their severity and boards, and the schematic (ERC) rules; Signals and Tags are the signal model's.
   function open(ctx) {
+    if(ctx.isCurrent?.()===false)return null;
     const lazy=globalThis.WaffleLazy;
     if(!globalThis.WaffleQuery && lazy?.modules?.().includes("WaffleQuery"))return lazy.need("WaffleQuery").then(()=>open(ctx),e=>ctx.info?.(e.message));
     if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx),e=>ctx.info?.(e.message));
@@ -3435,6 +3436,11 @@ globalThis.WaffleRules = (() => {
     if(!doc){if(E?.options)return E.options(ctx);ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
     const V=globalThis.WaffleDocViews;
     if(openEditor){
+      if(openEditor.open&&openEditor.unsaved?.()){
+        V.show("rules");
+        if(ctx.importRulesFile){ctx.info?.("Save or discard the open Rules changes before importing another file.");return null;}
+        return openEditor;
+      }
       if(openEditor.open)openEditor.close();
       // The native close event is queued. Release the old view before mounting its replacement.
       V?.close("rules");
@@ -3447,7 +3453,8 @@ globalThis.WaffleRules = (() => {
     const calcRules=book?copyRules(book.list.filter(r=>r.type===P.CALCULATION)):[],calcDefaults={...book?.calculationTolerances};
     let calcBase=copyRules(calcRules),calcDefaultsBase={...calcDefaults},calcLoading=null;
     let extrasBase=JSON.stringify([...extras]),ercBase=JSON.stringify(ercWork),sourceAdoption=null;
-    let working=migrate(stored(doc,project)),baseline=JSON.stringify(working);
+    let openedRules=stored(doc,project);
+    let working=migrate(openedRules),baseline=JSON.stringify(working);
     const readCheckSel=src=>({
       batch:new Set(Array.isArray(src?.batch)?src.batch:[]),
       online:new Set(Array.isArray(src?.online)?src.online:[])
@@ -3466,6 +3473,7 @@ globalThis.WaffleRules = (() => {
     const newer=(project?.atriumCompat?.rules?.[""]?.rules||[]).map(([,r])=>r).filter(r=>plain(r)&&!P?.isErc(r.type)&&(!P||P.appliesToBoard(r,doc.id)));
     const sourceView=()=>{const s=P?.sourceDocument(doc)||doc;return doc.sourceRuleLayers&&s!==doc?Object.assign(Object.create(s),{sourceRuleLayers:doc.sourceRuleLayers}):s;};
     const editorProject=globalThis.WaffleNavHost?.project?.()===project?()=>globalThis.WaffleNavHost.project():null;
+    const current=()=>openEditor===d&&d.open&&ctx.isCurrent?.()!==false&&(!editorProject||editorProject()===project)&&project.documents.includes(doc);
     let openedSources=sourceView().sourceRules||emptySources, sources=openedSources, pickedRuleFile;
     let unit=initialUnit(ctx),sel=subject?{kind:"for"}:{kind:"root"},sourceQuery="";
     const components=[...new Set(doc.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
@@ -4286,18 +4294,20 @@ globalThis.WaffleRules = (() => {
       const json=JSON.stringify(data),extrasNow=JSON.stringify([...extras]),ercNow=JSON.stringify(ercWork);
       const nextCheckSel=normalizeCheckSel(checkSel),checkSelNow=JSON.stringify(nextCheckSel),checkSelChanged=checkSelNow!==checkSelBase;
       const limitsChanged=json!==baseline||extrasNow!==extrasBase||ercNow!==ercBase,sourcesChanged=sources!==openedSources;
-      if((editorProject&&editorProject()!==project)||(sourceView().sourceRules||emptySources)!==openedSources)
+      const calculationChanged=JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
+      const writesRules=limitsChanged||calculationChanged||fieldDrafts.size;
+      if(!current()||(sourceView().sourceRules||emptySources)!==openedSources||
+          (writesRules&&stored(doc,project)!==openedRules)||
+          (checkSelChanged&&JSON.stringify(normalizeCheckSel(readCheckSel(doc.ruleCheckSelection)))!==checkSelBase))
         throw Error("The board or its original rules have changed. Reopen the Rules editor to use the current source.");
       if(sourcesChanged&&doc.sourceRules===undefined&&!globalThis.WaffleImportReports?.setSourceRules)
         throw Error("The import report is unavailable. Reopen the Rules editor to import this rule file.");
-      const calculationChanged=JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
       const applyCheckSel=()=>{
         if(!checkSelChanged)return;
         if(nextCheckSel)doc.ruleCheckSelection=nextCheckSel;
         else delete doc.ruleCheckSelection;
       };
-      const changed=limitsChanged||sourcesChanged||calculationChanged||fieldDrafts.size||checkSelChanged;
-      if(changed&&ctx.edit(()=>{
+      if(writesRules||sourcesChanged||checkSelChanged)A.editOrThrow(ctx,()=>{
         let adopted;
         if(sourcesChanged){
           const positions=sourcePositions(sources);
@@ -4331,8 +4341,9 @@ globalThis.WaffleRules = (() => {
         }
       // The rule book, the board's own fields (its source rules, its stored copper's signature), what was
       // typed in the fields and, on the other boards, what a rule edit writes: no object's content.
-      },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}])===false)return false;
+      },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}]);
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
+      if(writesRules)openedRules=stored(doc,project);
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
       baseline=json;savedDraft=snapshot();extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
     }
@@ -4443,7 +4454,7 @@ globalThis.WaffleRules = (() => {
     // The footer, as a document tab's: Import rules… and Export rules… and the status line, then Save and run DRC,
     // Apply (stores and stays open) and Save (stores and closes). No Cancel: the tab's × asks when there are unsaved changes.
     const footer=el("footer",null,"ui-split-foot rules-footer"),footStart=el("div",null,"ui-split-foot-start"),footEnd=el("div",null,"ui-split-foot-end");
-    const saveRules=async()=>{if(!await store())return false;ctx.info("Rules updated");d.close();return true;};
+    const saveRules=async()=>{if(!await store()||!current())return false;ctx.info("Rules updated");d.close();return true;};
     footStart.append(K.button("Import rules…",{run:safe(async()=>{
       const f=await ctx.pickFile([".waffle-rules",".rul"]);if(!f)return;
       await loadRuleFile(f);
@@ -4454,11 +4465,17 @@ globalThis.WaffleRules = (() => {
     })}),line,alert);
     footEnd.append(K.button("Save and run DRC",{run:safe(async()=>{
       if(doc.kind!=="pcb")throw Error("Open a PCB layout to run checks on that board.");
-      if(!await store())return;d.close();
-      if(globalThis.WaffleNavHost)await WaffleNavHost.act("drc");
+      if(!await store()||!current())return;
+      const host=globalThis.WaffleNavHost;
+      if(host&&host.doc()!==doc){
+        await host.selectDocument(doc.id);
+        if(!current()||host.doc()!==doc)return;
+      }
+      d.close();
+      if(host)await host.act("drc");
       else if(globalThis.WaffleEditorWorkflows)await WaffleEditorWorkflows.checkDRC(ctx);
       else ctx.info("Open a board in the editor to run Design Rule Check.");
-    })}),K.button("Apply",{run:safe(async()=>{if(!await store())return;status.textContent="Rules applied.";ctx.info("Rules updated");})}),
+    })}),K.button("Apply",{run:safe(async()=>{if(!await store()||!current())return;status.textContent="Rules applied.";ctx.info("Rules updated");})}),
     K.button("Save",{variant:"primary",run:safe(saveRules)}));
     footer.append(footStart,footEnd);
     // What Save would write: the rules, their project fields, the schematic and calculation rules, the check selection,

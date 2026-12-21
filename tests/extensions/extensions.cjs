@@ -147,6 +147,22 @@ const done=(async()=>{
   // ----------------------------------------- onCommand activation and one undo step
   const C1=refOf(board(),"C1").id,C2=refOf(board(),"C2").id;
   host.edit(()=>{refOf(board(),"C1").ref="CX";refOf(board(),"C2").ref="C1";refOf(board(),"CX").ref="C2";});
+  {
+    const original=project, id="atrium-samples.renumber-by-x";
+    const pending=X.addToProject(id), activating=X.execute("renumber.byX");
+    project=A.clone(original);
+    await assert.rejects(pending,/project changed/i);
+    await assert.rejects(activating,/project or document changed/i);
+    assert.deepEqual(project,original,"activation and embedding cannot retarget a copy");
+    const edit=host.edit;
+    host.edit=()=>false;
+    try { await assert.rejects(X.addToProject(id),/Nothing was changed/); }
+    finally { host.edit=edit; }
+    await X.addToProject(id);
+    assert.equal(project.extensions.at(-1).manifest.id,id);
+    undo();
+    project=original;
+  }
   const steps=history.length;
   assert.deepEqual(await X.execute("renumber.byX"),{changed:2});
   assert.equal(board().items.find(i=>i.id===C1).ref,"C1");assert.equal(board().items.find(i=>i.id===C2).ref,"C2");

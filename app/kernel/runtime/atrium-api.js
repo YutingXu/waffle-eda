@@ -77,11 +77,18 @@ globalThis.WaffleAPI = (() => {
         select(ids) { select.ids = [].concat(ids); },
         get size() { return ops.length; }
       });
-      const commit = result => {
-        if (!ops.length && !select.ids) return {applied: 0, result};
-        return then(invoke("transaction.commit", [String(label || "Edit"), ops, select.ids]), r => ({...r, result}));
-      };
-      return then(fn(tx), commit);
+      // The callback can await other RPCs. Bind its target before it sees the transaction.
+      return then(invoke("transaction.begin", []), token => {
+        const discard = () => invoke("transaction.discard", [token]);
+        const fail = error => then(discard(), () => { throw error; });
+        const finish = result => {
+          if (!ops.length && !select.ids) return then(discard(), () => ({applied: 0, result}));
+          return then(invoke("transaction.commit", [String(label || "Edit"), ops, select.ids, token]), r => ({...r, result}));
+        };
+        let value;
+        try { value = fn(tx); } catch (error) { return fail(error); }
+        return value && typeof value.then === "function" ? value.then(finish, fail) : finish(value);
+      });
     }
     const commands = {
       register(id, fn, meta = {}) {
@@ -644,16 +651,6 @@ globalThis.WaffleAPI = (() => {
     outputs: "WaffleFabOutputs", length: "WaffleLength", route: "WaffleAutorouter", fanout: "WaffleFanout", stackup: "WaffleStackup",
     connectivity: "WaffleConnectivity", rules: "WaffleRules"};
   function need(name) { const f = modules[name](); if (!f) throw Error("The " + name + " feature is unavailable in this build."); return f; }
-  // Run `use(fn)` with the feature's entry point. When the module is not loaded yet and
-  // WaffleLazy can load it, the result is a Promise (the worker path accepts Promises).
-  function withFeature(name, use) {
-    const f = modules[name]();
-    if (f) return use(f);
-    const L = globalThis.WaffleLazy, g = FEATURE_GLOBALS[name];
-    if (L && g && typeof L.need === "function" && (typeof L.modules !== "function" || L.modules().includes(g)))
-      return Promise.resolve(L.need(g)).then(() => use(need(name)));
-    return use(need(name));
-  }
 
   // Maps, Sets and typed arrays become JSON-friendly values for scripts and MCP. A Map entry is
   // {key, ...value} when its value is a plain record without its own `key` field, otherwise
@@ -750,8 +747,47 @@ globalThis.WaffleAPI = (() => {
       return defsCache.map;
     };
     const revision = () => host.revision?.() ?? 0;
+    // Bind each wait independently. A host can replace a project with a copy that has
+    // identical IDs and edit counter. Reviewed proposals guard their selected rows instead.
+    function capture(versioned = true) {
+      const live = project(), target = options.target?.(), session = host.capture?.();
+      const folder = folderOf(live), doc = host.documentId?.(), rev = revision();
+      return () => (!session || session()) && project() === live && options.target?.() === target &&
+        folderOf(live) === folder && (!versioned || host.documentId?.() === doc && revision() === rev);
+    }
+    function checkDeadline() {
+      if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
+    }
+    function checkRead(current, perm = R) {
+      if (perm === R && !can(R)) throw Error(ext.id + " needs the read:project permission.");
+      if (options.alive && !options.alive()) throw Error("The request was cancelled.");
+      checkDeadline();
+      if (!current()) throw Error("The design changed while preparing the request.");
+    }
+    function editRequest(mode) {
+      const current = capture(), epoch = options.editEpoch?.();
+      return {mode, current, denied() {
+        if (!current()) return {applied:0, stale:true};
+        if (epoch !== options.editEpoch?.() || !allowed(E)) return {applied:0, revoked:true};
+        if (options.alive && !options.alive()) return {applied:0, cancelled:true};
+        checkDeadline();
+      }};
+    }
+    function withFeature(name, use, request) {
+      const f = modules[name]();
+      if (f) return request?.denied() || use(f);
+      const L = globalThis.WaffleLazy, g = FEATURE_GLOBALS[name];
+      if (typeof L?.need !== "function" || !g || typeof L.modules === "function" && !L.modules().includes(g)) return use(need(name));
+      const current = !request && capture();
+      return Promise.resolve(L.need(g)).then(() => {
+        if (!request) checkRead(current);
+        return request?.denied() || use(need(name));
+      });
+    }
     const docOf = id => {
-      const p = project(), d = id ? p.documents.find(x => x.id === id) : p.documents.find(x => x.id === host.documentId?.()) || p.documents[0];
+      const p = project();
+      if (id) return documentById(p, id);
+      const d = p.documents.find(x => x.id === host.documentId?.()) || p.documents[0];
       if (!d) throw Error("Unknown document " + id + ".");
       return d;
     };
@@ -770,14 +806,14 @@ globalThis.WaffleAPI = (() => {
       const r = (item.width || 0) / 2;
       return r ? [b[0] - r, b[1] - r, b[2] + r, b[3] + r] : b;
     }
-    const indexes = new Map();
+    const indexes = new WeakMap();
     function indexOf(d) {
-      let e = indexes.get(d.id);
+      let e = indexes.get(d);
       if (!e || e.rev !== revision() || e.items !== d.items || e.n !== d.items.length) {
         const boxes = new Map();
         for (const i of d.items) boxes.set(i, itemBox(i, d));
         const spatial = globalThis.WaffleSpatial?.create(d.items, i => boxes.get(i));
-        indexes.set(d.id, e = {rev: revision(), items: d.items, n: d.items.length, boxes, spatial});
+        indexes.set(d, e = {rev: revision(), items: d.items, n: d.items.length, boxes, spatial});
       }
       return e;
     }
@@ -870,13 +906,13 @@ globalThis.WaffleAPI = (() => {
         const v = U?.documentVersions?.(d, live);
         return v && [v.floor, v.items, v.outer, v.pours, v.library, v.project, v.parameters];
       };
-      const stamps = docs.map(stamp);
-      return () => project() === live && !host.editInProgress?.() && (rev != null && host.revision?.() === rev ||
+      const stamps = docs.map(stamp), current = capture(false);
+      return () => current() && !host.editInProgress?.() && (rev != null && host.revision?.() === rev ||
         docs.length > 0 && docs.every((d, i) => stamps[i] && globalThis.WaffleProposal.equal(stamps[i], stamp(d))));
     }
-    function change(label, mutate, touched, library = false, mode, work, moved) {
+    function change(label, mutate, touched, {mode, work, moved, current}) {
       if (!allowed("edit")) throw Error(ext.id + " needs the propose:edits or write:edits permission to change the design.");
-      const live = project(), after = work || fork(live, touched, library);
+      const live = project(), after = work || fork(live, touched, false);
       const out = mutate(after) || {};
       try { A.validate(after); } catch (e) { throw Error("The edit would leave the project invalid: " + e.message); }
       const P = globalThis.WaffleProposal;
@@ -893,23 +929,25 @@ globalThis.WaffleAPI = (() => {
         if (text.length > MAX_DRAFT_BYTES) throw Error("The proposed edit is too large to hold for review. Choose fewer objects.");
         while (drafts.size >= 32 || draftBytes + text.length > MAX_DRAFT_BYTES) forget(drafts.keys().next().value);
         const id = A.id(), rows = P.inspect(proposal, live, 2000);
-        drafts.set(id, {proposal, rows, label, valid: guardRevision(live, touched), target: options.target?.(), epoch: options.editEpoch?.(), bytes: text.length});
+        drafts.set(id, {proposal, rows, label, valid: guardRevision(live, touched), epoch: options.editEpoch?.(), bytes: text.length});
         draftBytes += text.length;
         return {handle: id, total: proposal.ops.length, changes: rows.slice(0, 100).map(r => ({label: r.label.slice(0, 512), detail: r.detail.slice(0, 512)})), ...out};
       }
-      return then(settle(proposal, label, false), r => {
+      // A planner depends on the whole board, including objects outside the selected rows.
+      return then(settle(proposal, label, {valid: current}), r => {
         if ("added" in out && r.applied === 0) return {...out, added: [], removed: 0, ...r};
         return {...out, ...r};
       });
     }
-    function settle(proposal, label, untrusted, review = false, draft) {
+    function settle(proposal, label, {untrusted = false, review = false, valid, rows: preview} = {}) {
       const P = globalThis.WaffleProposal, live = project(), permission = ext.permissions;
       if (!P) throw Error("Proposals are unavailable in this build.");
-      const source = options.editEpoch?.(), binding = options.target?.();
+      const source = options.editEpoch?.(), current = valid || capture(false);
       const write = permission?.["write:edits"], propose = permission?.["propose:edits"];
       const ready = () => {
         if (options.alive && !options.alive()) return {applied: 0, cancelled: true};
-        if (options.target?.() !== binding || project() !== live || draft && !draft.valid()) return {applied: 0, stale: true};
+        checkDeadline();
+        if (!current()) return {applied: 0, stale: true};
         if (source !== options.editEpoch?.() || !allowed("edit") || write && !permission["write:edits"] ||
             propose && !permission["propose:edits"]) return {applied: 0, revoked: true};
         return null;
@@ -919,7 +957,7 @@ globalThis.WaffleAPI = (() => {
       const direct = !review && write === true;
       // A direct commit checks the proposal during apply. The other paths
       // check before reviewing or returning it and only reviewers need rows.
-      const rows = draft?.rows || (options.approve || untrusted || !direct
+      const rows = preview || (options.approve || untrusted || !direct
         ? P.inspect(proposal, live, options.approve ? 2000 : 0) : undefined);
       if (untrusted) {
         const scope = P.footprint(proposal);
@@ -956,8 +994,10 @@ globalThis.WaffleAPI = (() => {
         else if (o?.id) ids.add(o.id);
       }
       // The sheet transform comes with a sheet, or with the first script that changes objects of one.
-      if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id))))
-        return WaffleLazy.need("WaffleSchPlace").then(() => commit(label, ops, select, mode));
+      if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id)))) {
+        const request = editRequest(mode);
+        return WaffleLazy.need("WaffleSchPlace").then(() => request.denied() || commit(label, ops, select, mode));
+      }
       const work = {...live, library: [...live.library], documents: live.documents.map(d => {
         const target = named.has(d.id) || ids.size && d.items.some(i => ids.has(i.id));
         if (!target) return d;
@@ -966,8 +1006,13 @@ globalThis.WaffleAPI = (() => {
       // A small board move changes only the guarded geometric fields of the copied items.
       // Schematic transforms can also reroute wires; mixed and structural edits use the full diff.
       const moved = ops.length <= 32 && ops.every(o => o?.op === "move") && work.documents.every(d => !docs.has(d.id) || d.kind === "pcb") ? new Map() : null;
-      const r = ops.length ? change(label, after => applyOps(after, ops, host.documentId?.(), true, moved), docs, false, mode, work, moved) : {applied: 0, added: [], removed: 0};
-      return then(r, res => { if (select && (res.applied || !ops.length)) host.select?.(select.filter(id => typeof id === "string")); return res; });
+      const active = host.documentId?.(), current = select && capture(false);
+      const r = ops.length ? change(label, after => applyOps(after, ops, active, true, moved), docs, {mode, work, moved}) : {applied: 0, added: [], removed: 0};
+      return then(r, res => {
+        if (select && (res.applied || !ops.length) && current() && host.documentId?.() === active)
+          host.select?.(select.filter(id => typeof id === "string"));
+        return res;
+      });
     }
     function draft(action, o = {}) {
       if (!can("read:project")) throw Error("Drafting a preview needs read:project.");
@@ -985,14 +1030,13 @@ globalThis.WaffleAPI = (() => {
       if (!draft) return {applied: 0, stale: true};
       forget(id);
       if (!can("read:project") || draft.epoch !== options.editEpoch?.()) return {applied: 0, revoked: true};
-      if (draft.target !== options.target?.()) return {applied: 0, stale: true};
-      return settle(draft.proposal, draft.label, false, true, draft);
+      return settle(draft.proposal, draft.label, {review: true, valid: draft.valid, rows: draft.rows});
     }
     function submit(proposal, label = "Proposal") {
       if (!allowed("edit")) throw Error(ext.id + " needs the propose:edits or write:edits permission to submit proposals.");
       if (!plain(proposal) || !jsonSafe(proposal)) throw Error("A proposal must be plain JSON data.");
       if (proposal.version !== 2) throw Error("Submit version 2 proposals.");
-      return settle(JSON.parse(JSON.stringify(proposal)), String(label), true);
+      return settle(JSON.parse(JSON.stringify(proposal)), String(label), {untrusted: true});
     }
     // Whitelisted field edits (PROPOSE_FIELDS), reviewed as one proposal and applied as one undo step:
     //   [{target: "item", id, path: ["sim", ...], value}, {target: "definition", id, path, value},
@@ -1061,25 +1105,28 @@ globalThis.WaffleAPI = (() => {
       if (!P) throw Error("Proposals are unavailable in this build.");
       const {proposal} = P.build(live, after, {allowV1: false, tool: ext.id, summary: label});
       if (!proposal) return {applied: 0, unchanged: true};
-      return settle(proposal, label, false, true);
+      return settle(proposal, label, {review: true});
     }
     // AI placement, routing and plane proposals (autoplace.js): dryRun reports, else review.
-    function aiPlan(kind, o = {}, mode) {
+    function aiPlan(kind, o, request) {
       const M = globalThis.WaffleAutoplace || globalThis.WaffleLazy?.need?.("WaffleAutoplace") || Promise.reject(Error("AI planning is unavailable in this build."));
-      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind), () => { const P = globalThis.WaffleAutoplace, id = board(o.doc).id;
+      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind), () => {
+        const denied = request.denied();
+        if (denied) return denied;
+        const P = globalThis.WaffleAutoplace, id = o.doc;
         if (o.dryRun) { const copy = JSON.parse(JSON.stringify(project())); return toPlain(P.feature(kind, copy, id, defs(), o)); }
-        return Promise.resolve().then(() => writeFeature(P.LABELS[kind], after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), mode)).finally(() => P.preview.clear()); }));
+        return Promise.resolve().then(() => request.denied() || change(P.LABELS[kind],
+          after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), request)).finally(() => P.preview.clear());
+      }));
     }
     function runFeature(action, o, mode) {
-      const request = {mode, live: project(), target: options.target?.(), epoch: options.editEpoch?.()};
+      const request = editRequest(mode);
       if (action !== "annotate.apply") o = {...o, doc:board(o.doc).id};
       return featureEdits[action](o, request);
     }
-    function writeFeature(label, fn, touched, request) {
-      if (project() !== request.live || options.target?.() !== request.target) return {applied:0, stale:true};
-      if (request.epoch !== options.editEpoch?.()) return {applied:0, revoked:true};
-      if (options.alive && !options.alive()) return {applied:0, cancelled:true};
-      return change(label, fn, touched, false, request.mode);
+    function writeFeature(name, label, request, doc, plan) {
+      return withFeature(name, f => change(label, after => plan(f, after, doc && documentById(after, doc)),
+        doc ? new Set([doc]) : "all", request), request);
     }
     // Schematic netlist: JSON for tools, SPICE text for simulators. Nets with the same name
     // join across sheets; ground names map to SPICE node 0. Models and subcircuits are the
@@ -1152,9 +1199,10 @@ globalThis.WaffleAPI = (() => {
       const go = () => channelOf(d, name, o);
       const L = globalThis.WaffleLazy, wantStubs = !globalThis.WaffleViaStubs && L?.modules?.().includes("WaffleViaStubs");
       if (L?.need && (need.length || wantStubs)) {
+        const current = capture();
         return (need.length ? Promise.resolve(L.need(need)) : Promise.resolve())
           .then(() => (wantStubs && !globalThis.WaffleViaStubs ? L.need("WaffleViaStubs").catch(() => null) : null))
-          .then(go);
+          .then(() => { checkRead(current); return go(); });
       }
       return go();
     }
@@ -1327,12 +1375,11 @@ globalThis.WaffleAPI = (() => {
       if (L && typeof L.need === "function") await L.need(missing);
     }
     function slideRefs() {
-      return host.documentRefs?.() ?? globalThis.WaffleNavHost?.documentRefs?.() ?? [];
+      return host.documentRefs?.() ?? project().documents;
     }
     // The folder session that owns project p, when p is a folder project (its members load on demand).
     function folderOf(p) {
-      const f = host.folderProject?.() ?? globalThis.WaffleNavHost?.folderProject?.();
-      return f && (globalThis.WaffleNavHost?.project?.() === p || host.project?.() === p) ? f : null;
+      return project() === p ? host.folderProject?.() : null;
     }
     // A waffle:// link to the slide, or null (no link at all) when the project or slide id
     // cannot form a valid record link; never a hand-built link that would not open.
@@ -1368,7 +1415,9 @@ globalThis.WaffleAPI = (() => {
       if (!(p.slides?.length) && !globalThis.WaffleSlides && !globalThis.WaffleLazy?.need) {
         return {projectId: p.id ?? null, projectName: p.name ?? "Waffle", slides: []};
       }
+      const current = capture();
       await needModules(["WaffleSavedViews", "WaffleSlides", "WaffleLinkRecord"]);
+      checkRead(current);
       const S = globalThis.WaffleSlides, V = globalThis.WaffleSavedViews;
       if (!S || !V) throw Error("Slides support is unavailable in this build.");
       const refs = slideRefs();
@@ -1409,7 +1458,9 @@ globalThis.WaffleAPI = (() => {
       if (typeof id !== "string" || !id) throw Error("slides.render expects a slide id.");
       if (o != null && !plain(o)) throw Error("slides.render expects an options object.");
       o = slideRenderOptions(o || {});
+      const current = capture();
       await needModules(["WaffleSavedViews", "WaffleSlides", "WafflePrint", "WaffleLinkRecord"]);
+      checkRead(current);
       const S = globalThis.WaffleSlides, V = globalThis.WaffleSavedViews, P = globalThis.WafflePrint;
       if (!S || !V || !P?.renderPresentationSlide) throw Error("Slide rendering is unavailable in this build.");
       const p = project(), slide = S.find(p, id);
@@ -1424,10 +1475,12 @@ globalThis.WaffleAPI = (() => {
       if (doc?.kind === "drawing") await needModules(["WaffleDrawing"]);
       if (doc?.kind === "panel") await needModules(["WafflePanel"]);
       if (o.includeTables) await needModules(["WaffleSheetWidgets", "WaffleTableVisual"]);
+      checkRead(current);
       const view = await S.resolve(p, id, {
         doc, refs, revision: revision(),
         query: V.queryResolver({source: "editor", project: p, revision: revision(), services: {enabled: f => !!globalThis.WaffleButter?.state?.(f)?.enabled}})
       });
+      checkRead(current);
       if (!view.camera) throw Error("The source of slide \u201c" + slide.name + "\u201d is unavailable (" + view.status + ").");
       const notes = [];
       if (view.missingSelection?.length) notes.push(slide.name + ": some highlighted objects are missing.");
@@ -1457,39 +1510,34 @@ globalThis.WaffleAPI = (() => {
       return {document: d.id, count: list.length};
     }
     function runDRC(o = {}) {
-      const p = project(), doc = board(o.doc), rev = revision();
-      const checkContext = () => {
-        if (!can(R)) throw Error(ext.id + " needs the read:project permission for drc.");
-        if (options.alive && !options.alive()) throw Error("The rule check was cancelled.");
-        if (project() !== p || revision() !== rev) throw Error("The design changed while preparing the rule check.");
-      };
+      const p = project(), doc = board(o.doc), current = capture();
       return withFeature("drc", batch => {
-        checkContext();
         const rules = o.rules || globalThis.WaffleRules?.stored(doc, p) || undefined;
         return then(globalThis.WaffleDRC?.prepare?.(rules), () => {
-          checkContext();
+          checkRead(current);
           return toPlain(batch(doc, defs(), rules, {project:p, types:o.types, limit:o.limit}));
         });
       });
     }
     const featureEdits = {
-      "annotate.apply": (o, mode) => withFeature("annotate", f => writeFeature("Annotate", after => {
+      "annotate.apply": (o, request) => writeFeature("annotate", "Annotate", request, null, (f, after) => {
         const plan = f(after, o);
-        return {report: toPlain(WaffleAnnotate.apply(after, plan, o)), ...(mode.mode === DRAFT ? {annotation: plan.rows.filter(r => r.changed).slice(0, 200).map(r => ({id:r.id, sheet:r.sheetName, current:r.current, proposed:r.proposed}))} : {})};
-      }, "all", mode)),
-      "pour": (o, mode) => withFeature("pour", f => { const id = board(o.doc).id; return writeFeature("Repour polygons", after => ({report: toPlain(f(after.documents.find(d => d.id === id), defs(), o))}), new Set([id]), mode); }),
-      // Planners return {add, remove, modify, report}; the module's apply() edits the board.
-      "route": (o, mode) => withFeature("route", f => { const id = board(o.doc).id; return writeFeature("Autoroute", after => {
-        const d = after.documents.find(x => x.id === id), plan = f(d, defs(), {...o, project: after});
+        return {report: toPlain(WaffleAnnotate.apply(after, plan, o)), ...(request.mode === DRAFT ? {annotation: plan.rows.filter(r => r.changed).slice(0, 200).map(r => ({id:r.id, sheet:r.sheetName, current:r.current, proposed:r.proposed}))} : {})};
+      }),
+      "pour": (o, request) => writeFeature("pour", "Repour polygons", request, o.doc, (f, after, d) => ({report: toPlain(f(d, defs(), o))})),
+      "route": (o, request) => writeFeature("route", "Autoroute", request, o.doc, (f, after, d) => {
+        const plan = f(d, defs(), {...o, project: after});
         WaffleAutorouter.apply(d, plan);
         return {report: toPlain(plan.report ?? {added: plan.add?.length ?? 0})};
-      }, new Set([id]), mode); }),
-      "fanout": (o, mode) => withFeature("fanout", f => { const id = board(o.doc).id; return writeFeature("Fanout", after => {
-        const d = after.documents.find(x => x.id === id), plan = f(d, defs(), {...o, project: after});
-        d.items.push(...plan.add); // a fanout plan only adds (fanout.js), as its dialog applies it
+      }),
+      "fanout": (o, request) => writeFeature("fanout", "Fanout", request, o.doc, (f, after, d) => {
+        const plan = f(d, defs(), {...o, project: after});
+        d.items.push(...plan.add);
         return {report: toPlain(plan.report ?? {added: plan.add?.length ?? 0})};
-      }, new Set([id]), mode); }),
-      "autoplace": (o, mode) => aiPlan("place", o, mode), "routePlan": (o, mode) => aiPlan("route", o, mode), "planes": (o, mode) => aiPlan("planes", o, mode),
+      }),
+      "autoplace": (o, request) => aiPlan("place", o, request),
+      "routePlan": (o, request) => aiPlan("route", o, request),
+      "planes": (o, request) => aiPlan("planes", o, request),
     };
     const handlers = {
       "project.info": [R, () => {
@@ -1500,7 +1548,7 @@ globalThis.WaffleAPI = (() => {
       "documents.list": [R, () => project().documents.map(summary)],
       "documents.active": [R, () => { const d = docOf(); return {...summary(d), outline: d.outline}; }],
       "documents.get": [R, (id, o = {}) => { const d = docOf(id); return {...summary(d), outline: d.outline, notes: d.notes, ...(o.items ? {items: filterItems({...o, doc: d.id}).map(i => pick(i, o.fields))} : {})}; }],
-      "documents.activate": [U, id => { docOf(id); if (!host.activate) throw Error("Switching documents is unavailable here."); host.activate(id); return true; }],
+      "documents.activate": [U, id => { const d = docOf(id); if (!host.activate) throw Error("Switching documents is unavailable here."); host.activate(d.id); return true; }],
       "items.page": [R, f => filterItems(f, true)],
       "items.list": [R, f => filterItems(f).map(i => pick(i, f?.fields))],
       "items.count": [R, f => filterItems({...f, offset: 0, limit: 0, count: true}).length],
@@ -1670,33 +1718,67 @@ globalThis.WaffleAPI = (() => {
       const perm = h[0];
       if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
     }
+    // Private facade messages share one guard for overlapping callbacks at the same
+    // revision. A new target replaces it, so abandoned callbacks cannot pin old projects.
+    let transaction = null;
+    function beginTransaction() {
+      checkDeadline();
+      assertAllowed("transaction.commit");
+      if (!transaction || transaction.request.denied()) transaction = {request: editRequest(), token: A.id(), pending: 0};
+      transaction.pending++;
+      return transaction.token;
+    }
+    function takeTransaction(token) {
+      if (!transaction || transaction.token !== token) return null;
+      const {request} = transaction;
+      if (!--transaction.pending) transaction = null;
+      return request;
+    }
     // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
     const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
     // A folder project loads its members and definitions on demand. A call that reads or edits the project
     // (read:project or an edit, and documents.activate) waits until all of them are loaded, as MCP does, so
     // no document, part, net or definition is left out of its answer. Every call returns a Promise already.
-    function projectLoaded(method, perm) {
-      if (perm !== R && perm !== E && method !== "documents.activate" || READS_ON_DEMAND.has(method)) return null;
-      const f = folderOf(project());
-      return f && !f.completeFor("extension") ? f.requireClosure({purpose: "extension"}) : null;
-    }
-    // `inProcess` callers get copies so a script can never mutate the live model.
     function call(method, args = [], inProcess = true) {
+      // A callback can read a second project or document, then switch back before commit.
+      // Once another call observes the switch, the original token stays invalid.
+      if (transaction && !transaction.request.current()) transaction = null;
+      if (method === "transaction.begin") return beginTransaction();
+      if (method === "transaction.discard") return !!takeTransaction(args[0]);
+      if (method === "transaction.commit") {
+        const request = takeTransaction(args[3]);
+        if (!request) return {applied: 0, stale: true};
+        const denied = request.denied();
+        if (denied) return denied;
+        args = args.slice(0, 3);
+      }
       const h = handlers[method];
       if (!h) throw Error("Unknown API method " + method + ".");
-      if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
+      checkDeadline();
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
       assertAllowed(method);
-      const run = () => fn(...(Array.isArray(args) ? args : [args])), loading = projectLoaded(method, perm);
-      // Permissions and the deadline are checked again after the wait: either may have changed during it.
-      const value = loading ? loading.then(() => {
-        assertAllowed(method);
-        if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
-        return run();
-      }) : run();
-      if (!inProcess) return value;
-      return value && typeof value.then === "function" ? value.then(clone) : clone(value);
+      const run = () => fn(...(Array.isArray(args) ? args : [args]));
+      const reads = perm === R, activate = method === "documents.activate";
+      const current = (reads || activate) && capture();
+      const folder = (reads || perm === E || activate) && !READS_ON_DEMAND.has(method) && folderOf(project());
+      let value;
+      if (folder && !folder.completeFor("extension")) {
+        const edit = perm === E && editRequest();
+        value = folder.requireClosure({purpose:"extension"}).then(() => {
+          assertAllowed(method);
+          if (edit) return edit.denied() || run();
+          checkRead(current, perm);
+          return run();
+        });
+      } else value = run();
+      // Worker RPC and in-process calls both recheck before delivering asynchronous data.
+      if (!inProcess && !reads) return value;
+      if (value && typeof value.then === "function") return value.then(result => {
+        if (reads) checkRead(current);
+        return inProcess ? clone(result) : result;
+      });
+      return inProcess ? clone(value) : value;
     }
     const env = {
       newId: A.id, commands: options.localCommands || new Map(), listeners: new Map(),
@@ -1708,13 +1790,20 @@ globalThis.WaffleAPI = (() => {
     return {api, call, assertAllowed, registry, handlers, env};
   }
 
+  // The v1 wire format uses IDs. A deleted ID must not bind to a namesake.
+  function documentById(project, id) {
+    const d = project.documents.find(d => d.id === id);
+    if (!d) throw Error("Unknown document " + id + ".");
+    return d;
+  }
+
   // ------------------------------------------------------------ headless host
   // Wraps a project for JavaScriptCore or Node: edits are applied to this object,
   // each edit is atomic (rolled back on error) and counted as one step.
   function headless(project, options = {}) {
     const A = globalThis.Waffle;
     let p = A.validate(typeof project === "string" ? JSON.parse(project) : project), rev = 0, selection = [...(options.selection || [])];
-    let current = options.documentId && p.documents.some(d => d.id === options.documentId) ? options.documentId : (p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
+    let current = (options.documentId ? documentById(p, options.documentId) : p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
     // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object.
     function step(fn, done) {

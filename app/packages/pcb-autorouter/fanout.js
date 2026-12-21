@@ -605,6 +605,7 @@ globalThis.WaffleFanout = (() => {
     const doc = ctx.doc, defs = ctx.defs;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to fan out components."); return; }
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     const parts = doc.items.filter(i => i.kind === "part" && (Waffle.placedFootprint(defs, i, doc)?.pads || []).some(p => !(p.drill > 0)));
     const sel = new Set(selectedIds(ctx));
     const selectedParts = parts.filter(p => sel.has(p.id));
@@ -676,7 +677,7 @@ globalThis.WaffleFanout = (() => {
           out.append(b);
         }
         if (result.add.length) {
-          ctx.edit(() => { for (const item of result.add) ctx.doc.items.push(item); }, undefined, [{doc: ctx.doc, items: result.add}]); // one undo step: the vias and stubs it adds
+          Waffle.editOrThrow(ctx, () => { for (const item of result.add) doc.items.push(item); }, undefined, [{doc, items: result.add}]);
           ctx.info?.("Fanout added " + r.vias + " vias.");
         }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }

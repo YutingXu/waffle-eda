@@ -72,7 +72,12 @@
         const label = ref ? (ref.title || "Datasheet") + (page > 1 ? " · p. " + page : "") : "Assign…";
         const tip = ref ? "Open " + (ref.title || "datasheet") + " in Datasheet Reader" : "Open Datasheet Reader to link a datasheet";
         const btn = G.WaffleUI.nativeButton(label, () => {
-          L.need("WaffleDatasheetReader").then(r => ref ? r.openLink({id:ref.id, page}) : r.openForSelection()).catch(e => host.info?.(e.message));
+          const current = G.WaffleProjectSession.capture(host, {document:true, revision:true}), [part] = host.selection();
+          L.need("WaffleDatasheetReader").then(r => {
+            const selected = host.selection();
+            if (!current() || selected.length !== 1 || selected[0] !== part) return;
+            return ref ? r.openLink({id:ref.id, page}) : r.openForSelection();
+          }).catch(e => host.info?.(e.message));
         }, "", "", {size:"sm"});
         btn.dataset.tooltip = tip;
         const row = G.WaffleNavCommon.appendPropertyRow(target, "Datasheet", null, btn);
@@ -161,9 +166,9 @@
   // while their feature is on. Each opens from the palette and Window › Panels once used.
   const editorActionHandlers = {
     "butter.savedViews.panel": m => m.toggle("views"),
-    "butter.savedViews.capture-current": m => m.open("views").then(() => m.captureView()),
+    "butter.savedViews.capture-current": (m, current) => m.open("views").then(() => current() && m.captureView()),
     "butter.slides.panel": m => m.toggle("slides"),
-    "butter.slides.present": m => m.open("slides").then(() => m.presentSlides()),
+    "butter.slides.present": (m, current) => m.open("slides").then(() => current() && m.presentSlides()),
     "butter.datasheets.reader": m => m.toggle(),
     "butter.datasheets.open-pdf": m => m.choose()
   };
@@ -174,7 +179,9 @@
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");
       const run = () => {
-        if (enabled(feature)) L.need(action.module).then(handle).catch(error => G.WaffleNavHost?.info(error.message));
+        if (!enabled(feature)) return;
+        const current = G.WaffleProjectSession.capture(G.WaffleNavHost, {document:true});
+        L.need(action.module).then(m => current() && handle(m, current)).catch(error => G.WaffleNavHost?.info(error.message));
       };
       G.WaffleNavCommon?.ready?.(host => host.registerAction?.(id, run));
       handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:action.title, category:title, run}));

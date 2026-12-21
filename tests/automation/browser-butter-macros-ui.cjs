@@ -83,7 +83,7 @@ async function walk(browser, profile, shots) {
     await dialog.waitFor();
     await shot(page, "9-replay", "dialog[open].intel-review-dialog");
     await dialog.getByRole("button", {name:/^Apply/}).click();
-    await panel.locator(".ui-notice", {hasText:"applied as one step"}).waitFor();
+    await panel.locator(".ui-notice", {hasText:"2 changes applied as one step"}).waitFor();
     assert.deepEqual(await widths(ids), [0.5, 0.5]);
     await shot(page, "10-applied");
     await panel.locator(".ui-notice").getByRole("button", {name:"Undo"}).click();
@@ -120,6 +120,23 @@ async function walk(browser, profile, shots) {
     await dialog.getByRole("button", {name:"Cancel"}).click();
     await panel.locator(".ui-notice", {hasText:"Stopped at step 1"}).waitFor();
     await shot(page, "13-stepwise-stopped");
+
+    // A follow-up edit can land between the synchronous apply and the review dialog closing.
+    await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), ids);
+    await panel.locator(".ui-row", {hasText:"Widen tracks"}).hover();
+    await panel.locator(".ui-row", {hasText:"Widen tracks"}).getByRole("button", {name:"Run…"}).click();
+    await dialog.waitFor();
+    await page.evaluate(() => {
+      const h = WaffleNavHost, doc = h.doc();
+      const off = h.on("change", () => {
+        off();
+        queueMicrotask(() => h.edit(() => { doc.name = "Later edit"; }, "Rename", [{doc, items:[], fields:["name"]}]));
+      });
+    });
+    await dialog.getByRole("button", {name:/^Apply/}).click();
+    await panel.locator(".ui-notice").getByRole("button", {name:"Undo"}).click();
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Later edit", "macro Undo preserves the later edit");
+    assert.deepEqual(await widths(ids), [0.5, 0.5]);
 
     // Export shows the package and its permissions.
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).hover();

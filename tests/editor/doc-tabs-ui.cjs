@@ -42,6 +42,130 @@ async function run() {
     const e = new window.Event("contextmenu", {bubbles: true, cancelable: true});
     Object.assign(e, {clientX: 40, clientY: 20, button: 2}); node.dispatchEvent(e); return e;
   }
+  await test("delayed menu actions retain the requesting board and project session", async () => {
+    const M = WaffleContextMenu, project = H.project(), board = byName("Sensor board");
+    const part = board.items.find(i => i.kind === "part"), marker = {type:"clearance", id:part.id};
+    const history = await L.need("WaffleHistoryEntry");
+    await L.need("WaffleSignals");
+    const kit = await L.need("WaffleUIKit");
+    const move = "butter.windows.move-tab-to-new-window";
+    const explorer = ["close-document", "rename-document", "diff-compare", move, "project-connection-scope"];
+    const markers = ["messages","drc-fix","drc-waive","drc-explain"];
+    const copy = A.clone(board);
+    assert.equal(M.open({...H, doc:() => copy}, 50, 50, {hit:{item:part, doc:board}}), null, "ignore a late pointer hit from a same-ID board");
+    const saved = Object.fromEntries(["WaffleHost","WafflePrefs","WaffleProjectWindowClient","WaffleProjectConnections",
+      "WaffleDRCFixes","WaffleDRCWaivers","WaffleShell","WaffleLazy","WaffleReviewAnnotate","WaffleSignalsPanel","WaffleQuery",
+      "WaffleRules","WaffleDRCView","WaffleMessages","WafflePCBDraw"].map(key => [key, globalThis[key]]));
+    for (const action of [...explorer, ...markers, "object-history", "comment-add", "signals-panel",
+      "rules", "query-panel", "drc-check-net", "polygon-slice"]) {
+      const item = action === "polygon-slice" ? {kind:"polygon", id:"pour"} : part;
+      const changes = ["none","replace",explorer.includes(action) ? "switch" : "edit"];
+      if (action === "query-panel") changes.push("during-query");
+      for (const change of changes) {
+        const owner = WaffleProjectSession.create(project, board.id);
+        const calls = [], record = () => { calls.push(action); };
+        const {promise:pending, resolve:resume} = Promise.withResolvers();
+        const host = {...H, project:() => owner.project, activeProjectId:() => owner.id, session:() => owner,
+          authoredRevision:() => owner.authoredRevision, projectEpoch:() => owner.projectEpoch,
+          currentId:() => board.id, doc:() => owner.project.documents.find(d => d.id === board.id),
+          refusal:() => "", selection:() => [item.id], select:() => {}, selectDocument:() => pending, edit:fn => fn(), act:a => calls.push(a), info:() => calls.push("info")};
+        try {
+          const hit = {item, doc:board};
+          if (markers.includes(action)) {
+            hit.pane = {};
+            globalThis.WaffleDRCView = {markerAt:() => marker, violations:() => [marker]};
+            globalThis.WaffleDRCFixes = globalThis.WaffleDRCWaivers = null;
+            globalThis.WaffleShell = {...saved.WaffleShell, dialog:record};
+            const handlers = new Map();
+            M.attach({...host, on:null, registerAction:(id,fn) => handlers.set(id,fn)});
+            host.act = id => handlers.get(id)();
+          }
+          if (action === "drc-check-net") globalThis.WaffleDRCView = null;
+          if (action === move) {
+            globalThis.WaffleHost = {...saved.WaffleHost, workspaceWindow:true};
+            globalThis.WafflePrefs = {...saved.WafflePrefs, get:key => key === "butter.windows" || saved.WafflePrefs.get(key)};
+            globalThis.WaffleProjectWindowClient = {};
+          }
+          const target = ["signals-panel","drc-check-net"].includes(action) ? {net:"TestNet"} : {};
+          if (action === "project-connection-scope") M.projectActions(host, $('[data-project-menu="more"]'), project);
+          else if (explorer.includes(action)) M.explorer(host, tab("Sensor board"), 50, 50);
+          else M.open(host, 50, 50, {target, hit, clientX:50, clientY:50});
+          const button = $('.nav-menu [data-menu-action="' + action + '"]');
+          assert.ok(button && !button.disabled, action);
+          Object.assign(globalThis, {WaffleReviewAnnotate:null, WaffleSignalsPanel:null, WaffleQuery:null,
+            WaffleMessages:null, WaffleRules:null, WaffleLazy:{...L, has:() => false, need:() => pending}});
+          button.click();
+          if (change === "replace") { owner.project = A.clone(project); owner.newProjectEpoch(); }
+          if (change === "switch") host.activeProjectId = () => "other-session";
+          if (change === "edit") owner.authoredRevision++;
+          const violation = (h,v) => calls.push(v);
+          Object.assign(globalThis, {WaffleDRCFixes:{fix:violation}, WaffleDRCWaivers:{waiveDialog:violation},
+            WaffleDRCView:{checkNet:net => calls.push(net)}, WaffleProjectConnections:{open:record},
+            WaffleReviewAnnotate:{commentOn:record}, WaffleSignalsPanel:{actions:{newSignal:record}},
+            WaffleMessages:{revealProblem:v => { calls.push(v); return true; }}, WafflePCBDraw:{setContextTarget:id => calls.push(id)},
+            WaffleRules:{rulesFor:s => calls.push(s.component)}, WaffleQuery:{fromItem:() => "isPart", toggle:record,
+              applyIndexed:async () => { if (change === "during-query") owner.authoredRevision++; return {ok:true}; }}});
+          resume(action === "drc-explain" ? kit : {run:record, targetFor:history.targetFor,
+            liveSource:() => ({run:(cmd,o) => calls.push(cmd,o.tab)}),
+            open:({target,doc}) => calls.push(doc || (target?.item === item ? action : "wrong target"))});
+          await new Promise(setImmediate);
+          const expected = {"diff-compare":[board.id], [move]:["move-tab-to-new-window",board.id],
+            "drc-fix":[marker], "drc-waive":[marker], "drc-check-net":["TestNet"],
+            "query-panel":[action,"info"], rules:[part.ref,action], messages:[marker], "polygon-slice":[item.id,action]};
+          const stale = change === "during-query" ? [action] : [];
+          assert.deepEqual(calls, change === "none" ? expected[action] || [action] : stale, action + " " + change);
+        } finally {
+          Object.assign(globalThis, saved);
+          owner.dispose();
+        }
+      }
+    }
+  });
+  await test("inactive project menus verify ownership after activation and only restore focus they moved", async () => {
+    const leave = WaffleLeaveProject, M = WaffleContextMenu;
+    for (const scenario of ["command", "save", "cancel"]) for (const replace of [false,true]) {
+      const make = () => WaffleProjectSession.create(A.clone(H.project()), H.currentId());
+      const [start,target,other] = [make(),make(),make()], sessions = [start,target,other];
+      target.dirty = true;
+      let active = start, changed, prompted = false;
+      const calls = [], {promise:pending, resolve:resume} = Promise.withResolvers();
+      const host = {...H, activeSession:() => active, activeProjectId:() => active.id, project:() => active.project,
+        projects:() => sessions, session:id => sessions.find(s => s.id === id), projectEntryInfo:id => ({id,active:active.id === id}),
+        on:(event,fn) => { if (event === "replace") changed = fn; }, refusal:() => "", act:a => calls.push(a),
+        activateProject:async id => {
+          calls.push(id);
+          if (id === target.id) await pending;
+          active = host.session(id);
+          changed?.({switched:true});
+          return true;
+        },
+        saveProject:() => { calls.push("save"); return false; }};
+      try {
+        globalThis.WaffleLeaveProject = {...leave, confirmSave:() => { prompted = true; return scenario === "cancel" ? pending : "Save"; }};
+        if (scenario === "command") {
+          const menu = M.explorer(host, tab("Sensor board"), 50, 50, {project:target.project,projectId:target.id});
+          menu.querySelector('[data-menu-action="save"]').click();
+        }
+        const closing = scenario === "command" ? null : M.closeProject(host,target.id);
+        if (scenario === "cancel") {
+          await until(() => prompted, "the inactive close asks before switching");
+          if (replace) active = other;
+          resume("Cancel");
+          assert.equal(await closing,false);
+          assert.deepEqual(calls,[]);
+        } else {
+          await until(() => calls.length, "activation starts");
+          if (replace) { target.project = A.clone(target.project); target.newProjectEpoch(); }
+          resume();
+          if (closing) assert.equal(await closing,false); else await step();
+          assert.deepEqual(calls,replace ? [target.id] : scenario === "command" ? [target.id,"save"] : [target.id,"save",start.id]);
+        }
+      } finally {
+        globalThis.WaffleLeaveProject = leave;
+        for (const s of sessions) s.dispose();
+      }
+    }
+  });
   const menu = () => $(".nav-menu:not(.nav-submenu)");
   const labels = () => [...menu().querySelectorAll(":scope > .nav-menu-item, :scope > .nav-sub > .nav-menu-item")].map(b => b.querySelector("span")?.textContent.trim());
   async function choose(node, label) {

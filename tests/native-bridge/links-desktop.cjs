@@ -102,6 +102,23 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(opened,2);
   assert.equal(released.at(-1),"recent");
   assert.equal(picked,3);
+  // A second window can open a project with matching project and document IDs.
+  const editor = WaffleNavHost;
+  const moved = D.follow(L.parse(uri));
+  selected = [];
+  current = structuredClone(project);
+  assert.equal((await moved).status,"cancelled");
+  assert.deepEqual(selected,[]);
+  const applied = [], slide = {kind:"slide",objectId:"saved",projectId:project.id};
+  WafflePrefs.get = key => ["butter.links","butter.slides"].includes(key);
+  globalThis.WaffleLazy = {need:async () => ({apply:async (_, args) => {applied.push(args.id);return {result:{status:"ready"}};}})};
+  const stale = D.reveal(slide,editor);
+  current = project;
+  assert.equal((await stale).status,"cancelled");
+  assert.deepEqual(applied,[]);
+  await D.reveal(slide,editor);
+  assert.deepEqual(applied,["saved"]);
+  delete globalThis.WaffleLazy;
   await lazyFolderLinks();
   await graphLifecycle();
   await datasheetPages();

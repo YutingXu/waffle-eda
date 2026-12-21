@@ -64,6 +64,24 @@ async function checkFreshSystemAppearance(browser) {
     assert.ok(await home.evaluate(d => d === document.activeElement),"native modal opened with focus on Welcome");
     await page.emulateMedia({colorScheme:"dark"});
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    // Cancelling a slow template build must not replace Home or open
+    // another project after the user has returned to the launcher.
+    assert.equal(await page.evaluate(async () => {
+      const templates = WaffleTemplates, h = WaffleNavHost, original = h.project();
+      let finish, opened = 0;
+      const pending = new Promise(resolve => { finish = resolve; });
+      const open = h.openProject;
+      globalThis.WaffleTemplates = {...templates, build:() => pending};
+      h.openProject = async () => { opened++; return false; };
+      try {
+        document.querySelector(".sp-card").click();
+        WaffleStartPage.close();
+        WaffleStartPage.open();
+        finish(WaffleParts.example());
+        await new Promise(resolve => setTimeout(resolve, 0));
+        return h.project() === original && !opened && WaffleStartPage.isOpen();
+      } finally { globalThis.WaffleTemplates = templates; h.openProject = open; }
+    }), true);
     await page.keyboard.press("Enter");
     const create = page.getByRole("dialog",{name:"New project",exact:true});
     const field = create.getByRole("textbox",{name:"New project",exact:true});

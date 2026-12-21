@@ -220,9 +220,12 @@ globalThis.WaffleAltiumTools = (() => {
   // carries its spacing field, in the document unit, and typing in it chooses that row.
   let alignPrefs = {h:"none", v:"none", hGap:null, vGap:null, grid:false};
   async function alignDialog() {
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
+    if (!current()) return;
     const d = host.doc(), ids = host.selection();
     const K = await L.need("WaffleUIKit"), U = A().units, unit = host.units();
+    if (!current()) return;
     const distribute = {value:"distribute", label:"Distribute equally", detail:"Keeps the first and last in place."};
     const group = (title, name, options, gapKey) => {
       const radios = K.radioGroup([["none", "No change"], ...options, distribute, ["gap", "Space equally by"]], {value:alignPrefs[name], label:title});
@@ -241,6 +244,7 @@ globalThis.WaffleAltiumTools = (() => {
     axes.append(cell(hf), cell(vf));
     const dlg = globalThis.WaffleShell.dialog({title:"Align objects", labelWidth:120, body:[axes, grid, el("p", plural(ids.length, "object") + " selected.")],
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Align", role:"primary", run:() => {
+        if (!current()) return;
         const o = {h:hf.pick(), v:vf.pick(), hGap:U.parse(hf.gap.value, unit), vGap:U.parse(vf.gap.value, unit), grid:grid.firstElementChild.checked};
         if ((o.h === "gap" && !Number.isFinite(o.hGap)) || (o.v === "gap" && !Number.isFinite(o.vGap))) {dlg.update({status:K.statusLine("Enter a spacing such as 1mm or 50mil.", {tone:"danger"})}); return false;}
         alignPrefs = {...o, hGap:Number.isFinite(o.hGap) ? o.hGap : alignPrefs.hGap, vGap:Number.isFinite(o.vGap) ? o.vGap : alignPrefs.vGap};
@@ -272,7 +276,9 @@ globalThis.WaffleAltiumTools = (() => {
     applyPlan(plan, "Align", o.grid);
   }
   async function spacing(axis, sign) {
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
+    if (!current()) return;
     const d = host.doc(), ids = host.selection();
     const gap = currentGap(d, host.defs(), ids, axis); if (gap == null) return;
     const next = Math.max(0, gap + sign * d.grid);
@@ -284,12 +290,13 @@ globalThis.WaffleAltiumTools = (() => {
     const d = host.doc();
     if (d.kind !== "pcb") {info("Auto Route Room works on a board layout."); return;}
     if (!(d.rooms || []).length) {info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Auto route › Component…."); return;}
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
-    if (host.doc() !== d) return;
+    if (!current()) return;
     let room = roomAt(d, host.defs(), host.selection(), null);
-    if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels."); if (!p) return; room = roomAt(host.doc(), host.defs(), [], raw(p));}
+    if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels."); if (!p || !current()) return; room = roomAt(d, host.defs(), [], raw(p));}
     if (!room) {info("Click inside a room."); return;}
-    const parts = roomParts(host.doc(), host.defs(), room);
+    const parts = roomParts(d, host.defs(), room);
     if (!parts.length) {info("Room " + (room.name || "") + " has no components."); return;}
     host.select(parts);
     host.act("autoroute-component");

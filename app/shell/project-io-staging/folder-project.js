@@ -1573,7 +1573,7 @@ globalThis.WaffleFolderProject = (() => {
       if (notice || edited.length || raised.length) notify("outside",{notice, edited, conflicts:raised});
     }
     // Batch notices and prompts once per reload, independently of the journal boundary.
-    let synchronizing = false;
+    let synchronizing = false, pendingSync = 0;
     async function reload(paths, uncertain) {
       if (closed) return;
       const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[]};
@@ -1961,7 +1961,11 @@ globalThis.WaffleFolderProject = (() => {
         timing?.end(error?.name === "AbortError" ? "cancelled" : "failed");
         throw error;
       });
-      latestRead = work.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); });
+      // Includes reloads waiting behind writes. An irreversible folder handoff
+      // must not race an install already queued for the previous grant.
+      pendingSync++;
+      latestRead = work.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); })
+        .finally(() => { pendingSync--; });
       return work;
     }
     function watched(event) {
@@ -2125,7 +2129,7 @@ globalThis.WaffleFolderProject = (() => {
       on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
       get project() { return project; }, get readOnly() { return readOnly; }, get closed() { return closed; }, get dirty() { return !!dirty.size || !!sharedEdit || !!sidecarsDirty || !!pendingDownload; },
       get initialDiagnostic() { return initialDiagnostic; },
-      get pendingSave() { return pendingSave > 0; }, get pendingWrites() { return pendingSave; }, get localState() { return local; }, get activeId() { return activeDoc; },
+      get pendingSync() { return pendingSync > 0; }, get pendingSave() { return pendingSave > 0; }, get pendingWrites() { return pendingSave; }, get localState() { return local; }, get activeId() { return activeDoc; },
       get grant() { return grant; }, get manifestPath() { return manifestPath; }, get conflicts() { return new Map(conflicts); }, synchronize, resolveConflict,
       get temporary() { return folder.temporary === true; },
       get standalone() { return folder.standalone; },

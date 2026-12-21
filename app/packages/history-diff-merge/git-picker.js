@@ -171,7 +171,7 @@ globalThis.WaffleGit = (() => {
       const R = G.WaffleRevisions || await G.WaffleLazy.need("WaffleRevisions");
       await host.requireRevisions?.();
       check();
-      return {project:R.designOf(opened, s.id), label:s.label, spec:s};
+      return {project:R.designOf(opened, {id:s.id}), label:s.label, spec:s};
     }
     if (host.folderProject?.() && s.type === "worktree") {
       const {project, version} = await host.requireProjectClosure({purpose: "comparison", saved: true});

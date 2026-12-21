@@ -5,6 +5,7 @@
 // Runs under Node and under JavaScriptCore (scripts/test-jsc.sh autosave). No DOM is needed.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
+require("../../app/kernel/runtime/project-session.js");
 require("../../app/shell/project-io-staging/autosave.js");
 const AS = globalThis.WaffleAutosave, {KEEP, MAX_PER_SLOT} = AS.constants;
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -144,7 +145,7 @@ async function nativeLaunchRecovery(now) {
     };
     const document = {readyState: "interactive", body: {}, querySelector: () => dialog};
     const context = vm.createContext({
-      ...eventTarget, document, Waffle, clearTimeout,
+      ...eventTarget, document, Waffle, WaffleProjectSession, clearTimeout,
       Event: class { constructor(type) { this.type = type; } },
       WafflePref: {get: () => mode}, WaffleNavHost: host,
       window: {...eventTarget, webkit: {messageHandlers: {atriumHost: {postMessage: text => messages.push(JSON.parse(text).action)}}}},
@@ -330,11 +331,6 @@ async function main() {
     // Retention keeps the pinned snapshot among many newer ones.
     const many = [recovery, ...Array.from({length: 40}, (_, i) => ({id: "n" + i, slot: recovery.slot, ts: now() + (i + 1) * MIN}))];
     assert.ok(AS.retain(many, now() + 41 * MIN).includes(recovery));
-    const pending = a.save(), stale = cp("before-restore");
-    h.p = structuredCloneish(h.p); h.rev++;
-    await pending;
-    await assert.rejects(stale, /project changed/);
-    assert.ok(!(await a.list()).some(m => m.reason === "before-restore" && m.revision === h.rev), "a stale checkpoint is not left behind");
     // Saved to a folder meanwhile (its folder session is the project's saved owner): the checkpoint is not of this project.
     const moved = cp("before-restore");
     h.folderProject = () => ({flushDrafts: () => Promise.resolve(null)});
@@ -348,6 +344,23 @@ async function main() {
     await assert.rejects(cp("before-restore"), /storage is full/);
     assert.equal((await a.read(version.id)).meta.reason, "checkpoint", "a failed rollback checkpoint never prunes the selected version");
     assert.equal((await a.read(recovery.id)).meta.reason, "before-restore");
+  }
+  {
+    const a = AS.create({indexedDB: fakeIDB(), localStorage: fakeStorage(), now, schedule: cb => cb()});
+    const h = fakeHost(project("Queued")); h.rev = 1; a.attach(h); await a.boot();
+    const cp = reason => HP.checkpoint(reason, undefined, a, h);
+    // A checkpoint can be removed by its caller, so it cannot share an urgent follow-up write.
+    const [, savedExit, queued] = await Promise.all([a.save(), a.save("exit", true), cp()]);
+    assert.equal((await a.read(savedExit.id)).meta.reason, "exit");
+    assert.equal((await a.read(queued.id)).meta.reason, "checkpoint");
+    const pending = a.save(), stale = cp("before-restore");
+    h.p = structuredCloneish(h.p); h.rev++;
+    const fresh = cp("before-restore");
+    await pending;
+    await assert.rejects(stale, /project changed/);
+    const valid = await fresh;
+    assert.equal((await a.read(valid.id)).meta.revision, h.rev);
+    assert.ok(!(await a.list()).some(m => m.reason === "before-restore" && m.revision === h.rev && m.id !== valid.id), "only the current caller's checkpoint remains");
   }
   {
     // Without IndexedDB the newest automatic snapshot replaces its predecessor: no checkpoints.
@@ -542,6 +555,10 @@ async function main() {
     assert.equal(await A.restore(draft.id),false);
     assert.equal(counts("project").cancelled,1);
     host.replaceProject = replace;
+    const pending = A.restore(draft.id);
+    const replacement = host.p = structuredCloneish(host.p);
+    assert.equal(await pending, false, "recovery cannot replace an editor that switched while reading the snapshot");
+    assert.equal(host.p, replacement);
     assert.equal(await A.restore(draft.id),true);
     assert.equal(counts("project").completed,1);
     recording.stop();

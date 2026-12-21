@@ -67,21 +67,25 @@ globalThis.WaffleIntelUI = (() => {
   async function probe(target, {focus = false, activateOccurrence = true, current, status, order} = {}) {
     const h = host();
     if (!h || !target) return {status:"unavailable"};
-    if (typeof target.url === "string") return (G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop")).open(target.url, {focus});
+    const owner = G.WaffleProjectSession.capture(h, {revision:true});
+    const stale = () => !owner() || current && !current();
+    if (stale()) return {status:"stale"};
+    if (typeof target.url === "string") {
+      const links = G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop");
+      return stale() ? {status:"stale"} : links.open(target.url, {focus});
+    }
     const project = h.project(), doc = project.documents.find(d => d.id === (target.documentId ?? target.docId));
     if (!doc) {
       if (!status) h.info("The document for this result is no longer in the project.");
       return {status:"missing-document"};
     }
-    const stale = () => current && !current();
-    if (stale()) return {status:"stale"};
     if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
     const ready = G.WaffleCrossProbe ?? await L.need("WaffleCrossProbe");
     const key = qualifiedKey(target);
     const occurrence = target.instanceId ?? key.instanceId;
     const preview = activateOccurrence && occurrence && (G.WaffleConnectionPreview ?? await L.need("WaffleConnectionPreview"));
     if (stale()) return {status:"stale"};
-    if (h.project() !== project || h.currentId() !== doc.id) return {status:"missing-document"};
+    if (h.doc() !== doc) return {status:"missing-document"};
     if (preview) preview.activateInstance(doc.id, occurrence);
     const hit = ready.resolveLocal(h.doc(), h.defs(), key);
     if (!hit) {
@@ -203,11 +207,13 @@ globalThis.WaffleIntelUI = (() => {
   }
   // After an apply: one quiet receipt in the surface with Undo, then "Undone".
   function receipt(slot, {count, what = "change", revision = host()?.revision?.()}, onUndo) {
-    const h = host();
+    const h = host(), session = G.WaffleProjectSession.hold(h);
+    const current = () => session()?.id === h.activeProjectId();
     const text = count + " " + what + (count === 1 ? "" : "s") + " applied as one step.";
     const undo = K.button("Undo", {variant:"quiet", size:"sm", run: async () => {
-      if (h.revision() !== revision) { h.info("Other edits followed. Use Edit › Undo to step back."); return; }
+      if (!current() || h.revision() !== revision) { h.info("Other edits followed. Use Edit › Undo to step back."); return; }
       await h.act("undo");
+      if (!current() || h.revision() === revision) return;
       slot.replaceChildren(K.notice({text:"Undone."}));
       onUndo?.();
     }});
@@ -234,8 +240,10 @@ globalThis.WaffleIntelUI = (() => {
   const CATEGORY = {ai:"AI", query:"Query", macros:"Macros", links:"Links"};
   async function open(feature, options) {
     if (!enabled(feature)) return null;
+    const current = options?.current ?? (options?.scope && G.WaffleProjectSession.capture(host(), {document:true}));
     await kit();
     const ui = await view(feature);
+    if (!enabled(feature) || current && !current()) return null;
     return ui.open(options);
   }
   function registerPalette() {

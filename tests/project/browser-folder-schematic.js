@@ -177,6 +177,16 @@ function input() {
     await nets.getByRole("tree",{name:"Compiled design"}).locator('.navp-row[data-type="net"]').getByText("OTHER",{exact:true}).waitFor();
     assert.deepEqual(await nets.evaluate(()=>storedReads),allSheets);
     assert.deepEqual(errors,[]);
+    assert.equal(await nets.evaluate(async()=>{
+      const host=WaffleNavHost, lazy=WaffleLazy, folders=WaffleFolderProjectUI;
+      let finish;
+      globalThis.WaffleLazy={...lazy,finishNumericEdits:()=>new Promise(resolve=>{finish=resolve;})};
+      globalThis.WaffleFolderProjectUI={...folders,save:(_folder,ctx)=>ctx.current()};
+      const saved=host.saveProject();
+      await host.selectDocument("child");
+      finish(true);
+      return saved;
+    }),"root","a save waiting for numeric edits retains the requested sheet");
     console.log("PASS opening Nets loads only the granted schematic closure and Navigator reuses the loaded owners");
   } finally {await nets.close();}
  } catch(error) {

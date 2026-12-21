@@ -1664,7 +1664,7 @@ globalThis.WaffleLibrary = (() => {
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
       // createHistory registers the editor for a project switch or restart, with its live name.
       // Registering the same draft here would hide that name behind the tab's opening title.
-      surface.addEventListener("close", () => { surface.remove(); V.close(id); }, {once: true});
+      surface.addEventListener("close", () => { if (surface.isConnected) V.close(id); surface.remove(); }, {once: true});
       V.open(id, {
         title,
         icon: surface._tabIcon,
@@ -1964,7 +1964,13 @@ globalThis.WaffleLibrary = (() => {
     const total = (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length;
     const counts = [["error", "error"], ["warning", "warning"], ["info", "note"]].filter(([k]) => r.counts[k]).map(([k, word]) => count(r.counts[k], word));
     const store = !lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll ? [{label: "Store 3D models once", role: "utility", run: () => {
-      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return false; }
+      let out;
+      try {
+        if (ctx.edit(() => {
+          out = S.hoistAll(project);
+          out.pruned = S.pruneBlobs(project);
+        }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]) === false) return false;
+      } catch (e) { ctx.info?.(e.message); return false; }
       ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
     }}] : [];
     return {body: [rows.length ? K.list(rows, {label: "Issues"}) : K.empty({text: "No issues found."})],
@@ -2152,14 +2158,21 @@ globalThis.WaffleLibrary = (() => {
   }
   // Commit helpers shared by the editors and the wizard.
   function commitDef(ctx, def, o = {}) {
-    let report = null;
+    return commitDefs(ctx, [def], o)?.[0] || null;
+  }
+  function commitDefs(ctx, defs, o = {}) {
+    let reports;
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
     const touched = [];
-    try { if (ctx.edit(() => { report = replaceDef(project, def, {...o, touched}); }, undefined, () => touched) === false) return null; }
-    catch (e) { ctx.info?.(e.message); return null; }
-    ctx.info?.(updateMessage(def, report) + (report.warnings.length ? " · " + report.warnings[0] : ""));
+    try {
+      if (ctx.edit(() => { reports = defs.map(def => replaceDef(project, def, {...o, touched})); }, undefined, () => touched) === false) return null;
+    } catch (e) { ctx.info?.(e.message); return null; }
+    if (!reports) return null;
+    const [report] = reports;
+    ctx.info?.(defs.length === 1 ? updateMessage(defs[0], report) + (report.warnings.length ? " · " + report.warnings[0] : "") :
+      defs.length + " footprints added to the library");
     panel?.render?.();
-    return report;
+    return reports;
   }
   // What a save did to placed parts, including connections it could not keep.
   function updateMessage(def, r) {
@@ -2214,8 +2227,24 @@ globalThis.WaffleLibrary = (() => {
     return true;
   };
   function openWizard(ctx, def) {
-    const commit = finishEditorCommit(ctx, "pcb");
-    return WaffleFootprintWizard.open({spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
+    const commit = finishEditorCommit(ctx, "pcb"), host = globalThis.WaffleNavHost;
+    const owner = ctx.currentProject?.() || ctx.project;
+    const capture = () => host?.project && host.project() === owner ?
+      WaffleProjectSession.capture(host, {document: true, revision: !!def}) : () => !ctx.currentProject || ctx.currentProject() === owner;
+    let current = capture();
+    function commitBatch(defs) {
+      if (!current()) return false;
+      // Batch rows always create new components, even when started from an existing footprint.
+      for (const row of defs) {
+        if (row.footprint.wizard.id != null) { delete row.footprint.wizard.id; row.id = A.id(); }
+        row.state = "draft";
+      }
+      if (!commitDefs(ctx, defs)) return false;
+      current = capture();
+      return true;
+    }
+    return WaffleFootprintWizard.open({commitBatch, spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
+      if (!current()) { ctx.info?.("Return to the original project and document to save the footprint."); return false; }
       if (def) {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
@@ -2234,13 +2263,16 @@ globalThis.WaffleLibrary = (() => {
   // editor's changes to the live copy, keeping each geometry or list atomic.
   function editorContext(ctx, def, opts, kind) {
     const project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
-    const owner = project(), S = WaffleLibraryStore;
+    const owner = project(), S = WaffleLibraryStore, host = globalThis.WaffleNavHost;
+    const held = host?.project?.() === owner && WaffleProjectSession.holdDraft(host);
+    const currentDraft = () => held ? held()?.id === host.activeProjectId() && host.project() === project() : project() === owner;
     // Compare inline STEP data and stored model references by the same digest.
     const fields = d => new Map(Object.entries(S.normalised(d))
       .filter(([, v]) => v !== undefined).map(([k, v]) => [k, S.canonical(v)]));
     const original = def && owner.library.find(d => d.id === def.id);
     const base = original && fields(original);
     function reconcile(draft) {
+      if (!currentDraft()) throw Error("Return to the original project and board revision to save this draft.");
       if (!base) return draft;
       const current = project().library.find(d => d.id === draft.id);
       if (!current) throw Error("This component was removed from the library. Your draft is still open.");
@@ -2255,7 +2287,7 @@ globalThis.WaffleLibrary = (() => {
       return merged;
     }
     if (kind === "pcb" && def && S.hoisted(def)) def = S.inflate(owner, def);
-    return {def, asTab: !!opts?.asTab, info: ctx.info, library: owner.library, reconcile, commit: finishEditorCommit(ctx, kind)};
+    return {def, asTab: !!opts?.asTab, info: ctx.info, library: owner.library, reconcile, commit: finishEditorCommit(ctx, kind), currentDraft};
   }
   function openFootprintEditor(ctx, def, opts) {
     return WaffleFootprintEditor.open({...editorContext(ctx, def, opts, "pcb"), reopenWizard: d => openWizard(ctx, d)});

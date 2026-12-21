@@ -373,8 +373,9 @@ globalThis.WafflePaletteActions = (() => {
     const ctx = request?.context, h = ctx?.host, t = entry?.target;
     if (!h || !t || ctx.surface || !["part", "library", "net"].includes(t.type)) return [];
     const project = h.project(), defs = h.defs(), index = G.WafflePalette.index?.(), out = [];
+    const current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
     const include = (id, label, fn) => out.push({id, label, run:() => {
-      if (h.project() !== project) throw Error("The project changed. Search again.");
+      if (!current()) throw Error("The project changed. Search again.");
       return fn();
     }});
     if (t.type === "net") {
@@ -384,15 +385,15 @@ globalThis.WafflePaletteActions = (() => {
       function activate() {if (h.currentId() !== d.id) h.selectDocument(d.id);}
       include("highlight", "Highlight net", () => {activate(); h.setHighlight(t.net);});
       include("select", "Select all on net", async () => {
-        const tools = await need("WaffleAltiumKeys"); if (h.project() !== project) return;
+        const tools = await need("WaffleAltiumKeys"); if (!current()) return;
         activate(); tools.selectNet(t.net);
       });
       const board = d.kind === "pcb" ? d : project.documents.find(x => x.kind === "pcb" && docs?.has(x.id));
       if (board) {
-        include("class", "Edit net class", async () => {const S = await need("WaffleSignalsPanel"); if (h.project() !== project) return; h.selectDocument(board.id); S.show(h, t.net);});
+        include("class", "Edit net class", async () => {const S = await need("WaffleSignalsPanel"); if (!current()) return; h.selectDocument(board.id); S.show(h, t.net);});
         include("length", "Show routed length", async () => {
           const L = await need("WaffleLength");
-          if (h.project() !== project) return;
+          if (!current()) return;
           const m = L.netLength(board, h.defs(), t.net, {project, revision:h.revision()});
           h.info(t.net + " · " + model().units.format(m.length, h.units()) + " routed" + (m.unrouted ? " · incomplete" : ""));
         });
@@ -406,6 +407,7 @@ globalThis.WafflePaletteActions = (() => {
     if ((ctx.kind === "pcb" || ctx.kind === "schematic") && isPlaceableDef(def, defs) && (projected(ctx, def) || projected(ctx, def.stub || {})))
       include("place", ctx.kind === "pcb" ? "Place footprint" : "Place component", async () => {
         const loaded = def.stub && rec?.library ? await (await need("WaffleLibrarySources")).load(rec.library, def.id) : def;
+        if (!current()) return;
         if (!isPlaceableDef(loaded, h.defs?.())) throw Error(obsoleteMessage(loaded, h.defs?.()));
         return placeLibrary(loaded, {...request, library:rec?.library, part:item}, item?.value);
       });
@@ -416,7 +418,7 @@ globalThis.WafflePaletteActions = (() => {
       G.open(url, "_blank", "noopener,noreferrer");
     });
     if (rec?.library || defs.has(def.id)) include("library", "Show in library", async () => {
-      await G.WaffleLazy.need(["WaffleLibrary", "WaffleEditorWorkflows"]); if (h.project() !== project) return;
+      await G.WaffleLazy.need(["WaffleLibrary", "WaffleEditorWorkflows"]); if (!current()) return;
       h.act("library"); G.WaffleLibrary.reveal(def, rec?.library);
     });
     const X = G.WaffleCrossProbe, target = item && X?.targetAt(doc, defs, item);

@@ -1,5 +1,6 @@
 "use strict";
 
+if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -8752,27 +8753,27 @@ globalThis.WafflePolygonPour=(()=>{
     return {out,rest,done:(id,regions)=>{queue.push(doneSteps(id,regions));},
       step:ms=>{const t=now();g=g||rest();let x;do x=g.next();while(!x.done&&now()-t<ms);if(x.done){g=null;return queue.length>0;}return true;}};
   }
-  async function repourPooled(doc,defs,options,edit,info,pool){
+  async function repourPooled(doc,defs,options,edit,info,pool,owned){
     const H=live.host,A=globalThis.WafflePourAnim,token={};
     // options.signal (settle(): fabrication outputs waiting for the fill): an abort stops the run, nothing is committed.
     const signal=options.signal,stop=()=>stopRun(token.control);
     // A drag moves the copper as it goes, and Escape takes all of that back: the fill waits for its end.
-    let rev=H.revision();const still=()=>H.doc?.()===doc&&H.revision()===rev&&!signal?.aborted&&!H.drag?.()?.before;
+    let rev=H.revision();const still=()=>owned()&&H.revision()===rev&&!H.drag?.()?.before;
     pooled=token;signal?.addEventListener?.("abort",stop,{once:true});
     const t0=now(),w0=pool?.stats?.().workerMs||0,s0={...REUSE.stats};let main=0,restarts=0;
     try{
       // The stale check also prepares the commit's board inputs for this revision.
-      await yieldTurn();
+      await yieldTurn();if(!owned())return;
       const rev0=H.revision();let basis=null;
-      const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),()=>H.doc?.()===doc);
-      if(!up)return;
+      const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),owned);
+      if(!up||!owned())return;
       if(up.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
       main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
         await H.afterWorkspaceGesture?.(()=>{});
-        if(H.doc?.()!==doc||signal?.aborted)return;
+        if(!owned())return;
         const currentDefs=H.defs?.()||defs,opts={...options,project:H.project?.()||options.project};delete opts.signal;
         const ahead=planAhead(doc,currentDefs,opts,basis);basis=null;
         token.control={};
@@ -8781,7 +8782,7 @@ globalThis.WafflePolygonPour=(()=>{
           onDone:(id,regions)=>{ahead.done(id,regions);try{A?.done?.(token,id,regions);}catch{/* display only */}},
           onProgress:p=>fillProgress(doc,p),idle:ms=>still()&&ahead.step(ms),
           preview:(id,job,task)=>previewFor(A,showing,doc,id,job,task,token)},pool);
-        if(H.doc?.()!==doc)return;
+        if(!owned())return;
         if(result)main+=result.stats.main;
         if(!result||!still()){rev=H.revision();restarts++;continue;}
         // What planAhead has not done yet, the signatures of the new copper, then the commit. The
@@ -8791,7 +8792,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!pre){rev=H.revision();restarts++;continue;}
         main+=pre.main;
         const plan=await driveSlices(commitPlanSteps(doc,currentDefs,{...opts,result,boardSig:ahead.out.sig},SLICE_CHUNK,ahead.out.basis),still);
-        if(!plan){rev=H.revision();restarts++;continue;}
+        if(!plan||!still()){rev=H.revision();restarts++;continue;}
         main+=plan.main;
         const ta=now();let applied=null;
         edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value},ahead.out.publication);});
@@ -8806,7 +8807,7 @@ globalThis.WafflePolygonPour=(()=>{
         return applied;
       }
     }catch(e){
-      if(H.doc?.()!==doc)return;
+      if(!owned())return;
       info("Couldn’t repour polygon pours. " + (e?.message || e));
     }finally{
       if(pooled===token)pooled=null;
@@ -9108,22 +9109,24 @@ globalThis.WafflePolygonPour=(()=>{
   const repourHint=(doc,only)=>[{doc,items:only||polygons(doc).map(p=>p.id),fields:["pcbDrawing","sourcePourSignature"]}];
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
+    // An edit can restart the solver. A different draft or document cannot inherit the request.
+    const H=live.host,owner=H?.doc?.()===doc&&WaffleProjectSession.capture(H,{document:true});
+    const owned=()=>!options.signal?.aborted&&(!owner||live.host===H&&owner());
     if(queryPending(doc,options)){
-      const H=live.host,rev=H?.revision?.(),active=H?.doc?.()===doc;
+      const rev=H?.revision?.();
       return queryReady(doc,options).then(()=>{
-        if(!active||H===live.host&&H.doc()===doc&&H.revision()===rev)
+        if(owned()&&(!owner||H.revision?.()===rev))
           return repour(doc,defs,options,edit,info);
       });
     }
     // The editor checks signatures in slices and uses the worker pool even for a single large pour.
-    const H=live.host;
-    if(H?.doc?.()===doc&&sourceMode(doc)!=="fill"&&typeof H.revision==="function"){
+    if(owner&&sourceMode(doc)!=="fill"&&typeof H.revision==="function"){
       specOnChange();
       const start=()=>{
-        if(H.doc?.()!==doc)return;
+        if(!owned())return;
         if(pooled!=null)return info("Repouring polygon pours…");
         const pool=solvePool();
-        return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null);
+        return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
       if(!globalThis.WaffleWorkerPool&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
         info("Repouring polygon pours…");

@@ -47,6 +47,22 @@ module.exports = async function scriptedPoses(browser) {
       await act("redo"); assert.equal((await state()).design, after.design, name + ": redo");
       await act("undo");
     }
+    // A field edit waiting for the sheet transform must not undo a newer move.
+    const stale = await page.evaluate(async grid => {
+      const h = WaffleNavHost, place = WaffleSchPlace;
+      await h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+      const part = h.doc().items.find(i => i.id === "a");
+      let pending;
+      try {
+        globalThis.WaffleSchPlace = undefined;
+        pending = h.setField([part], "y", 12 * grid);
+      } finally { globalThis.WaffleSchPlace = place; }
+      h.setField([part], "y", 10 * grid);
+      await pending;
+      return [part.y, h.undoSteps().history.length];
+    }, G);
+    assert.deepEqual(stale, [10 * G, start.steps + 1], "the newer position and its single Undo step survive the late field edit");
+    await act("undo"); assert.equal((await state()).design, start.design);
     // Locks: a locked wire follows a typed place, and a locked part keeps a script out, whole.
     const sheet = await page.evaluate(async () => {
       const h = WaffleNavHost, d = h.project().documents.find(d => d.kind === "schematic");

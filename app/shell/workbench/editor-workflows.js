@@ -16,22 +16,25 @@ globalThis.WaffleEditorWorkflows = (() => {
   async function importStackup(ctx,file){
     try{
       const picked=file||await ctx.pickFile?.([".stackup"]);
-      if(!picked)return;
+      if(!picked || ctx.isCurrent?.()===false)return false;
       const parser=globalThis.WaffleAltiumStackup||await globalThis.WaffleLazy?.need("WaffleAltiumStackup");
       const stackUI=globalThis.WaffleStackup||await globalThis.WaffleLazy?.need("WaffleStackup");
-      if(!parser||!stackUI){ctx.info?.("Altium stackup import is unavailable in this build.");return;}
+      if(!parser||!stackUI){ctx.info?.("Altium stackup import is unavailable in this build.");return false;}
       const data=typeof picked.arrayBuffer==="function"?new Uint8Array(await picked.arrayBuffer()):picked.bytes instanceof Uint8Array?picked.bytes:typeof picked.text==="function"?await picked.text():picked.data||picked.content||"";
-      stackUI.open({...ctx,importStackup:parser.parse(data)});
-    }catch(error){ctx.info?.(error?.message||String(error));}
+      return ctx.isCurrent?.()!==false && !!await stackUI.open({...ctx,importStackup:parser.parse(data)});
+    }catch(error){ctx.info?.(error?.message||String(error));return false;}
   }
   async function importRules(ctx,file){
     try{
+      // The file picker still belongs to the requesting document until the editor opens.
+      const host=globalThis.WaffleNavHost;
+      const current=()=>ctx.isCurrent?.()!==false&&(!host||host.project()===ctx.project&&host.doc()===ctx.doc);
       const picked=file||await ctx.pickFile?.([".rul"]);
-      if(!picked)return;
+      if(!picked||!current())return false;
       const rulesUI=globalThis.WaffleRules||await globalThis.WaffleLazy?.need("WaffleRules");
-      if(!rulesUI){ctx.info?.("Design rules editor is unavailable in this build.");return;}
-      rulesUI.open({...ctx,importRulesFile:picked});
-    }catch(error){ctx.info?.(error?.message||String(error));}
+      if(!rulesUI){ctx.info?.("Design rules editor is unavailable in this build.");return false;}
+      return current() && !!await rulesUI.open({...ctx,importRulesFile:picked});
+    }catch(error){ctx.info?.(error?.message||String(error));return false;}
   }
   async function checkDRC(ctx) {
     const host = globalThis.WaffleNavHost, d = ctx?.doc, project = ctx?.project;

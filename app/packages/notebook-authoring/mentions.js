@@ -421,8 +421,10 @@ globalThis.WaffleMentions = (() => {
     if (!host || !target) return false;
     const project = host.project?.();
     if (!project) return false;
+    const current = G.WaffleProjectSession.capture(host);
 
     if (target.kind === "savedView" || target.kind === "slide") {
+      const here = G.WaffleProjectSession.capture(host, {document:true});
       const feature = target.kind === "slide" ? "slides" : "savedViews";
       const featureEnabled = G.WaffleLabs?.butterEnabled?.(feature) ?? G.WafflePrefs?.get?.("butter." + feature) === true;
       if (G.WafflePrefs?.get?.("butter.links") === true && featureEnabled) {
@@ -430,24 +432,29 @@ globalThis.WaffleMentions = (() => {
         if (!linksDesktop && G.WaffleLazy?.need && (!G.WaffleLazy.modules || G.WaffleLazy.modules().includes("WaffleLinksDesktop"))) {
           try { linksDesktop = await G.WaffleLazy.need("WaffleLinksDesktop"); } catch {}
         }
+        if (!here()) return false;
         if (linksDesktop?.reveal) {
           const res = await linksDesktop.reveal({
             kind: target.kind, projectId: project.id, objectId: target.objectId, documentId: target.docId, label: target.label
           }, host, {focus: opts.focus !== false});
-          if (!res || res.status === "ready" || res.status === "partial") return true;
+          if (!res || res.status === "ready" || res.status === "partial") return current();
         }
       }
+      if (!here()) return false;
       if (G.WafflePrefs?.get?.("butter." + feature) === true && G.WaffleLazy?.modules?.().includes("WaffleButterEditor")) {
         const be = G.WaffleButterEditor || await G.WaffleLazy.need("WaffleButterEditor");
+        if (!here()) return false;
         const out = (await be.apply("butter." + feature + ".apply", {id: target.objectId}))?.result;
-        if (out?.status === "ready" || out?.status === "partial") return true;
+        if (out?.status === "ready" || out?.status === "partial") return current();
       }
+      if (!here()) return false;
       const viewRecord = target.kind === "savedView"
         ? (G.WaffleSavedViews?.find?.(project, target.objectId) ?? project.savedViews?.find(v => v.id === target.objectId))
         : null;
       const docId = viewRecord?.documentId || target.docId;
       if (!docId) return false;
       await host.selectDocument?.(docId);
+      if (!current() || host.currentId() !== docId) return false;
       if (viewRecord?.camera && G.WaffleSavedViews?.restore) {
         const cam = G.WaffleSavedViews.restore(viewRecord.camera);
         if (G.WaffleCamera?.flyTo) G.WaffleCamera.flyTo(cam);
@@ -464,6 +471,7 @@ globalThis.WaffleMentions = (() => {
         const defs = defsMap(project, host);
         const netBox = G.WaffleCrossProbe?.netObjects?.(doc, defs, target.net)?.box;
         if (doc.id !== host.currentId?.()) await host.selectDocument?.(doc.id);
+        if (!current() || host.doc() !== doc) return false;
         host.setHighlight?.(target.net);
         const item = target.itemId && doc.items?.find(i => i.id === target.itemId);
         const box = netBox || (item && G.WaffleNavCommon?.itemBox?.(doc, defs, item));

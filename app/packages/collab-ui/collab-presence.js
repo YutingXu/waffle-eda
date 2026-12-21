@@ -609,6 +609,11 @@ globalThis.WaffleCollabPresence = (() => {
       const hostId = o.host || null;
       if (S) leave();
       const session = S = {me: null, host: hostId, url, mode, started: Date.now(), peers: new Map(), claims: new Set(), followed: null, applying: false, status: "Connecting…", connection: "connecting", r: null, t: null, timers: [], offs: [], acked: 0};
+      // Listen before loading the transport. A replacement during connection must
+      // neither become the hosted project nor be overwritten by a guest snapshot.
+      session.offs.push(host.on("replace", () => {
+        if (S === session && session.adopting !== host.project()) { leave(); say("Left the live session: this window opened another project."); }
+      }));
       if (mode === "join") session.joinRevision = host.revision();
       session.heartbeat = () => heartbeat(session);
       setSessionNotice(null);
@@ -635,6 +640,7 @@ globalThis.WaffleCollabPresence = (() => {
         let WebSocket, address = url, path = pathPref();
         if (url === "pair" && mode === "start") {
           const k = await T.keys(roomKey, salt);
+          if (S !== session) return;
           session.hub = G.WaffleCollabPair.hub(k.room, k.auth);
           WebSocket = session.hub.hostSocket; address = "ws://pair.invalid"; path = "relay";
         } else if (url === "pair") {
@@ -665,10 +671,7 @@ globalThis.WaffleCollabPresence = (() => {
         }
       } catch (e) { if (S === session) leave(); throw e; }
       session.lastCamera = host.view().camera();
-      S.offs.push(host.on("change", onLocal), host.on("selection", sendCursor), host.on("move-end", finishDrag), host.on("replace", () => {
-        // Another project in this window (Open, New, a restored copy) ends its part in the session.
-        if (S === session && !session.adopting) { leave(); say("Left the live session: this window opened another project."); }
-      }), host.on("frame", () => {
+      S.offs.push(host.on("change", onLocal), host.on("selection", sendCursor), host.on("move-end", finishDrag), host.on("frame", () => {
         session.cursors.refresh();
         keyboardPointer(session);
         const cam = host.view().camera(), old = session.lastCamera;
@@ -1161,7 +1164,7 @@ globalThis.WaffleCollabPresence = (() => {
         }
         session.applying = true;
         try {
-          session.adopting = true;
+          session.adopting = project;
           if (!await host.replaceProject(project, {force: true, copy: true, dirty: false, current: () => S === session})) return;
         } finally { session.applying = session.adopting = false; }
         if (S !== session) return;
@@ -1803,14 +1806,16 @@ globalThis.WaffleCollabPresence = (() => {
       return d;
     }
     // Guards unsaved work: focus starts on Cancel, Enter presses the focused button and Escape cancels, as before.
-    async function saveBeforeJoining() {
+    async function saveBeforeJoining(current, save) {
       const name = host.project()?.name || "Untitled";
       const message = el("p", "The shared project opens in this window. Save your project first to keep your changes.");
       message.setAttribute("role", "status");
       const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Cancel", role: "dismiss", focus: true},
         {label: "Save and join", role: "primary", value: "saved", async run(dialog) {
-          const ok = await host.saveProject();
+          if (!current()) { dialog.close(); return false; }
+          const ok = await save();
           if (!dialog.open) return false;
+          if (!current()) { dialog.close(); return false; }
           if (ok && !host.isDirty()) return true;
           message.textContent = "Your project is still open, with its changes unsaved. Save again, or Cancel to keep editing.";
           return false;
@@ -1964,10 +1969,18 @@ globalThis.WaffleCollabPresence = (() => {
         starting = true; clearError();
         try { await fn(); } catch (e) { if (d.open) showError(e.message); else say(e.message, "error"); } finally { starting = false; }
       };
+      let owner = G.WaffleProjectSession.capture(host), firstSave;
+      const current = () => d.open && owner();
+      const save = async () => {
+        if (!host.folderProject?.()) firstSave = G.WaffleProjectSession.holdDraft(host);
+        try { return await host.saveProject(); }
+        finally { firstSave = null; }
+      };
       const prepare = async mode => {
         await G.WaffleLazy?.need?.("WaffleCollabTransport");
-        if (mode === "join" && host.isDirty() && !await saveBeforeJoining()) { if (d.open) d.close(); return false; }
-        return d.open;
+        if (!current()) return false;
+        if (mode === "join" && host.isDirty() && !await saveBeforeJoining(current, save)) { if (d.open) d.close(); return false; }
+        return current();
       };
       const opened = mode => { const was = d.open; d.close(); if (was) dialogLive(); else if (mode === "join") say("Joining…"); };
       // Host. Without a relay server: pairing codes where this window has WebRTC, else this computer only.
@@ -1984,9 +1997,10 @@ globalThis.WaffleCollabPresence = (() => {
         if (visible.checked && lanAvailable()) {
           if (!await explainLocalNetwork() || !d.open) return;
           const T = G.WaffleCollabTransport, code = sessionCode(T.newRoomKey().replace(/-/g, "").slice(0, 16)), salt = T.newSalt(), k = await T.keys(code, salt);
+          if (!d.open) return;
           const lan = await G.WaffleHost.lanStart(k.room, salt, lanName.value.trim() || "Waffle session");
           let ok = false;
-          try { ok = !!await begin("start", "ws://127.0.0.1:" + lan.port, code, {salt, lan: {...lan, code}}); }
+          try { ok = d.open && !!await begin("start", "ws://127.0.0.1:" + lan.port, code, {salt, lan: {...lan, code}}); }
           finally { if (!ok) G.WaffleHost.lanStop().catch(() => {}); }
           if (ok) opened("start");
           return;
@@ -2072,6 +2086,14 @@ globalThis.WaffleCollabPresence = (() => {
         buttonRow(button("Start with this key", go("start")), button("Join with this key", go("join"))));
       d = openDialog({title: "Live session", body: [nameRow(K), ...o.invite ? [joinBox, hostBox] : [hostBox, joinBox], manual],
         initialFocus: o.invite ? invite : start, actions: [{label: "Close", role: "primary", default: false}]});
+      const off = host.on("replace", detail => {
+        // A first save adopts new objects from its folder in the same session and draft.
+        if (detail?.sameProject && firstSave && firstSave()?.id === host.activeProjectId() && host.folderProject()) {
+          owner = G.WaffleProjectSession.capture(host);
+          firstSave = null;
+        } else d.close();
+      });
+      d.addEventListener("close", off, {once: true});
       return d;
     }
     // An invitation link opened in a browser (#atrium=1&… to join, #atrium-host=1&… to become a host on
@@ -2141,17 +2163,19 @@ globalThis.WaffleCollabPresence = (() => {
   if (G.document) G.WaffleNavCommon?.ready?.(attach);
   // start(relay, roomKey?, {salt}?) -> {room, peer, host, salt, link, text}: the invitation to share.
   // join(relay, roomKey, {host, salt}) or join(invitation link or text).
-  async function joinArgs(a, b, c) {
+  async function join(a, b, c) {
     if (b === undefined) {
+      const current = G.WaffleProjectSession.capture(host);
       await G.WaffleLazy?.need?.("WaffleCollabTransport");
+      if (!current()) return;
       const parsed = G.WaffleCollabTransport.parseInvitation(a);
       if (!parsed) throw Error("That is not a Waffle invitation.");
-      return [parsed.relay, parsed.roomKey, parsed];
+      return Live.begin("join", parsed.relay, parsed.roomKey, parsed);
     }
-    return [a, b, c];
+    return Live.begin("join", a, b, c);
   }
   G.WaffleCollabLive = Object.freeze({bindGroupLibrary: Live.bindGroupLibrary, active: () => Live.active(), undo: redo => Live.undo(redo), guardObjects: Live.guardObjects, objectsBlocked: Live.objectsBlocked, historyAvailability: Live.historyAvailability, reviewWarning:Live.reviewWarning, prepareRestore: Live.prepareRestore, flush: Live.flush,
-    start: (url, key, o) => Live.begin("start", url, key, o), join: async (a, b, c) => Live.begin("join", ...await joinArgs(a, b, c)),
+    start: (url, key, o) => Live.begin("start", url, key, o), join,
     leave: () => Live.leave(), peers: () => Live.peers(), follow: id => Live.follow(id), session: () => Live.session(), dialog: o => Live.dialog(o), joinFromLink: h => Live.joinFromLink(h),
     recognise: t => Live.recognise(t), testConnection: url => Live.testRelay(url)});
   return Object.freeze({paintBadges, paintBar, statusDialog, people, live: G.WaffleCollabLive});

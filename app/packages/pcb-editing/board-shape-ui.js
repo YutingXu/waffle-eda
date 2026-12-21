@@ -263,6 +263,7 @@ globalThis.WaffleBoardShapeUI = (() => {
   const LAYER_CHOICES = Array.from({length: 16}, (_, i) => "Mechanical " + (i + 1));
   function open(ctx, opts = {}) {
     const first = ctx.doc;
+    if (ctx.isCurrent?.() === false) return null;
     if (first?.kind !== "pcb") { ctx.info?.("Open a board layout to edit its shape."); return null; }
     ensureCss();
     // Undo replaces the editor's project, so look the document up on each use.
@@ -275,6 +276,7 @@ globalThis.WaffleBoardShapeUI = (() => {
 
     return globalThis.WaffleShell.openTool({
       id: "board-shape",
+      isCurrent: ctx.isCurrent,
       title: "Board shape",
       labelWidth: 120,
       scope: "pcb",
@@ -355,7 +357,18 @@ globalThis.WaffleBoardShapeUI = (() => {
           primary.disabled = !lbl || !!T[tab]?.api?.disabled?.();
           syncFooter();
         };
-        async function run() { try { const ui=globalThis.WaffleNumericFields;if(ui?.pending(panels[tab]) && !await ui.flush(panels[tab]))return;await T[tab].api.run?.(); } catch (e) { say(e.message, "error"); } syncPrimary(); refreshHead(); }
+        // The tool follows undo and document switches, but a single Apply belongs to one tab and board.
+        async function run() {
+          const request = pendingTab, target = live(), ui = globalThis.WaffleNumericFields;
+          const owner = host && WaffleProjectSession.capture(host, {document: true, revision: true});
+          const active = () => !closed && request === pendingTab && ctx.isCurrent?.() !== false;
+          const current = () => active() && live() === target && owner?.() !== false;
+          try {
+            if (ui?.pending(panels[tab]) && !await ui.flush(panels[tab])) return;
+            if (current()) await T[tab].api.run?.(current);
+          } catch (e) { if (active()) say(e.message, "error"); }
+          if (active()) { syncPrimary(); refreshHead(); }
+        }
         // A tab's rail and stage. The rail holds one block, so its rows and sections keep their own rhythm rather than
         // the rail's gap between children.
         const split = panel => {
@@ -854,25 +867,34 @@ globalThis.WaffleBoardShapeUI = (() => {
           const st = {name: "", result: null, units: "auto", layers: new Set(), as: "shape", target: "Mechanical 1", x: 0, y: 0, toOrigin: true, tol: CHAIN_TOL, width: .1};
           // The drawing: Open file… and its help under the Drawing head, then what is loaded.
           const info = bel("p", "Choose an ASCII DXF exported from your MCAD tool (R12 to R2018).", "bsh-note");
+          let request = 0;
           const openFile = bbtn("Open file…", async () => {
             if (!ctx.pickFile) { say("File picking is unavailable in this build.", "error"); return; }
+            const ticket = ++request;
             const f = await ctx.pickFile([".dxf"], {doc: tDoc()});
-            if (!f) return;
+            if (!f || closed || ticket !== request) return;
             say("Reading " + f.name + "…");
             // Browser File, or a host object with text/bytes/content.
             const data = typeof f.arrayBuffer === "function" ? new Uint8Array(await f.arrayBuffer()) : typeof f.text === "function" ? await f.text() : f.bytes || f.data || f.content || "";
-            await load(f.name || "drawing.dxf", data);
+            if (!closed && ticket === request) await load(f.name || "drawing.dxf", data);
           });
           openFile.dataset.size = "sm";
           const pick = WaffleUIKit.section("Drawing", {}, openFile, info);
           const body = bel("div");
           form.append(pick, body);
           async function load(name, input, translated) {
+            const ticket = ++request;
             try {
-              st.file = translated?.provenance.files[0] || {name, bytes:typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input)};
-              const r = translated || await (await globalThis.WaffleLazy.need("WaffleTranslatorClient")).import([st.file], {translator:"dxf"});
+              const file = translated?.provenance.files[0] || {name, bytes:typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input)};
+              const r = translated || await (await globalThis.WaffleLazy.need("WaffleTranslatorClient")).import([file], {translator:"dxf"});
+              if (closed || ticket !== request) return;
+              st.file = file;
               st.result = r.provenance.mechanical.drawing;
-            } catch (e) { st.result = null; body.replaceChildren(); say(e.message, "error"); preview(view, {empty: "No drawing loaded"}); syncPrimary(); return; }
+            } catch (e) {
+              if (closed || ticket !== request) return;
+              st.result = plan = null;
+              body.replaceChildren(); say(e.message, "error"); preview(view, {empty: "No drawing loaded"}); syncPrimary(); return;
+            }
             st.name = name;
             const L = st.result.layers.filter(l => l.count);
             const guess = L.filter(l => /outline|board|edge|profile|border|contour|pcb|dim/i.test(l.name));
@@ -950,13 +972,16 @@ globalThis.WaffleBoardShapeUI = (() => {
           else preview(view, {empty: "No drawing loaded"});
           return {
             disabled: () => !plan || plan.kind === "shape" && !plan.res.shape,
-            async run() {
+            async run(isCurrent) {
               if (!plan) throw Error("Choose a DXF file and layers.");
-              const target = live(), project = ctx.currentProject?.() || ctx.project, kind = plan.kind;
+              const target = live(), chosen = plan, kind = plan.kind, ticket = request;
+              const options = {translator:"dxf", mode:kind === "shape" ? "outline" : "graphics",
+                layers:[...st.layers], mm:plan.k, offset:plan.offset, tolerance:st.tol, target:st.target, width:st.width};
+              const valid = () => isCurrent() && chosen === plan && ticket === request && options.target === st.target && options.width === st.width;
               const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
-              const r = await client.import([st.file], {translator:"dxf", mode:kind === "shape" ? "outline" : "graphics",
-                layers:[...st.layers], mm:plan.k, offset:plan.offset, tolerance:st.tol, target:st.target, width:st.width});
-              if (ctx.currentProject && ctx.currentProject() !== project || live() !== target) throw Error("The target board changed. Import the drawing again.");
+              if (!valid()) return;
+              const r = await client.import([st.file], options);
+              if (!valid()) throw Error("The board or drawing changed. Import the drawing again.");
               const added = r.model.documents[0];
               if (kind === "shape") {
                 Waffle.editOrThrow(ctx, () => apply(target, globalThis.WaffleBoardShape.fresh(added), "dxf"), undefined, shapeHint(target));
@@ -996,11 +1021,14 @@ globalThis.WaffleBoardShapeUI = (() => {
           return {
             show: draw,
             disabled: () => !st.outline && !st.holes && !st.layers.size,
-            async run() {
-              const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
-              const r = await client.export("dxf", ctx.currentProject?.() || ctx.project, {documentId:live().id,
+            async run(isCurrent) {
+              const project = ctx.currentProject?.() || ctx.project, options = {documentId:live().id,
                 units:st.units, origin:st.origin, mode:st.mode, outline:st.outline, holes:st.holes, layers:[...st.layers],
-                provenance:globalThis.WaffleImportReports?.provenance()});
+                provenance:globalThis.WaffleImportReports?.provenance()};
+              const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
+              if (!isCurrent()) return;
+              const r = await client.export("dxf", project, options);
+              if (!isCurrent()) return;
               if (!r.details.entities) throw Error("Nothing to export.");
               const {name, text} = r.files[0], ok = await ctx.exportFile(name, text);
               if (ok !== false) say("Exported " + r.details.entities + " entit" + (r.details.entities === 1 ? "y" : "ies") + " to " + name + ".");

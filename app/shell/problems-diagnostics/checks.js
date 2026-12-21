@@ -1155,7 +1155,8 @@ globalThis.WaffleChecks = (() => {
   // The Violation inspector for a problem (drc-inspector.js; DRC problems with their own violation object).
   function inspect(h, v, o = {}) {
     const x = v?.source === "drc" && v.raw ? v.raw : v;
-    return need("WaffleDRCInspector").then(() => G.WaffleDRCInspector?.open?.(h, x, o), e => h.info?.(e.message));
+    const current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
+    return need("WaffleDRCInspector").then(() => current() && G.WaffleDRCInspector?.open?.(h, x, o), e => { if (current()) h.info?.(e.message); });
   }
   // Go to a problem: its document, the camera on it, its objects selected (not for DRC: the marker is
   // pinned instead), and the inspector; an insight opens its own card.
@@ -1167,7 +1168,8 @@ globalThis.WaffleChecks = (() => {
     }
     if (v.doc && h.currentId?.() !== v.doc && h.docById?.(v.doc)) h.selectDocument?.(v.doc);
     if (v.source === "drc" && v.raw) {
-      need(["WaffleDRCMarkers"]).then(() => G.WaffleDRCMarkers?.zoom?.(h, v.raw), () => {});
+      const current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
+      need(["WaffleDRCMarkers"]).then(() => current() && G.WaffleDRCMarkers?.zoom?.(h, v.raw), () => {});
       G.WaffleDRCView?.focus?.(v.raw);
       inspect(h, v);
       return;
@@ -1187,22 +1189,45 @@ globalThis.WaffleChecks = (() => {
   // (T D R) are the same run filtered to one domain.
   async function checkDesign(h, o = {}) {
     const p = h.project(), domains = o.domains || ["schematic", "layout"], t0 = now();
+    // The batch itself visits several boards. Only follow those selections,
+    // and never restore a tab over a user's own navigation or a new project.
+    const valid = G.WaffleProjectSession.capture(h, {revision: true}), start = h.doc();
+    let target = start;
+    const current = () => valid() && h.doc() === target;
+    const report = e => { if (current()) h.info?.(e.message); };
     const ctx = {...(h.messageContext?.() || {}), info: h.info};
     if (domains.includes("schematic") && p.documents.some(d => d.kind === "schematic")) {
       await need(["WaffleERC", "WaffleMessages"]);
-      try { await G.WaffleERC.compile(ctx); } catch (e) { h.info?.(e.message); }
+      if (!current()) return;
+      try { await G.WaffleERC.compile({...ctx, isCurrent: current}); } catch (e) { report(e); }
+      if (!current()) return;
     }
     if (domains.includes("layout")) {
       await need(["WaffleDRCView", "WaffleDRC", "WaffleMessages"]);
-      const start = h.currentId?.();
+      if (!current()) return;
       for (const b of p.documents.filter(d => d.kind === "pcb")) {
-        if (h.currentId?.() !== b.id) h.selectDocument?.(b.id);
-        try { await runDRC(h); } catch (e) { h.info?.(e.message); }
+        if (target !== b) {
+          target = b;
+          await h.selectDocument(b.id);
+          if (!current()) return;
+        }
+        try { await G.WaffleDRCView.run({}); } catch (e) { report(e); }
+        if (!current()) return;
         if (b.fabPreset?.id) {
-          try { await need(["WaffleDFM"]); const D = G.WaffleDFM, lim = D.limitsFor?.(p, b); if (lim) publishDFM(b, D.run(b, h.defs(), lim, {project: p}), b.fabPreset.id); } catch (e) { h.info?.(e.message); }
+          try {
+            await need(["WaffleDFM"]);
+            if (!current()) return;
+            const D = G.WaffleDFM, lim = D.limitsFor?.(p, b);
+            if (lim) publishDFM(b, D.run(b, h.defs(), lim, {project: p}), b.fabPreset.id);
+          } catch (e) { report(e); }
+          if (!current()) return;
         }
       }
-      if (start && h.currentId?.() !== start) h.selectDocument?.(start);
+      if (start && target !== start) {
+        target = start;
+        await h.selectDocument(start.id);
+        if (!current()) return;
+      }
     }
     const s = summary(domains.length === 1 ? {domain: domains[0]} : {});
     const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
@@ -1210,8 +1235,6 @@ globalThis.WaffleChecks = (() => {
     G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;
   }
-  // Batch DRC through the DRC view (it seeds online DRC and publishes the board, net-wide results included).
-  function runDRC(h) { const r = G.WaffleDRCView?.run?.({}); return Promise.resolve(r); }
   // DFM results join Problems (origin fab), one layer per board.
   const dfmAdapters = new Map();
   function publishDFM(doc, result, preset) {

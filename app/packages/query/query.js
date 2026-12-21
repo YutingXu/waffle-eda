@@ -1219,6 +1219,7 @@ globalThis.WaffleQuery = (() => {
     if (!row || !kind || typeof document === "undefined") return null;
     const d = row.ownerDocument || document;
     const editorHost = passedHost || globalThis.WaffleNavHost;
+    const currentScope = () => !disposed && editorHost?.project?.() === project && (!doc || project.documents.includes(doc));
     const PREVIEW_LIMIT = 8;
     const PREVIEW_FIELDS = ["designator", "name", "text", "layer", "net.name"];
     const DEBOUNCE_MS = 160;
@@ -1320,11 +1321,11 @@ globalThis.WaffleQuery = (() => {
     inspectBtn.addEventListener("click", async () => {
       if (globalThis.WaffleLabs?.butterEnabled?.("query") !== true) return;
       const src = lastLoweredSource || box.value.trim();
-      if (!src) return;
+      if (!src || !currentScope()) return;
       // The Butter editor registers Query's surface for each Butter feature that is on, as links-desktop.js relies on.
       if (!globalThis.WaffleIntelUI) await globalThis.WaffleLazy?.need?.("WaffleButterEditor").catch(() => null);
       const ui = globalThis.WaffleIntelUI ?? await globalThis.WaffleLazy?.need?.("WaffleIntelUI").catch(() => null);
-      await ui?.open?.("query", {source: src, scope: doc?.id ? {documentId: doc.id} : {}});
+      if (currentScope()) await ui?.open?.("query", {source: src, current:currentScope, scope: doc?.id ? {documentId: doc.id} : {}});
     });
     previewHead.append(previewLine, inspectBtn);
 
@@ -1419,7 +1420,7 @@ globalThis.WaffleQuery = (() => {
 
     async function probeSample(sampleRow) {
       const h = editorHost || globalThis.WaffleNavHost;
-      if (!h || !doc || !sampleRow) return;
+      if (!h || !doc || !sampleRow || !currentScope()) return;
       const item = sampleRow.kind !== "net" && doc.items?.find(i => i.id === (sampleRow.ownerId ?? sampleRow.id));
       const target = {
         documentId: doc.id,
@@ -1435,14 +1436,13 @@ globalThis.WaffleQuery = (() => {
         fields: sampleRow.fields
       };
       if (globalThis.WaffleIntelUI?.probe) {
-        await globalThis.WaffleIntelUI.probe(target, {focus: false});
+        await globalThis.WaffleIntelUI.probe(target, {focus:false, current:currentScope});
         return;
       }
       const cp = globalThis.WaffleCrossProbe ?? await globalThis.WaffleLazy?.need?.("WaffleCrossProbe").catch(() => null);
-      if (disposed || h.project?.() !== project) return;
-      if (!cp?.resolveLocal) return;
+      if (!currentScope() || !cp?.resolveLocal) return;
       if (h.currentId?.() !== doc.id && h.selectDocument) await h.selectDocument(doc.id);
-      if (disposed || h.project?.() !== project) return;
+      if (!currentScope() || h.doc() !== doc) return;
       const hit = cp.resolveLocal(doc, defs || h.defs?.(), target);
       if (!hit) { h.info?.("This object is no longer in " + (doc.name || "this board") + "."); return; }
       if (hit.ids?.length) h.select?.(hit.ids);

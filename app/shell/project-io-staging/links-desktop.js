@@ -1,11 +1,12 @@
 "use strict";
 // Desktop authority stays in the existing folder chooser and recent-project service.
+if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 globalThis.WaffleLinksDesktop = (() => {
   const G = globalThis, L = G.WaffleLinks;
   let cached, hydration, following;
   const butterEnabled = feature => G.WaffleLabs?.butterEnabled?.(feature) ?? G.WafflePrefs?.get("butter." + feature) === true;
   const enabled = () => butterEnabled("links");
-  const revision = editor => editor.authoredRevision?.() ?? editor.revision?.();
+  const revision = G.WaffleProjectSession.authoredRevision;
   G.addEventListener?.("atrium-git-binding", () => cached?.index?.importCommits([], {replace:true}));
   G.WafflePrefs?.on?.("butter.links", ({value}) => {if (value !== true) clearIndex();});
 
@@ -148,8 +149,10 @@ globalThis.WaffleLinksDesktop = (() => {
     return {status:"project-mismatch", projectId};
   }
   async function reveal(target, editor, {focus = true} = {}) {
+    const current = G.WaffleProjectSession.capture(editor, {revision:true, document:true});
     if (target.kind === "comment") {
       const comments = await G.WaffleLazy.need("WaffleReviewComments");
+      if (!current()) return {status:"cancelled"};
       if (editor.project()?.id === target.projectId) {
         const threadId = editor.project().review?.records?.[target.objectId]?.thread ?? target.objectId;
         comments.focus(threadId, true);
@@ -159,6 +162,7 @@ globalThis.WaffleLinksDesktop = (() => {
     const feature = target.kind === "slide" ? "slides" : target.kind === "savedView" ? "savedViews" : null;
     if (feature && butterEnabled(feature)) {
       const editorCommands = G.WaffleButterEditor ?? await G.WaffleLazy.need("WaffleButterEditor");
+      if (!current()) return {status:"cancelled"};
       const outcome = (await editorCommands.apply("butter." + feature + ".apply", {id:target.objectId}))?.result;
       if (outcome?.status !== "ready" && outcome?.status !== "partial") return outcome ?? {status:"unavailable-host"};
       return;
@@ -166,6 +170,7 @@ globalThis.WaffleLinksDesktop = (() => {
     // A datasheet link opens the reader at its page fragment (page 1 without one).
     if (target.kind === "datasheet" && butterEnabled("datasheets")) {
       const reader = G.WaffleDatasheetReader ?? await G.WaffleLazy.need("WaffleDatasheetReader");
+      if (!current()) return {status:"cancelled"};
       if (!await reader.openLink({id:target.datasheetId ?? target.objectId, page:target.page ?? 1})) return {status:"missing-fragment"};
       return;
     }
@@ -173,14 +178,18 @@ globalThis.WaffleLinksDesktop = (() => {
     const query = target.kind === "savedQuery" && butterEnabled("query") && editor.project()?.savedQueries?.find(row => row.id === target.objectId);
     if (query) {
       if (!G.WaffleIntelUI) await G.WaffleLazy.need("WaffleButterEditor");
-      await (G.WaffleIntelUI ?? await G.WaffleLazy.need("WaffleIntelUI")).open("query", {source:query.query.source});
+      const ui = G.WaffleIntelUI ?? await G.WaffleLazy.need("WaffleIntelUI");
+      if (!current()) return {status:"cancelled"};
+      await ui.open("query", {source:query.query.source});
       return;
     }
     if (!target.documentId) {
       if (!["comment", "slide", "savedView"].includes(target.kind)) editor.info(L.kindName(target.kind) + " " + (target.label || L.kindName(target.kind)) + " has no place on the canvas.");
       return;
     }
+    const owner = G.WaffleProjectSession.capture(editor, {revision:true});
     await editor.selectDocument(target.documentId);
+    if (!owner()) return {status:"cancelled"};
     if (editor.project()?.id !== target.projectId || editor.currentId() !== target.documentId)
       return {status:"missing-document", documentId:target.documentId};
     const itemId = target.presentedId ?? target.objectId;
@@ -205,11 +214,12 @@ globalThis.WaffleLinksDesktop = (() => {
       if (editor.project()?.id !== target.projectId) {
         const native = G.WaffleHost;
         if (!native?.chooseProjectFolder) return {status:"missing-project", projectId:target.projectId};
+        const origin = G.WaffleProjectSession.capture(editor);
         const location = await findProject(native, target.projectId);
         if (!location.candidate) return location;
-        if (!enabled()) {
+        if (!enabled() || !origin()) {
           await close(native, location.candidate.folderProject);
-          return {status:"disabled"};
+          return {status:enabled() ? "cancelled" : "disabled"};
         }
         G.WaffleStartPage?.close();
         if (!await editor.openFiles([location.candidate], {expectedProjectId:target.projectId})) {
@@ -221,7 +231,9 @@ globalThis.WaffleLinksDesktop = (() => {
       const lookup = () => resolveTargets(editor.project(), [target], {complete:covered(editor)})[0];
       let result = lookup();
       if (result.status === "partial") {
+        const owner = G.WaffleProjectSession.capture(editor);
         await complete();
+        if (!owner()) return {status:"cancelled"};
         result = lookup();
       }
       if (!enabled()) return {status:"disabled"};

@@ -15,7 +15,7 @@ function editor({local = store(), host} = {}) {
   const timers = [];
   const env = vm.createContext({document, window: {getSelection: () => ""}, crypto: webcrypto, __waffleUUIDSeed:globalThis.__waffleUUIDSeed, structuredClone, navigator: {}, WaffleHost: host, localStorage: local,
     setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {}, console});
-  for (const name of ["uuid-v7", "model", "theme", "parts", "placement", "paste-plan", "edit-selection", "selection-clipboard", "clip-history"]) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name + ".js"), "utf8"), env);
+  for (const name of ["uuid-v7", "model", "kernel/runtime/project-session", "theme", "parts", "placement", "paste-plan", "edit-selection", "selection-clipboard", "clip-history"]) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name + ".js"), "utf8"), env);
   const {Waffle: A, WaffleEditSelection: E, WaffleSelectionClipboard: C, WaffleClipHistory: H} = env;
   const project = env.WaffleParts.example(), docs = {sch: project.documents[0], pcb: project.documents[1]};
   let current = docs.pcb, clip = null, rev = 0, ids = new Set();
@@ -27,7 +27,7 @@ function editor({local = store(), host} = {}) {
     place: v => { const plan = E.prepare(project, current, v, defs()); placed.push(plan.items.length); },
     report: t => reports.push(t)
   });
-  H.attach({doc: () => current, info: t => info.push(t), registerAction() {}, on() {}});
+  H.attach({project: () => project, doc: () => current, info: t => info.push(t), registerAction() {}, on() {}});
   return {env, A, C, H, api, project, docs, reports, placed, info, local, flush: () => { while (timers.length) timers.shift()(); },
     select(kind, filter) { current = docs[kind]; ids = new Set(current.items.filter(filter).map(i => i.id)); return ids.size; },
     use(kind) { current = docs[kind]; }, clip: () => clip};
@@ -78,6 +78,20 @@ async function run() {
   assert.equal(await pasting, true);
   clipboard.place = place;
   assert.equal(ed.placed.length, 1, "Enter / double-click starts the paste");
+  // A focus change can run after media preparation's final check and before placement.
+  const media = editor();
+  media.use("sch");
+  let cancelled = 0, placed = 0;
+  media.env.WaffleLabs = {butterEnabled: () => true};
+  media.env.WaffleClipboardMedia = {
+    sync() {}, cancelClip() { cancelled++; },
+    prepare() { queueMicrotask(() => media.use("pcb")); }
+  };
+  media.C.active().place = () => placed++;
+  const image = media.H.recordImage({kind:"image", id:"i", x:0, y:0, w:10, h:10, extent:[10,10], name:"Bench.png",
+    asset:{sha256:"0".repeat(64), mediaType:"image/png", byteLength:3}}, media.docs.sch);
+  assert.equal(await media.H.recopy(image.id, {paste:true}), false);
+  assert.deepEqual([cancelled, placed], [1, 0], "a stale paste releases its assets without starting placement");
   // A schematic entry on a board points at Update PCB.
   assert.equal(await H.recopy(H.list()[0].id, {paste: true}), false);
   assert.match(ed.info.at(-1), /schematic objects: open a schematic sheet.*Update PCB/);

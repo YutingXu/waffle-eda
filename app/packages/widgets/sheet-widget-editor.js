@@ -29,16 +29,17 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
   async function open(itemId,h=G.WaffleNavHost) {
     let project=h.project(),doc=h.doc();const found=find(h,doc.id,itemId);
     if (!W.isWidget(found)) return false;
+    const ticket=++opening,current=G.WaffleProjectSession.capture(h,{document:true});
     session?.close();
     if(found.widget.type==="table" && found.widget.state.tableVersion===1){
       if(!tablesEnabled())return false;
-      const enter=editor=>{if(h.project()===project && h.doc().id===doc.id && find(h,doc.id,itemId))editor.open(h,doc.id,itemId);};
+      const enter=editor=>{if(ticket===opening && current() && find(h,doc.id,itemId)===found)editor.open(h,doc.id,itemId);};
       if(G.WaffleTableEditor)enter(G.WaffleTableEditor);else G.WaffleLazy.need("WaffleTableEditor").then(enter);
       return true;
     }
     // A second open while the kit loads wins; this one stops, so two editors never stack.
-    const ticket=++opening,K=await G.WaffleLazy.need("WaffleUIKit");
-    if(ticket!==opening || h.project()!==project || !find(h,doc.id,itemId))return false;
+    const K=await G.WaffleLazy.need("WaffleUIKit");
+    if(ticket!==opening || !current() || find(h,doc.id,itemId)!==found)return false;
     const widgetType=found.widget.type,status=K.statusLine("");
     const say=text=>{status.querySelector(".ui-status-text").textContent=text||"";};
     // The dialog's one body node: the to-do split, the simple table (the body's only content, so it is flush) or the
@@ -279,7 +280,9 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         try{
           const live=get();
           if(!tablesEnabled() || !live || h.doc().id!==doc.id || h.folderProject?.()?.canEdit?.(doc.id)===false)return;
+          const available=G.WaffleProjectSession.capture(h,{document:true,revision:true});
           await G.WaffleLazy.need("WaffleButterEditor");
+          if(!available() || !dlg.open || !tablesEnabled() || get()!==live)return;
           // The full table opens in the table editor when it is shown here (render): at once, or in a secondary
           // window with the refresh that brings the owner's upgrade.
           await G.WaffleButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});

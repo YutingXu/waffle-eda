@@ -227,7 +227,9 @@ globalThis.WaffleNotebookImageUI = (() => {
       temps.length=0;host.select?.([row.id],row.id);
       if(G.WaffleLabs?.butterEnabled("visualHistory") && (source==="clipboard" || source==="paste")){
         const provided=new Map([[picked.assetRef.sha256,read.bytes]]);
-        G.WaffleLazy?.need("WaffleClipHistory").then(history=>history.recordImage(row,doc,provided),()=>{});
+        G.WaffleLazy?.need("WaffleClipHistory").then(history=>{
+          if(host.folderProject()===session)history.recordImage(row,doc,provided);
+        },()=>{});
       }
       if(meta.omitted)host.info?.("Placed the supported SVG graphics. Unsupported elements were omitted.");
       return row;
@@ -236,6 +238,8 @@ globalThis.WaffleNotebookImageUI = (() => {
   async function editOnSheet(row,host=G.WaffleNavHost) {
     const doc=host.doc(),session=host.folderProject?.();current(host,doc,session);
     const K=await G.WaffleLazy.need("WaffleUIKit");
+    current(host,doc,session);
+    if(!doc.items.includes(row))return false;
     const original=Images.marksFor(doc,row.id),marks=JSON.parse(JSON.stringify(original));
     const caption=K.field({value:row.caption??"",label:"Caption"}),alt=K.field({value:row.alt??"",label:"Alt text"}),angle=number(K,"Rotation",row.angle||0,"°");
     angle.step="any";caption.maxLength=alt.maxLength=4096;
@@ -252,8 +256,12 @@ globalThis.WaffleNotebookImageUI = (() => {
     const source=row.clip&&{label:"Open source page "+row.clip.page,role:"utility",run:async()=>{
       try {
         const src=await session.readAsset({ownerId:doc.id,assetRef:row.clip.source,purpose:"source-page"});
+        if(!f.d.open)return false;
+        current(host,doc,session);
         if(G.WafflePrefs?.get("butter.datasheets")===true){
           const reader=await G.WaffleLazy.need("WaffleDatasheetReader");
+          if(!f.d.open)return false;
+          current(host,doc,session);
           f.d.close();
           await reader.openSourceClip({source:{...row.clip.source},name:row.clip.name,page:row.clip.page,region:row.clip.region?.slice(),bytes:new Uint8Array(src.bytes)});
           return;

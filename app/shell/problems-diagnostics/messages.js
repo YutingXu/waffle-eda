@@ -899,10 +899,11 @@ globalThis.WaffleMessages = (() => {
   async function printReport(mode) {
     const ctx = state.ctx, list = visibleRows(viewList());
     const base = (project()?.name || "Project").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Project";
+    const title = state.title || "Messages", report = toReport(list, {title, project:base});
     try {
       const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
       if (!R) throw Error("Printing is unavailable in this build.");
-      R.open({...ctx, exportFile:ctx?.exportFile || globalThis.WaffleIO?.exportFile}, {mode, title:state.title || "Messages", report:toReport(list, {title:state.title || "Messages", project:base})});
+      R.open({...ctx, exportFile:ctx?.exportFile || globalThis.WaffleIO?.exportFile}, {mode, title, report});
     } catch (error) {ctx?.info?.(error.message || String(error));}
   }
   async function save(format) {

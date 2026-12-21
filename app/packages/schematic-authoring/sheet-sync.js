@@ -192,7 +192,7 @@ globalThis.WaffleSheetSync = (() => {
   // Banded large, the twin of Parameter manager: the scope and the bulk directions in the toolbar band, the differences
   // as the body's table, the count in the footer status, and Cancel · Apply changes.
   function open(ctx, opts = {}) {
-    const project = ctx.project(), allPairs = pairs(project);
+    const project = ctx.project(), allPairs = pairs(project), current = WaffleProjectSession.capture(ctx, {document:true, revision:true});
     if (!allPairs.length) { ctx.info("This project has no sheet symbols linked to child sheets."); return null; }
     const K = WaffleUIKit, selItem = opts.symbol || ctx.selected?.();
     const state = {symbolId: selItem?.kind === "sheetsymbol" && allPairs.some(p => p.symbol.id === selItem.id) ? selItem.id : "", includeMatched: false, rows: []};
@@ -204,10 +204,11 @@ globalThis.WaffleSheetSync = (() => {
     const table = K.analysisTable(["Sheet symbol", "Name", "Parent entry", "Child port", "Difference", "Action"], null, null, {tableClass: "ui-table"}).firstElementChild;
     const tbody = table.tBodies[0];
     const applyChanges = {label: "Apply changes", role: "primary", run: () => {
+      if (!current()) return;
       const todo = state.rows.filter(r => r.action && r.action !== "skip");
       if (!todo.length) return false;
       const touched = []; let counts;
-      ctx.edit(() => { counts = apply(ctx.project(), todo, {defs: ctx.defs?.(), touched}); }, "Synchronise sheet entries and ports", () => touched);
+      ctx.edit(() => { counts = apply(project, todo, {defs: ctx.defs?.(), touched}); }, "Synchronise sheet entries and ports", () => touched);
       const msg = counts ? summaryText(counts) : null;
       if (msg) ctx.info?.(msg);
       refresh(msg);
@@ -217,7 +218,7 @@ globalThis.WaffleSheetSync = (() => {
       actions: [{label: "Cancel", role: "dismiss"}, applyChanges], initialFocus: symSel});
 
     const fmtSide = x => x ? (IO_LABELS[x.io] || x.io) + (x.harnessType ? " · " + x.harnessType : "") : "—";
-    function refresh(statusMsg = null) { state.rows = diff(ctx.project(), {symbolId: state.symbolId || undefined, includeMatched: state.includeMatched}).rows; render(statusMsg); }
+    function refresh(statusMsg = null) { state.rows = diff(project, {symbolId: state.symbolId || undefined, includeMatched: state.includeMatched}).rows; render(statusMsg); }
     function updateSummary(statusMsg = null) {
       const diffs = state.rows.filter(r => r.kind !== "matched");
       const selected = diffs.filter(r => r.action !== "skip").length;
