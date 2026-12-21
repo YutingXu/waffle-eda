@@ -406,7 +406,7 @@ globalThis.WaffleRevisionsUI = (() => {
         };
         const Release = await modules(check);
         check();
-        const pre = Release.preflight(c.live(), job, {variants, unsaved: false, git: {available: false}});
+        const pre = Release.preflight(c.live(), job, {reportOnly: true, variants, unsaved: false, git: {available: false}});
         const checks = pre.checks.filter(x => x.id !== "git");
         rel.review = {checks, check, stamp: stampNow(), overrides: {}};
         const blocking = Release.blocking(checks);

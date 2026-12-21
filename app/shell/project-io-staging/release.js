@@ -358,12 +358,17 @@ globalThis.WaffleRelease = (() => {
   function review(project, set, opts) {
     const host = globalThis.WaffleNavHost;
     const current = host?.project?.() === project ? WaffleProjectSession.capture(host, {revision:true}) : null;
-    return {project, current, key:checkKey(project, set, opts)};
+    return {current, key:checkKey(project, set, opts)};
+  }
+  // History may retain a result after the project closes. Keep the session
+  // predicate and its project alive only while both inputs are reachable.
+  function remember(checks, project, approval) {
+    reviewed.set(checks, new WeakMap([[project, approval]]));
   }
   function preflight(project, ref, opts = {}) {
     const selected = plan(project, ref, opts);
     const result = evaluate(project, selected, opts);
-    reviewed.set(result.checks, review(project, selected.set, opts));
+    if (!opts.reportOnly) remember(result.checks, project, review(project, selected.set, opts));
     return result;
   }
   function evaluate(project, selected, opts) {
@@ -393,7 +398,7 @@ globalThis.WaffleRelease = (() => {
     const calculationSnapshot = await prepareChecks(project, selected, opts);
     if (prior.current?.() === false || prior.key !== checkKey(project, selected.set, opts)) fail("The design changed during pre-flight. Run the checks again.");
     const result = evaluate(project, selected, {...opts, calculationSnapshot});
-    reviewed.set(result.checks, prior);
+    remember(result.checks, project, prior);
     return result;
   }
   async function prepareChecks(project, {set, sourceBoards}, opts) {
@@ -708,8 +713,8 @@ globalThis.WaffleRelease = (() => {
   function* steps(project, selected, opts, source = project) {
     const Jo = J(), {set: base, board, sourceBoards} = selected, date = dateOf(opts.date);
     if (!Number.isFinite(date.getTime())) fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z.");
-    const prior = reviewed.get(opts.preflight?.checks);
-    if (prior && (prior.project !== source || prior.current?.() === false || prior.key !== checkKey(project, base, opts)))
+    const owners = reviewed.get(opts.preflight?.checks), prior = owners?.get(source);
+    if (owners && (!prior || prior.current?.() === false || prior.key !== checkKey(project, base, opts)))
       fail("The design or job changed since pre-flight. Run the checks again.");
     const designH = designHash(project);
     const pf = prior ? opts.preflight : evaluate(project, selected, opts);

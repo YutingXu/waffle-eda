@@ -388,7 +388,9 @@ require("../support/async-suite.cjs")(async () => {
     assert.throws(() => R.releaseSync(p, set, opts), /changed since pre-flight/);
     assert.ok(R.releaseSync(p, set, {...opts, preflight:R.preflight(p, set)}).ok);
     const bad = flawed();
-    assert.throws(() => R.releaseSync(bad, set, {date, preflight:{checks:[]}}), /DRC/);
+    const report = R.preflight(p, set, {reportOnly:true});
+    for (const preflight of [{checks:[]}, report])
+      assert.throws(() => R.releaseSync(bad, set, {date, preflight}), /DRC/);
     assert.throws(() => R.releaseSync(p, {...set, board:board.name}), /not in the project/, "stored IDs cannot fall back to names");
     delete board.items;
     assert.throws(() => R.releaseSync(p, {...set, panel:panel.id}, {force:true}), /not loaded/);
