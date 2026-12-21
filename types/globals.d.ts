@@ -697,6 +697,7 @@ declare var WaffleAnnotate: WaffleGen<"WaffleAnnotate">; // app/annotate.js
 declare var WaffleAPI: WaffleGen<"WaffleAPI">; // app/atrium-api.js
 declare var WaffleArrange: WaffleGen<"WaffleArrange">; // app/arrange.js
 declare var WaffleAutoplace: WaffleGen<"WaffleAutoplace">; // app/autoplace.js
+declare var WaffleAutoplaceUI: WaffleGen<"WaffleAutoplaceUI">; // app/packages/pcb-placement/autoplace-ui.js
 declare var WaffleAutorouter: WaffleGen<"WaffleAutorouter">; // app/autorouter.js
 declare var WaffleAutorouterV2: WaffleGen<"WaffleAutorouterV2">; // app/autorouter-v2.js
 declare var WaffleAutorouterWorker: WaffleGen<"WaffleAutorouterWorker">; // app/autorouter-worker.js

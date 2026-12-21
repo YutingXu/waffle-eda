@@ -85,7 +85,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
 | app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
 | app/packages/slides-views/links-ui.js | shell | 4 | Links: target picker, remove link, broken link and open link |
-| app/packages/pcb-placement/autoplace.js | shell | 2 | Auto place and Plan power planes |
+| app/packages/pcb-placement/autoplace-ui.js | shell | 2 | Auto place and Plan power planes |
 | app/packages/pcb-autorouter/autorouter.js | shell | 1 | Autorouter |
 | app/packages/pcb-autorouter/fanout.js | shell | 1 | Fanout options |
 | app/packages/pcb-stackup/hdi.js | shell | 1 | HDI via setup |

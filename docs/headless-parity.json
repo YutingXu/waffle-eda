@@ -386,7 +386,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/autoplace.js registerAction",
+    "packages/pcb-placement/autoplace-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -6666,7 +6666,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/autoplace.js registerAction",
+    "packages/pcb-placement/autoplace-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
