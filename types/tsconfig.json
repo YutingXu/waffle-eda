@@ -154,6 +154,7 @@
     "../app/packages/pcb-pours/plane-planner.js",
     "../app/packages/pcb-pours/pour-anim.js",
     "../app/packages/pcb-pours/pour-manager.js",
+    "../app/packages/pcb-pours/pour-manager-ui.js",
     "../app/shell/prefs-theme-i18n/prefs.js",
     "../app/packages/fab-outputs/print-report.js",
     "../app/kernel/records/project-rules.js",

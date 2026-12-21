@@ -6778,7 +6778,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-pours/pour-manager.js registerAction",
+    "packages/pcb-pours/pour-manager-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
