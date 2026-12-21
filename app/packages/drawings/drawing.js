@@ -1535,7 +1535,7 @@ globalThis.WaffleDrawing = (() => {
     const tpls = DT?.listTemplates ? DT.listTemplates(p) : [];
     void modal("Add drawing", K => {
       const name = K.field({value: uniqueName(p, "Drawing")}); name.required = true;
-      const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], boards[0]?.id || "", "Board");
+      const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], A().currentBoard(p, host.doc?.())?.id || "", "Board");
       const presetOpts = [
         ["full", "Fabrication and assembly sheets"],
         ["fabrication-full", "Fabrication drawing (drill, stackup legend, impedance)"],

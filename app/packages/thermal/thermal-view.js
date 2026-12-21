@@ -50,7 +50,7 @@ globalThis.WaffleThermalView = (() => {
     H = host || H;
     let doc = H.doc();
     if (doc?.kind !== "pcb") {
-      const b = H.project().documents.find(d => d.kind === "pcb");
+      const b = Waffle.currentBoard(H.project());
       if (!b) { H.info("Open a board layout for the thermal checks."); return null; }
       H.selectDocument(b.id); doc = H.doc();
     }

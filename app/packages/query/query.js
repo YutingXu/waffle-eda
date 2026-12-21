@@ -177,7 +177,7 @@ globalThis.WaffleQuery = (() => {
     if (c && c.items === doc.items && c.length === doc.items.length && c.revision === key && c.defs === defs && c.project === project) return c;
     c = {doc, defs, project, items:doc.items, length:doc.items.length, revision:key, kind:doc.kind};
     let netMap, netClasses, pairs, ccMap, sigEnv;
-    const boardOf = () => doc.kind === "pcb" ? doc : project?.documents?.find(d => d.kind === "pcb");
+    const boardOf = () => doc.kind === "pcb" ? doc : project && A().currentBoard(project, doc);
     // Signals (signals.js): the scope seam when the project has a signals store, else null (legacy keys).
     c.signals = () => {
       if (sigEnv !== undefined) return sigEnv;
@@ -195,7 +195,7 @@ globalThis.WaffleQuery = (() => {
       return netMap;
     };
     const rulesOf = () => {
-      const board = doc.kind === "pcb" ? doc : project?.documents?.find(d => d.kind === "pcb");
+      const board = boardOf();
       if (!board) return null;
       try {if (globalThis.WaffleRules?.netClasses) return {netClasses:WaffleRules.netClasses(board, {project}), raw:WaffleRules.stored(board, project)};} catch {}
       return {netClasses:{}, raw:null};
@@ -228,7 +228,7 @@ globalThis.WaffleQuery = (() => {
         const CC = globalThis.WaffleComponentClasses, board = doc.kind === "pcb" ? doc : null;
         if (CC && board) try {for (const [k, v] of CC.map(board, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}
         // A schematic has no component classes of its own: use the board's, by designator.
-        if (CC && !board) {const b = project?.documents?.find(d => d.kind === "pcb"); if (b) try {for (const [k, v] of CC.map(b, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}}
+        if (CC && !board) {const b = boardOf(); if (b) try {for (const [k, v] of CC.map(b, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}}
       }
       return ccMap.get(lower(name)) || null;
     };
@@ -992,8 +992,8 @@ globalThis.WaffleQuery = (() => {
       else {const n = context(host.project(), d, {defs, revision:host.revision()}).schNets(); for (const m of [n?.byPin, n?.byWire, n?.byTag]) for (const v of m?.values() || []) if (v) out.add(v);}
     } else if (kind === "component") {for (const i of d.items) if (i.kind === "part" && i.ref) out.add(i.ref);}
     else if (kind === "layer") {for (const l of host.copperLayers?.() || []) out.add(l); for (const i of d.items) if (i.layer) out.add(i.layer);}
-    else if (kind === "netclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {for (const k of Object.keys(globalThis.WaffleRules?.netClasses?.(board, {project:host.project()}) || board?.rules?.netClasses || {})) out.add(k);} catch {}}
-    else if (kind === "componentclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {if (board && globalThis.WaffleComponentClasses) for (const k of WaffleComponentClasses.map(board, host.project()).keys()) out.add(k);} catch {}}
+    else if (kind === "netclass") {const board = A().currentBoard(host.project(), d); try {for (const k of Object.keys(globalThis.WaffleRules?.netClasses?.(board, {project:host.project()}) || (board?.rules?.version === 2 ? board.rules.netClasses : null) || {})) out.add(k);} catch {}}
+    else if (kind === "componentclass") {const board = A().currentBoard(host.project(), d); try {if (board && globalThis.WaffleComponentClasses) for (const k of WaffleComponentClasses.map(board, host.project()).keys()) out.add(k);} catch {}}
     return [...out].sort((a, b) => String(a).localeCompare(String(b), undefined, {numeric:true})).slice(0, 5000);
   }
   function paintLists() {
