@@ -636,7 +636,7 @@ globalThis.WaffleReleaseUI = (() => {
         if (project !== live()) throw Error("The active project changed. Run the release checks again.");
         pre = {...checked, git, unsaved};
         const b = R().blocking(pre.checks, memory.overrides);
-        say(b.length ? plural(b.length, "check") + " to fix or override before release." : "Pre-flight passed. Ready to release.");
+        say(b.length ? R().blockingMessage(b) : "Pre-flight passed. Ready to release.");
       } catch (e) { say(e.message, true); }
       finally { busy = false; paint(); }
     }
@@ -648,10 +648,10 @@ globalThis.WaffleReleaseUI = (() => {
       // Each check is a row; its items close under it, on the text edge.
       const checks = el("div", null, null, {"aria-label": "Pre-flight checks"});
       for (const c of pre.checks) {
-        const ov = memory.overrides.find(o => o.check === c.id), overridden = ov && c.status === "fail";
+        const ov = c.overridable !== false && memory.overrides.find(o => o.check === c.id), overridden = ov && c.status === "fail";
         const acts = [];
         if (c.fix && c.status !== "pass" && c.status !== "skip") acts.push(button(c.fix.label || "Fix", () => fix(c, null), null, c.fix.label + " for " + c.label, {size: "sm"}));
-        if (c.status === "fail") acts.push(ov ? button("Undo override", () => { memory.overrides = memory.overrides.filter(o => o.check !== c.id); paint(); }, null, null, {size: "sm"})
+        if (c.status === "fail" && c.overridable !== false) acts.push(ov ? button("Undo override", () => { memory.overrides = memory.overrides.filter(o => o.check !== c.id); paint(); }, null, null, {size: "sm"})
           : button("Override…", () => overrideBox(row, c), null, null, {size: "sm"}));
         // The tone dot leads the row; it waits on K.row's leading slot to keep its own size on the text edge.
         const row = K.row({icon: K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}), title: c.label,
@@ -711,7 +711,7 @@ globalThis.WaffleReleaseUI = (() => {
       if (!pre) { await check(); }
       if (!pre) return;
       const b = R().blocking(pre.checks, memory.overrides);
-      if (b.length) { tab = "preflight"; paint(); say(plural(b.length, "check") + " to fix or override first: " + b.map(c => c.label).join(", ") + ".", true); return; }
+      if (b.length) { tab = "preflight"; paint(); say(R().blockingMessage(b), true); return; }
       stopRun(); busy = true; paintActions();
       const ac = new AbortController(); run = {abort: () => ac.abort()};
       const set = clone(current.set);

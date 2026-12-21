@@ -884,6 +884,15 @@ require("../support/async-suite.cjs")(async () => {
     H.run(r, "variant_edit", {op: "set_parts", variant: "Lite", designators: ["U1"], fitted: false});
     const vb = H.run(r, "variant_bom", {variant: "Lite"});
     assert.equal(vb.variant, "Lite"); assert.ok(vb.not_fitted.includes("U1"));
+    // A missing output selection cannot be waived as a failed validation check.
+    {
+      const draft = example(), overrides = [{check: "variants", reason: "Reviewed"}];
+      draft.outputJobs = [{name: "Assembly", variants: ["Deleted"], gates: {variants: false}, outputs: [{kind: "bom"}]}];
+      RV.start(draft);
+      const before = JSON.stringify(draft);
+      assert.throws(() => H.run(draft, "release_revision", {job: "Assembly", overrides}), /no assembly variant called Deleted/i);
+      assert.equal(JSON.stringify(draft), before);
+    }
     // A stale active ID may equal a different variant's name. Only explicit strings accept names.
     r.activeVariant = "Lite";
     A.validate(r);

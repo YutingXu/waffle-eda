@@ -462,7 +462,7 @@ globalThis.WaffleProposal = (() => {
     const after = revisionsAfter(p, proposal, chosen);
     if (!after) return;
     const {R, copy} = after;
-    if (p.id && copy.id !== p.id) fail("A proposal cannot change the project ID.");
+    if (copy.id !== p.id && (p.id || p.revisions?.length)) fail("A proposal cannot change the project ID.");
     if (copy.revisions?.length && !copy.id) fail("Apply the project ID with its revision history.");
     R.checkHistory(p.revisions, copy.revisions);
     R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h, text]) => p.revisionStore?.[h] !== text)));

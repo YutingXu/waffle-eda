@@ -92,7 +92,7 @@ globalThis.WaffleRevisions = (() => {
     const R = G.WaffleRelease, J = G.WaffleOutputJobs;
     if (!R?.preflight || !R.blocking || !J) fail("Release preflight is unavailable. The revision cannot be frozen.");
     const set = J.resolve(p, a.job || J.list(p)[0]?.name || "Generic fab + assembly", a);
-    // Only caller overrides travel outside the job. Saved variant IDs must keep their binding.
+    // Leave the job’s named variants in place unless the caller chooses another set.
     const pre = R.preflight(p, set, {variants: a.variants, unsaved: false, git: {available: false}, odbEnabled: a.odbEnabled});
     const checks = pre.checks.filter(c => c.id !== "git"), overrides = a.overrides || [];
     if (!pre.targets.length) fail("Release blocked: " + checks.find(c => c.id === "variants").summary);

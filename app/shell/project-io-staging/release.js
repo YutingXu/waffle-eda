@@ -133,12 +133,15 @@ globalThis.WaffleRelease = (() => {
   const target = v => v ? {ref: v.id, key: v.id, name: v.name} : {ref: null, key: "base", name: "Base"};
   function targets(project, set, choice) {
     const want = choice ?? set?.variants ?? "active", all = variantList(project);
-    if (Array.isArray(want)) return want.map(name => {
-      const v = variantByName(project, name);
-      if (!v && name && String(name).toLowerCase() !== "base")
-        fail("There is no assembly variant called " + name + ". Variants: " + (all.map(x => x.name).join(", ") || "none") + ".");
-      return target(v);
-    });
+    if (Array.isArray(want)) {
+      if (!want.length) fail("Choose at least one assembly variant or the base design.");
+      return want.map(name => {
+        const v = variantByName(project, name);
+        if (!v && name && String(name).toLowerCase() !== "base")
+          fail("There is no assembly variant called " + name + ". Variants: " + (all.map(x => x.name).join(", ") || "none") + ".");
+        return target(v);
+      });
+    }
     if (!all.length) return [{ref: undefined, key: "", name: ""}];
     if (want === "base") return [target(null)];
     if (want === "all") return [target(null), ...all.map(target)];
@@ -210,6 +213,7 @@ globalThis.WaffleRelease = (() => {
   function bomCheck(project, set, tgts) {
     const B = globalThis.WaffleBOM;
     if (!B) return check("bom", "BOM completeness", "skip", "The bill of materials module is not loaded.");
+    if (!tgts.length) return check("bom", "BOM completeness", "skip", "Choose an assembly variant first.");
     const vendor = set?.package?.mode === "vendor" ? set.package.vendor : null, items = [];
     let lines = 0, missing = 0, dup = 0, mismatch = 0, lcsc = 0;
     for (const t of tgts) {
@@ -233,10 +237,8 @@ globalThis.WaffleRelease = (() => {
     return check("bom", "BOM completeness", dup ? "fail" : parts.length ? "warn" : "pass", parts.length ? parts.join(", ") + " (" + plural(lines, "fitted line") + ")." : "Every fitted line has a part number (" + plural(lines, "line") + ").", items,
       {action: "bom", label: "Open BOM"});
   }
-  function variantCheck(project, set, choice) {
+  function variantCheck(project, tgts) {
     const all = variantList(project);
-    let tgts;
-    try { tgts = targets(project, set, choice); } catch (e) { return check("variants", "Assembly variants", "fail", e.message, [], {action: "variants", label: "Open variants"}); }
     if (!all.length) return check("variants", "Assembly variants", "skip", "The project has no assembly variants.");
     const keys = new Set(), defs = new Set(project.library.map(d => d.id)), items = [];
     for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part") keys.add(i.link || i.id);
@@ -291,14 +293,18 @@ globalThis.WaffleRelease = (() => {
   const GATE_LABEL = {drc: "Design rules (DRC)", erc: "Electrical rules (ERC)", bom: "BOM completeness", variants: "Assembly variants", git: "Saved and committed", dfm: "Manufacturability (DFM)" /* fab-presets */, placeholders: "Placeholders resolved"};
   function preflight(project, ref, opts = {}) {
     const set = J().resolve(project, ref, opts), off = set.gates || {}, choice = opts.variants ?? set.variants;
-    let tgts;
-    try { tgts = targets(project, set, choice); } catch { tgts = [{ref: undefined, key: "", name: ""}]; }
+    // A missing assembly is a selection error even if the optional variant checks are off.
+    let tgts = [], selectionError;
+    try { tgts = targets(project, set, choice); }
+    catch (e) {
+      selectionError = {...check("variants", GATE_LABEL.variants, "fail", e.message, [], {action: "variants", label: "Open variants"}), overridable: false};
+    }
     const run = (id, fn) => {
       if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
       try { return fn(); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
     const checks = [run("drc", () => drcCheck(project, set)), run("erc", () => ercCheck(project, opts.calculationSnapshot)), run("bom", () => bomCheck(project, set, tgts)),
-      run("variants", () => variantCheck(project, set, choice)), run("placeholders", () => placeholderCheck(project, set)), run("git", () => gitCheck(opts)),
+      selectionError || run("variants", () => variantCheck(project, tgts)), run("placeholders", () => placeholderCheck(project, set)), run("git", () => gitCheck(opts)),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
       ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
     return {checks, ok: !checks.some(c => c.status === "fail"), targets: tgts};
@@ -314,7 +320,12 @@ globalThis.WaffleRelease = (() => {
   // Failed checks that no override (with a reason) covers.
   function blocking(checks, overrides = []) {
     const ok = new Set(overrides.filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => o.check));
-    return checks.filter(c => c.status === "fail" && !ok.has(c.id));
+    return checks.filter(c => c.status === "fail" && (c.overridable === false || !ok.has(c.id)));
+  }
+
+  function blockingMessage(blocked) {
+    const required = blocked.find(c => c.overridable === false);
+    return required ? required.summary : "Fix or give a reason for " + blocked.map(c => c.label).join(", ") + ".";
   }
 
   // ---------------------------------------------------------------- generating
@@ -581,6 +592,8 @@ globalThis.WaffleRelease = (() => {
     const pf = opts.preflight || preflight(project, base, opts), overrides = (opts.overrides || []).filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
     const blocked = blocking(pf.checks, overrides);
     if (str(opts.toolVersion) && /^[\w.+-]{1,40}$/.test(opts.toolVersion)) hostVersion = opts.toolVersion;
+    const required = blocked.find(c => c.overridable === false);
+    if (required) fail(required.summary);
     if (blocked.length && opts.force !== true) fail("Pre-flight failed: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + " Fix it, or override it with a reason.");
     const tgts = targets(project, base, opts.variants ?? base.variants), named = variantList(project).length > 0;
     const revision = revisionOf(project, base, opts), designH = designHash(project), rulesH = rulesHash(project, boardOf(project, base));
@@ -752,5 +765,5 @@ globalThis.WaffleRelease = (() => {
   }
 
   return Object.freeze({VERSION, WORKER_KINDS, WORKER_GLOBALS, canon, slices, designHash, rulesHash, stableHash, inputHash, createCache, targets, revisionOf, packageName,
-    preflight, preflightAsync, blocking, generate, workerPool, release, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
+    preflight, preflightAsync, blocking, blockingMessage, generate, workerPool, release, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

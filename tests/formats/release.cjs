@@ -68,8 +68,14 @@ require("../support/async-suite.cjs")(async () => {
     p.variants = p.variants.filter(v => v.id !== lite.id);
     for (const remaining of [p.variants, []]) {
       p.variants = remaining;
-      assert.equal(R.preflight(p, job).checks.find(c => c.id === "variants").status, "fail");
-      assert.throws(() => R.releaseSync(p, job, {date}), /no assembly variant called Lite/i);
+      const overrides = [{check: "variants", reason: "Reviewed"}];
+      const pre = R.preflight(p, {...job, gates: {variants: false}});
+      assert.deepEqual(pre.targets, []);
+      assert.equal(pre.ok, false);
+      const blocked = R.blocking(pre.checks, overrides);
+      assert.ok(blocked.some(c => c.id === "variants"));
+      assert.match(R.blockingMessage(blocked), /no assembly variant called Lite/i);
+      assert.throws(() => R.releaseSync(p, job, {date, overrides}), /no assembly variant called Lite/i);
     }
   }
 

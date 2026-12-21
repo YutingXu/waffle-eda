@@ -152,6 +152,8 @@ require("../support/async-suite.cjs")(async () => {
     if (!release) p.documents[0].name = "Unsaved edits";
     const unbound = clone(p);
     assert.throws(() => M.fromEditor(p), /original project ID/);
+    const rebound = {...p, id: Waffle.id()};
+    assert.throws(() => P.applyChecked(p, P.build(p, rebound).proposal, {validate: Waffle.validate}), /project ID/);
     if (!release) {
       assert.throws(() => RV.freeze(p), /project ID is missing/);
       assert.throws(() => RV.freezeEntry(p, entry), /project ID is missing/);

@@ -355,7 +355,7 @@ globalThis.WaffleRevisionsUI = (() => {
         state.append(statusBadge(ck.status === "pass" ? "Passed" : ck.status === "fail" ? "Failed" : ck.status === "warn" ? "Warning" : "Skipped", ck.status));
         tr.append(state, label, sum);
         tb.append(tr);
-        if (ck.status !== "fail") continue;
+        if (ck.status !== "fail" || ck.overridable === false) continue;
         const why = K.field({value: rel.overrides[ck.id] || "", label: "Reason to release despite " + ck.label, placeholder: "Reason to release anyway (recorded)"});
         why.oninput = () => { rel.overrides[ck.id] = why.value; };
         const reason = K.el("tr"), cell = K.el("td");
@@ -401,7 +401,7 @@ globalThis.WaffleRevisionsUI = (() => {
         report(T("revisions.checks_stale"), true); paint(); return;
       }
       const blocking = Release.blocking(rel.checks || [], overrides);
-      if (blocking.length) { report("Fix or give a reason for: " + blocking.map(x => x.label).join(", ") + ".", true); return; }
+      if (blocking.length) { report(Release.blockingMessage(blocking), true); return; }
       if (reviewPending()) { report(T("revisions.review_first"), true); return; }
       rel.busy = true; paint();
       const p = c.live(), stamp = host?.revision?.(), date = new Date(), folder = R.outputsFolder(p, letter);
