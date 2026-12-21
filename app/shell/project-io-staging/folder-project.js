@@ -795,13 +795,21 @@ globalThis.WaffleFolderProject = (() => {
       if ([...staged.values()].some(asset => asset.assetToken === assetToken)) return;
       return host.folderDropAsset?.({grant,assetToken});
     }
+    // A parked draft may have the same document IDs as the saved design.
+    function savedReview() {
+      const identity = draftIdentity();
+      return () => !closed && !switchedAway && !unsavedHere() && draftMatches(identity,project);
+    }
     async function discardDocument(id,apply) {
+      const current = savedReview();
       await writeQueue;
+      if (!current()) return null;
       const edits = dirty.get(id);
       if (!edits) return true;
       const changed = conflicts.get(id);
       if (changed?.disk) return resolveConflict(id,"disk");
       const result = await worker.run("savedOwner",{id});
+      if (!current()) return null;
       if (dirty.get(id) !== edits) throw Error("This document changed during review.");
       if (!result || !apply(result.owner)) return false;
       dirty.delete(id);
@@ -959,7 +967,7 @@ globalThis.WaffleFolderProject = (() => {
       const chunks = sharedEdit && unsavedChunks();
       const settings = sharedEdit && {seq:sharedEdit.seq,value:chunks ? {...sharedEdit.value,revisionStore:chunks} : sharedEdit.value,baseHash:manifestHash};
       const attachments = [...staged.values()], base = manifestHash;
-      const identity = {projectId:project.id,workingId:project.revision?.id ?? null,workingStatus:project.revision?.status ?? null};
+      const identity = draftIdentity();
       return {...identity,rows,settings,attachments,covered:(id,seq) => savedSequences.get(id) >= seq,
         current:() => !closed && draftMatches(identity,project) && base === manifestHash && rows.every(r => hashOf(r.id) === r.baseHash)};
     }
@@ -1007,6 +1015,9 @@ globalThis.WaffleFolderProject = (() => {
     }
     // Explicit null means an unversioned design. Older records without an
     // identity are still recoverable as separate copies, even for equal bytes.
+    function draftIdentity() {
+      return {projectId:project.id,workingId:project.revision?.id ?? null,workingStatus:project.revision?.status ?? null};
+    }
     function draftMatches(head,source) {
       return head.projectId === source.id && head.workingId === (source.revision?.id ?? null) &&
         head.workingStatus === (source.revision?.status ?? null);
@@ -1536,15 +1547,29 @@ globalThis.WaffleFolderProject = (() => {
         conflicts.delete(id); saved.delete(id); acknowledgedHashes.delete(id); forget.push(id);
         if (!row) { outcome.removed.push(prior.name); continue; }
         if (design) dirty.set(id,{...row, owner:JSON.parse(JSON.stringify(owners.get(id))), name:owners.get(id).name, tableCells:new Map()});
-        outcome.edited.push({id, name:prior.name});
+        outcome.edited.push(removalNotice(id,prior.name));
       }
       await Promise.all([forget.length && worker.run("forget",{ids:forget}), gone.length && drop(gone)]);
     }
-    // Removed outside with unsaved edits and not yet saved back: a design document leaves the project, a
-    // library member's edits are dropped and it stays live, marked missing.
-    async function discardRemoved(ids) {
+    // Keep the displayed notice tied to this session, draft and edit. A newer
+    // edit to the same owner needs a fresh question, a replacement gets none.
+    const removals = new WeakMap();
+    function removalNotice(id,name) {
+      const notice = Object.freeze({id,name});
+      removals.set(notice,{current:savedReview(),row:dirty.get(id)});
+      return notice;
+    }
+    function reviewRemoved(notice) {
+      const review = removals.get(notice);
+      if (!review?.current()) return null;
+      const {id} = notice, row = dirty.get(id), ref = member(id);
+      if (!row?.owner || row.deleted || row.owner !== review.row.owner || ref && !ref.unlisted) return null;
+      return row === review.row ? notice : removalNotice(id,row.name || notice.name);
+    }
+    async function discardRemoved(notices, current) {
       await writeQueue;
-      const removed = ids.filter(id => dirty.get(id)?.owner && (!member(id) || member(id).unlisted));
+      if (current && !current() || notices.some(n => reviewRemoved(n) !== n)) return null;
+      const removed = notices.map(n => n.id);
       const design = removed.filter(id => !member(id));
       for (const id of removed) dirty.delete(id);
       if (design.length) {
@@ -1997,10 +2022,10 @@ globalThis.WaffleFolderProject = (() => {
       });
     }
     async function resolveConflict(id, choice) {
-      const conflict = conflicts.get(id), row = dirty.get(id);
+      const conflict = conflicts.get(id), row = dirty.get(id), current = savedReview();
       if (!conflict?.disk) throw Error("Locate the missing document or save a copy before changing it.");
       const checkReview = () => {
-        if (closed || unsavedHere() || dirty.get(id) !== row || conflicts.get(id) !== conflict) throw Error("This document changed during review. Open the comparison again.");
+        if (!current() || dirty.get(id) !== row || conflicts.get(id) !== conflict) throw Error("This document changed during review. Open the comparison again.");
       };
       await latestRead; await writeQueue;
       checkReview();
@@ -2106,13 +2131,19 @@ globalThis.WaffleFolderProject = (() => {
     }
     // The saved bytes of the documents with no unsaved edit: a revision's snapshot takes them as they are (revision-store.js).
     async function savedOwners() {
-      const ids = project.documents.map(d => d.id).filter(id => !dirty.has(id) && saved.has(id));
-      if (!ids.length) return new Map();
-      return new Map(Object.entries(await worker.run("savedOwners",{ids})));
+      const current = savedReview();
+      if (!current()) return new Map();
+      const base = new Map();
+      for (const {id} of project.documents) if (!dirty.has(id) && saved.has(id)) base.set(id,saved.get(id));
+      if (!base.size) return new Map();
+      const owners = await worker.run("savedOwners",{ids:[...base.keys()]});
+      // An edit, save or outside read can replace one owner within the same draft.
+      if (!current()) return new Map();
+      return new Map(Object.entries(owners).filter(([id]) => !dirty.has(id) && saved.get(id) === base.get(id)));
     }
     const api = {ensureDocument,activate,focus,presented,record,save,downloadSaved,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,revisionStore,savedOwners,designFiles,
       savedRevisions:() => clone(savedRevisions),
-      importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
+      importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,reviewRemoved,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,
       flushDrafts:({required = false} = {}) => required ? drafts?.checkpoint() ??

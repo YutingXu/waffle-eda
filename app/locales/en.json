@@ -4705,6 +4705,7 @@
   "tabs.lost_one": "Your changes to “{name}” are lost if you close it without saving.",
   "tabs.none_saved": "Every open document has unsaved changes.",
   "tabs.one_file": "Saving writes the project file, with the changes in every document.",
+  "tabs.other_revision": "The saved copy belongs to another revision. Your edits are still open.",
   "themes.a_self_contained_waffle_theme_json_file": "A self-contained Waffle theme JSON file",
   "themes.a_soft_low_glare_light_theme_warm_grey_surfaces": "A soft, low-glare light theme: warm grey surfaces instead of white.",
   "themes.a_waffle_theme_json_or_a_vs_code_colour_theme": "A Waffle theme (.json) or a VS Code colour theme",

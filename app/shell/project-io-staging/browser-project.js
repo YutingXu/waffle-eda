@@ -53,7 +53,7 @@ globalThis.WaffleBrowserProject = (() => {
         check(token);
         const lease = String(++sequence);
         leases.set(lease,files);
-        return {lease};
+        return {lease,manifestHash:files.get(manifest)?.sha256};
       },
       folderRelease({grant:token,lease}) { if (token === grant) leases.delete(lease); },
       folderRead({grant:token,lease,paths}) {

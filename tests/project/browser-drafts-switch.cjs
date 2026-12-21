@@ -120,6 +120,54 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await partX((await open(manifest)).page), x);
       assert.deepEqual(errors, []);
     }
+    // A confirmed Git merge can cross the checkpoint lock created by its own release.
+    {
+      const {manifest} = project("merge-release");
+      const {page, errors} = await open(manifest, undefined, false);
+      await page.evaluate(async () => {
+        const h = WaffleNavHost, p = h.project(), folder = h.folderProject();
+        const merge = await WaffleLazy.need("WaffleMergeUI"), store = await WaffleLazy.need("WaffleRevisionStore");
+        const base = Waffle.clone(p), theirs = Waffle.clone(p);
+        store.freeze(theirs, {files: await folder.designFiles()});
+        await merge.open(h, {base, ours:base, theirs, folder, active:() => h.project() === p, verifyStages() {}});
+      });
+      const dialog = page.getByRole("dialog", {name:/^Merge result/});
+      await dialog.getByRole("button", {name:"Apply to editor", exact:true}).click();
+      await page.getByRole("button", {name:"Apply merge", exact:true}).click({timeout:5000});
+      await dialog.waitFor({state:"detached", timeout:5000}).catch(async e => { throw Error(await status(page) + " / " + e.message); });
+      assert.equal(await page.evaluate(() => WaffleRevisionRecord.locked(WaffleNavHost.project())), true);
+      await saveAll(page);
+      assert.deepEqual(errors, []);
+    }
+
+    // The saved document ID still exists after switching drafts, but the
+    // version on disk belongs to B. Closing A must never import B's edits.
+    {
+      const {manifest} = project("discard"), {page, errors} = await open(manifest);
+      const original = await page.evaluate(async () => {
+        await WaffleLazy.need("WaffleDocTabs");
+        const h = WaffleNavHost;
+        await WaffleRevisionsUI.newFrom({}, null);
+        await WaffleRevisionsUI.newFrom({}, null);
+        const doc = h.doc(), name = doc.name;
+        h.edit(() => { doc.name = "Only B"; }, "Rename", [{doc, fields:["name"]}]);
+        return {id:doc.id, name};
+      });
+      await saveAll(page);
+      await page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "A"));
+      assert.equal(await open_(page), "A");
+      const closing = page.evaluate(id => WaffleDocTabs.run(WaffleNavHost, "close", {id}), original.id);
+      await page.getByRole("button", {name:"Don’t save", exact:true}).click();
+      assert.equal(await closing, false);
+      await saveAll(page);
+      for (const [letter, name] of [["B", "Only B"], ["A", original.name]]) {
+        await page.evaluate(key => WaffleRevisionsUI.switchDraft({}, key), letter);
+        assert.equal(await open_(page), letter);
+        assert.equal(await page.evaluate(id => WaffleNavHost.docById(id).name, original.id), name);
+      }
+      assert.deepEqual(errors, []);
+    }
+
     // ------------------------------------------------- one window: switching, release state, labels, focus, notes
     {
       const {manifest} = project("one");
