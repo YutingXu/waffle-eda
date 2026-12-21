@@ -215,6 +215,37 @@ async function recoverReleasedDraft(letter,expected,issued) {
     }
   } finally { for (const session of [writer,reader,released]) await session.close(); }
 }
+// A private draft written while Don't Save takes a document's edits back keeps none of them.
+async function discardDuringDraft() {
+  for (const m of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","folder-project"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const design=Waffle.project("Private discard"), store=shelf(), board=design.documents.find(d=>d.kind==="pcb");
+  const model=WaffleFormat2Model.fromEditor(design,{entryDocument:board.id});
+  const folder=WaffleBrowserProject.create(model.manifestPath,new Map(model.files.map(row=>[row.path,WaffleFormat2.serialize(row.file)])),{temporary:false});
+  const engine=WaffleFolderProjectEngine.create();
+  let duringSnapshot;
+  const session=await WaffleFolderProject.open({...folder,draftScope:"discard during draft"},{host:folder.host,draftStore:store,
+    workerFactory:()=>({async run(op,args,read,readBatch) {
+      const result=await engine.run({op,...args,read,readBatch});
+      if (op==="draftOwners" && duringSnapshot) { const run=duringSnapshot; duringSnapshot=null; await run(); }
+      return result;
+    },close(){}})});
+  try {
+    const live=session.project.documents.find(d=>d.id===board.id);
+    const item={id:"discarded",kind:"track",points:[[0,0],[5,0]],width:.2,layer:"Top",net:""};
+    live.items.push(item);
+    session.record([{id:board.id,kind:"pcb",put:[item]}]);
+    duringSnapshot=async () => assert.equal(await session.discardDocument(board.id,() => {
+      live.items.splice(live.items.indexOf(item),1);
+      session.record([{id:board.id,kind:"pcb",remove:[item.id]}]);
+      return true;
+    }),true);
+    await session.flushDrafts({required:true});
+    assert.equal(duringSnapshot,null);
+    assert.ok(!session.dirty);
+    assert.deepEqual([...store.data.values()].flatMap(entry=>[...entry.members.keys()]),[],"the private draft keeps no discarded edit");
+  } finally { await session.close(); }
+}
 async function main() {
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const recording = WaffleDiagnostics.startPerformance();
@@ -323,6 +354,7 @@ async function main() {
   await recoverReleasedDraft("A","E","D");
   await recoverReleasedDraft("REV-9999","A");
   await recoverReleasedDraft("99999999","A");
+  await discardDuringDraft();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
 module.exports = {shelf};

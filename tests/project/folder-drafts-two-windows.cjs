@@ -514,6 +514,79 @@ async function scenarios() {
     assert.ok(!session.modified(board.id) && !tagsOf(p).size);
     await one.session.close();
   }
+  // Don't Save and Save keep their order. A save started while the discard reads the saved owner writes the other
+  // edits and none of the discarded ones; a discard behind a save of its edits refuses, and the edits stay saved.
+  {
+    const storage = await folder(), w = await window_(storage,"1"), {session, before} = w, p = session.project;
+    const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
+    const run = {tags:0,origin:new Map(),step:0};
+    // (The editor's Don't Save puts the saved owner back with one edit, which the session records.)
+    const putBack = owner => { edit(w,q => Object.assign(q.documents.find(d => d.id === board.id),clone(owner))); return true; };
+    await OPS.edit(w,0,run);
+    edit(w,() => { sheet.name = "Saved sheet"; });
+    let saving;
+    before.set("reply:savedOwner",() => { saving = session.save({all:true}); });
+    assert.equal(await session.discardDocument(board.id,putBack),true);
+    await saving;
+    assert.ok(!session.dirty && !tagsOf(p).size);
+    let disk = (await window_(storage,"2")).session.project;
+    assert.deepEqual([...tagsOf(disk)],[],"the folder holds none of the discarded edits");
+    assert.equal(disk.documents.find(d => d.id === sheet.id).name,"Saved sheet");
+    await OPS.edit(w,0,run);
+    saving = session.save({all:true});
+    await assert.rejects(session.discardDocument(board.id,() => assert.fail("a discard behind a save of its edits")),/changed during review/);
+    await saving;
+    assert.ok(!session.dirty && tagsOf(p).has("tag-1-2"));
+    disk = (await window_(storage,"3")).session.project;
+    assert.deepEqual([...tagsOf(disk)],["tag-1-2"]);
+    await session.close();
+  }
+  // Discarding a document removed outside Waffle and a Save started at the same time: the save writes none of it back.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const {session} = two, p = session.project, sheet = p.documents.find(d => d.kind === "schematic"), notices = [];
+    session.on((event,detail) => { if (event === "outside") notices.push(...detail.edited); });
+    edit(two,() => { sheet.name = "Discarded name"; });
+    edit(one,q => { q.documents = q.documents.filter(d => d.id !== sheet.id); });
+    await save(one); await OPS.deliver(two);
+    assert.equal(notices.length,1);
+    const discarding = session.discardRemoved(notices), saving = session.save({all:true});
+    assert.equal(await discarding,1);
+    await saving;
+    assert.ok(!session.dirty && !p.documents.some(d => d.id === sheet.id));
+    assert.ok(!(await window_(storage,"3")).session.project.documents.some(d => d.id === sheet.id),"the discarded document stays out of the folder");
+    await session.close();
+  }
+  // A library definition removed outside Waffle with edits here: Discard puts its saved owner back, and it stays out of
+  // the folder. A later edit writes it back with that edit only.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    const lib = {id:"def",name:"Test land",footprint:{name:"Test land",shapes:[],
+      pads:[{kind:"pad",number:"1",shape:"round",x:0,y:0,w:1,h:1,layer:"Top"}]}};
+    one.session.project.library.push(lib);
+    one.session.record([{id:lib.id,kind:"library",owner:lib,name:lib.name}]);
+    await save(one);
+    const two = await window_(storage,"2"), {session} = two, p = session.project, notices = [];
+    session.on((event,detail) => { if (event === "outside") notices.push(...detail.edited); });
+    const pad = () => p.library.find(d => d.id === lib.id).footprint.pads[0];
+    pad().w = 2;
+    session.record([{id:lib.id,kind:"library",owner:p.library.find(d => d.id === lib.id),name:lib.name}]);
+    one.session.project.library.splice(one.session.project.library.indexOf(lib),1);
+    one.session.record([{id:lib.id,kind:"library",deleted:true}]);
+    await save(one); await OPS.deliver(two);
+    assert.equal(notices.length,1);
+    assert.equal(await session.discardRemoved(notices),1);
+    assert.deepEqual([pad().w,session.modified(lib.id),session.dirty],[1,false,false],"the definition is back to its saved owner");
+    assert.ok(session.getDocumentRef(lib.id).unlisted);
+    await save(two);
+    assert.ok(!(await window_(storage,"3")).session.project.library.some(d => d.id === lib.id),"a save does not write it back");
+    pad().h = 3;
+    session.record([{id:lib.id,kind:"library",owner:p.library.find(d => d.id === lib.id),name:lib.name}]);
+    await save(two);
+    const written = (await window_(storage,"4")).session.project.library.find(d => d.id === lib.id).footprint.pads[0];
+    assert.deepEqual([written.w,written.h],[1,3]);
+    await session.close();
+  }
   // Even a window opened before the first draft must follow it before reading its board.
   {
     const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
@@ -609,8 +682,13 @@ async function scenarios() {
     const two = await window_(storage,"2"), session = two.session;
     const {id} = session.project.documents.find(d => d.kind === "pcb");
     await OPS.edit(two,0,run); await OPS.edit(one,0,run); await save(one);
-    two.before.set("savedOwner",() => OPS.deliver(two));
-    await assert.rejects(session.discardDocument(id,() => assert.fail("stale discard")),/changed during review/);
+    // (A read requested during the discard waits for it in the write queue: this one was already reading.)
+    let reading, discarding;
+    two.before.set("owner",() => { discarding = session.discardDocument(id,() => assert.fail("stale discard")); });
+    two.before.set("savedOwner",() => reading);
+    reading = session.synchronize([],true);
+    await reading;
+    await assert.rejects(discarding,/changed during review/);
     assert.ok(session.dirty && session.conflicts.has(id));
     assert.ok(restore(one,one.undo,one.redo)); await save(one);
     if (watcher) await OPS.deliver(two);
