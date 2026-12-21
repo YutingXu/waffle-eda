@@ -227,15 +227,15 @@ ADAPTERS = {
     "QT03": adapter_sites("sampleHistoryScroll", r'\bsamples\.push\s*\(\s*stamp\s*-\s*last\s*\)',
         """tests/history/browser-butter-history.cjs tests/history/browser-project-history.js"""),
     "UI01": adapter_sites("WaffleUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
-        """app/packages/drc/constraints-view.js app/packages/drc/rules.js app/shell/prefs-theme-i18n/prefs.js
+        """app/packages/drc/constraints-view.js app/packages/drc/rules-editor.js app/shell/prefs-theme-i18n/prefs.js
            app/packages/editor-tools/signals-panel.js app/shell/workbench/start-page.js
-           app/packages/onboarding-compat/vscode-keys.js app/packages/bom/bom.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js
+           app/packages/onboarding-compat/vscode-keys.js app/packages/bom/bom-ui.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js
            app/packages/review/review-comments.js
-           app/packages/calculations/calculation-sheet.js app/packages/eco-netlist/eco.js"""),
+           app/packages/calculations/calculation-sheet.js app/packages/eco-netlist/eco-view.js"""),
     "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',
         """app/packages/pdn/pdn-view.js app/packages/si/si.js app/packages/thermal/thermal-view.js
            app/shell/workbench/start-page.js app/packages/onboarding-compat/welcome.js
-           app/shell/project-io-staging/release-ui.js app/packages/pcb-editing/board-shape-ui.js app/packages/pcb-stackup/stackup.js"""),
+           app/shell/project-io-staging/release-ui.js app/packages/pcb-editing/board-shape-ui.js app/packages/pcb-stackup/stackup-ui.js"""),
 }
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))

@@ -1718,10 +1718,10 @@ extension Desktop {
     func reviewEditorDraft(_ kind: String) async -> Bool {
         let name = kind == "Rules" ? "Rules and constraints" : "Unsaved " + kind
         let draft = await js("""
-            await WaffleLazy.need(["WaffleLibrary", "WaffleDocViews", "WaffleDocTabs", "WaffleRules"]);
+            await WaffleLazy.need(["WaffleLibrary", "WaffleDocViews", "WaffleDocTabs", "WaffleRulesEditor"]);
             const h = WaffleNavHost, project = h.project();
             if (kind === "Rules") {
-                window.quitTab = await WaffleRules.open({project, doc:h.doc(), defs:h.defs(), info:h.info, edit:h.edit, section:"checks"});
+                window.quitTab = await WaffleRulesEditor.open({project, doc:h.doc(), defs:h.defs(), info:h.info, edit:h.edit, section:"checks"});
                 quitTab.querySelector(".rules-checks-table input:not([disabled])").click();
             } else {
                 const ed = window["Waffle" + kind + "Editor"].open({asTab:true, library:project.library});

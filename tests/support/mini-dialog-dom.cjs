@@ -2,7 +2,7 @@
 // A small DOM for node tests that drive a builder dialog's own code (the Layer stack manager): elements that keep
 // their children, classes and attributes, the UI kit loaded against them, and a WaffleShell.dialog that lays out the
 // toolbar, the body and one button per action (its click runs the action). Restores the globals it replaced.
-//   await withMiniDialogDom(async () => { const d = await WaffleStackup.open(ctx); d.findAll(pred); … });
+//   await withMiniDialogDom(async () => { const d = await WaffleStackupUI.open(ctx); d.findAll(pred); … });
 const {appFile} = require("./app-source-paths.cjs");
 
 function miniEl(tag) {

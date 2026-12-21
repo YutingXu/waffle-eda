@@ -10354,7 +10354,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/eco-netlist/eco.js registerAction"
+    "packages/eco-netlist/eco-view.js registerAction"
    ],
    "status": "tool",
    "target": "update_pcb"

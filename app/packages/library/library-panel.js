@@ -1632,7 +1632,7 @@ globalThis.WaffleLibrary = (() => {
       return section;
     },
     // Host an editor in a shared WaffleDocViews editor tab (Design B) or fall back to ui.dialog.
-    // The tab holds a non-modal <dialog open>, as the Rules editor's tab does (rules.js), so code that looks
+    // The tab holds a non-modal <dialog open>, as the Rules editor's tab does (rules-editor.js), so code that looks
     // for the open library dialog (the canvas input, the palette, the camera) finds it.
     editorSurface(title, cls = "", {tabId, icon = "book", hostTab = false} = {}) {
       if (!hostTab || !globalThis.WaffleDocViews) return ui.dialog(title, cls);

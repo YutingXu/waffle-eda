@@ -50,7 +50,7 @@ async function delayedReports(page) {
       const run = async change => {
         let live = structuredClone(p), exports = 0, prints = 0, revision = 0, authored = 0;
         globalThis.WaffleLazy = {...lazy, need:async name => name === "WafflePrintReport" ? {open:() => { prints++; }} : lazy.need(name)};
-        const d = WaffleBOM.open({project:live, currentProject:() => live, revision:() => revision, authoredRevision:() => authored,
+        const d = WaffleBOMUI.open({project:live, currentProject:() => live, revision:() => revision, authoredRevision:() => authored,
           edit(fn) { fn(); revision++; authored++; }, exportFile:async () => { exports++; return true; }});
         const click = label => [...d.querySelectorAll("button")].find(b => b.textContent === label).click();
         click("Find offers");

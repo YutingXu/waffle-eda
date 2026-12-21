@@ -18,7 +18,7 @@ async function stackupFieldSolver(browser) {
     // Open a clean 4-layer board with a 50 Ω single-ended and 90 Ω differential profile.
     await page.evaluate(async () => {
       for (const d of document.querySelectorAll("dialog[open]")) d.close();
-      await WaffleLazy.need("WaffleStackup");
+      await WaffleLazy.need("WaffleStackupUI");
       await WaffleLazy.need("WaffleImpedance");
       await WaffleLazy.need("WaffleRigidFlex");
       const H = WaffleNavHost;
@@ -40,7 +40,7 @@ async function stackupFieldSolver(browser) {
     // Open Layer Stack Manager on the Impedance tab.
     await page.evaluate(() => {
       const H = WaffleNavHost;
-      WaffleStackup.open({
+      WaffleStackupUI.open({
         doc: H.doc(),
         project: H.project(),
         defs: H.defs(),
