@@ -6891,7 +6891,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js button",
-    "packages/query/query.js registerAction",
+    "packages/query/query-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6910,7 +6910,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/query/query.js registerAction",
+    "packages/query/query-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",

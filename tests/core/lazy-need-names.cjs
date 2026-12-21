@@ -160,7 +160,7 @@ const SAFE = {
   "shell/project-io-staging/links-desktop.js|WaffleIntelUI": "registered by editor-command-host.js, which runs before this file",
   // Rules Editor's "Inspect in Query" runs only with Query on, and first awaits WaffleButterEditor, whose
   // editor-command-host.js registers WaffleIntelUI for each Butter feature that is on.
-  "packages/query/query.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
+  "packages/query/query-view.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
 };
 
 // Whether a call's name loads. x is the caller's place on the page, for a page script. A page

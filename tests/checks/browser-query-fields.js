@@ -41,7 +41,7 @@ async function main() {
       await page.evaluate(()=>WaffleNavHost.act("undo"));
       assert.equal(await page.evaluate(()=>WaffleNavHost.project().library.find(d=>d.id==="rdef").parameters.Ripple),10);
       await page.evaluate(async()=>{
-        await WaffleLazy.need("WaffleQuery");WaffleQuery.toggle(true);
+        await WaffleLazy.need("WaffleQueryView");WaffleQueryView.toggle(true);
         const input=document.querySelector(".query-input"),h=WaffleNavHost;
         const ui=WaffleQueryFieldUI.attach(input,{project:h.project,host:h});
         input.value="resistor where power < 1m";ui.update({hints:[{code:"inferred-unit",field:"power",unit:"W",span:[23,25]}]},{kind:"resistor"});

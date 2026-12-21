@@ -657,6 +657,7 @@ declare var WaffleQueryBuilder: WaffleGen<"WaffleQueryBuilder">; // app/packages
 declare var WaffleQueryPresentation: WaffleGen<"WaffleQueryPresentation">; // app/packages/query/query-presentation.js
 declare var WaffleQueryService: WaffleGen<"WaffleQueryService">; // app/butter-query-service.js
 declare var WaffleQueryUI: WaffleGen<"WaffleQueryUI">; // app/packages/query/query-ui.js
+declare var WaffleQueryView: WaffleGen<"WaffleQueryView">; // app/packages/query/query-view.js
 declare var WaffleResolvedLand: WaffleGen<"WaffleResolvedLand">; // app/packages/pcb-editing/pcb-appearance.js
 declare var WaffleRuleScopeDemand: WaffleGen<"WaffleRuleScopeDemand">; // app/kernel/records/rule-scope-demand.js
 declare var WaffleSameNetClearance: WaffleGen<"WaffleSameNetClearance">; // app/packages/drc/same-net-clearance.js

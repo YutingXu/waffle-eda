@@ -61,7 +61,7 @@ globalThis.WaffleContextMenu = (() => {
   const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Git (blame.js): who changed the object under the pointer, every change listed.
   const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
-  // Filter panel (query.js): the query that matches this object and objects like it.
+  // Filter panel (query-view.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
   const hitMeander = ctx => !!meanderIdOf(ctx);
@@ -299,15 +299,15 @@ globalThis.WaffleContextMenu = (() => {
   }
   async function filterByThis(ctx) {
     const L = globalThis.WaffleLazy;
-    if (!globalThis.WaffleQuery && L?.modules?.().includes("WaffleQuery")) await L.need("WaffleQuery");
+    if (!globalThis.WaffleQueryView && L?.modules?.().includes("WaffleQueryView")) await L.need("WaffleQueryView");
     if (!ctx.isCurrent()) return;
-    const Q = globalThis.WaffleQuery;
-    if (!Q?.fromItem) {ctx.host.act("query-panel"); return;}
+    const Q = globalThis.WaffleQuery, V = globalThis.WaffleQueryView;
+    if (!Q?.fromItem || !V) {ctx.host.act("query-panel"); return;}
     const project=ctx.host.project();
     const text = Q.fromItem(ctx.doc, ctx.item, {project, defs:ctx.defs});
-    Q.toggle(true);
+    V.toggle(true);
     if (!text) return;
-    const r=await Q.applyIndexed(text);
+    const r=await V.applyIndexed(text);
     if (!ctx.isCurrent()) return;
     if (r?.ok) ctx.host.info(t("ctx.filter", {query:text}));
     else if(r) ctx.host.info(r.diagnostics[0]?.message || globalThis.WaffleDesignQuery.unavailable());

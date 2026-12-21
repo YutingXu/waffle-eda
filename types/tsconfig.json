@@ -158,6 +158,7 @@
     "../app/kernel/records/project-rules.js",
     "../app/kernel/transactions/proposal.js",
     "../app/packages/query/query.js",
+    "../app/packages/query/query-view.js",
     "../app/shell/project-io-staging/recover.js",
     "../app/packages/fab-outputs/release-worker.js",
     "../app/packages/review/revision-geometry.js",

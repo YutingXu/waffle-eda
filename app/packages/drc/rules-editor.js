@@ -36,7 +36,7 @@ globalThis.WaffleRulesEditor = (() => {
   function open(ctx) {
     if(ctx.isCurrent?.()===false)return null;
     const lazy=globalThis.WaffleLazy;
-    if(!globalThis.WaffleQuery && lazy?.modules?.().includes("WaffleQuery"))return lazy.need("WaffleQuery").then(()=>open(ctx),e=>ctx.info?.(e.message));
+    if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx),e=>ctx.info?.(e.message));
     if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx),e=>ctx.info?.(e.message));
     const K=globalThis.WaffleUIKit;
     const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
@@ -562,7 +562,7 @@ globalThis.WaffleRulesEditor = (() => {
           polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
         };
       };
-      const ctrl=globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs,working,entities:scopeEntities,host:globalThis.WaffleNavHost,legend});
+      const ctrl=globalThis.WaffleQueryView?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs,working,entities:scopeEntities,host:globalThis.WaffleNavHost,legend});
       if(ctrl)scopeControllers.push(ctrl);
       fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
     }
