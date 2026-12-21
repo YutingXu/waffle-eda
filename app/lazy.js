@@ -215,7 +215,9 @@ globalThis.WaffleLazy = (() => {
     // engines plus large dialogs. Eager code only reaches them through optional lookups, and they
     // are prefetched once a board layout is open (see BOARD below), so editing a board has them
     // a moment after first paint. Rules pulls the other three.
-    WaffleStackup: {scripts: ["packages/pcb-stackup/stackup.js"], css: ["packages/pcb-stackup/stackup.css"], deps: ["WaffleStackupMaterials", "WaffleImpedance"]},
+    WaffleStackup: {scripts: ["packages/pcb-stackup/stackup.js"], deps: ["WaffleStackupMaterials", "WaffleImpedance"]},
+    // The Layer Stack Manager dialog (stackup-ui.js) on the stack-up model.
+    WaffleStackupUI: {scripts: ["packages/pcb-stackup/stackup-ui.js"], css: ["packages/pcb-stackup/stackup.css"], deps: ["WaffleStackup"]},
     WaffleViaStack: {scripts: ["packages/pcb-stackup/viastack.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleStackup"]},
     WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], css: ["packages/pcb-pours/polygon-pour.css"], deps: ["WaffleGeometryCurves", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours", "WafflePourMarker"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
@@ -646,8 +648,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleMessages"], "messages");
   on(["WaffleChecks", "WaffleMessages"], "show-problems");
   on(["WaffleRules", "WaffleImpedance", "WaffleQuery"], "rules", "import-rules");
-  on(["WaffleStackup", "WaffleImpedance", "WaffleRigidFlex"], "stackup");
-  on(["WaffleAltiumStackup", "WaffleStackup", "WaffleImpedance", "WaffleRigidFlex"], "import-stackup");
+  on(["WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "stackup");
+  on(["WaffleAltiumStackup", "WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "import-stackup");
   on(["WaffleViaStack"], "viaStack", "viaTemplates");
   on(["WaffleComponentClasses"], "component-classes");
   on(["WaffleQuery"], "query-panel", "query-clear");

@@ -192,6 +192,7 @@
     "../app/kernel/model/spatial.js",
     "../app/shell/navigation/split-tabs.js",
     "../app/packages/pcb-stackup/stackup.js",
+    "../app/packages/pcb-stackup/stackup-ui.js",
     "../app/packages/mcad-dxf/step-import.js",
     "../app/shared/geometry-graphics/stroke-font.js",
     "../app/packages/library/symbol-editor.js",
