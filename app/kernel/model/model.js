@@ -1180,12 +1180,43 @@ globalThis.Waffle = (() => {
   const textMode = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : x?.alt == null ? null : x.alt ? 1 : 0;
   // The stored text of pin p: at its tip, in its gate and view, each text used once (pins stacked at one
   // tip, as Altium imports them, each keep their own): the one showing p's number, else one showing no number.
-  function pinTextFor(p, text, used) {
-    const m = textMode(p);
-    const at = text.filter(t => !used.has(t) && same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
+  // A text of no gate shows on every gate, as the sheet paints it; one of p's own gate comes first.
+  // byTip (optional, from pinTextByTip): the texts grouped by tip, so a large symbol is not searched per pin.
+  const pinTextByTip = text => { const m = new Map(); for (const t of text) { const k = pointKey(t.end); if (!m.has(k)) m.set(k, []); m.get(k).push(t); } return m; };
+  function pinTextFor(p, text, used, byTip) {
+    const m = textMode(p), part = p.part || 0;
+    const at = (byTip ? byTip.get(pointKey([p.x, p.y])) || [] : text).filter(t => !used.has(t) && same(t.end, [p.x, p.y]) && (!t.part || t.part === part) && (m == null || textMode(t) == null || textMode(t) === m));
+    at.sort((a, b) => Number((a.part || 0) !== part) - Number((b.part || 0) !== part));
     const t = at.find(x => x.number === String(p.number)) || at.find(x => !x.number) || at[0];
     if (t) used.add(t);
     return t;
+  }
+  // A symbol text shape that draws a pin's name or number: a KiCad import's names, the names Eagle and
+  // EasyEDA imports draw (pinNameText), an Altium import's fallback names, and the text of gated symbols
+  // saved before it moved into schDrawing. An exporter writes that text on the pin (pinTextShown), so it
+  // leaves these shapes out.
+  function isPinText(s) {
+    return s?.kind === "text" && !!(s.kicadPinName || s.pinNameText || s.schPaint?.pinNameFallback || s.pinArt);
+  }
+  // Whether an exporter writes each pin's name and number as shown: Map(pin -> {name, number}).
+  // The stored pin text decides, as on the sheet. A definition that stores none shows none, unless it
+  // was read from a file or draws its pin text as shapes: then the pins' own flags say what the original
+  // shows (hideName and hideNumber; showName and showDesignator from Altium). They also decide for
+  // hidden pins, which store no text (a writer leaves them out of whole-symbol choices), and for KiCad
+  // names still drawn as shapes.
+  function pinTextShown(def, pins) {
+    const text = shownPinText(def), shapes = def?.symbol?.shapes || [], used = new Set(), out = new Map(), byTip = pinTextByTip(text);
+    const original = !text.length && !!(def?.sourceName || def?.source?.file || shapes.some(isPinText));
+    const drawnNames = shapes.some(s => s.kicadPinName);
+    // Of pins stacked at one tip, those with a text of their own take it first.
+    const owns = p => (byTip.get(pointKey([p.x, p.y])) || []).some(t => same(t.end, [p.x, p.y]) && (t.number ? t.number === String(p.number) : t.name === p.name));
+    const own = new Set(pins.filter(owns));
+    for (const p of [...own, ...pins.filter(p => !own.has(p))]) {
+      const name = !p.hideName && p.showName !== false, number = !p.hideNumber && p.showDesignator !== false;
+      const t = original || p.hidden ? null : pinTextFor(p, text, used, byTip);
+      out.set(p, t === null ? {name, number} : {name: !!t?.name || drawnNames && name, number: !!t?.number});
+    }
+    return out;
   }
   function pins(item, def, kind) {
     const g = gate(geometries(def, kind, item), item, kind === "pcb" ? 1 : def);
@@ -2818,5 +2849,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(globalThis.WaffleNavHost?.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

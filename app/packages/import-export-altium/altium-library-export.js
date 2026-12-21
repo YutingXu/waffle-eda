@@ -410,7 +410,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
             ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)]]);
         }
         if (s.kind === "text" && s.text) {
-          if (s.schPaint?.pinNameFallback) return -1;
+          if (Atr.isPinText(s)) return -1;
           counts.shapes++;
           return owned(0, partId, mode, [["RECORD", 4], ...at("LOCATION", [s.x, s.y]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", clean(s.text)]]);
         }
@@ -422,6 +422,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const usedLeads = new Set(); // "mode:shapeIdx"
       const leadsAt = AR.pinLeads(shapes);
 
+      const pinText = Atr.pinTextShown(def, sym.pins || []);
       for (const [pinIdx, pin] of (sym.pins || []).entries()) {
         onFeature?.("Pin", "kept", (def.id || ref) + "/Pin[" + pinIdx + "] " + (pin.number || pin.id || ""));
         const pinPart = sym.parts > 1 ? (pin.part > 0 ? pin.part : 0) : 1;
@@ -465,7 +466,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           }
           const d = [hot[0] - body[0], hot[1] - body[1]];
           const rot = len ? (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 0 : 2) : (d[1] < 0 ? 1 : 3)) : 0;
-          const flags = rot | (pin.hidden ? 4 : 0) | (pin.showName === false ? 0 : 8) | (pin.showDesignator === false ? 0 : 16);
+          const flags = rot | (pin.hidden ? 4 : 0) | (pinText.get(pin).name ? 8 : 0) | (pinText.get(pin).number ? 16 : 0);
           const q = P(body);
           const xDxp = q[0] / DXP, yDxp = q[1] / DXP, lenDxp = len / DXP;
           const rxDxp = Math.round(xDxp), ryDxp = Math.round(yDxp), rlDxp = Math.round(lenDxp);
