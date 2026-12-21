@@ -5,21 +5,22 @@
 //   tool       a WaffleShell.openTool spec (written in the call or held in a variable) without isCurrent, the
 //              predicate the tool surface closes it on and its own writes check
 //              (WaffleProjectSession.command(host, {live: true}).isCurrent, or a capture).
-//   wait       an edit through the editor host (host, h, H, HOST, navHost, WaffleNavHost or any .host; .edit or
+//   wait       an edit through the editor host (host, h, H, HOST, navHost, editor, WaffleNavHost or any .host; .edit or
 //              .amend, ?. included) after an await or in a .then() callback, with no check of the kernel in between:
 //              the dialog, lazy load or pick it waited on may have outlived the draft it started on.
 //   identity   an edit through the editor host in a function that guards it by comparing .project() objects, and
 //              does not ask the kernel before the edit.
 // A check of the kernel is the result of a call, used in a condition or returned: of a name bound to
 // WaffleProjectSession.capture, hold, holdDraft or command (or of a function that returns such a check), of
-// isCurrent, of a method whose body checks, or of the editor's revision() compared with an earlier one (every edit
-// and draft switch moves it on). A call of a function that throws when its own check fails counts as it stands.
+// isCurrent, of a method whose body checks, or of the editor's revision() or authoredRevision() compared with an
+// earlier one (every edit and draft switch moves it on). A call of a function that throws when its check fails
+// (if (…check…) throw …) counts as it stands.
 // It counts only where it runs on the way to the edit: in the edit's own function or one around it. An edit inside
 // a command's whileCurrent(fn) is checked. The editor's command contexts (boardCommand, schCtx, workflowContext,
 // ctx.edit) are guarded where they are made (app/shell/workbench/editor.js), so an edit through them is not counted.
 // Not seen (a tokenizer cannot follow them): a wait in a helper with the edit in its caller; an edit aliased or
-// destructured (const {edit} = host); a dialog, worker or event callback that edits with no await before it; a
-// capture taken after the wait.
+// destructured (const {edit} = host), or handed to the awaited call itself; a dialog, worker or event callback that
+// edits with no await before it; a capture taken after the wait; an object comparison kept in a variable.
 // Cases that are right by design are in ALLOW, keyed by file, rule and function, with the reason; the rest are
 // counted per file and rule in guarded-edits-baseline.json, which may only shrink (tests/support/ratchet.cjs).
 const assert = require("node:assert/strict");
@@ -27,7 +28,7 @@ const path = require("node:path");
 const {scan, structure, appScripts, closure} = require("../support/app-scripts.cjs");
 const {settle, lower} = require("../support/ratchet.cjs");
 
-const HOST = /^(?:host|h|H|HOST|navHost|WaffleNavHost)$/, KERNEL = /^(?:capture|hold|holdDraft|command)$/;
+const HOST = /^(?:host|h|H|HOST|navHost|WaffleNavHost|editor)$/, KERNEL = /^(?:capture|hold|holdDraft|command)$/;
 const CONDITION = new Set(["if", "while", "return"]);
 const USES = new Set(["!", "&&", "||", "?", ":", "===", "!==", "==", "!=", "=>"]);
 // The cases of one script: [{line, rule, fn}], fn the name of the function the edit is in.
@@ -76,12 +77,13 @@ function cases(src) {
     } else if (I(j, "isCurrent")) {
       e = callEnd(j, j + 1);
       if (dot(j - 1) && I(j - 2)) a = j - 2;
-    } else if (I(j, "revision") && dot(j - 1) && I(j - 2)) {
+    } else if ((I(j, "revision") || I(j, "authoredRevision")) && dot(j - 1) && I(j - 2)) {
       e = callEnd(j, j + 1);
       return e > 0 && (P(j - 3, "!==") || P(j - 3, "===") || P(e + 1, "!==") || P(e + 1, "==="));
     }
     return e > 0 && used(a, e);
   };
+  const checked = (a, b, on) => { for (let j = a; j < b; j++) if (on(j) && checks(j)) return true; return false; };
   // A local function that checks the kernel is a check too (const stale = () => !held() || …), and so is what one
   // returns (let owner = capture(); const selected = target()).
   for (let grew = true; grew;) {
@@ -91,8 +93,14 @@ function cases(src) {
       if (names.has(m)) continue;
       for (let j = f.s; j <= f.e; j++) if (checks(j)) {
         names.add(m); grew = true;
-        for (let t = f.s; t <= f.e; t++) if (I(t, "throw") && fns[owner[t]] === f) { throwing.add(m); break; }
         break;
+      }
+      // if (…check…) throw …, or a call of such a function: the call stops its caller when the check fails.
+      for (let t = f.s; t <= f.e && !throwing.has(m); t++) {
+        if (fns[owner[t]] !== f) continue;
+        const calls = I(t) && throwing.has(tok[t].v) && !dot(t - 1) && callEnd(t, t + 1) > 0;
+        const c = I(t, "if") && P(t + 1, "(") ? match[t + 1] : -1, then = P(c + 1, "{") ? c + 2 : c + 1;
+        if (calls || c > 0 && I(then, "throw") && checked(t + 2, c, () => true)) { throwing.add(m); grew = true; }
       }
     }
     for (let j = 1; j < tok.length; j++) {
@@ -125,7 +133,7 @@ function cases(src) {
     let has = false;
     for (let j = o + 1; j < match[o]; j++) {
       if (match[j] > j && (P(j, "{") || P(j, "(") || P(j, "["))) j = match[j];
-      else if (I(j, "isCurrent") && (P(j + 1, ":") || P(j + 1, ",") || P(j + 1, "}"))) has = true;
+      else if (I(j, "isCurrent") && (P(j + 1, ":") && !I(j + 2, "undefined") || P(j + 1, ",") || P(j + 1, "}"))) has = true;
     }
     if (has) tools.push([o, match[o]]);
     else out.push({line: tok[k].line, rule: "tool", fn: name(chainOf(k))});
@@ -138,20 +146,20 @@ function cases(src) {
     const tool = tools.filter(([o, e]) => o < k && k < e).reduce((m, [o]) => Math.max(m, o), -1);
     const chain = chainOf(k).filter(x => fns[x].s > tool), fn = name(chainOf(k));
     if (chain.some(x => calledBy(fns[x]) === "whileCurrent")) continue;
-    const mine = new Set(chain), checked = (a, b) => { for (let j = a; j < b; j++) if ((owner[j] < 0 || mine.has(owner[j])) && checks(j)) return true; return false; };
+    const mine = new Set(chain), onPath = j => owner[j] < 0 || mine.has(owner[j]);
     for (const x of chain) {
       let last = calledBy(fns[x]) === "then" ? fns[x].s : -1;
       // An await of the call the edit is handed to (await repour(…, fn => host.edit(fn))) has not ended yet.
       for (let j = fns[x].s; j < k; j++) if (I(j, "await") && owner[j] === x && S.exprEnd(j + 1) < k) last = j;
       if (last < 0) continue;
-      if (!checked(last, k)) out.push({line: tok[k].line, rule: "wait", fn});
+      if (!checked(last, k, onPath)) out.push({line: tok[k].line, rule: "wait", fn});
       break;
     }
     const outer = chain.filter(x => fns[x].kind !== "immediate").pop();
     if (outer == null) continue;
     let compared = false;
     for (let j = fns[outer].s; j < k; j++) if (mine.has(owner[j]) && identity(j)) compared = true;
-    if (compared && !checked(fns[outer].s, k)) out.push({line: tok[k].line, rule: "identity", fn});
+    if (compared && !checked(fns[outer].s, k, onPath)) out.push({line: tok[k].line, rule: "identity", fn});
   }
   function chainOf(k) {
     const chain = [];
@@ -182,12 +190,13 @@ function cases(src) {
     // edit is handed to.
     ['function f(host) { need("K").then(() => host.edit(() => {})); }', ["wait"]],
     ['async function f(host) { await need("K"); host.edit?.(() => {}); host?.edit(() => {}); }', ["wait", "wait"]],
-    ['async function f(c) { await need("K"); c.host.edit(() => {}); G.WaffleNavHost.amend(() => {}); }', ["wait", "wait"]],
+    ['async function f(c, editor) { await need("K"); c.host.edit(() => {}); G.WaffleNavHost.amend(() => {}); editor.edit(() => {}); }', ["wait", "wait", "wait"]],
     ['async function f(host) { await repour(fn => host.edit(fn)); }', []],
     // A check is used, and runs on the way to the edit.
     ['async function f(host) { const cmd = WaffleProjectSession.command(host); await need("K"); cmd.isCurrent(); host.edit(() => {}); }', ["wait"]],
     ['async function f(host) { const held = WaffleProjectSession.capture(host); await need("K"); held; host.edit(() => {}); }', ["wait"]],
     ['async function f(h) { await need("K"); h.revision(); h.edit(() => {}); }', ["wait"]],
+    ['async function f(h) { const at = h.authoredRevision(); await need("K"); if (h.authoredRevision() !== at) return; h.edit(() => {}); }', []],
     ['async function f(host) { const held = WaffleProjectSession.capture(host); await need("K"); list.forEach(() => { if (!held()) return; }); host.edit(() => {}); }', ["wait"]],
     ['function f(host, project) { const held = WaffleProjectSession.capture(host); if (host.project() !== project) return; host.edit(() => {}); return held(); }', ["identity"]],
     ['async function f(host) { const cmd = WaffleProjectSession.command(host); await need("K"); cmd.whileCurrent(() => host.edit(() => {}))(); }', []],
@@ -198,6 +207,7 @@ function cases(src) {
     // A tool that passes isCurrent closes when its work is stale: its controls wait on nothing before the spec.
     ['async function f(host) { await need("K"); WaffleShell.openTool({id: "a", isCurrent, build() { button(() => host.edit(() => {})); }}); }', []],
     ['async function f(host) { await need("K"); const spec = {id: "a", build() { button(() => host.edit(() => {})); }}; WaffleShell.openTool(spec); }', ["tool", "wait"]],
+    ['WaffleShell.openTool({id: "a", isCurrent: undefined, build() {}});', ["tool"]],
   ];
   for (const [src, want] of each) assert.deepEqual(got(src), want, src);
 }
