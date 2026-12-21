@@ -232,7 +232,7 @@ require("../support/async-suite.cjs")(async () => {
   // two edits address the same chunks on every run.
   const p = A.validate(require("../support/native-cad.cjs").nativeCAD("sample-sensor"));
   assert.equal(RV.working(p), null);
-  assert.equal(RV.locked(p), false);
+  assert.equal(WaffleRevisionRecord.locked(p), false);
   assert.equal(RV.nextLetter(p), "A");
   assert.deepEqual(RV.fields(p), {});
   RV.start(p, {notes: "First board", date});
@@ -245,7 +245,7 @@ require("../support/async-suite.cjs")(async () => {
   const designBefore = A.clone(RV.frozenDesign(p, date));
   const a = RV.freeze(p, {date, time: date});
   assert.equal(a.letter, "A"); assert.equal(a.status, "released"); assert.equal(a.date, "2026-11-19");
-  assert.ok(RV.locked(p), "a released working revision is locked");
+  assert.ok(WaffleRevisionRecord.locked(p), "a released working revision is locked");
   assert.equal(p.revision.status, "released");
   assert.ok(/^[0-9a-f]{32}$/.test(a.root));
   RV.validate(p);
@@ -290,7 +290,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.throws(() => RV.newFrom(p, null, {letter: "A"}), /already exists/);
   const b = RV.newFrom(p, null, {notes: "Swap R2", date});
   assert.deepEqual({letter: b.letter, status: b.status, from: b.from}, {letter: "B", status: "draft", from: "A"});
-  assert.equal(RV.locked(p), false, "the next revision is editable");
+  assert.equal(WaffleRevisionRecord.locked(p), false, "the next revision is editable");
   const boardR2 = part(p.documents[1], "R2"), sheetR2 = part(p.documents[0], "R2");
   boardR2.x += 2.54;
   sheetR2.value = "4.7k";
@@ -560,6 +560,8 @@ require("../support/async-suite.cjs")(async () => {
     RV.checkChunks({[RV.chunkHash("v1")]: "v1"});
     // A proposal that deletes or rewrites one is refused before anything is written.
     require(require("../support/app-source-paths.cjs").appFile("proposal.js")); const P = globalThis.WaffleProposal;
+    // A release is applied as AI review and Git merge apply one once it is confirmed: as reviewed, which lets it lock the design.
+    const reviewed = (q, proposal, options) => P.applyReviewed(q, proposal, {validate: A.validate, edit: fn => fn(), ...options});
     // A working draft must never overwrite the release whose ID it borrowed.
     {
       const q = example(), release = RV.freeze(q, {date});
@@ -623,7 +625,7 @@ require("../support/async-suite.cjs")(async () => {
       const stale = A.clone(released);
       stale.revision.id = old.id;
       assert.throws(() => P.applyChecked(draft, P.build(draft, stale).proposal, {validate:A.validate}), /needs its frozen copy/);
-      P.applyChecked(draft, P.build(draft, released).proposal, {validate:A.validate});
+      reviewed(draft, P.build(draft, released).proposal);
       assert.deepEqual(draft, released);
     }
     // Older drafts can lack an ID. Their first release must include the assigned ID and the full title block.
@@ -643,30 +645,33 @@ require("../support/async-suite.cjs")(async () => {
         const omit = op => op.path.join(".") === "revision." + field || field === "id" && op.target === "item";
         const select = proposal.ops.flatMap((op, i) => omit(op) ? [] : [i]);
         assert.throws(() => P.applyChecked(draft, proposal, {select, validate: A.validate}), /frozen copy/);
-        assert.equal(RV.locked(draft), false);
+        assert.equal(WaffleRevisionRecord.locked(draft), false);
       }
-      P.applyChecked(draft, proposal, {validate: A.validate});
+      reviewed(draft, proposal);
       assert.deepEqual(draft.revision, RV.designOf(draft, "A").revision);
-      // History and the open release change status together, even without a legacy working ID.
+      // History and the open release change status together, even without a legacy working ID. A proposal to a
+      // released design is refused by the lock first; these hold the revision checks behind it, as a revision operation
+      // (allow) reaches them.
       for (const legacy of [false, true]) {
-        const open = A.clone(draft);
+        const open = A.clone(draft), revisionOperation = fn => WaffleRevisionRecord.allow(fn, open);
         if (legacy) delete open.revision.id;
         for (const field of ["date","notes","from","fromId"]) {
           const changed = A.clone(open);
           changed.revision[field] = field === "date" ? "2026-12-01" : "Changed";
-          assert.throws(() => P.applyChecked(open, P.build(open,changed).proposal, {validate:A.validate}), /frozen copy/);
+          assert.throws(() => revisionOperation(() => P.applyChecked(open, P.build(open,changed).proposal, {validate:A.validate})), /frozen copy/);
           assert.equal(open.revision[field],draft.revision[field]);
         }
         const obsolete = A.clone(open);
         RV.setStatus(obsolete, "A", "obsolete");
         const change = P.build(open, obsolete).proposal;
+        assert.throws(() => P.applyChecked(open, change, {validate:A.validate}), /Rev A is released and read-only/);
         for (const field of ["revision", "revisions"]) {
           const select = change.ops.flatMap((op, i) => op.path[0] === field ? [i] : []);
-          assert.throws(() => P.applyChecked(open, change, {select, validate:A.validate}), /frozen copy/);
+          assert.throws(() => revisionOperation(() => P.applyChecked(open, change, {select, validate:A.validate})), /frozen copy/);
           assert.equal(open.revision.status, "released");
           assert.equal(open.revisions[0].status, "released");
         }
-        P.applyChecked(open, change, {validate:A.validate});
+        revisionOperation(() => P.applyChecked(open, change, {validate:A.validate}));
         assert.deepEqual(open, obsolete);
       }
     }
@@ -735,11 +740,11 @@ require("../support/async-suite.cjs")(async () => {
       const drift = A.clone(draft);
       chip(drift).y += 1;
       assert.throws(() => P.apply(drift, plan), mismatch);
-      assert.equal(RV.locked(drift), false);
+      assert.equal(WaffleRevisionRecord.locked(drift), false);
       const complete = A.clone(draft);
       const stale = {op:"set", target:"item", document:draft.documents[0].id, id:"gone", path:["meta","k"], after:1};
       const mixed = {...plan, ops:[...plan.ops, stale]};
-      assert.equal(P.applyChecked(complete, mixed, {select:plan.ops.map((_, i) => i), validate:A.validate}), plan.ops.length,
+      assert.equal(reviewed(complete, mixed, {select:plan.ops.map((_, i) => i)}), plan.ops.length,
         "the release preview never forks deselected stale owners");
       assert.equal(chip(complete).x, chip(RV.designOf(complete, complete.revision)).x);
       // A proposal can release one revision and start the next draft.
@@ -748,7 +753,7 @@ require("../support/async-suite.cjs")(async () => {
       P.applyChecked(other, P.build(other, next).proposal, {validate: A.validate});
       assert.deepEqual(other.revision, next.revision);
       assert.ok(same(RV.designOf(other, released.revision.letter), released));
-      P.applyChecked(draft, proposal, {validate: A.validate});
+      reviewed(draft, proposal);
       assert.ok(same(RV.designOf(draft, draft.revision.letter), released));
     }
     // A parked draft released by its status alone (no release time, no checks, a frozen copy that still says Draft) is
@@ -1047,14 +1052,14 @@ require("../support/async-suite.cjs")(async () => {
   {
     const r = example(); RV.start(r); RV.freeze(r);
     assert.ok(RV.guard(r), "edits to a released revision are refused");
-    RV.allow(() => {
+    WaffleRevisionRecord.allow(() => {
       assert.equal(RV.guard(r), false, "except the revision operations themselves");
       assert.ok(RV.guard({...r}), "the exception does not cover another window with the same IDs");
     }, r);
     assert.ok(RV.guard(r), "the exception ends with the operation");
     assert.match(RV.message(r), /Rev A is released and read-only.*Rev B/);
     RV.setStatus(r, "A", "obsolete");
-    assert.ok(RV.locked(r) && RV.guard(r), "obsolete is read-only too");
+    assert.ok(WaffleRevisionRecord.locked(r) && RV.guard(r), "obsolete is read-only too");
     RV.newFrom(r);
     assert.equal(RV.guard(r), false);
     // scripts/test-undo-editor.cjs exercises the editor transaction gate and direct Add Schematic checkpoints.
@@ -1076,6 +1081,56 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(blocked.result.applied, 0);
     assert.equal(blocked.transactions, 0);
     assert.deepEqual(blocked.project.documents, s.documents);
+    // Every host applies proposals through WaffleProposal.applyChecked, which answers to the lock. A script or extension
+    // that submits a release as a proposal is refused alike in every host (tests/project/browser-drafts-switch.cjs: the
+    // editor); MCP apply_proposal with write applies a reviewed proposal (automation.py asks for its review's hash) as AI
+    // review and Git merge do, so a release it holds may lock the design, but an edit to a released design is refused.
+    // The revision checks behind the lock refuse a partial or a mismatched release in every host.
+    {
+      for (const m of ["headless", "folder-save"]) require("../../mcp/" + m + ".js");
+      const READ_ONLY = "Rev A is released and read-only. Start a new revision to edit it.";
+      const mcp = (op, args, body = "") => WaffleHeadless(JSON.stringify({op, args}), body).split("\n");
+      const proposalFor = (p, after) => ({...WaffleProposal.build(p, after, {allowV1: false, tool: "test", summary: "Test"}).proposal, source_sha256: "saved"});
+      const changed = (p, change) => { const after = A.clone(p); change(after); return after; };
+      const track = p => p.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track");
+      const widen = proposalFor(s, changed(s, p => { track(p).width += 0.1; }));
+      mcp("load", {digest: "saved"}, JSON.stringify(s));
+      assert.equal(JSON.parse(mcp("apply_proposal", {write: false, offset: 0, limit: 10}, JSON.stringify(widen))[0]).total, 1, "a released design can still be reviewed");
+      assert.throws(() => mcp("apply_proposal", {write: true}, JSON.stringify(widen)), {message: READ_ONLY});
+      const [head, saved] = mcp("export", {});
+      assert.deepEqual([JSON.parse(head).working, track(JSON.parse(saved)).width], [false, track(s).width], "the working copy is not written");
+      assert.deepEqual(WaffleCommandsHeadless.run(s, "set_variant", {variant: null}), {before: null, active: null}, "viewing a variant is not a design edit");
+      const t = example(); RV.start(t, {date});
+      const frozen = changed(t, p => RV.freeze(p, {date})), release = proposalFor(t, frozen);
+      const submit = "return api.proposals.submit(args, \"Release Rev A\");", script = args => WaffleScripting.runHeadless(t, submit, {args});
+      const headless = await script(release);
+      assert.deepEqual([headless.ok, headless.error?.message, headless.steps], [false, READ_ONLY, []]);
+      assert.equal(WaffleRevisionRecord.locked(headless.project), false);
+      // Partial: the status without its frozen copy. Mismatched: a frozen copy of another design.
+      const partial = {...release, ops: release.ops.filter(o => o.path?.join(".") === "revision.status")};
+      const mismatched = proposalFor(t, changed(frozen, p => { track(p).width += 0.1; }));
+      for (const [bad, reason] of [[partial, /needs its frozen copy/], [mismatched, /does not match its frozen copy/]]) {
+        assert.match((await script(bad)).error.message, reason);
+        mcp("load", {digest: "saved"}, JSON.stringify(t));
+        assert.throws(() => mcp("apply_proposal", {write: true}, JSON.stringify(bad)), reason);
+        assert.equal(JSON.parse(mcp("export", {})[0]).working, false);
+      }
+      mcp("load", {digest: "saved"}, JSON.stringify(t));
+      mcp("apply_proposal", {write: true}, JSON.stringify(release));
+      const written = JSON.parse(mcp("export", {})[1]);
+      assert.deepEqual([written.revision.status, WaffleRevisionRecord.locked(written), written.revisions.map(r => r.letter)], ["released", true, ["A"]]);
+      // One decision for every status, in the command runner and in what the MCP gate (automation.py) reads at load.
+      for (const [status, locked] of [["draft", false], [undefined, false], ["released", true], ["obsolete", true], ["approved", true]]) {
+        const u = example();
+        if (status) u.revision = {letter: "A", status};
+        if (status === "approved") u.atriumCompat = {newer: true}; // a status only a newer Waffle writes
+        const loaded = JSON.parse(mcp("load", {digest: "saved"}, JSON.stringify(u))[0]).working_revision;
+        assert.deepEqual([WaffleRevisionRecord.locked(u), loaded?.locked ?? false], [locked, locked], String(status));
+        const rename = () => WaffleCommandsHeadless.run(u, "rename_document", {document_id: u.documents[0].id, name: "Renamed"});
+        if (locked) assert.throws(rename, /read-only/, String(status)); else rename();
+        WaffleCommandsHeadless.run(u, "set_variant", {variant: null});
+      }
+    }
     WaffleCommandsHeadless.run(s, "new_revision", {});
     assert.equal((await WaffleScripting.runHeadless(s, rename)).result.applied, 1);
     WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"});
@@ -1146,7 +1201,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(plan.packages.length, 0);
     assert.throws(() => freeze(), /no assembly variant/);
     assert.throws(() => freeze({overrides: [{check: "variants", reason: "reviewed"}]}), /no assembly variant/);
-    assert.equal(RV.locked(q), false);
+    assert.equal(WaffleRevisionRecord.locked(q), false);
     assert.equal(freeze({variants: "base"}).outputs.args.variants, "base");
   }
 
@@ -1219,7 +1274,7 @@ require("../support/async-suite.cjs")(async () => {
     const s = example(); RV.start(s);
     s.library.find(d => d.footprint?.name === "SOT-23-5").footprint.shapes.find(x => x.kind === "circle").x = -0.44;
     let blocked = null; try { H.run(s, "release_revision", {job: "Generic fab + assembly"}); } catch (e) { blocked = e.message; }
-    if (blocked) assert.match(blocked, /blocked/); else assert.ok(RV.locked(s));
+    if (blocked) assert.match(blocked, /blocked/); else assert.ok(WaffleRevisionRecord.locked(s));
   }
 
   // ------------------------------------------------------------ saved file stays small and line-oriented

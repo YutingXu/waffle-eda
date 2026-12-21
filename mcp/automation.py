@@ -1894,13 +1894,13 @@ class Automation:
             out["warnings"] = both
         return out
 
-    # Board revisions (app/packages/history-diff-merge/revisions.js): a released or obsolete working revision is read-only. Only
-    # the revision operations and the active-variant switch may change it.
+    # Board revisions: a working revision WaffleRevisionRecord locks (released, obsolete, or a status from a newer Waffle) is
+    # read-only; the load reports its decision. Only the revision operations and the active-variant switch may change it.
     def revision_gate(self, tool, args):
         if tool == "run_command" and __import__("commands").allows_locked_revision(args.get("command")):
             return
         w = self.source_revision
-        if isinstance(w, dict) and w.get("status") in ("released", "obsolete"):
+        if isinstance(w, dict) and w.get("locked"):
             raise ToolError("Rev %s is %s and read-only. Start the next revision first (run_command new_revision)." % (str(w.get("letter"))[:8], w.get("status")), "read_only_revision")
 
     def no_changes(self, mode):
@@ -3217,6 +3217,8 @@ class Automation:
             raise ToolError("The proposal file changed since review. Review the new file.", "stale_proposal")
         if proposal.get("format2_base") != self.server.folder.proposal_base():
             raise ToolError("The proposal's saved folder base changed. Review a fresh proposal.", "stale_source")
+        if write:  # refused before the engine applies it, with the answer every MCP write gives (finish checks again)
+            self.revision_gate("apply_proposal", a)
         if any(isinstance(op, dict) and op.get("target") == "project" and (op.get("path") or [None])[0] in ("revisions", "revisionStore")
                for op in proposal.get("ops") or []):
             self.revision_store()

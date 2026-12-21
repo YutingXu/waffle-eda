@@ -1298,7 +1298,8 @@
     };
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
-    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    // An edit the revision lock refused (WaffleRevisionRecord.commit) was never authored, as one refused here.
+    catch(error){project=(error===blocked||WaffleRevisionRecord.blocked(project))&&UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,retuned,chExtra)});
     chNote(chNotes.join(" "));

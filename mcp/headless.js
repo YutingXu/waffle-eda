@@ -236,7 +236,8 @@ globalThis.WaffleHeadless = (() => {
     return {name: p.name, working_revision: revisionOf(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
       hasCalculations:!!calculationDocuments.length,calculationDocuments};
   }
-  const revisionOf = p => p.revision ? {letter:p.revision.letter, status:p.revision.status} : null;
+  // The lock is WaffleRevisionRecord's decision: automation.py revision_gate reads it here.
+  const revisionOf = p => p.revision ? {letter:p.revision.letter, status:p.revision.status, locked:WaffleRevisionRecord.locked(p)} : null;
   function info() {
     const has = n => !!globalThis[n];
     return {loaded: !!S.base, digest: S.digest, working: !!S.work,
@@ -1561,9 +1562,11 @@ globalThis.WaffleHeadless = (() => {
     const refused = proposal.version !== 1 && Array.isArray(proposal.ops) ? unsaved(proposal.ops) : null;
     if (refused) return refused;
     if (a.write) {
+      // A reviewed proposal (automation.py writes only the proposal_sha256 a review returned), applied as AI review and
+      // Git merge apply one (object locks declared "checked"): a release it holds may lock the design, an edit to a released
+      // design is refused.
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
-      Waffle.locks.automatic("checked");
-      P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
+      P.applyReviewed(copy, proposal, {validate:Waffle.validate, trial:false, edit:fn => fn(), transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
       S.work = copy; touched(); return {};
     }
     let total, items;

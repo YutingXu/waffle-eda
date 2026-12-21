@@ -73,6 +73,14 @@ globalThis.WaffleRevisionRecord = (() => {
     const action = next ? "Project › Start a new revision… starts Rev " + next + "." : "Start a new revision to edit it.";
     return "Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + " and read-only. " + action;
   }
+  // The lock where an edit is committed: refused while the working revision is read-only, and when the edit made it
+  // read-only (a release) outside allow. When fn has run, the caller puts the project back.
+  function commit(p, fn) {
+    if (blocked(p)) fail(message(p));
+    const result = fn();
+    if (blocked(p)) fail(message(p));
+    return result;
+  }
   // Where a draft came from, for its row and heading: "Rev A" while that revision exists; a record that names the
   // revision by id and finds none came from a draft since deleted. (Records written before 0.9 name only the label.)
   function fromLabel(p, r) {
@@ -135,5 +143,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

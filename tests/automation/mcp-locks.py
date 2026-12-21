@@ -161,5 +161,30 @@ class LockedObjects(unittest.TestCase):
                             self.assertTrue(any(o.get("op") == "remove" and o.get("target") == "document" for o in ops), text[:400])
 
 
+class LockedRevision(unittest.TestCase):
+    """The board revision lock: the gate in automation.py reads WaffleRevisionRecord's decision from the load. A design
+    edit to a released or obsolete revision is refused; the active-variant switch is not. A status this Waffle does not
+    know is refused as invalid unless the project is from a newer Waffle (tests/project/variants-revisions.cjs: locked).
+    tests/core/revision-lock.cjs has the rule; tests/project/variants-revisions.cjs runs apply_proposal on it."""
+    def test_every_status_gets_the_record_decision(self):
+        ensure_native_host()
+        invalid = "the working revision status must be draft, released or obsolete"
+        with tempfile.TemporaryDirectory() as temp:
+            for status, edit, variant in ((None, None, None), ("draft", None, None), ("released", "read-only", None),
+                                          ("obsolete", "read-only", None), ("approved", invalid, invalid)):
+                with self.subTest(status=status):
+                    path, design = Path(temp) / str(status) / "S.waffle", json.loads(sample_project())
+                    if status:
+                        design["revision"] = {"letter": "A", "status": status}
+                    write_design(path, design)
+                    server = Server(self, path)
+                    for (name, args), refusal in (
+                            (("move_component", {"component": "R1", "dx": 2, "dy": 1, "mode": "proposal"}), edit),
+                            (("run_command", {"command": "set_variant", "args": {"variant": None}, "mode": "proposal"}), variant)):
+                        failed, text = server.call(name, args)
+                        self.assertEqual(failed, refusal is not None, text[:400])
+                        if refusal:
+                            self.assertIn(refusal, text)
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,115 @@
+"use strict";
+// The edit lock on a released revision (WaffleRevisionRecord: locked, blocked, allow, commit) and the proposal commit
+// that answers to it whichever host applies the edit (WaffleProposal.applyChecked, prepare). The headless API, MCP and
+// command hosts are held to it in tests/project/variants-revisions.cjs, the editor in tests/project/browser-drafts-switch.cjs.
+const assert = require("node:assert/strict");
+if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const name of ["model", "parts", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal"]) require(appFile(name + ".js"));
+const A = Waffle, R = WaffleRevisionRecord, S = WaffleRevisionStore, P = WaffleProposal;
+let passed = 0;
+const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
+const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
+const READ_ONLY = {message: "Rev A is released and read-only. Start a new revision to edit it.", quiet: true};
+const draft = () => { const p = WaffleParts.example(); S.start(p, {date}); return p; };
+const released = () => { const p = draft(); S.freeze(p, {date}); return p; };
+const track = p => p.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track");
+const build = (p, change) => { const after = A.clone(p); change(after); return P.build(p, after, {allowV1: false, tool: "test", summary: "Test"}).proposal; };
+const widen = p => build(p, q => { track(q).width += 0.1; });
+const release = p => build(p, q => S.freeze(q, {date}));
+
+test("a released or obsolete working revision is locked; a draft or an untracked design is not", () => {
+  const p = WaffleParts.example();
+  assert.equal(R.locked(p), false);
+  S.start(p, {date});
+  assert.equal(R.locked(p), false);
+  S.freeze(p, {date});
+  assert.equal(R.locked(p), true);
+  S.setStatus(p, "A", "obsolete");
+  assert.equal(R.locked(p), true);
+  assert.equal(R.locked({revision: " A "}), false, "a label from before revision records is a draft");
+  assert.equal(R.locked({revision: {letter: "A", status: "approved"}}), true, "a status from a newer Waffle is frozen");
+});
+
+test("allow lifts the lock for one project object on one synchronous call", () => {
+  const p = released(), other = released(), copy = A.clone(p);
+  assert.equal(R.blocked(p), true);
+  const seen = R.allow(() => {
+    assert.equal(R.blocked(p), false);
+    assert.equal(R.blocked(copy), true, "a copy with the same project ID stays read-only");
+    assert.equal(R.blocked(other), true, "another released project stays read-only");
+    R.allow(() => assert.equal(R.blocked(p), true), other);
+    assert.equal(R.blocked(p), false, "a nested allow gives the permission back");
+    return "value";
+  }, p);
+  assert.equal(seen, "value");
+  assert.equal(R.blocked(p), true, "the permission ends with the call");
+  assert.throws(() => R.allow(() => { throw Error("failed"); }, p), /failed/);
+  assert.equal(R.blocked(p), true, "and when the call throws");
+  assert.equal(R.blocked(draft()), false);
+});
+
+test("commit refuses an edit to a read-only revision before it runs", () => {
+  const p = released();
+  let ran = false;
+  assert.throws(() => R.commit(p, () => { ran = true; }), READ_ONLY);
+  assert.equal(ran, false);
+  assert.equal(R.allow(() => R.commit(p, () => "kept"), p), "kept");
+  assert.equal(R.commit(draft(), () => "kept"), "kept");
+});
+
+test("commit refuses an edit that releases the revision outside allow and keeps one inside it", () => {
+  const q = draft();
+  assert.throws(() => R.commit(q, () => S.freeze(q, {date})), READ_ONLY);
+  const r = draft();
+  R.allow(() => R.commit(r, () => S.freeze(r, {date})), r);
+  assert.equal(R.locked(r), true);
+});
+
+test("applyChecked refuses a design edit to a released revision with no host and through any host", () => {
+  const p = released(), width = track(p).width, proposal = widen(p);
+  assert.throws(() => P.applyChecked(p, proposal, {validate: A.validate, trial: false}), READ_ONLY);
+  // A host that commits whatever it is given still gets the refusal before anything is written.
+  let kept = false;
+  assert.throws(() => P.applyChecked(p, proposal, {validate: A.validate, edit: fn => { fn(); kept = true; }}), READ_ONLY);
+  assert.deepEqual([track(p).width, kept], [width, false]);
+  // prepare: the staged path for independent fields commits through the host as well.
+  const staged = P.prepare(p, proposal, A.validate);
+  assert.ok(staged.validate, "a width change is staged");
+  assert.throws(() => staged.apply(fn => fn()), READ_ONLY);
+  assert.equal(track(p).width, width);
+  // Any other edit is tried on a scratch fork, which is not committed: the commit to the design is what the lock judges.
+  const via = {id: A.id(), kind: "via", x: 1, y: 1, diameter: 0.6, drill: 0.3, layer: "Multi", net: "GND"};
+  const added = build(p, q => q.documents.find(d => d.kind === "pcb").items.push(via));
+  const forked = P.prepare(p, added, A.validate);
+  assert.equal(forked.validate, undefined, "adding an object is tried on a fork");
+  assert.throws(() => forked.apply(fn => fn()), READ_ONLY);
+  assert.equal(p.documents.find(d => d.kind === "pcb").items.some(i => i.id === via.id), false);
+});
+
+test("a proposal that releases the revision is refused unless it is applied as reviewed", () => {
+  // The lock is judged once the edit is written: the host puts back the copies these leave released.
+  const q = draft(), proposal = release(q);
+  assert.throws(() => P.applyChecked(A.clone(q), proposal, {validate: A.validate, trial: false}), READ_ONLY);
+  const scratch = A.clone(q);
+  assert.throws(() => P.prepare(scratch, proposal, A.validate).apply(fn => fn()), READ_ONLY);
+  // AI review and Git merge confirm the release first (applyReviewed): it crosses the lock for its own project only.
+  assert.ok(P.applyReviewed(q, proposal, {validate: A.validate, edit: fn => fn()}) > 0);
+  assert.deepEqual([R.locked(q), R.working(q).letter], [true, "A"]);
+  assert.throws(() => P.applyReviewed(q, widen(q), {validate: A.validate, edit: fn => fn()}), READ_ONLY,
+    "a reviewed edit never crosses a lock that was already there");
+});
+
+test("a design edit on a draft commits", () => {
+  const q = draft(), width = track(q).width;
+  assert.equal(P.applyChecked(q, widen(q), {validate: A.validate, trial: false}), 1);
+  assert.equal(track(q).width, width + 0.1);
+});
+
+test("the revision store loads with proposals, so no answer depends on what else loaded first", () => {
+  const loaded = require("node:child_process").execFileSync(process.execPath, ["-e",
+    "require(" + JSON.stringify(appFile("proposal.js")) + "); console.log(typeof WaffleRevisionStore.checkHistory)"], {encoding: "utf8"});
+  assert.equal(loaded.trim(), "function");
+});
+
+console.log("revision-lock: " + passed + " passed");

@@ -140,7 +140,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(RV.designOf(reopened, entry).id, reopened.id);
     assert.equal(reopened.id, p.id);
     assert.equal(M.fromEditor(reopened).manifest.header.id, p.id);
-    assert.equal(RV.locked(reopened), release);
+    assert.equal(WaffleRevisionRecord.locked(reopened), release);
     ids.add(p.id);
     assert.throws(() => M.fromEditor(reopened, {projectId:Waffle.id()}), /original project ID/);
 
@@ -279,7 +279,7 @@ require("../support/async-suite.cjs")(async () => {
     loadHistory(before, files, read);
     const designFiles = p => Save.designFiles(saved, before, p, manifest);
     const p = clone(before);
-    if (!RV.working(p) || RV.locked(p)) RV.newFrom(p, null, {letter: RV.nextLetter(p)});
+    if (!RV.working(p) || WaffleRevisionRecord.locked(p)) RV.newFrom(p, null, {letter: RV.nextLetter(p)});
     // The snapshot of the design as saved is the saved files (the manifest less its history rows and with the
     // revision record it is frozen as).
     const planned = designFiles(p), own = RV.snapshot(p, RV.frozenDesign(p, "2026-12-20"), null, planned);
@@ -296,7 +296,7 @@ require("../support/async-suite.cjs")(async () => {
     P.inspect(release, toApprove);
     const prepared = P.prepare(toApprove, release, Waffle.validate);
     assert.deepEqual(prepared.project, p, directory + ": preparation preserves the saved projection");
-    prepared.apply(change => change());
+    WaffleRevisionRecord.allow(() => prepared.apply(change => change()), toApprove); // approved: the release may lock it
     assert.deepEqual(toApprove, p, directory + ": approval preserves all native snapshot chunks");
     RV.checkWorkingRelease(toApprove);
     RV.setStatus(toApprove, entry.id, "obsolete");
@@ -318,7 +318,7 @@ require("../support/async-suite.cjs")(async () => {
 
     // Park the open draft, then open it again using the same native planner as a release.
     const q = clone(before);
-    if (!RV.working(q) || RV.locked(q)) RV.newFrom(q, null, {letter: RV.nextLetter(q)});
+    if (!RV.working(q) || WaffleRevisionRecord.locked(q)) RV.newFrom(q, null, {letter: RV.nextLetter(q)});
     const parked = RV.working(q);
     RV.newFrom(q, null, {files: designFiles(q)});
     const parkedId = RV.find(q, parked.letter).id;

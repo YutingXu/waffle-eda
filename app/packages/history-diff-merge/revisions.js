@@ -3,8 +3,8 @@
 // history reads use the same kernel store without activating this package.
 if (!globalThis.WaffleProjectSelection && typeof require === "function") require("../../kernel/model/project-selection.js");
 globalThis.WaffleRevisions = (() => {
-  const G = globalThis, store = G.WaffleRevisionStore;
-  const {working, list, locked, statusLabel, nextLetter, storeStats, unavailable,
+  const G = globalThis, store = G.WaffleRevisionStore, {locked} = G.WaffleRevisionRecord;
+  const {working, list, statusLabel, nextLetter, storeStats, unavailable,
     labelOf, compare, freeze, newFrom, setStatus, isDraft, isWorkingRef} = store;
   const fail = m => { throw Error(m); };
   // Bill of materials for a variant (and optionally a frozen revision): grouped lines.
@@ -69,9 +69,6 @@ globalThis.WaffleRevisions = (() => {
 
   // ------------------------------------------------------------ the read-only gate (editor.js)
   let noticeAt = 0;
-  function allow(fn, project = G.WaffleNavHost?.project?.()) {
-    return G.WaffleRevisionRecord.allow(fn, project);
-  }
   function message(p) {
     return G.WaffleRevisionRecord.message(p, nextLetter(p));
   }
@@ -186,6 +183,6 @@ globalThis.WaffleRevisions = (() => {
   }
   if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
-  return Object.freeze({...store, bom, summary, outputsFolder, allow, guard, message, headless});
+  return Object.freeze({...store, bom, summary, outputsFolder, guard, message, headless});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;

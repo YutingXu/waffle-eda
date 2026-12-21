@@ -3,7 +3,7 @@
 if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../shared/encoding-crypto/sha256.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 // Board revisions: named, frozen snapshots of the design (A, B, C… with date, notes and status)
-// stored content-addressed inside the project, and the read-only lock on a released revision.
+// stored content-addressed inside the project. The read-only lock on a released revision is WaffleRevisionRecord's.
 // DOM-free: the editor (revisions-ui.js), the MCP run_command commands and tests use it.
 //
 // Data (all optional; format 1.2, app/compat.js; validated by model.js through validate()):
@@ -32,7 +32,7 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 // against its hash and reads the files with the normal native reader, as a project of their own format version (the
 // registered native upgrades raise an older one): a damaged store is reported, never shown as the design.
 //
-//   working(p) / list(p) / find(p, ref) / locked(p) / nextLetter(p)
+//   working(p) / list(p) / find(p, ref) / nextLetter(p)
 //   start(p, {letter, notes})            begin revision tracking: Rev A (or letter) as a draft
 //   freeze(p, {date, notes, checks, overrides, outputs, release, saved}) -> entry   release the working draft
 //                                        (saved: Map(document id -> {bytes, refs}), the saved files of unchanged documents)
@@ -975,7 +975,7 @@ globalThis.WaffleRevisionStore = (() => {
     const before = designOf(p, a, working), after = designOf(p, b, working);
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
-  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, workingCopies, list, find, locked, statusLabel, normalizeLetter, nextLetter, letterAt,
+  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
     validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

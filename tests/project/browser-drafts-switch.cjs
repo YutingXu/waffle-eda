@@ -11,7 +11,9 @@
 //  - another window opening another draft: this window follows it, keeps its unsaved edits (and notes) as a new parked
 //    draft and says so; its open Board revisions dialog and status chip repaint; nothing is mixed, Undo stops there, and
 //    its save keeps the kept draft, whose label stays in the series; a change saved there clears this window's checks;
-//  - the label series goes on past a deleted draft, and a draft from a deleted draft says so.
+//  - the label series goes on past a deleted draft, and a draft from a deleted draft says so;
+//  - a reviewed merge may release; a script's edit to the released design, or its release proposal (whole or partial), is refused
+//    alike by the editor and the headless API, and nothing is recorded.
 // SCREENS=<folder> saves the dialog in each state there, in the light and dark themes and on a touch screen.
 // Run: node tests/project/browser-drafts-switch.cjs
 const assert = require("node:assert/strict");
@@ -136,8 +138,52 @@ require("../support/async-suite.cjs")(async () => {
       await page.getByRole("button", {name:"Apply merge", exact:true}).click({timeout:5000});
       await dialog.waitFor({state:"detached", timeout:5000}).catch(async e => { throw Error(await status(page) + " / " + e.message); });
       assert.equal(await page.evaluate(() => WaffleRevisionRecord.locked(WaffleNavHost.project())), true);
+      // A script's edit to the released design: the editor and the headless API refuse it alike.
+      const edits = await page.evaluate(async () => {
+        await WaffleLazy.need("WaffleExtensions");
+        const rename = 'const d = await api.documents.active(); return api.transaction(tx => tx.setDocument(d.id, {name:"Late"}));';
+        const editor = await WaffleExtensions.runScript(rename);
+        const headless = WaffleAPI.headless(Waffle.clone(WaffleNavHost.project()), {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+        const d = headless.api.documents.active();
+        const answer = ({applied, blocked}) => ({applied, blocked});
+        return {editor: answer(editor.value), headless: answer(headless.api.transaction(tx => tx.setDocument(d.id, {name: "Late"})))};
+      });
+      assert.deepEqual(edits, {editor: {applied: 0, blocked: true}, headless: {applied: 0, blocked: true}});
       await saveAll(page);
       assert.deepEqual(errors, []);
+    }
+    // The same release submitted as a proposal by a script, not reviewed: the editor and the headless API give the same
+    // refusal (tests/project/variants-revisions.cjs holds MCP to it), and nothing is released, recorded or left unsaved.
+    // A partial release is refused by the revision checks behind the lock in both.
+    {
+      const source = await open(project("proposal-release-source").manifest, undefined, false);
+      const proposals = await source.page.evaluate(async () => {
+        const h = WaffleNavHost, p = h.project(), store = await WaffleLazy.need("WaffleRevisionStore");
+        const after = Waffle.clone(p);
+        store.freeze(after, {files: await h.folderProject().designFiles()});
+        const release = WaffleProposal.build(p, after, {allowV1: false, tool: "test", summary: "Release"}).proposal;
+        return {release, partial: {...release, ops: release.ops.filter(o => o.path?.[0] === "revision")}};
+      });
+      const {page, errors} = await open(project("proposal-release").manifest, undefined, false);
+      const result = await page.evaluate(async proposals => {
+        const h = WaffleNavHost, folder = h.folderProject(), steps = h.undoSteps().history.length;
+        await WaffleLazy.need("WaffleExtensions");
+        const answers = {};
+        for (const [name, proposal] of Object.entries(proposals)) {
+          const headless = WaffleAPI.headless(Waffle.clone(h.project()), {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+          let refused = null;
+          try { await headless.api.proposals.submit(proposal, "Release Rev A"); } catch (e) { refused = e.message; }
+          const editor = await WaffleExtensions.runScript('return api.proposals.submit(args, "Release Rev A");', {args: proposal});
+          answers[name] = {editor: editor.error?.message ?? editor.value, headless: refused, released: WaffleRevisionRecord.locked(headless.project)};
+        }
+        const p = h.project();
+        return {answers, released: WaffleRevisionRecord.locked(p), revisions: p.revisions ?? [], steps: h.undoSteps().history.length - steps, dirty: folder.dirty};
+      }, proposals);
+      const READ_ONLY = "Rev A is released and read-only. Start a new revision to edit it.";
+      const PARTIAL = "Rev A needs its frozen copy. Apply the complete release or use Release revision.";
+      assert.deepEqual(result, {answers: {release: {editor: READ_ONLY, headless: READ_ONLY, released: false},
+        partial: {editor: PARTIAL, headless: PARTIAL, released: false}}, released: false, revisions: [], steps: 0, dirty: false});
+      assert.deepEqual([...source.errors, ...errors], []);
     }
 
     // The saved document ID still exists after switching drafts, but the
