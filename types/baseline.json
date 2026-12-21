@@ -199,6 +199,7 @@
     "app/packages/connectivity/connectivity.js",
     "app/packages/drc/creepage.js",
     "app/packages/drc/constraints.js",
+    "app/packages/drc/constraints-view.js",
     "app/shell/navigation/crossprobe.js",
     "app/packages/review/design-review.js",
     "app/packages/pcb-placement/designator-place.js",
