@@ -70,6 +70,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(pkg.manifest.outputs[0].summary, /6 parts/);
     assert.doesNotMatch(text(output(preview, /\.csv$/).data), /\bU1\b/);
     p.variants = p.variants.filter(v => v.id !== lite.id);
+    const resaved = J.save(p, job);
+    assert.throws(() => R.targets(p, resaved), /no assembly variant called Lite/i);
     for (const remaining of [p.variants, []]) {
       p.variants = remaining;
       const overrides = [{check: "variants", reason: "Reviewed"}];
@@ -937,6 +939,9 @@ require("../support/async-suite.cjs")(async () => {
     p.variants = [{id:"base",name:"Imported Lite",parts:{[r.link]:{fitted:false}}}];
     Waffle.validate(p);
     const set = {name:"Imported",variants:["base"],variantIds:true,outputs:[{kind:"pnp"}]};
+    const named = WaffleVariants.create(p, {name:"Base"});
+    assert.equal(R.targets(p, {variants:["Base"]})[0].ref, named.id);
+    assert.equal(R.targets(p, {variants:"base"})[0].ref, null);
     const csv = run => text(output(run,/Pick Place.*\.csv$/).data);
     assert.doesNotMatch(csv(R.releaseSync(p,set,{date})),/"R1"/);
     J.save(p,set);

@@ -322,7 +322,7 @@ async function checkVariantJobs() {
 
   const imported = V.create(p, {name:"Imported"});
   imported.id = "local-id";
-  const mixed = J.save(p, {name:"Mixed", variants:[imported.id, "Full", "base"], outputs:[{kind:"pnp"}]});
+  const mixed = J.save(p, {name:"Mixed", variants:[imported.id, full.id, null], variantIds:true, outputs:[{kind:"pnp"}]});
   assert.deepEqual(R.targets(p, mixed).map(v => v.ref), [imported.id, full.id, null]);
   V.remove(p, imported.id);
   const replacement = V.create(p, {name:imported.id});

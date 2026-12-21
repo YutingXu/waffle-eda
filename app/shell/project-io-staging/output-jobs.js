@@ -188,7 +188,7 @@ globalThis.WaffleOutputJobs = (() => {
     if (selector == null || selector === "") return null;
     if (str(selector)) {
       // A legacy name must never select an unrelated imported ID with the same spelling.
-      if (selector.toLowerCase() === "base") return null;
+      if (selector.toLowerCase() === "base") return Waffle.variants.byName(project, selector);
       return Waffle.variants.named(project, selector);
     }
     return Waffle.variants.current(project, selector);
@@ -284,15 +284,10 @@ globalThis.WaffleOutputJobs = (() => {
       if (!valid) fail("A PDF output needs a supported infinite sheet layout and a positive tile scale.");
     }
     const v = normalise(set);
-    // Keep legacy name-only jobs readable. Resolve mixed selections together
-    // so every ID remains pinned even when the job is later copied or renamed.
-    const exact = ref => str(ref) && Waffle.variants.find(project, {id:ref});
-    const pin = ref => exact(ref) && ref.toLowerCase() !== "base" && !Waffle.variants.byName(project, ref);
-    if (Array.isArray(v.variants) && !v.variantIds && v.variants.some(pin)) {
-      v.variants = v.variants.map(ref => packageVariant(project, ref, pin(ref))?.id ?? null);
-      v.variantIds = true;
-    }
-    for (const {options} of v.outputs) if (exact(options.variant)) options.variant = {id:options.variant};
+    // Legacy arrays name packages. Only the picker knows that an imported
+    // ID is intentional. Saving a job must not reinterpret a deleted name.
+    for (const {options} of v.outputs) if (str(options.variant) && Waffle.variants.find(project, {id:options.variant}))
+      options.variant = {id:options.variant};
     if (!Array.isArray(project.outputJobs)) project.outputJobs = [];
     const i = project.outputJobs.findIndex(j => same(j?.name, v.name));
     if (i >= 0) project.outputJobs[i] = v;
