@@ -454,7 +454,7 @@ globalThis.WafflePourManager = (() => {
     if (!r.cutout) {
       const properties = btn(t("pours.properties"), () => {
         const p = boardDoc()?.items.find(i => i.id === r.id);
-        if (p) PP().open({doc: boardDoc(), defs: host.defs(), unit: unit(), edit: host.edit, info: host.info, layer: p.layer, options: {project: host.project()}, polygon: p});
+        if (p) WafflePolygonPourUI.open({doc: boardDoc(), defs: host.defs(), unit: unit(), edit: host.edit, info: host.info, layer: p.layer, options: {project: host.project()}, polygon: p});
       });
       const rep = btn(t(r.state === "failed" ? "pours.retry" : "pours.repour"), () => doRepour([r.id])); rep.disabled = !r.enabled;
       actions.append(rep, r.enabled ? btn(t("pours.shelve"), () => doShelve([r.id], true)) : btn(t("pours.restore"), () => doShelve([r.id], false)));

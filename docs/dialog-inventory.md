@@ -25,7 +25,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
-| app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
+| app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |

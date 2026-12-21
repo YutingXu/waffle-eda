@@ -127,7 +127,7 @@ assert.deepEqual(L.validatorsFor({}), []);
 // Lazy pass 2: the board core and the library editors are lazy, gated and validated.
 for (const f of ["packages/eco-netlist/eco.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "packages/drc/altium-rules.js", "packages/translator-worker/import-link.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/viastack.js", "packages/pcb-pours/polygon-pour.js", "packages/library/library-panel.js", "shell/navigation/nets-table.js", "packages/library/part-inspector.js", "packages/library/footprint-wizard.js", "packages/library/footprint-editor.js", "packages/library/symbol-editor.js"])
   assert.ok(L.files().includes(f) && !eager.includes(f), f + " is lazy");
-assert.deepEqual(L.board(), ["WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WaffleRooms", "WaffleRules", "WafflePCBDraw"]);
+assert.deepEqual(L.board(), ["WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WafflePolygonPourUI", "WaffleRooms", "WaffleRules", "WafflePCBDraw"]);
 for (const a of ["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete"]) assert.deepEqual(L.forAction(a, "pcb"), ["WaffleRooms"], a);
 assert.deepEqual(L.forAction("eco", "schematic"), ["WaffleECOView", "WaffleRooms"]);
 assert.deepEqual(L.forAction("save", "pcb"), ["WaffleECO"], "saving writes the sorted ECO file format");
@@ -326,7 +326,7 @@ async function main() {
   globalThis.WaffleRouter = {eager: true};
   const [t, dp] = await L.need(["WaffleTeardrops", "WaffleDiffPair"]);
   assert.equal(t.from, "packages/pcb-editing/teardrops.js"); assert.equal(dp.from, "packages/pcb-routing/diffpair.js");
-  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/transactions/edit-summary.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/pcb-stackup/stackup-materials.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/viastack.js", "packages/pcb-stackup/viastack.css", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "kernel/geometry/pour-marker.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-pours/polygon-pour.css", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
+  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/transactions/edit-summary.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/pcb-stackup/stackup-materials.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/viastack.js", "packages/pcb-stackup/viastack.css", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "kernel/geometry/pour-marker.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
     "the board core loads first; router.js was present, so only diffpair.js and route-feel.js load");
   assert.equal(globalThis.WafflePourMarker.from, "kernel/geometry/pour-marker.js");
   assert.equal(globalThis.WaffleRouter.eager, true);
@@ -444,9 +444,9 @@ async function main() {
   // These features are requested after the variants sheet, which remains last in the cascade.
   Object.assign(defines, {"packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
     "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages",
-    "packages/pcb-stackup/stackup-ui.js":"WaffleStackupUI"});
+    "packages/pcb-stackup/stackup-ui.js":"WaffleStackupUI", "packages/pcb-pours/polygon-pour-ui.js":"WafflePolygonPourUI"});
   failedStyle = "packages/pcb-editing/board-shape.css";
-  const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages"), L.need("WaffleStackupUI")]);
+  const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages"), L.need("WaffleStackupUI"), L.need("WafflePolygonPourUI")]);
   assert.equal(shape.from, "packages/pcb-editing/board-shape-ui.js", "a failed stylesheet keeps the feature available");
   assert.equal(messages.from, "shell/problems-diagnostics/messages.js");
   assert.deepEqual(cascade.flatMap(node => node.href ? [node.href] : []), styledFeatures,

@@ -1241,8 +1241,8 @@ globalThis.WafflePCBDraw = (() => {
     if (Math.abs(area(pts)) < 1e-9) { refuse(s, "The outline encloses no area."); return; }
     s.pts = []; s.refs = [];
     if (s.def.group === "pour") {
-      const PP = globalThis.WafflePolygonPour;
-      if (!PP?.open) { H.info("Polygon pours are unavailable in this build."); return; }
+      const PP = globalThis.WafflePolygonPour, PU = globalThis.WafflePolygonPourUI;
+      if (!PU?.open) { H.info("Polygon pours are unavailable in this build."); return; }
       const base = pourBase(), d = H.doc(), count = () => d.items.filter(i => i.kind === "polygon").length, before = count();
       if (leaving) {
         const net = PP.defaultNet(d, H.defs()), hint = pouring(d); let r;
@@ -1250,7 +1250,7 @@ globalThis.WafflePCBDraw = (() => {
         catch (e) { s.pts = pts; s.said = e.message; H.info(e.message); return; }
         placed("Polygon pour placed on " + layerName(base.layer) + (net ? " · net " + net : "")); return;
       }
-      const dlg = PP.open({...base, doc: d, defs: H.defs(), outline: pts});
+      const dlg = PU.open({...base, doc: d, defs: H.defs(), outline: pts});
       // Cancel keeps the drawn outline so it can be closed again or edited.
       dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept. Enter reopens the properties, Esc discards it."); H.redraw(); } }, {once: true});
       H.info("Polygon outline drawn: set its properties. Then click to draw another, or Esc."); H.redraw(); return;
@@ -1814,10 +1814,10 @@ globalThis.WafflePCBDraw = (() => {
     }
     if (H.tool() !== "select") return;
     const hit = H.hit?.(H.canvas(), e.clientX, e.clientY)?.item;
-    if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPour?.open) return;
+    if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPourUI?.open) return;
     swallow(e);
     H.select([hit.id], hit.id);
-    WafflePolygonPour.open({...pourBase(), polygon: hit});
+    WafflePolygonPourUI.open({...pourBase(), polygon: hit});
   }
   function onKey(e) {
     if (!H || !isPcb()) return;
@@ -2227,7 +2227,7 @@ globalThis.WafflePCBDraw = (() => {
     if (s.def.group === "pour") {
       const b = el("button", "Pour the board outline…"); b.type = "button";
       globalThis.WaffleUI?.button(b, "secondary");
-      b.onclick = () => { const d = H.doc(); if (!d.outline?.length) { H.info("Set the board perimeter first."); return; } globalThis.WafflePolygonPour?.open({...pourBase(), doc: d, outline: d.outline.map(p => [...p])}); };
+      b.onclick = () => { const d = H.doc(); if (!d.outline?.length) { H.info("Set the board perimeter first."); return; } globalThis.WafflePolygonPourUI?.open({...pourBase(), doc: d, outline: d.outline.map(p => [...p])}); };
       sec.append(b);
     }
     sec.append(el("p", prompt(s), "pcbdraw-hint"));
