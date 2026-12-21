@@ -321,10 +321,10 @@ async function usedRulesInFirstSave() {
 }
 // Pin names and numbers show where EasyEDA shows them, on any side of the symbol and however the part is placed,
 // and a save writes them on the pin: reading it back finds the same pins and no second text.
-{
+for(const len of [10,0]){
   const rows=a=>enc(a.map(r=>JSON.stringify(r)).join("\n")), sides=[["1","IN",-30,0,0,1,1],["2","OUT",30,0,180,0,1],["3","VCC",0,30,270,1,0],["4","GND",0,-30,90,1,1],["5","NC",30,10,180,0,0]];
   const symbol=[["DOCTYPE","SYMBOL","1.1"],["HEAD",{symbolType:2}],["PART","IC.1",{}],["RECT","r",-20,20,20,-20,0,0,0,"st",0],...sides.flatMap(([number,name,x,y,rot,showName,showNumber])=>[
-    ["PIN","p"+number,1,null,x,y,10,rot,null,0,0,1],["ATTR","n"+number,"p"+number,"Pin Number",number,0,showNumber,x,y,0,"st",0],["ATTR","m"+number,"p"+number,"Pin Name",name,0,showName,x,y,0,"st",0]])];
+    ["PIN","p"+number,1,null,x,y,len,rot,null,0,0,1],["ATTR","n"+number,"p"+number,"Pin Number",number,0,showNumber,x,y,0,"st",0],["ATTR","m"+number,"p"+number,"Pin Name",name,0,showName,x,y,0,"st",0]])];
   const places=[["U1",0,0],["U2",90,0],["U3",0,1],["U4",90,1]];
   const source=WaffleZip.create([{name:"project.json",data:enc(JSON.stringify({schematics:{s:{name:"S",sheets:[{name:"P1",id:1}]}},pcbs:{},boards:{},symbols:{ic:{title:"IC",type:2}},footprints:{},devices:{d:{title:"IC",attributes:{Symbol:"ic"}}}}))},
     {name:"SYMBOL/ic.esym",data:rows(symbol)},{name:"SHEET/s/1.esch",data:rows([["DOCTYPE","SCH","1.1"],...places.flatMap(([ref,angle,mirror],k)=>[
@@ -340,11 +340,12 @@ async function usedRulesInFirstSave() {
   const drawing=model=>{const def=model.library.find(d=>d.id===sheet(model).items.find(i=>i.ref==="U1").def),r=n=>Math.round(n*1e3)/1e3+0;return {
     pins:def.symbol.pins.map(p=>[p.number,p.name,r(p.x),r(p.y),p.orientation,r(p.length),!!p.hideName,!!p.hideNumber]).sort(),shapes:def.symbol.shapes.length,texts:def.symbol.shapes.filter(s=>s.kind==="text").length};};
   const first=open([{name:"ic.epro",bytes:source}]).model, want=drawing(first), refs=places.map(p=>p[0]), shown=refs.map(ref=>painted(first,ref));
-  assert.deepEqual(want.pins,[["1","IN",-7.62,0,"left",2.54,false,false],["2","OUT",7.62,0,"right",2.54,true,false],["3","VCC",0,-7.62,"up",2.54,false,true],
+  if(len)assert.deepEqual(want.pins,[["1","IN",-7.62,0,"left",2.54,false,false],["2","OUT",7.62,0,"right",2.54,true,false],["3","VCC",0,-7.62,"up",2.54,false,true],
     ["4","GND",0,7.62,"down",2.54,false,false],["5","NC",7.62,-2.54,"right",2.54,true,true]]);
-  assert.deepEqual([want.shapes,want.texts],[6,0],"a body and one line per pin");
+  else assert.deepEqual(want.pins.map(p=>p[4]),["left","right","up","down","right"],"a pin with no line points where its rotation says");
+  assert.deepEqual([want.shapes,want.texts],[len?6:1,0],"a body and one line per pin");
   // Text, x, y, alignment, turn: names start .6 mm inside the body end, numbers sit over the middle of the pin.
-  assert.deepEqual(shown,[
+  if(len)assert.deepEqual(shown,[
     ["1 -6.35 -0.25 center 0","2 6.35 -0.25 center 0","4 -0.25 6.35 center -90","GND 0 4.48 left -90","IN -4.48 0 left 0","VCC 0 -4.48 right -90"],
     ["1 -0.25 6.35 center -90","2 -0.25 -6.35 center -90","4 6.35 -0.25 center 0","GND 4.48 0 right 0","IN 0 4.48 left -90","VCC -4.48 0 left 0"],
     ["1 6.35 -0.25 center 0","2 -6.35 -0.25 center 0","4 -0.25 6.35 center -90","GND 0 4.48 left -90","IN 4.48 0 right 0","VCC 0 -4.48 right -90"],
@@ -364,9 +365,9 @@ async function usedRulesInFirstSave() {
       const members=WaffleImportFormats.unzip(files[0].bytes), sym=txt(members.get([...members.keys()].find(k=>k.startsWith("SYMBOL/")))).trim().split("\n").map(r=>JSON.parse(r));
       assert.ok(!sym.some(r=>r[0]==="TEXT"));
       assert.deepEqual(sym.filter(r=>r[0]==="ATTR" && r[3]==="NAME").map(r=>[r[4],r[6]]),sides.map(p=>[p[1],p[5]]));
-      assert.deepEqual(sym.filter(r=>r[0]==="PIN").map(r=>[r[6],(r[7]+360)%360]),sides.map(p=>[10,p[4]]));
+      assert.deepEqual(sym.filter(r=>r[0]==="PIN").map(r=>[r[6],(r[7]+360)%360]),sides.map(p=>[len,p[4]]));
     }
   }
-  console.log("PASS EasyEDA pin names and numbers: four sides, hidden text, rotated and mirrored parts, and two Pro and Standard round trips");
+  console.log("PASS EasyEDA pin names and numbers ("+(len?"pin lines":"no pin lines")+"): four sides, hidden text, rotated and mirrored parts, and two Pro and Standard round trips");
 }
 require("../support/async-suite.cjs")(usedRulesInFirstSave);

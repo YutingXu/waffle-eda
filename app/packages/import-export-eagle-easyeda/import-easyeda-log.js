@@ -44,8 +44,9 @@ globalThis.WaffleEasyEDALog = (() => {
         if (!doc) { unreadable++; continue; }
         const id = String(head.id ?? head.type), ticket = Number(head.ticket) || 0, old = doc.records.get(id);
         if (old && (ticket < old.ticket || ticket === old.ticket && client < old.client)) continue;
-        // A centre arc (CARC) holds the fields of an ARC.
-        doc.records.set(id, {type: head.type === "CARC" ? "ARC" : head.type, id, ticket, client, data, object: (member ? member + "#" : "") + "line " + number});
+        // A centre arc (CARC) holds the fields of an ARC, and a round ellipse (a pin-1 dot) is a circle.
+        const round = head.type === "ELLIPSE" && data && Math.abs(data.radiusX) === Math.abs(data.radiusY);
+        doc.records.set(id, {type: head.type === "CARC" ? "ARC" : round ? "CIRCLE" : head.type, id, ticket, client, data: round ? {...data, radius: data.radiusX} : data, object: (member ? member + "#" : "") + "line " + number});
       }
     }
     return {documents: [...documents.values()].filter(d => d.records.get("DELETE_DOC")?.data?.isDelete !== true), unreadable};

@@ -44,7 +44,7 @@ INSTRUCTIONS = (
     "read_netlist, list_rules, get_rule, stackup_get, pour_polygons(action=\"list\"), "
     "constraints(action=\"list\"), signals(action=\"list\"), round_trip_report, and run_command read commands with mode \"read\". "
     "Multi-project & Altium/KiCad bridge: list_workspace_projects and open_project switch between native Waffle folders and foreign "
-    "Altium/KiCad/Eagle/EasyEDA files (.PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro) inside allowed workspace roots or "
+    "Altium/KiCad/Eagle/EasyEDA files (.PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro, .epro2) inside allowed workspace roots or "
     "client-declared MCP roots without restarting the server. Bound foreign sources run all inspection, query, DRC/ERC, SI/PDN, "
     "diff_designs, render and manufacturing outputs directly in memory (read-only); call round_trip_report before editing and exporting back. "
     "open_project with create: true makes a new native project from a template (default blank) and opens it. "
@@ -87,7 +87,7 @@ TOOLS = [
         "max_depth": {"type": "integer", "minimum": 1, "maximum": 6},
         "query": STRING,
     }, []),
-    ("open_project", "Switch or bind the active project in this MCP session to a native Waffle folder or foreign EDA design (.PrjPcb, .PcbDoc, .SchDoc, .kicad_pro, .kicad_pcb, .brd, .epro, ...) inside the allowed workspace roots without restarting the server. Automatically discovers companions for .PrjPcb and .kicad_pro projects. Foreign sources always open read-only for safe inspection, query, analysis, checks and outputs. "
+    ("open_project", "Switch or bind the active project in this MCP session to a native Waffle folder or foreign EDA design (.PrjPcb, .PcbDoc, .SchDoc, .kicad_pro, .kicad_pcb, .brd, .epro, .epro2, ...) inside the allowed workspace roots without restarting the server. Automatically discovers companions for .PrjPcb and .kicad_pro projects. Foreign sources always open read-only for safe inspection, query, analysis, checks and outputs. "
      "create: true makes path a new native project folder (its parent must exist; never an existing folder) from an editor template "
      "(default blank: one schematic sheet and an empty board; an unknown template lists the others), named name (default the folder name), then opens it." + UNTRUSTED_TEXT_NOTE, {
         "path": STRING,
@@ -169,7 +169,7 @@ PROMPTS = [
         "name": "audit-foreign-board",
         "description": "Inspect an Altium, KiCad, Eagle, or EasyEDA board directly in memory (DRC, SI, stack-up, round-trip safety) without converting or modifying the source file.",
         "arguments": [
-            {"name": "path", "description": "Optional workspace-relative path to a .PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, or .epro file.", "required": False},
+            {"name": "path", "description": "Optional workspace-relative path to a .PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro, or .epro2 file.", "required": False},
         ],
     },
     {

@@ -305,8 +305,9 @@ globalThis.WaffleEasyEDAImport = (() => {
         const at = local(useDot ? [num(dot[0]), num(dot[1])] : [num(h[4]), num(h[5])]);
         // The connection point is required; the pin graphic is minor.
         const graphic = minorPart(notes, () => svgPath((seg[2] || "").split("~")[0]), []).map(line => line.map(local));
-        // The pin line runs from the connection point to the body. A pin without one points where its rotation says.
-        const lead = graphic.find(line => line.length === 2 && A.same(line[0], at)), turn = lead ? 0 : minor(h[6]) * Math.PI / 180;
+        // The pin line runs from the connection point to the body. A pin without one (Waffle writes "M x y h 0")
+        // points where its rotation says.
+        const lead = graphic.find(line => line.length === 2 && A.same(line[0], at) && !A.same(line[1], at)), turn = lead ? 0 : minor(h[6]) * Math.PI / 180;
         addPin({pins, shapes, text}, {x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 4)},
           lead?.[1] || at, A.rotate([Math.cos(turn), -Math.sin(turn)], -angle), name[0] === "1", numb[0] === "1");
         // A pin line of no length ("M x y h 0", as Waffle writes a pin drawn by the symbol's body) draws nothing.

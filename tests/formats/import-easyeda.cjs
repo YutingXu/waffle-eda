@@ -166,7 +166,8 @@ const pinAt = (doc, defs, ref, n, kind) => {
     const resistor = defs.get(input.items.find(i => i.ref === "R1").def);
     assert.deepEqual(resistor.schDrawing.pins.map(t => [t.number, t.name]), [["1", ""], ["2", ""]], "a name EasyEDA hides stays hidden");
     assert.deepEqual(resistor.symbol.pins.map(q => [q.name, q.hideName, q.orientation, q.length]), [["A", true, "left", 2.54], ["B", true, "right", 2.54]]);
-    assert.ok(amp.shapes.some(s => s.part === 1 && s.points.length > 3 && s.points.some(q => nearP(q, [1.27, 1.27], .01))), "a symbol arc passes through its middle point");
+    assert.ok(amp.shapes.some(s => s.kind === "circle" && s.part === 1 && near(s.r, .381)), "a round ellipse (a pin-1 dot) is a circle");
+    assert.ok(amp.shapes.some(s => s.part === 1 && s.points?.length > 3 && s.points.some(q => nearP(q, [1.27, 1.27], .01))), "a symbol arc passes through its middle point");
     // The short symbol joins SIG and OUT, which the port carries to the other sheet.
     const net = pin => nets.find(n => n.pins.some(q => q.ref + "." + q.pin.number === pin))?.pins.map(q => q.ref + "." + q.pin.number).sort();
     assert.deepEqual(net("U1.1"), ["R1.2", "R2.2", "U1.1"]);

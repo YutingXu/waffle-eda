@@ -76,7 +76,8 @@ def parse_eprj3_documents(raw, *, max_entries=1024):
     try:
         profile = json.loads(decode_manifest_text(raw)).get("profile")
         schematics = {uid: s["name"] for uid, s in profile.get("schematics", {}).items()}
-        sheets = [f"sch/{schematics[s['schematic_uuid']]}/{s['title']}.esch2" for s in profile.get("sheets", {}).values()]
+        # A sheet of a schematic the index does not list is left out, not the whole project.
+        sheets = [f"sch/{schematics[s['schematic_uuid']]}/{s['title']}.esch2" for s in profile.get("sheets", {}).values() if s.get("schematic_uuid") in schematics]
         return (sheets + [f"pcb/{b['title']}.epcb2" for b in profile.get("pcbs", {}).values()])[:max_entries]
     except (ValueError, UnicodeDecodeError, RecursionError, AttributeError, KeyError, TypeError):
         return []
