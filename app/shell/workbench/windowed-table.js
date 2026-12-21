@@ -1,7 +1,7 @@
 "use strict";
 globalThis.WaffleWindowedTable = (() => {
   const el = WaffleNavCommon.el;
-  // The BOM grid's approach (bom.js paintRows): only rows in view (plus a margin)
+  // The BOM grid's approach (bom-ui.js paintRows): only rows in view (plus a margin)
   // exist; spacer rows keep the scroll height; the row height is measured once.
   // paint(tr, row, index) fills one <tr>. Returns {refresh(rows), scrollTo(i), rows()}.
   // With editable rows, paint also updates mounted rows and their controls in place.

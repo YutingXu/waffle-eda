@@ -1,4 +1,4 @@
-/* Rules and Constraints Editor (rules.js) and Design Rule Check panel (drc.js).
+/* Rules and Constraints Editor (rules-editor.js) and Design Rule Check panel (drc.js).
    Colours come from the theme variables; fallbacks keep the dialogs readable alone. */
 .rules-editor {
   --rules-field: var(--field);
@@ -23,7 +23,7 @@
 .rules-tree {
   flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--s-6) 0;
 }
-/* The tree's rows are library tree rows (rules.js paintTree): 8 px plus 16 px a level, the disclosure, the title and its count. */
+/* The tree's rows are library tree rows (rules-editor.js paintTree): 8 px plus 16 px a level, the disclosure, the title and its count. */
 .rules-node.is-muted .rules-node-label { color: var(--muted); text-decoration: line-through; }
 .rules-pane { overflow: auto; padding: 14px 16px 18px; min-width: 0; }
 .rules-editor .rules-help { color: var(--muted); margin: 2px 0 8px; line-height: round(1.45em, 1px); }
@@ -112,7 +112,7 @@ td .rules-query { display: inline; }
   .rules-note { grid-column: 1; }
 }
 
-/* Non-modal Rules and Constraints Editor (rules.js open): a window over the editor, opened from either editor. */
+/* Non-modal Rules and Constraints Editor (rules-editor.js open): a window over the editor, opened from either editor. */
 .rules-window:not(:modal) {position:fixed;inset:48px 40px auto;max-height:calc(100vh - 96px);margin:0;z-index:var(--z-float);resize:both;overflow:auto;box-shadow:var(--elev-3)}
 .rules-boards {display:flex;flex-wrap:wrap;gap:8px}
 

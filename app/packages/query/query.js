@@ -1159,7 +1159,7 @@ globalThis.WaffleQuery = (() => {
       subs:subsOf(applied).map(s => ({id:s.id, at:s.at?.slice(), w:s.w, h:s.h, ownerId:s.ownerId ?? s.part?.id, pin:s.pin, padIndex:s.padIndex}))} : null,
     modes:() => ({...modes}), history:() => history.slice(), favourites:() => favourites.slice(), toggleFavourite,
     isOpen:() => !!panel && !panel.hidden,
-    // Rules dialog: a "Custom query" scope kind (rules.js scopeEditor hook).
+    // Rules dialog: a "Custom query" scope kind (rules-editor.js scopeEditor hook).
     scopeField});
 
   function workingMatchesCommitted(project, doc, working) {

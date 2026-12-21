@@ -286,7 +286,7 @@ class IndependentReader(unittest.TestCase):
             self.assertRegex(line, r"^[0-9a-f]{32} [srfp]")
             self.assertGreater(name, previous)
             self.assertEqual(hashlib.sha256(body.encode("utf-8")).hexdigest()[:32], name)
-            own[previous := name] = body
+            own[(previous := name)] = body
         return own
 
     def revision_design(self, folder, value):

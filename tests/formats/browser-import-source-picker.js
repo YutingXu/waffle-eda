@@ -154,7 +154,7 @@ async function run(browser) {
       }
       for(const service of ["WaffleEditorFiles","WaffleNativeMemberUI"])
         await switchDuring(service,()=>__waffleCopyNativeDocuments([{name:"Incoming.wsch",data:sheet}]));
-      await lazy.need(["WaffleRules","WaffleEditorWorkflows"]);
+      await lazy.need(["WaffleRulesEditor","WaffleEditorWorkflows"]);
       await switchDuring("WaffleQuery",()=>h.openFiles([new File([""],"x.rul")]));
       await h.activateProject(alpha);
       const stack=await h.openFiles([{name:"x.stackup",async arrayBuffer(){
