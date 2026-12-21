@@ -1293,6 +1293,10 @@ globalThis.WaffleFolderProject = (() => {
       const write = writeQueue.then(async () => {
         await Promise.all(readers);
         check(readAbort.signal);
+        // Edits a discard queued before this write took back are not written (discardEdits), nor are their owners saved.
+        const rows = use.filter(row => !(discardedSequences.get(row.id) >= row.seq));
+        const written = new Set(rows.map(row => row.id));
+        if (activeUpgrade) written.add(activeUpgrade);
         // The project as this window read it: if another window saved the manifest since (its revisions, its open
         // draft, a release), or a document while a change of the open revision made here is unsaved (a release, a draft
         // opened or started, of the design this window read), this window reads the folder first (and follows it, as
@@ -1309,7 +1313,7 @@ globalThis.WaffleFolderProject = (() => {
         const locks = globalThis.WaffleCollabLock;
         // The worker can prepare a plan while the host refreshes ownership. The plan is
         // still private, and a refusal must discard its token before the next queued write.
-        const ownership = locks?.active() ? locks.beforeSave(api,selected).catch(error => ({error})) : null;
+        const ownership = locks?.active() ? locks.beforeSave(api,written).catch(error => ({error})) : null;
         const sidecars = sidecarEdit ? await takeSidecars(readAbort.signal) : null;
         const revisions = await revisionPlan(projectEdit?.value,{duringWrite:true});
         let slice = stamp();
@@ -1319,8 +1323,6 @@ globalThis.WaffleFolderProject = (() => {
         // shows it (revision-store.js: a released revision keeps its assets from the moment of release).
         const named = new Set((project.revisions || []).flatMap(r => (r.assets || []).map(a => a.sha256)));
         const revisionAttachments = revisions || projectEdit ? [...staged.values()].filter(a => named.has(a.assetRef.sha256)) : [];
-        // Edits a discard queued before this write took back are not written (discardEdits).
-        const rows = use.filter(row => !(discardedSequences.get(row.id) >= row.seq));
         const capture = compact => rows.map(row => ({...captureChange(row,compact),...copper.get(row.id)?.change}));
         const changes = capture(true), message={changes,attachments,upgradeOwnerId:activeUpgrade,
           manifest:projectEdit?.value,importIndexes:sidecars?.refs,revisions,revisionAssets,revisionAttachments};
@@ -1416,7 +1418,7 @@ globalThis.WaffleFolderProject = (() => {
           }
           for (const added of [...attachments,...revisionAttachments])
             if (pending.plan.some(p => p.assetToken === added.assetToken)) staged.delete(added.ownerId + "/" + added.assetRef.sha256);
-          for (const id of selected) {
+          for (const id of written) {
             const next = membership.get(id), record = saved.get(id);
             if (!next) acknowledgedHashes.delete(id);
             else if (reply.hashes?.[next.path]) {
@@ -1425,7 +1427,7 @@ globalThis.WaffleFolderProject = (() => {
             }
           }
           lastSave = {started,planReady,posted,acknowledged,...pending.metrics,transaction:reply.transaction,paths:plan.map(p => p.path),
-            ownerIds: [...selected], splices: pending.plan.reduce((n, p) => n + (p.splice?.edits.length || 0), 0)};
+            ownerIds: [...written], splices: pending.plan.reduce((n, p) => n + (p.splice?.edits.length || 0), 0)};
           const timings = lastSave;
           const accepting = worker.run("accepted", {token: pending.token, hashes: reply.hashes || {}});
           if (folder.temporary) pendingDownload = true;
