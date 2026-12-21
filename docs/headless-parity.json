@@ -10921,8 +10921,8 @@
     "project"
    ],
    "sources": [
-    "packages/editor-tools/variants.js menuItem",
-    "packages/editor-tools/variants.js registerAction"
+    "packages/editor-tools/variants-ui.js menuItem",
+    "packages/editor-tools/variants-ui.js registerAction"
    ],
    "status": "command",
    "target": "set_variant"

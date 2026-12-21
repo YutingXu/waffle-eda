@@ -74,7 +74,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/editor-tools/find-similar-dialog.js | shell | 1 | Find similar objects on boards and schematics |
 | app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
 | app/packages/editor-tools/logo-creator.js | shell | 1 | Logo creator |
-| app/packages/editor-tools/variants.js | shell | 2 | Variant management and a variant's description |
+| app/packages/editor-tools/variants-ui.js | shell | 2 | Variant management and a variant's description |
 | app/packages/eco-netlist/eco-view.js | shell | 1 | Sync settings (the change order in a dialog) |
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |

@@ -893,6 +893,7 @@ declare var WaffleHierarchy: WaffleGen<"WaffleHierarchy">; // app/hierarchy.js
 declare var WaffleClipboardMedia: WaffleGen<"WaffleClipboardMedia">; // app/clipboard-media.js
 declare var WaffleHistoryArtwork: WaffleGen<"WaffleHistoryArtwork">; // app/history-artwork.js
 declare var WaffleHistoryEdits: WaffleGen<"WaffleHistoryEdits">; // app/history-edits.js
+declare var WaffleVariantsUI: WaffleGen<"WaffleVariantsUI">; // app/packages/editor-tools/variants-ui.js
 declare var WaffleView3DEdit: WaffleGen<"WaffleView3DEdit">; // app/packages/view3d/view3d-edit.js
 declare var WaffleView3DMeasureLayers: WaffleGen<"WaffleView3DMeasureLayers">; // app/packages/view3d/view3d-measure-layers.js
 declare var WaffleViewsPanel: WaffleGen<"WaffleViewsPanel">; // app/packages/slides-views/views-panel.js

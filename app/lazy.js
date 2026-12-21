@@ -240,8 +240,9 @@ globalThis.WaffleLazy = (() => {
     WaffleMultichannel: {scripts: ["packages/schematic-authoring/multichannel.js"]},
     WaffleSchChannels: {scripts: ["packages/schematic-authoring/channels.js"], css: ["packages/schematic-authoring/channels.css"], deps: ["WafflePlacement", "WaffleUIKit", "WaffleMotion", "WaffleSurfaceMotion"]},
     // Assembly variants (variants.js): loaded before a project with variants is opened, and when
-    // the editor is idle (the status-bar switcher). Its menu item is stubbed below.
-    WaffleVariants: {scripts: ["packages/editor-tools/variants.js"], css: ["packages/editor-tools/variants.css"]},
+    // the editor is idle. variants-ui.js comes with it: the status-bar switcher and the not-fitted
+    // overlay install as it loads. Its menu item is stubbed below.
+    WaffleVariants: {scripts: ["packages/editor-tools/variants.js", "packages/editor-tools/variants-ui.js"], css: ["packages/editor-tools/variants.css"]},
     // PDF writer and printing (pdf.js, print.js). The Path2D recorder stays eager (path-record.js).
     WafflePDF: {scripts: ["shared/pdf-fonts/pdf.js"], deps: ["WafflePCBText"]},
     WafflePrint: {scripts: ["packages/fab-outputs/print.js"], css: ["packages/fab-outputs/print.css"], deps: ["WafflePDF", "WafflePDFFonts", "WaffleFabOutputs", "WaffleSchCurves", "WaffleVariants"]},
