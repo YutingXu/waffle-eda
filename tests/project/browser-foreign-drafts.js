@@ -115,9 +115,13 @@ module.exports=async function run(browser) {
       h.saveResult=false;
       const one=D.review(h),two=D.review(h);
       if(one!==two)throw Error("Double quit prompted twice");
-      document.querySelector(".foreign-import-close [data-choice=save]").click();
+      // A closed dialog can remain in the DOM until its queued close event.
+      const prompt=()=>document.querySelector("dialog.foreign-import-close[open]");
+      prompt().querySelector("[data-choice=save]").click();
       outcome.push(await one,await two,h.saves,(await known()).length);
-      const cancel=D.review(h);document.querySelector(".foreign-import-close").close();outcome.push(await cancel,h.saves);
+      const cancel=D.review(h);
+      prompt().close();
+      outcome.push(await cancel,h.saves);
       const p=h.pending;
       if(!await D.resolveClose(h,p,"keep"))throw Error("Keep did not preserve the recovered import");
       await D.release(p);h.pending=null;

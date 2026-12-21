@@ -280,6 +280,18 @@ def object_schema(props, required=()):
     return schema
 
 
+def release_overrides(*, include_git):
+    """Revision preflight omits the package's saved-and-committed check."""
+    checks = ["drc", "erc", "bom", "variants", "dfm", "placeholders", "outputs"]
+    if include_git:
+        checks.append("git")
+    item = object_schema({"check": {"enum": checks},
+                          "reason": {"type": "string", "minLength": 3, "maxLength": 500, "pattern": r"\S"}},
+                         ["check", "reason"])
+    return {"type": "array", "maxItems": 10, "items": item,
+            "description": "Override failed checks with a recorded reason for each."}
+
+
 COMBINATORS = ("anyOf", "oneOf", "allOf")
 
 
@@ -1220,9 +1232,7 @@ class Automation:
               "package": {"enum": ["folder", "zip", "vendor"], "description": "Overrides the job set's package."},
               "vendor": {"enum": ["JLCPCB", "PCBWay"], "description": "Board house for package vendor."},
               "variants": variants_arg,
-              "overrides": {"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": False, "required": ["check", "reason"],
-                            "properties": {"check": {"enum": ["drc", "erc", "bom", "variants", "git", "outputs"]}, "reason": {"type": "string", "minLength": 3, "maxLength": 500}}},
-                            "description": "Release despite a failed check; each reason is recorded in release.json and RELEASE.md."},
+              "overrides": release_overrides(include_git=True),
               "notes": {"type": "string", "maxLength": 4000, "description": "Release notes for RELEASE.md."},
               "board": {"type": "string", "maxLength": 256, "description": "PCB document ID; overrides the job set's board."},
               "revision": {"type": "string", "maxLength": 80, "description": "Revision for the package name (default: project.revision, else the Revision parameter, else 1)."},

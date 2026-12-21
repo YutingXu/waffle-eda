@@ -37,13 +37,14 @@ require("../support/async-suite.cjs")(async () => {
     fs.renameSync(path.join(dir, "Board.waffle"), manifest);
     return {dir, manifest};
   };
-  const open = async (manifest, options) => {
+  const open = async (manifest, options, loadHistory = true) => {
     host.pick(manifest);
     const s = await host.session(options);
     sessions.push(s);
     await s.page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
     await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
-    await s.page.evaluate(async () => { await WaffleNavHost.requireProjectClosure({purpose: "release"}); await WaffleLazy.need("WaffleRevisionsUI"); });
+    await s.page.evaluate(() => WaffleNavHost.requireProjectClosure({purpose: "release"}));
+    if (loadHistory) await s.page.evaluate(() => WaffleLazy.need("WaffleRevisionsUI"));
     return s;
   };
   const act = (page, action) => page.evaluate(async action => {
@@ -91,6 +92,34 @@ require("../support/async-suite.cjs")(async () => {
   });
 
   try {
+    // A second window receives a release before it has needed the optional history package.
+    {
+      const {manifest} = project("cold");
+      const one = await open(manifest), {page, errors} = await open(manifest, undefined, false);
+      const x = await partX(page);
+      const applied = await one.page.evaluate(async () => {
+        const ai = await WaffleLazy.need("WaffleAI"), h = WaffleNavHost, p = h.project(), released = Waffle.clone(p);
+        WaffleRevisions.freeze(released, {files:await h.designFiles()});
+        const {proposal} = WaffleProposal.build(p, released);
+        return ai.apply({project:p, currentProject:h.project, edit:h.edit}, proposal);
+      });
+      assert.ok(applied > 0, "a complete reviewed release crosses the lock");
+      await saveAll(one.page);
+      await page.evaluate(() => WaffleNavHost.folderProject().synchronize([], true));
+      const state = () => page.evaluate(() => {
+        const h = WaffleNavHost;
+        return [!!globalThis.WaffleRevisions, h.project().revision.status, h.isDirty(), !!h.folderProject().pendingSave, h.undoSteps().history.length];
+      });
+      const clean = [false, "released", false, false, 0];
+      assert.deepEqual(await state(), clean);
+      assert.equal(await page.evaluate(() => WaffleNavHost.amend(() => { throw Error("locked"); })), false);
+      await move(page, x + 10);
+      assert.equal(await partX(page), x);
+      assert.deepEqual(await state(), clean);
+      await page.evaluate(() => WaffleNavHost.saveAll());
+      assert.equal(await partX((await open(manifest)).page), x);
+      assert.deepEqual(errors, []);
+    }
     // ------------------------------------------------- one window: switching, release state, labels, focus, notes
     {
       const {manifest} = project("one");
@@ -304,6 +333,112 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
     }
 
+    // A hidden editor still owns work on A. Let it save before following B.
+    {
+      const {dir, manifest} = project("editor");
+      const one = await open(manifest);
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      const two = await open(manifest);
+      const editor = await two.page.evaluateHandle(async () => {
+        await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleDocViews"]);
+        const h = WaffleNavHost, project = h.project(), def = project.library.find(d => d.footprint && d.symbol);
+        const ed = WaffleLibrary.openSymbolEditor({project, currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
+        ed.change(() => { ed.meta.value = "Only A"; });
+        WaffleDocViews.showCanvas();
+        return ed;
+      });
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      await host.deliver(two, fs.readdirSync(dir, {recursive:true}).map(String).filter(f => /\.(waffle|wsch|wpcb)$/.test(f)));
+      await two.page.waitForFunction(() => /Finish editing/.test(WaffleNavHost.lastInfo()));
+      assert.equal(await two.page.evaluate(() => WaffleNavHost.project().revision.letter), "A");
+      await editor.evaluate(ed => ed.dialog.querySelector(".ui-split-foot-end button:last-child").click());
+      assert.equal(await two.page.evaluate(() => WaffleNavHost.saveAll()), true);
+      assert.deepEqual(await two.page.evaluate(async () => {
+        await WaffleNavHost.folderProject().revisionStore();
+        const p = WaffleNavHost.project(), R = WaffleRevisions;
+        const edited = design => design.library.some(d => d.value === "Only A");
+        return {open:p.revision.letter, changed:edited(p), kept:R.list(p).filter(r => edited(R.designOf(p, r.id))).map(r => r.letter)};
+      }), {open:"B", changed:false, kept:["C"]});
+      assert.deepEqual([one.errors, two.errors], [[], []], "no page error");
+      await one.page.close(); await two.page.close();
+    }
+
+    // Undo cannot cross a saved transition, even before the worker and read lease settle.
+    {
+      const {manifest} = project("undo-publish"), one = await open(manifest);
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      const two = await open(manifest);
+      await move(two.page, 50);
+      await move(one.page, 100);
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      const observed = await two.page.evaluate(async () => {
+        const h = WaffleNavHost, f = h.folderProject(), seen = [];
+        const off = f.on((event, detail) => {
+          if (event !== "loaded" || detail.id !== "pcb" || detail.purpose !== "disk") return;
+          seen.push(h.project().revision.letter, h.undoSteps().history.length);
+          queueMicrotask(() => {
+            h.act("undo");
+            const board = h.project().documents.find(d => d.kind === "pcb"), part = board.items.find(i => i.kind === "part");
+            seen.push(part.x);
+            h.edit(() => { part.x = 110; }, "Move", [{doc: board, items: [part]}]);
+          });
+        });
+        try { await f.synchronize([], true); } finally { off(); }
+        return [...seen, h.undoSteps().history.length];
+      });
+      assert.deepEqual(observed, ["B", 0, 100, 1], "the old Undo is gone, and the first edit on B remains undoable");
+      await act(two.page, "undo");
+      assert.equal(await partX(two.page), 100);
+      await saveAll(two.page);
+      const disk = await open(manifest);
+      assert.equal(await partX(disk.page), 100);
+      await disk.page.evaluate(() => WaffleNavHost.folderProject().revisionStore());
+      assert.equal(await disk.page.evaluate(() => WaffleRevisions.designOf(WaffleNavHost.project(),"C")
+        .documents.find(d => d.kind === "pcb").items.find(i => i.kind === "part").x), 50);
+      for (const s of [one,two,disk]) { assert.deepEqual(s.errors,[]); await s.page.close(); }
+    }
+    // A document-only refresh has no manifest switch of its own. Undo can still
+    // change its destination while the worker is decoding the incoming board.
+    {
+      const {manifest} = project("undo-decoding"), one = await open(manifest);
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      const two = await open(manifest), x = await partX(one.page);
+      await one.page.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      await saveAll(one.page);
+      await two.page.evaluate(() => WaffleNavHost.folderProject().synchronize([],true));
+      await move(two.page,50);
+      await saveAll(two.page);
+      const observed = await one.page.evaluate(async () => {
+        const h = WaffleNavHost, f = h.folderProject(), post = Worker.prototype.postMessage;
+        let undone;
+        Worker.prototype.postMessage = function(message, ...args) {
+          const result = post.call(this,message,...args);
+          if (message.op === "owner" && message.install === false && message.ref.id === "pcb") {
+            Worker.prototype.postMessage = post;
+            queueMicrotask(() => { h.act("undo"); undone = h.project().revision.letter; });
+          }
+          return result;
+        };
+        try { await f.synchronize([],true); } finally { Worker.prototype.postMessage = post; }
+        return [undone,h.project().revision.letter,f.dirty,h.undoSteps().history.length];
+      });
+      assert.deepEqual(observed, ["A","A",true,1], "stale board leaves the local Undo and dirty revision intact");
+      assert.equal(await partX(one.page),x);
+      assert.equal(await one.page.evaluate(() => WaffleNavHost.saveAll()),false,"Save cannot commit the stale working change");
+      await one.page.evaluate(() => WaffleNavHost.folderProject().synchronize([],true));
+      assert.equal(await open_(one.page),"B");
+      assert.equal(await partX(one.page),50);
+      await saveAll(one.page);
+      const disk = await open(manifest);
+      assert.equal(await open_(disk.page),"B");
+      assert.equal(await partX(disk.page),50);
+      for (const s of [one,two,disk]) { assert.deepEqual(s.errors,[]); await s.page.close(); }
+    }
     // ------------------------------------------------- the real Undo after a change read from disk (seals there)
     {
       const {dir, manifest} = project("undo");

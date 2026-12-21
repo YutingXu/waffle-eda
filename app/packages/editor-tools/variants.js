@@ -1,7 +1,7 @@
 "use strict";
 // Assembly variants (Altium Variant Management, KiCad 10 design variants).
 //
-// Data (saved in the project; validated by model.js through validate()):
+// Data (saved in the project; validated by Waffle.variants):
 //   project.variants = [{id, name, description?, parts: {<key>: <entry>}}]
 //   project.activeVariant = <variant id>          // absent: the base design
 //   <key>   = part.link (shared by a schematic part and its board footprint), else part.id
@@ -29,68 +29,14 @@
 // meaning (id or name; null or "" for the base design; absent for the active variant). Pass it to
 // forOutput(project, options.variant) before generating, or to WaffleBOM.collect / report as
 // settings.variant. BOM views (project.bomViews) may also store `variant`.
+if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
 globalThis.WaffleVariants = (() => {
-  const LIMIT = {variants: 64, name: 80, description: 1000, parts: 100000, params: 200, key: 300, text: 1000};
-  const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
-  const str = v => typeof v === "string";
-  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  const clean = v => String(v ?? "").replace(/\s+/g, " ").trim();
-  const sameName = (a, b) => clean(a).toUpperCase() === clean(b).toUpperCase();
-  const newId = () => globalThis.Waffle?.id?.() || "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const {LIMIT, sameName, checkEntry, validate, list, find, current} = globalThis.Waffle.variants;
+  const {clean} = globalThis.Waffle.partParameters;
   const keyOf = item => item.link || item.id;
-
-  // ------------------------------------------------------------ validation
-  function bad(msg) { throw Error("Assembly variants: " + msg); }
-  function checkParams(p, where) {
-    if (!obj(p)) bad(where + " parameters must be an object.");
-    const keys = Object.keys(p);
-    if (keys.length > LIMIT.params) bad(where + " has too many parameters.");
-    for (const k of keys) {
-      if (!k || k.length > LIMIT.name) bad(where + " has an invalid parameter name.");
-      if (p[k] !== null && !str(p[k]) || str(p[k]) && p[k].length > LIMIT.text) bad(where + " parameter " + k + " must be text or null.");
-    }
-  }
-  // Forward compatibility: in a project from a newer minor format (WaffleCompat marks project.variants
-  // with this symbol while it validates such a file; setParts reads project.atriumCompat), fields this
-  // build doesn't know are kept as they are instead of refused. In this format they are still invalid.
-  const NEWER = Symbol.for("atrium.compat.newer");
-  function checkEntry(e, where, lenient) {
-    if (!obj(e)) bad(where + " must be an object.");
-    if (!lenient) for (const k of Object.keys(e)) if (!["fitted", "alternate", "params"].includes(k)) bad(where + " has the unknown field " + k + ".");
-    if (e.fitted != null && typeof e.fitted !== "boolean") bad(where + " fitted must be true or false.");
-    if (e.alternate != null) {
-      const a = e.alternate;
-      if (!obj(a)) bad(where + " alternate must be an object.");
-      if (!lenient) for (const k of Object.keys(a)) if (!["def", "value", "params"].includes(k)) bad(where + " alternate has the unknown field " + k + ".");
-      if (a.def != null && (!str(a.def) || !a.def || a.def.length > LIMIT.key)) bad(where + " alternate def must be a library ID.");
-      if (a.value != null && (!str(a.value) || a.value.length > LIMIT.text)) bad(where + " alternate value must be text.");
-      if (a.params != null) checkParams(a.params, where + " alternate");
-    }
-    if (e.params != null) checkParams(e.params, where);
-  }
-  function validate(list) {
-    if (!Array.isArray(list)) bad("project.variants must be a list.");
-    if (list.length > LIMIT.variants) bad("at most " + LIMIT.variants + " variants are supported.");
-    const ids = new Set(), names = new Set(), lenient = !!list[NEWER];
-    for (const v of list) {
-      if (!obj(v)) bad("each variant must be an object.");
-      if (!str(v.id) || !v.id || v.id.length > LIMIT.key || ids.has(v.id)) bad("each variant needs a unique id.");
-      ids.add(v.id);
-      if (!str(v.name) || !clean(v.name) || v.name.length > LIMIT.name) bad("each variant needs a name of at most " + LIMIT.name + " characters.");
-      const n = clean(v.name).toUpperCase();
-      if (names.has(n)) bad("two variants are called " + v.name + ".");
-      names.add(n);
-      if (v.description != null && (!str(v.description) || v.description.length > LIMIT.description)) bad(v.name + " has an invalid description.");
-      if (v.parts != null) {
-        if (!obj(v.parts)) bad(v.name + " parts must be an object.");
-        const keys = Object.keys(v.parts);
-        if (keys.length > LIMIT.parts) bad(v.name + " lists too many parts.");
-        for (const k of keys) { if (!k || k.length > LIMIT.key) bad(v.name + " has an invalid part key."); checkEntry(v.parts[k], v.name + " part " + k, lenient); }
-      }
-      if (!lenient) for (const k of Object.keys(v)) if (!["id", "name", "description", "parts"].includes(k)) bad(v.name + " has the unknown field " + k + ".");
-    }
-    return list;
-  }
+  const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const newId = () => globalThis.Waffle?.id?.() || "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
   // ------------------------------------------------------------ lookup & revision tracking
   let variantEpoch = 1;
@@ -137,32 +83,6 @@ globalThis.WaffleVariants = (() => {
     const fp = partsFingerprint(parts);
     return fp !== m.fp ? resetMeta(v, parts, fp) : m;
   }
-  const list = project => Array.isArray(project?.variants) ? project.variants.filter(v => obj(v) && str(v.id)) : [];
-  function find(project, ref) {
-    if (ref == null || ref === "") return null;
-    if (obj(ref)) ref = ref.id;
-    const arr = project?.variants;
-    if (!Array.isArray(arr) || !arr.length) return null;
-    let byName = null;
-    for (let i = 0; i < arr.length; i++) {
-      const v = arr[i];
-      if (!obj(v) || !str(v.id)) continue;
-      if (v.id === ref) return v;
-      if (!byName && sameName(v.name, ref)) byName = v;
-    }
-    return byName;
-  }
-  // The variant an output uses. undefined: the active one; null or "": the base design.
-  function current(project, requested) {
-    if (project?.variantApplied !== undefined) return null; // already resolved by apply()
-    if (requested === undefined) return find(project, project?.activeVariant);
-    if (requested === null || requested === "") return null;
-    const v = find(project, requested);
-    if (!v) throw Error("There is no assembly variant called " + (obj(requested) ? requested.name || requested.id : requested) + ". Variants: " +
-      (list(project).map(x => x.name).join(", ") || "none") + ".");
-    return v;
-  }
-
   // ------------------------------------------------------------ parts
   // Every part instance grouped by key (link or id), in document order.
   function groups(project) {
@@ -225,7 +145,7 @@ globalThis.WaffleVariants = (() => {
   // Applied views carry the complete parameters for these placements. A PCB
   // placement still references its physical footprint, even for another fitted part.
   function appliedParameters(project, defs) {
-    const v = project.variantApplied && find(project, project.variantApplied.id);
+    const v = project.variantApplied && find(project, project.variantApplied);
     if (!v) return null;
     const {parameters, fallbackParameters} = globalThis.Waffle.partParameters;
     return (item, def, fallback) => {
@@ -239,7 +159,7 @@ globalThis.WaffleVariants = (() => {
   }
 
   function appliedDescription(project, defs) {
-    const v = project?.variantApplied && find(project, project.variantApplied.id);
+    const v = project?.variantApplied && find(project, project.variantApplied);
     if (!v) return null;
     const {parameters, clean} = globalThis.Waffle.partParameters;
     return (item, params) => {
@@ -312,7 +232,7 @@ globalThis.WaffleVariants = (() => {
   function activeOrApplied(project, variant) {
     if (!project) return null;
     if (project.variantApplied !== undefined) {
-      return project.variantApplied ? find(project, project.variantApplied.id) : null;
+      return project.variantApplied ? find(project, project.variantApplied) : null;
     }
     return current(project, variant);
   }
@@ -623,7 +543,7 @@ globalThis.WaffleVariants = (() => {
     return {live, edit, info: m => (ctx?.info || host?.info)?.(m)};
   }
   function activate(c, id) {
-    (globalThis.WaffleRevisions?.allow || (f => f()))(() => c.edit(() => setActive(c.live(), id))); // viewing a variant is not a design edit
+    WaffleRevisionRecord.allow(() => c.edit(() => setActive(c.live(), id)), c.live()); // viewing a variant is not a design edit
     const v = find(c.live(), id);
     c.info("Active variant: " + (v ? v.name : "base design (no variations)"));
     syncSwitcher(true);
@@ -685,7 +605,7 @@ globalThis.WaffleVariants = (() => {
     // A variant's commands, in its row's context menu and the detail's Actions menu. The base design can only be made
     // active, so its row has a menu only while another variant is active.
     function menuOf(id) {
-      const p = c.live(), v = find(p, id), isAct = (p.activeVariant || null) === id;
+      const p = c.live(), v = find(p, id), isAct = (current(p)?.id ?? null) === id;
       const makeActive = {label: "Make active", enabled: !isAct, run: () => { activate(c, id); paint_(); }};
       return v ? [makeActive,
         {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
@@ -751,7 +671,7 @@ globalThis.WaffleVariants = (() => {
     }
     function run(fn, after) {
       message = "";
-      if (globalThis.WaffleRevisions?.locked?.(c.live())) { say(WaffleRevisions.message(c.live())); return false; }
+      if (WaffleRevisionRecord.locked(c.live())) { say(WaffleRevisionRecord.message(c.live())); return false; }
       let msg = "";
       const touched = [];
       try { c.edit(() => { msg = fn(c.live(), touched) || ""; }, () => touched.length ? touched : [FIELDS]); } catch (e) { say(e.message || String(e)); return false; }
@@ -915,7 +835,7 @@ globalThis.WaffleVariants = (() => {
     }
     function paint_(skipRebuild = false) {
       if (!skipRebuild || !model.rows.length) rebuild();
-      const p = c.live(), active = find(p, p.activeVariant);
+      const p = c.live(), active = current(p);
       const count = d?.querySelector(".ui-tabs .ui-count");
       if (count) count.textContent = String(1 + model.variants.length);
       if (state.tab === "compare") { paintCompare(); return; }
@@ -1117,7 +1037,7 @@ globalThis.WaffleVariants = (() => {
     s.replaceChildren(new Option("Base design", ""), ...vs.map(v => new Option(v.name, v.id)));
     const sep = new Option("──────────", "@sep"); sep.disabled = true;
     s.append(sep, new Option("Manage variants…", "@manage"));
-    const active = find(p, p?.activeVariant);
+    const active = current(p);
     s.value = active ? active.id : "";
     switcher.root.classList.toggle("has-variant", !!active);
     switcher.root.title = active ? "Active assembly variant: " + active.name + (active.description ? " — " + active.description : "") + ". Not-fitted parts are crossed out; outputs use this variant." :

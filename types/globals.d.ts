@@ -151,6 +151,8 @@ interface WaffleBoardTransform {
   angle(degrees?: number): number;
   inner: number;
 }
+type AssemblyVariant = NonNullable<Project["variants"]>[number];
+type VariantRef = string | {id: string} | null;
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -319,6 +321,21 @@ interface WaffleModelAPI {
   sameDocumentMetadata(documents: readonly DocumentMetadata[], previous?: readonly DocumentMetadata[] | null): boolean;
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
+  findDocument<D extends DocumentMetadata>(project: {documents: readonly D[]}, ref: D | string | null | undefined, kind?: DocumentKind): D | null;
+  boardSelection(project: Project, set: {board?: string; panel?: string},
+    panelSources?: (project: Project, panel: PanelDocument) => PcbDocument[],
+    options?: {panel?: PanelDocument | string | null}):
+    {board: PcbDocument | undefined; boards: PcbDocument[]; panel: PanelDocument | null; sourceBoards: PcbDocument[]};
+  readonly variants: {
+    readonly LIMIT: Readonly<Record<"variants" | "name" | "description" | "parts" | "params" | "key" | "text", number>>;
+    sameName(a: string, b: string): boolean;
+    checkEntry(entry: unknown, where: string, lenient?: boolean): void;
+    validate(list: unknown): AssemblyVariant[];
+    list(project: Project): AssemblyVariant[];
+    byName(project: Project, name: string): AssemblyVariant | null;
+    find(project: Project, ref: VariantRef): AssemblyVariant | null;
+    current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+  };
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
   /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */
   findPart(doc: {name: string; items: Item[]}, key: string, arg?: string): PartItem;
@@ -624,7 +641,8 @@ declare var WafflePartChoices: WaffleGen<"WafflePartChoices">; // app/packages/b
 declare var WafflePCBAnnotate: WaffleGen<"WafflePCBAnnotate">; // app/packages/annotate/pcb-annotate.js
 declare var WafflePickAndPlace: WaffleGen<"WafflePickAndPlace">; // app/packages/fab-outputs/pick-and-place.js
 declare var WafflePointerDrag: WaffleGen<"WafflePointerDrag">; // app/shell/ui/pointer-drag.js
-declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/shell/workbench/project-session.js
+declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/project-selection.js
+declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/kernel/runtime/project-session.js
 declare var WaffleProjectWindowClient: WaffleGen<"WaffleProjectWindowClient">; // app/project-window-client.js
 declare var WaffleQueryBuilder: WaffleGen<"WaffleQueryBuilder">; // app/packages/query/query-builder.js
 declare var WaffleQueryPresentation: WaffleGen<"WaffleQueryPresentation">; // app/packages/query/query-presentation.js
@@ -1069,6 +1087,8 @@ declare var WaffleRevisionGeometry: WaffleGen<"WaffleRevisionGeometry">; // app/
 declare var WaffleRevisionPanel: WaffleGen<"WaffleRevisionPanel">; // app/revision-panel.js
 declare var WaffleRevisionPresent: WaffleGen<"WaffleRevisionPresent">; // app/revision-present.js
 declare var WaffleRevisionReview: WaffleGen<"WaffleRevisionReview">; // app/revision-review.js
+declare var WaffleRevisionRecord: WaffleGen<"WaffleRevisionRecord">; // app/kernel/records/revision-record.js
+declare var WaffleRevisionStore: WaffleGen<"WaffleRevisionStore">; // app/kernel/model/revision-store.js
 declare var WaffleRevisions: WaffleGen<"WaffleRevisions">; // app/revisions.js
 declare var WaffleRevisionsUI: WaffleGen<"WaffleRevisionsUI">; // app/revisions-ui.js
 declare var WaffleRichText: WaffleGen<"WaffleRichText">; // app/rich-text.js

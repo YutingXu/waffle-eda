@@ -140,7 +140,7 @@ def manifest_references(data):
     return header, refs
 
 
-def walk_graph(manifest, manifest_data, read, allow, *, binary=None):
+def walk_graph(manifest, manifest_data, read, allow, *, binary=None, revision_assets=None):
     """Enumerate only members authorised by the project graph.
 
     The archive verifier or Git reader supplies bytes from its own immutable view. The
@@ -184,21 +184,24 @@ def walk_graph(manifest, manifest_data, read, allow, *, binary=None):
         if opaque:
             continue
 
-        def asset(ref, recorded_kind=None, owner=None):
+        def asset(ref, recorded_kind=None, owner=None, *, revision=False):
             digest = ref.get("sha256")
             if not isinstance(digest, str) or not re.fullmatch(HEX, digest):
                 raise ValueError("Invalid content identity in " + path)
             target = "models/" + digest + ".step.gz" if ref.get("mediaType") == "model/step" else "assets/" + digest
             child = recorded_kind or ("snapshot" if ref.get("mediaType") == "application/vnd.waffle.snapshot+jsonl" else "binary")
+            if revision and revision_assets is not None:
+                revision_assets.add(target)
+                return
             enqueue(target, child, owner, recorded_kind is not None)
 
-        def visit(value):
+        def visit(value, *, revision=False):
             stack = [value]
             while stack:
                 item = stack.pop()
                 if isinstance(item, dict):
                     if {"sha256", "mediaType", "byteLength"} <= item.keys():
-                        asset(item)
+                        asset(item, revision=revision)
                     else:
                         stack.extend(item.values())
                 elif isinstance(item, list):
@@ -226,6 +229,8 @@ def walk_graph(manifest, manifest_data, read, allow, *, binary=None):
                 if not isinstance(ref, dict) or not isinstance(child, str) or child not in {*DOCUMENTS, "project", "library", "block"} or not isinstance(owner, str):
                     raise ValueError("Invalid frozen project member: " + path)
                 asset(ref, child, owner)
+            elif tag == "projectSetting" and str(row.get("key")).startswith("boardRevision."):
+                visit(row.get("value"), revision=True)
             else:
                 visit(row)
     return required
@@ -265,11 +270,15 @@ def verified_digest(manifest, names, read):
         digests[path] = member_digest(path, data, extra)
         return data
 
-    required = walk_graph(manifest, manifest_data, read_owner, allow)
-    unexpected = names - required.keys() - {IGNORE}
+    revision_assets = set()
+    required = walk_graph(manifest, manifest_data, read_owner, allow, revision_assets=revision_assets)
+    # A live reference wins. Verify present revision-only bytes but leave them outside the version.
+    for name in (names & revision_assets) - required.keys():
+        member_digest(name, read(name), extra)
+    unexpected = names - required.keys() - revision_assets - {IGNORE}
     if unexpected:
         raise ValueError("Unexpected unreferenced project member: " + min(unexpected))
-    paths = sorted(names - {manifest, IGNORE}, key=lambda p:p.encode())
+    paths = sorted(required.keys() - {manifest}, key=lambda p:p.encode())
     digest = hashlib.sha256(b"WAFFLE-PROJECT-V1\0" + len(manifest_bytes).to_bytes(8,"big") + manifest_bytes + len(paths).to_bytes(8,"big"))
     for name in paths:
         logical = digests.get(name)

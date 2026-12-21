@@ -510,8 +510,8 @@
       flush:()=>UNDO?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
-      // A change read from disk is a change of the design: the release checks keyed to the revision count no longer hold.
-      updated(detail){if(detail?.purpose==="disk")revision++;refreshDefs();refresh();
+      // Disk edits invalidate the same pending commands and release checks as local edits.
+      updated(detail){if(detail?.purpose==="disk")advanceRevision();refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
         if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.
@@ -587,6 +587,10 @@
     const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
+  function advanceRevision(source){
+    revision++;
+    if(source!=="pours")authoredRevision++;
+  }
   function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived,shown=false}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
@@ -596,11 +600,11 @@
         if(source!=="pours")r.mirror.submit(project,after,r.label).catch(e=>info(e.message));
         assignSelection(r.state.ids||[],r.state.selected);revision++;refreshDefs();refresh();announceChange(SHOWN);return;
       }
-      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();globalThis.WaffleRevisions?.guard?.(project);announceChange(SHOWN);return;}
+      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();revisionBlocked();announceChange(SHOWN);return;}
       checkpoint0(r.state,r.label);
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
-    revision++;if(source!=="pours")authoredRevision++;if(!derived)starter=false;
+    advanceRevision(source);if(!derived)starter=false;
     // Navigator highlights describe the compiled design on the revision that was selected.
     const clearNet=!!schematicNetHighlight&&source!=="pours";
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
@@ -636,16 +640,30 @@
   function announceChange(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch};
+  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,workingId:PS.workingId(project)};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
     if(defsOuter!==UNDO.outer?.())syncDefinitionIndex(UNDO);
     return state;
   };
+  function revisionBlocked(){
+    if(!WaffleRevisionRecord.blocked(project))return false;
+    if(globalThis.WaffleRevisions)WaffleRevisions.guard(project);
+    else info(WaffleRevisionRecord.message(project));
+    return true;
+  }
   // revisions: a released revision is read-only. Direct edits (drags, placement) that checkpoint are
   // reverted at their change(); a project replaced meanwhile (Open) keeps its undo step.
-  var lockRevert=null,scopeCheckpoint=false;function checkpoint(state=snapshot(),label,targets=[current],amend=false){const mirror=mirrorWorkspace();if(mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.WaffleCollabLock?.guard(id))||globalThis.WaffleRevisions?.guard?.(project,true)){lockRevert={state,label,project,mirror};return;}if(!amend)return checkpoint0(state,label);}
+  var lockRevert=null,scopeCheckpoint=false;
+  function checkpoint(state=snapshot(),label,targets=[current],amend=false){
+    const blocked=WaffleRevisionRecord.blocked(project),mirror=blocked?null:mirrorWorkspace();
+    if(blocked||mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.WaffleCollabLock?.guard(id))){
+      lockRevert={state,label,project,mirror};
+      return;
+    }
+    if(!amend)return checkpoint0(state,label);
+  }
   function checkpoint0(state,label){scopeCheckpoint=true;if(UNDO)return UNDO.checkpoint(history,future,state,label);globalThis.WaffleLazy?.need?.("WaffleUndoStore");history.push(state);let size=state.project.length;for(let i=history.length-2;i>=0;i--){size+=history[i].project.length;if(size>16000000||history.length-i>45){history.splice(0,i+1);break;}}future=[];}
   function resetHistory(verifiedProject=null){
     history=[];future=[];lockRevert=null;scopeCheckpoint=false;
@@ -668,7 +686,8 @@
     // about, it does not happen. Otherwise it is announced as an Open is: a "replace" that is not sameProject, once
     // the project is restored.
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
-    if(other&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
+    const leavesDraft=next&&next.workingId!==PS.workingId(project);
+    if((other||leavesDraft)&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
     const branch=tree&&!other?{sameProject:true,reason:"branch"}:null;
     if(branch)navEmit("replace",branch);/* a private branch of this project */
     const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;
@@ -1172,7 +1191,7 @@
     const at=view.worldToScreen(i.points?i.points[0]:[i.x,i.y]);if(at[0]<30||at[1]<30||at[0]>canvas.clientWidth-30||at[1]>canvas.clientHeight-30)view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]);}
     chromeLater("selection");draw();}
   function amend(fn,label,touched,scope){
-    if(globalThis.WaffleRevisions?.guard?.(project))return false;
+    if(revisionBlocked())return false;
     const {ended,resume}=clearForEdit(touched);
     try{return applyEdit(fn,label,touched,!ended,scope);}finally{resume?.();}
   }
@@ -1180,7 +1199,6 @@
   // issued to the host only and is valid for the current project, step and revision.
   // A release is a point Undo does not cross (revisions-ui.js): every edit that adds a released revision, whatever made
   // it (Release, a proposal, a merge, a restored version), seals the history, so a released label is never free again.
-  const releasedIds=p=>new Set((Array.isArray(p?.revisions)?p.revisions:[]).filter(r=>r&&r.status!=="draft").map(r=>r.id));
   // read: changes read from disk are recorded first (as a change with no step of its own), so Undo stops after them and
   // no later step holds them. Documents and library entries read from disk are recorded as they are installed
   // (folder-project-ui.js install, uninstall: U.reconcile); what is left is the project's own fields (its settings, the
@@ -1188,7 +1206,7 @@
   // about 330 ms on a 72,000-item board).
   function sealHistory(read=false){if(read&&UNDO?.touch){UNDO.touch(project,[{fields:true}]);UNDO.sync(project);}if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
   function edit(fn,label,touched,scope){
-    if(globalThis.WaffleRevisions?.guard?.(project))return false;
+    if(revisionBlocked())return false;
     const {resume}=clearForEdit(touched);
     const prior=scope?.previous,amending=!!(prior&&prior.project===project&&prior.step===history.at(-1)&&prior.revision===revision&&!future.length);
     try{return applyEdit(fn,label,touched,amending,scope);}finally{resume?.();}
@@ -1231,10 +1249,11 @@
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
-    const before=snapshot(),d0=doc(),blocked={},frozenBefore=releasedIds(project),tuning=d=>d.kind==="pcb"?d.lengthTuning?.meanders:undefined,tuned=new Map(project.documents.map(d=>[d,tuning(d)])),retuned=[];let settle;const chExtra=[],chNotes=[];
+    const before=snapshot(),d0=doc(),blocked={},frozenBefore=WaffleRevisionRecord.releasedIds(project.revisions),tuning=d=>d.kind==="pcb"?d.lengthTuning?.meanders:undefined,tuned=new Map(project.documents.map(d=>[d,tuning(d)])),retuned=[];let settle;const chExtra=[],chNotes=[];
     // Every sheet with channel groups settles, whichever document is current: an edit can reach a Master from anywhere.
     const CH=globalThis.WaffleSchChannels,chDocs=()=>CH?project.documents.filter(d=>d.channelGroups?.length):[];
     for(const d of chDocs())CH.prepareSettle(d);
+    const wasLocked=scope&&WaffleRevisionRecord.locked(project);
     const apply=()=>{
       fn();
       if(typeof touched==="function")touched=touched();
@@ -1258,6 +1277,12 @@
       // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
       const gone=globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
       if(gone?.length&&settle!==null)settle={library:[...(settle?.library||[]),...gone]};
+      if(revisionBlocked())throw blocked;
+      if(scope&&!wasLocked&&WaffleRevisionRecord.locked(project)){
+        const store=globalThis.WaffleRevisionStore;
+        if(!store)throw Error("Load revision history before releasing a design.");
+        store.checkWorkingRelease(project);
+      }
     };
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
@@ -1265,7 +1290,7 @@
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle,retuned,chExtra)});
     chNote(chNotes.join(" "));
-    if([...releasedIds(project)].some(id=>!frozenBefore.has(id)))sealHistory();
+    if(WaffleRevisionRecord.newReleases(frozenBefore,project.revisions).length)sealHistory();
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
   // What the settling after an edit changed in the library (mirrored footprints, dynamic connectors' pins), or
@@ -2205,6 +2230,8 @@
     return commit?commit.then(ok=>ok&&settle(),fail):settle();
   }
   function saveCommitted(o,pending,documentId){
+    // A refused direct edit may still be waiting for change() to restore the snapshot.
+    if(lockRevert?.project===project&&revisionBlocked())return false;
     if(folder()?.standalone && o.as)return folder().standalone.copyOriginal();
     const context=()=>folderContext(documentId);
     if(folder()&&!o.as)return FUI().save(folder(),context(),o);
@@ -3623,7 +3650,7 @@
       return geometry.prepareEditor(navHost,owner,root,defaults);
     },
     project:()=>project,projects:explorerProjects,activeProjectId:()=>activeEntry?.id||null,activateProject,doc,docById,documentRefs:()=>folder()?.documents()||project.documents,currentId:()=>current,defs:()=>defs,revision:()=>revision,
-    authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
+    projectEpoch:()=>activeEntry?.projectEpoch,authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
     folderProject:folder,saveAll:o=>save({...o,all:true}),savedWritePending:()=>folderPending,
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     // The frozen revisions' chunks, which a folder project reads on demand (folder-project.js revisionStore).

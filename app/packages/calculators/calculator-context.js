@@ -231,7 +231,7 @@ globalThis.WaffleCalculatorContext = (() => {
     const f = view.facts, item = f?.item, board = view.board, doc = view.doc, inputs = result.inputs, values = result.values;
     const locks = G.WaffleCollabLock?.manager?.();
     if (!f?.fields[id] || view.needsRuleQuery || !result.ok || item?.locked || view.project.atriumCompat?.readOnly ||
-        G.WaffleRevisions?.guard?.(view.project,true) || locks?.blocked(doc.id)) return null;
+        G.WaffleRevisionRecord.locked(view.project) || locks?.blocked(doc.id)) return null;
     const ops = [], field = (id,key,before,after) => ({op:"set",target:"item",document:doc.id,id,path:[key],before,after});
     let text, owner = doc;
     const len = n => G.Waffle.units.format(n,view.project.units);

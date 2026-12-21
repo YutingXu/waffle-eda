@@ -203,7 +203,7 @@ globalThis.WaffleRevisionsUI = (() => {
         quiet(T("revisions.new_draft"), () => newFrom(ctx, null).then(paint), T("revisions.new_draft_title", {letter: w.letter}))]
         : [quiet("New revision from " + w.letter, () => newFrom(ctx, null).then(paint))];
       // A working revision saved as released without its frozen copy (by 0.8.0 to 0.8.6): what happened and the way out.
-      const lost = w.status !== "draft" && !w.legacy && !R.find(p, w.letter);
+      const lost = w.status !== "draft" && !w.legacy && !R.workingCopies(p, w).length;
       if (revs.length) acts.push(quiet("Compare with a revision…", () => compareWith(ctx)));
       const notes = K.el("textarea", "ui-field");
       notes.rows = 3;
@@ -222,7 +222,7 @@ globalThis.WaffleRevisionsUI = (() => {
         const commit = () => {
           if (label.value.trim().toUpperCase() === w.letter) return;
           if (inSession()) { report(T("revisions.live"), true); label.value = w.letter; return; }
-          run(q => R.relabel(q, "working", label.value), "Relabel revision", r => T("revisions.label_saved", {letter: r.letter}), REVISION);
+          run(q => R.relabel(q, null, label.value), "Relabel revision", r => T("revisions.label_saved", {letter: r.letter}), REVISION);
           sync(true);
         };
         label.onchange = commit;
@@ -355,7 +355,7 @@ globalThis.WaffleRevisionsUI = (() => {
         state.append(statusBadge(ck.status === "pass" ? "Passed" : ck.status === "fail" ? "Failed" : ck.status === "warn" ? "Warning" : "Skipped", ck.status));
         tr.append(state, label, sum);
         tb.append(tr);
-        if (ck.status !== "fail") continue;
+        if (ck.status !== "fail" || ck.overridable === false) continue;
         const why = K.field({value: rel.overrides[ck.id] || "", label: "Reason to release despite " + ck.label, placeholder: "Reason to release anyway (recorded)"});
         why.oninput = () => { rel.overrides[ck.id] = why.value; };
         const reason = K.el("tr"), cell = K.el("td");
@@ -401,7 +401,7 @@ globalThis.WaffleRevisionsUI = (() => {
         report(T("revisions.checks_stale"), true); paint(); return;
       }
       const blocking = Release.blocking(rel.checks || [], overrides);
-      if (blocking.length) { report("Fix or give a reason for: " + blocking.map(x => x.label).join(", ") + ".", true); return; }
+      if (blocking.length) { report(Release.blockingMessage(blocking), true); return; }
       if (reviewPending()) { report(T("revisions.review_first"), true); return; }
       rel.busy = true; paint();
       const p = c.live(), stamp = host?.revision?.(), date = new Date(), folder = R.outputsFolder(p, letter);
@@ -477,7 +477,7 @@ globalThis.WaffleRevisionsUI = (() => {
   // A new draft from the working design or from a revision (ref). An open draft is parked, with its edits.
   async function newFrom(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
-    if (ref === undefined) return pick(ctx, "Start a new revision", "Start the next revision from", true, r => newFrom(ctx, r === "working" ? null : r));
+    if (ref === undefined) return pick(ctx, "Start a new revision", "Start the next revision from", true, r => newFrom(ctx, r));
     const parks = !!w && !w.legacy && w.status === "draft";
     if ((parks || ref) && inSession()) { c.info(T("revisions.live")); return null; }
     try {
@@ -522,18 +522,18 @@ globalThis.WaffleRevisionsUI = (() => {
     let pair;
     // The working design of a folder project is whole only once every document is read.
     try {
-      if (a === "working" || b === "working") await host?.requireProjectClosure?.({purpose: "comparison"});
+      if (a === null || b === null) await host?.requireProjectClosure?.({purpose: "comparison"});
       await host?.requireRevisions?.();
-      const working = a === "working" || b === "working" ? await host?.designFiles?.() || undefined : undefined;
+      const working = a === null || b === null ? await host?.designFiles?.() || undefined : undefined;
       pair = R.compare(p, a, b, {working});
     } catch (e) { c.info(e.message); return; }
     document.querySelectorAll("dialog.revisions-dialog").forEach(d => d.close());
-    const after = b === "working" ? {project: p, label: pair.to, working: true} : {project: pair.after, label: pair.to};
+    const after = b === null ? {project: p, label: pair.to, working: true} : {project: pair.after, label: pair.to};
     const L = G.WaffleLazy;
     (L ? L.need("WaffleDiffView") : Promise.resolve(G.WaffleDiffView)).then(V => V.start({project: pair.before, label: pair.from}, after), e => c.info(e.message));
   }
   function compareWith(ctx = {}) {
-    return pick(ctx, "Compare with a revision", "Compare the working design with", false, r => startDiff(ctx, r, "working"));
+    return pick(ctx, "Compare with a revision", "Compare the working design with", false, r => startDiff(ctx, r, null));
   }
   // Compare one revision with the open draft (or the working design) or another revision.
   function compareFrom(ctx, r) {
@@ -551,8 +551,8 @@ globalThis.WaffleRevisionsUI = (() => {
     const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     const c = ctxOf(ctx), R = RV(), p = c.live(), revs = R.list(p).slice().reverse().filter(r => r.id !== except), w = R.working(p);
     const opts = [];
-    if (withWorking && w) opts.push({id: "working", text: "Rev " + w.letter + " (" + (w.status === "draft" ? "open draft" : "working, " + R.statusLabel(w.status).toLowerCase()) + ")"});
-    for (const r of revs) opts.push({id: r.id, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
+    if (withWorking && w) opts.push({id: null, text: "Rev " + w.letter + " (" + (w.status === "draft" ? "open draft" : "working, " + R.statusLabel(w.status).toLowerCase()) + ")"});
+    for (const r of revs) opts.push({id: r, text: "Rev " + r.letter + " · " + R.statusLabel(r.status) + " · " + r.date + (r.notes ? " — " + r.notes.slice(0, 60) : "")});
     let d, body, actions, list = null;
     if (!opts.length && !(withWorking && w)) {
       body = [K.el("p", null, "No frozen revisions yet. Release the working revision first (Project › Release revision…).")];

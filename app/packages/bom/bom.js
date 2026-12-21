@@ -642,6 +642,12 @@ globalThis.WaffleBOM = (() => {
     if (Array.isArray(project.bomViews) && !project.bomViews.length) delete project.bomViews;
     return before !== views(project).length;
   }
+  // Views pin IDs only. A removed pin follows the active selection, while "" keeps the base design.
+  function viewVariant(project, id) {
+    if (id === "") return "";
+    const V = globalThis.Waffle.variants;
+    return (V.find(project, {id}) || V.current(project))?.id ?? "";
+  }
   // Settings for a report: the named view (settings.view), then explicit settings.
   function viewSettings(project, settings = {}) {
     const name = settings.view;
@@ -649,6 +655,7 @@ globalThis.WaffleBOM = (() => {
     const v = typeof name === "object" ? normaliseView(name) : findView(project, name);
     if (!v) throw Error("There is no BOM view called " + name + ". Views: " + (views(project).map(x => x.name).join(", ") || "none") + ".");
     const out = {...v};
+    if (typeof v.variant === "string") out.variant = viewVariant(project, v.variant);
     for (const [k, x] of Object.entries(settings)) if (x !== undefined && k !== "view") out[k] = x;
     return out;
   }
@@ -1193,7 +1200,7 @@ globalThis.WaffleBOM = (() => {
       const V = globalThis.WaffleVariants, list = V ? V.list(live()) : [];
       variantField.hidden = !list.length;
       variantSelect.replaceChildren(new Option("Base design", ""), ...list.map(v => new Option(v.name, v.id)));
-      if (state.variant === undefined || state.variant && !list.some(v => v.id === state.variant)) state.variant = V?.find(live(), live().activeVariant)?.id || "";
+      state.variant = viewVariant(live(), state.variant);
       variantSelect.value = state.variant;
     }
     function paintViews() {
@@ -1203,6 +1210,7 @@ globalThis.WaffleBOM = (() => {
     }
     function recollect(layoutChanged = false) {
       if (!d.open) return;
+      paintVariants();
       const next = collect(live(), {source: state.source, board: state.board, variant: state.variant,
         [previousMismatchOrder]: collected?.mismatches});
       const before = collected?.params;
@@ -2187,7 +2195,7 @@ globalThis.WaffleBOM = (() => {
       if (revealLines) requestAnimationFrame(() => paintRows());
     }
 
-    sources(); paintVariants(); paintViews();
+    sources(); paintViews();
     variantSelect.onchange = () => { state.variant = variantSelect.value; recollect(); };
     sourceSelect.onchange = () => {
       const v = sourceSelect.value;
@@ -2197,7 +2205,7 @@ globalThis.WaffleBOM = (() => {
     viewSelect.onchange = () => {
       state.viewName = viewSelect.value;
       Object.assign(state, viewState(state.viewName ? findView(live(), state.viewName) : prefsView()));
-      search.value = state.query; paintVariants();
+      search.value = state.query;
       recollect(true);
     };
     search.oninput = () => {

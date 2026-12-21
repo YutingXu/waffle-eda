@@ -1575,7 +1575,7 @@ globalThis.WafflePrint = (() => {
     const variants = globalThis.WaffleVariants?.list?.(project) || [];
     const initialVariant = how.variant !== undefined
       ? (how.variant ? globalThis.WaffleVariants?.find?.(project, how.variant)?.id ?? "" : "")
-      : (globalThis.WaffleVariants?.find?.(project, project.activeVariant)?.id ?? "");
+      : (globalThis.WaffleVariants?.current(project)?.id ?? "");
     const {variant: _savedVariant, ...saved} = remembered || {};
     void _savedVariant;
     const o = {...DEFAULTS, attachments:true, ...saved, properties: remembered?.properties ?? (remembered?.links ?? DEFAULTS.links), includeProject:false, documents: docs.map(d => d.id), parameters: {...(saved.parameters || {})}};

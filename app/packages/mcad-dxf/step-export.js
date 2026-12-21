@@ -1632,7 +1632,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     rows.push(K.propRow("Format", fmt, {help: "STEP for MCAD; glTF for viewers and renderers."}));
     const variantList = globalThis.WaffleVariants?.list(project) || [];
     if (variantList.length) {
-      const act = WaffleVariants.find(project, project.activeVariant);
+      const act = WaffleVariants.current(project);
       o.variant = act ? act.id : "";
       rows.push(K.propRow("Variant", K.select([["", "Base design"], ...variantList.map(v => [v.id, v.name])], {value: o.variant, label: "Assembly variant", onChange: v => { o.variant = v; }}),
         {help: "Not-fitted parts are left out."}));

@@ -8,4 +8,4 @@
 {"kind":"library","id":"std-opamp","order":"O","path":"libraries/Operational amplifier.wlib"}
 {"kind":"library","id":"std-r","order":"8","path":"libraries/Resistor.wlib"}
 {"kind":"library","id":"std-tp","order":"m","path":"libraries/Test point.wlib"}
-{"kind":"variant","id":"v-lite","order":"V","value":{"id":"v-lite","name":"Lite","parts":{"link-C2":{"dnp":true}}}}
+{"kind":"variant","id":"v-lite","order":"V","value":{"id":"v-lite","name":"Lite","parts":{"link-C2":{"fitted":false}}}}

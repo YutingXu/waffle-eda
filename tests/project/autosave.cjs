@@ -124,7 +124,7 @@ async function nativeLaunchRecovery(now) {
   assert.ok(launch, "the native launch script is available to the test");
   // WKWebView presentation itself is exercised by the native first-frame suite. Pin the
   // Swift handoff here as well, without depending on a running window server.
-  assert.match(swift, /if action == "launchReady" \{ revealAfterPresentation\(\); return \}/);
+  assert.match(swift, /if action == "launchReady" \{ revealAfterPresentation\(\); Self\.tidyUpdates\(\); return \}/);
   const reveal = swift.match(/private func revealAfterPresentation\(\) \{([\s\S]*?)\n    \}/)?.[1];
   assert.match(reveal, /NSSelectorFromString\("_doAfterNextPresentationUpdate:"\)/);
   assert.match(reveal, /let (\w+): @convention\(block\)[^\n]+self\?\.revealWindow\(\) \}\s+web\.perform\(selector, with: \1\)\s*$/);

@@ -48,6 +48,37 @@ require("../support/async-suite.cjs")(async () => {
     assert.throws(() => R.targets(p, {}, ["Nope"]), /no assembly variant called Nope/);
   }
 
+  // Job sets store names. An unrelated ID must never redirect the preview or the package.
+  {
+    const p = project(), lite = WaffleVariants.create(p, {name: "Lite"});
+    const part = p.documents[0].items.find(i => i.ref === "U1");
+    WaffleVariants.setParts(p, lite.id, [WaffleVariants.keyOf(part)], {fitted: false});
+    p.variants.unshift({id: "Lite", name: "Full", parts: {}});
+    p.activeVariant = "Lite";
+    p.outputJobs = [{name: "Assembly", variants: ["Lite"], outputs: [{id: "parts", kind: "bom"}]}];
+    Waffle.validate(p);
+    const job = J.resolve(p, "Assembly");
+    assert.equal(R.targets(p, {})[0].name, "Full");
+    assert.equal(R.targets(p, job)[0].ref, lite.id);
+    const preview = await R.generate(p, job, {date});
+    const pkg = R.releaseSync(p, job, {date}).packages[0];
+    assert.deepEqual(pkg.manifest.variant, {id: lite.id, name: "Lite"});
+    assert.match(pkg.manifest.outputs[0].summary, /6 parts/);
+    assert.doesNotMatch(text(output(preview, /\.csv$/).data), /\bU1\b/);
+    p.variants = p.variants.filter(v => v.id !== lite.id);
+    for (const remaining of [p.variants, []]) {
+      p.variants = remaining;
+      const overrides = [{check: "variants", reason: "Reviewed"}];
+      const pre = R.preflight(p, {...job, gates: {variants: false}});
+      assert.deepEqual(pre.targets, []);
+      assert.equal(pre.ok, false);
+      const blocked = R.blocking(pre.checks, overrides);
+      assert.ok(blocked.some(c => c.id === "variants"));
+      assert.match(R.blockingMessage(blocked), /no assembly variant called Lite/i);
+      assert.throws(() => R.releaseSync(p, job, {date, overrides}), /no assembly variant called Lite/i);
+    }
+  }
+
   // ---- Migration: v1 job sets keep working ----------------------------------------
   {
     const p = project();

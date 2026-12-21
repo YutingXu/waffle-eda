@@ -464,10 +464,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!more(),"the last page is reachable");
     assert.deepEqual(rows(),[sheet.id,...dormant.toReversed().map(ref => ref.id)]);
     assert.deepEqual(reads.slice(before),[large.manifest,sheet.path],"paging reads only manifest metadata");
+    const beforeNavigation = readGroups.length;
     tree.querySelector('[data-doc="'+target.id+'"]').click();
     await until(() => H.currentId() === target.id,"opening the last Explorer row reaches its real owner");
     assert.equal(H.doc().items[0].text,"Opened by Explorer");
-    assert.deepEqual(reads.slice(before),[large.manifest,sheet.path,target.path]);
+    assert.deepEqual(readGroups.slice(beforeNavigation).map(group => group.paths),[[large.manifest,target.path]],"one navigation read pins the manifest alongside the selected sheet");
     for (const [name,ref,error] of [
       ["Duplicate",{...dormant[1],name:"dOrmanT 0",path:"dormant/dOrmanT 0.wsch"},/Duplicate manifest member path/],
       ["Private",{...target,path:".WAFFLE/private/"+target.name+".wsch"},/Private paths/],

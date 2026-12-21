@@ -2746,6 +2746,43 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertTrue(all(x["check"] == "neck" for x in one["items"]))
         self.assertEqual(revision(self.path), before, "read-only")
 
+    def test_release_revision_overrides_reach_package_preflight(self):
+        self.start()
+        args = {"job": "JLCPCB order", "overrides": [{"check": c, "reason": "Prototype"} for c in ("drc", "erc")]}
+        command = {"command": "release_revision", "mode": "plan", "args": args}
+        self.assertIn("Manufacturability (DFM)", self.tool("run_command", command, error=True, timeout=120))
+        blocked = self.tool("release", dict(args, mode="plan"), timeout=120)
+        self.assertEqual(blocked["blocking"], ["dfm"])
+
+        args["overrides"].extend([{"check": "dfm", "reason": "Reviewed for prototype"},
+                                  {"check": "placeholders", "reason": "Prototype only"}])
+        review = self.tool("run_command", command, timeout=120)["untrusted_design_text"]
+        suggested = review["outputs"]["args"]
+        self.assertEqual(suggested["overrides"], args["overrides"])
+        plan = self.tool("release", dict(suggested, mode="plan"), timeout=120)
+        self.assertTrue(plan["ready"])
+        checks = {c["id"]: c["status"] for c in review["checks"]}
+        self.assertEqual(checks["dfm"], "fail")
+        self.assertEqual(checks, {c["id"]: c["status"] for c in plan["checks"] if c["id"] != "git"})
+
+        # Every preflight gate must be addressable in the published schema for that caller.
+        tools = self.request("tools/list", {})["result"]["tools"]
+        package = next(t["inputSchema"] for t in tools if t["name"] == "release")
+        revision = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["schema"]
+        for schema, result in ((package, plan), (revision, review)):
+            check = schema["properties"]["overrides"]["items"]["properties"]["check"]
+            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]])
+
+        for gate, reason, field in (("unknown", "Reviewed", "check"), ("dfm", "no", "reason"), ("dfm", "   ", "reason")):
+            invalid = dict(args, overrides=[{"check": gate, "reason": reason}])
+            self.assertIn("overrides[0]." + field, self.tool("run_command", dict(command, args=invalid), error=True))
+            self.assertIn("overrides[0]." + field, self.tool("release", invalid, error=True))
+        args["overrides"].insert(0, {"check": "git", "reason": "Local prototype"})
+        self.assertIn("overrides[0].check", self.tool("run_command", command, error=True))
+        self.assertTrue(self.tool("release", dict(args, mode="plan"), timeout=120)["ready"])
+        self.assertEqual(authored_files(self.dir), self.fixture)
+        self.assertEqual(self.tool("list_releases")["on_disk"], [])
+
     def test_release_packages(self):
         """output-jobs-v2: release is a plan by default and writes only with mode write + --allow-write."""
         self.start()
