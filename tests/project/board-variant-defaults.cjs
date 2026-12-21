@@ -1,10 +1,11 @@
 "use strict";
 // The board and variant an output uses when none is named, and a board-bound output's BOM. The kernel owns the
 // omitted board (Waffle.boardSelection: the first board, or the panel's first source); the BOM collector, output
-// jobs, the release BOM check, DFM, the netlist, panelizing, KiCad export and MCP all ask it. A job that names its
-// board lists that board's parts in its BOM, PDF attachment and release, and its PDF and KiCad outputs cover that
-// board's sheets, as its pick and place does; with no board named, Run and Release give the project's. A BOM view
-// pinned to a removed variant refuses, as an output pin does.
+// jobs, the release BOM check, DFM, the netlist, panelizing, KiCad export and MCP all ask it, and a tool asks
+// Waffle.currentBoard (the board the user is on, else the kernel's). A job that names its board lists that board's
+// parts in its BOM, PDF attachment and release, and its PDF and KiCad outputs cover that board's sheets, as its pick
+// and place does; with no board named, Run and Release give the project's. A BOM view pinned to a removed variant
+// refuses, as an output pin does.
 require("../support/utc.cjs");
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
@@ -49,6 +50,12 @@ const bomOf = r => {
   assert.equal(B.collect(p, {source: "pcb", board: populated.id}).board.id, populated.id);
   assert.equal(call("bom", {source: "pcb", board: populated.name}).total_parts, B.report(p, {source: "pcb", board: populated.id}).totalParts);
   assert.throws(() => B.collect(p, {board: "removed"}), /^Error: The project has no board removed\.$/);
+  // A tool works against the board the user is on, else the kernel's. The BOM dialog opened from a schematic
+  // (Waffle.currentBoard(project, ctx.doc)) pairs with the board generate_bom pairs with, so both see the same mismatches.
+  const sheet = p.documents.find(d => d.kind === "schematic");
+  assert.equal(A.currentBoard(p, sheet).id, "card");
+  assert.equal(A.currentBoard(p, populated.id), populated);
+  assert.deepEqual([B.collect(p, {board: A.currentBoard(p, sheet).id}).mismatches.length, B.collect(p).mismatches.length], [7, 7]);
 }
 
 // Two boards with stored scopes. A job that names a board lists that board's parts in its BOM, BOM cost, PDF attachment,

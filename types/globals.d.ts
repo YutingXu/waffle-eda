@@ -326,6 +326,7 @@ interface WaffleModelAPI {
     panelSources?: (project: Project, panel: PanelDocument) => PcbDocument[],
     options?: {panel?: PanelDocument | string | null}):
     {board: PcbDocument | undefined; boards: PcbDocument[]; panel: PanelDocument | null; sourceBoards: PcbDocument[]};
+  currentBoard(project: Project, active?: DocumentMetadata | string | null | undefined): PcbDocument | null;
   readonly variants: {
     readonly LIMIT: Readonly<Record<"variants" | "name" | "description" | "parts" | "params" | "key" | "text", number>>;
     sameName(a: string, b: string): boolean;

@@ -844,7 +844,7 @@ globalThis.WaffleMultichannel = (() => {
   }
   const boardOf = () => {
     const h = HOST, p = h.project(), d = h.doc();
-    return d.kind === "pcb" ? d : globalThis.Waffle?.preferredDocument?.(p, "pcb", h.currentId?.()) || p.documents.find(x => x.kind === "pcb") || null;
+    return globalThis.Waffle.currentBoard(p, d);
   };
   function runSync() {
     const h = HOST, p = h.project(), board = boardOf();

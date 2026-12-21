@@ -152,7 +152,7 @@ globalThis.WaffleECOView = (() => {
       while(k<names.length&&(k===0||len+names[k].length<=40))len+=names[k++].length+2;
       return k===names.length?names.join(", "):names.slice(0,k).join(", ")+" and "+(names.length-k)+" more";
     };
-    let boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Waffle?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
+    let boardId=A.currentBoard(project,ctx.doc).id;
     // Each board opens with the sheets it implements (its stored scope); Altium's default is the whole project.
     let scope=storedChoice(boardId);
     let current=null,result=null,checked=null,executed=false,filter="all",query="",focus=null,warned=null,diff=null,settings=!!o.settings;
