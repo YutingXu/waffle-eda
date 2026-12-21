@@ -211,6 +211,7 @@ case $step in
     run "Accessible first Save in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/formats/browser-import-save-view.js
     run "Palette appearance and platform shortcuts in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-palette-view.js
     run "Foreign import recovery in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-foreign-drafts.js
+    run "An import over the row limit keeps no exact values in drafts, saves or exports, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-import-omitted.js
     run "Leave-project prompts, cancels and recovery copy in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-leave-project.js
     run "Clean opens stay saved; derived folder changes are saved, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-clean-open.js
     run "Project switches tell change-only views, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-project-switch.js

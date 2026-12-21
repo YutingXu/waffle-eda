@@ -538,6 +538,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
         return ignore == null ? side.ignoreText : bytesOf(ignore);
       }});
     }
+    // The import records a project opens without (import-sidecars.js probe), off the editor's thread.
+    function probeRecords({records}) {
+      if (!globalThis.WaffleImportSidecars && typeof importScripts === "function") importScripts("../../packages/translator-worker/import-sidecars.js");
+      return records.map(({ref,file}) => globalThis.WaffleImportSidecars.probe(bytesOf(file),ref)).filter(Boolean);
+    }
     async function readClosure({record,full,read,readBatch,verifyOnly,proveModels}) {
       const root = applyManifest(record), refs = new Map(root.members.map(r => [r.path,r]));
       const kindOf = closureOwnerList;
@@ -546,7 +551,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         if (!globalThis.WaffleFormat2Closure && typeof importScripts === "function")
           importScripts("../../packages/translator-worker/import-sidecars.js","../../kernel/format2/format-2-closure.js");
         const verify = globalThis.WaffleFormat2Closure.verify;
-        const checked = await verify(manifest.file,async (path,ref) => bytesOf(await read(path,ref)),{
+        const checked = await verify(manifest.file,async (path,ref) => { const value = await read(path,ref); return value == null && ref.guessed ? null : bytesOf(value); },{
           accelerateDigests:true,
           loadModels:() => loadModelCodec(false),
           proveModels:verifyOnly && proveModels,
@@ -824,6 +829,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "accepted": return accepted(m.token, m.hashes || {});
         case "aborted": return drafts.delete(m.token);
         case "closure": return readClosure(m);
+        case "probeRecords": return probeRecords(m);
         case "archiveSaved": return archiveSaved(m);
         case "copy": return copyPlan(m);
         case "convert": {
