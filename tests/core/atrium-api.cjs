@@ -447,6 +447,19 @@ require("../support/async-suite.cjs")(async()=>{
     const ro=API.headless(A.clone(base),{extension:{id:"script",permissions:{"read:project":true}}});
     assert.deepEqual(await ro.api.transaction(()=>42),{applied:0,result:42},"a read-only script's empty transaction returns its result");
     assert.deepEqual((await S.runHeadless(base,"return api.transaction(tx => 42)",{write:false})).result,{applied:0,result:42});
+    // A host's own commit without a token begins where it commits; a token that was never issued, or was
+    // already used, stays stale; the edit permission and the command's latch still apply.
+    const rename=name=>["Rename",[{op:"document",doc:board.id,set:{name}}],null];
+    assert.equal(h.call("transaction.commit",rename("Raw")).applied,1,"a host commit without a token applies");
+    assert.equal(h.project.documents.find(d=>d.id===board.id).name,"Raw");
+    const token=h.call("transaction.begin");
+    assert.equal(h.call("transaction.commit",[...rename("Once"),token]).applied,1);
+    for(const used of [token,"forged"])assert.deepEqual(h.call("transaction.commit",[...rename("Again"),used]),{applied:0,stale:true});
+    assert.throws(()=>ro.call("transaction.commit",rename("Read-only")),/propose:edits or write:edits/);
+    let current=true;
+    const latched=API.headless(A.clone(base),{commandCurrent:()=>current});
+    current=false;latched.api.documents.active();current=true;
+    assert.deepEqual(latched.call("transaction.commit",rename("Late")),{applied:0,stale:true},"a host commit after its command saw a switch");
   }
   // The editor's session predicate decides whether the design changed. A derived copper refill advances only the
   // render revision, so it makes neither a transaction nor a read that waited stale; an authored edit or a draft

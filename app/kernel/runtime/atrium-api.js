@@ -1765,7 +1765,8 @@ globalThis.WaffleAPI = (() => {
       if (method === "transaction.discard") return !!takeTransaction(args[0]);
       let transaction;
       if (method === "transaction.commit") {
-        transaction = takeTransaction(args[3]);
+        // A host's own commit without a token has no wait to bind: it begins where it commits.
+        transaction = args.length > 3 ? takeTransaction(args[3]) : editRequest({versioned: false});
         if (!transaction) return {applied: 0, stale: true};
         args = args.slice(0, 3);
       }

@@ -617,6 +617,14 @@ const done=(async()=>{
     assert.deepEqual((await WaffleScripting.runHeadless(project,empty,{write:false})).result,{applied:0,result:42});
     for(const r of [await X.runScript(remove,{write:false}),await WaffleScripting.runHeadless(project,remove,{write:false})])
       assert.match(r.error.message,/propose:edits or write:edits/,"an edit from a read-only script is still refused");
+    // An extension's commands give the same answers.
+    const body=source=>`async()=>{${source}}`;
+    await X.install(pkg({id:"test.overlap",permissions:["read:project","ui:command","write:edits"],activationEvents:["onCommand:test.overlap"]},
+      `exports.activate=api=>api.commands.register("test.overlap",${body(overlap)});`));
+    await X.install(pkg({id:"test.reader",permissions:["read:project","ui:command"],activationEvents:["onCommand:test.empty"]},
+      `exports.activate=api=>api.commands.register("test.empty",${body(empty)});`));
+    assert.deepEqual(await X.execute("test.overlap"),headless,"an extension applies every overlapping and nested transaction");
+    assert.deepEqual(await X.execute("test.empty"),{applied:0,result:42},"a read-only extension's empty transaction returns its result");
   }
 
   // ----------------------------------------------- disable releases the worker
