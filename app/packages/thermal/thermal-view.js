@@ -13,6 +13,10 @@ globalThis.WaffleThermalView = (() => {
   const fin = Number.isFinite;
   const r2 = v => fin(v) ? Math.round(v * 100) / 100 + 0 : v;
   let H = null, isOpen = false, ui = null, setup = null, docId = null, job = null, stamp = 0;
+  // The setup belongs to the project and draft the panel opened on (owner, a WaffleProjectSession command). It is
+  // written back only when it differs from what it was when last read from or written to the board (synced). The
+  // board's own setup when last seen (stored): when Undo, Redo or another window changes it, the panel reads it again.
+  let owner = null, synced = null, stored = null, saving = false;
   const view = {tab: "map", show: "on", layer: "active", sub: "hotspots", fade: 1};
   const state = {map: null, check: null, opts: {max_rise: 10, method: "ipc2152", source: "both"}};
   const images = new Map();
@@ -55,9 +59,11 @@ globalThis.WaffleThermalView = (() => {
       H.selectDocument(b.id); doc = H.doc();
     }
     if (tab) view.tab = tab;
+    if (!isOpen) owner = WaffleProjectSession.command(H, {live: true});
     return globalThis.WaffleShell.openTool({
       id: "thermal",
       title: "Thermal analysis",
+      isCurrent: owner.isCurrent,
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -120,14 +126,21 @@ globalThis.WaffleThermalView = (() => {
       },
     });
   }
-  function load(doc) { setup = TH().read(doc); docId = doc.id; }
+  function load(doc) {
+    setup = TH().read(doc); docId = doc.id;
+    stored = JSON.stringify(setup); synced = JSON.stringify(TH().normalize(setup));
+  }
   function save() {
     const doc = board();
-    if (!doc || doc.id !== docId || !setup) return;
-    const next = TH().normalize(setup);
-    if (JSON.stringify(next) === JSON.stringify(TH().read(doc)) && doc.thermal) return;
-    if (!doc.thermal && JSON.stringify(next) === JSON.stringify(TH().normalize({}))) return;   // defaults: nothing to store
-    try { H.edit(() => { TH().write(doc, next); }, undefined, [{doc, items: [], fields: ["thermal"]}]); } catch (e) { H.info?.(e.message); }
+    if (!doc || doc.id !== docId || !setup || !owner.isCurrent()) return;
+    const next = TH().normalize(setup), text = JSON.stringify(next);
+    if (text === synced || text === JSON.stringify(TH().read(doc)) && doc.thermal) return;
+    if (!doc.thermal && text === JSON.stringify(TH().normalize({}))) return;   // defaults: nothing to store
+    saving = true;
+    try { if (owner.edit(() => { TH().write(doc, next); }, undefined, [{doc, items: [], fields: ["thermal"]}]) === false) return; }
+    catch (e) { H.info?.(e.message); return; }
+    finally { saving = false; }
+    synced = text; stored = JSON.stringify(TH().read(doc));
   }
   function paint() {
     if (!ui) return;
@@ -788,6 +801,11 @@ globalThis.WaffleThermalView = (() => {
       if (!isOpen) return;
       const doc = board();
       if (doc && doc.id !== docId) { save(); load(doc); paint(); }
+    });
+    host.on?.("change", () => {
+      const doc = board();
+      if (!isOpen || saving || doc?.id !== docId || JSON.stringify(TH().read(doc)) === stored) return;
+      load(doc); paint();
     });
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);

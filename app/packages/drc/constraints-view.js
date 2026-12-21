@@ -16,6 +16,8 @@ globalThis.WaffleConstraintsView = (() => {
     const host = globalThis.WaffleNavHost;
     if (openDialog?.isConnected) { openDialog.reveal?.(); openDialog.querySelector(".cm-search")?.focus(); return openDialog; }
     const project = () => host?.project?.() || ctx.project;
+    // The manager re-reads the design on every use and stays with the project and draft it opened on.
+    const owner = host && WaffleProjectSession.command(host, {live: true});
     const board0 = Waffle.currentBoard(project(), ctx.doc);
     if (!board0 && !project().documents.some(d => d.kind === "schematic")) { ctx.info?.("Open a schematic or board layout first."); return null; }
     const boardId = board0?.id || null;
@@ -77,7 +79,7 @@ globalThis.WaffleConstraintsView = (() => {
         const what = fn(set, getModel());
         R().validate(R().normalize(clone(set)));
         const touched = globalThis.WaffleProjectRules?.touched?.(project()) ?? [{fields: ["rules", "signals"]}];
-        const ok = (ctx.edit || host?.edit)(() => { R().store(board(), project(), set); }, label || "Edit constraints", touched);
+        const ok = (owner ? owner.edit : ctx.edit)(() => { R().store(board(), project(), set); }, label || "Edit constraints", touched);
         if (ok === false) { say("This project is read-only.", true); return false; }
         say(Array.isArray(what) ? what.join("; ") : what || label);
         return true;
@@ -806,7 +808,7 @@ globalThis.WaffleConstraintsView = (() => {
     switchTab(state.tab);
     // Hosted by the tool surface in the bottom dock where there is one; without it (a headless page) the content stands alone.
     const shell = globalThis.WaffleShell;
-    if (shell?.openTool) shell.openTool({id: "constraints", title: "Constraint manager", scope: "any", defaultHost: "bottom", preferredDockArea: "bottom",
+    if (shell?.openTool) shell.openTool({id: "constraints", title: "Constraint manager", isCurrent: owner.isCurrent, scope: "any", defaultHost: "bottom", preferredDockArea: "bottom",
       defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "cm-dialog",
       build(ctx) { handle = ctx; return {content: d, footer: foot}; }, onClose: cleanup}).then(h => {
         if (!h) { cleanup(); return; }

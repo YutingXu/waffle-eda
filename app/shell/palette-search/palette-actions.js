@@ -8,12 +8,6 @@ globalThis.WafflePaletteActions = (() => {
   const choices = (id, label, value, choices) => ({id, label, type:"select", value, choices});
   const widths = (w, h) => [{id:"w", label:"Width (mm)", type:"number", value:w}, {id:"h", label:"Height (mm)", type:"number", value:h}];
   const realPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
-  const documents = new WeakMap();
-  let nextDocument = 0;
-  function documentToken(doc) {
-    if (!documents.has(doc)) documents.set(doc, ++nextDocument);
-    return documents.get(doc);
-  }
   function surface(target) { return target?.closest?.("dialog[open]")?.paletteSurface || null; }
 
   function danglingEnd(host, items, point, radius) {
@@ -37,17 +31,18 @@ globalThis.WafflePaletteActions = (() => {
     }
     return null;
   }
+  // current: the request's project, draft and document are still the ones in front (WaffleProjectSession.capture).
   function context(host, ctx) {
-    const doc = host?.doc?.(), point = ctx.point;
-    if (!doc || ctx.surface || !realPoint(point) || ctx.kind !== doc.kind) return {};
-    if (!["schematic", "pcb"].includes(doc.kind)) return {documentToken:documentToken(doc)};
+    const doc = host?.doc?.(), point = ctx.point, current = doc && G.WaffleProjectSession.capture(host, {document:true});
+    if (!doc || ctx.surface || !realPoint(point) || ctx.kind !== doc.kind) return {current};
+    if (!["schematic", "pcb"].includes(doc.kind)) return {current};
     const view = host.view(), radius = 6 / (view.scale() || 1);
     const around = view.query(doc, host.defs(), [point[0] - radius, point[1] - radius, point[0] + radius, point[1] + radius]);
     if (doc.kind === "pcb") {
       const hit = host.hitAt(point), at = host.snapAt(point);
       const target = hit && G.WaffleCrossProbe?.targetAt(doc, host.defs(), hit, point);
       const primary = ctx.selection?.[0], selected = primary && doc.items.find(i => i.id === primary);
-      return {documentToken:documentToken(doc), net:target?.net || host.netAt?.(at)?.net || hit?.net || selected?.net || host.highlight() || "",
+      return {current, net:target?.net || host.netAt?.(at)?.net || hit?.net || selected?.net || host.highlight() || "",
         track:around.some(i => i.kind === "track" && i.points.some((p, k) => k && model().nearSegment(point, i.points[k - 1], p) <= radius))};
     }
     const inside = around.filter(i => {
@@ -55,11 +50,11 @@ globalThis.WafflePaletteActions = (() => {
       return point[0] >= i.x && point[0] <= i.x + i.w && point[1] >= i.y && point[1] <= i.y + i.h;
     }).sort((a, b) => a.w * a.h - b.w * b.h || String(a.id).localeCompare(String(b.id)));
     const end = danglingEnd(host, around, point, radius);
-    return {documentToken:documentToken(doc), dangling:!!end, endpoint:end, notebook:!!inside.length, frameId:inside.find(i => sch()?.isFrame?.(i))?.id};
+    return {current, dangling:!!end, endpoint:end, notebook:!!inside.length, frameId:inside.find(i => sch()?.isFrame?.(i))?.id};
   }
   function owner(ctx) {
     const doc = ctx.host.doc();
-    if (ctx.surface || ctx.host.currentId() !== ctx.docId || doc.id !== ctx.docId || doc.kind !== ctx.kind || ctx.documentToken && documentToken(doc) !== ctx.documentToken)
+    if (ctx.surface || !ctx.current?.() || doc.id !== ctx.docId || doc.kind !== ctx.kind)
       throw Error("The palette’s document changed. Open it again on the active canvas.");
     return doc;
   }
@@ -159,9 +154,9 @@ globalThis.WafflePaletteActions = (() => {
     signal?.addEventListener("abort", cancel, {once:true});
     function valid() {
       if (signal?.aborted || operation.signal.aborted) return false;
-      owner(ctx);
       if (host.folderProject?.() !== session || session.readOnly || !session.canEdit(ctx.docId))
         throw Error("Choose an editable schematic in a folder project.");
+      owner(ctx);
       return true;
     }
     try {

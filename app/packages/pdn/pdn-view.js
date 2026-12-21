@@ -8,6 +8,11 @@ globalThis.WafflePDNView = (() => {
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   let H = null, isOpen = false, ui = null, setup = null, cur = 0, docId = null, job = null;
+  // The setup belongs to the project and draft the analyser opened on (owner, a WaffleProjectSession command). Analyse
+  // stores the setup shown, a guessed one included. Closing or moving to another board writes it back only when it
+  // differs from what it was when last read from or written to the board (synced). The board's own setup when last
+  // seen (stored): when Undo, Redo or another window changes it, the analyser reads it again.
+  let owner = null, synced = null, stored = null, saving = false;
   // Results per net-setup id: {report, supply, ret, docId, revision, stamp}
   const results = new Map();
   const view = {show: "voltage", which: "supply", layer: "active", vectors: true};
@@ -34,16 +39,22 @@ globalThis.WafflePDNView = (() => {
   // ---------------------------------------------------------------- data
   function load(doc) {
     setup = P().read(doc);
+    stored = JSON.stringify(setup);
     docId = doc.id;
     if (!setup.nets.length) setup.nets.push(P().guess(doc, H.defs(), null, {project: H.project()}));
     cur = Math.min(cur, setup.nets.length - 1);
+    synced = JSON.stringify(P().normalize(setup));
   }
-  function save() {
+  function save(analysing = false) {
     const doc = board();
-    if (!doc || doc.id !== docId || !setup) return;
-    const next = P().normalize(setup);
-    if (JSON.stringify(next) === JSON.stringify(P().read(doc)) && doc.pdn) return;
-    try { H.edit(() => { P().write(doc, next); }, undefined, [{doc, items: [], fields: ["pdn"]}]); } catch (e) { H.info?.(e.message); }
+    if (!doc || doc.id !== docId || !setup || !owner.isCurrent()) return;
+    const next = P().normalize(setup), text = JSON.stringify(next);
+    if (!analysing && text === synced || text === JSON.stringify(P().read(doc)) && doc.pdn) return;
+    saving = true;
+    try { if (owner.edit(() => { P().write(doc, next); }, undefined, [{doc, items: [], fields: ["pdn"]}]) === false) return; }
+    catch (e) { H.info?.(e.message); return; }
+    finally { saving = false; }
+    synced = text; stored = JSON.stringify(P().read(doc));
   }
 
   // ---------------------------------------------------------------- dialog
@@ -55,9 +66,11 @@ globalThis.WafflePDNView = (() => {
       if (!b) { H.info("Open a board layout for the PDN analysis."); return null; }
       H.selectDocument(b.id); doc = H.doc();
     }
+    if (!isOpen) owner = WaffleProjectSession.command(H, {live: true});
     return globalThis.WaffleShell.openTool({
       id: "pdn",
       title: "PDN analyser",
+      isCurrent: owner.isCurrent,
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
@@ -450,7 +463,7 @@ globalThis.WafflePDNView = (() => {
     const doc = board(), N = netSetup();
     if (!doc || !N) return;
     if (job) { job.cancel(); job = null; }
-    save();
+    save(true);
     const S = P().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp, runOpts = {project: H.project()};
     let sj, rj = null;
     try { sj = P().job(doc, defs, N, S, "supply", runOpts); } catch (e) { say(e.message, "error"); return; }
@@ -481,7 +494,7 @@ globalThis.WafflePDNView = (() => {
     const doc = board();
     if (!doc || !setup) return;
     if (job) { job.cancel(); job = null; }
-    save();
+    save(true);
     const S = P().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
     const opts = {includeAC: true, autoUpstream: true, project: H.project()};
     let plan;
@@ -932,6 +945,11 @@ globalThis.WafflePDNView = (() => {
       if (!isOpen) return;
       const doc = board();
       if (doc && doc.id !== docId) { save(); load(doc); paintSetup(); paintResults(); }
+    });
+    host.on?.("change", () => {
+      const doc = board();
+      if (!isOpen || saving || doc?.id !== docId || JSON.stringify(P().read(doc)) === stored) return;
+      load(doc); paintSetup(); paintResults();
     });
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);

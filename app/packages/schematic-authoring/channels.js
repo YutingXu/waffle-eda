@@ -2434,7 +2434,7 @@ globalThis.WaffleSchChannels = (() => {
 
   async function openGroupPopover(groupId, channelId) {
     if (!HOST) return;
-    const doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
+    const doc = HOST.doc(), project = HOST.project(), defs = HOST.defs(), cmd = WaffleProjectSession.command(HOST, {live: true});
     if (!doc || doc.kind !== "schematic") return;
     const group = channelGroupsOf(doc).find(g => g.id === groupId);
     const ch = group?.channels.find(c => c.id === channelId) || group?.channels[0];
@@ -2446,7 +2446,7 @@ globalThis.WaffleSchChannels = (() => {
     const opener = reuse ? groupPopover.opener : G.document.activeElement;
 
     const K = G.WaffleUIKit || await G.WaffleLazy?.need("WaffleUIKit");
-    if (token !== popoverToken || !K || HOST.doc() !== doc || HOST.project() !== project) return;
+    if (token !== popoverToken || !K || HOST.doc() !== doc || !cmd.isCurrent()) return;
 
     const liveGroup = channelGroupsOf(doc).find(g => g.id === groupId);
     const liveCh = liveGroup?.channels.find(c => c.id === ch.id) || liveGroup?.channels[0];
@@ -2484,9 +2484,9 @@ globalThis.WaffleSchChannels = (() => {
         if (next === liveGroup.channels.length) return;
         const curIdx = Math.max(0, liveGroup.channels.findIndex(c => c.id === liveCh.id));
         let res = null;
-        HOST.edit(() => {
+        if (cmd.edit(() => {
           res = setChannelCount(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, next);
-        }, "Set channel count to " + next);
+        }, "Set channel count to " + next) === false) { input.value = String(liveGroup.channels.length); return; }
         // The engine refuses to drop a channel that has its own changes; the card says why and keeps the real
         // count. Nets that the new channels would join come first; each note is a line of its own.
         const nets = (res?.netConflicts || []).map(c => c?.name).filter(Boolean);
@@ -2520,10 +2520,10 @@ globalThis.WaffleSchChannels = (() => {
       onChange: v => {
         if ((liveGroup.layout || "row") === v && !liveGroup.collapsed) return;
         const wasCollapsed = !!liveGroup.collapsed;
-        HOST.edit(() => {
+        if (cmd.edit(() => {
           relayoutGroup(HOST.doc(), liveGroup.id, {layout: v, defs: HOST.defs()});
           if (wasCollapsed) setGroupCollapsed(HOST.doc(), liveGroup.id, false);
-        }, "Change channel layout");
+        }, "Change channel layout") === false) return;
         HOST.invalidate?.();
         if (wasCollapsed) {
           const animPlan = buildChannelAnimPlan(HOST.doc(), HOST.defs(), liveGroup, "explode");
@@ -2549,13 +2549,13 @@ globalThis.WaffleSchChannels = (() => {
           closeGroupPopover(true);
         }}),
         K.button("Unlink", {variant: "quiet", size: "sm", title: "Unlink " + liveCh.label, run: () => {
-          HOST.edit(() => unlinkChannel(HOST.doc(), liveGroup.id, liveCh.id), "Unlink " + liveCh.label);
+          if (cmd.edit(() => unlinkChannel(HOST.doc(), liveGroup.id, liveCh.id), "Unlink " + liveCh.label) === false) return;
           HOST.info(liveCh.label + " unlinked. Changes in " + liveCh.label + " stay in " + liveCh.label + ".");
           reopen();
         }}));
     } else if (liveCh.role === "unlinked") {
       actions.push(K.button("Relink", {variant: "quiet", size: "sm", title: "Relink " + liveCh.label + " to " + masterLabel, run: () => {
-        HOST.edit(() => relinkChannel(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, liveCh.id), "Relink " + liveCh.label);
+        if (cmd.edit(() => relinkChannel(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, liveCh.id), "Relink " + liveCh.label) === false) return;
         HOST.info(liveCh.label + " relinked to " + masterLabel + ".");
         reopen();
       }}));
@@ -2580,11 +2580,11 @@ globalThis.WaffleSchChannels = (() => {
           reveal: false,
           actions: [
             G.WaffleUI.nativeButton("Reset", () => {
-              HOST.edit(() => resetOverride(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Reset override");
+              if (cmd.edit(() => resetOverride(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Reset override") === false) return;
               reopen();
             }, null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
             G.WaffleUI.nativeButton("Push", () => {
-              HOST.edit(() => pushOverrideToAll(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Push override to all channels");
+              if (cmd.edit(() => pushOverrideToAll(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Push override to all channels") === false) return;
               reopen();
             }, null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push})
           ]
@@ -2617,7 +2617,7 @@ globalThis.WaffleSchChannels = (() => {
     const p = G.document.createElement("p");
     p.textContent = chLabel + " follows " + masterLabel + ". " + verb + " in every channel, or unlink " + chLabel + " and " + verb.toLowerCase() + " only here.";
     G.WaffleShell.dialog({
-      title: chLabel + " is linked to " + masterLabel,
+      title: chLabel + " is linked to " + masterLabel, scope: "project",
       body: [p],
       actions: [
         {label: "Cancel", role: "dismiss", focus: true},
@@ -2856,6 +2856,7 @@ globalThis.WaffleSchChannels = (() => {
   async function openDialog(seedIdsOverride) {
     if (!HOST) return;
     let doc = HOST.doc(), project = HOST.project(), defs = HOST.defs();
+    const cmd = WaffleProjectSession.command(HOST, {live: true});
     if (!doc || doc.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
 
     const seedIds = seedIdsOverride || HOST.selection?.() || [];
@@ -2875,7 +2876,7 @@ globalThis.WaffleSchChannels = (() => {
       !G.WaffleMotion ? G.WaffleLazy?.need("WaffleMotion").catch(() => null) : Promise.resolve(),
       !G.WaffleSurfaceMotion ? G.WaffleLazy?.need("WaffleSurfaceMotion").catch(() => null) : Promise.resolve()
     ]);
-    if (!K || HOST.doc() !== doc || HOST.project() !== project) return;
+    if (!K || HOST.doc() !== doc || !cmd.isCurrent()) return;
 
     const unit = HOST.units?.() || "mm";
     const U = A().units;
@@ -3082,7 +3083,7 @@ globalThis.WaffleSchChannels = (() => {
       const touched = [...plan.sourceUpdates.map(u => u.item), ...plan.additions];
 
       let result;
-      const ok = HOST.edit(() => {
+      const ok = cmd.edit(() => {
         result = applyPlan(HOST.project(), HOST.doc(), plan, {defs: HOST.defs()});
       }, "Repeat " + plan.count + " channels", () => [...touched, ...(result?.wired || [])]);
       if (ok === false) return;

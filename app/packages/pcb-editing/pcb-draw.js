@@ -2450,8 +2450,9 @@ globalThis.WafflePCBDraw = (() => {
     if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return; }
     let room = R.roomFor(d, {selection: H.selection?.() || []});
     if (!room) {
+      const held = WaffleProjectSession.capture(H, {document: true});
       const p = await H.pickPoint("Edit room vertices: click inside a room. Escape cancels.");
-      if (!p || H.doc() !== d) return;
+      if (!p || !held()) return;
       room = R.roomFor(d, {point: H.pointer?.() || p});
       if (!room) { H.info("No room there."); return; }
     }
@@ -2474,7 +2475,7 @@ globalThis.WafflePCBDraw = (() => {
     let res = null;
     const hint = pouring(d);
     try {
-      H.edit(() => { res = PP.combinePolygons(d, H.defs(), ids, opts); }, undefined, () => hint(ids, res?.created, res?.cutouts, res?.repoured));
+      if (H.edit(() => { res = PP.combinePolygons(d, H.defs(), ids, opts); }, undefined, () => hint(ids, res?.created, res?.cutouts, res?.repoured)) === false) return;
     } catch (err) {
       notifyPoly(err.message, "danger");
       return;
@@ -2513,8 +2514,9 @@ globalThis.WafflePCBDraw = (() => {
     if (pours.length === 1) {
       targetId = pours[0].id;
       if (!guardLockedIds([targetId])) return;
+      const held = WaffleProjectSession.capture(H, {document: true});
       const p = await H.pickPoint("Subtract Polygons: click the cutter polygon pour on " + layerName(pours[0].layer) + ". Escape cancels.");
-      if (!p || H.doc() !== d) return;
+      if (!p || !held()) return;
       const picked = pickCutterAt(d, pours[0], H.pointer?.() || p) || pickCutterAt(d, pours[0], p);
       if (!picked) { notifyPoly("No other polygon pour at that point."); return; }
       if (picked.wrongLayer) { notifyPoly("Polygons to subtract must be on the same copper layer.", "warning"); return; }
@@ -2535,7 +2537,7 @@ globalThis.WafflePCBDraw = (() => {
     let res = null;
     const hint = pouring(d);
     try {
-      H.edit(() => { res = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, opts); }, undefined, () => hint([targetId], res?.created, res?.cutouts, res?.repoured));
+      if (H.edit(() => { res = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, opts); }, undefined, () => hint([targetId], res?.created, res?.cutouts, res?.repoured)) === false) return;
     } catch (err) {
       notifyPoly(err.message, "danger");
       return;

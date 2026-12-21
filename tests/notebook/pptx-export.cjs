@@ -482,6 +482,7 @@ require("../support/async-suite.cjs")(async () => {
   require(appFile("proposal.js"));
   require(appFile("diff-props.js"));
   require(appFile("extension-host-worker.js"));
+  require(appFile("project-session.js"));
   require(appFile("extensions.js"));
   const {realmWorker, realms} = require("../extensions/extension-realm.js");
 
