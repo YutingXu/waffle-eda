@@ -17,8 +17,8 @@ for(const name of ["model","source-file","format-2-codec","format-2-units","form
 const defs=new Map(WaffleParts.catalogue.map(def=>[def.id,def]));
 // The project before and after the outside changes. Stage 1: one more part (TP1, with its new definition) and a
 // new name. Stage 2: one more part again (C1, with its new definition).
-function files(stage) {
-  const after=stage>0, p=Waffle.project(after?"Bench supply rev B":"Bench supply",[]), [root,board]=p.documents, load=Waffle.sheet("schematic","Load");
+function files(stage, name=stage>0?"Bench supply rev B":"Bench supply") {
+  const after=stage>0, p=Waffle.project(name,[]), [root,board]=p.documents, load=Waffle.sheet("schematic","Load");
   p.id="bench";root.id="root";root.name="Supply";board.id="board";load.id="load";p.documents.push(load);
   p.library.push(structuredClone(defs.get("std-r")));
   root.items.push({kind:"part",id:"r1",def:"std-r",ref:"R1",value:"10k",x:20,y:20,angle:0});
@@ -331,9 +331,16 @@ for(const [key,file] of before) file.path=key;
       await folder.synchronize([],true);
       return {edited,name:h.project().name,dirty:folder.dirty,undo:h.undoSteps().history.length>0};
     } finally {Worker.prototype.postMessage=post;}
-  },[before.get("Bench supply.waffle")]);
+  },pick(files(2,"Disk name"),["Bench supply.waffle"]));
   assert.deepEqual(renamed,{edited:true,name:"Local rename",dirty:true,undo:true});
   console.log("PASS a rename made during a manifest refresh stays dirty and undoable");
+  const settings=page.getByRole("dialog",{name:"Project settings changed on disk"});
+  await settings.getByText(/Both windows changed name/).waitFor();
+  assert.equal(await settings.getByRole("button",{name:"Merge",exact:true}).count(),0);
+  await settings.getByRole("button",{name:"Use disk version",exact:true}).click();
+  await page.waitForFunction(()=>WaffleNavHost.project().name==="Disk name"&&!WaffleNavHost.folderProject().conflicts.size);
+  assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id==="r1").value),"22k");
+  console.log("PASS resolving a conflicting project name preserves the local sheet edit");
   assert.deepEqual(errors,[]);
   await removedOutside(browser);
  } catch(error) {

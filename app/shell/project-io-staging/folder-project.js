@@ -268,6 +268,23 @@ globalThis.WaffleFolderProject = (() => {
       const reader = await readLease(options);
       try { return await fn(reader); } finally { await reader.release(); }
     }
+    // Watched files and explicit choices share a reversible worker commit.
+    // Publish synchronously after the reply, or restore the old cursors. The
+    // outer lease still guards saves and refreshes, but owns no read token.
+    async function diskRead({read,lease}, stage) {
+      const readToken = ++nextRead, incoming = new Map();
+      let accept = false;
+      async function finish(value, conflict, publish) {
+        if (!conflict) {
+          for (const key of incoming.keys()) if (owners.has(key)) incoming.delete(key);
+          incoming.set(value.id,value);
+        }
+        await worker.run("finishRead",{readToken,installed:conflict ? [] : [...incoming.keys()],conflict,review:true});
+        accept = publish(incoming);
+      }
+      try { await stage({read,lease,readToken,incoming},finish); }
+      finally { if (!closed) await worker.run("settleRead",{readToken,accept}); }
+    }
     // The active sheet and its dependencies may arrive before earlier manifest members.
     // Insert only the incoming owner, leaving all already loaded and edited owners in place.
     function insertion(list, id) {
@@ -612,7 +629,7 @@ globalThis.WaffleFolderProject = (() => {
       } else if (changedPaths.size || overflow) {
         const paths = [...changedPaths], all = overflow;
         changedPaths.clear(); overflow = false;
-        synchronize(paths,all).catch(() => {});
+        void synchronize(paths,all);
       }
       // The window shows this project again: its conflicts are told again, as the same details, so the prompt
       // owner (folder-project-ui.js) asks only about those it has no prompt open for.
@@ -800,17 +817,24 @@ globalThis.WaffleFolderProject = (() => {
       const identity = draftIdentity();
       return () => !closed && !switchedAway && !unsavedHere() && draftMatches(identity,project);
     }
+    function documentReview(id) {
+      const row = dirty.get(id), conflict = conflicts.get(id), current = savedReview();
+      const check = () => {
+        if (!current() || dirty.get(id) !== row || conflicts.get(id) !== conflict)
+          throw Error("This document changed during review. Open the comparison again.");
+      };
+      return {row,conflict,current,check};
+    }
     async function discardDocument(id,apply) {
-      const current = savedReview();
+      const {conflict,current,check} = documentReview(id);
       await writeQueue;
       if (!current()) return null;
-      const edits = dirty.get(id);
-      if (!edits) return true;
-      const changed = conflicts.get(id);
-      if (changed?.disk) return resolveConflict(id,"disk");
+      if (!dirty.has(id)) return true;
+      check();
+      if (conflict?.disk) return resolveConflict(id,"disk");
       const result = await worker.run("savedOwner",{id});
       if (!current()) return null;
-      if (dirty.get(id) !== edits) throw Error("This document changed during review.");
+      check();
       if (!result || !apply(result.owner)) return false;
       dirty.delete(id);
       notify("dirty");
@@ -1214,13 +1238,14 @@ globalThis.WaffleFolderProject = (() => {
       const use = all ? [...dirty.values()] : only ? only.map(id => dirty.get(id)).filter(Boolean) : [dirty.get(documentId)].filter(Boolean);
       const selected = new Set(use.map(row => row.id));
       if (activeUpgrade) selected.add(activeUpgrade);
-      if ([...selected].some(id => conflicts.has(id))) {
-        diagnostics?.begin("save","save")?.end("failed");
-        return Promise.reject(Error("Resolve the changed file before saving."));
-      }
-      if (all && conflicts.has(project.id)) {
-        diagnostics?.begin("save","save")?.end("failed");
-        return Promise.reject(Error("Resolve the project settings conflict before saving."));
+      if (conflicts.size) {
+        const settings = conflicts.get(project.id);
+        const blocked = settings ? [settings] : [...selected].map(id => conflicts.get(id)).filter(Boolean);
+        if (blocked.length) {
+          diagnostics?.begin("save","save")?.end("failed");
+          notify("outside",{notice:"",edited:[],conflicts:blocked});
+          return Promise.reject(Error(settings ? "Resolve the project settings conflict before saving." : "Resolve the changed file before saving."));
+        }
       }
       function unsavedDefinition(value){
         const item=typeof value==="string"?JSON.parse(value):value;
@@ -1262,7 +1287,7 @@ globalThis.WaffleFolderProject = (() => {
           (await reader.read([manifestPath]))[0]?.sha256 !== manifestHash || unsavedHere() && await documentsMoved(reader, new Set(), true));
         if (stale) {
           saveAgain = true;
-          queueMicrotask(() => { synchronize([],true).catch(error => notify("diagnostic",{path:manifestPath,message:located(error)})); });
+          queueMicrotask(() => { void synchronize([],true); });
           throw Object.assign(Error("The project was saved from another window since this window read it. This window reads it now: save again."), {code:"followed"});
         }
         timing?.start();
@@ -1507,11 +1532,10 @@ globalThis.WaffleFolderProject = (() => {
     // by Cancel) stays the same detail, so a repeated watcher event asks nothing again.
     function conflictAt(outcome, ref, note, disk, record) {
       const prior = conflicts.get(ref.id);
-      if (prior?.path === ref.path && prior.message === note && prior.record?.sha256 === record?.sha256) return;
+      if (prior?.path === ref.path && prior.message === note && prior.record?.sha256 === record?.sha256 && prior.disk?.seq === disk?.seq) return;
       const detail = {id:ref.id, name:ref.name, path:ref.path, message:note, disk, record, base:saved.get(ref.id)};
       conflicts.set(ref.id, detail);
       outcome.conflicts.push(detail);
-      if (disk) sealRead(outcome);
     }
     // Design documents leave the open project: their owners, edits, conflicts, tabs and saved cursors. The editor
     // takes them out of its project through o.uninstall, as o.install puts an outside change in.
@@ -1599,7 +1623,7 @@ globalThis.WaffleFolderProject = (() => {
     }
     // Batch notices and prompts once per reload, independently of the journal boundary.
     let synchronizing = false, pendingSync = 0;
-    async function reload(paths, uncertain) {
+    async function reload(paths, uncertain, review) {
       if (closed) return;
       const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[]};
       synchronizing = true;
@@ -1607,7 +1631,7 @@ globalThis.WaffleFolderProject = (() => {
         // A lazy read commits its saved cursor when it releases the lease.
         // Finish installation and commit before staging a different revision.
         if (hydrating.size) await Promise.all(hydrating);
-        await reloadInto(outcome, paths, uncertain);
+        await reloadInto(outcome, paths, uncertain, review);
       } finally { synchronizing = false; tell(outcome); }
     }
     // The open draft is a fact of the folder. When the folder's open revision is no longer the one this window has open
@@ -1727,11 +1751,15 @@ globalThis.WaffleFolderProject = (() => {
       const read = await readPacks(reader,refs,disk);
       const target = {id:project.id, revision:there, revisionStore:{...read.store,...heldChunks,...project.revisionStore},
         revisionAssets:{...project.revisionAssets},revisionsUnavailable:next.project.revisionsUnavailable};
-      const merged = R.reconcile({project:target,base:savedRevisions,disk,local,follow:true,working:there,here:here?.id});
+      const previous = R.isDraft(savedWorking) && local.some(r => r.id === savedWorking.id) ?
+        {record:savedWorking,files:await worker.run("followDesign",{previous:true})} : undefined;
+      const merged = R.reconcile({project:target,base:savedRevisions,disk,local,previous,follow:true,working:there,here:here?.id});
       target.revisions = merged.list;
       checkPacks(R,target,target.revisionStore,read,packsOf);
       const current = files && await worker.run("followDesign");
-      const open = files && R.keepDraft(target,files,{record:here,also:[current]});
+      const base = savedRevisions.find(r => r.id === here?.id);
+      const open = files && R.keepDraft(target,files,{record:here,base,also:[current]});
+      if (base && !open && !merged.list.some(r => r.id === base.id)) merged.gone.push(base);
       if (!Object.keys(target.revisionAssets).length) delete target.revisionAssets;
       for (const k of merged.kept) R.raiseMark(target,k.entry.letter);
       Object.assign(plan,{incoming,found,target,merged,open,packs:read.packs,kept:merged.kept,dropped:merged.dropped});
@@ -1748,13 +1776,25 @@ globalThis.WaffleFolderProject = (() => {
       }
       return false;
     }
-    // Revisions are reconciled separately from other manifest settings.
-    function settingsOnly(value) {
-      const settings = projectSettings(value);
-      delete settings.revision; delete settings.revisions; delete settings.revisionsUnavailable;
-      return settings;
+    // A choice answers only the conflict that was shown, on both sides. A new
+    // save or a local edit while the prompt was open needs a fresh decision.
+    function mergeSettings(outcome, next, R, sha256, review) {
+      const prior = conflicts.get(project.id);
+      const choice = prior && review?.conflict === prior && prior.record.sha256 === sha256 &&
+        prior.disk.seq === sharedEdit.seq && review.choice;
+      const draft = R && R.reconcileWorking(savedWorking,project.revision,next.project.revision,choice === "disk");
+      const {keep,conflicts:fields} = next.edits;
+      const overlap = fields.concat(draft?.conflicts || []);
+      if (overlap.length && !choice) {
+        const note = "Both windows changed " + overlap.join(", ") + ". Choose which version to keep for these settings. Other edits will be combined.";
+        conflictAt(outcome,{id:project.id,name:project.name,path:manifestPath},note,{kind:"project",seq:sharedEdit.seq},{sha256});
+        return false;
+      }
+      if (choice && choice !== "disk") keep.push(...fields);
+      next.working = draft?.working;
+      return true;
     }
-    async function reloadInto(outcome, paths, uncertain) {
+    async function reloadInto(outcome, paths, uncertain, review) {
       if (switchedAway?.pending) uncertain = true;
       const wanted = new Set(paths);
       let switched = null;
@@ -1782,7 +1822,8 @@ globalThis.WaffleFolderProject = (() => {
             const before = editSeq;
             let ready = false;
             try {
-              next = await worker.run("manifest",{record,held:Object.keys(project),stage:true});
+              const local = sharedEdit && !unsavedHere() ? sharedEdit.value : undefined;
+              next = await worker.run("manifest",{record,held:Object.keys(project),stage:true,local});
               if (closed) throw stopped();
               if (next.project.id !== project.id) {
                 const pending = "This folder now contains a different project. Restore the original folder before saving.";
@@ -1803,11 +1844,8 @@ globalThis.WaffleFolderProject = (() => {
               }
               if (closed) throw stopped();
               if (before !== editSeq) continue;
-              if (!switched && sharedEdit && differs(settingsOnly(sharedEdit.value),settingsOnly(next.project))) {
-                notify("diagnostic",{path:manifestPath,message:"Project settings changed on disk while you have unsaved settings. Review or save a copy."});
-                return;
-              }
-              localWorking = sharedEdit && !switched ? clone(project.revision ?? null) : next.project.revision;
+              if (!switched && next.edits && !mergeSettings(outcome,next,R,record.sha256,review)) return;
+              localWorking = next.working ?? next.project.revision;
               merged = switched ? switched.merged : R ? R.reconcile({project,base:savedRevisions,disk:next.project.revisions || [],
                 local:clone(project.revisions || []),working:localWorking,here:localWorking?.id}) : {list:[],kept:[],gone:[]};
               ready = true;
@@ -1818,6 +1856,7 @@ globalThis.WaffleFolderProject = (() => {
           }
         }
         if (next || switchedAway?.pending) switchedAway = null;
+        conflicts.delete(project.id);
         // No await from the edit check through the entire live swap, including removals.
         if (switched) {
           switched.moved = moved;
@@ -1855,7 +1894,9 @@ globalThis.WaffleFolderProject = (() => {
             outcome.notes.push("Your draft Rev " + k.was + " is Rev " + k.entry.letter + " now: another window saved a draft labelled " + k.was + ".");
           // (A parked draft another window opened is the folder's open draft now, not gone.)
           const gone = merged.gone.filter(r => r.id !== next.project.revision?.id);
-          for (const key of next.removed) delete project[key];
+          const keep = new Set(switched ? [] : next.edits?.keep);
+          for (const key of keep) delete settings[key];
+          for (const key of next.removed) if (!keep.has(key)) delete project[key];
           Object.assign(project,settings);
           if (sharedEdit && localWorking) {
             project.revision = localWorking;
@@ -1881,7 +1922,7 @@ globalThis.WaffleFolderProject = (() => {
             if (away.length) project.revisionsUnavailable = away; else delete project.revisionsUnavailable;
           }
           savedRevisions = clone(folderRevisions); savedWorking = clone(next.project.revision ?? null);
-          if (differs(project.revisions || [],savedRevisions) || differs(project.revision ?? null,savedWorking))
+          if (keep.size || differs(project.revisions || [],savedRevisions) || differs(project.revision ?? null,savedWorking))
             sharedEdit = {value:projectSettings(project),seq:++editSeq,group:sharedEdit?.group};
           else sharedEdit = null;
           // (In a follow, said in its message: another window deleted it.)
@@ -1914,7 +1955,15 @@ globalThis.WaffleFolderProject = (() => {
           if (closed || unsavedHere()) return;
           // The file is back (a Git checkout, a copy put back): its missing conflict is over.
           if (prior && !prior.disk) { conflicts.delete(ref.id); delete ref.missing; }
-          if (!record || record.sha256 === base?.sha256 && ref.path === base.path) continue;
+          if (!record) continue;
+          if (record.sha256 === base?.sha256 && ref.path === base.path) {
+            // Another save can undo the change while its prompt is still open.
+            if (prior?.disk) {
+              conflicts.delete(ref.id);
+              await worker.run("dropExternal",{id:ref.id});
+            }
+            continue;
+          }
           // The disk version already waiting for review: a repeated event reads it again for nothing (while the edits
           // it waits on are still there: once Undo took them back, the disk version is installed as any other).
           if (prior?.disk && prior.record?.sha256 === record.sha256 && prior.path === ref.path && dirty.has(ref.id)) continue;
@@ -1922,31 +1971,32 @@ globalThis.WaffleFolderProject = (() => {
           // Undo may change the working revision while a document or one of its
           // dependencies is decoding. Keep both the worker and editor cursors
           // private until we know the saved draft still owns this read.
-          const readToken = ++nextRead, incoming = new Map(), installed = [];
-          let conflict;
-          try {
-            const disk = await worker.run("owner", {record,ref,install:false,readToken});
+          await diskRead(reader, async (staged,finish) => {
+            const disk = await worker.run("owner", {record,ref,install:false,readToken:staged.readToken});
             if (closed || unsavedHere()) return;
-            if (!parked && !dirty.has(ref.id)) await prepareRead({...reader,incoming,readToken}, disk, "disk");
+            if (!parked && !dirty.has(ref.id)) await prepareRead(staged,disk,"disk");
             if (closed || unsavedHere()) return;
-            if (parked) { changedPaths.add(ref.path); continue; }
-            if (dirty.has(ref.id)) {
-              conflict = ref;
-              conflictAt(outcome, ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
-              continue;
-            }
-            incoming.set(ref.id,disk);
-            for (const result of incoming.values()) {
-              install(result,true);
-              installed.push(result.id);
-            }
-            if (conflicts.get(ref.id)?.disk) conflicts.delete(ref.id);
-            delete ref.missing;
-            sealRead(outcome);
-          } finally {
-            await worker.run("finishRead",{readToken,installed,conflict});
-          }
-          for (const {id,kind} of incoming.values()) notify("loaded",{id,kind,purpose:"disk"});
+            if (parked) { changedPaths.add(ref.path); return; }
+            const conflict = dirty.has(ref.id) ? ref : undefined;
+            await finish(disk,conflict,incoming => {
+              if (closed || unsavedHere()) return false;
+              if (parked) { changedPaths.add(ref.path); return false; }
+              if (!!conflict !== dirty.has(ref.id)) {
+                void synchronize([ref.path]);
+                return false;
+              }
+              if (conflict) {
+                conflictAt(outcome, ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
+                return true;
+              }
+              for (const result of incoming.values()) install(result,true);
+              conflicts.delete(ref.id);
+              delete ref.missing;
+              sealRead(outcome);
+              for (const {id,kind} of incoming.values()) notify("loaded",{id,kind,purpose:"disk"});
+              return true;
+            });
+          });
         }
       });
       if (!outcome.followed) return;
@@ -1969,12 +2019,12 @@ globalThis.WaffleFolderProject = (() => {
       saveAgain = false;
       notify("revision-switched",{opened:there?.letter ?? null,from:switched.here?.letter ?? null,kept:open?.letter ?? null,message:[event,...said].join(" ")});
     }
-    function synchronize(paths, uncertain = false) {
+    function synchronize(paths, uncertain = false, review) {
       const timing = globalThis.WaffleDiagnostics?.performance?.queue("project","sync");
       const work = latestRead.then(() => writeQueue).then(() => {
-        if (!timing) return reload(paths, uncertain);
+        if (!timing) return reload(paths, uncertain, review);
         timing.start();
-        return reload(paths, uncertain).then(result => {
+        return reload(paths, uncertain, review).then(result => {
           timing.ready();
           timing.end("completed");
           return result;
@@ -1989,9 +2039,11 @@ globalThis.WaffleFolderProject = (() => {
       // Includes reloads waiting behind writes. An irreversible folder handoff
       // must not race an install already queued for the previous grant.
       pendingSync++;
-      latestRead = work.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); })
-        .finally(() => { pendingSync--; });
-      return work;
+      const result = work.finally(() => { pendingSync--; });
+      // Watchers can leave the promise here. The queue reports each failure once
+      // and explicit callers still receive the rejection.
+      latestRead = result.catch(e => { if (e.name !== "AbortError") notify("diagnostic",{path:e.path,message:located(e)}); });
+      return result;
     }
     function watched(event) {
       const m = event.detail;
@@ -2018,26 +2070,50 @@ globalThis.WaffleFolderProject = (() => {
         if (parked || closed) return;
         const paths = [...changedPaths], all = overflow;
         changedPaths.clear(); overflow = false;
-        if (paths.length || all) synchronize(paths,all).catch(() => {});
+        if (paths.length || all) void synchronize(paths,all);
       });
     }
     async function resolveConflict(id, choice) {
-      const conflict = conflicts.get(id), row = dirty.get(id), current = savedReview();
+      const {row,conflict,check} = documentReview(id);
       if (!conflict?.disk) throw Error("Locate the missing document or save a copy before changing it.");
-      const checkReview = () => {
-        if (!current() || dirty.get(id) !== row || conflicts.get(id) !== conflict) throw Error("This document changed during review. Open the comparison again.");
-      };
-      await latestRead; await writeQueue;
-      checkReview();
-      const change = row ? captureChange(row) : null;
-      const result = await worker.run("resolveExternal",{id,choice,change});
-      if (result.conflicts) throw Error("Both versions changed the same records. Choose which version to keep after reviewing "+result.conflicts.join(", ")+".");
-      await withLease({purpose:"disk",hydrate:true}, reader => prepareRead(reader, result, "disk"));
-      checkReview();
-      if (choice === "disk") dirty.delete(id);
-      install(result,true); conflicts.delete(id); delete member(id)?.missing;
-      await worker.run("acceptExternal",{id});
-      notify("loaded",{id,kind:member(id)?.kind,purpose:"disk"}); notify("dirty");
+      if (id === project.id) {
+        if (choice !== "keep" && choice !== "disk") throw Error(conflict.message);
+        await synchronize([],true,{conflict,choice});
+        if (closed || conflicts.has(id)) throw Error("The project settings changed during review. Review them again.");
+        notify("dirty");
+        return true;
+      }
+      // Recheck even if the host hasn't delivered its latest watcher event yet.
+      await synchronize([conflict.path]);
+      check();
+      if (conflicts.has(project.id)) throw Error("Resolve the project settings conflict first.");
+      // Keep the worker cursor and dependencies private until the choice is
+      // still valid after the last worker reply. A failed lease accepts nothing.
+      await withLease({purpose:"disk",hydrate:true}, async reader => {
+        check();
+        const change = row ? captureChange(row) : null;
+        const result = await worker.run("resolveExternal",{id,choice,change});
+        if (result.conflicts) throw Error("Both versions changed the same records. Choose which version to keep after reviewing "+result.conflicts.join(", ")+".");
+        await diskRead(reader, async (staged,finish) => {
+          await prepareRead(staged,result,"disk");
+          check();
+          await worker.run("acceptExternal",{id,readToken:staged.readToken,sha256:conflict.record.sha256});
+          check();
+          await finish(result,undefined,incoming => {
+            check();
+            for (const value of incoming.values()) {
+              if (value.id !== id && owners.has(value.id)) continue;
+              install(value,true);
+              reader.accepted(value.id,{id:value.id,kind:value.kind,purpose:"disk"});
+            }
+            if (choice === "disk") dirty.delete(id);
+            conflicts.delete(id); delete member(id)?.missing;
+            sealRead({});
+            return true;
+          });
+        });
+      });
+      notify("dirty");
       return true;
     }
     async function restoreMissing(id,bytes) {

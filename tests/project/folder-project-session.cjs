@@ -22,7 +22,8 @@ const model = {
   parse: codec.parse,
   manifest(file) { return {project:{id:file.header.id,name:file.header.name,documents:[],library:[]},
     members:codec.manifestMembers(file),entryDocument:file.header.entryDocument}; },
-  manifestField: key => key !== "documents" && key !== "library",
+  manifestField: WaffleFormat2Model.manifestField,
+  manifestChanges: WaffleFormat2Model.manifestChanges,
   documentWithDependencies(file,{name}) {
     const items = [...file.records()];
     return {owner:{...file.header,name,items}, dependencies:{libraries:items.filter(r=>r.kind==="part").map(r=>r.def),assets:[]}};

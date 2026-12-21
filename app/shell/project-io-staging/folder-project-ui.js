@@ -623,8 +623,10 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (restored && session === ctx.session()) ctx.info(restored === 1 ? "Document restored." : restored + " documents restored.");
   }
   async function askChanged(session, ctx, detail) {
-    const choice = await confirm(detail.message, "Document changed on disk", [
-      {label:"Keep my changes", value:"keep"}, {label:"Use disk version", value:"disk"}, {label:"Merge", value:"merge", role:"primary"}]);
+    const settings = detail.id === session.project.id;
+    const actions = [{label:"Keep my changes", value:"keep"}, {label:"Use disk version", value:"disk"}];
+    if (!settings) actions.push({label:"Merge", value:"merge", role:"primary"});
+    const choice = await confirm(detail.message, settings ? "Project settings changed on disk" : "Document changed on disk", actions);
     if (choice && ctx.session() === session && session.conflicts.get(detail.id) === detail) await session.resolveConflict(detail.id, choice);
     if (ctx.session() === session) ctx.dirty(session.dirty);
     else ctx.syncEntryDirty?.(session);

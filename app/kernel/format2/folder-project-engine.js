@@ -164,16 +164,21 @@ globalThis.WaffleFolderProjectEngine = (() => {
       }
       return projected(ref, item, undefined, index);
     }
+    // Both a new read and an accepted conflict advance the saved cursor only
+    // when finishRead confirms the editor installed that exact member.
+    function stageRead(token, id, item) {
+      if (!token) throw Error("The folder read is no longer active.");
+      if (!pendingReads.has(token)) pendingReads.set(token, {items:new Map()});
+      pendingReads.get(token).items.set(id, item);
+    }
     function readOwner(record, ref, {install = true, stage, readToken} = {}) {
       const item = parsedMember(record, codec, model, {kind:ref.kind, id:ref.id});
       const target = stage ? follow : null;
       codec.checkMemberVersion((target?.manifest ?? manifest).file, item.file);
       const result = projectSavedOwner(ref, item, target?.members);
       if (target) target.saved.set(ref.id, item);
-      else if (readToken) {
-        if (!pendingReads.has(readToken)) pendingReads.set(readToken,new Map());
-        pendingReads.get(readToken).set(ref.id,item);
-      } else if (install) saved.set(ref.id, item);
+      else if (readToken) stageRead(readToken, ref.id, item);
+      else if (install) saved.set(ref.id, item);
       else external.set(ref.id, {ref,item});
       return result;
     }
@@ -193,14 +198,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
         if (choice === "merge" && conflicts.length) return {conflicts};
         file = codec.applyDelta(item.file, patch).file;
       }
-      const result = projected(ref, item, file);
-      return result;
+      return projected(ref, item, file);
     }
-    function acceptExternal(id) {
+    function acceptExternal({id, readToken, sha256}) {
       const next = external.get(id);
-      if (!next) return false;
-      saved.set(id,next.item);
-      return external.delete(id);
+      if (next?.item.sha256 !== sha256) throw Error("Read the changed file again.");
+      stageRead(readToken, id, next.item);
+      return true;
     }
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
@@ -616,15 +620,17 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "manifest": {
           const root = applyManifest(m.record, m.install !== false, undefined, m.stage);
           if (m.held) root.removed = m.held.filter(key => model.manifestField(key) && !Object.hasOwn(root.project, key));
+          if (m.stage && m.local) root.edits = model.manifestChanges(manifest.file, m.local, root.project);
           return root;
         }
-        // Compare against the incoming design only when every member is available.
+        // Compare against the saved or incoming design only when every member is available.
         // Unread members must never make an outgoing snapshot look redundant.
         case "followDesign": {
-          const root = follow.manifest, files = [{path:root.path, bytes:codec.serialize(model.designManifest(root.file))}];
-          for (const ref of follow.members.values()) {
+          const source = m.previous ? {manifest,members,saved} : follow;
+          const root = source.manifest, files = [{path:root.path, bytes:codec.serialize(model.designManifest(root.file))}];
+          for (const ref of source.members.values()) {
             if (!isDoc(ref.kind) && !["library","block","opaque"].includes(ref.kind)) continue;
-            const item = follow.saved.get(ref.id) || saved.get(ref.id);
+            const item = source.saved.get(ref.id) || saved.get(ref.id);
             if (!item || item.path !== ref.path) return null;
             files.push({path:ref.path,bytes:physical(item.file)});
           }
@@ -641,13 +647,31 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "owner": return readOwner(m.record, m.ref, m);
         case "owners": return m.records.map((record,i) => readOwner(record,m.refs[i],m));
         case "finishRead": {
-          const pending = pendingReads.get(m.readToken);
+          const pending = pendingReads.get(m.readToken), ref = m.conflict;
+          // A disk review can go stale while this reply is in flight. Keep
+          // references to the previous cursors until the editor acknowledges it.
+          if (m.review) {
+            const previous = m.installed.map(id => [id,saved.get(id),external.get(id)]);
+            const old = ref && external.get(ref.id);
+            pending.rollback = () => {
+              if (ref && external.get(ref.id)?.item === pending.items.get(ref.id)) {
+                if (old) external.set(ref.id,old); else external.delete(ref.id);
+              }
+              for (const [id,base,prior] of previous) if (saved.get(id) === pending.items.get(id)) {
+                if (base) saved.set(id,base); else saved.delete(id);
+                if (prior) external.set(id,prior);
+              }
+            };
+          }
           for (const id of m.installed) {
-            saved.set(id,pending.get(id));
+            saved.set(id,pending.items.get(id));
             external.delete(id);
           }
-          const ref = m.conflict;
-          if (ref) external.set(ref.id,{ref,item:pending.get(ref.id)});
+          if (ref) external.set(ref.id,{ref,item:pending.items.get(ref.id)});
+          return m.review || pendingReads.delete(m.readToken);
+        }
+        case "settleRead": {
+          if (!m.accept) pendingReads.get(m.readToken)?.rollback?.();
           return pendingReads.delete(m.readToken);
         }
         case "workspaceReferences": {
@@ -667,7 +691,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           return {path:ref.path,expected:null,data:dataOf(bytes)};
         }
         case "resolveExternal": return resolveExternal(m);
-        case "acceptExternal": return acceptExternal(m.id);
+        case "acceptExternal": return acceptExternal(m);
+        case "dropExternal": return external.delete(m.id);
         // Members the manifest no longer lists: their saved cursors go, so a save writes one back as new.
         case "forget": for (const id of m.ids) { saved.delete(id); external.delete(id); } return true;
         case "asset": {

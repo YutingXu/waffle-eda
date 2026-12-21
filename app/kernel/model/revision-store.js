@@ -605,18 +605,20 @@ globalThis.WaffleRevisionStore = (() => {
     snap.files.set(snap.manifestPath, G.WaffleFormat2.serialize(M.withRevisionRecord(manifest, revisionRecord(entry))));
     return Object.assign(entry, storeSnapshot(p, nativeFiles(snap)));
   }
+  // sameDesign excludes the revision row. A changed or cleared note is work too.
+  const sameNotes = (a,b) => (a?.notes || "") === (b?.notes || "");
+  function matchesSnapshot(p, entry, files, record) {
+    if (!entry || !sameNotes(entry,record)) return false;
+    try { return sameDesign(files,nativeFiles(entrySnapshot(p,entry))); }
+    catch (error) { if (error?.quiet) return false; throw error; } // An unreadable snapshot proves nothing.
+  }
   // Keep unsaved work when following another window. Preserve the draft ID and label when still free.
-  function keepDraft(p, files, {record, date, also = []} = {}) {
+  function keepDraft(p, files, {record, date, base, also = []} = {}) {
     loaded(p);
-    // sameDesign excludes the manifest revision row. Keep notes-only edits, including a cleared note.
-    const sameNotes = r => (record?.notes || "") === (r?.notes || "");
-    if (sameNotes(working(p)) && also.some(x => x && sameDesign(files, x))) return null;
-    for (const r of list(p)) {
-      if (!sameNotes(r)) continue;
-      let theirs;
-      try { theirs = nativeFiles(entrySnapshot(p, r)); } catch (error) { if (error?.quiet) continue; throw error; } // (an entry that cannot be read is not this design)
-      if (sameDesign(files, theirs)) return null;
-    }
+    // A draft selected here may since have been deleted or changed elsewhere.
+    if (matchesSnapshot(p,base,files,record)) return null;
+    if (sameNotes(record,working(p)) && also.some(x => x && sameDesign(files, x))) return null;
+    if (list(p).some(r => matchesSnapshot(p,r,files,record))) return null;
     const w = working(p), ids = new Set([...list(p).map(r => r.id), ...(w?.id ? [w.id] : [])]);
     // (A label is stored as every writer stores it: normalizeLetter.)
     const wanted = str(record?.letter) ? normalizeLetter(record.letter) : "", own = !!record?.id && !ids.has(record.id);
@@ -636,6 +638,26 @@ globalThis.WaffleRevisionStore = (() => {
     const top = higher(higher(w.issued, w.letter), label);
     if (top && top.toUpperCase() !== w.letter.toUpperCase() && top !== w.issued) p.revision = {...w, issued: top};
   }
+  // The open draft can be relabelled in one window and annotated in another.
+  // Carry only fields changed here onto the folder's record, retaining its lineage.
+  function reconcileWorking(base, local, disk, preferDisk) {
+    const conflicts = [];
+    if (!isDraft(local) || !isDraft(disk) || !isDraft(base) || local.id !== disk.id || local.id !== base.id)
+      return {working:disk, conflicts};
+    const target = {revision:{...disk}};
+    for (const field of ["letter","notes"]) {
+      if (local[field] === base[field] || local[field] === disk[field]) continue;
+      if (disk[field] !== base[field]) {
+        conflicts.push("revision " + field);
+        if (preferDisk) continue;
+      }
+      if (field === "letter") target.revision.letter = local.letter;
+      else setNotes(target, local.notes);
+    }
+    raiseMark(target, disk.letter);
+    raiseMark(target, local.issued);
+    return {working:target.revision, conflicts};
+  }
   // A window's list of revisions against the folder's after an outside change (folder-project.js): base, the list it
   // last knew saved; disk, the folder's now; local, its own. The folder's entries are never removed. An entry changed
   // here and not on disk stays as changed here; one changed on both keeps the folder's, and this window's copy too
@@ -646,9 +668,15 @@ globalThis.WaffleRevisionStore = (() => {
   // [{entry, was}], dropped [{what, letter}], gone (entries the folder deleted, unchanged here).
   // here: the id of this window's open draft, which is not in its list and was not deleted there.
   // project: the local project, whose chunks supply any copy made under a new ID.
-  function reconcile({base = [], disk = [], local = [], follow = false, working: open, here, project: owner} = {}) {
+  function reconcile({base = [], disk = [], local = [], follow = false, previous, working: open, here, project: owner} = {}) {
     const key = list => new Map((Array.isArray(list) ? list : []).filter(plain).map(r => [r.id, r]));
     const B = key(base), D = key(disk), L = key(local);
+    // Switching drafts parks the previously open design even when nothing changed.
+    // Compare its snapshot with the saved owners before considering it new work.
+    if (previous?.files) {
+      const parked = L.get(previous.record.id);
+      if (isDraft(parked) && matchesSnapshot(owner,parked,previous.files,previous.record)) L.delete(parked.id);
+    }
     const work = (l, b) => !b || l.root !== b.root || b.status === "draft" && l.status !== "draft";
     const what = (l, b) => !l ? "delete" : l.letter !== b?.letter ? "relabel" : "status change";
     const out = [], kept = [], dropped = [], gone = [], fromHere = new Set();
@@ -948,6 +976,6 @@ globalThis.WaffleRevisionStore = (() => {
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, workingCopies, list, find, locked, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;
