@@ -50,7 +50,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
+| app/packages/eco-netlist/eco-view.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
 | app/packages/drc/constraints.js | tool | 1 | Constraint manager |
 | app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
@@ -75,7 +75,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
 | app/packages/editor-tools/logo-creator.js | shell | 1 | Logo creator |
 | app/packages/editor-tools/variants.js | shell | 2 | Variant management and a variant's description |
-| app/packages/eco-netlist/eco.js | shell | 1 | Sync settings (the change order in a dialog) |
+| app/packages/eco-netlist/eco-view.js | shell | 1 | Sync settings (the change order in a dialog) |
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
 | app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |
