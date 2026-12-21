@@ -1770,7 +1770,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drc/constraints.js registerAction"
+    "packages/drc/constraints-view.js registerAction"
    ],
    "status": "tool",
    "target": "constraints"

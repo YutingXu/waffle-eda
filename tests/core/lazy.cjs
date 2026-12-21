@@ -288,17 +288,17 @@ async function main() {
   assert.equal(bomLoad.started,5,"concurrent BOM requests share one load for each registered module");
   assert.equal(bomLoad.ready,bomLoad.started);
   assert.equal(bomLoad.completed,bomLoad.started);
-  const constraintSheets = html.match(/WaffleLazy\.register\("WaffleConstraints",\{scripts:\["packages\/drc\/constraints\.js"\],css:(\[[^\]]+\])/);
+  const constraintSheets = html.match(/WaffleLazy\.register\("WaffleConstraintsView",\{scripts:\["packages\/drc\/constraints-view\.js"\],css:(\[[^\]]+\])/);
   assert.ok(constraintSheets, "the Constraint Manager declares its CSS in index.html");
   const sheets = JSON.parse(constraintSheets[1]);
   assert.deepEqual(sheets, ["shell/ui/spreadsheet.css", "packages/drc/constraints.css"], "shared chrome comes before the surface overrides");
-  L.register("WaffleConstraints", {scripts:["packages/drc/constraints.js"], css:sheets});
-  defines["packages/drc/constraints.js"] = "WaffleConstraints";
+  L.register("WaffleConstraintsView", {scripts:["packages/drc/constraints-view.js"], css:sheets});
+  defines["packages/drc/constraints-view.js"] = "WaffleConstraintsView";
   appended.length = 0;
-  const passive = L.need("WaffleConstraints",{measure:false});
+  const passive = L.need("WaffleConstraintsView",{measure:false});
   assert.deepEqual(loadCounts(),bomLoad,"diagnostic demand is passive");
-  await Promise.all([passive,L.need("WaffleConstraints"),L.need("WaffleConstraints")]);
-  assert.deepEqual(appended, ["packages/drc/constraints.js", "packages/drc/constraints.css"], "opening Constraints reuses the already loaded BOM stylesheet");
+  await Promise.all([passive,L.need("WaffleConstraintsView"),L.need("WaffleConstraintsView")]);
+  assert.deepEqual(appended, ["packages/drc/constraints-view.js", "packages/drc/constraints.css"], "opening Constraints reuses the already loaded BOM stylesheet");
   assert.equal(loadCounts().started,bomLoad.started+1,"ordinary demand can join a passive flight and counts it once");
   const afterConstraints = loadCounts();
   // Already loaded: nothing injected.

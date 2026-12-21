@@ -51,7 +51,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/eco-netlist/eco-view.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
-| app/packages/drc/constraints.js | tool | 1 | Constraint manager |
+| app/packages/drc/constraints-view.js | tool | 1 | Constraint manager |
 | app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
