@@ -375,7 +375,7 @@ globalThis.WafflePanelUI = (() => {
     if (globalThis.WaffleProjectWindowClient?.isMirror?.()) {
       return globalThis.WaffleShell?.openTool?.({
         id: "panelize",
-        isCurrent: WaffleProjectSession.capture(host),
+        isCurrent: WaffleProjectSession.command(host, {live: true}).isCurrent,
         title: "Panelize",
         scope: ["pcb", "panel"],
         requiresWriter: true,
@@ -414,7 +414,8 @@ globalThis.WafflePanelUI = (() => {
     }
     if (host.doc() !== doc) host.selectDocument(doc.id);
     if (host.doc() !== doc) return null;
-    const current = WaffleProjectSession.capture(host, {document:true});
+    // The tool re-reads its panel by ID and stays open while the boards it panelises are edited in their own tabs.
+    const current = WaffleProjectSession.command(host, {live: true}).isCurrent;
     let pid = doc.id;
     let closed = false, offs = [], reuseFn = null, refreshFn = null, winFn = () => globalThis.window;
 

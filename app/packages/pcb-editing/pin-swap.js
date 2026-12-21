@@ -653,7 +653,8 @@ globalThis.WafflePinSwap = (() => {
   // Automatic net/pin optimiser: a tool with the proposed swaps and a live preview on the board.
   async function openOptimiser() {
     const d = board(); if (!d) { host.info("Open a PCB layout to optimise pin and gate assignments."); return null; }
-    const cmd = WaffleProjectSession.command(host);
+    // The swaps apply to this board even while another document is in front.
+    const cmd = WaffleProjectSession.command(host, {document: false});
     const K = await WaffleLazy.need("WaffleUIKit");
     if (!cmd.isCurrent()) return null;
     const sel = host.selection().filter(id => d.items.some(i => i.id === id && i.kind === "part"));

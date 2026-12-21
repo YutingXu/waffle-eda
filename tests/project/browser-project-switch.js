@@ -20,7 +20,9 @@ module.exports = async function projectSwitch(browser) {
 // Opening another draft keeps the project object and every document object it shares (#622), so a guard that
 // compares objects still passes. A dialog already open, a tool and a delayed command each started on one draft must
 // leave the other alone: no change to its design, no Undo step, no authored edit (what marks it unsaved) and no
-// success message. Without the switch each applies as exactly one Undo step.
+// success message. Without the switch each applies as exactly one Undo step. A tool for the board stays open while
+// another document of the same draft is edited and closes when the other draft opens. The PDN analyser stores the
+// setup it analysed, a guessed one included, and closing it untouched stores nothing.
 async function draftsInPlace(browser) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
   const errors = []; page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(30000);
@@ -33,12 +35,14 @@ async function draftsInPlace(browser) {
       const open = selector => document.querySelector(selector + "[open]");
       const click = (root, label) => [...root.querySelectorAll("button")].find(b => b.textContent.trim() === label).click();
       await lazy.need(["WaffleUIKit", "WaffleRevisions", "WaffleRevisionsUI", ...lazy.forAction("drawing-title-block", "drawing"),
-        ...lazy.forAction("autoplace-proposal", "pcb"), ...lazy.forAction("pdn-analysis", "pcb")]);
+        ...lazy.forAction("autoplace-proposal", "pcb"), ...lazy.forAction("pdn-analysis", "pcb"),
+        ...lazy.forAction("panelize", "pcb"), ...lazy.forAction("swap-optimise", "pcb")]);
       const RV = WaffleRevisionStore, project = WaffleParts.example();
       project.name = "Drafts";
       const board = project.documents.find(d => d.kind === "pcb");
       // Unrouted, so that Auto place and Arrange move footprints.
       board.items = board.items.filter(i => i.kind !== "track" && i.kind !== "via");
+      delete board.pdn;
       const drawing = WaffleDrawing.create(project, {name: "Assembly", board: board.id});
       project.documents.push(drawing);
       RV.start(project, {letter: "A"});
@@ -55,15 +59,32 @@ async function draftsInPlace(browser) {
         if (h.project() !== kept[0] || h.project().documents.find(d => d.id === board.id) !== kept[1]) throw Error("Expected the switch to keep its objects");
         switched = state();
       };
+      const isOpen = id => !!globalThis.WaffleToolSurface?.get(id)?.isOpen();
+      const openTool = async action => {
+        const id = {"pdn-analysis": "pdn", "swap-optimise": "pin-swap"}[action] || action;
+        h.act(action);
+        for (let n = 0; n < 100 && !isOpen(id); n++) await frame();
+      };
       // Opens the PDN analyser and sets its maximum drop, as typed in the field.
       const openPDN = async drop => {
-        h.act("pdn-analysis");
-        for (let n = 0; n < 100 && !globalThis.WaffleToolSurface?.get("pdn")?.isOpen(); n++) await frame();
+        await openTool("pdn-analysis");
         const field = document.querySelector('[data-tool-surface="pdn"] input[aria-label="Maximum drop (%)"]');
         field.value = String(drop);
         for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, {bubbles: true}));
       };
       const state = () => ({design: JSON.stringify(h.project().documents), undo: h.undoSteps().history.length, authored: h.authoredRevision()});
+      // The board has no PDN setup: the analyser shows a guessed one.
+      await h.selectDocument(board.id);
+      const untouched = state();
+      await openTool("pdn-analysis");
+      globalThis.WaffleToolSurface.get("pdn").close();
+      if (JSON.stringify(state()) !== JSON.stringify(untouched)) failures.push("PDN analyser: closing it untouched stored its guess");
+      await openTool("pdn-analysis");
+      await WafflePDNView.analyse();
+      const analysed = state(), nets = h.doc().pdn ? WafflePDN.read(h.doc()).nets.length : 0;
+      globalThis.WaffleToolSurface.get("pdn").close();
+      if (!nets || analysed.undo !== untouched.undo + 1) failures.push("PDN analyser: Analyse stores the guessed setup as one Undo step");
+      if (JSON.stringify(state()) !== JSON.stringify(analysed)) failures.push("PDN analyser: closing after Analyse wrote again");
       // Each case starts the pending work, optionally switches drafts, then finishes it. `applied` says whether it landed.
       const cases = {
         async "title block editor"(switching) {
@@ -153,11 +174,25 @@ async function draftsInPlace(browser) {
       const undone = state();
       globalThis.WaffleToolSurface?.get("pdn")?.close();
       if (JSON.stringify(state()) !== JSON.stringify(undone)) failures.push("PDN analyser: closing re-applied an undone setup");
+      // Panelize (opened from the board, it shows the panel) and the pin optimiser stay open while the board and
+      // another document are edited in their own tabs, and close when the other draft opens.
+      await h.selectDocument(board.id);
+      await openTool("swap-optimise");
+      await openTool("panelize");
+      await h.selectDocument(board.id);
+      h.edit(() => { h.doc().items.find(i => i.kind === "part").x += 1; }, "Move on the board");
+      await h.selectDocument(drawing.id);
+      h.edit(() => { h.doc().name += " (edited)"; }, "Rename the drawing");
+      await frame();
+      for (const id of ["panelize", "pin-swap"]) if (!isOpen(id)) failures.push(id + ": closed on an edit of another document");
+      await switchDraft();
+      await frame();
+      for (const id of ["panelize", "pin-swap"]) if (isOpen(id)) failures.push(id + ": stayed open on the other draft");
       return failures;
     });
     assert.deepEqual(failures, [], "work started on one draft leaves the draft opened in its place alone");
     assert.deepEqual(errors, []);
-    console.log("PASS drafts switched in place: an open dialog, a tool and a delayed command leave the other draft alone; each applies as one Undo step otherwise");
+    console.log("PASS drafts switched in place: an open dialog, a tool and a delayed command leave the other draft alone; each applies as one Undo step otherwise; board tools stay open across edits of other documents; PDN Analyse stores its guess, closing untouched stores nothing");
   } finally { await page.close(); }
 }
 
