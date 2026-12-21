@@ -758,6 +758,10 @@ globalThis.WaffleProposal = (() => {
       try { validate(trial); } catch (e) { fail("The proposal would leave the project invalid: " + e.message); }
     }
     if (options.validateOnly) return 0;
+    // A read-only design refuses the write, but a proposal its own checks refuse says why first (a released revision is
+    // never deleted, its record is frozen): the checks run before the lock does, on this path only.
+    if (!v1 && globalThis.WaffleRevisionRecord.blocked(p))
+      check(proposal, p, 0, index(p, proposal), 0, select ? new Set(select) : null, options.designators !== false);
     let count = 0;
     const byDoc = new Map(), fields = new Map([[p, new Set()]]);
     let library = null, unknown = false;

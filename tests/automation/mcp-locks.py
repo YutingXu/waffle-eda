@@ -5,6 +5,7 @@ tests/core/object-locks.cjs has the rule (Waffle.locks in app/kernel/model/model
 
 Run: python3 tests/automation/mcp-locks.py
 """
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -16,8 +17,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/support"))
-from mcp_stdio import Client, SERVER, close_stdio
-from native_sample import ensure_native_host, read_design, write_design
+from mcp_stdio import Client, HeadlessFixture, SERVER, close_stdio
+from native_sample import ensure_native_host, read_design, revision, write_design
 
 S, P = "sch", "pcb"
 IDF = """.HEADER
@@ -161,7 +162,7 @@ class LockedObjects(unittest.TestCase):
                             self.assertTrue(any(o.get("op") == "remove" and o.get("target") == "document" for o in ops), text[:400])
 
 
-class LockedRevision(unittest.TestCase):
+class LockedRevision(HeadlessFixture):
     """The board revision lock: the gate in automation.py reads WaffleRevisionRecord's decision from the load. A design
     edit to a released or obsolete revision is refused; the active-variant switch is not. A status this Waffle does not
     know is refused as invalid unless the project is from a newer Waffle (tests/project/variants-revisions.cjs: locked).
@@ -185,6 +186,29 @@ class LockedRevision(unittest.TestCase):
                         self.assertEqual(failed, refusal is not None, text[:400])
                         if refusal:
                             self.assertIn(refusal, text)
+
+    def test_a_valid_proposal_to_a_released_design_is_refused_as_read_only(self):
+        """apply_proposal with write, after a real release: a design edit the revision checks accept is refused with
+        read_only_revision and nothing is written (a proposal the checks refuse says why: tests/automation/mcp.py)."""
+        self.start("--allow-write")
+        overrides = [{"check": c, "reason": "lock"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        saved, doc = self.path.read_bytes(), read_design(self.path)["documents"][0]
+        # A proposal file for this saved folder (set_revision_status may run on a released design), made a design edit.
+        path = Path(self.tool("run_command", {"command": "set_revision_status", "args": {"revision": "D", "status": "obsolete"}})["proposal_file"])
+        proposal = json.loads(path.read_text())
+        proposal["ops"] = [{"op": "set", "target": "document", "id": doc["id"], "path": ["name"], "before": doc["name"], "after": doc["name"] + " late"}]
+        path.write_text(json.dumps(proposal))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        planned = self.tool("apply_proposal", {"file": path.name, "mode": "plan"}, timeout=120)
+        self.assertEqual(planned["total"], 1, "a released design can still be reviewed")
+        result = self.request("tools/call", {"name": "apply_proposal", "arguments": {"file": path.name, "mode": "write",
+                              "proposal_sha256": digest, "source_sha256": revision(self.path)}}, 180)["result"]
+        self.assertTrue(result.get("isError"))
+        self.assertEqual(result["structuredContent"]["error"]["code"], "read_only_revision")
+        self.assertIn("Rev D is released and read-only", result["content"][0]["text"])
+        self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
 
 if __name__ == "__main__":
     unittest.main()

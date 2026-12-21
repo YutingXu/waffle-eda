@@ -3217,8 +3217,6 @@ class Automation:
             raise ToolError("The proposal file changed since review. Review the new file.", "stale_proposal")
         if proposal.get("format2_base") != self.server.folder.proposal_base():
             raise ToolError("The proposal's saved folder base changed. Review a fresh proposal.", "stale_source")
-        if write:  # refused before the engine applies it, with the answer every MCP write gives (finish checks again)
-            self.revision_gate("apply_proposal", a)
         if any(isinstance(op, dict) and op.get("target") == "project" and (op.get("path") or [None])[0] in ("revisions", "revisionStore")
                for op in proposal.get("ops") or []):
             self.revision_store()

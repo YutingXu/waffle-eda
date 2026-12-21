@@ -93,6 +93,8 @@ test("applyChecked refuses a design edit to a released revision with no host and
   let kept = false;
   assert.throws(() => P.applyChecked(p, proposal, {validate: A.validate, edit: fn => { fn(); kept = true; }}), READ_ONLY);
   assert.deepEqual([track(p).width, kept], [width, false]);
+  // A proposal its own checks refuse says why before the lock refuses the write: a released revision is never deleted.
+  assert.throws(() => P.applyChecked(p, build(p, q => { q.revisions = []; }), {validate: A.validate, trial: false}), /never deleted/);
   // prepare: the staged path for independent fields commits through the host as well.
   const staged = P.prepare(p, proposal, A.validate);
   assert.ok(staged.validate, "a width change is staged");

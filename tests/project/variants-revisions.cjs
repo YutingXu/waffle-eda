@@ -1102,7 +1102,11 @@ require("../support/async-suite.cjs")(async () => {
       const widen = proposalFor(s, changed(s, p => { track(p).width += 0.1; }));
       mcp("load", {digest: "saved"}, JSON.stringify(s));
       assert.equal(JSON.parse(mcp("apply_proposal", {write: false, offset: 0, limit: 10}, JSON.stringify(widen))[0]).total, 1, "a released design can still be reviewed");
-      assert.throws(() => mcp("apply_proposal", {write: true}, JSON.stringify(widen)), {message: READ_ONLY});
+      // The engine keeps nothing; automation.py's revision gate answers read_only_revision (tests/automation/mcp-locks.py).
+      assert.deepEqual(JSON.parse(mcp("apply_proposal", {write: true}, JSON.stringify(widen))[0]), {});
+      // A proposal the revision checks refuse says why, before the lock does.
+      const forget = proposalFor(s, changed(s, p => { p.revisions = []; }));
+      assert.throws(() => mcp("apply_proposal", {write: true}, JSON.stringify(forget)), /never deleted/);
       const [head, saved] = mcp("export", {});
       assert.deepEqual([JSON.parse(head).working, track(JSON.parse(saved)).width], [false, track(s).width], "the working copy is not written");
       assert.deepEqual(WaffleCommandsHeadless.run(s, "set_variant", {variant: null}), {before: null, active: null}, "viewing a variant is not a design edit");

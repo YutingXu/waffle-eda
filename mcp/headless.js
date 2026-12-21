@@ -1566,7 +1566,14 @@ globalThis.WaffleHeadless = (() => {
       // Git merge apply one (object locks declared "checked"): a release it holds may lock the design, an edit to a released
       // design is refused.
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
-      P.applyReviewed(copy, proposal, {validate:Waffle.validate, trial:false, edit:fn => fn(), transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
+      try {
+        P.applyReviewed(copy, proposal, {validate:Waffle.validate, trial:false, edit:fn => fn(), transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
+      } catch (e) {
+        // The design is read-only: nothing is kept, and automation.py's revision gate (finish) answers as for every
+        // MCP write, read_only_revision.
+        if (WaffleRevisionRecord.refused(e)) return {};
+        throw e;
+      }
       S.work = copy; touched(); return {};
     }
     let total, items;
