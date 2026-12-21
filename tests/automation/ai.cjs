@@ -138,6 +138,14 @@ async function run() {
   assert.equal(WaffleAI.apply(context(), selectedV1), 1);
   const appliedV1 = structuredClone(project);
   project = undo.pop();
+  const rolledBack = {...context(), currentProject: () => project, edit(fn) {
+    const before = structuredClone(project);
+    fn();
+    project = before;
+    return true;
+  }};
+  assert.equal(WaffleAI.apply(rolledBack, v2, [valueIndex]), 0, "a restored checkpoint is not an applied edit");
+  assert.equal(currentResistor().value, originalValue);
   assert.equal(WaffleAI.apply(context(), v2, [valueIndex]), 1);
   assert.deepEqual(project, appliedV1);
   assert.equal(undo.length, 1);

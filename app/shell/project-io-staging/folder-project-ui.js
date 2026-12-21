@@ -201,18 +201,25 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (ctx.session() !== session) return false;
     if (!separate) {
       if (needsRevisions) await session.revisionStore();
-      if (ctx.session() !== session || !current()) return false;
-      atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
+      if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
+      return atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
         recoverRevisions(R,host,session.project,session.savedRevisions?.() ?? []);
-      }),"Restore private draft",host.touchedAll));
-      return true;
+      }),"Restore private draft",host.touchedAll)) !== false;
     }
     // The folder remains the source of the saved version. This copy has no file target until its
     // owner selects one. Preserve verified originals for its ordinary Save As path.
     const {project,binary,savedRevisions} = copy;
     installDraft(project,bundle,true);
     recoverRevisions(R,host,project,savedRevisions ?? []);
+    // A release keeps the old draft ID. Keep its frozen entry intact and give
+    // recovered edits a writable identity in the separate copy.
+    if (R?.locked(project)) R.newFrom(project,null);
+    else if (R?.isDraft(project.revision) && R.list(project).some(r => r.id === project.revision.id)) {
+      const {notes} = project.revision;
+      delete project.revision;
+      R.start(project,{notes});
+    }
     for (const doc of project.documents) for (const item of doc.items || []) if (item.kind === "image" && item.asset) {
       const data = binary.get("assets/"+item.asset.sha256);
       if (data) item.src = "data:"+item.asset.mediaType+";base64,"+data;

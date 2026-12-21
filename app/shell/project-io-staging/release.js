@@ -129,19 +129,18 @@ globalThis.WaffleRelease = (() => {
 
   // ---------------------------------------------------------------- names and variants
   const V = () => globalThis.WaffleVariants;
-  const variantList = project => V()?.list(project) || (Array.isArray(project?.variants) ? project.variants.filter(v => plain(v) && str(v.id)) : []);
+  const {list: variantList, find: findVariant, current: currentVariant} = globalThis.Waffle.variants;
   function targets(project, set, choice) {
     const want = choice ?? set?.variants ?? "active", all = variantList(project);
-    const byName = ref => all.find(v => v.id === ref || String(v.name).trim().toLowerCase() === String(ref).trim().toLowerCase());
     if (!all.length) return [{ref: undefined, key: "", name: ""}];
     if (want === "base") return [{ref: null, key: "base", name: "Base"}];
     if (want === "all") return [{ref: null, key: "base", name: "Base"}, ...all.map(v => ({ref: v.id, key: v.id, name: v.name}))];
     if (Array.isArray(want)) return want.map(n => {
       if (n === "" || n === null || String(n).toLowerCase() === "base") return {ref: null, key: "base", name: "Base"};
-      const v = byName(n) || fail("There is no assembly variant called " + n + ". Variants: " + all.map(x => x.name).join(", ") + ".");
+      const v = findVariant(project, n) || fail("There is no assembly variant called " + n + ". Variants: " + all.map(x => x.name).join(", ") + ".");
       return {ref: v.id, key: v.id, name: v.name};
     });
-    const active = byName(project.activeVariant);
+    const active = currentVariant(project);
     return [active ? {ref: active.id, key: active.id, name: active.name} : {ref: null, key: "base", name: "Base"}];
   }
   function outputsFor(project, outputs, target) {
@@ -151,7 +150,7 @@ globalThis.WaffleRelease = (() => {
       let variant = requested === "" ? null : requested;
       if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) {
         if (!fabrication.has(variant)) {
-          const record = V()?.find(project, variant);
+          const record = findVariant(project, variant);
           const assemblyOnly = record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params);
           fabrication.set(variant, assemblyOnly ? null : variant);
         }

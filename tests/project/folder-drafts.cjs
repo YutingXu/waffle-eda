@@ -27,26 +27,37 @@ function shelf() {
     },
   };
 }
+async function captureRestore(host,session) {
+  const previous=globalThis.WaffleFolderProject;
+  let restore;
+  globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
+  try {
+    await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session,host:()=>host}),/Captured draft callback/);
+    return restore;
+  } finally {globalThis.WaffleFolderProject=previous;}
+}
 async function restoreLayoutBlocks() {
   for (const m of ["i18n","model","project-session","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const A=Waffle, saved=A.project("Draft layout"), previous=globalThis.WaffleFolderProject;
+  const A=Waffle, saved=A.project("Draft layout");
   const block=(name)=>({id:A.id(),format:"atrium-block",version:1,name,size:[3,2],library:[],items:[
     {id:"track",kind:"track",points:[[.5,1],[2.5,1]],width:.2,layer:"Top",net:"SIG"}]});
   const a=block("Saved block"), b=block("Saved owner");
   saved.layoutBlocks=[a,b];
   const bare=A.clone(saved), session={project:saved};
-  let restore, replaced;
-  globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
+  let replaced;
   const host={project:()=>saved,edit:fn=>fn(),replaceProject:async copy=>{replaced=copy;return true;},
     markUnsaved(){assert.fail("the original project is active again");}};
-  try {
-    await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/);
-  } finally {globalThis.WaffleFolderProject=previous;}
+  const restore=await captureRestore(host,()=>session);
   const {documents,library,blobs,...settings}=saved;
   const bundle={header:{settings:{value:{...settings,notes:"From draft",layoutBlocks:[{...a,name:"Edited block"},b]}}},
     rows:[{id:b.id,kind:"block",owner:{...b,name:"Edited owner"}}],originals:[]};
   const names=value=>value.layoutBlocks.map(row=>row.name);
+  const edit=host.edit;
+  host.edit=()=>false;
+  assert.equal(await restore({separate:false,session,bundle}),false,"a refused recovery is not a successful edit");
+  assert.deepEqual(saved,bare);
+  host.edit=edit;
   assert.equal(await restore({separate:false,session,bundle}),true);
   assert.equal(saved.notes,"From draft");
   assert.deepEqual(names(saved),["Edited block","Edited owner"]);
@@ -65,7 +76,7 @@ async function restoreLayoutBlocks() {
 async function recoverRevisions() {
   for (const m of ["i18n","model","source-file","sexpr","zip","format-2-models","zipjs-deflate","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const A=Waffle, RV=WaffleRevisions, previous=globalThis.WaffleFolderProject;
+  const A=Waffle, RV=WaffleRevisions;
   // Saved: Rev A released. The draft: Rev A obsolete, Rev B released, its chunks partly in the draft.
   const saved=A.project("Draft revisions"); saved.id="p1";
   RV.start(saved,{letter:"A",date:"2026-12-01"}); RV.freeze(saved,{date:"2026-12-01",time:1});
@@ -80,12 +91,13 @@ async function recoverRevisions() {
     if (lost) for (const h of Object.keys(chunks).slice(0,1)) delete chunks[h];
     const bundle={header:{settings:{value:{...settings,revisionStore:chunks}}},rows:[],originals:[]};
     const project=A.clone(saved), session={project,savedRevisions:()=>A.clone(savedRevisions),revisionStore:async()=>project.revisionStore};
-    let restore; const notes=[];
-    globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
+    const notes=[];
     let revision=0;
     const host={project:()=>project,revision:()=>revision,edit:fn=>fn(),info:m=>notes.push(m),replaceProject:async()=>true,markUnsaved(){}};
-    try { await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/); }
-    finally {globalThis.WaffleFolderProject=previous;}
+    const restore=await captureRestore(host,()=>session);
+    assert.equal(await restore({separate:false,session,bundle}),false,"released projects refuse in-place recovery");
+    assert.deepEqual(project,saved);
+    RV.newFrom(project,null);
     const pending=restore({separate:false,session,bundle});
     revision++;
     assert.equal(await pending,false,"an edit during revision loading stops recovery");
@@ -118,6 +130,79 @@ async function recoverRevisions() {
       }
     }
   }
+}
+// A document can have identical saved bytes before and after release. Only the
+// original working draft may accept its private edit in place.
+async function recoverReleasedDraft() {
+  for (const m of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","folder-project"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const design=Waffle.project("Private edit"), store=shelf(), RV=WaffleRevisionStore;
+  RV.start(design,{letter:"A"});
+  const board=design.documents.find(d=>d.kind==="pcb");
+  let active,recovered;
+  const host={project:()=>active.project,edit:()=>assert.fail("stale edit"),replaceProject:async p=>{recovered=p;return true;}};
+  const restoreDraft=await captureRestore(host,()=>active);
+  function files(previous) {
+    const model=WaffleFormat2Model.fromEditor(design,{manifestPath:"Board.waffle",entryDocument:board.id});
+    const source=new Map(previous);
+    for (const row of model.files) if (row.path===model.manifestPath || !source.has(row.path))
+      source.set(row.path,WaffleFormat2.serialize(row.file));
+    for (const asset of model.assets) source.set(asset.path,asset.bytes);
+    return source;
+  }
+  async function open(source) {
+    const folder=WaffleBrowserProject.create("Board.waffle",source);
+    const engine=WaffleFolderProjectEngine.create();
+    return WaffleFolderProject.open({...folder,draftScope:"same folder",temporary:false},{host:folder.host,draftStore:store,restoreDraft,
+      workerFactory:()=>({run:(op,args,read,readBatch)=>engine.run({op,...args,read,readBatch}),close(){}})});
+  }
+  const source=files(),writer=await open(source),reader=await open(source);
+  const item={id:"private",kind:"track",points:[[0,0],[5,0]],width:.2,layer:"Top",net:"N"};
+  writer.project.documents.find(d=>d.id===board.id).items.push(item);
+  writer.record([{id:board.id,kind:"pcb",put:[item]}]);
+  RV.freeze(design);
+  const released=await open(files(source));
+  try {
+    for (const settings of [false,true]) {
+      if (settings) {
+        RV.setNotes(writer.project,"Private notes");
+        writer.record([{id:design.id,kind:"project",settings:WaffleFolderProject.projectSettings(writer.project)}]);
+      }
+      await writer.flushDrafts({required:true});
+      active=reader;
+      const [offer]=await reader.listDrafts();
+      assert.equal(offer.state,"matches");
+      const id=reader.project.revision.id;
+      assert.equal(released.project.revision.id,id);
+      reader.project.revision.id="another-id";
+      await assert.rejects(reader.resolveDraft(offer,"restore"),/separately/);
+      reader.project.revision.id=id;
+      active=released;
+      assert.equal((await released.listDrafts())[0].state,"changed");
+      await assert.rejects(released.resolveDraft(offer,"restore"),/separately/);
+      assert.equal(released.dirty,false);
+      await released.resolveDraft(offer,"separate");
+      Waffle.validate(recovered);
+      assert.equal(recovered.revision.status,"draft");
+      assert.equal(recovered.revision.letter,"B");
+      assert.notEqual(recovered.revision.id,id);
+      if (settings) assert.equal(recovered.revision.notes,"Private notes");
+      assert.ok(recovered.documents.find(d=>d.id===board.id).items.some(i=>i.id===item.id));
+      assert.deepEqual(recovered.revisions,released.project.revisions);
+      WaffleFormat2Model.fromEditor(recovered);
+      RV.newFrom(recovered,null);
+      assert.deepEqual(recovered.revisions[0],released.project.revisions[0]);
+      assert.equal(recovered.revisions[1].status,"draft");
+      assert.ok(writer.modified(board.id));
+      if (settings) {
+        offer.head.settings.value.revision.id="different";
+        assert.equal((await reader.listDrafts())[0].state,"changed");
+        offer.head.settings.value.revision.id=id;
+      }
+      delete offer.head.workingId;
+      assert.equal((await reader.listDrafts())[0].state,"changed","legacy draft needs a separate copy");
+    }
+  } finally { for (const session of [writer,reader,released]) await session.close(); }
 }
 async function main() {
   require("../../app/shell/problems-diagnostics/diagnostics.js");
@@ -223,6 +308,7 @@ async function main() {
   recording.stop();
   await restoreLayoutBlocks();
   await recoverRevisions();
+  await recoverReleasedDraft();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
 module.exports = {shelf};

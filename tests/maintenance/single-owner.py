@@ -452,13 +452,25 @@ EDIT_FILTER = re.compile(r"\.\s*shown\b|\bSHOWN\b|\{[^{}]*\bshown\b[^{}]*\}\s*\)
 ROWS["ED05"] = ROWS["ED06"] = {EDITOR: ""}
 SCRIPTS = (path.relative_to(ROOT).as_posix() for path in (ROOT / "app").rglob("*.js") if not path.name.endswith("-source.js"))
 ROWS["ED07"] = dict.fromkeys(sorted(path for path in SCRIPTS if path != EDITOR and not path.startswith("app/extensions/packages/")), "")
+# Session selections carry IDs. A user-facing lookup may also accept names, so
+# passing activeVariant to it can silently select an unrelated variant.
+PROJECT_READS = (
+    (re.compile(r"\b(?:find|findVariant|current|byName)\s*(?:\?\.\s*)?\(\s*(?:[\w.]+(?:\(\))?\s*,\s*)?[\w.]+(?:\(\))?\??\.(?:activeVariant|variantApplied\??\.id)\s*\)"),
+     "resolve active IDs with Waffle.variants.current(project) or pass the applied record"),
+    (re.compile(r"\bfind\s*\(\s*\w+\s*,\s*\w+\??\.letter\s*\)"),
+     "use the revision record or WaffleRevisionRecord.workingCopies for the open release"),
+    (re.compile(r"\bWaffleRevisions\s*(?:\?\.\s*(?:locked|guard)\b|\.\s*(?:locked|guard)\s*\?\.)"),
+     "enforce the lock with WaffleRevisionRecord even before the history package loads"),
+)
+MCP_SCRIPTS = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "mcp").rglob("*.js"))
+ROWS["PR01"] = dict.fromkeys([*ROWS["ED07"], EDITOR, *MCP_SCRIPTS], "")
 # Codex enables each row or exact path in the integration commit that retires its copies.
 # Review settings here only. The migration worktree cannot grant itself an exception.
 ENFORCED = {row: tuple(ROWS[row]) for row in (
     "T01", "T02", "T03", "T04", "G01", "G02", "G05", "G08", "G09", "G17", "SUI03", "SUI01", "SUI02", "D04", "SUI05", "F03", "M3"
 )}
 ENFORCED.update({row: tuple(sites) for row, sites in ADAPTERS.items()})
-ENFORCED.update({row: tuple(ROWS[row]) for row in ("ED05", "ED06", "ED07")})
+ENFORCED.update({row: tuple(ROWS[row]) for row in ("ED05", "ED06", "ED07", "PR01")})
 ENFORCED["SUI04"] = tuple(ROWS["SUI04"])
 ENFORCED["SUI07"] = tuple(ROWS["SUI07"])
 ENFORCED["G03"] = (
@@ -911,6 +923,11 @@ def finds(row, path, raw):
             yield duplicate.start(), f"restored local implementation of {' or '.join(owners)}"
         return
     source = IGNORED.sub(lambda m: blank(m[0]), raw)
+    if row == "PR01":
+        for pattern, reason in PROJECT_READS:
+            for match in pattern.finditer(source):
+                yield match.start(), reason
+        return
     names = ROWS[row][path].split()
     if names:
         for item in re.finditer(DECLARATION % "|".join(names), source):
@@ -1064,6 +1081,19 @@ def placed_footprint_scan(root):
 
 
 def controls():
+    for source, reject in (
+        ("V.find(p, p?.activeVariant)", True),
+        ("WaffleVariants?.find(project(), project().activeVariant)", True),
+        ("find(p, p.variantApplied.id)", True),
+        ("R.find(p, w.letter)", True),
+        ("if (globalThis.WaffleRevisions?.guard(p)) return", True),
+        ("WaffleRevisions.guard?.(p)", True),
+        ("V.current(p); find(p, p.variantApplied); R.find(p, entry); WaffleRevisionRecord.blocked(p)", False),
+        ("// find(p, p.activeVariant)", False),
+    ):
+        if bool(list(finds("PR01", EDITOR, source))) != reject:
+            raise SystemExit(f"single-owner PR01 control failed: {source}")
+
     step = "app/packages/mcad-dxf/step-export.js"
     model = "function arcProjection(s) { return " + MODEL_VERTICES + "; }"
     kicad = "function trackArc() { A.arcProjection(arc); } function pts() { G().arc3(a, m, b); }"

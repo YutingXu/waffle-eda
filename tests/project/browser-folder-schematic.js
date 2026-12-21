@@ -62,7 +62,7 @@ function input() {
       async folderClose(){}, async folderLocalState(){return {};}, finishedOpening(){}, markOpened(){}, clearProjectPath(){}, setDirty(){},
       async exportFile(name,data){exportsMade.push({name,size:data.length});return true;},
       async folderRead({paths}){
-        storedReads.push(...paths);
+        storedReads.push(paths);
         return {files:paths.map(path=>{const f=files.get(path);if(!f)throw Error("Missing "+path);
           const bytes=Uint8Array.from(atob(f.base64),x=>x.charCodeAt(0));return {path,bytes,length:bytes.length,sha256:f.sha256};})};
       }
@@ -73,15 +73,16 @@ function input() {
   await page.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
   await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
   const reads=()=>page.evaluate(()=>storedReads.slice());
-  const data=await reads();
-  assert.deepEqual(data,["Folder review.waffle","Parent.wsch"]);
+  const manifest="Folder review.waffle", data=[[manifest],["Parent.wsch"]];
+  const withChild=[...data,[manifest,"Child.wsch"]];
+  assert.deepEqual(await reads(),data);
   const child=page.locator('#documents [data-doc="child"]');
   await child.waitFor();
   assert.equal(await child.getAttribute("aria-level"),"2");
   assert.deepEqual(await reads(),data);
   await child.click();
   await page.waitForFunction(()=>WaffleNavHost.currentId()==="child");
-  assert.deepEqual(await reads(),[...data,"Child.wsch"]);
+  assert.deepEqual(await reads(),withChild,"one navigation request checks the manifest with its sheet");
   const point=await page.evaluate(async()=>{
     const h=WaffleNavHost;
     await WaffleLazy.need("WaffleConnectionPreview");
@@ -97,7 +98,7 @@ function input() {
   await page.mouse.move(...point);
   const card=page.locator(".sheet-connection-card");
   await card.getByText("Showing connections on loaded sheets",{exact:true}).waitFor();
-  assert.deepEqual(await reads(),[...data,"Child.wsch"],"hover consumes the loaded bodies");
+  assert.deepEqual(await reads(),withChild,"hover consumes the loaded bodies");
   await page.keyboard.press("Escape");
   const clickMenu=async (menu,action,sub)=>{
     const m=page.locator('.menubar [data-menu="'+menu+'"]');
@@ -108,10 +109,10 @@ function input() {
   await clickMenu("project","sheet-overview");
   const box=page.locator("#doc-view-sheet-overview");
   await box.getByText("2 loaded sheets",{exact:true}).waitFor();
-  assert.deepEqual(await reads(),[...data,"Child.wsch"]);
+  assert.deepEqual(await reads(),withChild);
   await box.getByRole("button",{name:"Load all sheets",exact:true}).click();
   await box.getByText("3 sheets",{exact:true}).waitFor();
-  assert.deepEqual(await reads(),[...data,"Child.wsch","Spare.wsch"]);
+  assert.deepEqual(await reads(),[...withChild,[manifest,"Spare.wsch"]]);
   await box.locator(".sheet-overview-connection").filter({hasText:"SIG"}).click();
   await page.waitForFunction(()=>WaffleNavHost.currentId()==="root" && WaffleNavHost.selection().includes("symbol"));
   await clickMenu("view","view-back");
@@ -123,13 +124,13 @@ function input() {
   const k=page.getByRole("dialog",{name:"Export design",exact:true});
   await k.getByRole("button",{name:"Export",exact:true}).click();
   await page.waitForFunction(()=>exportsMade.some(f=>f.name.endsWith(".kicad_sch")));
-  assert.ok(!(await reads()).some(p=>p.endsWith(".wpcb")));
+  assert.ok(!(await reads()).flat().some(p=>p.endsWith(".wpcb")));
   assert.equal(await page.evaluate(()=>firstBoardPaint),null);
   await clickMenu("file","export-altium",/^Export$/);
   const a=page.getByRole("dialog",{name:"Export Altium project (ASCII)",exact:true});
   await a.getByRole("button",{name:"Export…",exact:true}).click();
   await page.waitForFunction(()=>exportsMade.some(f=>f.name.endsWith("-altium-ascii.zip")));
-  assert.ok((await reads()).includes("Board layout.wpcb"));
+  assert.ok((await reads()).flat().includes("Board layout.wpcb"));
   await page.locator('#documents [data-doc="board"]').click();
   await page.waitForFunction(()=>firstBoardPaint!==null);
   assert.equal(await page.evaluate(()=>firstBoardPaint),true,"the first visible board paint uses the authored designator");
@@ -168,12 +169,13 @@ function input() {
     await nets.evaluate(()=>WaffleNavHost.act("nets-panel"));
     await nets.getByRole("grid",{name:"Nets",exact:true}).getByText("LOCAL",{exact:true}).waitFor();
     await nets.waitForFunction(()=>WaffleNavHost.folderProject().completeFor("schematic-connections"));
-    assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"],
+    const allSheets=[...withChild,["Spare.wsch"]];
+    assert.deepEqual(await nets.evaluate(()=>storedReads),allSheets,
       "the explicit Nets panel reads schematic owners through the folder grant without reading the board or its definitions");
     await nets.evaluate(()=>WaffleNavHost.act("navigator-panel"));
     await nets.getByRole("searchbox",{name:"Filter objects"}).fill("OTHER");
     await nets.getByRole("tree",{name:"Compiled design"}).locator('.navp-row[data-type="net"]').getByText("OTHER",{exact:true}).waitFor();
-    assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"]);
+    assert.deepEqual(await nets.evaluate(()=>storedReads),allSheets);
     assert.deepEqual(errors,[]);
     console.log("PASS opening Nets loads only the granted schematic closure and Navigator reuses the loaded owners");
   } finally {await nets.close();}

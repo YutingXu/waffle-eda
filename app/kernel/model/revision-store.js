@@ -47,7 +47,7 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 //   validate(p) / gc(p) / packPlan(p, packs) / storeStats(p)
 globalThis.WaffleRevisionStore = (() => {
   const G = globalThis;
-  const {LIMIT, STATUS, working, list, find, locked, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
+  const {LIMIT, STATUS, working, workingCopies, list, find, locked, releasedIds, newReleases, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
   // ASME Y14.35 revision letters: I, O, Q, S, X and Z are skipped (they read as digits).
   const ALPHABET = "ABCDEFGHJKLMNPRTUVWY";
   // Project fields that are history or session state, not design: never in a snapshot, kept as
@@ -222,7 +222,7 @@ globalThis.WaffleRevisionStore = (() => {
   // since it was saved (saved: Map(document id -> {bytes, refs}), the folder session's own bytes of the documents with
   // no unsaved edit), is not written again.
   function snapshot(p, design, saved, files) {
-    if (files) return fromFiles(files, design.revision, p.id);
+    if (files) return fromFiles(files, design.revision, p.id || design.id);
     const reuse = doc => {
       const key = fingerprint(doc), hit = written.get(doc)?.get(key);
       if (hit) return hit;
@@ -237,9 +237,14 @@ globalThis.WaffleRevisionStore = (() => {
   // Add a design's snapshot to the store (chunks are immutable and named by content: the store only grows; the undo
   // journal leaves it out, undo-store.js UNTRACKED). Returns its root, what it added and the assets it names.
   function store(p, design, {saved, files} = {}) {
-    return storeSnapshot(p, snapshot(p, design, saved, files));
+    // Stage the identity with the snapshot. A failed freeze or park must leave an older project untouched.
+    if (!p.id) design.id = newId();
+    const result = storeSnapshot(p, snapshot(p, design, saved, files));
+    p.id ||= design.id;
+    return result;
   }
   function storeSnapshot(p, snap) {
+    if (!p.id && list(p).length) fail("The project ID is missing. Restore the original project before adding to its revision history.");
     const enc = encode(snap, p.revisionStore);
     // What the save of this revision will need is checked before anything changes (a refused release changes nothing).
     for (const t of enc.chunks.values()) if (t.length > LIMIT.chunk) fail("A part of this design is too large to store as a revision.");
@@ -300,7 +305,7 @@ globalThis.WaffleRevisionStore = (() => {
   }
   // A stored snapshot read back as the editor model, with the native reader.
   function readSnapshot(store, root, projectId, expected) {
-    return readDesign(decode(store, root), projectId, expected);
+    return readDesign(decode(store, root), projectId, expected, {releasing:plain(expected) && !isDraft(expected)});
   }
   function readDesign(snap, projectId, expected, {owners, releasing = false, startFrom} = {}) {
     const M = model();
@@ -328,6 +333,7 @@ globalThis.WaffleRevisionStore = (() => {
         if (releasing) fail("Open Rev " + letter + " and review the copied draft before releasing it.");
       }
       if (isDraft(entry)) design.revision = revisionRecord(entry);
+      else if (releasing && entry) checkReleaseRecord(entry, record);
       else if (renamed) design.revision = {...record, letter};
     }
     return design;
@@ -543,6 +549,30 @@ globalThis.WaffleRevisionStore = (() => {
     const x = norm(a), y = norm(b);
     return x.size === y.size && [...x].every(([k, v]) => y.get(k) === v);
   }
+  const releaseMismatch = r => fail("Rev " + r.letter + " does not match its frozen copy. Apply the complete release or use Release revision.");
+  // Only a later status flip can distinguish a release's title block from its frozen record.
+  function checkReleaseRecord(entry, record) {
+    if (!["released", "obsolete"].includes(record?.status) ||
+        (entry.status !== record.status && !(entry.status === "obsolete" && record.status === "released")))
+      fail("Rev " + entry.letter + "'s frozen copy is not released.");
+    if (!same({...revisionRecord(entry), status:record.status}, revisionRecord(record))) releaseMismatch(entry);
+  }
+  // Validate both sides of a status change without loading old snapshot packs.
+  // Legacy working records identify their history entry by letter alone.
+  function checkWorkingRecord(project) {
+    const w = working(project), copies = workingCopies(project, w);
+    const entry = copies.length === 1 && copies[0];
+    if (!entry || !same(revisionRecord({...w, id:w.id ?? entry.id}), revisionRecord(entry))) releaseMismatch(w);
+    return entry;
+  }
+  // A partial proposal or an editor settlement can change the working design
+  // even when its history and snapshot are internally consistent.
+  function checkWorkingRelease(project, frozen) {
+    const entry = checkWorkingRecord(project), files = model().revisionFiles;
+    frozen ??= readDesign(entrySnapshot(project, entry), project.id);
+    checkReleaseRecord(entry, working(frozen));
+    if (!sameDesign(files(designPart(project)), files(frozen))) releaseMismatch(entry);
+  }
   function entrySnapshot(p, r) {
     const away = unavailable(p).find(x => x.id === r.id);
     if (away) fail("Rev " + r.letter + " is unavailable: " + away.reason);
@@ -726,9 +756,9 @@ globalThis.WaffleRevisionStore = (() => {
     if (!["released", "obsolete"].includes(status)) fail("A frozen revision is released or obsolete.");
     const r = find(p, ref) || missing(p, ref);
     if (r.status === "draft") fail("Rev " + r.letter + " is a draft. Release it first.");
+    const copies = workingCopies(p);
     r.status = status;
-    const w = working(p);
-    if (w && !w.legacy && w.letter === r.letter && w.status !== "draft") p.revision = {...w, status};
+    if (copies.length === 1 && copies[0] === r) p.revision = {...p.revision, status};
     return r;
   }
   // The rule every writer keeps (proposals, MCP, the app's save, the folder writer): a frozen revision (released,
@@ -737,8 +767,7 @@ globalThis.WaffleRevisionStore = (() => {
   // The letters of the revisions an edit releases (released or obsolete in after, not before): an edit that makes one
   // seals Undo (editor.js sealHistory), so its confirmation says so first (revisions-ui.js sealWarning).
   function releasesAdded(before, after) {
-    const frozen = new Set((Array.isArray(before) ? before : []).filter(r => plain(r) && r.status !== "draft").map(r => r.id));
-    return (Array.isArray(after) ? after : []).filter(r => plain(r) && r.status !== "draft" && !frozen.has(r.id)).map(r => String(r.letter));
+    return newReleases(releasedIds(before), after).map(r => String(r.letter));
   }
   function checkHistory(before, after) {
     const now = new Map((Array.isArray(after) ? after : []).filter(plain).map(r => [r.id, r]));
@@ -785,38 +814,56 @@ globalThis.WaffleRevisionStore = (() => {
   // FAN: the packs a revision may read after a save. One that would read more has its chunks written again into the
   // save's new packs, so it reads those alone (bounded work: one revision's design). The reader takes 64 (format-2-model.js).
   const FAN = 32;
-  function sharesChunk(hashes, keys) {
-    if (!keys.size) return false;
-    for (const h of hashes) if (keys.has(h)) return true;
-    return false;
-  }
   function packPlan(p, packs = [], skip = new Set(unavailable(p).map(x => x.id))) {
-    const entries = list(p).filter(r => !skip.has(r.id)), live = new Set(), reached = new Map();
+    const entries = list(p).filter(r => !skip.has(r.id)), reached = new Map();
     if (entries.length) loaded(p);
-    for (const r of entries) { const own = reach(p.revisionStore, r.root, new Set(), true); reached.set(r.id, own); for (const h of own) live.add(h); }
-    const lineBytes = h => h.length + (p.revisionStore[h]?.length ?? 0) + 2;
-    const keep = [], drop = [], covered = new Set(), kept = [];
+    // Index each live chunk once per save. Most chunks belong to one retained
+    // pack. Only overlapping packs need a list, and no index survives the save.
+    const locations = new Map();
+    for (const r of entries) {
+      const own = reach(p.revisionStore, r.root, new Set(), true);
+      reached.set(r.id, own);
+      for (const h of own) locations.set(h, null);
+    }
+    const keep = [], drop = [];
     for (const pack of packs) {
       let bytes = 0, all = 0;
-      for (const h of pack.hashes) { const n = lineBytes(h); all += n; if (live.has(h)) bytes += n; }
-      if (bytes && 2 * bytes >= all) { keep.push(pack.ref); kept.push(pack); for (const h of pack.hashes) covered.add(h); }
-      else drop.push(pack.ref);
+      for (const h of pack.hashes) {
+        const n = h.length + (p.revisionStore[h]?.length ?? 0) + 2;
+        all += n;
+        if (locations.has(h)) bytes += n;
+      }
+      if (!bytes || 2 * bytes < all) { drop.push(pack.ref); continue; }
+      const index = keep.length;
+      keep.push(pack.ref);
+      for (const h of pack.hashes) {
+        const at = locations.get(h);
+        if (at === undefined) continue;
+        if (at === null) locations.set(h, index);
+        else if (Array.isArray(at)) at.push(index);
+        else locations.set(h, [at, index]);
+      }
     }
     const fresh = new Set(), byEntry = {};
-    for (const h of live) if (!covered.has(h)) fresh.add(h);
     for (const [id, own] of reached) {
-      const keepIn = [];
-      // A revision already has a set of its chunks. Probe it directly and
-      // stop once repacking is inevitable, reserving one slot for new chunks.
-      for (const pack of kept) if (sharesChunk(pack.hashes, own)) {
-        keepIn.push(pack.ref.sha256);
-        if (keepIn.length === FAN) {
-          for (const h of own) fresh.add(h);
-          keepIn.length = 0;
+      const used = new Set();
+      let writes = false;
+      for (const h of own) {
+        const at = locations.get(h);
+        if (at === null) fresh.add(h);
+        else if (Array.isArray(at)) for (const index of at) used.add(index);
+        else used.add(at);
+        writes ||= fresh.has(h);
+        // Reserve one slot for new chunks. Repacking bounds the reader's work.
+        if (used.size >= FAN) {
+          for (const key of own) fresh.add(key);
+          used.clear();
+          writes = true;
           break;
         }
       }
-      byEntry[id] = {keep: keepIn, fresh: !keepIn.length || sharesChunk(own, fresh)};
+      const refs = [...used].sort((a,b) => a-b).map(i => keep[i].sha256);
+      byEntry[id] = {keep: refs, fresh: writes};
     }
     const chunks = [...fresh].sort().map(h => [h, p.revisionStore[h]]);
     return {chunks, keep, drop, entries: byEntry};
@@ -867,7 +914,7 @@ globalThis.WaffleRevisionStore = (() => {
     const before = designOf(p, a, working), after = designOf(p, b, working);
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
-  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, list, find, locked, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, workingCopies, list, find, locked, statusLabel, normalizeLetter, nextLetter, letterAt,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

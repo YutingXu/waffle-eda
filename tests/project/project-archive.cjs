@@ -66,7 +66,10 @@ async function main(){
   const packPath=WaffleFormat2Model.assetPath(WaffleFormat2Model.manifest(native.manifest).revisionPacks[0]);
   assert.deepEqual(project.revisions[0].assets.map(a=>"assets/"+a.sha256),[assetPath],"the revision names the image");
   assert.ok(native.assets.some(a=>a.path===assetPath),"the save writes the image only the revision holds");
-  assert.match(dec.decode(require("node:zlib").gunzipSync(native.assets.find(a=>a.path===packPath).bytes)),/"src":"assets\/|"sha256":"[0-9a-f]{64}"/);
+  const pack=native.assets.find(a=>a.path===packPath).bytes;
+  const packText=process.versions.node ? dec.decode(require("node:zlib").gunzipSync(pack))
+    : Object.values(WaffleFormat2Model.revisionPackChunks(pack)).join("\n");
+  assert.match(packText,/"src":"assets\/|"sha256":"[0-9a-f]{64}"/);
   const all=new Map([...native.files.map(f=>[f.path,F.serialize(f.file)]),...native.assets.map(a=>[a.path,a.bytes]),
     [r.path,p.files.get(r.path)],[S.IGNORE,enc.encode(S.ignoreText+"# team comment\n")],
     [".waffle/cache/work",enc.encode(shared)],["untracked.wsch",enc.encode(shared)]]);
@@ -131,7 +134,7 @@ async function main(){
   assert.equal(reread.version,checked.version);
   assert.ok(!reread.files.has(packPath),"the damaged pack is left out");
   // Native installation checks the extracted members independently, including optional bytes when supplied.
-  for(const {manifest,files,version} of [got,legacyProject,reread]){
+  if(process.versions.node)for(const {manifest,files,version} of [got,legacyProject,reread]){
     const rows=[...files].map(([name,data])=>[name,Buffer.from(data).toString("base64")]);
     require("node:child_process").execFileSync("python3",["-B","-c",`
 import base64, json, sys

@@ -190,7 +190,7 @@ globalThis.WaffleReleaseUI = (() => {
       for (const b of seg.children) { const on = b.value === mode; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
       vendor.hidden = mode !== "vendor";
       if (mode === "vendor") vendor.value = s.package.vendor;
-      const variants = globalThis.WaffleVariants?.list(p) || [], active = variants.find(v => v.id === p.activeVariant);
+      const variants = globalThis.Waffle.variants.list(p), active = globalThis.Waffle.variants.current(p);
       variant.replaceChildren(new Option(variants.length ? "Active (" + (active?.name || "base design") + ")" : "Base design", "active"));
       if (variants.length) { variant.add(new Option("Base design", "base")); for (const v of variants) variant.add(new Option(v.name, "v:" + v.name)); variant.add(new Option("All variants (" + (variants.length + 1) + ")", "all")); }
       variant.value = s.variants === "base" || s.variants === "all" ? s.variants : Array.isArray(s.variants) && s.variants.length === 1 ? "v:" + s.variants[0] : "active";

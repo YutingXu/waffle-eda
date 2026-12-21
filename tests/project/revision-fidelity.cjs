@@ -14,11 +14,32 @@ for (const m of ["uuid-v7", "model", "parts", "bom", "source-file", "sexpr", "zi
   "format-2-units", "format-2-values", "format-2-model", "revisions", "proposal", "collab-crdt", "widget-fallback", "widget-catalogue", "sheet-widgets", "table-data",
   "table-format", "diff", "legacy-command-contract", "commands-headless"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../../mcp/folder-save.js");
+require("../../app/shell/project-io-staging/autosave.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, P = WaffleProposal, Save = WaffleMCPFolderSave;
 const ROOT = path.join(__dirname, "../fixtures/format-2");
 const clone = v => JSON.parse(JSON.stringify(v));
 const WINDOW = new Set(["revision", "revisions", "revisionStore", "revisionAssets", "revisionsUnavailable"]);
 const walk = dir => fs.readdirSync(dir, {withFileTypes: true}).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)).map(f => e.name + "/" + f) : [e.name]);
+
+function loadHistory(p, files, read) {
+  if (!read.revisionPacks.length) return;
+  p.revisionStore = {};
+  for (const ref of read.revisionPacks) Object.assign(p.revisionStore, M.revisionPackChunks(files.get(M.assetPath(ref)), ref));
+}
+
+async function recoveredProject() {
+  const storage = new Map();
+  const autosave = WaffleAutosave.create({indexedDB:null, serializer:null, schedule() {},
+    localStorage:{getItem:k => storage.get(k) ?? null, setItem:(k,v) => storage.set(k,v), removeItem:k => storage.delete(k)}});
+  let p = JSON.parse(fs.readFileSync(path.join(ROOT, "../compat/projects/v1.4-schematic-canvas.waffle")));
+  autosave.attach({project:() => p, isDirty:() => true, revision:() => 1, info() {}, registerAction() {},
+    async replaceProject(q) { p = q; return true; }});
+  const saved = await autosave.flush();
+  p = Waffle.project("Starter");
+  assert.ok(await autosave.restore(saved.id));
+  Waffle.validate(p);
+  return p;
+}
 
 require("../support/async-suite.cjs")(async () => {
   // A failed request must not leave its folder provider installed for the next session.
@@ -96,6 +117,48 @@ require("../support/async-suite.cjs")(async () => {
   RV.start(draft, {notes:"keep"});
   assert.throws(() => RV.freeze(draft, {files, notes:"oops"}), mismatch);
   assert.equal(draft.revision.notes, "keep");
+
+  // Autosave can restore an older design without a project ID. Its first release or park must survive first save.
+  const ids = new Set();
+  for (const release of [true, false]) {
+    const p = await recoveredProject();
+    assert.equal(p.id, undefined);
+    if (!release) RV.start(p);
+    const before = clone(p);
+    const save = options => release ? RV.freeze(p, options) : RV.newFrom(p, undefined, options);
+    assert.throws(() => save({files}), mismatch);
+    assert.throws(() => save({files:{...files, manifestPath:"Absent.waffle"}}), /missing its project manifest/);
+    assert.deepEqual(p, before);
+    save();
+    const entry = p.revisions[0], conv = M.fromEditor(p);
+    const disk = new Map(conv.files.map(({path, file}) => [path, F.serialize(file)]));
+    for (const asset of conv.assets) disk.set(asset.path, asset.bytes);
+    const reopened = M.projectOfFiles(disk, conv.manifestPath);
+    loadHistory(reopened, disk, M.manifest(conv.manifest));
+    Waffle.validate(reopened);
+    RV.checkSnapshots(reopened, reopened.revisionStore, {});
+    assert.equal(RV.designOf(reopened, entry).id, reopened.id);
+    assert.equal(reopened.id, p.id);
+    assert.equal(M.fromEditor(reopened).manifest.header.id, p.id);
+    assert.equal(RV.locked(reopened), release);
+    ids.add(p.id);
+    assert.throws(() => M.fromEditor(reopened, {projectId:Waffle.id()}), /original project ID/);
+
+    // Recreate a pre-fix autosave with a seeded snapshot and no owner. A guessed ID would orphan its history.
+    delete p.id;
+    const old = RV.encode(M.revisionFiles({...before, revision:RV.designOf(reopened, entry).revision}));
+    entry.root = old.root;
+    p.revisionStore = Object.fromEntries(old.chunks);
+    if (!release) p.documents[0].name = "Unsaved edits";
+    const unbound = clone(p);
+    assert.throws(() => M.fromEditor(p), /original project ID/);
+    if (!release) {
+      assert.throws(() => RV.freeze(p), /project ID is missing/);
+      assert.throws(() => RV.freezeEntry(p, entry), /project ID is missing/);
+    }
+    assert.deepEqual(p, unbound);
+  }
+  assert.equal(ids.size, 2);
 
   // Two valid manifest chunks under one path must never disagree between listing and selection.
   const own = M.revisionFiles(RV.frozenDesign(draft, b.date));
@@ -197,11 +260,7 @@ require("../support/async-suite.cjs")(async () => {
     let before = M.projectOfFiles(files, manifest);
     if (read.releases.length) before.releaseDescriptors = M.releaseDescriptors(read.releases);
     before = clone(before); // (as a session holds it: plain JSON)
-    // The chunks of a fixture's own revisions, as a folder session reads them.
-    if (read.revisionPacks.length) {
-      before.revisionStore = {};
-      for (const ref of read.revisionPacks) Object.assign(before.revisionStore, M.revisionPackChunks(files.get(M.assetPath(ref)), ref));
-    }
+    loadHistory(before, files, read);
     const designFiles = p => Save.designFiles(saved, before, p, manifest);
     const p = clone(before);
     if (!RV.working(p) || RV.locked(p)) RV.newFrom(p, null, {letter: RV.nextLetter(p)});

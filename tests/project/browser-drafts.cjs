@@ -196,6 +196,19 @@ require("../support/async-suite.cjs")(async () => {
     await saveAll(page);
     page = await open();
     assert.deepEqual(await state(page), {open: "C draft", list: ["B released", "D draft", "A draft"]}, "the switch is saved");
+    // Two branches can release the same label. Show both even though a label-only lookup is ambiguous.
+    const merged = await host.session();
+    sessions.push(merged);
+    assert.equal(await merged.page.evaluate(async () => {
+      const R = await WaffleLazy.need("WaffleRevisions"), p = WaffleNavHost.project(), branch = Waffle.clone(p);
+      R.freeze(p, {notes:"left"});
+      p.revisions.push(R.freeze(branch, {notes:"right"}));
+      Object.assign(p.revisionStore, branch.revisionStore);
+      Waffle.validate(p);
+      const ui = await WaffleLazy.need("WaffleRevisionsUI");
+      await ui.open();
+      return document.querySelectorAll("dialog.revisions-dialog tbody tr").length;
+    }), 2);
     for (const x of sessions) assert.deepEqual(x.errors, [], "no page errors");
     console.log("browser-drafts: ok");
   } finally {

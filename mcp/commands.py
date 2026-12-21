@@ -19,7 +19,7 @@ scripts/headless-inventory.py and docs/headless-parity.md.
 """
 import re
 
-from automation import REPORT_PAGE, needs, object_schema, published
+from automation import REPORT_PAGE, needs, object_schema, published, release_overrides
 from board_runner import MODULES, APP
 
 # ---------------------------------------------------------------- engine modules
@@ -275,8 +275,7 @@ COMMANDS = {
                             dict(notes=S(4000), job=S(80, description="Output job set whose checks gate the release (default: the first saved one, else Generic fab + assembly)."),
                                  variants={"enum": ["active", "base", "all"]}, letter=S(8),
                                  revision=S(80, description="Letter or ID of the draft to release. Defaults to the open draft."),
-                                 overrides={"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": False, "required": ["check", "reason"],
-                                            "properties": {"check": {"enum": ["drc", "erc", "bom", "variants", "outputs"]}, "reason": S(500, minLength=3)}}}),
+                                 overrides=release_overrides(include_git=False)),
                             allows_locked_revision=True, group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],

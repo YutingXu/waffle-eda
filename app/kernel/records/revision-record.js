@@ -37,9 +37,32 @@ globalThis.WaffleRevisionRecord = (() => {
     if (entry && ref?.root != null && ref.root !== entry.root) fail("The selected revision no longer matches its snapshot.");
     return entry;
   }
+  // A merge can keep several releases with one letter. Old records without
+  // IDs can follow a status change only when the stored copy is unambiguous.
+  function workingCopies(p, w = working(p)) {
+    if (!w || w.legacy || w.status === "draft") return [];
+    return list(p).filter(r => r.status !== "draft" && (w.id ? r.id === w.id : r.letter === w.letter));
+  }
   // A status from a newer Waffle is kept as written and treated as frozen (this build can't tell what it allows).
   const locked = p => { const w = working(p); return !!w && w.status != null && w.status !== "draft"; };
+  // Undo records IDs before an edit because the edit may change entries in place.
+  const frozen = rows => Array.isArray(rows) ? rows.filter(r => plain(r) && r.status !== "draft") : [];
+  const releasedIds = rows => new Set(frozen(rows).map(r => r.id));
+  const newReleases = (beforeIds, rows) => frozen(rows).filter(r => !beforeIds.has(r.id));
+  // A revision operation may cross the lock only on its own project and synchronous stack.
+  let permitted = null;
+  function allow(fn, project) {
+    const previous = permitted;
+    permitted = project;
+    try { return fn(); } finally { permitted = previous; }
+  }
+  const blocked = p => p !== permitted && locked(p);
   const statusLabel = s => Object.hasOwn(LABEL, s) ? LABEL[s] : typeof s === "string" && s ? s : "Draft";
+  function message(p, next) {
+    const w = working(p);
+    const action = next ? "Project › Start a new revision… starts Rev " + next + "." : "Start a new revision to edit it.";
+    return "Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + " and read-only. " + action;
+  }
   // Where a draft came from, for its row and heading: "Rev A" while that revision exists; a record that names the
   // revision by id and finds none came from a draft since deleted. (Records written before 0.9 name only the label.)
   function fromLabel(p, r) {
@@ -93,5 +116,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return p;
   }
 
-  return Object.freeze({LIMIT, STATUS, working, list, find, locked, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, working, workingCopies, list, find, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

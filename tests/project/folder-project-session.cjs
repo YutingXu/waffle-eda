@@ -380,7 +380,7 @@ require("../support/async-suite.cjs")(async () => {
   p.record([change(b,6)]);
   await p.synchronize([disk.doc(2)]);
   assert.equal(counts("project","sync").completed,1);
-  assert.deepEqual(disk.reads.slice(otherRead),[disk.doc(2)],"the watcher reads only the changed document");
+  assert.deepEqual(disk.reads.slice(otherRead),[disk.manifest,disk.doc(2)],"the watcher checks identity and reads only the changed document");
   assert.ok(p.conflicts.has(b.id));
   await assert.rejects(p.save({documentId:b.id}),/resolve/i);
   assert.equal(counts("save","save").failed,2);

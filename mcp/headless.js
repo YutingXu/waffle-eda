@@ -241,8 +241,8 @@ globalThis.WaffleHeadless = (() => {
     const has = n => !!globalThis[n];
     return {loaded: !!S.base, digest: S.digest, working: !!S.work,
       documents: S.base ? project().documents.map(d => ({id: d.id, kind: d.kind, name: d.name})) : [],
-      variants: S.base ? (globalThis.WaffleVariants?.list(project()) || []).map(v => ({id: v.id, name: v.name, description: v.description || ""})) : [],
-      active_variant: S.base ? (globalThis.WaffleVariants?.find(project(), project().activeVariant)?.name || null) : null,
+      variants: S.base ? Waffle.variants.list(project()).map(v => ({id: v.id, name: v.name, description: v.description || ""})) : [],
+      active_variant: S.base ? variantName(project()) : null,
       modules: {drc: has("WaffleDRC"), router: has("WaffleRouter"), autorouter: has("WaffleAutorouter"), fanout: has("WaffleFanout"),
         length: has("WaffleLength"), scripting: has("WaffleScripting"), api: has("WaffleAPI")}};
   }
@@ -618,7 +618,7 @@ globalThis.WaffleHeadless = (() => {
     if (!V) { if (a.variant != null && a.variant !== "") fail("Assembly variants are not available in this build (variants.js)."); return p; }
     try { return V.forOutput(p, a.variant); } catch (e) { fail(e.message); }
   }
-  const variantName = p => p.variantApplied?.name ?? (globalThis.WaffleVariants?.find(p, p.activeVariant)?.name || null);
+  const variantName = p => p.variantApplied?.name ?? Waffle.variants.current(p)?.name ?? null;
 
   // ---------------------------------------------------------------- BOM
   function bom(a) {

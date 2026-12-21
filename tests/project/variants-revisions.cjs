@@ -32,6 +32,25 @@ function assertRunReuse(p, beforeStore, a, b, editedIds) {
 }
 
 require("../support/async-suite.cjs")(async () => {
+  // A merge may retain two releases labelled A. A status change belongs to exactly one of them.
+  {
+    const q = example(), other = A.clone(q);
+    const left = RV.freeze(q, {date}), right = RV.freeze(other, {date});
+    q.revisions.push(right);
+    Object.assign(q.revisionStore, other.revisionStore);
+    A.validate(q);
+    assert.throws(() => RV.setStatus(q, "A", "obsolete"), /ambiguous/);
+    WaffleCommandsHeadless.run(q, "set_revision_status", {revision: right.id, status: "obsolete"});
+    assert.deepEqual([q.revision.status, left.status, right.status], ["released", "released", "obsolete"]);
+    RV.setStatus(q, left.id, "obsolete");
+    assert.equal(q.revision.status, "obsolete");
+    delete q.revision.id;
+    RV.setStatus(q, right.id, "released");
+    assert.equal(q.revision.status, "obsolete", "an ambiguous old label cannot identify the working release");
+    q.revisions.pop();
+    RV.setStatus(q, left.id, "released");
+    assert.equal(q.revision.status, "released", "an unambiguous older release still follows its entry");
+  }
   // ------------------------------------------------------------ hashing and letters
   assert.equal(RV.sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   assert.equal(RV.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -344,6 +363,65 @@ require("../support/async-suite.cjs")(async () => {
       const after = A.clone(q); after.revisions[0].root = "f".repeat(32);
       assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /frozen: only its status/);
     }
+    // An older release with the same label need not have its pack loaded. Only the new ID is being released.
+    {
+      const draft = example();
+      RV.start(draft, {date});
+      const released = A.clone(draft);
+      RV.freeze(released, {date});
+      const old = {...released.revisions[0], id:"old", root:"f".repeat(32)};
+      draft.revisions = [old];
+      released.revisions.unshift(old);
+      const stale = A.clone(released);
+      stale.revision.id = old.id;
+      assert.throws(() => P.applyChecked(draft, P.build(draft, stale).proposal, {validate:A.validate}), /needs its frozen copy/);
+      P.applyChecked(draft, P.build(draft, released).proposal, {validate:A.validate});
+      assert.deepEqual(draft, released);
+    }
+    // Older drafts can lack an ID. Their first release must include the assigned ID and the full title block.
+    {
+      const draft = example();
+      RV.start(draft, {date});
+      delete draft.revision.id;
+      A.validate(draft);
+      const released = A.clone(draft);
+      part(released.documents[0], "R1").value = "88k";
+      RV.freeze(released, {date: "2026-11-20", notes: "Production"});
+      const {proposal} = P.build(draft, released);
+      const modified = A.clone(released);
+      modified.revisions[0].notes = "Changed after release";
+      assert.throws(() => P.applyChecked(draft, P.build(draft, modified).proposal, {validate:A.validate}), /does not match its frozen copy/);
+      for (const field of ["id", "date", "notes"]) {
+        const omit = op => op.path.join(".") === "revision." + field || field === "id" && op.target === "item";
+        const select = proposal.ops.flatMap((op, i) => omit(op) ? [] : [i]);
+        assert.throws(() => P.applyChecked(draft, proposal, {select, validate: A.validate}), /frozen copy/);
+        assert.equal(RV.locked(draft), false);
+      }
+      P.applyChecked(draft, proposal, {validate: A.validate});
+      assert.deepEqual(draft.revision, RV.designOf(draft, "A").revision);
+      // History and the open release change status together, even without a legacy working ID.
+      for (const legacy of [false, true]) {
+        const open = A.clone(draft);
+        if (legacy) delete open.revision.id;
+        for (const field of ["date","notes","from","fromId"]) {
+          const changed = A.clone(open);
+          changed.revision[field] = field === "date" ? "2026-12-01" : "Changed";
+          assert.throws(() => P.applyChecked(open, P.build(open,changed).proposal, {validate:A.validate}), /frozen copy/);
+          assert.equal(open.revision[field],draft.revision[field]);
+        }
+        const obsolete = A.clone(open);
+        RV.setStatus(obsolete, "A", "obsolete");
+        const change = P.build(open, obsolete).proposal;
+        for (const field of ["revision", "revisions"]) {
+          const select = change.ops.flatMap((op, i) => op.path[0] === field ? [i] : []);
+          assert.throws(() => P.applyChecked(open, change, {select, validate:A.validate}), /frozen copy/);
+          assert.equal(open.revision.status, "released");
+          assert.equal(open.revisions[0].status, "released");
+        }
+        P.applyChecked(open, change, {validate:A.validate});
+        assert.deepEqual(open, obsolete);
+      }
+    }
     // #655: accepting just the status of a release must never lock a draft without its frozen copy.
     {
       const draft = A.clone(p), released = A.clone(p);
@@ -377,6 +455,29 @@ require("../support/async-suite.cjs")(async () => {
       clash.revision = {...draft.revision, letter: draft.revision.letter.toLowerCase()};
       assert.throws(() => P.prepare(draft, P.build(draft, clash).proposal, A.validate), /still a draft/);
       assert.deepEqual(draft, p);
+      // Valid chunks can still describe another board if the move is omitted or the draft drifted.
+      const moved = A.clone(draft), chip = q => q.documents.find(d => d.kind === "pcb").items.find(i => i.ref === "U1");
+      chip(moved).x += 3;
+      RV.freeze(moved, {date, notes:"Approved"});
+      const plan = P.build(draft, moved).proposal, mismatch = /does not match its frozen copy/;
+      const releaseOnly = plan.ops.flatMap((op, i) => P.revisionEdit(op) ? [i] : []);
+      const metadata = releaseOnly.filter(i => plan.ops[i].path[1] !== "notes");
+      assert.throws(() => P.applyChecked(draft, plan, {select:metadata, validate:A.validate}), mismatch);
+      const truncated = {...plan, ops: plan.ops.filter(P.revisionEdit)};
+      assert.throws(() => P.inspect(truncated, draft), mismatch);
+      assert.throws(() => P.prepare(draft, truncated, A.validate), mismatch);
+      assert.throws(() => P.applyChecked(draft, plan, {select: releaseOnly, validate: A.validate}), mismatch);
+      assert.deepEqual(draft, p);
+      const drift = A.clone(draft);
+      chip(drift).y += 1;
+      assert.throws(() => P.apply(drift, plan), mismatch);
+      assert.equal(RV.locked(drift), false);
+      const complete = A.clone(draft);
+      const stale = {op:"set", target:"item", document:draft.documents[0].id, id:"gone", path:["meta","k"], after:1};
+      const mixed = {...plan, ops:[...plan.ops, stale]};
+      assert.equal(P.applyChecked(complete, mixed, {select:plan.ops.map((_, i) => i), validate:A.validate}), plan.ops.length,
+        "the release preview never forks deselected stale owners");
+      assert.equal(chip(complete).x, chip(RV.designOf(complete, complete.revision)).x);
       // A proposal can release one revision and start the next draft.
       const next = A.clone(released), other = A.clone(draft);
       RV.newFrom(next, null, {date});
@@ -396,6 +497,11 @@ require("../support/async-suite.cjs")(async () => {
       const flipped = A.clone(base); RV.find(flipped, parked.id).status = "released";
       assert.throws(() => P.applyChecked(A.clone(base), P.build(base, flipped).proposal, {validate: A.validate}), /frozen copy is not released/);
       const whole = A.clone(base); RV.freezeEntry(whole, parked.id, {date});
+      for (const field of ["letter", "date", "from", "fromId", "notes"]) {
+        const changed = A.clone(whole);
+        RV.find(changed, parked.id)[field] = "Z";
+        assert.throws(() => P.applyChecked(base, P.build(base, changed).proposal, {validate:A.validate}), /does not match its frozen copy/);
+      }
       const q = A.clone(base);
       P.applyChecked(q, P.build(base, whole).proposal, {validate: A.validate});
       assert.equal(RV.find(q, parked.id).status, "released");
@@ -549,6 +655,18 @@ require("../support/async-suite.cjs")(async () => {
       for (const [id, refs] of Object.entries(packsOf)) for (const ref of refs) assert.ok(byId.has(ref.sha256), "a revision reads only listed packs");
     }
     assert.ok(most <= 32 && most > 8, "at most 32 packs per revision, and the case reaches the limit (" + most + ")");
+    // A save that keeps all packs must not walk each pack once for every revision.
+    // Count work on the real history instead of relying on a machine-specific timing threshold.
+    let reads = 0;
+    const retained = packs.map(({ref, hashes}) => Object.freeze({ref, hashes: new Proxy(hashes, {
+      get(values, key) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+        return values[key];
+      }
+    })}));
+    const saved = RV.packPlan(q, retained);
+    assert.ok(reads <= 3 * packs.reduce((n, p) => n + p.hashes.length, 0), "retained hashes scanned " + reads + " times");
+    assert.deepEqual(saved, RV.packPlan(q, packs), "the same inputs always give the same plan");
     assert.equal(RV.list(q).length, 500);
     assert.throws(() => { RV.newFrom(q, null, {date}); RV.freeze(q, {date}); }, /at most 500 revisions/, "the 501st revision is refused");
     const chunksOf = new Map(packs.map(x => [x.ref.sha256, x.hashes]));
@@ -664,7 +782,11 @@ require("../support/async-suite.cjs")(async () => {
   {
     const r = example(); RV.start(r); RV.freeze(r);
     assert.ok(RV.guard(r), "edits to a released revision are refused");
-    assert.equal(RV.allow(() => RV.guard(r)), false, "except the revision operations themselves");
+    RV.allow(() => {
+      assert.equal(RV.guard(r), false, "except the revision operations themselves");
+      assert.ok(RV.guard({...r}), "the exception does not cover another window with the same IDs");
+    }, r);
+    assert.ok(RV.guard(r), "the exception ends with the operation");
     assert.match(RV.message(r), /Rev A is released and read-only.*Rev B/);
     RV.setStatus(r, "A", "obsolete");
     assert.ok(RV.locked(r) && RV.guard(r), "obsolete is read-only too");
@@ -675,6 +797,13 @@ require("../support/async-suite.cjs")(async () => {
     const s = example(); RV.start(s); RV.freeze(s);
     assert.throws(() => WaffleCommandsHeadless.run(s, "variant_edit", {op: "create", name: "X"}), /read-only/);
     assert.throws(() => WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"}), /read-only/);
+    // Non-revision commands can run before the optional revisions package loads.
+    try {
+      delete globalThis.WaffleRevisions;
+      const doc = s.documents[0], original = doc.name;
+      assert.throws(() => WaffleCommandsHeadless.run(s, "rename_document", {document_id: doc.id, name: "Late"}), /Rev A is released and read-only/);
+      assert.equal(doc.name, original);
+    } finally { globalThis.WaffleRevisions = RV; }
     assert.ok(WaffleCommandsHeadless.run(s, "list_revisions", {}).working.locked, "read commands still run");
     WaffleCommandsHeadless.run(s, "new_revision", {});
     WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"});
@@ -707,6 +836,34 @@ require("../support/async-suite.cjs")(async () => {
     H.run(r, "variant_edit", {op: "set_parts", variant: "Lite", designators: ["U1"], fitted: false});
     const vb = H.run(r, "variant_bom", {variant: "Lite"});
     assert.equal(vb.variant, "Lite"); assert.ok(vb.not_fitted.includes("U1"));
+    // A stale active ID may equal a different variant's name. Only explicit strings accept names.
+    r.activeVariant = "Lite";
+    A.validate(r);
+    const before = JSON.stringify(r), base = vb.total + 1;
+    require("../../mcp/headless.js");
+    const dispatch = (op, body) => JSON.parse(WaffleHeadless(JSON.stringify({op}), body).split("\n", 1)[0]);
+    function checkActive(project, active, total) {
+      dispatch("load", JSON.stringify(project));
+      assert.equal(dispatch("info").active_variant, active);
+      const exported = dispatch("bom");
+      assert.deepEqual([exported.variant, exported.total_parts], [active, total]);
+      assert.equal(WaffleBOM.collect(project).parts.length, total);
+      assert.equal(H.run(project, "list_variants", {}).active, active);
+      assert.equal(H.run(project, "variant_bom", {}).total, total);
+      assert.equal(WaffleRelease.targets(project)[0].ref, active ? project.activeVariant : null);
+    }
+    checkActive(r, null, base);
+    assert.equal(WaffleBOM.collect(r, {variant: "lite"}).parts.length, vb.total);
+    assert.throws(() => WaffleBOM.collect(r, {variant: {id: "Lite"}}), /no assembly variant/);
+    assert.equal(JSON.stringify(r), before);
+    checkActive(require("../support/native-cad.cjs").nativeRoundTrip(r), null, base);
+    assert.deepEqual(H.run(r, "set_variant", {variant: "Lite"}), {before: null, active: "Lite"});
+    checkActive(r, "Lite", vb.total);
+    for (const variant of [null, ""]) {
+      assert.equal(WaffleBOM.collect(r, {variant}).parts.length, base);
+      assert.equal(H.run(r, "variant_bom", {variant}).total, base);
+    }
+    H.run(r, "set_variant", {variant: null});
     const rel = H.run(r, "release_revision", {notes: "Proto", job: "Generic fab + assembly", overrides: [{check: "drc", reason: "sample board"}, {check: "erc", reason: "sample"}, {check: "bom", reason: "sample"}]});
     assert.equal(rel.revision, "A"); assert.equal(rel.outputs.args.output_dir, "A"); assert.equal(RV.find(r, "A").outputs, "Sensor_interface-outputs/A/");
     // A saved project's outputs are named after its file, as the MCP server names them (automation.py output_base).

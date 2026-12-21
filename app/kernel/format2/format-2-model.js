@@ -1706,6 +1706,9 @@ globalThis.WaffleFormat2Model = (() => {
     }
     const allocate = idPool(claimedIds);
     const id = allocate(options.projectId || project.id);
+    // A new manifest ID would orphan every frozen copy. Old unbound snapshots shared a seeded ID.
+    if (project.revisions?.length && id !== project.id)
+      fail("Cannot save revision history without its original project ID. Restore the original project from a backup.");
     const manifestPath = options.manifestPath ? F.portablePath(options.manifestPath) : namePart(project.name, "Project") + ".waffle";
     const pathFor = pathPool([manifestPath]);
     const files = [], references = [];

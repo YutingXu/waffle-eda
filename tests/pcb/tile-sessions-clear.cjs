@@ -14,6 +14,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // recording each message it is sent. Any other worker cannot start, so pours solve here.
 const ops = [], engines = [];
 globalThis.Blob = class { constructor(parts) { this.text = parts.join(""); } };
+globalThis.URL ||= {};
 URL.createObjectURL = blob => blob.text.includes("const PourTiles=") ? "blob:tiles" : "blob:other";
 URL.revokeObjectURL = () => {};
 globalThis.Worker = class {

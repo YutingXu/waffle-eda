@@ -235,26 +235,38 @@ globalThis.WaffleMergeUI = (() => {
       }, 250);
     }
     function repaint() { paintList(); paintDetail(); scheduleChecks(); }
+    function ready() {
+      if (!d.open) return false;
+      if (!o.active || o.active()) return true;
+      status("The working design changed. Reopen merge review.");
+      return false;
+    }
     async function applyResult() {
+      if (!ready()) return;
       const open_ = result.conflicts.filter(c => !choices[c.id]).length;
       if (open_ && !G.confirm?.(open_ + (open_ === 1 ? " conflict is" : " conflicts are") + " unresolved and will keep our version. Apply anyway?")) return;
       const project = resolved();
       // A merge that brings in a released revision seals Undo when it applies: said before, in its own confirmation.
-      const sealing = G.WaffleRevisions?.releasesAdded?.(host.project().revisions, project.revisions) ?? [];
-      if (sealing.length && !await G.WaffleShell.confirm((await G.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing),
-        {title:"Apply the merge?", confirmLabel:"Apply merge"})) return;
+      const revisions = G.WaffleRevisions || (project.revisions?.length && await G.WaffleLazy.need("WaffleRevisions"));
+      if (!ready()) return;
+      const sealing = revisions ? revisions.releasesAdded(host.project().revisions, project.revisions) : [];
+      if (sealing.length) {
+        const ui = await G.WaffleLazy.need("WaffleRevisionsUI");
+        if (!ready() || !await G.WaffleShell.confirm(ui.sealWarning(sealing), {title:"Apply the merge?", confirmLabel:"Apply merge"}) || !ready()) return;
+      }
       if (o.active) {
         try {
           const P = await G.WaffleLazy.need("WaffleProposal");
+          if (!ready()) return;
           await host.requireProjectClosure({purpose:"comparison",assets:false});
           await o.verifyStages();
-          if (!o.active()) throw Error("The working design changed. Reopen merge review.");
+          if (!ready()) return;
           const {proposal} = P.build(o.ours, project, {allowV1:false});
           if (proposal) {
             const edit = (fn, label, touched, scope) => G.WaffleFolderProjectUI.atomicEdit(o.folder, () =>
-              host.edit(G.Waffle.locks.declared("checked", fn), "Resolve Git merge", touched, scope));
+              host.edit(fn, "Resolve Git merge", touched, scope));
             // The merged design is the user's own: keep its designators as Git merged them.
-            const applied = P.applyChecked(host.project(), proposal, {validate:G.Waffle.validate, edit, designators:false});
+            const applied = P.applyReviewed(host.project(), proposal, {validate:G.Waffle.validate, edit, currentProject:host.project, designators:false});
             if (!applied) return;
           }
           d.close();

@@ -68,15 +68,16 @@ globalThis.WaffleRevisions = (() => {
   const outputsFolder = (p, letter, stem = fileStem()) => String(stem || p?.name || "Project").replace(/[^\w.-]+/g, "_") + "-outputs/" + String(letter).replace(/[^\w.-]+/g, "_");
 
   // ------------------------------------------------------------ the read-only gate (editor.js)
-  let allowing = 0, noticeAt = 0;
-  function allow(fn) { allowing++; try { return fn(); } finally { allowing--; } }
+  let noticeAt = 0;
+  function allow(fn, project = G.WaffleNavHost?.project?.()) {
+    return G.WaffleRevisionRecord.allow(fn, project);
+  }
   function message(p) {
-    const w = working(p);
-    return "Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + " and read-only. Project › Start a new revision… starts Rev " + nextLetter(p) + ".";
+    return G.WaffleRevisionRecord.message(p, nextLetter(p));
   }
   // true: refuse this edit (the working revision is frozen). Notifies at most every 1.5 s (quiet: never).
   function guard(p, quiet) {
-    if (allowing || !locked(p)) return false;
+    if (!G.WaffleRevisionRecord.blocked(p)) return false;
     if (quiet) return true;
     const now = Date.now();
     if (now - noticeAt > 1500) {

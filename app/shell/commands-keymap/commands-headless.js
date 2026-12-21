@@ -668,11 +668,11 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {before, name};
     }},
     list_variants: {run(p) {
-      const V = need("WaffleVariants", "packages/editor-tools/variants.js");
-      return {active: V.find(p, p.activeVariant)?.name || null, variants: V.list(p).map(v => ({id: v.id, name: v.name, description: v.description || ""}))};
+      const V = A().variants;
+      return {active: V.current(p)?.name || null, variants: V.list(p).map(v => ({id: v.id, name: v.name, description: v.description || ""}))};
     }},
     set_variant: {run(p, a) {
-      const V = need("WaffleVariants", "packages/editor-tools/variants.js"), before = V.find(p, p.activeVariant)?.name || null;
+      const V = need("WaffleVariants", "packages/editor-tools/variants.js"), before = V.current(p)?.name || null;
       if (a.variant != null && a.variant !== "" && !V.find(p, a.variant)) fail("The project has no variant " + a.variant + ".");
       const v = V.setActive(p, a.variant);
       return {before, active: v?.name || null};
@@ -923,7 +923,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (!operation) fail("Unknown command " + name + ".");
     if (!project || !Array.isArray(project.documents)) fail("Load the project first.");
     // A released (or obsolete) working revision is read-only: only the revision operations and the active-variant switch edit it.
-    if (operation === "edit" && !allowsLockedRevision.includes(name) && globalThis.WaffleRevisions?.locked(project)) fail(WaffleRevisions.message(project));
+    if (operation === "edit" && !allowsLockedRevision.includes(name) && WaffleRevisionRecord.locked(project))
+      fail(WaffleRevisionRecord.message(project));
     if (args?.expect_count != null && args.where == null) fail(UNUSED_COUNT);
     const outer = active, L = A().locks, held = operation === "edit" && !outer ? L.held(project) : [];
     active = {project, resolved: []};

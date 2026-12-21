@@ -37,13 +37,14 @@ require("../support/async-suite.cjs")(async () => {
     fs.renameSync(path.join(dir, "Board.waffle"), manifest);
     return {dir, manifest};
   };
-  const open = async (manifest, options) => {
+  const open = async (manifest, options, loadHistory = true) => {
     host.pick(manifest);
     const s = await host.session(options);
     sessions.push(s);
     await s.page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
     await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
-    await s.page.evaluate(async () => { await WaffleNavHost.requireProjectClosure({purpose: "release"}); await WaffleLazy.need("WaffleRevisionsUI"); });
+    await s.page.evaluate(() => WaffleNavHost.requireProjectClosure({purpose: "release"}));
+    if (loadHistory) await s.page.evaluate(() => WaffleLazy.need("WaffleRevisionsUI"));
     return s;
   };
   const act = (page, action) => page.evaluate(async action => {
@@ -91,6 +92,34 @@ require("../support/async-suite.cjs")(async () => {
   });
 
   try {
+    // A second window receives a release before it has needed the optional history package.
+    {
+      const {manifest} = project("cold");
+      const one = await open(manifest), {page, errors} = await open(manifest, undefined, false);
+      const x = await partX(page);
+      const applied = await one.page.evaluate(async () => {
+        const ai = await WaffleLazy.need("WaffleAI"), h = WaffleNavHost, p = h.project(), released = Waffle.clone(p);
+        WaffleRevisions.freeze(released, {files:await h.designFiles()});
+        const {proposal} = WaffleProposal.build(p, released);
+        return ai.apply({project:p, currentProject:h.project, edit:h.edit}, proposal);
+      });
+      assert.ok(applied > 0, "a complete reviewed release crosses the lock");
+      await saveAll(one.page);
+      await page.evaluate(() => WaffleNavHost.folderProject().synchronize([], true));
+      const state = () => page.evaluate(() => {
+        const h = WaffleNavHost;
+        return [!!globalThis.WaffleRevisions, h.project().revision.status, h.isDirty(), !!h.folderProject().pendingSave, h.undoSteps().history.length];
+      });
+      const clean = [false, "released", false, false, 0];
+      assert.deepEqual(await state(), clean);
+      assert.equal(await page.evaluate(() => WaffleNavHost.amend(() => { throw Error("locked"); })), false);
+      await move(page, x + 10);
+      assert.equal(await partX(page), x);
+      assert.deepEqual(await state(), clean);
+      await page.evaluate(() => WaffleNavHost.saveAll());
+      assert.equal(await partX((await open(manifest)).page), x);
+      assert.deepEqual(errors, []);
+    }
     // ------------------------------------------------- one window: switching, release state, labels, focus, notes
     {
       const {manifest} = project("one");

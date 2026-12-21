@@ -1193,7 +1193,7 @@ globalThis.WaffleBOM = (() => {
       const V = globalThis.WaffleVariants, list = V ? V.list(live()) : [];
       variantField.hidden = !list.length;
       variantSelect.replaceChildren(new Option("Base design", ""), ...list.map(v => new Option(v.name, v.id)));
-      if (state.variant === undefined || state.variant && !list.some(v => v.id === state.variant)) state.variant = V?.find(live(), live().activeVariant)?.id || "";
+      if (state.variant === undefined || state.variant && !list.some(v => v.id === state.variant)) state.variant = V?.current(live())?.id || "";
       variantSelect.value = state.variant;
     }
     function paintViews() {

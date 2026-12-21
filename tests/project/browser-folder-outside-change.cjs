@@ -253,6 +253,26 @@ for(const [key,file] of before) file.path=key;
   assert.deepEqual(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.ref+"="+i.value)),["R1=22k","TP1=TP","C1=100n"],
     "Keep my changes keeps the edit made here");
   console.log("PASS Keep my changes keeps the edit made here");
+  // Dispatch a real editor edit after the manifest request leaves the page.
+  const renamed=await page.evaluate(async changed=>{
+    const h=WaffleNavHost, folder=h.folderProject(), post=Worker.prototype.postMessage;
+    let edited=false;
+    Worker.prototype.postMessage=function(message,...args) {
+      const result=post.call(this,message,...args);
+      if(!edited && message.op==="manifest" && message.install!==false) {
+        edited=true;
+        queueMicrotask(()=>h.edit(()=>{h.project().name="Local rename";},"Rename",[{fields:["name"]}]));
+      }
+      return result;
+    };
+    try {
+      outsideChange(changed);
+      await folder.synchronize([],true);
+      return {edited,name:h.project().name,dirty:folder.dirty,undo:h.undoSteps().history.length>0};
+    } finally {Worker.prototype.postMessage=post;}
+  },[before.get("Bench supply.waffle")]);
+  assert.deepEqual(renamed,{edited:true,name:"Local rename",dirty:true,undo:true});
+  console.log("PASS a rename made during a manifest refresh stays dirty and undoable");
   assert.deepEqual(errors,[]);
   await removedOutside(browser);
  } catch(error) {

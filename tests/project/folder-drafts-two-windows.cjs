@@ -53,10 +53,14 @@ async function window_(storage, name, {lazy = false} = {}) {
     async run(op, message, read, readBatch) {
       const once = before.get(op);
       if (once) { before.delete(op); await once(); }
-      return engine.run({op, ...message, read, readBatch});
+      const result = await engine.run({op, ...message, read, readBatch});
+      if (op === "manifest" && message.install !== false && before.has("install")) {
+        const edit = before.get("install"); before.delete("install"); edit();
+      }
+      return result;
     }, close() {}
   })});
-  const w = {name, session, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
+  const w = {name, session, engine, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
   session.on((event, detail) => {
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
     // Where the editor seals Undo: a change read from disk in a project with revisions (folder-project-ui.js outside).
@@ -386,6 +390,83 @@ function lineage(where, held, working, run) {
 
 // Cases a random run does not reach, checked by name.
 async function scenarios() {
+  // Ask the worker for its saved base without overlaying the editor's changes.
+  const savedFiles = w => w.engine.run({op:"designFiles",changes:[],attachments:[]});
+  // The worker has parsed the incoming settings, but the editor has not received the reply.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const original = await savedFiles(two);
+    edit(one, p => p.name = "Disk rename", {fields:true});
+    await save(one);
+    two.before.set("install", () => edit(two, p => p.name = "Local rename", {fields:true}));
+    await OPS.deliver(two);
+    assert.equal(two.session.project.name,"Local rename");
+    assert.ok(two.session.dirty && two.undo.length);
+    assert.deepEqual(await savedFiles(two),original);
+    const {manifestPath,files} = await two.session.designFiles();
+    assert.equal(F.parse(files.find(f => f.path === manifestPath).bytes).header.name,"Local rename");
+    await two.session.close();
+  }
+  // A replacement at the same path cannot take this window's edits or its saved cursors.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2");
+    await OPS.edit(two, 0, {tags:0, origin:new Map(), step:0});
+    const before = snapshot(two.session.project), history = clone(two.undo), original = await savedFiles(two);
+    const {host,grant,manifest} = storage, {lease} = host.folderReadLease({grant});
+    const [root] = host.folderRead({grant,lease,paths:[manifest]}).files;
+    host.folderRelease({grant,lease});
+    const text = new TextDecoder().decode(root.bytes);
+    const replace = (expected,text) => host.folderCommit({grant,manifest,plan:[{path:manifest,expected,text}]}).hashes[manifest];
+    const hash = replace(root.sha256,text.replace(before.settings.id,"other-project").replace(before.settings.revision.id,"other-revision"));
+    const board = two.session.project.documents.find(d => d.kind === "pcb");
+    await two.session.synchronize([two.session.getDocumentRef(board.id).path]);
+    await OPS.deliver(two);
+    assert.deepEqual(snapshot(two.session.project),before);
+    assert.deepEqual(two.undo,history);
+    assert.deepEqual(await savedFiles(two),original);
+    assert.ok(two.session.dirty);
+    await assert.rejects(two.session.save({all:true}),/different project/);
+    assert.ok(restore(two,two.undo,two.redo));
+    assert.ok(!tagsOf(two.session.project).has("tag-2-1"));
+    assert.ok(restore(two,two.redo,two.undo));
+    replace(hash,text);
+    await save(two);
+    assert.ok((await onDisk(storage)).tags.has("tag-2-1"));
+    await two.session.close();
+  }
+  // Each callback runs inside a worker wait, before the staged design is installed.
+  // The incoming board differs too, so the last pack read follows an owner read.
+  for (const change of ["release","newDraft"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2");
+    await OPS.edit(one,0,run); await OPS[change](one); await save(one);
+    two.before.set("manifest", async () => {
+      edit(two,p => { p.variants = [{id:"late",name:"Late"}]; },{fields:true});
+      await OPS.edit(two,0,run);
+    });
+    two.before.set("owner", () => OPS.edit(two,0,run));
+    two.before.set("revisionPacks", () => OPS.edit(two,0,run));
+    let saving;
+    two.before.set("followDesign", async () => {
+      await OPS.edit(two,0,run);
+      saving = two.session.save({all:true});
+    });
+    await OPS.deliver(two);
+    assert.equal(two.before.size,0);
+    await saving;
+    const p = (await window_(storage,"disk")).session.project;
+    assert.deepEqual([...tagsOf(p)], ["tag-1-1"]);
+    assert.ok(!p.variants?.length);
+    assert.deepEqual([...tagsOf(RV.designOf(p,"A"))], ["tag-1-1"]);
+    assert.ok(drafts(p).some(r => {
+      const design = RV.designOf(p,r.id);
+      return design.variants?.[0]?.id === "late" && [2,3,4,5].every(n => tagsOf(design).has("tag-2-"+n));
+    }),change + " parks every late edit together");
+    await one.session.close();
+  }
   // A manifest-only edit needs a home just as a board edit does, including after reopening.
   for (const [field,change,kept] of [
     ["variant", p => { p.variants = [{id:"var1",name:"v1"}]; }, p => drafts(p).some(r => RV.designOf(p,r.id).variants?.[0]?.id === "var1")],
@@ -403,15 +484,19 @@ async function scenarios() {
     assert.ok(kept((await window_(storage, "disk")).session.project), field + " survives reopening");
     await one.session.close();
   }
-  // The incoming board can fail after the old draft has already been captured.
+  // Refuse a partial installation even after the outgoing draft has been captured.
   {
     const storage = await folder(), one = await window_(storage, "1"), run = {tags:0, origin:new Map(), step:0};
     await OPS.newDraft(one); await save(one);
     const two = await window_(storage, "2");
     await OPS.edit(two, 0, run);
     await OPS.newDraft(one); await OPS.edit(one, 0, run); await save(one);
+    const before = snapshot(two.session.project), history = clone(two.undo), original = await savedFiles(two);
     two.before.set("owner", () => { throw Error("Failed board read"); });
     await assert.rejects(OPS.deliver(two), /Failed board read/);
+    assert.deepEqual(snapshot(two.session.project),before);
+    assert.deepEqual(two.undo,history);
+    assert.deepEqual(await savedFiles(two),original);
     assert.ok(two.session.dirty, "the interrupted follow keeps unsaved work");
     await OPS.deliver(two);
     assert.ok(tagsOf(two.session.project).has("tag-1-2"));
@@ -509,6 +594,62 @@ async function scenarios() {
     assert.match(three.messages.at(-1) || "", /had not opened .*so the kept draft does not include it/);
     await two.session.close();
   }
+  // The watcher can arrive late, fail on the board, or race a read of the
+  // previous schematic. Only the owner actually installed supplies its cursor.
+  for (const mode of ["failed","delayed","cancelled"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2",{lazy:true});
+    const sheet = one.session.project.documents.find(d => d.kind === "schematic").id;
+    let reading, release;
+    const phases = [];
+    if (mode === "cancelled") {
+      const stop = new AbortController();
+      two.before.set("owner",() => stop.abort());
+      await assert.rejects(two.session.ensureDocument(sheet,{signal:stop.signal}),{name:"AbortError"});
+    } else await OPS.edit(two,0,run);
+    if (mode === "delayed") {
+      const gate = new Promise(resolve => { release = resolve; });
+      const started = new Promise(resolve => two.before.set("owner", () => { resolve(); return gate; }));
+      two.before.set("finishRead",() => phases.push("commit"));
+      two.session.on((event,detail) => {
+        if (event === "loaded" && detail.id === sheet && detail.purpose === "navigation") phases.push("refresh");
+      });
+      const start = two.session.metrics().reads.length;
+      reading = two.session.ensureDocument(sheet);
+      await started;
+      assert.deepEqual(two.session.metrics().reads.slice(start).map(row => row.path),[storage.manifest,two.session.getDocumentRef(sheet).path]);
+    }
+    await OPS.newDraft(one);
+    edit(one,p => p.documents.find(d => d.id === sheet).items.push({kind:"wire",id:"tag-B-only",points:[[0,0],[5,0]]}));
+    if (mode === "failed") await OPS.edit(one,0,run);
+    await save(one);
+    if (mode === "delayed") {
+      const following = OPS.deliver(two);
+      await new Promise(resolve => setImmediate(resolve));
+      release();
+      await Promise.all([reading,following]);
+      assert.deepEqual(phases,["commit","refresh"],"the editor refreshes after the worker has the new owner");
+    } else if (mode === "failed") {
+      await assert.rejects(two.session.ensureDocument(sheet),/manifest changed/);
+      two.before.set("owner",() => { throw Error("Failed incoming board"); });
+      await assert.rejects(OPS.deliver(two),/Failed incoming board/);
+      await assert.rejects(two.session.ensureDocument(sheet),/manifest changed/);
+      await OPS.deliver(two);
+    } else {
+      // B's schematic is still unread when this B edit is parked. A cancelled
+      // read of A must not substitute A's old bytes for B's saved schematic.
+      await OPS.deliver(two); await OPS.edit(two,0,run);
+      await OPS.newDraft(one); await save(one); await OPS.deliver(two);
+    }
+    await two.session.ensureDocument(sheet);
+    assert.ok(tagsOf(two.session.project).has("tag-B-only"));
+    await save(two);
+    const parked = [...(await onDisk(storage)).held.values()].find(tags => tags.has("tag-2-1"));
+    assert.equal(parked?.has("tag-B-only"),mode === "cancelled",mode + ": the parked board keeps its own schematic");
+    await two.session.close();
+  }
+
 }
 
 function generate(seed, steps) {

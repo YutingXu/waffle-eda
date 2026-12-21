@@ -10,6 +10,12 @@ Use the [UI library](docs/ui-library.md) for controls, panels and dialogs. The [
 
 The macOS, Linux and Windows hosts live in `native/`. Their navigation policy allows the app in the main frame and the extension sandbox in a subframe. Preserve those boundaries and route writes through the existing edit and permission checks. See [Extensions](docs/extensions.md) and [MCP and CLI](docs/mcp-and-cli.md).
 
+## Project ownership
+
+Use `WaffleProjectSession.capture(host, options)` to get a predicate that checks the original session, project and draft. Include `document: true` for a document target and `revision: true` for work that depends on unchanged edits. Call it again before applying the result.
+
+`WaffleRevisionRecord` owns revision identity and the edit lock even before the history UI loads. Use `workingCopies` for the open release and `WaffleRevisionStore` for snapshots and transitions. `Waffle.variants.current(project)` resolves the active ID. Pass a name only for an explicit user selection. `WaffleProjectSelection.resolve` resolves revisions and variants for each placement in a project tree.
+
 ## Build and test
 
 From the repository root, prepare the generated assets before opening the editor or running an individual suite.

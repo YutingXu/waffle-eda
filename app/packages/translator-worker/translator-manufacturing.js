@@ -40,7 +40,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     if (!Number.isFinite(date.getTime())) throw Error("Choose a valid output date.");
     return date;
   }
-  const variantName = p => p.variantApplied?.name ?? G.WaffleVariants?.find(p, p.activeVariant)?.name ?? null;
+  const variantName = p => p.variantApplied?.name ?? G.Waffle.variants.current(p)?.name ?? null;
 
   // Resolve physical primitives to the native board object that the engine actually used.
   // A pooled footprint can appear many times. Each member address includes its placed owner.

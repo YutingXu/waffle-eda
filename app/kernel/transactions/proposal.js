@@ -466,30 +466,36 @@ globalThis.WaffleProposal = (() => {
     R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h, text]) => p.revisionStore?.[h] !== text)));
     // A release may share chunks with earlier revisions, but a status alone must never lock a draft (#655).
     const w = R.working(copy), before = R.working(p), entries = R.list(copy), locked = R.locked(copy);
-    const added = new Set(R.releasesAdded(p.revisions, entries));
-    if (locked && (w.letter !== before?.letter || w.status !== before?.status || w.id !== before?.id)) {
-      const entry = R.find(copy, w), flip = R.locked(p) && before.letter === w.letter;
-      if ((!flip && !added.has(w.letter)) || entry?.letter !== w.letter || entry.status !== w.status)
+    const records = globalThis.WaffleRevisionRecord;
+    const added = new Set(records.newReleases(records.releasedIds(p.revisions), entries).map(r => r.id));
+    // Either half of a status change can be deselected: the working row and history must agree.
+    if (locked) {
+      const existing = R.locked(p) && before.letter === w.letter && before.id === w.id;
+      if (!existing && (!w.id || !added.has(w.id)))
         fail("Rev " + w.letter + " needs its frozen copy. Apply the complete release or use Release revision.");
+      R.checkWorkingRecord(copy);
     }
     // A new release must open, including every member named in its manifest. For earlier
     // revisions only pruning chunks could make a previously readable snapshot incomplete.
     const pruned = Object.keys(p.revisionStore || {}).some(h => !Object.hasOwn(copy.revisionStore || {}, h));
     const reached = new Set();
     for (const r of entries) {
-      if (added.has(r.letter)) {
+      if (added.has(r.id)) {
         let frozen;
         try { frozen = R.readSnapshot(copy.revisionStore, r.root, p.id, r); }
         catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
-        // Its frozen copy is the release (freezeEntry writes its record released): a status set on a parked draft's
-        // entry alone would be a release with no checks and a frozen copy that is still a draft.
-        if (frozen.revision?.id !== r.id || frozen.revision?.status !== r.status && !(r.status === "obsolete" && frozen.revision?.status === "released"))
-          fail("Rev " + r.letter + "'s frozen copy is not released. Apply the complete release or use Release revision.");
+        if (locked && w.id === r.id) {
+          // Replay only the approved operations before writing anything to the live design.
+          const selected = chosen ? {ops: proposal.ops.filter((_, i) => chosen.has(i))} : proposal;
+          const trial = fork(p, selected);
+          writeOps(trial, selected, null, index(trial, selected));
+          R.checkWorkingRelease(trial, frozen);
+        }
         if (w && !locked && R.normalizeLetter(w.letter) === R.normalizeLetter(r.letter))
           fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
       } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);
     }
-    globalThis.WaffleRevisionRecord.checkDraftId(copy);
+    records.checkDraftId(copy);
   }
 
   // Apply a version 2 proposal, or the operations whose indexes are in
@@ -500,7 +506,9 @@ globalThis.WaffleProposal = (() => {
   function apply(p, proposal, options = {}) {
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
-    const {docs, items, lib} = lookup;
+    return writeOps(p, proposal, chosen, lookup, options);
+  }
+  function writeOps(p, proposal, chosen, {docs, items, lib}, options = {}) {
     const after = (list, id, value) => {
       const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1;
       list.splice(at > 0 || id == null ? at : list.length, 0, value);
@@ -603,7 +611,6 @@ globalThis.WaffleProposal = (() => {
   // Apply the checked proposal to a scratch root. Copy only its touched lists,
   // keyed records and ancestor paths. Existing proposal guards run before forking.
   function fork(p, plan) {
-    inspect(plan, p, 0);
     const root = {...p}, docs = new Map(), libs = new Map(), items = new Map(), copies = new WeakSet();
     function forkAt(list, cache, id) {
       if (!cache.has(id)) {
@@ -651,6 +658,7 @@ globalThis.WaffleProposal = (() => {
       validate(stage.project, {normalize:false, scoped:stage.validate});
       return stage;
     }
+    inspect(proposal, p, 0);
     const project = fork(p, proposal);
     applyChecked(project, proposal, {validate:q => validate(q, {normalize:false}), trial:false});
     return {project, apply:edit => applyChecked(p, proposal, {
@@ -705,6 +713,19 @@ globalThis.WaffleProposal = (() => {
     return checked.length;
   }
 
+  // AI review and Git merge warn about sealing Undo before calling this. Keep the
+  // exception local to the checked edit, never to a project that is already locked.
+  function applyReviewed(p, proposal, {edit, currentProject, ...options}) {
+    return applyChecked(p, proposal, {...options, edit(fn, label, touched, scope) {
+      const run = () => edit(globalThis.Waffle.locks.declared("checked", fn), label, touched, scope);
+      const R = globalThis.WaffleRevisionRecord;
+      const release = proposal.version === 2 && releasesAdded(p, proposal, options.select).length && !R.locked(p);
+      const result = release ? R.allow(run, p) : run();
+      // A rollback can replace the edited object with the checkpoint.
+      return currentProject && currentProject() !== p ? false : result;
+    }});
+  }
+
   // The one checked apply path for proposals from AI tools, agents and extensions. Structure,
   // project binding and the applicable live guards are rechecked against the live project,
   // the proposal is first applied to a copy that must pass `validate`, then applied to `p`
@@ -752,5 +773,5 @@ globalThis.WaffleProposal = (() => {
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

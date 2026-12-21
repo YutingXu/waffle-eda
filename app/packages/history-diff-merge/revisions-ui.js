@@ -203,7 +203,7 @@ globalThis.WaffleRevisionsUI = (() => {
         quiet(T("revisions.new_draft"), () => newFrom(ctx, null).then(paint), T("revisions.new_draft_title", {letter: w.letter}))]
         : [quiet("New revision from " + w.letter, () => newFrom(ctx, null).then(paint))];
       // A working revision saved as released without its frozen copy (by 0.8.0 to 0.8.6): what happened and the way out.
-      const lost = w.status !== "draft" && !w.legacy && !R.find(p, w.letter);
+      const lost = w.status !== "draft" && !w.legacy && !R.workingCopies(p, w).length;
       if (revs.length) acts.push(quiet("Compare with a revision…", () => compareWith(ctx)));
       const notes = K.el("textarea", "ui-field");
       notes.rows = 3;
