@@ -12,11 +12,16 @@ The macOS, Linux and Windows hosts live in `native/`. Their navigation policy al
 
 ## Project ownership
 
-Use `WaffleProjectSession.capture(host, options)` to get a predicate that checks the original session, project and draft. Include `document: true` for a document target and `revision: true` for work that depends on unchanged edits. Call it again before applying the result.
-
-`WaffleRevisionRecord` owns revision identity and the edit lock even before the history UI loads. Use `workingCopies` for the open release and `WaffleRevisionStore` for snapshots and transitions. `Waffle.variants.current(project)` resolves the active ID. Pass a name only for an explicit user selection. `WaffleProjectSelection.resolve` resolves revisions and variants for each placement in a project tree.
+- Call `WaffleProjectSession.capture(host, options)` before asynchronous work. Check the returned predicate after the last wait, before applying the result. It tracks the session, project, folder and draft. Include `document: true` for a particular document and `revision: true` when edits would invalidate the result. The revisions manager uses `draft: false` to follow draft switches.
+- Use `WaffleProjectSession.holdDraft(host, id)` for an editor that survives Undo and `hold(host, id)` for work owned by the whole open project. Use the session ID because two windows can share a saved project ID and drafts can share document objects.
+- `WaffleProjectSession.command(host)` binds edits to the requesting document. Check `ctx.isCurrent()` after a wait, before showing a dialog or publishing a result. Use `{live: true}` only for tools that re-read their targets after Undo.
+- `WaffleRevisionRecord` owns revision identity, validation and the edit lock even before the history UI loads. Use `workingCopies` for the open release and `WaffleRevisionStore` for snapshots and transitions. Folder sessions load revision packs on demand. The [native format](docs/format-2.md#board-revisions) describes how to preserve unavailable revisions.
+- `WaffleProjectSelection.resolve` selects a revision and variant per placement from open sources. Its `children` callback supplies direct placements. The placement path distinguishes repeats. For a release, pin each child to a released revision ID and a variant ID or explicit base (`null`). A working view borrows the live documents, so use a snapshot for comparisons across edits.
+- Resolve output targets through `WaffleOutputJobs.selection` or its kernel owner `Waffle.boardSelection`. A panel can use several boards. Use `sourceBoards` for checks and each placement's source for output settings. `Waffle.variants.current(project)` resolves the active ID. Pass a name only for an explicit user selection. Omit the variant to use the active selection or pass `null` for the base design.
 
 ## Build and test
+
+`tests/project/browser-project-switch.js` exercises delayed commands across copies with identical IDs, document switches and an unchanged control. For project selection changes, `tests/formats/release.cjs` compares cached outputs with fresh releases after independent edits. `tests/schematic/multichannel.cjs` checks population across consumers and `tests/project/variants-revisions.cjs` compares nested placements with their individual BOMs. Run each with Node.
 
 From the repository root, prepare the generated assets before opening the editor or running an individual suite.
 

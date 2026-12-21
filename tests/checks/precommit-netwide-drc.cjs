@@ -20,6 +20,7 @@ for (const m of [
   "drc-view", "drc-worker", "adaptive", "adaptive-sensors"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
+require("../../app/kernel/runtime/project-session.js");
 
 const A = globalThis.Waffle, R = globalThis.WaffleRules, D = globalThis.WaffleDRC;
 const O = globalThis.WaffleDRCOnline, V = globalThis.WaffleDRCView, K = globalThis.WaffleChecks;
@@ -480,6 +481,72 @@ test("pour and plane clearance preservation during drag preview and hosted mid-d
       const afterCancel = V.violations(hProj.doc.id);
       assert.ok(afterCancel.some(v => v.id === "t_next") && !afterCancel.some(v => v.id === "t_init"), "cancel restores updated worker findings cleanly");
     });
+  });
+}));
+
+test("net checks and waiver requests stay on their original board", async () => withClean(async () => {
+  const source = makeBoardProject("Delayed net check", [], {
+    items: [track("t1", "NET A", [[0, 0], [5, 0]], .025)]
+  }, R.create());
+  const host = makeHost(source), saved = {WaffleDRC, WaffleDRCWaivers, WaffleLazy:globalThis.WaffleLazy};
+  V.attach(host);
+  V.setEnabled(false);
+  const active = [];
+  try {
+    globalThis.WaffleDRC = {...D, prepare:() => Promise.resolve()};
+    globalThis.WaffleLazy = {need:async () => { globalThis.WaffleDRCWaivers = {manage:h => active.push(h.doc())}; }};
+    const start = () => {
+      globalThis.WaffleDRCWaivers = null;
+      return Promise.all([host.act("drc-check-net", "NET A"), host.act("drc-waivers")]);
+    };
+    const before = host.state.infos.length, pending = start(), copy = A.clone(source.project);
+    host.project = () => copy;
+    host.doc = () => copy.documents[0];
+    host.emit("replace");
+    assert.equal((await pending)[0], null);
+    assert.equal(host.state.infos.length, before);
+    assert.deepEqual(active, []);
+    assert.equal(V.violations(source.doc.id).length, 0);
+    const edited = V.checkNet("NET A");
+    host.state.revisions++;
+    assert.equal(await edited, null);
+    assert.ok((await start())[0]);
+    assert.equal(active.length, 1);
+    assert.equal(active[0], host.doc());
+  } finally { Object.assign(globalThis, saved); }
+}));
+
+test("pending DRC worker and short checks ignore a replacement board with matching IDs", async () => withClean(async () => {
+  const source = makeBoardProject("Hosted", [], {items:[track("t1", "A", [[0, 0], [5, 0]])]}, R.defaults());
+  const copy = A.clone(source.project), replacement = makeHost({project:copy, doc:copy.documents[0], defs:source.defs});
+  const saved = {WaffleLazy:globalThis.WaffleLazy, WaffleConnectivityLive, WaffleChecks};
+  const requests = [];
+  await withHostedMock(async d => { requests.push(d); return {result:{violations:[]}}; }, async () => {
+    let shorts;
+    const worker = WaffleLivePourClient;
+    try {
+      globalThis.WaffleChecks = {...K, attach:null, scheduler:{client(c) { if (c.id === "drc-shorts") shorts = c; }}};
+      globalThis.WaffleConnectivityLive = null;
+      globalThis.WaffleLazy = {modules:() => ["WaffleConnectivityLive"], need:async name => {
+        if (name === "WaffleConnectivityLive") throw Error("short check failed");
+        globalThis.WaffleLivePourClient = worker;
+      }};
+      const start = host => {
+        V.attach(host);
+        shorts.due(host.doc());
+        globalThis.WaffleLivePourClient = null;
+        return V.checkNet("A");
+      };
+      const pending = start(makeHost(source));
+      V.attach(replacement);
+      assert.equal(await pending, null);
+      assert.equal(requests.length, 0, "the old job never starts a worker mirror");
+      assert.ok(!replacement.state.infos.includes("short check failed"));
+      assert.ok(await start(replacement));
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0], replacement.doc());
+      assert.ok(replacement.state.infos.includes("short check failed"), "a current failure is reported");
+    } finally { Object.assign(globalThis, saved); }
   });
 }));
 
