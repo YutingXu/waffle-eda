@@ -162,7 +162,7 @@ function step(w, from, to, run, redo) {
 // The operations. Each takes the window, the RNG pick (a number in [0,1)) and the run's counter; returns a label.
 const OPS = {
   async edit(w, pick, run) {
-    if (RV.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
+    if (WaffleRevisionRecord.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
     const id = "tag-" + w.name + "-" + (++run.tags);
     const open = RV.working(w.session.project);
     if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
