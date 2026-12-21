@@ -591,6 +591,7 @@ declare var WaffleBOMUI: WaffleGen<"WaffleBOMUI">; // app/packages/bom/bom-ui.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
 declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/schematic-authoring/channel-tabs.js
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
+declare var WaffleComponentClassesUI: WaffleGen<"WaffleComponentClassesUI">; // app/packages/pcb-editing/component-classes-ui.js
 declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/packages/drc/constraints-view.js
 declare var WaffleDatasheetReader: WaffleGen<"WaffleDatasheetReader">; // app/packages/datasheets/datasheet-reader.js
 declare var WaffleDatasheetRecord: WaffleGen<"WaffleDatasheetRecord">; // app/datasheet-record.js

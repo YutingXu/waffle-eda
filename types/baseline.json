@@ -194,6 +194,7 @@
     "app/packages/view3d/collision-3d.js",
     "app/shell/commands-keymap/commands-headless.js",
     "app/packages/pcb-editing/component-classes.js",
+    "app/packages/pcb-editing/component-classes-ui.js",
     "app/packages/library/component-families.js",
     "app/packages/library/component-swap.js",
     "app/packages/connectivity/connectivity.js",

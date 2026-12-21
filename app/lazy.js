@@ -254,6 +254,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDrawing: {scripts: ["packages/drawings/drawing-fab.js", "packages/drawings/drawing-templates.js", "packages/drawings/drawing-views.js", "packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing.js"], css: ["packages/drawings/drawing.css"], deps: ["WafflePrint", "WaffleStackup", "WaffleViaStack", "WaffleImpedance", "WaffleZip"]},
     // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
     WaffleComponentClasses: {scripts: ["packages/pcb-editing/component-classes.js"]},
+    WaffleComponentClassesUI: {scripts: ["packages/pcb-editing/component-classes-ui.js"], deps: ["WaffleComponentClasses"]},
     WaffleDynamicSymbol: {scripts: ["packages/schematic-authoring/dynamic-symbol.js"], deps: ["WaffleLibrary"]},
     WaffleQueryFields: {scripts:["packages/query/query-fields.js"],deps:["WaffleCalculationCore","WaffleNoteFields"]},
     WaffleDesignQueryParser: {scripts:["packages/query/design-query-parser.js"]},
@@ -657,7 +658,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "stackup");
   on(["WaffleAltiumStackup", "WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "import-stackup");
   on(["WaffleViaStack"], "viaStack", "viaTemplates");
-  on(["WaffleComponentClasses"], "component-classes");
+  on(["WaffleComponentClassesUI"], "component-classes");
   on(["WaffleQuery"], "query-panel", "query-clear");
   on(["WaffleNavigatorPanel"], "navigator-panel");
   on(["WaffleLayerSets"], "layer-sets");
@@ -1029,7 +1030,7 @@ globalThis.WaffleLazy = (() => {
       WaffleCollabPresence: [["project", "collab-status", "Collaboration…", {after: "review-changes", separator: true}],
         ["project", "collab-live", "Live session…", {after: "collab-status"}], ["project", "collab-ask", "Ask to edit document", {after: "collab-live"}],
         ["project", "collab-release", "Release document lock", {after: "collab-ask"}]],
-      WaffleComponentClasses: [["design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"}]],
+      WaffleComponentClassesUI: [["design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"}]],
       WaffleDynamicSymbol: [["place", "dynamic-connector", "Dynamic connector", {after: "sch-power", scope: "schematic"}],
         ["design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"}]],
       WaffleVariants: [["project", "variants", "Variants…", {after: "compare"}]],

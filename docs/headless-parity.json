@@ -1698,8 +1698,8 @@
     "design"
    ],
    "sources": [
-    "packages/pcb-editing/component-classes.js menuItem",
-    "packages/pcb-editing/component-classes.js registerAction",
+    "packages/pcb-editing/component-classes-ui.js menuItem",
+    "packages/pcb-editing/component-classes-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
