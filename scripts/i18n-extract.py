@@ -71,9 +71,9 @@ SOURCES = [
     ("app/packages/pcb-routing/length-tuning.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/packages/pcb-routing/route-feel.js", "status", "status-choices"),
     # Length Manager and interactive pattern properties, including their accessible names.
-    ("app/packages/pcb-routing/length-tuning.js", "tuning", r'(?:\b(?:field|labelled|button)\(|setAttribute\("aria-label", |\.title = |el\("(?:h2|button|span)", )' + STR),
-    ("app/packages/pcb-routing/length-tuning.js", "tuning", r'(?:\b(?:accordion|trombone|sawtooth|mitered|arcs|rounded|label): |\["(?:1|2|target|tolerance|distance|amplitude|gap)", )' + STR),
-    ("app/packages/pcb-routing/length-tuning.js", "tuning", r'button\(timed \? ' + STR + ' : ' + STR),
+    ("app/packages/pcb-routing/length-tuning-ui.js", "tuning", r'(?:\b(?:field|labelled|button)\(|setAttribute\("aria-label", |\.title = |el\("(?:h2|button|span)", )' + STR),
+    ("app/packages/pcb-routing/length-tuning*.js", "tuning", r'(?:\b(?:accordion|trombone|sawtooth|mitered|arcs|rounded|label): |\["(?:1|2|target|tolerance|distance|amplitude|gap)", )' + STR),
+    ("app/packages/pcb-routing/length-tuning-ui.js", "tuning", r'button\(timed \? ' + STR + ' : ' + STR),
     ("app/shell/workbench/editor.js", "status", r'const overview=\(\)=>pcb\(\)\?' + STR + ':' + STR),
     ("app/shell/workbench/editor.js", "status", r'u\.textContent=' + STR),
     ("app/shell/workbench/workbench.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),

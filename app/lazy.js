@@ -176,7 +176,9 @@ globalThis.WaffleLazy = (() => {
     WaffleBoardShapeUI: {scripts:["packages/pcb-editing/board-shape-ui.js"], css: ["packages/pcb-editing/board-shape.css"], deps:["WaffleBoardShapeEditing", "WaffleUIKit"]},
     // Timing Vision; the length engine uses its via delay model.
     WaffleTiming: {scripts: ["packages/pcb-routing/timing-vision.js"], css: ["packages/pcb-routing/timing-vision.css"], deps: ["WaffleLayer","WaffleRules"]},
-    WaffleLength: {scripts: ["packages/pcb-routing/length-tuning.js"], css: ["packages/pcb-routing/length-tuning.css"], deps: ["WaffleRules", "WaffleTiming", "WaffleXSignals"]},
+    WaffleLength: {scripts: ["packages/pcb-routing/length-tuning.js"], deps: ["WaffleRules", "WaffleTiming", "WaffleXSignals"]},
+    // The Length tuning manager, the tuner's Tab dialog and a placed meander's Properties (length-tuning-ui.js) on the length engine.
+    WaffleLengthUI: {scripts: ["packages/pcb-routing/length-tuning-ui.js"], css: ["packages/pcb-routing/length-tuning.css"], deps: ["WaffleLength"]},
     WaffleDRCMarkers: {scripts: ["packages/drc/drc-markers.js"], css: ["packages/drc/drc-markers.css"], deps: ["WaffleChecks", "WaffleLandContours"]},
     // Board canvas frame shortcuts (board-layer copy, selection frames, pour index); prefetched first on load.
     WaffleCanvasBoardBatches: {scripts: ["shell/canvas-host/canvas-board-batches.js"]},
@@ -567,7 +569,8 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["Waffle3D", "WaffleSTEP", "WaffleFlexFold", "WaffleView3DMeasureLayers"]}, "view-3d");
   on(["WaffleFabProfiles"], "fabProfiles");
   on(["WaffleViaFenceUI"], "via-fence", "fence-selected", "fence-edge", "fence-area", "fence-return", "fence-regenerate", "fence-remove");
-  on(["WaffleLength"], "length", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "phase-tune-static", "meander-retune", "meander-regenerate", "meander-remove");
+  on(["WaffleLengthUI"], "length");
+  on(["WaffleLength"], "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "phase-tune-static", "meander-retune", "meander-regenerate", "meander-remove");
   on(["WaffleLogo"], "logo", "waffle-icon", "waffle-typemark", "waffle-lockup", "waffle-icon-copper");
   on(["WaffleLength"], "timing-vision", "timing-vision-live");
   on(["WaffleDRCMarkers"], "drc-markers");

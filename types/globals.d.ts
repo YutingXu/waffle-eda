@@ -939,6 +939,7 @@ declare var WaffleLasso: WaffleGen<"WaffleLasso">; // app/lasso.js
 declare var WaffleLayerSets: WaffleGen<"WaffleLayerSets">; // app/layer-sets.js
 declare var WaffleLazy: WaffleLazyAPI; // app/lazy.js (hand-typed above)
 declare var WaffleLength: WaffleGen<"WaffleLength">; // app/length-tuning.js
+declare var WaffleLengthUI: WaffleGen<"WaffleLengthUI">; // app/packages/pcb-routing/length-tuning-ui.js
 declare var WaffleLibrary: WaffleGen<"WaffleLibrary">; // app/library-panel.js
 declare var WaffleLibraryDiff: WaffleGen<"WaffleLibraryDiff">; // app/library-diff.js
 declare var WaffleLibraryEditor: WaffleGen<"WaffleLibraryEditor">; // app/library-editor.js

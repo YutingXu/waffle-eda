@@ -145,6 +145,7 @@ assert.deepEqual(L.validatorsFor({documents: [{kind: "schematic"}]}), []);
 for (const a of ["library-panel", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol", "library-sources"])
   assert.deepEqual(L.forAction(a, "schematic"), ["WaffleLibrary"], a);
 assert.ok(L.forAction("rules", "pcb").includes("WaffleRulesEditor") && L.forAction("stackup", "pcb").includes("WaffleStackupUI"));
+assert.deepEqual([L.forAction("length", "pcb"), L.forAction("length-tune", "pcb")], [["WaffleLengthUI"], ["WaffleLength"]], "the tuning tools need the engine only");
 assert.deepEqual(L.forAction("viaTemplates", "pcb"), ["WaffleViaStack"]);
 assert.deepEqual(L.forAction("via", "pcb"), ["WaffleViaStack", "WaffleRules"], "placing a via checks manufacturing rules for its stack");
 assert.equal(L.forAction("via", "schematic"), null);

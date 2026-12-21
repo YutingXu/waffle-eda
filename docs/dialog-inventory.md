@@ -108,7 +108,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-editing/board-shape-ui.js | shell | 1 | Board perimeter |
 | app/packages/pcb-routing/bus-route.js | shell | 1 | Interactive bus routing |
 | app/packages/pcb-editing/layer-sets.js | shell | 1 | Layer sets |
-| app/packages/pcb-routing/length-tuning.js | shell | 2 | Length tuning properties and Length tuning |
+| app/packages/pcb-routing/length-tuning-ui.js | shell | 2 | Length tuning properties and Length tuning |
 | app/packages/pcb-editing/pcb-draw.js | shell | 1 | Draw tool properties (Place pad and the other draw tools' Tab dialog) |
 | app/packages/pcb-editing/pcb-selection-inspector.js | shell | 1 | Apply values that break the design rules? |
 | app/packages/pcb-editing/teardrops.js | shell | 1 | Teardrops |

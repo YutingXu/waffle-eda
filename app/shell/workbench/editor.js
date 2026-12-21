@@ -2007,12 +2007,13 @@
     const L=globalThis.WaffleLength;
     if(!L||!meanderId)return;
     const list=(L.meandersOfSelection?.(d,selectedIds,items)||[]).map(id=>L.meanderById(d,id)).filter(Boolean);
-    L.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),
+    const build=(ui,target)=>ui.inspector(target,{doc:d,defs,project,edit,info,len,units:unit(),
       ui:{...inspectorHost.ui,actions:(...b)=>{const a=el("div",null,"inspect-actions");a.append(...b);return a;}},
       meanders:list,selectMeander:id=>{activeMeanderId=id;inspect();draw();},
       guard:(ids,label)=>!pcbEdit||pcbEdit.guardLocked(ids,label),
       startRetune:startMeanderRetune,
       select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
+    if(globalThis.WaffleLengthUI)build(WaffleLengthUI,panel);else WaffleLazy.appendOnLoad("WaffleLengthUI",panel,build,info);
   }
   function commitLengthPlan(d,plan,label){
     const L=globalThis.WaffleLength;
@@ -2080,9 +2081,9 @@
   }
   function lengthProperties(pr){
     const session=lengthSession;
-    WaffleLength.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
+    WaffleLazy.need("WaffleLengthUI").then(ui=>ui.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
       if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
-    }});
+    }})).catch(e=>info(e.message));
   }
   function prewarmRouter(){if(useRouter()){
     globalThis.WaffleLazy?.need?.("WaffleRouteSuggest").catch(()=>{});
