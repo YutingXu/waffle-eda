@@ -385,9 +385,7 @@ globalThis.WaffleSchAppearance = (() => {
       currentdate:clock.date,currenttime:clock.time,date:clock.date,
       time:clock.time,sheetsize:sheet?.label,scale:sheet?"NONE":undefined,
       variantname:vName,activevariant:vName,variant:vName};
-    // Board revisions (revisions.js): =Revision, =RevisionStatus, =RevisionDate, =RevisionNotes from project.revision win over project parameters.
-    const rv=plain(project?.revision)&&typeof project.revision.letter==="string"?project.revision:null;
-    const revTable=paramTable(rv?{Revision:rv.letter,RevisionStatus:{draft:"Draft",released:"Released",obsolete:"Obsolete"}[rv.status]||"Draft",RevisionDate:rv.date||"",RevisionNotes:rv.notes||""}:null);
+    const revTable=paramTable(G.WaffleRevisionRecord.fields(project));
     const tables=[paramTable(sheetParams&&plain(doc?.sheet)?doc.sheet.params:null),paramTable(doc?.parameters),revTable,paramTable(projectParameters ?? project?.parameters)];
     const env={project,rev,sec:clock.sec,sheetParams,builtin,tables};
     if(cacheKey)specialEnvCache.set(cacheKey,env);

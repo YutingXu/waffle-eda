@@ -80,6 +80,7 @@ globalThis.WaffleDesignQueryContext = (() => {
   const signalFields = new Set(["signal.name","polarity","paired"]);
   const kindAliases = {__proto__:null,component:"part",powerport:"power",poly:"polygon"};
   const prefixFamilies = {__proto__:null,r:"resistor",c:"capacitor",l:"inductor"};
+  const populationField = key => /^(dnp|fitted)$/i.test(key);
   const signalField = key => signalFields.has(folded(key));
   function instance(project, doc, instanceId) {
     const hierarchy = G.WaffleHierarchy;
@@ -287,7 +288,9 @@ globalThis.WaffleDesignQueryContext = (() => {
     const board = doc?.kind === "pcb" && canReadDoc(doc.id) ? doc : docs.find(d => canReadDoc(d.id) && d.kind === "pcb");
     const occurrence = opts.occurrence ?? (project && opts.instanceId ? instance(project,doc,opts.instanceId) : undefined);
     let signals, netClasses, componentClasses, paths, schematicNets, geometry=opts.geometry;
-    const derivedNets = doc?.kind === "schematic" && !(authority?.documentIds || authority?.canReadDocument || authority?.canReadItem);
+    const unrestricted = !(authority?.documentIds || authority?.canReadDocument || authority?.canReadItem);
+    const derivedNets = doc?.kind === "schematic" && unrestricted;
+    const population = opts.population || {};
     function netName(row) {
       const fallback = raw(row,"net.name",doc,defs);
       if (!derivedNets || row.kind === "net") return fallback;
@@ -462,6 +465,13 @@ globalThis.WaffleDesignQueryContext = (() => {
       if (!canReadDoc(row.docId || doc?.id) || !canReadField(key)) return null;
       const read=opts.fieldValue, projected=read?.(row,key,declaration,options);
       if(projected!==undefined)return projected;
+      if (unrestricted && populationField(key) && kind(row)==="part" && project?.documents && G.Waffle?.partParameters) {
+        const item = row.item || row, P = G.Waffle.partParameters;
+        const dnp = opts.bomDnp ? opts.bomDnp.has(item.id) :
+          (population.excluded ??= P.notFittedParts(project,defs))(item);
+        const value = folded(key)==="dnp" ? dnp : !dnp;
+        return options?.rawText ? String(value) : value;
+      }
       if (derivedNets) {
         const name = folded(key);
         if (name === "net" || name === "net.name") return netName(row);
@@ -526,5 +536,5 @@ globalThis.WaffleDesignQueryContext = (() => {
       customFieldProjection:!!(opts.fieldValue || opts.describeField),customRelationProjection:!!opts.relation,hasGeometryProvider:!!opts.geometry,
       kindOf:row => doc && !row.sub && !row.item ? placedKind(doc,row) : kind(row),partType:row => family(row,defs)};
   }
-  return Object.freeze({context,kind,placedKind,subject,terminalSubjects,terminalId,netNames,netSubject,projectOwner,raw,copper,layerRange,partType:family,instance,signalField,fieldAllowed});
+  return Object.freeze({context,kind,placedKind,subject,terminalSubjects,terminalId,netNames,netSubject,projectOwner,raw,copper,layerRange,partType:family,instance,signalField,populationField,fieldAllowed});
 })();

@@ -58,6 +58,9 @@ if (integrated) {
   const bom = WaffleBOM.collect(p, {source:"schematic"});
   assert.equal(bom.parts.filter(e => /^R1_CH\d$/.test(e.ref)).length, 4);
   assert.equal(bom.parts.length, 28);
+  const view = {source:"schematic", groupBy:[], query:'part where ref = "R1_CH3"'};
+  assert.deepEqual(WaffleBOM.prepareReport(p,view,bom).rows.map(row => row.refs), [["R1_CH3"]]);
+  assert.equal(WaffleBOM.build(bom,{groupBy:[]}).length,28, "ungrouped channels keep their own lines");
   const nl = M.netlist(p);
   assert.equal(nl.components.length, 28);
   assert.deepEqual(nl.components.filter(c => c.ref.startsWith("U1_")).map(c => c.channel), ["CH1", "CH2", "CH3", "CH4"]);
@@ -1044,6 +1047,104 @@ if (integrated) {
   assert.deepEqual(on({id:"gone-from-master"}), [], "an id no channel holds");
   assert.deepEqual(on({id:"free"}, {id:"r3"}, {id:"x", value:{id:"x", kind:"part", x:90, y:5}}), [], "a free part and an unlinked channel are no group's concern");
   assert.deepEqual(M.unsettled(p, [{document:"b", id:"r1"}]), [], "another document");
+}
+
+// Repeated sheet variants reach every synchronized occurrence. A channel can
+// override its source without changing the other copies or the saved schematic.
+if (integrated) {
+  for (const m of ["variants", "step-export", "mcad", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  // A missing footprint cannot hide a secondary gate's DNP marker in a schematic report.
+  {
+    const {p, board, defs, child} = fourChannels();
+    M.applySync(p, M.syncPlan(p, board.id, defs));
+    child.items.push({...byRef(child, "R1"), id:A.id(), dnp:true});
+    board.items = board.items.filter(item => item.ref !== "R1_CH1");
+    A.validate(p);
+    const rows = WaffleBOM.collect(p, {source:"schematic"}).dnp;
+    assert.deepEqual(rows.map(e => e.ref), ["R1_CH1", "R1_CH2", "R1_CH3", "R1_CH4"]);
+  }
+  const {p, board, defs, child} = fourChannels(), V = WaffleVariants, F = WaffleFabOutputs;
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const v = V.create(p, {name: "Assembly"});
+  // Editing either BOM writes only the synchronized occurrence's variant entry.
+  for (const source of ["pcb", "schematic"]) {
+    const collect = () => WaffleBOM.collect(p, {source, variant:v.id});
+    const row = collect().parts.find(e => e.ref === "R1_CH1");
+    const keys = [row.item, row.mate.item].map(V.keyOf);
+    V.setParts(p, v.id, keys, {fitted:false});
+    assert.deepEqual(collect().dnp.map(e => e.ref), ["R1_CH1"]);
+    V.setParts(p, v.id, keys, {reset:true});
+  }
+  V.setParts(p, v.id, ["link-R1"], {fitted: false});
+  V.setParts(p, v.id, ["link-R2"], {alternate: {value: "Alternate"}});
+  V.setActive(p, v.id);
+  function check(fitFirst, special = false) {
+    A.validate(p);
+    const saved = JSON.stringify(p);
+    // Output jobs send the already-applied design through postMessage to fabrication.
+    const applied = V.forOutput(p);
+    for (const project of [p, applied, structuredClone(applied)]) {
+      const pcb = project.documents.find(d => d.id === board.id);
+      const model = F.analyse(project, pcb.id), csv = F.pickPlace(model, F.settle({})).content;
+      const step = WaffleSTEP.model(project, pcb.id, {}), mcad = WaffleMCAD.snapshot(project, pcb);
+      const include = V.includer(project), resolved = V.resolve(project);
+      const views = [step.parts, mcad.parts, ...["schematic", "pcb"].map(source => WaffleBOM.collect(project, {source}).parts)];
+      for (const n of [1, 2, 3, 4]) {
+        const r1 = "R1_CH" + n, r2 = "R2_CH" + n, fitted = fitFirst && n === 1, value = special && n === 1 ? "Special" : "Alternate";
+        const item = byRef(pcb, r1);
+        assert.equal(include(item), fitted);
+        assert.equal(resolved[V.keyOf(item)].fitted, fitted);
+        for (const rows of views) {
+          assert.equal(rows.some(i => i.ref === r1), fitted);
+          const item = rows.find(i => i.ref === r2);
+          assert.equal(item.comment ?? item.value, value);
+        }
+        assert.equal(csv.includes('"' + r1 + '"'), fitted);
+        assert.ok(csv.includes('"' + r2 + '","' + value + '"'));
+      }
+    }
+    assert.equal(JSON.stringify(p), saved);
+  }
+  check(false);
+  const first = byRef(board, "R1_CH1").link;
+  V.setParts(p, v.id, [first], {params: {MPN: "B"}});
+  check(true); // The instance replaces the source-wide variant.
+  byRef(child, "R1").dnp = true;
+  V.setParts(p, v.id, ["link-R1"], {reset: true});
+  check(false); // An unrelated edit must retain the source part's base DNP.
+  V.setParts(p, v.id, ["link-R1"], {params: {MPN: "Source only"}});
+  check(false);
+  V.setParts(p, v.id, [first], {fitted: true});
+  V.setParts(p, v.id, [byRef(board, "R2_CH1").link], {alternate: {value: "Special"}});
+  check(true, true);
+
+  // Cross the saved source and instance entries. Compare the edited occurrence
+  // and an untouched sibling through the same consumers before and after postMessage.
+  const entries = [null, {fitted: true}, {fitted: false}, {params: {MPN: "B"}},
+    {params: {DNP: "yes"}}, {params: {DNP: null}}, {alternate: {value: "Alternate"}}];
+  const gate = byRef(child, "R1"), refs = ["R1_CH1", "R1_CH2"];
+  const selected = (pcb, predicate) => refs.filter(ref => predicate(byRef(pcb, ref)));
+  for (const dnp of [undefined, false, true]) for (const source of entries) for (const instance of entries) {
+    if (dnp === undefined) delete gate.dnp; else gate.dnp = dnp;
+    v.parts = {};
+    if (source) v.parts[gate.link] = source;
+    if (instance) v.parts[first] = instance;
+    const label = JSON.stringify({dnp, source, instance});
+    const worker = structuredClone(V.forOutput(p));
+    const expected = selected(board, V.includer(p));
+    for (const project of [p, worker]) {
+      const pcb = project.documents.find(d => d.id === board.id), resolved = V.resolve(project);
+      const where = (project === p ? "live " : "worker ") + label;
+      assert.deepEqual(selected(pcb, item => resolved[V.keyOf(item)].fitted), expected, "resolved " + where);
+      if (project === worker) assert.deepEqual(selected(pcb, V.includer(project)), expected, "included " + where);
+      for (const kind of ["schematic", "pcb"]) {
+        const rows = WaffleBOM.collect(project, {source: kind}).parts;
+        assert.deepEqual(rows.map(row => row.ref).filter(ref => refs.includes(ref)).sort(), expected, kind + " BOM " + where);
+      }
+    }
+    const csv = F.pickPlace(F.analyse(worker, board.id), F.settle({})).content;
+    assert.deepEqual(refs.filter(ref => csv.includes('"' + ref + '"')), expected, "pick and place " + label);
+  }
 }
 
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +

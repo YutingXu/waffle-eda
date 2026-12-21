@@ -26,6 +26,7 @@
 //
 // Records (project.releases) are small: names, hashes, gates, overrides and a BOM snapshot per
 // variant, never the files. The files and the full design live in the package and in Git.
+if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 globalThis.WaffleRelease = (() => {
   const VERSION = 1, MAX_RECORDS = 200, MAX_FILES = 2000;
   const J = () => globalThis.WaffleOutputJobs || fail("Release needs output-jobs.js.");
@@ -42,8 +43,7 @@ globalThis.WaffleRelease = (() => {
     return JSON.stringify(v ?? null);
   }
   const hash = v => J().sha256(str(v) ? v : canon(v));
-  // Fields that are history or UI state, never design input.
-  const META = new Set(["outputJobs", "releases", "activeVariant", "review", "ui", "view", "history"]);
+  const META = new Set([...WaffleRevisionRecord.snapshotData, "outputJobs", "releases", "activeVariant", "review", "ui", "view", "history"]);
   function topLevel(project) { const out = {}; for (const [k, v] of Object.entries(project)) if (k !== "documents" && !META.has(k)) out[k] = v; return out; }
   // Hashes of the slices of the design each output reads: board, schematic, everything.
   function slices(project, board) {
@@ -54,7 +54,8 @@ globalThis.WaffleRelease = (() => {
       all: hash({top, docs})
     };
   }
-  const designHash = project => hash({top: topLevel(project), docs: project.documents || []});
+  const designInputs = project => ({top: topLevel(project), docs: project.documents || []});
+  const designHash = project => hash(designInputs(project));
   function rulesHash(project, board) {
     const R = globalThis.WaffleRules;
     let rules = board ? globalThis.WaffleRules?.stored?.(board, project) ?? null : null;
@@ -71,7 +72,32 @@ globalThis.WaffleRelease = (() => {
   }
   // The public slices/inputHash helpers keep their original contract. Output caching uses
   // the runner's chosen board, panel and variant, and only fingerprints inputs a job reads.
-  const MATCHED_PARTS = new Set(["gerber", "pnp", "assembly", "ipc2581", "ipc356", "step"]);
+  // A board's assembly data includes schematic gates. A compile mask or
+  // sheet symbol can change which of those gates participate.
+  const parts = doc => (doc.items || []).filter(item => item.kind === "part");
+  function boardDocuments(docs) {
+    // Directives on net tags carry their own names. Others can affect
+    // copper clearance through a net named anywhere in the sheet graph.
+    const hasDirective = globalThis.WaffleSignals?.hasDirective;
+    if (!hasDirective) return docs;
+    const view = docs.slice();
+    for (const [index, doc] of docs.entries()) {
+      if (doc.kind !== "schematic") continue;
+      const items = [];
+      let whole = false;
+      for (const item of doc.items) {
+        if (item.kind === "compilemask" || item.kind === "sheetsymbol") whole = true;
+        else if (item.kind === "part") items.push(item);
+        else if (hasDirective(item)) {
+          if (!Waffle.isNetTag(item)) return docs;
+          items.push(item);
+        }
+      }
+      if (!whole) view[index] = {...doc, items};
+    }
+    return view;
+  }
+  const boardOnly = kind => SLICE[kind] === "board" && kind !== "drc";
   function fingerprints(project, design) {
     const docs = project.documents || [], owners = new Map();
     let top, schematicParts, boardParts, boards;
@@ -80,24 +106,26 @@ globalThis.WaffleRelease = (() => {
       if (!owners.has(doc)) owners.set(doc, hash(doc));
       return owners.get(doc);
     }
-    const partsOf = kind => docs.filter(doc => doc.kind === kind).map(doc =>
-      [doc.id, doc.name, (doc.items || []).filter(item => item.kind === "part")]);
+    // A sibling claiming a sheet changes the placements ERC expects on this board.
+    const placements = () => boardParts ??= hash(docs.filter(doc => doc.kind === "pcb").map(doc =>
+      [doc.id, doc.name, Waffle.boardScope(project, doc), parts(doc)]));
     const full = () => design ??= designHash(project);
     function slice(kind, ctx) {
-      if (!SLICE[kind]) return full();
+      if (!boardOnly(kind) && kind !== "erc") return full();
       top ??= hash(topLevel(project));
       if (kind === "erc") {
         // ERC checks board placements against schematic parts. Scoped electrical rules
         // and calculated fields can also read board geometry.
         const scoped = ctx.calculationSnapshot || globalThis.WaffleERC?.usesBoardScopes?.(project);
-        const pcb = scoped ? boards ??= ctx.boards.map(owner) : boardParts ??= hash(partsOf("pcb"));
+        const pcb = scoped ? boards ??= ctx.boards.map(owner) : placements();
         return hash([top, docs.filter(doc => doc.kind === "schematic").map(owner), pcb]);
       }
       // Panels may refer to more than one source board, by name or ID. Sign the
       // entire board list in document order so alias changes cannot reuse a panel.
       const panel = ctx.panel ? [owner(ctx.panel), boards ??= ctx.boards.map(owner)] : null;
-      const linked = MATCHED_PARTS.has(kind) ? schematicParts ??= hash(partsOf("schematic")) : null;
-      return hash([top, owner(ctx.board), panel, linked]);
+      // Population includes linked gates and placements on sibling boards.
+      schematicParts ??= hash(boardDocuments(docs).filter(d => d.kind === "schematic"));
+      return hash([top, owner(ctx.board), panel, schematicParts, ctx.boards.length > 1 ? placements() : null]);
     }
     return {slice, worker: () => hash([full(), project.activeVariant ?? null])};
   }
@@ -128,29 +156,40 @@ globalThis.WaffleRelease = (() => {
   }
 
   // ---------------------------------------------------------------- names and variants
-  const V = () => globalThis.WaffleVariants;
-  const {list: variantList, byName: variantByName, find: findVariant, current: currentVariant} = globalThis.Waffle.variants;
-  const target = v => v ? {ref: v.id, key: v.id, name: v.name} : {ref: null, key: "base", name: "Base"};
-  function targets(project, set, choice) {
+  const {list: variantList, find: findVariant, current: currentVariant} = globalThis.Waffle.variants;
+  function variantSelection(project, set, choice) {
     const want = choice ?? set?.variants ?? "active", all = variantList(project);
-    if (Array.isArray(want)) {
-      if (!want.length) fail("Choose at least one assembly variant or the base design.");
-      return want.map(name => {
-        const v = variantByName(project, name);
-        if (!v && name && String(name).toLowerCase() !== "base")
-          fail("There is no assembly variant called " + name + ". Variants: " + (all.map(x => x.name).join(", ") || "none") + ".");
-        return target(v);
-      });
+    const base = all.length ? {ref: null, key: "base", name: "Base"} : {ref: undefined, key: "", name: ""};
+    const target = v => v ? {ref: v.id, key: v.id, name: v.name} : base;
+    let packages;
+    if (want === "base") packages = [base];
+    else if (want === "active") packages = [target(currentVariant(project))];
+    else if (want === "all") packages = [base, ...all.map(target)];
+    else if (Array.isArray(want) && want.length)
+      packages = want.map(ref => target(J().packageVariant(project, ref, want === set?.variants && set.variantIds)));
+    else fail("Choose at least one assembly variant or the base design.");
+    // Only the variant segment differs between packages. Check it before
+    // generating files, including aliases and case-insensitive destinations.
+    const destinations = new Set();
+    for (const t of packages) {
+      const key = J().safe(t.name).normalize("NFC").toLowerCase();
+      if (destinations.has(key)) fail("Two variants would write the same package path for " + t.name + ". Choose distinct variants or rename one.");
+      destinations.add(key);
     }
-    if (!all.length) return [{ref: undefined, key: "", name: ""}];
-    if (want === "base") return [target(null)];
-    if (want === "all") return [target(null), ...all.map(target)];
-    return [target(currentVariant(project))];
+    // A pin changes the rendered design within its package. Check each design
+    // once, without creating extra package destinations for the pins.
+    const checked = new Map(packages.map(t => [t.ref, t]));
+    for (const out of set?.outputs || []) if (out.enabled !== false && out.options?.variant !== undefined) {
+      const t = target(currentVariant(project, J().variantRef(out.options.variant)));
+      checked.set(t.ref, t);
+    }
+    return {packages, checked: [...checked.values()]};
   }
+  const targets = (project, set, choice) => variantSelection(project, set, choice).packages;
   function outputsFor(project, outputs, target) {
     const fabrication = new Map();
     return outputs.map(out => {
-      const original = out.options?.variant, requested = out.options && "variant" in out.options ? original : target.ref;
+      const original = out.options?.variant, requested = original === undefined ? target.ref ?? null : original;
       let variant = requested === "" ? null : requested;
       if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) {
         if (!fabrication.has(variant)) {
@@ -166,34 +205,44 @@ globalThis.WaffleRelease = (() => {
       return variant === original ? out : {...out, options:{...out.options, variant}};
     });
   }
-  function revisionOf(project, set, opts = {}) {
-    const hook = v => str(v) && v.trim() ? v.trim() : plain(v) && str(v.letter) && v.letter.trim() ? v.letter.trim() : null;
-    const param = o => o?.parameters && (o.parameters.Revision ?? o.parameters.REVISION ?? o.parameters.Rev);
-    const board = (project.documents || []).find(d => d.kind === "pcb" && (!set?.board || d.id === set.board));
-    return String(opts.revision ?? set?.revision ?? hook(project.revision) ?? param(project) ?? param(board) ?? "1");
+  // Persisted job sets and overrides enter the same selector used by the runner.
+  // Keep IDs in the run so a worker never has to reinterpret a display name.
+  const plan = (project, ref, opts) => select(project, J().resolve(project, ref, opts), opts);
+  function select(project, set, opts) {
+    const selected = J().selection(project, set, opts), {board, panel} = selected;
+    if (board) set.board = board.id;
+    if (panel) set.panel = panel.id;
+    else delete set.panel;
+    return {set, ...selected};
   }
+  const scopeOf = ({board, panel}) => ({board: board?.id ?? null, panel: panel?.id ?? null});
+  const revisionOf = (project, set, opts) => J().revisionOf(project, set, opts);
   const dateOf = d => d instanceof Date ? d : d ? new Date(d) : new Date();
   function packageName(project, set, o = {}) {
-    const date = dateOf(o.date), parts = [project.name || "Project", revisionOf(project, set, o)];
+    const date = dateOf(o.date), parts = [project.name || "Project", o.revision ?? revisionOf(project, set, o)];
     if (o.variant) parts.push(o.variant);
     parts.push(J().dateText(date));
     return J().joinPath(parts.map(p => J().safe(p).replace(/\//g, "-")).join("-"));
   }
 
   // ---------------------------------------------------------------- pre-flight
-  const boardOf = (project, set) => { const b = (project.documents || []).filter(d => d.kind === "pcb"); return set?.board ? b.find(d => d.id === set.board) || null : b[0] || null; };
   const check = (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items: items.slice(0, 50), more: Math.max(0, items.length - 50), fix});
-  function drcCheck(project, set) {
-    const board = boardOf(project, set);
-    if (!board) return check("drc", "Design rules (DRC)", "skip", "The project has no board layout.");
+  function drcCheck(project, boards) {
+    if (!boards.length) return check("drc", "Design rules (DRC)", "skip", "The project has no board layout.");
     const R = globalThis.WaffleRules;
     if (!R) return check("drc", "Design rules (DRC)", "skip", "The rules engine is not loaded.");
-    const prepared = R.reportInput(board, {project, limit: 200});
-    const result = prepared.result, waived = prepared.waived.length;
-    const items = result.violations.map(v => ({text: (v.ruleName ? v.ruleName + ": " : "") + (v.title || v.what || v.type), target: {doc: board.id, id: v.id || null, at: v.at || null}}));
-    const extra = waived ? " (" + waived + " waived)" : "";
-    return check("drc", "Design rules (DRC)", result.total ? "fail" : "pass", result.total ? plural(result.total, "violation") + extra + " on " + board.name + "." : "No violations" + extra + " on " + board.name + ".", items,
-      {action: "drc", label: "Open DRC"});
+    const items = [], summaries = [];
+    let total = 0;
+    for (const board of boards) {
+      const {result, waived} = R.reportInput(board, {project, limit: 200});
+      total += result.total;
+      for (const v of result.violations) items.push({
+        text: (boards.length > 1 ? board.name + ": " : "") + (v.ruleName ? v.ruleName + ": " : "") + (v.title || v.what || v.type),
+        target: {doc: board.id, id: v.id || null, at: v.at || null}});
+      const extra = waived.length ? " (" + waived.length + " waived)" : "";
+      summaries.push((result.total ? plural(result.total, "violation") : "No violations") + extra + " on " + board.name + ".");
+    }
+    return check("drc", "Design rules (DRC)", total ? "fail" : "pass", summaries.join(" "), items, {action: "drc", label: "Open DRC"});
   }
   function ercCheck(project, calculationSnapshot) {
     const E = globalThis.WaffleERC;
@@ -210,17 +259,15 @@ globalThis.WaffleRelease = (() => {
       errors.length ? plural(errors.length, "error") + (warns.length ? ", " + plural(warns.length, "warning") : "") + "." : warns.length ? plural(warns.length, "warning") + ", no errors." : "No errors or warnings.",
       items, {action: "compile", label: "Open Messages"});
   }
-  function bomCheck(project, set, tgts) {
+  function bomCheck(project, selected, tgts) {
+    const {set} = selected;
     const B = globalThis.WaffleBOM;
     if (!B) return check("bom", "BOM completeness", "skip", "The bill of materials module is not loaded.");
     if (!tgts.length) return check("bom", "BOM completeness", "skip", "Choose an assembly variant first.");
     const vendor = set?.package?.mode === "vendor" ? set.package.vendor : null, items = [];
     let lines = 0, missing = 0, dup = 0, mismatch = 0, lcsc = 0;
-    for (const t of tgts) {
-      let p = project;
-      try { p = V() && t.ref !== undefined ? V().forOutput(project, t.ref) : project; } catch { /* the variant check reports it */ }
-      const collected = B.collect(p, {}), rows = B.build(collected, {});
-      const tag = tgts.length > 1 ? " [" + t.name + "]" : "";
+    for (const t of tgts) for (const {collected, rows, label} of J().releaseBOMs(project, set, t.ref ?? null, selected)) {
+      const tag = (tgts.length > 1 ? " [" + t.name + "]" : "") + (label ? " [" + label + "]" : "");
       for (const r of rows) {
         if (r.dnp) continue;
         lines++;
@@ -249,7 +296,7 @@ globalThis.WaffleRelease = (() => {
       const stale = entries.filter(([k]) => !keys.has(k)).length;
       if (stale) items.push({text: v.name + ": " + plural(stale, "entry", "entries") + " name parts that are no longer in the design.", level: "warn", target: null});
       for (const [k, e] of entries) if (e?.alternate?.def && !defs.has(e.alternate.def)) items.push({text: v.name + ": the alternate part for " + k + " is not in the library.", level: "fail", target: null});
-      try { V()?.resolve?.(project, v.id); } catch (err) { items.push({text: v.name + ": " + err.message, level: "fail", target: null}); }
+      try { globalThis.WaffleVariants.resolve(project, v.id); } catch (err) { items.push({text: v.name + ": " + err.message, level: "fail", target: null}); }
     }
     const failed = items.some(i => i.level === "fail");
     return check("variants", "Assembly variants", failed ? "fail" : items.length ? "warn" : "pass",
@@ -291,31 +338,75 @@ globalThis.WaffleRelease = (() => {
     return check("outputs", "Outputs", items.some(i => i.level === "fail") ? "fail" : items.length ? "warn" : "pass", items.length ? items[0].text : plural(set.outputs.filter(o => o.enabled).length, "output") + " switched on.", items);
   }
   const GATE_LABEL = {drc: "Design rules (DRC)", erc: "Electrical rules (ERC)", bom: "BOM completeness", variants: "Assembly variants", git: "Saved and committed", dfm: "Manufacturability (DFM)" /* fab-presets */, placeholders: "Placeholders resolved"};
+  // Only reuse checks issued for this project, effective job and reviewed state.
+  // In the editor derived pours can advance the view without an authored edit.
+  const reviewed = new WeakMap();
+  // Normalization assigns fresh IDs to outputs for which the caller supplied none.
+  const jobInputs = set => ({...set, outputs: set.outputs.map(({id, ...output}) => output)});
+  function checkKey(project, set, opts) {
+    const host = globalThis.WaffleNavHost;
+    // A local approval only needs to detect edits to this object. The stable,
+    // sorted design hash is needed once, when writing the release manifest.
+    const state = host?.project?.() === project && host.authoredRevision
+      ? [host.projectEpoch?.(), host.authoredRevision()] : hash(JSON.stringify(designInputs(project)));
+    // Loading a gate (or enabling an ODB++ output) changes what was reviewed.
+    const gates = [!!globalThis.WaffleRules, !!globalThis.WaffleERC, !!globalThis.WaffleBOM,
+      !!globalThis.WaffleVariants, !!globalThis.WaffleDFM?.releaseGate];
+    const odb = set.outputs.some(o => o.enabled && o.kind === "odb") && J().odbAvailable(opts);
+    return hash({state, gates, odb, set: jobInputs(set), active: project.activeVariant, variants: opts.variants, git: opts.git, unsaved: !!opts.unsaved});
+  }
+  function review(project, set, opts) {
+    const host = globalThis.WaffleNavHost;
+    const current = host?.project?.() === project ? WaffleProjectSession.capture(host, {revision:true}) : null;
+    return {current, key:checkKey(project, set, opts)};
+  }
+  // History may retain a result after the project closes. Keep the session
+  // predicate and its project alive only while both inputs are reachable.
+  function remember(checks, project, approval) {
+    reviewed.set(checks, new WeakMap([[project, approval]]));
+  }
   function preflight(project, ref, opts = {}) {
-    const set = J().resolve(project, ref, opts), off = set.gates || {}, choice = opts.variants ?? set.variants;
-    // A missing assembly is a selection error even if the optional variant checks are off.
-    let tgts = [], selectionError;
-    try { tgts = targets(project, set, choice); }
-    catch (e) {
-      selectionError = {...check("variants", GATE_LABEL.variants, "fail", e.message, [], {action: "variants", label: "Open variants"}), overridable: false};
+    const selected = plan(project, ref, opts);
+    const result = evaluate(project, selected, opts);
+    if (!opts.reportOnly) remember(result.checks, project, review(project, selected.set, opts));
+    return result;
+  }
+  function evaluate(project, selected, opts) {
+    const {set, sourceBoards} = selected;
+    const off = set.gates || {}, choice = opts.variants ?? set.variants;
+    let tgts, checked, selectionError;
+    try { ({packages: tgts, checked} = variantSelection(project, set, choice)); }
+    catch (error) {
+      tgts = [];
+      // A missing assembly cannot be waived or disabled like a quality check.
+      selectionError = {...check("variants", GATE_LABEL.variants, "fail", error.message, [], {action: "variants", label: "Open variants"}), overridable: false};
     }
     const run = (id, fn) => {
       if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
       try { return fn(); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
-    const checks = [run("drc", () => drcCheck(project, set)), run("erc", () => ercCheck(project, opts.calculationSnapshot)), run("bom", () => bomCheck(project, set, tgts)),
-      selectionError || run("variants", () => variantCheck(project, tgts)), run("placeholders", () => placeholderCheck(project, set)), run("git", () => gitCheck(opts)),
+    const checks = [run("drc", () => drcCheck(project, sourceBoards)), run("erc", () => ercCheck(project, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
+      selectionError || run("variants", () => variantCheck(project, checked)), run("placeholders", () => placeholderCheck(project, set)), run("git", () => gitCheck(opts)),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
       ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
-    return {checks, ok: !checks.some(c => c.status === "fail"), targets: tgts};
+    // The release dialog can add override reasons, never rewrite a reviewed result.
+    checks.forEach(Object.freeze);
+    return {...scopeOf(selected), checks: Object.freeze(checks), ok: !checks.some(c => c.status === "fail"), targets: tgts};
   }
   async function preflightAsync(project, ref, opts = {}) {
-    const set = J().resolve(project, ref, opts), board = boardOf(project, set), R = globalThis.WaffleRules;
+    const selected = plan(project, ref, opts), prior = review(project, selected.set, opts);
+    const calculationSnapshot = await prepareChecks(project, selected, opts);
+    if (prior.current?.() === false || prior.key !== checkKey(project, selected.set, opts)) fail("The design changed during pre-flight. Run the checks again.");
+    const result = evaluate(project, selected, {...opts, calculationSnapshot});
+    remember(result.checks, project, prior);
+    return result;
+  }
+  async function prepareChecks(project, {set, sourceBoards}, opts) {
+    const R = globalThis.WaffleRules;
     // The DRC gate checks every rule: load the optional modules the board's rules use first.
-    if (board && R && set.gates?.drc !== false) await globalThis.WaffleDRC?.prepare?.(R.stored(board, project) || R.defaults());
-    const calculationSnapshot = set.gates?.erc === false ? null :
-      await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
-    return preflight(project, set, {...opts, calculationSnapshot});
+    if (R && set.gates?.drc !== false) for (const board of sourceBoards)
+      await globalThis.WaffleDRC?.prepare?.(R.stored(board, project) || R.defaults());
+    return set.gates?.erc === false ? null : globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
   }
   // Failed checks that no override (with a reason) covers.
   function blocking(checks, overrides = []) {
@@ -364,7 +455,7 @@ globalThis.WaffleRelease = (() => {
     let version = null;
     const setProject = (p, v) => {
       if (broken || v === version) return;
-      try { w.postMessage({type: "project", project: p}); version = v; } catch { broken = true; }
+      try { w.postMessage({type: "project", project: WaffleRevisionRecord.withoutSnapshotData(p)}); version = v; } catch { broken = true; }
     };
     if (project) setProject(project, "first");
     return {
@@ -411,13 +502,6 @@ globalThis.WaffleRelease = (() => {
       stop() { if (opts.worker === true) worker?.stop(); }
     };
   }
-  function currentDesign(project, settling = false) {
-    const host = globalThis.WaffleNavHost;
-    if (!host || host.project?.() !== project) return () => true;
-    const revision = host.authoredRevision || (settling ? null : host.revision);
-    const stamp = revision?.();
-    return () => globalThis.WaffleNavHost?.project?.() === project && (!revision || revision() === stamp);
-  }
   // The runAsync hook: an output comes from the cache, else the worker, else the page.
   function interceptor({inputs, cache, workers, stats, set, date, revision, current, signal, provenance}) {
     // Retained import records can change without a corresponding editable design revision.
@@ -428,7 +512,7 @@ globalThis.WaffleRelease = (() => {
       const canOffload = WORKER_KINDS.has(out.kind), translated = canOffload && translatorWorker();
       const host = globalThis.WaffleNavHost;
       // A folder's translator can discover retained records even before the caller has loaded them.
-      const folder = translated && host?.project?.() === effective.project ? host.folderProject?.() : null;
+      const folder = translated && host?.project?.() === ctx.project ? host.folderProject?.() : null;
       const key = canOffload && (retainedSource || folder?.hasImportIndexes?.()) ? null : outputKey(inputs, out, ctx);
       const hit = key && cache.get(key);
       if (hit) { stats.cached++; return {res: copyResult(hit), cached: true}; }
@@ -437,7 +521,7 @@ globalThis.WaffleRelease = (() => {
       let res = null;
       if (translated) {
         const client = await WaffleLazy.need("WaffleTranslatorClient");
-        translation ??= client.exportSession?.();
+        translation ??= client.exportSession?.(ctx.project);
         const request = J().translatedOutput(effective, out, (id, model, options) =>
           (translation || client).export(id,model,{...options,provenance,signal}));
         res = request.pending ? await request.pending : request;
@@ -462,14 +546,36 @@ globalThis.WaffleRelease = (() => {
     };
     return Object.assign(intercept,{close:()=>translation?.close()});
   }
-  // Pours can advance the derived revision. An authoring change invalidates the invocation
-  // before its label, fingerprints or worker snapshot are captured.
-  async function captureRun(project, opts, {subject, settle, date = opts.date, changed}, body) {
-    const sameDesign = currentDesign(project, true);
-    if (settle) await J().settle?.(project, subject, {date, odbEnabled: opts.odbEnabled, signal: opts.signal}, opts.progress);
+  // A standalone caller has no edit counter. Keep every output, including
+  // shared variant contexts, on one private image even if the caller edits
+  // and then restores the source during a progress callback.
+  function renderImage(project, set, preview) {
+    const image = WaffleRevisionRecord.withoutSnapshotData(project);
+    // Keep board-only previews on the same inputs as the output fingerprints.
+    if (preview && set.outputs.every(o => !o.enabled || o.kind === "readme" || boardOnly(o.kind)))
+      image.documents = boardDocuments(project.documents);
+    return JSON.stringify(image);
+  }
+  async function captureRun(source, ref, opts, {changed, preview = false}, body) {
+    const host = globalThis.WaffleNavHost?.project?.() === source ? globalThis.WaffleNavHost : null;
+    const set = J().resolve(source, ref, opts);
+    const image = host?.authoredRevision || host?.revision ? null : renderImage(source, set, preview);
+    // The folder translator needs the live project to look up retained records.
+    const project = host ? source : JSON.parse(image), active = project.activeVariant;
+    const selected = select(project, set, opts);
+    function capture(revision) {
+      if (!host) return () => true;
+      const valid = globalThis.WaffleProjectSession.capture(host, {revision});
+      return () => globalThis.WaffleNavHost === host && valid() && project.activeVariant === active &&
+        (image === null || image === renderImage(source, set, preview));
+    }
+    // A derived pour may advance the view revision while settling.
+    const sameDesign = capture(!!host?.authoredRevision);
+    if (!opts.signal?.aborted) await J().settle?.(project, set, opts, opts.progress);
     if (!sameDesign()) fail(changed);
-    const current = currentDesign(project), stats = {cached: 0, worker: 0, page: 0};
+    const current = capture(true);
     let inputs, cache, workers;
+    const stats = {cached: 0, worker: 0, page: 0};
     async function run(set, {date, revision, progress, changed, design}) {
       if (!workers) {
         cache = opts.cache || createCache();
@@ -484,24 +590,33 @@ globalThis.WaffleRelease = (() => {
         return produced;
       } finally { intercept.close(); }
     }
-    try { return await body({current, run, stats}); }
-    finally { workers?.stop(); }
+    try {
+      const result = await body({project, selected, current, run, stats});
+      if (!current() || (!host && image !== renderImage(source, set, preview))) fail(changed);
+      return result;
+    } finally { workers?.stop(); }
   }
   // A preview run of one job set (the Release page's cards): no gates, no manifest, the same cache.
-  async function generate(project, ref, opts = {}) {
-    const base = J().resolve(project, ref, opts), date = dateOf(opts.date);
-    const tg = opts.variant === undefined ? targets(project, base)[0] : target(currentVariant(project, opts.variant));
-    const set = {...base, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
-      outputs: outputsFor(project, base.outputs, tg)};
-    // An already cancelled preview still reports which outputs were skipped.
-    const changed = "The design changed while generating outputs.";
-    return captureRun(project, opts, {subject: set, settle: !opts.signal?.aborted, date, changed}, async ({run, stats}) => {
-      const revision = revisionOf(project, base, opts);
+  async function generate(source, ref, opts = {}) {
+    const date = dateOf(opts.date), changed = "The design changed while generating outputs.";
+    return captureRun(source, ref, opts, {changed, preview:true}, async ({project, selected, run, stats}) => {
+      const {set: base, board} = selected;
+      const tg = opts.variant === undefined ? targets(project, base)[0] : {ref: currentVariant(project, opts.variant)?.id ?? null};
+      const set = {...base, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
+        outputs: outputsFor(project, base.outputs, tg)};
+      const revision = J().revisionOf(project, base, opts, board);
       const produced = await run(set, {date, revision, progress: opts.progress, changed});
       return {...produced, stats};
     });
   }
-  const copyResult = r => ({...r, files: (r.files || []).map(f => ({name: f.name, data: f.data})), warnings: [...(r.warnings || [])]});
+  // A preview can hand binary files to a worker, which detaches their buffers.
+  // Neither callers nor cached entries should share mutable output with a release.
+  function copyResult(r) {
+    const files = (r.files || []).map(({name, data}) => ({name, data: J().copyData(data)}));
+    return {...r, files, warnings: [...(r.warnings || [])],
+      ...(r.bom && {bom: r.bom.map(row => row.slice())}),
+      ...(r.translationReports && {translationReports: Waffle.clone(r.translationReports)})};
+  }
 
   // A hash that ignores what changes on every run: dates and times, and the SHA-256 lines that
   // list other files. Two releases of the same design on different days get the same stable hash,
@@ -542,19 +657,26 @@ globalThis.WaffleRelease = (() => {
   // The app version (about.js); headless hosts pass opts.toolVersion (the MCP reads about.js).
   let hostVersion = null;
   const toolVersion = () => globalThis.WaffleAbout?.VERSION || hostVersion || "dev";
-  function waiversOf(project) {
+  function waiversOf(boards) {
     const out = [];
-    for (const d of project.documents || []) if (d.kind === "pcb" && Array.isArray(d.drcWaivers)) for (const w of d.drcWaivers.slice(0, 500))
+    for (const d of boards) if (Array.isArray(d.drcWaivers)) for (const w of d.drcWaivers.slice(0, 500))
       out.push({board: d.name, id: w.id, rule: w.rule || w.ruleName || w.type || null, note: str(w.note) ? w.note.slice(0, 500) : "", objects: Array.isArray(w.objects) ? w.objects.slice(0, 20) : []});
     return out;
   }
-  function bomSnapshot(project) {
-    const B = globalThis.WaffleBOM;
-    if (!B) return null;
-    try {
-      const rows = B.build(B.collect(project, {}), {});
-      return rows.slice(0, 2000).map(r => [r.refs.join(","), String(r.values.comment ?? ""), String(r.values.footprint ?? ""), r.parts.find(p => p.mpn)?.mpn || "", r.dnp ? 1 : 0]);
-    } catch { return null; }
+  function bomSnapshot(project, set = {outputs: []}, variant) {
+    if (!globalThis.WaffleBOM) return null;
+    try { return J().bomSnapshot(J().releaseBOMs(project, set, variant).next().value.rows); }
+    catch { return null; }
+  }
+  function packageBOM(project, set, variant, run) {
+    const outputs = set.outputs.filter(o => o.kind === "bom" && o.enabled);
+    if (!outputs.length) return bomSnapshot(project, set, variant);
+    // Legacy records have one BOM. Distinct views or failed files cannot safely
+    // be collapsed into one parts comparison. Their file hashes remain distinct.
+    const first = run.boms?.get(outputs[0].id);
+    if (!first || outputs.length === 1) return first || null;
+    const expected = JSON.stringify(first);
+    return outputs.slice(1).every(o => JSON.stringify(run.boms.get(o.id)) === expected) ? first : null;
   }
   const esc = s => String(s ?? "").replace(/[\\`*_[\]<>|]/g, "\\$&").replace(/\r?\n/g, " ");
   function releaseMarkdown(m) {
@@ -574,7 +696,10 @@ globalThis.WaffleRelease = (() => {
     L.push("");
     if (m.waivers.length) { L.push("## DRC waivers", ""); for (const w of m.waivers) L.push("- " + esc(w.board) + ": " + esc(w.rule || "rule") + (w.note ? ": " + esc(w.note) : "")); L.push(""); }
     L.push("## Outputs", "", "| Output | Status | Summary |", "|---|---|---|");
-    for (const o of m.outputs) L.push("| " + esc(o.label) + " | " + o.status + " | " + esc([o.summary, o.message].filter(Boolean).join(" — ")) + " |");
+    for (const o of m.outputs) {
+      const label = o.variant ? o.label + " (" + o.variant.name + ")" : o.label;
+      L.push("| " + esc(label) + " | " + o.status + " | " + esc([o.summary, o.message].filter(Boolean).join(" — ")) + " |");
+    }
     L.push("", "## Files", "", "| File | Bytes | SHA-256 |", "|---|---:|---|");
     for (const f of m.files) L.push("| " + esc(f.path) + " | " + f.bytes + " | `" + f.sha256 + "` |");
     L.push("", "release.json has the same facts in machine-readable form. Check the files with `shasum -a 256` (macOS) or `sha256sum` (Linux).", "");
@@ -585,18 +710,24 @@ globalThis.WaffleRelease = (() => {
   // The release steps as a generator: it yields one job run per variant ({set, tg, t}) and gets the
   // run back, so release() (asynchronous: cache, worker, progress, cancel) and releaseSync()
   // (headless MCP) share every other line.
-  function* steps(project, ref, opts) {
-    if (!project || !Array.isArray(project.documents)) fail("Open a project first.");
-    const Jo = J(), base = Jo.resolve(project, ref, opts), date = dateOf(opts.date);
+  function* steps(project, selected, opts, source = project) {
+    const Jo = J(), {set: base, board, sourceBoards} = selected, date = dateOf(opts.date);
     if (!Number.isFinite(date.getTime())) fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z.");
-    const pf = opts.preflight || preflight(project, base, opts), overrides = (opts.overrides || []).filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
+    const owners = reviewed.get(opts.preflight?.checks), prior = owners?.get(source);
+    if (owners && (!prior || prior.current?.() === false || prior.key !== checkKey(project, base, opts)))
+      fail("The design or job changed since pre-flight. Run the checks again.");
+    const designH = designHash(project);
+    const pf = prior ? opts.preflight : evaluate(project, selected, opts);
+    const overrides = (opts.overrides || []).filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
     const blocked = blocking(pf.checks, overrides);
     if (str(opts.toolVersion) && /^[\w.+-]{1,40}$/.test(opts.toolVersion)) hostVersion = opts.toolVersion;
     const required = blocked.find(c => c.overridable === false);
     if (required) fail(required.summary);
     if (blocked.length && opts.force !== true) fail("Pre-flight failed: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + " Fix it, or override it with a reason.");
     const tgts = targets(project, base, opts.variants ?? base.variants), named = variantList(project).length > 0;
-    const revision = revisionOf(project, base, opts), designH = designHash(project), rulesH = rulesHash(project, boardOf(project, base));
+    const revision = Jo.revisionOf(project, base, opts, board);
+    const scope = scopeOf(selected);
+    const rulesH = sourceBoards.length > 1 ? hash(sourceBoards.map(d => [d.id, rulesHash(project, d)])) : rulesHash(project, board);
     const packages = [], files = [];
     {
       for (let t = 0; t < tgts.length; t++) {
@@ -608,50 +739,65 @@ globalThis.WaffleRelease = (() => {
         const run = yield {set, tg, t, date, revision, designH, count: tgts.length};
         if (opts.signal?.aborted) fail("Cancelled.");
         const r = run.report;
-        const fileRows = [], dataOf = new Map(run.files.map(f => [f.name, f.data]));
-        for (const f of r.outputs) for (const x of f.files) fileRows.push({path: x.name, bytes: x.bytes, sha256: x.sha256, stable: stableHash(dataOf.get(name + "/" + x.name) ?? ""), output: f.id});
+        // The runner already hashed the exact bytes shipped in folder packages.
+        const fileRows = [], byName = new Map(run.files.map(file => [file.name, {file}]));
+        for (const f of r.outputs) for (const x of f.files) {
+          const entry = byName.get(name + "/" + x.name);
+          if (entry) entry.sha256 = x.sha256;
+          fileRows.push({path: x.name, bytes: x.bytes, sha256: x.sha256, stable: stableHash(entry?.file.data ?? ""), output: f.id});
+        }
         const gates = pf.checks.map(c => ({id: c.id, label: c.label, status: c.status, summary: c.summary}));
-        const vp = tg.ref === undefined ? project : (V()?.forOutput(project, tg.ref) || project);
-        const manifest = {format: "atrium-release", version: VERSION, name, project: project.name || "Project", revision, variant: named ? {id: tg.ref ?? null, name: tg.name} : null,
+        const manifest = {format: "atrium-release", version: VERSION, name, project: project.name || "Project", ...scope, revision, variant: named ? {id: tg.ref ?? null, name: tg.name} : null,
           date: date.toISOString(), job: {name: base.name, preset: !!base.preset, from: base.from || null}, package: {...base.package},
           tool: {name: "Waffle", version: toolVersion()}, git: opts.git && opts.git.available !== false ? {commit: opts.git.commit || null, branch: opts.git.branch || null, dirty: !!opts.git.dirty} : null,
-          rulesHash: rulesH, designHash: designH, gates, overrides, waivers: waiversOf(project), notes: str(opts.notes) ? opts.notes.slice(0, 4000) : "",
+          rulesHash: rulesH, designHash: designH, gates, overrides, waivers: waiversOf(sourceBoards), notes: str(opts.notes) ? opts.notes.slice(0, 4000) : "",
           // A gate output (DRC/ERC report over its limit) whose check was overridden does not fail the package.
-          ok: !blocked.length && r.outputs.every(o => o.status !== "error" && (o.status !== "failed" || overrides.some(v => v.check === o.kind))), outputs: r.outputs.map(o => ({id: o.id, kind: o.kind, label: o.label, status: o.status, summary: o.summary, message: o.message, warnings: o.warnings.slice(0, 50)})),
+          ok: !blocked.length && r.outputs.every(o => o.status !== "error" && (o.status !== "failed" || overrides.some(v => v.check === o.kind))),
+          outputs: r.outputs.map(({id, kind, label, status, summary, message, warnings, variantId}) => {
+            const output = {id, kind, label, status, summary, message, warnings: warnings.slice(0, 50)};
+            if (variantId !== undefined && variantId !== (tg.ref ?? null))
+              output.variant = {id: variantId, name: variantId === null ? "Base" : findVariant(project, {id: variantId}).name};
+            return output;
+          }),
           files: fileRows};
         const md = releaseMarkdown(manifest), mdBytes = Jo.utf8(md);
-        manifest.files = [...fileRows, {path: "RELEASE.md", bytes: mdBytes.length, sha256: Jo.sha256(mdBytes), output: "release"}];
+        const markdown = {name: name + "/RELEASE.md", data: mdBytes};
+        const mdHash = Jo.sha256(mdBytes);
+        byName.set(markdown.name, {file: markdown, sha256: mdHash});
+        manifest.files = [...fileRows, {path: "RELEASE.md", bytes: mdBytes.length, sha256: mdHash, output: "release"}];
         const json = JSON.stringify(manifest, null, 2) + "\n";
-        let out;
-        if (zip) {
-          const all = [...run.files, {name: name + "/RELEASE.md", data: mdBytes}, {name: name + "/release.json", data: json}];
-          const data = globalThis.WaffleZip.create(all.map(e => ({name: e.name, data: e.data})), {date});
-          out = [{name: name + ".zip", data}];
-        } else out = [...run.files, {name: name + "/RELEASE.md", data: mdBytes}, {name: name + "/release.json", data: json}];
-        const pkg = {variant: named ? tg.name : null, name, ok: manifest.ok, report: r, manifest, files: out.map(f => ({name: f.name, bytes: Jo.bytesOf(f.data).length, sha256: Jo.sha256(f.data)})),
-          bom: bomSnapshot(vp)};
-        packages.push(pkg);
+        let out = [...run.files, markdown, {name: name + "/release.json", data: json}];
+        if (zip) out = [{name: name + ".zip", data: globalThis.WaffleZip.create(out, {date})}];
+        const packageFiles = out.map(file => {
+          const entry = byName.get(file.name);
+          const digest = entry?.file === file ? entry.sha256 : null;
+          return {name: file.name, bytes: Jo.bytesOf(file.data).length, sha256: digest ?? Jo.sha256(file.data)};
+        });
+        packages.push({variant: named ? tg.name : null, variantId: tg.ref ?? null, name, ok: manifest.ok, report: r, manifest,
+          files: packageFiles, bom: packageBOM(project, set, tg.ref, run)});
         files.push(...out);
       }
     }
     const name = packages.length === 1 ? packages[0].name : packageName(project, base, {...opts, date, revision});
-    const record = {id: "r" + Jo.sha256(name + date.toISOString() + designH).slice(0, 12), name, date: date.toISOString(), revision, job: base.name, from: base.from || (base.preset ? base.name : null),
+    const id = "r" + hash([name, date.toISOString(), designH, jobInputs(base), packages.map(p => [p.variantId, p.manifest.files.map(f => f.sha256)])]).slice(0, 12);
+    const record = {id, name, date: date.toISOString(), ...scope, revision, job: base.name, from: base.from || (base.preset ? base.name : null),
       package: {...base.package}, tool: toolVersion(), git: packages[0]?.manifest.git || null, rulesHash: rulesH, designHash: designH, notes: str(opts.notes) ? opts.notes.slice(0, 4000) : "",
       overrides, gates: pf.checks.map(c => ({id: c.id, status: c.status, summary: c.summary})), ok: packages.every(p => p.ok),
-      packages: packages.map(p => ({variant: p.variant, name: p.name, ok: p.ok, files: p.manifest.files.slice(0, MAX_FILES).map(f => ({path: f.path, bytes: f.bytes, sha256: f.sha256, ...(f.stable ? {stable: f.stable} : {})})),
+      packages: packages.map(p => ({variant: p.variant, variantId: p.variantId, name: p.name, ok: p.ok, files: p.manifest.files.slice(0, MAX_FILES).map(f => ({path: f.path, bytes: f.bytes, sha256: f.sha256, ...(f.stable ? {stable: f.stable} : {})})),
         archive: p.files.length === 1 && /\.zip$/.test(p.files[0].name) ? p.files[0] : null, bom: p.bom}))};
     return {name, ok: record.ok, packages, files: opts.files === false ? files.map(f => ({name: f.name})) : files, record};
   }
-  async function release(project, ref, opts = {}) {
+  async function release(source, ref, opts = {}) {
+    if (opts.signal?.aborted) throw Object.assign(Error("Cancelled."), {name:"AbortError"});
     const changed = "The design changed while preparing the release.";
-    return captureRun(project, opts, {subject: ref, settle: Array.isArray(project?.documents), changed}, async ({current, run, stats}) => {
-      if (!opts.preflight) opts = {...opts, preflight: await preflightAsync(project, ref, opts)};
+    return captureRun(source, ref, opts, {changed}, async ({project, selected, current, run, stats}) => {
+      if (!reviewed.has(opts.preflight?.checks)) opts = {...opts, calculationSnapshot: await prepareChecks(project, selected, opts)};
       if (!current()) fail(changed);
-      const g = steps(project, ref, opts);
+      const g = steps(project, selected, opts, source);
       let step = g.next();
       while (!step.done) {
         const {set, tg, t, date, revision, designH, count} = step.value;
-        const n = set.outputs.length, progress = e => opts.progress?.({...e, variant: tg.name, index: t * n + e.index, total: n * count});
+        const n = set.outputs.length, progress = opts.progress && (e => opts.progress({...e, variant: tg.name, index: t * n + e.index, total: n * count}));
         step = g.next(await run(set, {date, revision, progress, changed: "The design changed while making the release.", design: designH}));
       }
       return {...step.value, stats};
@@ -659,7 +805,7 @@ globalThis.WaffleRelease = (() => {
   }
   // The same release, synchronous and without the cache or worker (MCP, scripts).
   function releaseSync(project, ref, opts = {}) {
-    const g = steps(project, ref, opts);
+    const g = steps(project, plan(project, ref, opts), opts);
     let step = g.next();
     while (!step.done) {
       const {set,date,revision}=step.value;
@@ -685,35 +831,98 @@ globalThis.WaffleRelease = (() => {
   }
 
   // ---------------------------------------------------------------- compare
-  // Paths inside a package lose the package folder, and names that carry the revision or date are
-  // matched with those parts blanked, so "Sensor-B.GTL" and "Sensor-C.GTL" are the same file.
+  // Older release records only stored the display name. Once both sides
+  // have IDs, renaming a variant cannot detach its history or adopt a namesake.
+  function packagePairs(a, b, requested) {
+    const identified = [...a, ...b].every(p => p.variantId !== undefined);
+    const key = p => identified ? p.variantId : p.variant ?? "Base";
+    const pairs = new Map();
+    for (const [side, packages] of [[0, a], [1, b]]) for (const p of packages) {
+      const k = key(p);
+      if (!pairs.has(k)) pairs.set(k, []);
+      const pair = pairs.get(k);
+      if (pair[side]) fail("This release has multiple packages for " + (p.variant ?? "Base") + ".");
+      pair[side] = p;
+    }
+    if (requested === undefined) return [...pairs.values()];
+    const find = test => [...pairs.values()].filter(pair => pair.some(test));
+    const ids = find(p => p.variantId === requested);
+    const matches = ids.length ? ids : find(p => (p.variant ?? "Base") === (requested ?? "Base"));
+    if (matches.length !== 1) fail("Choose an unambiguous release variant. Could not match " + requested + ".");
+    return matches;
+  }
+  // Prefer exact paths. Only match files renamed by revision, date or
+  // variant when the remaining names pair unambiguously on both sides.
+  function normalizedFiles(rec, pkg, files) {
+    const word = x => new RegExp("(^|[^A-Za-z0-9])" + String(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[^A-Za-z0-9]|$)", "g");
+    const patterns = [rec.revision, rec.date?.slice(0, 10), pkg.variant].filter(Boolean).map(word);
+    const matched = new Map();
+    for (const f of files.values()) {
+      const key = patterns.reduce((s, re) => s.replace(re, "$1{}"), f.path);
+      matched.set(key, matched.has(key) ? null : f);
+    }
+    return matched;
+  }
+  function compareFiles(files, a, pa, b, pb, multiple) {
+    const byPath = pkg => new Map((pkg?.files || []).map(f => [f.path, f]));
+    const left = byPath(pa), right = byPath(pb);
+    const pathOf = (pkg, file) => multiple ? pkg.name + "/" + file.path : file.path;
+    function match(o, f) {
+      const path = pathOf(pb, f);
+      if (o.sha256 === f.sha256) files.same.push(path);
+      else if (o.stable && o.stable === f.stable) files.datesOnly.push(path);
+      else files.changed.push({path, before: o.bytes, after: f.bytes});
+      left.delete(o.path);
+      right.delete(f.path);
+    }
+    for (const [path, f] of right) if (left.has(path)) match(left.get(path), f);
+    if (left.size && right.size) {
+      const old = normalizedFiles(a, pa, left), next = normalizedFiles(b, pb, right);
+      for (const [key, f] of next) if (f && old.get(key)) match(old.get(key), f);
+    }
+    for (const f of left.values()) files.removed.push({path: pathOf(pa, f), bytes: f.bytes});
+    for (const f of right.values()) files.added.push({path: pathOf(pb, f), bytes: f.bytes});
+  }
+  function byRef(rows) {
+    const parts = new Map();
+    for (const row of rows || []) if (!row[4]) {
+      for (const ref of String(row[0]).split(",")) if (ref) parts.set(ref, row);
+    }
+    return parts;
+  }
   function compare(a, b, opts = {}) {
     if (!plain(a) || !plain(b)) fail("Choose two releases to compare.");
-    const pa = a.packages?.find(p => p.variant === opts.variant) || a.packages?.[0], pb = b.packages?.find(p => p.variant === (opts.variant ?? pa?.variant)) || b.packages?.[0];
-    const norm = (rec, p) => {
-      const word = x => new RegExp("(^|[^A-Za-z0-9])" + String(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[^A-Za-z0-9]|$)", "g");
-      const blank = s => [rec.revision, rec.date?.slice(0, 10), p?.variant].filter(x => x && String(x).length > 0)
-        .reduce((t, x) => t.replace(word(x), "$1{}"), s);
-      return new Map((p?.files || []).map(f => [blank(f.path), f]));
-    };
-    const fa = norm(a, pa), fb = norm(b, pb), files = {added: [], removed: [], changed: [], same: [], datesOnly: []};
-    for (const [k, f] of fb) {
-      const o = fa.get(k);
-      if (!o) files.added.push({path: f.path, bytes: f.bytes});
-      else if (o.sha256 === f.sha256) files.same.push(f.path);
-      else if (o.stable && o.stable === f.stable) files.datesOnly.push(f.path);
-      else files.changed.push({path: f.path, before: o.bytes, after: f.bytes});
+    const pairs = packagePairs(a.packages || [], b.packages || [], opts.variant), multiple = pairs.length > 1;
+    const files = {added: [], removed: [], changed: [], same: [], datesOnly: []};
+    const bom = {added: [], removed: [], changed: [], available: false};
+    const part = r => ({comment: r[1], footprint: r[2], mpn: r[3]});
+    const notes = [];
+    for (const [pa, pb] of pairs) {
+      compareFiles(files, a, pa, b, pb, multiple);
+      const pkg = pb || pa, label = pkg.variant ?? "Base";
+      // A missing package is an addition/removal. A missing BOM in an
+      // existing package is unknown, never an empty list of parts.
+      if ((pa && !pa.bom) || (pb && !pb.bom)) {
+        bom.incomplete = true;
+        notes.push((multiple ? label + " — " : "") + "A complete, single BOM is unavailable for one or both releases. Compare the output files instead.");
+        continue;
+      }
+      bom.available = true;
+      const ba = byRef(pa?.bom), bb = byRef(pb?.bom);
+      const position = ref => multiple ? {ref, variant: label, variantId: pkg.variantId} : {ref};
+      for (const [ref, r] of bb) {
+        const o = ba.get(ref);
+        if (!o) { bom.added.push({...position(ref), ...part(r)}); continue; }
+        const fields = ["comment", "footprint", "mpn"].filter((_, i) => o[i + 1] !== r[i + 1]);
+        if (fields.length) bom.changed.push({...position(ref), fields, before: part(o), after: part(r)});
+      }
+      for (const [ref, r] of ba) if (!bb.has(ref)) bom.removed.push({...position(ref), ...part(r)});
     }
-    for (const [k, f] of fa) if (!fb.has(k)) files.removed.push({path: f.path, bytes: f.bytes});
-    // BOM by designator.
-    const byRef = rows => { const m = new Map(); for (const r of rows || []) if (!r[4]) for (const ref of String(r[0]).split(",")) if (ref) m.set(ref, r); return m; };
-    const ba = byRef(pa?.bom), bb = byRef(pb?.bom), bom = {added: [], removed: [], changed: [], available: !!(pa?.bom && pb?.bom)};
-    for (const [ref, r] of bb) { const o = ba.get(ref); if (!o) bom.added.push({ref, comment: r[1], footprint: r[2], mpn: r[3]}); else { const f = ["comment", "footprint", "mpn"].filter((_, i) => o[i + 1] !== r[i + 1]); if (f.length) bom.changed.push({ref, fields: f, before: {comment: o[1], footprint: o[2], mpn: o[3]}, after: {comment: r[1], footprint: r[2], mpn: r[3]}}); } }
-    for (const [ref, r] of ba) if (!bb.has(ref)) bom.removed.push({ref, comment: r[1], footprint: r[2], mpn: r[3]});
-    const nat = (x, y) => String(x.ref ?? x.path).localeCompare(String(y.ref ?? y.path), undefined, {numeric: true});
+    const nat = (x, y) => x.ref.localeCompare(y.ref, undefined, {numeric: true});
     for (const l of [bom.added, bom.removed, bom.changed]) l.sort(nat);
     let design = null;
-    const notes = [];
+    if (a.board !== undefined && b.board !== undefined && a.board !== b.board) notes.push("The releases target different boards.");
+    if (a.panel !== undefined && b.panel !== undefined && a.panel !== b.panel) notes.push("The panel selection changed.");
     if (a.designHash && a.designHash === b.designHash) notes.push("The design is identical (same design hash).");
     if (a.rulesHash !== b.rulesHash) notes.push("The design rules changed.");
     if (opts.before && opts.after && globalThis.WaffleDiff) {
@@ -728,31 +937,35 @@ globalThis.WaffleRelease = (() => {
   // ---------------------------------------------------------------- headless (MCP release / list_releases)
   // h: {project(), board(p, id), dateOf(text), text(data) -> {binary, body}, state}. release_run keeps
   // the files in h.state.release until release_done; the host writes them one at a time.
-  const brief = r => ({id: r.id, name: r.name, date: r.date, revision: r.revision, job: r.job, ok: !!r.ok, package: r.package, git: r.git || null,
-    overrides: r.overrides || [], gates: r.gates || [], packages: (r.packages || []).map(p => ({name: p.name, variant: p.variant, ok: p.ok, files: (p.files || []).length}))});
+  const brief = r => ({id: r.id, name: r.name, board: r.board, panel: r.panel, date: r.date, revision: r.revision, job: r.job, ok: !!r.ok, package: r.package, git: r.git || null,
+    overrides: r.overrides || [], gates: r.gates || [], packages: (r.packages || []).map(p => ({name: p.name, variant: p.variant, variantId: p.variantId, ok: p.ok, files: (p.files || []).length}))});
   function headless(op, a, h) {
     const p = h.project();
     const setOf = () => {
       let set = J().resolve(p, a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."), a);
       if (a.package) set = {...set, package: a.package === "vendor" ? {mode: "vendor", vendor: a.vendor || set.package?.vendor || "JLCPCB"} : {mode: a.package}, zip: a.package === "zip"};
-      if (a.board != null) { h.board(p, a.board); set = {...set, board: a.board}; }
+      if (a.board != null) set.board = h.board(p, a.board).id;
       return set;
     };
     const opts = () => ({date: h.dateOf(a.date), revision: a.revision, variants: a.variants, overrides: a.overrides || [], notes: a.notes,
       odbEnabled:a.odbEnabled!==false,provenance:a.provenance,
       git: a.git || {available: false, reason: "No Git repository: the release records no commit."}, toolVersion: a.tool_version});
     if (op === "release_plan") {
-      const set = setOf(), o = opts(), pf = preflight(p, set, o), named = variantList(p).length > 0, blocked = blocking(pf.checks, o.overrides);
-      return {job: set.name, preset: !!set.preset, package: set.package, revision: revisionOf(p, set, o), date: o.date.toISOString(),
-        packages: pf.targets.map(t => ({variant: named ? t.name : null, name: packageName(p, set, {...o, variant: named ? t.name : ""}) + (set.package.mode === "zip" ? ".zip" : "/")})),
-        checks: pf.checks, blocking: blocked.map(c => c.id), ready: !blocked.length,
+      // A dry run returns a report, never a reusable approval. release_run checks
+      // the live inputs again, so there is no design fingerprint to retain here.
+      const set = setOf(), o = opts(), selected = plan(p, set, o);
+      const pf = evaluate(p, selected, o), named = variantList(p).length > 0, blocked = blocking(pf.checks, o.overrides);
+      o.revision = J().revisionOf(p, selected.set, o, selected.board);
+      return {job: set.name, board: pf.board, panel: pf.panel, preset: !!set.preset, package: set.package, revision: o.revision, date: o.date.toISOString(),
+        packages: pf.targets.map(t => ({variant: named ? t.name : null, variantId: t.ref ?? null, name: packageName(p, set, {...o, variant: named ? t.name : ""}) + (set.package.mode === "zip" ? ".zip" : "/")})),
+        checks: pf.checks, blocking: blocked.map(c => c.id), ready: pf.targets.length > 0 && !blocked.length,
         outputs: set.outputs.map(x => ({id: x.id, kind: x.kind, group: J().groupOf(x.kind), label: x.label || J().KINDS[x.kind]?.label || x.kind, enabled: x.enabled}))};
     }
     if (op === "release_run") {
       const out = releaseSync(p, setOf(), opts());
       h.state.release = out;
       return {name: out.name, ok: out.ok, record: out.record, files: out.files.map(f => f.name),
-        packages: out.packages.map(k => ({name: k.name, variant: k.variant, ok: k.ok, outputs: k.manifest.outputs, files: k.files}))};
+        packages: out.packages.map(k => ({name: k.name, variant: k.variant, variantId: k.variantId, ok: k.ok, outputs: k.manifest.outputs, files: k.files}))};
     }
     if (op === "release_file") {
       const f = h.state.release?.files[a.index] || fail("Run the release first.");

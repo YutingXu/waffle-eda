@@ -204,7 +204,7 @@ globalThis.WaffleIDX = (() => {
     for (const p of snap.parts) {
       if (!want(p.key)) continue;
       // One package body per footprint, height, model and mirror (and side when asymmetric in Y): shared by every instance.
-      const raw = footprintOutline(snap, p), flipped = p.side === "Bottom" ? raw.map(([x, y]) => [x, -y]) : raw;
+      const raw = p.body.outline, flipped = p.side === "Bottom" ? raw.map(([x, y]) => [x, -y]) : raw;
       const asym = p.side === "Bottom" && !MC.samePoly(raw, flipped, 1e-4);
       const k = p.def + "|" + p.height + "|" + (p.model || "") + (asym ? "|bottom" : "") + (p.mirror ? "|mirrored" : "");
       let s = shared.get(k);
@@ -270,7 +270,6 @@ globalThis.WaffleIDX = (() => {
   }
   function snapFor(project, doc, o) {
     const snap = M().exportSnapshot(project, doc, o);
-    snap.defs = new Map((project.library || []).map(d => [d.id, d]));
     o.snapshotResult?.(snap);
     return snap;
   }
@@ -284,7 +283,7 @@ globalThis.WaffleIDX = (() => {
     return finishFile(tree, fileBase(project, doc) + "-baseline.idx", {items: written.size, parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length});
   }
   function changes(project, doc, o = {}) {
-    const MC = M(), snap = snapFor(project, doc, o), ch = MC.changesSince(doc, snap);
+    const MC = M(), snap = snapFor(project, doc, MC.baselineOptions(project, doc, o)), ch = MC.changesSince(doc, snap);
     if (!ch) throw Error("Export an IDX baseline first: changes are sent relative to it.");
     const base = MC.peek(doc).baseline, seq = base.seq + 1, versions = {...base.versions};
     for (const k of ch.changed) versions[k] = (versions[k] || 1) + 1;
@@ -308,6 +307,7 @@ globalThis.WaffleIDX = (() => {
   }
   // The answer to a received file: one Changes entry per decided proposal, Accepted true or false.
   function response(project, doc, o = {}) {
+    M().pcbOf(project, doc);
     const MC = M(), m = MC.peek(doc), inbox = m?.inbox || [];
     const decided = inbox.filter(p => (p.status === "accepted" || p.status === "rejected") && p.ident?.number && (!o.batch || p.batch === o.batch));
     const batch = o.batch || decided.at(-1)?.batch;

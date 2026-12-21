@@ -29,7 +29,6 @@ edit_drawing	C6.minimal	create	# refused for want of an argument the declaration
 export_design	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 export_drawing	C6.minimal	drawings	# refused for want of an argument the declaration calls optional
 export_idx	C6.bound	kind	# refuses the enum value changes, which the declaration allows
-export_kicad	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 export_netlist	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 export_pdf	C7.id	documents	# does not name the argument documents; does not quote what was received ("no-such-id-7")
 export_step	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
@@ -38,7 +37,6 @@ extract_layout_block	C7.id	components document_id	# does not name the argument d
 footprint_wizard	C6.bound	action	# refuses the enum value describe, which the declaration allows
 generate_bom	C6.bound	board columns sort	# refuses the optional argument alone without naming the argument
 generate_fabrication	C6.bound	profile_width	# refuses the unbounded value 0, which the declaration allows
-generate_fabrication	C7.id	document_id	# does not name the argument document_id; does not quote what was received ("no-such-id-7")
 get_rule	C6.bound	rule_id	# refuses the optional argument alone without naming the argument
 import_design	C7.minimal	-	# the refusal of the minimal call names no argument the tool declares
 import_mcad_changes	C7.format	accept reject	# does not quote what was received ("zz zz"); does not state what is accepted (^all$ or hex or UUID or SHA-256 or colour or color)

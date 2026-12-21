@@ -6,8 +6,8 @@
 // export is byte-stable for an unchanged design and names its products by designator, with the
 // Waffle id in each placement.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "fab-outputs", "step-export", "flex-fold", "step-import", "collision-3d",
-  "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-step"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+require("../../app/kernel/runtime/project-session.js");
+require("../support/app-source-paths.cjs").need("WaffleMCADPanel", "WaffleDRC");
 require("./mcad-board.js");
 const S = WaffleSTEP, MC = WaffleMCAD, ST = WaffleMCADStep;
 const L = (a, b) => ({a, b});
@@ -29,6 +29,57 @@ function enclosureStep() {
 const text = enclosureStep();
 const enc = ST.enclosure(text, {name: "tray.step"});
 assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.stringify(enc.bbox));
+
+// Check the packaged worker in isolation so it cannot borrow the editor's variant module.
+async function workerClearance() {
+  require("../../app/drc-worker-source.js");
+  const vm = require("node:vm"), scope = vm.createContext({TextEncoder, TextDecoder});
+  scope.self = scope;
+  vm.runInContext(WaffleDRCWorkerSource, scope);
+  const project = mcadBoard(), doc = project.documents[0], defs = new Map(project.library.map(d => [d.id, d]));
+  project.variants = [{id: "lean", name: "Lean", parts: {pJ1: {fitted: false}}}];
+  for (const variant of [null, "lean"]) {
+    project.activeVariant = variant;
+    const {result} = await scope.WaffleDRCWorker.check(project, doc, defs, {operation: "report", preferences: {}, enclosure: enc}, {});
+    const hits = result.violations.filter(v => v.enclosure === enc.name);
+    assert.deepEqual(Array.from(hits, v => v.refs[0]), variant ? [] : ["J1"]);
+  }
+}
+
+// Local board IDs repeat across projects. Neither scene meshes nor batch DRC may cross projects.
+{
+  const left = mcadBoard(), right = mcadBoard(), a = left.documents[0], b = right.documents[0];
+  assert.equal(a.id, b.id);
+  function findings(project) {
+    const defs = new Map(project.library.map(d => [d.id, d]));
+    const result = WaffleDRC.batch(project.documents[0], defs, WaffleRules.create(), {project});
+    return result.violations.filter(v => v.enclosure === enc.name).map(v => v.refs[0]);
+  }
+  ST.attach(a, enc);
+  assert.deepEqual(findings(left), ["J1"]);
+  assert.deepEqual(findings(right), []);
+  assert.deepEqual(ST.sceneParts(b), []);
+  ST.attach(b, null);
+  assert.equal(ST.current(a), enc);
+
+  WaffleSignals.attach(left);
+  MC.store(a).enclosure = {name: enc.name, digest: enc.digest};
+  ST.attach(a, enc);
+  WaffleSignals.attach(right);
+  MC.store(b).enclosure = {...a.mcad.enclosure};
+  assert.equal(ST.current(b), null);
+  const restored = {...a};
+  left.documents[0] = restored;
+  WaffleSignals.attach(left);
+  assert.equal(ST.current(restored), enc);
+  restored.mcad = {enclosure: {digest: "changed"}};
+  assert.equal(ST.current(restored), null);
+  restored.mcad = null;
+  assert.equal(ST.current(restored), null);
+  restored.mcad = a.mcad;
+  assert.ok(ST.sceneParts(restored).length);
+  ST.attach(restored, null);
+}
 
 // ---- enclosure clearance -----------------------------------------------------------------------
 {
@@ -246,4 +297,51 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
   // Of two holes in reach, the first in board order matches, not the nearer one, as the linear scan did.
   assert.deepEqual(holesOf([[10.02, 5], [10.01, 5]], [[10, 5]], t), ["hole-change:h0:moved", "hole-remove:h1"], "the first hole in reach");
 }
-console.log("SHIM-OK");
+// Clearance markers and viewer colors belong to the checked document and placement.
+{
+  const panel = WaffleMCADPanel, left = mcadBoard(), right = mcadBoard();
+  const a = left.documents[0], b = right.documents[0];
+  let active = left, render, revision = 0, authored = 0;
+  panel.attach({project: () => active, doc: () => active.documents[0], revision: () => revision, authoredRevision: () => authored,
+    addRenderer: fn => { render = fn; }});
+  MC.store(a).enclosure = {name: enc.name, digest: enc.digest};
+  ST.attach(a, enc);
+  panel.runClearance();
+  assert.ok(panel.clearance(a).flagged.has("pJ1"));
+  assert.ok(render(a)?.overlay);
+  active = right;
+  assert.equal(panel.clearance(), null);
+  assert.equal(render(b), null);
+  assert.equal(panel.runClearance(), null);
+  active = left;
+  assert.ok(panel.clearance()?.flagged.has("pJ1"));
+  a.mcad.enclosure.gap = 0.5;
+  assert.equal(panel.clearance(), null);
+  panel.runClearance();
+  a.mcad.enclosure.offset = [20, 0, 0];
+  assert.equal(render(a), null);
+  a.mcad.enclosure.offset = [0, 0, 0];
+  panel.runClearance();
+  revision++;
+  assert.ok(panel.clearance()?.flagged.has("pJ1"), "background repours preserve enclosure results");
+  authored++;
+  assert.equal(panel.clearance(), null);
+  panel.runClearance();
+  ST.attach(a, null);
+  assert.equal(panel.clearance(), null);
+}
+
+// A rejected edit must leave the previous live mesh and import provenance alone.
+async function rejectedImport() {
+  const p = mcadBoard(), d = p.documents[0], messages = [];
+  ST.attach(d, enc);
+  WaffleMCADPanel.attach({project: () => p, doc: () => d, edit: () => false,
+    lastInfo: () => "Board locked", info: message => messages.push(message)});
+  const files = [{name: "replacement.step", bytes: new TextEncoder().encode(text)}];
+  const provenance = {files, mechanical: {mesh: enc}};
+  await WaffleMCADPanel.adoptTranslation({provenance}, files);
+  assert.deepEqual(messages, ["Board locked"]);
+  assert.equal(ST.current(d), enc);
+  assert.equal(provenance.enclosure, undefined);
+}
+require("../support/async-suite.cjs")(() => Promise.all([workerClearance(), rejectedImport()]));

@@ -432,9 +432,9 @@ globalThis.WaffleQuery = (() => {
     });
   }
   function queryContext(text,c,options) {
-    return typeof text==="string" && X.nativeInput(text)
-      ? D.context(c?.project,c?.doc,{defs:c?.defs,revision:c?.revision,...options})
-      : planContext(c || null);
+    if (typeof text !== "string" || !X.nativeInput(text)) return planContext(c || null);
+    // A prepared native context can carry a particular channel and its BOM population.
+    return c?.__nativeContext ? c : D.context(c?.project,c?.doc,{defs:c?.defs,revision:c?.revision,...options});
   }
   function suggestionsOf(text,sourceMap,alternatives) {
     const native = X.nativeInput(text);

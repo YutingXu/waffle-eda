@@ -216,17 +216,18 @@ globalThis.WafflePanel = (() => {
     return raw;
   }
   const boardsOf = project => (project?.documents || []).filter(d => d.kind === "pcb");
-  const boardById = (project, id) => boardsOf(project).find(d => d.id === id || d.name === id) || null;
+  function selectBoard(project, ref) {
+    const board = ref == null ? boardsOf(project)[0] : A().findDocument(project, ref, "pcb");
+    return board || fail(ref == null ? "The project has no board layout to panelize." : "The project has no board layout " + ref + ".");
+  }
   function panelOf(project, ref) {
     if (plain(ref) && ref.kind === "panel") return ref;
-    const panels = (project?.documents || []).filter(d => d.kind === "panel");
-    const d = ref == null ? panels[0] : panels.find(x => x.id === ref || x.name === ref);
+    const d = ref == null ? project.documents.find(x => x.kind === "panel") : A().findDocument(project, ref, "panel");
     return d || fail(ref == null ? "The project has no panel. Use Tools › Panelize… or the panelize tool first." : "The project has no panel " + ref + ".");
   }
   // A new panel document (not added to the project).
   function create(project, options = {}) {
-    const board = boardById(project, options.board) || (options.board == null ? boardsOf(project)[0] : null);
-    if (!board) fail(options.board == null ? "The project has no board layout to panelize." : "The project has no board layout " + options.board + ".");
+    const board = selectBoard(project, options.board);
     const used = new Set(project.documents.map(d => d.name.trim().toLowerCase()));
     let name = String(options.name || board.name + " panel").slice(0, 120), n = 2;
     const base = name;
@@ -388,29 +389,59 @@ globalThis.WafflePanel = (() => {
 
   // ------------------------------------------------------------------ layout
   const SIDES = ["left", "right", "top", "bottom"];
+  // Keep incomplete panels editable, but never export just the cells that resolved.
+  function visitCells(project, P, visit) {
+    const boards = new Map(), errors = [];
+    const diagnostic = (code, message) => errors.push({code, message});
+    for (let r = 0; r < P.rows; r++) for (let c = 0; c < P.cols; c++) {
+      const o = P.cells[r + "," + c] || {};
+      if (o.skip) continue;
+      // Only explicit cell selectors allow legacy names. Keep their cache
+      // entries separate from the primary ID, even for identical strings.
+      const ref = o.board || null;
+      if (!boards.has(ref)) {
+        try {
+          const board = ref ? selectBoard(project, ref) : project.documents.find(d => d.kind === "pcb" && d.id === P.board);
+          if (!board) fail("The project has no board layout " + P.board + ".");
+          boards.set(ref, board);
+        } catch (e) {
+          boards.set(ref, null);
+          const where = o.board ? "Cell " + (r + 1) + "," + (c + 1) : "Panel board";
+          diagnostic("board", where + ": " + e.message);
+        }
+      }
+      const board = boards.get(ref);
+      if (board) visit(board, r, c, o);
+    }
+    if (!boards.size) diagnostic("empty", "The panel has no boards.");
+    return errors;
+  }
+  function requireSources(errors) {
+    const problem = errors.find(e => e.code === "board" || e.code === "empty");
+    if (problem) fail(problem.message);
+  }
+  function sourceBoards(project, ref, {allowIncomplete = false} = {}) {
+    const doc = panelOf(project, ref), boards = new Set();
+    const errors = visitCells(project, normalize(doc.panel), board => boards.add(board));
+    if (!allowIncomplete) requireSources(errors);
+    return [...boards];
+  }
   // Every position of the panel: instances with their transforms, rails, tabs, holes,
   // fiducials, V-score lines, rail text and the routed profile. Model coordinates (mm, Y down),
   // panel frame from (0, 0) to (W, H).
   function layout(project, doc, defs, options = {}) {
     const P = normalize(doc.panel), warnings = [];
     defs ||= new Map((project.library || []).map(d => [d.id, d]));
-    const infos = new Map(), info = id => {
-      if (!infos.has(id)) { const b = boardById(project, id); infos.set(id, b ? boardInfo(b, defs) : null); }
-      return infos.get(id);
-    };
-    if (!info(P.board)) warnings.push("The panel's board is not in the project.");
     const vs = allScored(P), gx = P.spacing, gy = P.spacingY ?? P.spacing, g = Math.min(gx, gy);
     const rgx = vs ? 0 : Math.max(gx, 0), rgy = vs ? 0 : Math.max(gy, 0), rg = Math.min(rgx, rgy);
     const turn180 = (r, c) => (P.alternate === "rows" && r % 2 === 1) || (P.alternate === "cols" && c % 2 === 1) || (P.alternate === "both" && (r + c) % 2 === 1) ? 180 : 0;
-    const cells = [];
-    for (let r = 0; r < P.rows; r++) for (let c = 0; c < P.cols; c++) {
-      const o = P.cells[r + "," + c] || {};
-      if (o.skip) continue;
-      const b = info(o.board || P.board);
-      if (!b) { if (o.board) warnings.push("Cell " + (r + 1) + "," + (c + 1) + " names a board that is not in the project."); continue; }
+    const cells = [], infos = new Map();
+    const errors = visitCells(project, P, (board, r, c, o) => {
+      if (!infos.has(board)) infos.set(board, boardInfo(board, defs));
+      const b = infos.get(board);
       const rot = o.rotation ?? (P.rotation + turn180(r, c)) % 360, turn = rot % 180 !== 0;
       cells.push({r, c, b, rot, mirror:o.mirror === true, w: turn ? b.h : b.w, h: turn ? b.w : b.h});
-    }
+    });
     const colW = Array(P.cols).fill(0), rowH = Array(P.rows).fill(0);
     for (const x of cells) { colW[x.c] = Math.max(colW[x.c], x.w); rowH[x.r] = Math.max(rowH[x.r], x.h); }
     const R = P.rails, rw = R.width > 0 ? R.width : 0;
@@ -440,7 +471,7 @@ globalThis.WafflePanel = (() => {
       const transform = A().boardTransform(bc, center, rot, mirror, inner), at = transform.at;
       return {index:k+1, row:x.r, col:x.c, instancePath:[x.r+","+x.c], board:x.b.board, info:x.b, rotation:rot, mirror, box, T:at, transform, poly:x.b.poly.map(at)};
     });
-    const errors = [], blocking = (code, message) => errors.push({code, message});
+    const blocking = (code, message) => errors.push({code, message});
     // Boards beside a V-score gap, with the gaps.
     const scoredBy = new Map();
     for (const i of instances) for (const side of SIDES) if (vEdge(i, side)) { if (!scoredBy.has(i.info)) scoredBy.set(i.info, new Set()); scoredBy.get(i.info).add(face(i, side)); }
@@ -735,7 +766,7 @@ globalThis.WafflePanel = (() => {
     if (!F()) fail("Fabrication outputs (fab-outputs.js) are not loaded.");
     const doc = panelOf(project, ref), defs = new Map((project.library || []).map(d => [d.id, d]));
     const G = layout(project, doc, defs, options);
-    if (!G.instances.length) fail("The panel has no boards.");
+    requireSources(G.errors);
     const {modelOf, problems} = boardProblems(project, G, options);
     const blockers = [...G.errors, ...problems];
     if (blockers.length) fail("The panel cannot be fabricated: " + blockers.map(e => e.message).join(" "));
@@ -792,7 +823,7 @@ globalThis.WafflePanel = (() => {
           item.layer = inst.transform.layer(p.item.layer || "Top");
           if (fp) fp = A().pcbMirror.footprint(fp, inst.transform.inner);
         }
-        parts.push({...p, item, fp, side: inst.transform.layer(p.side), instance: inst.index});
+        parts.push({...p, item, fp, side: inst.transform.layer(p.side), instance: inst.index, sourceRef: String(p.item.ref || "?").trim()});
         if (m.dnp?.has(p.item)) dnp.add(item);
       }
       pourRegions += m.pourRegions || 0;
@@ -922,8 +953,9 @@ globalThis.WafflePanel = (() => {
     return o.join("\n");
   }
   function drawing(project, ref, options = {}) {
-    const doc = panelOf(project, ref);
-    return {name: baseName(doc.name) + "-Panel-Drawing.svg", content: drawingOf(layout(project, doc, null, options), doc.name, options)};
+    const doc = panelOf(project, ref), G = layout(project, doc, null, options);
+    requireSources(G.errors);
+    return {name: baseName(doc.name) + "-Panel-Drawing.svg", content: drawingOf(G, doc.name, options)};
   }
 
   // ------------------------------------------------------------------ fill a panel size
@@ -956,7 +988,7 @@ globalThis.WafflePanel = (() => {
     let outputs = null, blocked = null;
     try { const F0 = F(); if (F0) { const m = analyse(project, doc, options); outputs = [...F0.plan(m, options).files.map(f => f.name), baseName(doc.name) + "-Panel.txt", baseName(doc.name) + "-Panel-Drawing.svg"]; } }
     catch (e) { blocked = e.message; }
-    return {panel_id: doc.id, name: doc.name, preset: G.params.preset || null, board: boardById(project, G.params.board)?.name || null, boards: G.instances.length,
+    return {panel_id: doc.id, name: doc.name, preset: G.params.preset || null, board: G.instances[0]?.board.name || null, boards: G.instances.length,
       board_names: [...new Set(G.instances.map(i => i.board.name))], size: [r4(G.W), r4(G.H)], separation: G.params.separation, spacing: [r4(G.spacingX), r4(G.spacingY)],
       ...(G.params.cuts && {gaps: G.gaps.map(g => ({gap: g.key, cut: g.cut, width: r4(g.width)}))}),
       tabs: G.tabs.length, mouse_bites: G.bites.length, vscore_lines: G.vlines.map(l => ({axis: l.axis, at: r4(l.axis === "x" ? l.at : G.H - l.at)})),
@@ -974,8 +1006,7 @@ globalThis.WafflePanel = (() => {
       const o = {...opts, ...(a.fab_profile ? {fabProfile: a.fab_profile} : {})};
       if (a.panel_id != null || project.documents.some(d => d.kind === "panel")) return {...report(project, panelOf(project, a.panel_id ?? null), o), exists: true};
       // No panel yet: report the panel the default preset would make (nothing is added).
-      const board = a.document_id != null ? boardById(project, a.document_id) || fail("The project has no board layout " + a.document_id + ".") : boardsOf(project)[0];
-      const doc = create(project, {board: board?.id});
+      const doc = create(project, {board: a.document_id});
       doc.panel = applyPreset(doc.panel, a.preset || "mousebite-5mm-rails");
       return {...report(project, doc, o), panel_id: null, exists: false, note: "The project has no panel yet; this is what panel_setup with the " + doc.panel.preset + " preset would make. " + APPROX};
     }
@@ -983,12 +1014,12 @@ globalThis.WafflePanel = (() => {
     const panels = project.documents.filter(d => d.kind === "panel");
     let doc = a.panel_id != null ? panelOf(project, a.panel_id) : null, created = false;
     if (!doc) {
-      const board = a.document_id != null ? boardById(project, a.document_id) || fail("The project has no board layout " + a.document_id + ".") : boardsOf(project)[0];
-      doc = a.new === true ? null : panels.find(d => d.panel?.board === board?.id) || null;
-      if (!doc) { doc = create(project, {board: board?.id, name: a.name}); project.documents.push(doc); created = true; }
+      const board = selectBoard(project, a.document_id);
+      doc = a.new === true ? null : panels.find(d => d.panel?.board === board.id) || null;
+      if (!doc) { doc = create(project, {board: board.id, name: a.name}); project.documents.push(doc); created = true; }
     }
     let next = normalize(doc.panel);
-    if (a.document_id != null && !created) next.board = (boardById(project, a.document_id) || fail("The project has no board layout " + a.document_id + ".")).id;
+    if (a.document_id != null && !created) next.board = selectBoard(project, a.document_id).id;
     if (a.preset) next = applyPreset(next, a.preset);
     const q = a.params || {};
     for (const [k, key] of Object.entries(PARAM_KEYS)) if (q[k] !== undefined) next[key] = plain(q[k]) && plain(next[key]) && k !== "cells" ? {...next[key], ...q[k]} : q[k];
@@ -1075,6 +1106,8 @@ globalThis.WafflePanel = (() => {
       instances?.set(inst.instancePath[0], inst);
       for (const source of inst.board.items) {
         const item=occurrenceItem(source,inst,defs,projectedDefs);
+        // STEP needs unique occurrence IDs and the original key for variant lookups.
+        if (!options.canvas && item.kind === "part" && !source.link) item[A().partParameters.occurrenceSource] = source.id;
         records?.set(item.id,{item,owner:{kind:"item",documentId:inst.board.id,instancePath:inst.instancePath,id:source.id}});
         items.push(item);
       }
@@ -1164,17 +1197,25 @@ globalThis.WafflePanel = (() => {
     }
   }
   // STEP (or glTF) of the whole panel through step-export.js.
+  function stepInput(project, panel, options) {
+    const {doc, defs, layout:G} = flatten(project, panel, null, options);
+    requireSources(G.errors);
+    const documents = [...project.documents.filter(d => d.kind !== "panel"), doc];
+    return {project:{...project, library:[...defs.values()], documents}, doc};
+  }
   function step(project, ref, options = {}) {
     const S = globalThis.WaffleSTEP || fail("3D export (step-export.js) is not loaded.");
-    const doc = panelOf(project, ref), {doc:flat, defs} = flatten(project, doc, null, options);
-    const r = S.build({...project, library:[...defs.values()], documents: [...project.documents.filter(d => d.kind !== "panel"), flat]}, flat, options);
+    const {project:flat, doc} = stepInput(project, panelOf(project, ref), options);
+    const r = S.build(flat, doc, options);
     return {...r, name: r.name.replace(/^[^.]*/, baseName(doc.name))};
   }
 
   // ------------------------------------------------------------------ fab limits
-  function profileFor(project, doc, id) {
-    const FP = globalThis.WaffleFabProfiles, P = normalize(doc.panel), b = boardById(project, P.board);
-    const pid = id || P.fabProfile || b?.fabProfile?.id || "jlcpcb-2l";
+  function profileFor(project, doc, id, G) {
+    const FP = globalThis.WaffleFabProfiles, P = G?.params || normalize(doc.panel);
+    let board = G?.instances[0]?.board;
+    if (!G) visitCells(project, P, b => { board ||= b; });
+    const pid = id || P.fabProfile || board?.fabProfile?.id || "jlcpcb-2l";
     let prof = null;
     try { prof = FP?.get?.(pid) || null; } catch { prof = null; }
     const rules = {...GENERIC, ...(FP?.panelRules?.(prof || pid) || {})};
@@ -1289,12 +1330,12 @@ globalThis.WafflePanel = (() => {
   // ------------------------------------------------------------------ panel check
   function check(project, ref, options = {}) {
     const doc = panelOf(project, ref), defs = new Map((project.library || []).map(d => [d.id, d]));
-    const {rules, id: profileId, profile} = profileFor(project, doc, options.fabProfile);
     const G = layout(project, doc, defs, options), P = G.params, out = [];
+    const {rules, id: profileId, profile} = profileFor(project, doc, options.fabProfile, G);
     const add = (level, code, message, at) => out.push({level, code, message, ...(at ? {at: at.map(r4)} : {})});
     for (const w of G.warnings) add("warning", "board", w);
-    if (!G.instances.length) { add("error", "empty", "The panel has no boards."); return {items: out, profile: profileId, approximate: true, note: APPROX, size: [G.W, G.H]}; }
     for (const e of G.errors) add("error", e.code, e.message);
+    if (!G.instances.length) return {items: out, profile: profileId, approximate: true, note: APPROX, size: [G.W, G.H]};
     let blocked = G.errors.length > 0, modelOf = null;
     try { const r = boardProblems(project, G, options); modelOf = r.modelOf; for (const e of r.problems) add("error", e.code, e.message); blocked ||= r.problems.length > 0; }
     catch (e) { add("warning", "analyse", "The boards could not be analysed: " + e.message); blocked = true; }
@@ -1424,11 +1465,15 @@ globalThis.WafflePanel = (() => {
   }
   function orderNotes(project, ref, options = {}) {
     const Fo = F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.");
-    const docs = project.documents || [];
-    let doc = ref && typeof ref === "object" ? ref : docs.find(d => d.id === ref || d.name === ref) || (ref == null ? boardsOf(project)[0] : null);
-    if (!doc) fail("The project has no document " + ref + ".");
+    const doc = ref == null ? boardsOf(project)[0] : A().findDocument(project, ref);
+    if (!doc) fail(plain(ref) ? "Choose a document in this project." : "The project has no document " + ref + ".");
     let panel = null, board = doc;
-    if (doc.kind === "panel") { panel = doc; board = boardById(project, normalize(doc.panel).board) || fail("The panel's board is not in the project."); }
+    if (doc.kind === "panel") {
+      panel = doc;
+      const boards = sourceBoards(project, doc);
+      board = options.board == null ? boards[0] : selectBoard(project, options.board);
+      if (!boards.includes(board)) fail(board.name + " is not on the panel.");
+    }
     if (board.kind !== "pcb") fail("Choose a board layout or a panel.");
     const model = Fo.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined), f = facts(project, board, model);
     const FP = globalThis.WaffleFabProfiles, vendor = options.vendor || FP?.get?.(options.fabProfile || board.fabProfile?.id || "")?.vendor || "";
@@ -1482,20 +1527,23 @@ globalThis.WafflePanel = (() => {
     }
     return out;
   }
-  function panelBom(project, ref, report, board) {
+  function panelBom(project, ref, report, board, sourceRows) {
     const doc = panelOf(project, ref), G = layout(project, doc), warnings = [];
+    requireSources(G.errors);
     const mine = G.instances.filter(i => i.board.id === board.id).map(i => i.index);
     const others = [...new Set(G.instances.filter(i => i.board.id !== board.id).map(i => i.board.name))];
     if (others.length) warnings.push("The BOM covers " + board.name + " only; the panel also holds " + others.join(", ") + ".");
     const dc = report.columns.findIndex(c => c.key === "designator"), qc = report.columns.findIndex(c => c.key === "quantity");
-    if (dc < 0) { warnings.push("The BOM has no Designator column, so it cannot be matched to the panel pick and place file."); return warnings; }
-    for (const row of report.rows) {
-      const refs = expandRefs(row[dc]);
-      row[dc] = refs.flatMap(r => mine.map(k => r + "_" + k)).join(", ");
+    if (dc < 0) warnings.push("The BOM has no Designator column, so it cannot be matched to the panel pick and place file.");
+    for (const [i, row] of report.rows.entries()) {
+      const source = sourceRows?.[i], original = source?.refs || expandRefs(row[dc]);
+      const refs = original.flatMap(r => mine.map(k => r + "_" + k));
+      if (dc >= 0) row[dc] = refs.join(", ");
+      if (source) source.refs = refs;
       if (qc >= 0 && Number.isFinite(+row[qc]) && String(row[qc]).trim() !== "") row[qc] = +row[qc] * mine.length;
     }
     report.totalParts = (report.totalParts || 0) * mine.length;
-    warnings.push("Panel BOM: designators carry the instance suffix (_1 … _" + Math.max(...mine, 0) + ") to match the panel pick and place file.");
+    if (dc >= 0) warnings.push("Panel BOM: designators carry the instance suffix (_1 … _" + Math.max(...mine, 0) + ") to match the panel pick and place file.");
     return warnings;
   }
 
@@ -1514,7 +1562,8 @@ globalThis.WafflePanel = (() => {
   }
   function open(host, options = {}) {
     if (panelUI()) return panelUI().open(host, options);
-    return ui().then(U => U.open(host, options), e => host.info?.(e.message));
+    const current = WaffleProjectSession.capture(host, {document:true});
+    return ui().then(U => current() ? U.open(host, options) : null, e => current() && host.info?.(e.message));
   }
   // Properties panel while a panel is the active document (editor.js calls this synchronously).
   function inspect(node, host) {
@@ -1536,6 +1585,6 @@ globalThis.WafflePanel = (() => {
   }
   if (hasDOM()) install();
 
-  return Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, step,
-    check, orderNotes, facts, profileFor, open, inspect, panelOf, boardEdges, panelBoards: boardsOf, panelBom, expandRefs, routed, boardProblems});
+  return Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
+    check, orderNotes, facts, profileFor, open, inspect, panelOf, sourceBoards, boardEdges, panelBoards: boardsOf, panelBom, expandRefs, routed, boardProblems});
 })();

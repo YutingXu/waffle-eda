@@ -301,14 +301,38 @@ globalThis.WaffleMCADStep = (() => {
   }
 
   // ---------------------------------------------------------------- 3D view
-  const loaded = new Map(); // board doc id -> enclosure (with its meshes) in this session
+  // A saved enclosure can survive document replacement within its owning project.
+  // A standalone attachment without saved metadata belongs only to that document.
+  const loaded = new WeakMap();
+  const owner = doc => G.WaffleSignals?.projectOf(doc) || doc;
+  function attach(doc, enc) {
+    const key = owner(doc);
+    loaded.get(key)?.delete(doc.id);
+    loaded.delete(doc);
+    if (!enc) return;
+    const saved = !!G.WaffleMCAD.peek(doc)?.enclosure;
+    const scope = saved ? key : doc;
+    if (!loaded.has(scope)) loaded.set(scope, new Map());
+    loaded.get(scope).set(doc.id, {enc, saved});
+  }
+  function current(doc) {
+    if (!doc) return null;
+    const entry = loaded.get(doc)?.get(doc.id) || loaded.get(owner(doc))?.get(doc.id);
+    if (!entry) return null;
+    const {enc, saved} = entry;
+    const e = G.WaffleMCAD.peek(doc)?.enclosure;
+    if (!e) return saved ? null : enc;
+    if (e.digest && e.digest !== enc.digest) return null;
+    const offset = Array.isArray(e.offset) ? e.offset.map(v => +v || 0) : [0, 0, 0];
+    const rz = Number.isFinite(+e.rz) ? +e.rz : 0;
+    if (rz !== enc.rz || enc.offset.some((v, i) => v !== offset[i])) place(enc, {offset, rz});
+    return enc;
+  }
   function sceneParts(doc) {
-    const enc = doc && loaded.get(doc.id);
+    const enc = current(doc);
     if (!enc || enc.hidden) return [];
     const M = new Float32Array(enc.matrix);
     return enc.parts.map((g, i) => ({kind: "enclosure", name: enc.name + " " + (i + 1), color: [0.62, 0.66, 0.72], matrix: M, positions: g.positions, normals: g.normals, indices: g.indices}));
   }
-  function attach(doc, enc) { if (enc) loaded.set(doc.id, enc); else loaded.delete(doc.id); }
-  const current = doc => doc ? loaded.get(doc.id) || null : null;
   return Object.freeze({digest, enclosure, place, clearance, insideMesh, levels, faceLoops, section, derive, boardFromStep, sceneParts, attach, current, offsetPoly});
 })();

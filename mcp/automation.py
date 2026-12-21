@@ -1235,7 +1235,7 @@ class Automation:
               "overrides": release_overrides(include_git=True),
               "notes": {"type": "string", "maxLength": 4000, "description": "Release notes for RELEASE.md."},
               "board": {"type": "string", "maxLength": 256, "description": "PCB document ID; overrides the job set's board."},
-              "revision": {"type": "string", "maxLength": 80, "description": "Revision for the package name (default: project.revision, else the Revision parameter, else 1)."},
+              "revision": {"type": "string", "maxLength": 80, "description": "Package label for the working design (default: project.revision, else the Revision parameter, else 1). This never selects a saved revision."},
               "output_dir": OUTPUT, "date": DATE}, [needs("job", "definition")], "output")
         tool("list_releases", "List releases: the records saved in the project (made in Waffle's Release page) and the release packages under "
              "<project>-outputs/releases/ (from their release.json): name, date, revision, variant, job set, checks, overrides, git commit and file count." + UNTRUSTED_NOTE,
@@ -1630,7 +1630,7 @@ class Automation:
         if not packs or self.revisions_loaded == self.loaded and folder.revisions_read:
             return
         folder.revision_store(packs, assets)
-        self.runner().headless("adopt_revision_store", {"digest": self.server.digest}, modules=("revisions",))
+        self.runner().headless("adopt_revision_store", {"digest": self.server.digest}, modules=("revision-store",))
         self.revisions_loaded = self.loaded
 
     def js(self, op, args=None, body=None, modules=()):
@@ -1638,9 +1638,9 @@ class Automation:
         runner = self.runner()
         if self.calculation_documents and op in ("erc", "check", "waive", "waivers", "release_plan", "release_run", "list_notebook"):
             modules = (*modules, "calculations")
-        if (op == "render" and (args or {}).get("format") != "png" and (args or {}).get("style") != "assembly") or op in ("export_pdf", "kicad", "altium", "output_job_plan", "release_run"):
+        if (op == "render" and (args or {}).get("format") != "png" and (args or {}).get("style") != "assembly") or op in ("export_pdf", "kicad", "altium", "output_job_plan"):
             probe = ("notebook-output",)
-            if op in ("output_job_plan", "release_run"):
+            if op == "output_job_plan":
                 probe += ("output-jobs",)
             result, _ = runner.headless("notebook_output_modules", {"op": op, "args": args or {}},
                                         modules=probe, timeout=timeout, memory=memory)
@@ -2516,20 +2516,23 @@ class Automation:
                 manufacturing = result.get("gerber", False)
                 options["odbNeeded"] = result.get("odb", False)
                 translator_ids = result.get("translators")
-        # Export the exact active snapshot, including changes made by earlier pipeline steps.
-        state, snapshot = self.js("export")
+        # Resolve against the active snapshot, including changes made by earlier pipeline steps.
+        design_export, import_notes = translator in ("altium", "kicad", "eagle", "easyeda"), None
+        need_originals = translator in ("eagle", "easyeda")
+        # A saved job or a panel can use records from several different boards.
+        single = (translator is not None and not options.get("panelId") if manufacturing else
+                  design_export and options.get("scope") == "document" or translator == "altium-source-copy")
+        selector = options.get("documentId") if single else None
+        state, snapshot = self.js("export", {"documentId": selector, "kind": "pcb" if manufacturing else None})
+        document = state.get("documentId")
+        if document is not None:
+            options["documentId"] = document
         body = snapshot.encode("utf-8")
         del snapshot
         if self.pipeline is not None and self.server.folder and not self.loaded_models and export_needs_models(
                 "export_design", {"translator": translator, "options": options}):
             body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
-        design_export, import_notes = translator in ("altium", "kicad", "eagle", "easyeda"), None
-        need_originals = translator in ("eagle", "easyeda")
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
-            document = options.get("documentId") if options.get("scope") == "document" or translator == "altium-source-copy" else None
-            if manufacturing:
-                # A saved job can name a panel with several different source boards.
-                document = options.get("documentId") if translator and not options.get("panelId") else None
             proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)
             if proof["source_sha256"] != self.loaded[0]:
                 raise ToolError("The saved import data changed during export. Read again and retry.", "stale_source")
@@ -2735,7 +2738,7 @@ class Automation:
         payload = {"project": json.loads(data), "report": head["report"],
                    "provenance": provenance, "sources": files}
         body = base64.b64encode(json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("ascii"))
-        modules = ("folder-project-mcp", "format-2-models", "translator-provenance", "revisions")
+        modules = ("folder-project-mcp", "format-2-models", "translator-provenance", "revision-store")
         if any(d.get("pcbDrawing", {}).get("pourSignatures") or d.get("pcbDrawing", {}).get("sourceFill") is True
                for d in payload["project"]["documents"]):
             modules += ("polygon-pour",)
@@ -2933,15 +2936,17 @@ class Automation:
                         note="Nothing was written. Run with mode write (server started with --allow-write) to make the package.", file_revision=self.server.digest)
         if not self.allow_write:
             raise ValueError("Writing a release needs the server to run with --allow-write.")
-        if args["odbEnabled"]:
-            check, _ = self.js("notebook_output_modules", {"op":"release_run", "args":args}, modules=("notebook-output", "output-jobs"))
-            if check["odb"]:
-                modules = (*modules, "odb")
-                if self.server.folder:
-                    proof, provenance = self.server.folder.run("export_provenance", manufacturing=True)
-                    if proof["source_sha256"] != self.loaded[0]:
-                        raise ToolError("The saved import data changed during export.", "stale_source")
-                    args["provenance"] = json.loads(provenance)
+        check, _ = self.js("notebook_output_modules", {"op": "release_run", "args": args}, modules=("notebook-output", "output-jobs"))
+        modules = (*modules, *check["modules"])
+        if args["odbEnabled"] and check["odb"]:
+            modules = (*modules, "odb")
+        if self.server.folder and check["gerber"]:
+            proof, provenance = self.server.folder.run("export_provenance", manufacturing=True)
+            if proof["source_sha256"] != self.loaded[0]:
+                raise ToolError("The saved import data changed during export.", "stale_source")
+            args["provenance"] = json.loads(provenance)
+            if args["provenance"]:
+                modules = (*modules, "translator-precision", "translator-provenance")
         started = time.perf_counter()
         head, _ = self.js("release_run", args, modules=modules)
         folder = self.output_dir(a, "releases")
@@ -2979,6 +2984,7 @@ class Automation:
                 if not isinstance(data, dict) or data.get("format") != "atrium-release":
                     continue
                 on_disk.append({"path": str(entry), "name": data.get("name"), "date": data.get("date"), "revision": data.get("revision"),
+                                "board": data.get("board"), "panel": data.get("panel"), "variantId": (data.get("variant") or {}).get("id"),
                                 "variant": (data.get("variant") or {}).get("name"), "job": (data.get("job") or {}).get("name"), "ok": data.get("ok"),
                                 "git": data.get("git"), "overrides": data.get("overrides") or [], "files": len(data.get("files") or [])})
         on_disk = sorted(on_disk, key=lambda r: str(r.get("date") or ""))[-limit:]

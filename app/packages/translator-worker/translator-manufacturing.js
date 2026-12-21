@@ -21,16 +21,18 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     if (files[0].bytes.byteLength > limit) throw Error("The mechanical file exceeds the reader's size limit.");
     return files[0];
   }
-  function designFor(model, opt, kind = "pcb") {
+  function projectFor(model, opt) {
     // Restore source artwork metadata while retaining the rule inputs that
     // verified the native copper fill.
-    const project = G.WaffleTranslatorProvenance.toLegacy(model, opt.provenance, {keepSignals:true});
+    return G.WaffleTranslatorProvenance.toLegacy(model, opt.provenance, {keepSignals:true});
+  }
+  function designFor(model, opt, kind = "pcb") {
+    const project = projectFor(model, opt);
     return {project, doc:documentFor(project,opt,kind)};
   }
   function documentFor(project, opt, kind = "pcb") {
-    // By ID or name (the rule of the MCP document resolver), of the kind exported.
-    const id = kind === "panel" ? opt.panelId : opt.documentId, fits = project.documents.filter(d => d.kind === kind);
-    const doc = id == null ? fits[0] : fits.find(d => d.id === id) || fits.find(d => d.name === id) || fits.find(d => String(d.name).toLowerCase() === String(id).toLowerCase());
+    const id = kind === "panel" ? opt.panelId : opt.documentId;
+    const doc = id == null ? project.documents.find(d => d.kind === kind) : G.Waffle.findDocument(project, id, kind);
     const what = kind === "panel" ? "PCB panel" : "PCB layout";
     if (!doc) throw Error(id == null ? "Choose a " + what + " to export." : "The project has no " + what + " " + id + ". list_documents lists the documents with their IDs and kinds.");
     return doc;
@@ -141,7 +143,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   }
   function prepare(model, opt, sink, prepared) {
     const F = G.WaffleFabOutputs;
-    const {fm,trace,scope} = opt.panelId ? panelModel(model,opt,prepared) : boardModel(model,opt,prepared);
+    const {fm,trace,scope} = opt.panelId != null ? panelModel(model,opt,prepared) : boardModel(model,opt,prepared);
     const out = recorder(fm.doc, trace, sink);
     notes(sink, F.warnings(fm));
     return {F, fm, doc:fm.doc, project:fm.project, out, scope};
@@ -263,22 +265,19 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     return reference(files, mechanical);
   }
   function stepExport(id, model, opt, sink) {
-    let {project, doc} = designFor(model, opt);
-    project = G.WaffleVariants?.forOutput(project, opt.variant) || project;
-    doc = project.documents.find(d => d.id === doc.id);
+    const source = projectFor(model, opt);
+    let project = G.WaffleVariants?.forOutput(source, opt.variant) || source;
+    let doc = documentFor(project, opt);
     const o = {...opt, format:id, ...(opt.date != null && !opt.timestamp ? {timestamp:dateOf(opt.date).toISOString().slice(0, 19)} : {})};
-    if (opt.panelId) {
-      const panel = project.documents.find(d => d.id === opt.panelId && d.kind === "panel");
-      if (!panel) throw Error("Choose a valid panel document.");
-      const flat = G.WafflePanel.flatten(project, panel, null, o);
-      doc = flat.doc;
-      project = {...project, library:[...flat.defs.values()], documents:[...project.documents.filter(d => d.kind !== "panel"), doc]};
+    if (opt.panelId != null) {
+      const panel = documentFor(project, opt, "panel");
+      ({project, doc} = G.WafflePanel.stepInput(project, panel, o));
     }
     const holes = [];
     o.holeResult = (item, owner, hit, reason) => holes.push({item, owner, hit, reason});
     let mesh;
     o.meshResult = result => { mesh = result; };
-    const scene = G.WaffleSTEP.model(project, doc.id, o);
+    const scene = G.WaffleSTEP.model(project, doc, o);
     const r = G.WaffleSTEP.buildModel(scene, o);
     if (opt.panelId) r.name = r.name.replace(/^[^.]*/, G.WaffleFabOutputs.baseName(doc.name));
     notes(sink, r.notes);

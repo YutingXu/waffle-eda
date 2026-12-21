@@ -220,4 +220,35 @@ for (const mod of ["gerber-view.js", "gerber-diff.js", "gerber-overlay.js"]) {
 }
 assert.ok(sandbox.WaffleGerberViewer && sandbox.WaffleGerberDiff && sandbox.WaffleGerberOverlay, "CAM UI modules load cleanly without WaffleGerberParser");
 
-console.log("PASS gerber-viewer-mode unit tests: classification, archive sniffing, mirror/flip camera, drop routing, diff pairing, and load-order safety");
+require("../support/async-suite.cjs")(async () => {
+  // Suspend before mount. Replacement opens a copy with identical saved IDs.
+  const board = {id:"pcb",kind:"pcb"}, source = {id:"project",documents:[board]};
+  let active = source, selected = board, revision = 0, resume, opens = 0;
+  new Function("globalThis", fs.readFileSync(appFile("project-session.js"), "utf8"))(sandbox);
+  new Function("globalThis", fs.readFileSync(appFile("gerber-parse.js"), "utf8"))(sandbox);
+  sandbox.WaffleNavHost = {project:()=>active, doc:()=>selected, authoredRevision:()=>revision};
+  sandbox.WaffleLazy = {need:()=>new Promise(resolve=>{resume=resolve;})};
+  sandbox.WaffleDocViews = {open(){opens++;}};
+  const overlay = sandbox.WaffleGerberOverlay;
+  for (const open of [()=>sandbox.WaffleGerberViewer.open({fromPcb:true}), ()=>sandbox.WaffleGerberDiff.open({vsPcb:true})]) {
+    for (const change of ["none", "document", "revision", "same IDs"]) {
+      active=source; selected=board; opens=0;
+      const pending=open();
+      if (change==="document") selected={...board,id:"other"};
+      if (change==="revision") revision++;
+      if (change==="same IDs") { selected={...board}; active={...source,documents:[selected]}; }
+      resume();
+      await pending;
+      assert.equal(opens,change==="none"?1:0,change);
+    }
+  }
+  const entry=P.parseFile("Board.GTL",SAMPLE_GBR);
+  for (const change of [true,false]) {
+    active=source; selected=board;
+    const pending=overlay.loadRawFiles([entry]);
+    if (change) { selected={...board}; active={...source,documents:[selected]}; }
+    await pending;
+    assert.equal(overlay.state().active,!change,"parsing cannot reactivate a replaced project's overlay");
+  }
+  console.log("PASS gerber-viewer-mode: classification, archives, camera, routing, diff pairing, load order and delayed CAM launches");
+});

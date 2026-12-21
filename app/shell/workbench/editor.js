@@ -2251,7 +2251,10 @@
   }
   function workflow(a){
     const session=folder();
-    if(session&&FUI().workflow(session,a,()=>{if(folder()===session)workflow(a);},info))return;
+    if(session){
+      const current=PS.capture(navHost,{document:true});
+      if(FUI().workflow(session,a,()=>{if(current())workflow(a);},info))return;
+    }
     if(lazyRetry(a,"WaffleEditorWorkflows",()=>workflow(a)))return;
     pcbEdit?.beforeOutput?.(a);
     const selectBoard=()=>{
@@ -2260,19 +2263,21 @@
       if(!board){info("Open a board layout first.");return false;}
       selectDocument(board.id);return true;
     };
-    return globalThis.WaffleEditorWorkflows?.open(a,{selectBoard,info,context:()=>workflowContext(a),retry:name=>lazyRetry(a,name,()=>workflow(a))});
+    return globalThis.WaffleEditorWorkflows?.open(a,{selectBoard,info,context:live=>workflowContext(a,live),retry:name=>lazyRetry(a,name,()=>workflow(a))});
   }
-  function workflowContext(action){
+  function workflowContext(action,live=false){
     document.querySelectorAll(".project-tools[open]").forEach(e=>e.open=false);
     resetTools();syncTools();
     const session=folder(), apply=session&&(action==="eco"||action==="eco-reverse"||action.startsWith("annotate"))?(...args)=>FUI().atomicEdit(session,()=>edit(...args)):edit;
-    return {project,doc:doc(),defs,edit:apply,info,refresh,revision:()=>revision,folderProject:session,
+    // The Rules tab checks its original board even when another canvas is active.
+    const target=PS.command(navHost,{edit:apply,live,document:action!=="rules"&&action!=="import-rules"});
+    return {...target,refresh,revision:()=>revision,folderProject:session,
       exportBinaryCopy:WaffleIO.exportBinaryCopy,
       onBinaryCopySaved:saved=>{
         const at=typeof saved==="number"?saved:saved?.revision;
         const docId=typeof saved==="object"?saved?.documentId:doc()?.id;
         const durable=typeof saved==="object"?saved?.durable===true:!!globalThis.WaffleHost;
-        if(at!==revision || folder() || !durable)return;
+        if(!target.isCurrent() || at!==revision || session || !durable)return;
         const designDocs=project.documents.filter(d=>(d.kind==="schematic"||d.kind==="pcb")&&!A.pristineImportPlaceholder(d));
         if(designDocs.length!==1 || (docId && designDocs[0].id!==docId))return;
         dirtyState(false);
@@ -2281,7 +2286,8 @@
           fileSession.imported.exported=true;
           fileSession.imported.savedRevision=revision;
           importSessionChanged();
-          fileUI().then(ui=>fileSession?.imported?.current?.()&&ui?.retireDraft?.(fileSession.imported,navHost,revision)).catch(()=>{});
+          const imported=fileSession.imported;
+          fileUI().then(ui=>target.isCurrent()&&imported.current?.()&&ui?.retireDraft?.(imported,navHost,at)).catch(()=>{});
         }
       },
       connections:()=>view.boardConnectivity(doc(),defs),
@@ -2314,17 +2320,34 @@
     return run(feature,{project,doc:doc(),defs,edit,info,selection,pickPoint,
       select:ids=>{assignSelection(ids);inspect();syncTools();draw();}});
   }
-  // Feature modules load on first use (lazy.js). An action whose module is missing shows
-  // "Loading…" and runs once it arrives; repeats are ignored while it loads.
+  // Coalesce repeats only in the document that requested the action. A new
+  // request in another project can share the module load but owns its replay.
   const lazyWaiting=new Map();
-  // Lazy-dispatch audit: a handler whose module is not loaded yet (an action missing from
-  // lazy.js's map, or reached another way) awaits WaffleLazy.need and runs again, instead of
-  // reporting the feature unavailable. True when a load started.
+  function waitForAction(a,names,run,was){
+    if(lazyWaiting.get(a)?.())return true;
+    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true});
+    lazyWaiting.set(a,current);info("Loading…");
+    const loaded=L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names);
+    function take(){
+      if(lazyWaiting.get(a)!==current)return false;
+      lazyWaiting.delete(a);
+      const active=current();
+      if(loadingStatus())info(active&&was||"Ready");
+      if(a!=="view-3d")return active;
+      const open=active&&opening3D?.pane===activePane&&opening3D?.board===doc()&&viewportVisible;
+      cancel3DIntent();
+      return open;
+    }
+    loaded.then(()=>{
+      attachExtensions();
+      if(take()){run(a);syncChecks();}
+    },e=>{if(take())info(e.message);});
+    return true;
+  }
+  // A handler can also discover a missing dependency after the initial dispatch.
   function lazyRetry(a,name,run){
     const L=globalThis.WaffleLazy;if(!name||!L||globalThis[name]!=null||!L.modules?.().includes(name))return false;
-    if(lazyWaiting.has(a))return true;lazyWaiting.set(a,null);info("Loading…");
-    L.need(name).then(()=>{lazyWaiting.delete(a);if(loadingStatus())info("Ready");attachExtensions();run();syncChecks();},e=>{lazyWaiting.delete(a);info(e.message);});
-    return true;
+    return waitForAction(a,name,run);
   }
   // The fab preset for new projects (Get set up › Fab house, "start.fabPreset"), applied as the start page applies it to a blank project.
   async function newFab(p){const id=globalThis.WafflePref?.get("start.fabPreset","");if(!id)return null;try{const S=globalThis.WaffleStartPage||await globalThis.WaffleLazy.need("WaffleStartPage");return await S.withFab(p);}catch(e){info(e.message);return null;}}
@@ -2339,18 +2362,7 @@
     if(a==="view-3d"&&(!opening3D||opening3D.pane!==activePane||opening3D.board!==doc())){
       cancel3DIntent();opening3D={pane:activePane,board:doc(),release:editPipeline?.holdIdle(250)};
     }
-    if(lazyWaiting.has(a))return true;
-    const was=$("status")?.textContent,token={};
-    lazyWaiting.set(a,token);info("Loading…");
-    const loaded=L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names);
-    loaded.then(()=>{
-      if(lazyWaiting.get(a)!==token)return;
-      lazyWaiting.delete(a);if(loadingStatus())info(was||"Ready");attachExtensions();
-      if(a==="view-3d"){const open=opening3D?.pane===activePane&&opening3D?.board===doc()&&viewportVisible;cancel3DIntent();if(!open)return;}
-      run(a);
-      syncChecks();
-    },e=>{if(lazyWaiting.get(a)!==token)return;lazyWaiting.delete(a);if(a==="view-3d")cancel3DIntent();info(e.message);});
-    return true;
+    return waitForAction(a,names,run,loadingStatus()?null:$("status")?.textContent);
   }
   let extensionHost=null;
   function attachExtensions(){if(extensionHost&&globalThis.WaffleExtensions){const h=extensionHost;extensionHost=null;WaffleExtensions.attach(h);}}

@@ -84,7 +84,9 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
   // Rail and stage (docs/ui-library.md › Panels and list-detail): the fields in the rail, the live preview and the
   // token chips on the stage, the resolved summary in the footer status.
   async function openTitleBlockEditor(host, opts = {}) {
+    const current = WaffleProjectSession.capture(host, {document: true});
     const K = await kit(), DT = T(), DV = V(), D = DR();
+    if (!current()) return null;
     if (!K || !DT || !DV || !D) return null;
     const doc = host?.doc?.();
     if (!doc || doc.kind !== "drawing") {
@@ -248,7 +250,9 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
 
   // ------------------------------------------------------------------ Drawing templates dialog
   async function openTemplatesDialog(host) {
+    const current = WaffleProjectSession.capture(host, {document: true});
     const K = await kit(), DT = T(), D = DR();
+    if (!current()) return null;
     if (!K || !DT || !D) return null;
     const project = host?.project?.();
     if (!project) return null;
@@ -344,8 +348,9 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         const pick = host?.pickFile || globalThis.WaffleIO?.pickFile;
         if (!pick) { status("File picker is unavailable."); return; }
         try {
+          const scope = scopeSel.value;
           const f = await pick([".json", ".waffle-template.json"], {doc: targetDoc});
-          if (!f) return;
+          if (!f || !dialog.open || !current()) return;
           const limit = DT.MAX_TEMPLATE_BYTES || 512 * 1024;
           if (typeof f === "object" && typeof f.size === "number" && f.size > limit) {
             throw Error("Drawing template JSON exceeds the 512 KB size limit.");
@@ -357,13 +362,12 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
               : typeof f.text === "string"
                 ? f.text
                 : f.arrayBuffer ? new TextDecoder().decode(await f.arrayBuffer()) : "";
+          if (!dialog.open || !current() || scope !== scopeSel.value) return;
           const tpl = DT.importTemplateJSON(raw);
-          const scope = scopeSel.value === "user" ? "user" : "project";
           let saved = null;
           if (scope === "user") {
             saved = DT.saveTemplate(project, tpl, {scope: "user"});
           } else {
-            if (host.project() !== project) { dialog.close(); return; }
             if (!host.edit(() => { saved = DT.saveTemplate(project, tpl, {scope: "project"}); }, "Import drawing template")) return;
           }
           if (!saved?.id) return;

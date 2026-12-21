@@ -7,12 +7,12 @@
 // `project.outputJobs`.
 //
 // Job set (version 2; version 1 sets are read unchanged and produce the same files):
-//   {name, description?, board?: PCB document id (default: first layout),
+//   {name, description?, board?: PCB document id (default: first layout), panel?: panel document id,
 //    revision?: text for {rev} (default: project.revision, else the project/board "Revision" parameter, else "1"),
 //    folder: "{project}-{rev}-{date}"   output folder template ("" = none),
 //    zip: false, zipName?: "{folder}.zip", stopOnFailure: false,
 //    package: {mode: "folder"|"zip"|"vendor", vendor?: "JLCPCB"|"PCBWay"}   (v2; zip mirrors mode "zip"),
-//    variants?: "active" (default) | "base" | "all" | [variant names]       (v2; used by release.js),
+//    variants?: "active" (default) | "base" | "all" | [variant names or IDs], variantIds?: true for pinned IDs,
 //    gates?: {drc, erc, bom, variants, git: false to leave a pre-flight check out} (v2),
 //    from?: the preset a saved set was forked from (v2),
 //    outputs: [{id, kind, enabled, label?, folder?: sub-folder template, options: {...}}]}
@@ -169,6 +169,30 @@ globalThis.WaffleOutputJobs = (() => {
     }
     return undefined;
   }
+  function documentRef(key, ref) {
+    if (ref !== undefined && (!str(ref) || !ref.trim())) fail("The output job " + key + " must be a non-empty string.");
+    return ref;
+  }
+  // Older jobs stored both names and generated IDs as strings. A deleted UUID
+  // must never become a name. The kernel treats {id} as an exact reference.
+  function variantRef(ref, pinned = false) {
+    return str(ref) && (pinned || WaffleUUID.isV7(ref)) ? {id:ref} : ref;
+  }
+  function outputVariant(project, ref) {
+    const id = Waffle.variants.current(project, variantRef(ref))?.id ?? null;
+    if (id !== null && !globalThis.WaffleVariants) fail("Load assembly variants before generating this output.");
+    return id;
+  }
+  function packageVariant(project, ref, pinned = false) {
+    const selector = variantRef(ref, pinned);
+    if (selector == null || selector === "") return null;
+    if (str(selector)) {
+      // A legacy name must never select an unrelated imported ID with the same spelling.
+      if (selector.toLowerCase() === "base") return Waffle.variants.byName(project, selector);
+      return Waffle.variants.named(project, selector);
+    }
+    return Waffle.variants.current(project, selector);
+  }
   // A cleaned copy of a job set; throws on what cannot be repaired.
   function normalise(raw) {
     if (!plain(raw)) fail("An output job set must be an object.");
@@ -179,7 +203,8 @@ globalThis.WaffleOutputJobs = (() => {
     // Forward compatibility: a newer set keeps its version, and fields, gates and output fields this
     // build doesn't know are copied through unchanged (an edit in the release UI keeps them).
     const out = {name, version: Number.isInteger(raw.version) && raw.version > VERSION ? raw.version : VERSION, folder: str(raw.folder) ? raw.folder.slice(0, 200) : "{project}-{rev}-{date}", zip: raw.zip === true, outputs: []};
-    for (const k of ["description", "zipName", "revision", "board", "fabProfile", "panel"]) if (str(raw[k]) && raw[k].trim()) out[k] = raw[k].slice(0, k === "description" ? 1000 : 200);
+    for (const k of ["description", "zipName", "revision", "fabProfile"]) if (str(raw[k]) && raw[k].trim()) out[k] = raw[k].slice(0, k === "description" ? 1000 : 200);
+    for (const k of ["board", "panel"]) if (raw[k] !== undefined) out[k] = documentRef(k, raw[k]);
     if (raw.stopOnFailure === true) out.stopOnFailure = true;
     // v2: the package (folder, one zip, or a board house's upload layout) is the one place
     // that says where files go; `zip` stays in step so a v1 reader runs the set the same way.
@@ -187,7 +212,12 @@ globalThis.WaffleOutputJobs = (() => {
     out.zip = out.package.mode === "zip";
     if (str(raw.from) && raw.from.trim()) out.from = raw.from.slice(0, 80);
     if (raw.variants === "base" || raw.variants === "all") out.variants = raw.variants;
-    else if (Array.isArray(raw.variants)) { const v = [...new Set(raw.variants.filter(x => str(x) && x.trim()).map(x => x.slice(0, 80)))].slice(0, 64); if (v.length) out.variants = v; }
+    else if (Array.isArray(raw.variants)) {
+      if (!raw.variants.length || raw.variants.length > Waffle.variants.LIMIT.variants + 1 ||
+          raw.variants.some(x => x !== null && !str(x))) fail(name + ": choose assembly variants or the base design.");
+      out.variants = raw.variants.map(x => x === "" ? null : x);
+      if (raw.variantIds === true) out.variantIds = true;
+    } else if (raw.variants !== undefined && raw.variants !== "active") fail(name + ": choose assembly variants or the base design.");
     if (plain(raw.gates)) { const g = {}; for (const k of GATES) if (raw.gates[k] === false || (k === "placeholders" && raw.gates[k] === "block")) g[k] = raw.gates[k]; keepUnknown(g, raw.gates, GATES); if (Object.keys(g).length) out.gates = g; }
     const ids = new Set();
     for (const o of raw.outputs) {
@@ -196,6 +226,13 @@ globalThis.WaffleOutputJobs = (() => {
       while (ids.has(oid)) oid = id();
       ids.add(oid);
       const c = {id: oid, kind: o.kind, enabled: o.enabled !== false, options: plain(o.options) ? cleanValue(o.options, 0) : {}};
+      const variant = o.options?.variant;
+      if (variant === null || variant === "") c.options.variant = variant;
+      else if (variant !== undefined) {
+        const key = plain(variant) ? variant.id : variant;
+        if (!str(key) || !key.trim() || key.length > Waffle.variants.LIMIT.key) fail(name + ": invalid output variant.");
+        c.options.variant = plain(variant) ? {id:key} : key;
+      }
       // Release gates: failOver must be a whole number (numeric strings are coerced); empty or
       // null means report only. Anything else is an error, never a silently passing gate.
       if ((o.kind === "drc" || o.kind === "erc") && "failOver" in c.options) {
@@ -211,7 +248,7 @@ globalThis.WaffleOutputJobs = (() => {
     }
     return keepUnknown(out, raw, SET_KEYS);
   }
-  const SET_KEYS = ["name", "version", "folder", "zip", "outputs", "description", "zipName", "revision", "board", "fabProfile", "panel", "stopOnFailure", "package", "from", "variants", "gates"];
+  const SET_KEYS = ["name", "version", "folder", "zip", "outputs", "description", "zipName", "revision", "board", "fabProfile", "panel", "stopOnFailure", "package", "from", "variants", "variantIds", "gates"];
   const OUTPUT_KEYS = ["id", "kind", "enabled", "options", "label", "folder"];
   function keepUnknown(o, raw, known) {
     for (const k of Object.keys(raw)) if (!known.includes(k) && !Object.hasOwn(o, k) && k !== "__proto__") o[k] = JSON.parse(JSON.stringify(raw[k] ?? null));
@@ -247,6 +284,10 @@ globalThis.WaffleOutputJobs = (() => {
       if (!valid) fail("A PDF output needs a supported infinite sheet layout and a positive tile scale.");
     }
     const v = normalise(set);
+    // Legacy arrays name packages. Only the picker knows that an imported
+    // ID is intentional. Saving a job must not reinterpret a deleted name.
+    for (const {options} of v.outputs) if (str(options.variant) && Waffle.variants.find(project, {id:options.variant}))
+      options.variant = {id:options.variant};
     if (!Array.isArray(project.outputJobs)) project.outputJobs = [];
     const i = project.outputJobs.findIndex(j => same(j?.name, v.name));
     if (i >= 0) project.outputJobs[i] = v;
@@ -349,6 +390,7 @@ globalThis.WaffleOutputJobs = (() => {
   }
   const utf8 = s => globalThis.WaffleZip?.utf8 ? WaffleZip.utf8(s) : new TextEncoder().encode(s);
   const bytesOf = d => d instanceof Uint8Array ? d : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : utf8(String(d ?? ""));
+  const copyData = data => str(data) ? data : new Uint8Array(bytesOf(data));
 
   function sha256(input) {
     const data = bytesOf(input);
@@ -371,6 +413,61 @@ globalThis.WaffleOutputJobs = (() => {
     // An unapplied project can still have a variant pinned by a BOM view.
     if (!sameBoard || (options.variant !== undefined && project.variantApplied === undefined)) return B.collect(project, options);
     return ctx.pcbBOM ??= B.collect(project, options);
+  }
+  function bomInput(ctx, opt) {
+    const style = opt.style === "jlc" || opt.style === "pcbway" ? opt.style : "default";
+    // Explicit base still overrides a view when forOutput reused the original project.
+    const settings = {board: ctx.board?.id, variant: opt.variant};
+    if (opt.view) settings.view = opt.view;
+    if (opt.source) settings.source = opt.source;
+    else if (style !== "default") settings.source = "pcb";
+    const layout = {jlc: [["comment", "Comment"], ["designator", "Designator"], ["footprint", "Footprint"], ["supplierPn", "LCSC Part #"]],
+      pcbway: [["designator", "Designator"], ["quantity", "Qty"], ["manufacturer", "Manufacturer"], ["mpn", "Mfg Part #"], ["comment", "Description / Value"], ["footprint", "Package/Footprint"]]}[style];
+    if (layout) { settings.columns = layout.map(c => c[0]); settings.titleBlock = false; settings.showDnp = false; }
+    const merged = WaffleBOM.viewSettings(ctx.project, settings);
+    if (ctx.panel) merged.source ??= "pcb";
+    const collected = collectBOM(ctx, ctx.project, merged);
+    // The optional supplier column also participates in a saved view's text filter.
+    if (style === "jlc" && collected.params?.includes("JLC PART TYPE")) {
+      merged.columns = [...merged.columns, "p:JLC PART TYPE"];
+      layout.push(["p:JLC PART TYPE", "Basic/Extended Part"]);
+    }
+    if (ctx.date) merged.now = ctx.date.toISOString();
+    const {rows, report} = WaffleBOM.prepareReport(ctx.project, merged, collected);
+    const warnings = ctx.panel ? WafflePanel.panelBom(ctx.project, ctx.panel, report, ctx.board, rows) : [];
+    return {style, layout, collected, rows, report, warnings};
+  }
+  // Check each enabled BOM, including output-specific population and view overrides.
+  // Without a BOM file, keep the package-level completeness check and history.
+  function* releaseBOMs(project, set, variant, selected = selection(project, set)) {
+    const outputs = vendorFill(set).outputs.filter(o => o.kind === "bom" && o.enabled);
+    const ctx = {project, ...selected};
+    let last;
+    if (!outputs.length) outputs.push({options: {}});
+    for (const out of outputs) {
+      const options = {variant, ...out.options}, scoped = variantContext(ctx, options);
+      // CSV and Excel often share a view. Keep only the previous input for
+      // this check, while still reporting each output under its own label.
+      const {style, view, source, variant:choice} = options;
+      if (last?.scoped !== scoped || last.style !== style || last.view !== view || last.source !== source || last.choice !== choice)
+        last = {scoped, style, view, source, choice, input: bomInput(scoped, options)};
+      yield {...last.input, label: outputs.length > 1 ? out.label || out.id : ""};
+    }
+  }
+  // Keep the compact release record tied to the exact rows that were rendered.
+  function bomSnapshot(rows) {
+    const result = [];
+    for (const {refs, parts, dnp} of rows) {
+      // A saved view can group different parts by footprint alone. Never assign
+      // the first MPN to its neighbours. Panel refs are consecutive per part.
+      const first = parts[0], copies = refs.length / parts.length;
+      const record = (part, ids) => [ids.join(","), part.comment, part.footprint, part.mpn || "", dnp ? 1 : 0];
+      if (parts.every(p => p.comment === first.comment && p.footprint === first.footprint && p.mpn === first.mpn))
+        result.push(record(first, refs));
+      else parts.forEach((part, i) => result.push(record(part, refs.slice(i * copies, (i + 1) * copies))));
+      if (result.length > 2000) return null;
+    }
+    return result;
   }
   function preparation(ctx) {
     const F = need("WaffleFabOutputs", "Fabrication output (fab-outputs.js)");
@@ -489,25 +586,11 @@ globalThis.WaffleOutputJobs = (() => {
     }),
     bom(ctx, opt) {
       const B = need("WaffleBOM", "The bill of materials (bom.js)"), format = ["csv", "xlsx", "html"].includes(opt.format) ? opt.format : "csv";
-      const style = opt.style === "jlc" || opt.style === "pcbway" ? opt.style : "default";
-      const settings = {now: ctx.date.toISOString()};
-      if (opt.view) settings.view = opt.view;
-      const source = opt.source || (style !== "default" ? "pcb" : undefined);
-      if (source) settings.source = source;
-      if (source === "pcb") settings.board = ctx.board.id;
-      const LAYOUT = {jlc: [["comment", "Comment"], ["designator", "Designator"], ["footprint", "Footprint"], ["supplierPn", "LCSC Part #"]],
-        pcbway: [["designator", "Designator"], ["quantity", "Qty"], ["manufacturer", "Manufacturer"], ["mpn", "Mfg Part #"], ["comment", "Description / Value"], ["footprint", "Package/Footprint"]]}[style];
-      if (LAYOUT) { settings.columns = LAYOUT.map(c => c[0]); settings.titleBlock = false; settings.showDnp = false; }
-      const merged = B.viewSettings(ctx.project, settings), collected = collectBOM(ctx, ctx.project, merged);
-      // A supplier lookup (BOM › Optimise › Assign part numbers) records JLC Basic / Extended: add it as a column.
-      if (style === "jlc" && collected.params?.includes("JLC PART TYPE")) { merged.columns = [...merged.columns, "p:JLC PART TYPE"]; LAYOUT.push(["p:JLC PART TYPE", "Basic/Extended Part"]); }
-      const r = B.report(ctx.project, merged, collected);
-      const warnings = [];
+      const {style, layout, collected, report: r, rows, warnings} = bomInput(ctx, opt);
       for (const m of collected.mismatches) if (m.kind === "footprint")
         warnings.push(m.ref + " uses footprint " + m.schematic + " on the schematic and " + m.board + " on the PCB.");
-      if (ctx.panel) warnings.push(...need("WafflePanel", "Panelization (panel.js)").panelBom(ctx.project, ctx.panel, r, ctx.board));
-      if (LAYOUT) {
-        r.columns.forEach((c, i) => { c.label = LAYOUT[i]?.[1] ?? c.label; });
+      if (layout) {
+        r.columns.forEach((c, i) => { c.label = layout[i]?.[1] ?? c.label; });
         if (style === "jlc") {
           // fab-presets: designators joined by "," without spaces, as JLCPCB's sample BOM (R5,R6).
           for (const row of r.rows) if (typeof row[1] === "string") row[1] = row[1].replace(/,\s+/g, ",");
@@ -520,7 +603,7 @@ globalThis.WaffleOutputJobs = (() => {
       }
       const data = format === "xlsx" ? B.xlsx(r) : format === "html" ? B.html(r) : B.csv(r, {bom: style === "default"});
       const name = opt.name ? expand(opt.name, ctx.vars).replace(/\.(csv|xlsx|html)$/i, "") + "." + format : B.fileName(ctx.project.name, format);
-      return {files: [{name, data}], warnings, summary: r.lineCount + " lines, " + r.totalParts + " parts" + (opt.view ? " (view " + opt.view + ")" : "")};
+      return {files: [{name, data}], warnings, bom: bomSnapshot(rows), summary: r.lineCount + " lines, " + r.totalParts + " parts" + (opt.view ? " (view " + opt.view + ")" : "")};
     },
     step: translatedBy(stepFormat, (ctx, opt) => {
       const S = need("WaffleSTEP", "3D export (step-export.js)"), o = {format: stepFormat(opt), timestamp: ctx.date.toISOString().slice(0, 19)};
@@ -630,7 +713,7 @@ globalThis.WaffleOutputJobs = (() => {
     },
     notes(ctx, opt) {
       const PN = need("WafflePanel", "Order notes (panel.js)"), vendor = opt.vendor || (ctx.fabProfile && layout(ctx.fabProfile)?.vendor) || "";
-      const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
+      const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {board: ctx.board.id, date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
       const name = expand(opt.name || layout(vendor)?.orderNotes || "{stem}-Order-Notes.txt", ctx.vars);
       return {files: [{name, data: r.text}], warnings: [], summary: r.facts.layers + " layers, min track " + (r.facts.minTrack ?? "n/a") + " mm" + (ctx.panel ? ", panel " + ctx.panel.name : "")};
     },
@@ -690,26 +773,29 @@ globalThis.WaffleOutputJobs = (() => {
   }
 
   // ---------------------------------------------------------------- runner
+  // A panel has one primary board for board-specific outputs, but every occupied
+  // source must be checked and settled. The panel owner decides which cells count.
+  function selection(project, set, opts = {}) {
+    documentRef("board", set.board);
+    documentRef("panel", opts.panel ?? set.panel);
+    return Waffle.boardSelection(project, set, globalThis.WafflePanel?.sourceBoards, opts);
+  }
+  function revisionOf(project, set = {}, opts = {}, board = selection(project, set, opts).board) {
+    const param = o => o?.parameters && (o.parameters.Revision ?? o.parameters.REVISION ?? o.parameters.Rev);
+    return String(opts.revision ?? set.revision ?? globalThis.WaffleRevisionRecord.working(project)?.letter.trim() ?? param(project) ?? param(board) ?? "1");
+  }
   function context(project, set, opts) {
-    if (!project || !Array.isArray(project.documents)) fail("Open a project first.");
-    const boards = project.documents.filter(d => d.kind === "pcb");
-    const panelRef = opts.panel ?? set.panel, panel = panelRef ? project.documents.find(d => d.kind === "panel" && (d.id === panelRef || d.name === panelRef)) || fail("The project has no panel " + panelRef + ".") : null;
-    const board = set.board ? boards.find(d => d.id === set.board) : panel ? boards.find(d => d.id === panel.panel?.board) || boards[0] : boards[0];
-    if (set.board && !board) fail("The job set's board " + set.board + " is not in the project.");
+    const selected = selection(project, set, opts), {board, panel} = selected;
     const date = opts.date instanceof Date ? opts.date : opts.date ? new Date(opts.date) : new Date();
     if (!Number.isFinite(date.getTime())) fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z.");
-    const param = o => o?.parameters && (o.parameters.Revision ?? o.parameters.REVISION ?? o.parameters.Rev);
-    // project.revision is the hook for board revisions (another module may manage it); the
-    // Revision parameter is the v1 source.
-    const hook = v => str(v) && v.trim() ? v.trim() : plain(v) && str(v.letter) && v.letter.trim() ? v.letter.trim() : null;
-    const rev = String(opts.revision ?? set.revision ?? hook(project.revision) ?? param(project) ?? param(board) ?? "1");
+    const rev = revisionOf(project, set, opts, board);
     const vars = {project: project.name || "Project", board: board?.name || "Board", rev, date: dateText(date), time: pad2(date.getHours()) + pad2(date.getMinutes()), job: set.name};
     // The fab dialog's file stem (fab-outputs.js defaultStem): project name slugified, + board when there are several.
     const F = globalThis.WaffleFabOutputs;
     vars.stem = F?.defaultStem && board ? F.defaultStem(project, board) : vars.board;
     vars.folder = joinPath(expand(set.folder, vars));
     if (panel) vars.panel = panel.name;
-    return {project, board, boards, panel, fabProfile: set.fabProfile || null, date, vars, connections: null,
+    return {project, ...selected, fabProfile: set.fabProfile || null, date, vars, connections: null,
       calculationSnapshot: opts.calculationSnapshot, preparePDF: opts.preparePDF, pdfProviders: opts.pdfProviders, signal: opts.signal,
       odbEnabled:odbAvailable(opts), provenance:opts.provenance,
 
@@ -738,11 +824,11 @@ globalThis.WaffleOutputJobs = (() => {
   }
   // The DFM gate checks the mask and legend films selected by each Gerber
   // output. Use the runner's board selection and the writer's option defaults.
-  function gerberMaskContext(project, set) {
+  function gerberMaskContext(project, set, opts = {}) {
     const resolved = vendorFill(set), selected = resolved.outputs.filter(out => out.enabled !== false && out.kind === "gerber");
     if (!selected.length) return null;
-    const ctx = context(project, resolved, {});
-    return ctx.board && {board: ctx.board, panel: ctx.panel, multiple: selected.length > 1, settle: () => gerberMaskPolicies(ctx, selected)};
+    const ctx = context(project, resolved, opts);
+    return ctx.board && {board: ctx.board, panel: ctx.panel, sourceBoards: ctx.sourceBoards, multiple: selected.length > 1, settle: () => gerberMaskPolicies(ctx, selected)};
   }
   function gerberMaskPolicies(ctx, selected) {
     const F = need("WaffleFabOutputs", "Fabrication output (fab-outputs.js)");
@@ -762,6 +848,9 @@ globalThis.WaffleOutputJobs = (() => {
   }
   function begin(project, ref, opts) {
     const set = vendorFill(resolve(project, ref, opts)), ctx = context(project, set, opts);
+    // Keep exact references until execution. Direct and worker outputs then share a scalar ID.
+    for (const {enabled, options} of set.outputs) if (enabled && options.variant !== undefined)
+      options.variant = outputVariant(project, options.variant);
     // README steps run last wherever they sit, so the manifest lists every file.
     const steps = set.outputs.map(out => ({out, label: out.label || KINDS[out.kind]?.label || out.kind})).sort((a, b) => (a.out.kind === "readme") - (b.out.kind === "readme"));
     return {set, ctx, steps, entries: [], report: {job: set.name, preset: !!set.preset, board: ctx.board?.name || null, board_id: ctx.board?.id || null, panel: ctx.panel?.name || null, date: ctx.date.toISOString(),
@@ -770,9 +859,11 @@ globalThis.WaffleOutputJobs = (() => {
   function settleStep(run, step, res, ms, err) {
     const {out, label} = step, kind = KINDS[out.kind];
     const row = {id: out.id, kind: out.kind, label, status: "ok", files: [], warnings: [], summary: "", message: "", ms};
+    if (out.enabled && out.options.variant !== undefined) row.variantId = out.options.variant;
     if (err) { row.status = "error"; row.message = err.message || String(err); }
     else {
       row.status = res.status || (res.warnings?.length ? "warning" : "ok");
+      if (out.kind === "bom" && res.bom !== undefined) (run.boms ??= new Map()).set(out.id, res.bom);
       if (res.translationReports?.length) row.translationReports = res.translationReports;
       row.warnings = res.warnings || []; row.summary = res.summary || ""; row.message = res.message || "";
       const sub = out.folder != null ? expand(out.folder, run.ctx.vars) : kind?.folder || "";
@@ -792,16 +883,21 @@ globalThis.WaffleOutputJobs = (() => {
   // base design) runs it on that variant; without it outputs follow the project's active variant.
   function variantContext(ctx, opt) {
     const V = globalThis.WaffleVariants;
-    if (!V || opt.variant === undefined) return ctx;
-    const key = opt.variant == null ? "" : String(opt.variant);
+    if (opt.variant === undefined) return ctx;
+    const key = outputVariant(ctx.project, opt.variant);
+    if (!V) return ctx;
     if (!ctx.variantContexts) ctx.variantContexts = new Map();
     if (!ctx.variantContexts.has(key)) {
-      const project = V.forOutput(ctx.project, opt.variant);
-      ctx.variantContexts.set(key, project === ctx.project ? ctx : {...ctx, project, board: ctx.board && project.documents.find(d => d.id === ctx.board.id),
-        boards: project.documents.filter(d => d.kind === "pcb"), pcbBOM:null, preparation:null, connections:null, variantContexts:null});
+      const project = V.forOutput(ctx.project, key);
+      ctx.variantContexts.set(key, project === ctx.project ? ctx : {...ctx, project,
+        ...selection(project, {board:ctx.board?.id, panel:ctx.panel?.id}),
+        pcbBOM:null, preparation:null, connections:null, variantContexts:null});
     }
     const scoped = ctx.variantContexts.get(key);
-    if (scoped !== ctx) Object.assign(scoped, {date:ctx.date, panel:ctx.panel, provenance:ctx.provenance});
+    if (scoped !== ctx) {
+      if (scoped.panel?.id !== ctx.panel?.id) Object.assign(scoped, selection(scoped.project, {board:ctx.board?.id, panel:ctx.panel?.id}));
+      Object.assign(scoped, {date:ctx.date, provenance:ctx.provenance});
+    }
     return scoped;
   }
   // One step: generator result, or {pending} for asynchronous outputs.
@@ -857,7 +953,7 @@ globalThis.WaffleOutputJobs = (() => {
       files = [{name, data}];
     }
     report.ms = Math.round(Date.now() - started);
-    return {files: opts.files === false ? files.map(f => ({name: f.name})) : files, report};
+    return {files: opts.files === false ? files.map(f => ({name: f.name})) : files, report, ...(run.boms ? {boms: run.boms} : {})};
   }
   function run(project, ref, opts = {}) {
     const started = Date.now(), r = begin(project, ref, opts);
@@ -882,10 +978,16 @@ globalThis.WaffleOutputJobs = (() => {
   async function settle(project, ref, opts = {}, progress) {
     const P = globalThis.WafflePolygonPour;
     if (!P?.settle) return null;
-    const set=resolve(project,ref,opts), ctx=context(project,set,opts), {board}=ctx;
-    if (!board || !set.outputs.some(o=>o.enabled!==false&&COPPER_KINDS.has(o.kind)&&(o.kind!=="odb"||ctx.odbEnabled))) return null;
-    return P.settle(board, new Map((project.library || []).map(d => [d.id, d])), {project, signal: opts.signal,
-      onProgress: p => progress?.({phase: "pours", done: p.done, total: p.total, label: "Copper pours"})});
+    const set = resolve(project, ref, opts);
+    if (!set.outputs.some(o => o.enabled && COPPER_KINDS.has(o.kind) && (o.kind !== "odb" || odbAvailable(opts)))) return null;
+    const {sourceBoards} = selection(project, set, opts);
+    const defs = new Map((project.library || []).map(d => [d.id, d]));
+    let result = null;
+    for (const board of sourceBoards) {
+      result = await P.settle(board, defs, {project, signal: opts.signal,
+        onProgress: p => progress?.({phase: "pours", done: p.done, total: p.total, label: "Copper pours"})});
+    }
+    return result;
   }
   async function runAsync(project, ref, opts = {}, progress) {
     if (opts.settle !== false) await settle(project, ref, opts, progress);
@@ -909,7 +1011,8 @@ globalThis.WaffleOutputJobs = (() => {
         else if (p.readme) row = settleStep(r, step, manifest(r, step.out), Date.now() - t0);
         else { row = settleStep(r, step, p.res.pending ? await p.res.pending : p.res, Date.now() - t0); if (p.cached) row.cached = true; }
       } catch (e) { row = settleStep(r, step, null, Date.now() - t0, e); }
-      progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "done", row, files: r.entries.filter(e => e.output === step.out.id).map(e => ({name: e.path, data: e.data}))});
+      progress?.({index: i, total, label: step.label, kind: step.out.kind, id: step.out.id, phase: "done", row: Waffle.clone(row),
+        files: r.entries.filter(e => e.output === step.out.id).map(e => ({name: e.path, data: copyData(e.data)}))});
     }
     if (opts.signal?.aborted) r.report.ok = false;
     return finish(r, opts, started);
@@ -980,13 +1083,14 @@ globalThis.WaffleOutputJobs = (() => {
   globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["packages/query/design-query-worker-modules.js", "packages/fab-outputs/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool", "WaffleUIKit"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
   async function open(ctx, options) {
     const UI = globalThis.WaffleReleaseUI || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleReleaseUI") : null);
+    if (ctx?.isCurrent?.() === false) return null;
     if (!UI) { ctx?.info?.("The Release page is not available in this build."); return null; }
     return UI.open(ctx, options);
   }
 
-  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
+  return Object.freeze({VERSION, KINDS, ORDER, GROUPS, GATES, VENDORS, odbAvailable, variantRef, packageVariant, copyData, groupOf, defaultsOf, normalise, migrate, packageOf, list, find, save, remove, presets, resolve,
     expand, joinPath, safe, dateText, sha256, utf8, bytesOf,
     run:(project,ref,opts={})=>measuredBuild(opts,()=>run(project,ref,opts)),
     runAsync:(project,ref,opts={},progress)=>measuredBuild(opts,()=>runAsync(project,ref,opts,progress)),
-    settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});
+    selection, revisionOf, releaseBOMs, bomSnapshot, settle, session, translatedOutput, translatorNeeds, describe, layout, open, gerberMaskContext});
 })();

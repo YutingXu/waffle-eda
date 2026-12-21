@@ -72,7 +72,9 @@ globalThis.WaffleEditorWorkflows = (() => {
       info("This feature is unavailable in this build.");return;
     }
     if(boardActions.has(a) && !selectBoard())return;
-    mod.open(context());
+    // These tools refresh their targets from currentProject() on undo.
+    const live=!!shapeTab || a==="eco" || a==="eco-reverse" || a==="bom";
+    mod.open(context(live));
   }
   return {open,checkDRC,importStackup,importRules};
 })();

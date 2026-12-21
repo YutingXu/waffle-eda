@@ -5,7 +5,7 @@
 // and a new keep-out) and accepted, so the board then matches MCAD; the reject flow and the IDX
 // response; incremental SendChanges; the identity map surviving save and load.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const m of ["model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "fab-outputs", "step-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+require("../support/app-source-paths.cjs").need("WaffleMCAD", "WafflePCBEdit");
 require("./mcad-board.js");
 const X = WaffleXML, MC = WaffleMCAD, I = WaffleIDX, A = Waffle;
 // An instant, not local wall time: the header writes UTC, so a zone-less string would move with the host's TZ.
@@ -20,13 +20,186 @@ const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m ? m + ": " : "")
   assert.deepEqual(I.validate(r.text), [], "and so does the parsed text");
   const golden = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/baseline.idx"), "utf8");
   assert.equal(r.text, golden, "IDX baseline golden (tests/fixtures/mcad/baseline.idx)");
-  assert.equal(I.baseline(mcadBoard(), mcadBoard().documents[0], {date: DATE}).text, r.text, "byte-stable for the same design");
+  const copy = mcadBoard();
+  assert.equal(I.baseline(copy, copy.documents[0], {date: DATE}).text, r.text, "byte-stable for the same design");
   assert.equal(r.stats.parts, 3); assert.equal(r.stats.holes, 3, "two free holes and the connector's non-plated peg"); assert.equal(r.stats.keepouts, 2);
   for (const t of ["BOARD_OUTLINE", "COMPONENT", "HOLE_PLATED", "HOLE_NON_PLATED", "KEEPOUT_AREA_COMPONENT", "KEEPOUT_AREA_ROUTE", "EDMDProcessInstructionSendInformation", "EDMDArc", "UNIT_MM", "REFDES", "LOCKED"])
     assert.ok(r.text.includes(t), t);
   assert.equal(d.mcad.baseline.seq, 1, "the baseline is recorded on the board");
   // Reading our own file proposes nothing.
   assert.deepEqual(MC.compare(p, d, I.read(r.text)), []);
+}
+
+// IDX deltas describe the assembly that was sent, independent of subsequent UI selection.
+{
+  const p = mcadBoard(), d = p.documents[0], other = mcadBoard().documents[0];
+  p.variants = [{id: "lite", name: "Lean", parts: {pR1: {fitted: false}}}];
+  p.activeVariant = "lite";
+  const unchanged = {added: 0, changed: 0, removed: 0};
+  assert.throws(() => I.baseline(p, other), /PCB layout/);
+  assert.equal(other.mcad, undefined);
+  assert.throws(() => WaffleSTEP.model(p, other), /PCB layout/);
+  const base = I.baseline(p, d, {variant: null});
+  assert.equal(base.stats.parts, 3);
+  assert.equal(d.mcad.baseline.variant, null);
+  assert.deepEqual(MC.status(p, d).changes_since_baseline, unchanged);
+  assert.throws(() => I.changes(p, d, {variant: "Lean"}), /IDX baseline/);
+  const incoming = I.read(base.text);
+  incoming.parts.find(x => x.ref === "R1").x += 1;
+  const {proposals} = MC.receive(p, d, incoming);
+  assert.deepEqual(proposals.map(q => q.kind), ["place"]);
+  MC.accept(p, d, proposals[0].id);
+  assert.deepEqual(MC.status(p, d).changes_since_baseline, unchanged);
+  assert.equal(I.changes(p, d).stats.removed, 0);
+  delete d.mcad.baseline.variant;
+  assert.equal(MC.status(p, d).board.parts, 3, "legacy baseline describes the base design");
+  assert.equal(I.baseline(p, d, {variant: "Lean"}).stats.parts, 2);
+  assert.equal(d.mcad.baseline.variant, "lite");
+  const applied = WaffleVariants.apply(p, "lite");
+  assert.equal(MC.status(applied, applied.documents[0]).board.parts, 2);
+  delete p.activeVariant;
+  p.variants[0].name = "Renamed";
+  const saved = require("../support/native-cad.cjs").nativeRoundTrip(p), board = saved.documents[0];
+  assert.equal(board.mcad.baseline.variant, "lite");
+  assert.deepEqual(MC.status(saved, board).changes_since_baseline, unchanged);
+  assert.equal(MC.status(saved, board, {variant: "Renamed"}).board.parts, 2);
+  assert.throws(() => MC.status(saved, board, {variant: null}), /IDX baseline/);
+  assert.throws(() => MC.changesSince(board, MC.snapshot(saved, board)), /IDX baseline/);
+  require("../../mcp/mcad.js");
+  const context = {project: () => saved, board: MC.pcbOf};
+  const op = (name, args) => WaffleMCADHeadless.headless(name, args, context);
+  assert.deepEqual(op("mcad_status", {}).changes_since_baseline, unchanged);
+  assert.equal(op("mcad_export", {kind: "changes", record: false})[0].stats.added, 0);
+  assert.equal(I.changes(saved, board).stats.added, 0);
+  saved.variants = [{id: "replacement", name: "lite", parts: {}}];
+  assert.throws(() => I.changes(saved, board), /new baseline/);
+  assert.equal(I.baseline(saved, board).stats.parts, 3);
+}
+
+// A legacy export could include an unfitted part. Never send that as an ECAD deletion.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  I.baseline(p, d);
+  delete d.mcad.baseline.variant;
+  d.items[0].dnp = true;
+  assert.throws(() => I.changes(p, d), /new baseline/);
+  assert.throws(() => MC.status(p, d), /new baseline/);
+  assert.equal(d.mcad.baseline.seq, 1);
+  assert.equal(I.baseline(p, d).stats.parts, 2);
+  assert.equal(I.changes(p, d).stats.removed, 0);
+  delete d.mcad.baseline.variant;
+  d.items.splice(1, 1);
+  assert.equal(I.changes(p, d).stats.removed, 1, "a genuine board deletion still exports");
+}
+
+// Decisions and previews must not cross board or assembly ownership.
+{
+  const p = mcadBoard(), d = p.documents[0], other = mcadBoard();
+  p.variants = [{id: "lite", name: "Lean", parts: {pR1: {fitted: false}}}];
+  const incoming = I.read(I.baseline(p, d).text);
+  incoming.parts.find(x => x.ref === "R1").x += 1;
+  const {proposals: [move]} = MC.receive(p, d, incoming);
+  for (const decide of [MC.accept, MC.reject]) assert.throws(() => decide(other, d, move.id), /PCB layout/);
+  assert.throws(() => MC.apply(other, other.documents[0], move), /belong/);
+  assert.equal(move.status, "pending");
+  I.baseline(p, d, {variant: "lite"});
+  const saved = require("../support/native-cad.cjs").nativeRoundTrip(p), board = saved.documents[0];
+  assert.equal(MC.preview(saved, board).errors.length, 1);
+  assert.throws(() => MC.accept(saved, board, move.id), /assembly variant/);
+  assert.equal(board.items.find(x => x.ref === "R1").x, 10);
+  assert.equal(MC.find(board, move.id).status, "pending");
+  MC.reject(saved, board, move.id);
+  assert.equal(MC.find(board, move.id).status, "rejected");
+  assert.throws(() => MC.apply(saved, board, MC.find(board, move.id)), /already rejected/);
+  const named = I.read(I.baseline(saved, board, {variant: "lite"}).text);
+  named.parts.find(x => x.ref === "U1").x += 1;
+  const {proposals: [next]} = MC.receive(saved, board, named);
+  assert.equal(MC.preview(saved, board).errors.length, 0);
+  WaffleVariants.setParts(saved, "lite", ["pU1"], {fitted: false});
+  assert.throws(() => MC.accept(saved, board, next.id), /assembly variant/);
+}
+
+// Accepting a placement must not acknowledge unrelated changes to the same object.
+for (const edit of ["alternate", "height", "idf"]) {
+  const p = mcadBoard(), d = p.documents[0];
+  p.variants = [{id: "v", name: "Assembly", parts: {}}];
+  p.activeVariant = "v";
+  const base = I.baseline(p, d);
+  const idf = edit === "idf" && WaffleIDF.write(p, d);
+  const incoming = idf ? WaffleIDF.read(idf.emn.text, idf.emp.text) : I.read(base.text);
+  incoming.parts.find(x => x.ref === "R1").x += 1;
+  const {proposals: [move]} = MC.receive(p, d, incoming);
+  if (edit === "alternate") WaffleVariants.setParts(p, "v", ["pR1"], {alternate: {def: "qfn"}});
+  if (edit === "height") p.library.find(x => x.id === "res").footprint.height = 2;
+  MC.accept(p, d, move.id);
+  const sent = I.changes(p, d);
+  assert.equal(sent.stats.changed, 1, edit);
+  const part = I.read(sent.text).parts.find(x => x.ref === "R1");
+  assert.equal(part.x, 11);
+  assert.equal(part.height, edit === "alternate" ? 0.9 : edit === "height" ? 2 : 0.5);
+  assert.equal(I.changes(p, d).stats.changed, 0);
+}
+
+{
+  const p = mcadBoard(), d = p.documents[0];
+  const incoming = I.read(mcadEdit(I.baseline(p, d).text));
+  const outline = MC.receive(p, d, incoming).proposals.find(x => x.kind === "outline");
+  d.mcad.constraints = {maxHeightTop: 3};
+  MC.accept(p, d, outline.id);
+  const sent = I.changes(p, d);
+  assert.equal(sent.stats.changed, 1);
+  assert.match(sent.text, /MAX_COMPONENT_HEIGHT_TOP/);
+}
+
+// Different package bodies can share a name, height and value. Check both
+// the delta and the case where a pending placement is accepted first.
+for (const accept of [false, true]) {
+  const p = mcadBoard(), d = p.documents[0], alt = p.library.find(x => x.id === "qfn");
+  Object.assign(alt.footprint, {name: "R0603", height: 0.5});
+  p.variants = [{id: "v", name: "Assembly", parts: {}}];
+  p.activeVariant = "v";
+  const incoming = I.read(I.baseline(p, d).text);
+  incoming.parts.find(x => x.ref === "R1").x += 1;
+  const {proposals: [move]} = MC.receive(p, d, incoming);
+  WaffleVariants.setParts(p, "v", ["pR1"], {alternate: {def: "qfn", value: "10k"}});
+  if (accept) MC.accept(p, d, move.id);
+  const sent = I.changes(p, d);
+  assert.equal(sent.stats.changed, 1);
+  const part = I.read(sent.text).parts.find(x => x.ref === "R1");
+  assert.equal(part.x, accept ? 11 : 10);
+  assert.equal(part.height, 0.5);
+  assert.equal(I.changes(p, d).stats.changed, 0);
+  alt.footprint.shapes[0].points[0][0] -= 1;
+  assert.equal(I.changes(p, d).stats.changed, 2, "both placements use the edited body");
+}
+
+// An older placement hash omits the fitted body. Upgrade it on the first
+// changes export. Repeated occurrences share the same outline within that export.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  d.items.push({...d.items[0], id: "pR2", ref: "R2", x: 15});
+  I.baseline(p, d);
+  delete d.mcad.baseline.variant;
+  d.mcad.baseline.objects.pR1 = "6b8d3620"; // R1 in the original baseline fixture
+  let snap;
+  assert.equal(I.changes(p, d, {snapshotResult: x => { snap = x; }}).stats.changed, 1);
+  assert.equal(snap.index.get("pR1").body, snap.index.get("pR2").body);
+  assert.equal(I.changes(p, d).stats.changed, 0);
+}
+
+// A dirty object needs one resend even if restored to its original coordinates.
+{
+  const p = mcadBoard(), d = p.documents[0], part = d.items.find(x => x.ref === "R1");
+  const incoming = I.read(I.baseline(p, d).text);
+  incoming.parts.find(x => x.ref === "R1").x += 1;
+  part.x += 2;
+  const {proposals: [move]} = MC.receive(p, d, incoming);
+  MC.accept(p, d, move.id);
+  assert.deepEqual(MC.compare(p, d, incoming), []);
+  part.x = 10;
+  const sent = I.changes(p, d);
+  assert.equal(I.read(sent.text).parts.find(x => x.ref === "R1").x, 10);
+  assert.equal(I.changes(p, d).stats.changed, 0);
 }
 
 // ---- the safe reader -----------------------------------------------------------------------------

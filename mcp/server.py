@@ -931,10 +931,18 @@ class Server:
         return hits[0]
 
     def _pick_doc(self, docs, document_id, *, require_pcb=False):
+        # Match Waffle.findDocument on manifest rows before loading a scoped design.
         if document_id is not None:
-            hit = (next((d for d in docs if d["id"] == document_id), None)
-                   or next((d for d in docs if d.get("name") == document_id), None)
-                   or next((d for d in docs if str(d.get("name", "")).casefold() == str(document_id).casefold()), None))
+            hit = next((d for d in docs if d["id"] == document_id), None)
+            if hit is None and isinstance(document_id, str) and document_id:
+                key = document_id.lower()
+                matches = [d for d in docs if (d.get("name") or "").lower() == key]
+                if require_pcb:
+                    matches = [d for d in matches if d["kind"] == "pcb"] or matches
+                matches = [d for d in matches if d["name"] == document_id] or matches
+                if len(matches) > 1:
+                    raise ToolError("Ambiguous document name " + document_id[:200] + ". Use a document ID.", "invalid_arguments")
+                hit = matches[0] if matches else None
             if hit is None:
                 raise ToolError("The project has no document " + str(document_id)[:200] + ". list_documents lists the documents with their IDs.", "not_found")
         else:

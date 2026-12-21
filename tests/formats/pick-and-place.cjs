@@ -871,6 +871,23 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.equal(j1_1.rotation, 90, "base rule J1:+90 matches panel instance J1_1");
   assert.equal(j1_2.rotation, 180, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
   assert.equal(P.matchPattern("J1_1", "J1_2", "ref"), false, "instance-specific rule J1_1 does not match J1_2");
+
+  // The board's J1_2 and the second occurrence of J1 share a spelling.
+  board.items.push({...board.items[0], id: "j2", ref: "J1_2", y: 12});
+  assert.equal(P.matchPattern("J1", "J1_2", "ref"), true, "string matcher retains legacy panel fallback");
+  board.pickAndPlace = {overrides: [{match: "ref", pattern: "J1", offset: 35, centroid: "origin"}]};
+  const standalone = P.computePlacements(F.analyse(proj, board)).placements;
+  assert.deepEqual(standalone.map(r => [r.ref, r.rotationOffset, r.centroidInfo.mode]),
+    [["J1", 35, "origin"], ["J1_2", 0, "pad-bbox"]]);
+
+  board.pickAndPlace = {overrides: [{match: "ref", pattern: "J1_2", offset: 35, centroid: "pad-area"}]};
+  const overlap = WafflePanel.analyse(proj, panelDoc);
+  const rows = options => P.computePlacements(overlap, options).placements
+    .map(r => [r.ref, r.rotationOffset, r.centroidInfo.mode]);
+  const source = [["J1_2_1", 35, "pad-area"], ["J1_2_2", -35, "pad-area"]];
+  assert.deepEqual(rows(), [["J1_1", 0, "pad-bbox"], ["J1_2", 0, "pad-bbox"], ...source]);
+  assert.deepEqual(rows({rotationOverrides: [{match: "ref", pattern: "j1_2", offset: 90, centroid: "origin"}]}),
+    [["J1_1", 0, "pad-bbox"], ["J1_2", -90, "origin"], ...source]);
 }
 
 // ---- 11. Regression tests: F.build inheriting project.pickAndPlace & README ---
@@ -1250,8 +1267,9 @@ require("../support/async-suite.cjs")(async () => {
     const dom = require("../support/builder-dom.cjs").install();
     if (!dom) console.log("SKIP 15a: linkedom is not installed");
     else try {
-      const lazy = globalThis.WaffleLazy;
-      globalThis.WaffleLazy = {...lazy, need: async name => name === "WaffleTranslatorClient"
+      const {appFile} = require("../support/app-source-paths.cjs"), lazy = globalThis.WaffleLazy;
+      require(appFile("resolved-geometry.js"));
+      globalThis.WaffleLazy = {...lazy, needsRuleQuery: require(appFile("rule-scope-demand.js")), need: async name => name === "WaffleTranslatorClient"
         ? {export: async (_kind, _p, o) => ({files: [{name: o.fileName || "out.csv", text: "ok"}]})} : lazy.need(name)};
       let rev = 1;
       const exported = [];
