@@ -6,6 +6,10 @@
 globalThis.WaffleMacrosUI = (() => {
   const G = globalThis, B = G.WaffleButter, U = G.WaffleIntelUI, K = G.WaffleUIKit;
   const host = () => G.WaffleNavHost;
+  const ownerOfPanel = () => {
+    const current = G.WaffleProjectSession.capture(host()), workspace = host().fileSession?.();
+    return () => current() && host().fileSession?.() === workspace && B.state("macros").enabled;
+  };
   const P = "butter.macros.";
   const apply = (id, args = {}) => G.WaffleButterEditor.apply(P + id, args);
   const read = async (id, args = {}) => (await B.run(P + id, args, {mode:"read"})).result;
@@ -57,17 +61,22 @@ globalThis.WaffleMacrosUI = (() => {
   async function toggleRecording() {
     try {
       if (recording.status === "recording") return stopRecording();
+      const current = ownerOfPanel();
       await apply("record-start");
+      if (!current()) return;
       outcome = null; lastDraft = null;
       U.refreshRecording();
       host().info("Recording. Use commands as usual, then choose Stop.");
     } catch (error) { host().info(error.message); }
   }
   async function stopRecording() {
+    const current = ownerOfPanel();
     const {result} = await apply("record-stop");
+    if (!current()) return;
     lastDraft = result;
     U.refreshRecording();
     await open();
+    if (!current()) return;
     if (result.steps.length) edit({format:"waffle-macro", version:1, name:"Recorded macro", alias:"recorded-" + (Date.now() % 1000),
       parameters:[], steps:result.steps}, {draft:true, full:result.full});
     else render();
@@ -212,6 +221,7 @@ globalThis.WaffleMacrosUI = (() => {
     try {
       const record = G.WaffleMacros.record(m, true);
       const {result} = await apply("save", {macro:record});
+      if (editing !== e) return;
       editing = null; lastDraft = null;
       outcome = K.notice({tone:"success", text:"Saved " + result.macro.name + ". Run it from the / palette as " + result.macro.alias + "."});
     } catch (error) {
@@ -222,11 +232,13 @@ globalThis.WaffleMacrosUI = (() => {
     render();
   }
   async function remove(m) {
+    const current = ownerOfPanel();
     const d = G.WaffleShell.dialog({title:"Delete " + m.name + "?", body:[K.el("p", null, "Its alias and shortcut stop working in this workspace.")],
-      actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", variant:"danger", run:async () => { await apply("remove", {id:m.id}); }}]});
-    if (await d.done === "Delete") { outcome = null; render(); }
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", variant:"danger", run:async () => { if (current()) await apply("remove", {id:m.id}); }}]});
+    if (await d.done === "Delete" && current()) { outcome = null; render(); }
   }
   async function importRecord() {
+    const current = ownerOfPanel();
     // The box is the dialog's whole answer, so it has no caption; the parse error sits under it.
     const text = K.el("textarea", "ui-field");
     text.rows = 8; text.setAttribute("aria-label", "Macro record"); text.placeholder = '{"format":"waffle-macro","version":1,…}';
@@ -242,7 +254,7 @@ globalThis.WaffleMacrosUI = (() => {
           return false;
         }
       }}]});
-    if (await d.done === "Open in editor") { await open(); edit(record, {imported:true}); }
+    if (await d.done === "Open in editor" && current()) { await open(); if (current()) edit(record, {imported:true}); }
   }
 
   // ------------------------------------------------------------------ replay
@@ -276,16 +288,20 @@ globalThis.WaffleMacrosUI = (() => {
     });
   }
   async function run(m, {stepwise = false} = {}) {
+    const h = host(), current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
+    const owner = ownerOfPanel();
     const values = await parameters(m);
-    if (!values) return;
+    if (!values || !owner() || !current()) return;
     if (stepwise) return runStepwise(m, values);
-    const h = host(), project = h.project(), revision = h.revision();
+    const project = h.project(), revision = h.revision();
     outcome = K.statusLine("Planning " + m.name + "…", {busy:true}); render();
-    let receipt;
+    let receipt, appliedRevision;
     try { receipt = await B.run(P + "run", {id:m.id, parameters:values}, {mode:"proposal"}); }
-    catch (error) { outcome = K.notice({tone:"danger", title:"Not run.", text:error.message}); render(); return; }
-    const r = receipt.result, failed = r.status === "failed";
+    catch (error) { if (!owner()) return; outcome = K.notice({tone:"danger", title:"Not run.", text:error.message}); render(); return; }
+    if (!owner()) return;
     outcome = null; render();
+    if (!current()) return;
+    const r = receipt.result, failed = r.status === "failed";
     const proposal = receipt.proposal;
     const review = await U.review({title:"Run " + m.name,
       source:"Macro " + m.alias + " · " + h.doc().name + " · revision " + revision,
@@ -295,18 +311,20 @@ globalThis.WaffleMacrosUI = (() => {
       note:r.selected ? "Ends with " + r.selection.length + " objects selected." : undefined,
       applyLabel:proposal ? undefined : r.selected ? "Select" : "Done",
       apply:async () => {
-        if (h.revision() !== revision) throw Object.assign(Error("The design changed after this preview. Run the macro again."), {code:"stale_source"});
+        if (!owner() || !current()) throw Object.assign(Error("The design changed after this preview. Run the macro again."), {code:"stale_source"});
         const count = proposal ? U.applyOps(project, proposal, m.name) : 1;
-        if (r.selected && count) { if (r.documentId !== h.currentId()) await h.selectDocument(r.documentId); h.select(r.selection); }
+        appliedRevision = h.revision();
+        if (r.selected && count) await G.WaffleMacros.reveal(h, r);
         return count;
       }});
+    if (!owner()) return;
     const slot = K.el("div");
-    if (review.status === "applied" && proposal) { U.receipt(slot, {count:proposal.ops.length, revision:h.revision()}); outcome = slot; }
+    if (review.status === "applied" && proposal) { U.receipt(slot, {count:proposal.ops.length, revision:appliedRevision}); outcome = slot; }
     else if (failed) outcome = K.notice({tone:"danger", title:"Stopped at step " + (r.stoppedAt + 1) + ".", text:(r.steps.at(-1)?.message ?? "") + " Nothing changed."});
     render();
   }
   async function runStepwise(m, values) {
-    const h = host();
+    const h = host(), owner = ownerOfPanel();
     let index = 0;
     const result = await G.WaffleMacros.runStepwise({id:m.id, parameters:values}, {approve:async preview => {
       const step = preview.result.steps[0];
@@ -316,18 +334,21 @@ globalThis.WaffleMacrosUI = (() => {
         steps:items, rows:() => G.WaffleProposal.inspect(preview.proposal, h.project()), applyLabel:"Apply step", apply:async () => 1});
       return o.status === "applied";
     }});
+    if (!owner()) return;
     const label = {completed:"Completed.", cancelled:"Stopped at step " + (index + 1) + ".", failed:"Failed at step " + ((result.stoppedAt ?? index) + 1) + "."}[result.status];
     const text = result.applied ? result.applied + (result.applied === 1 ? " step stays applied" : " steps stay applied") +
       (result.status === "completed" ? "." : ". Edit › Undo reverts them one at a time.") : "Nothing changed.";
     outcome = K.notice({tone:result.status === "completed" ? "success" : result.status === "failed" ? "danger" : "warning", title:label,
       text:(result.error?.message ? result.error.message + " " : "") + text});
-    if (result.selected) h.select(result.selection);
+    if (result.selected) await G.WaffleMacros.reveal(h, result);
     render();
   }
 
   // ------------------------------------------------------------------ export
   async function exportMacro(m) {
+    const current = ownerOfPanel();
     const plan = (await B.run(P + "export", {id:m.id}, {mode:"plan"})).result;
+    if (!current()) return;
     const words = {"read:project":"Read the project", "ui:command":"Add a command", "propose:edits":"Propose edits for review"};
     const perms = K.chips(plan.permissions.map(p => K.badge(words[p] ?? p)), "Permissions");
     const message = K.el("div");
@@ -336,11 +357,12 @@ globalThis.WaffleMacrosUI = (() => {
     // Focus starts on Cancel, as before the builder: Enter there cancels rather than exports.
     actions:[{label:"Cancel", role:"dismiss", focus:true}, {label:"Export…", role:"primary", run:async () => {
       try {
+        if (!current()) return;
         const receipt = await apply("export", {id:m.id});
         if (receipt.saved === false) { message.replaceChildren(K.notice({text:"Not saved."})); return false; }
       } catch (error) { message.replaceChildren(K.notice({tone:"danger", text:error.message})); return false; }
     }}]});
-    if (await d.done === "Export…") { outcome = K.notice({tone:"success", text:"Exported " + plan.name + ". Install it from Extensions in any workspace."}); render(); }
+    if (await d.done === "Export…" && current()) { outcome = K.notice({tone:"success", text:"Exported " + plan.name + ". Install it from Extensions in any workspace."}); render(); }
   }
 
   // ------------------------------------------------------------------ panel
@@ -348,7 +370,7 @@ globalThis.WaffleMacrosUI = (() => {
     if (!panel?.open) return;
     const version = ++render.version;
     const nodes = editing ? renderEditor() : await renderCatalogue();
-    if (version !== render.version) return;
+    if (!panel?.open || version !== render.version) return;
     panel.body.replaceChildren(...nodes);
   }
   render.version = 0;
@@ -358,14 +380,18 @@ globalThis.WaffleMacrosUI = (() => {
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     recordButton = K.button(recording.status === "recording" ? "Stop" : "Record", {variant:"quiet", size:"sm", run:toggleRecording, pressed:recording.status === "recording"});
     panel.actions.append(recordButton);
-    host().on?.("replace", () => { editing = null; outcome = K.statusLine("Showing the macros of this workspace."); workspaceName = host().project().name; render(); });
+    host().on?.("replace", () => { editing = null; lastDraft = null; outcome = K.statusLine("Showing the macros of this workspace."); workspaceName = host().project().name; render(); });
   }
   async function open() {
     if (!panel) build();
+    const current = ownerOfPanel();
     workspaceName = host().project().name;
     panel.show();
     await G.WaffleLazy.need("WaffleProposal");
-    await read("record-status").then(recordingChanged);
+    if (!current()) return;
+    const status = await read("record-status");
+    if (!current()) return;
+    recordingChanged(status);
     await render();
     return panel;
   }

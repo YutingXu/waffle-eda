@@ -250,6 +250,22 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await dialog.getByRole("button", {name: "Propose revision…"}).click();
     const draft = page.getByRole("dialog", {name: "Propose a component revision"});
     await draft.getByLabel("Project component").selectOption("add:group-probe");
+    // The component can change while a previous group write still holds the queue.
+    await page.evaluate(() => {
+      const group = WaffleGroupLocal.libraries()[0];
+      const wait = new Promise(resolve => { window.resumeGroup = resolve; });
+      WaffleGroupLocal.edit(group, () => wait);
+    });
+    await draft.getByRole("button", {name: "Submit proposal"}).click();
+    await page.evaluate(() => {
+      const H = WaffleNavHost;
+      H.edit(() => { H.project().library.find(d => d.id === "group-probe").value = "Changed"; });
+      resumeGroup();
+    });
+    await draft.getByText(/project component changed/).waitFor();
+    await draft.getByRole("button", {name: "Cancel"}).click();
+    await dialog.getByRole("button", {name: "Propose revision…"}).click();
+    await draft.getByLabel("Project component").selectOption("add:group-probe");
     await draft.getByLabel("Lifecycle after approval").selectOption("released");
     await draft.getByLabel("Change summary").fill("Propose fixture symbol and footprint");
     await draft.getByRole("button", {name: "Submit proposal"}).click();
@@ -424,6 +440,60 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     }, sourceInfo.ref.library);
     assert.equal(heads.pending, 0); assert.equal(heads.head.parents.length, 2);
     await page.keyboard.press("Escape"); await dialog.waitFor({state: "hidden"});
+    // Joining an offer waits on the local writer. An ended channel must never
+    // rebind and announce the offered library to the next live session.
+    for (const ended of [false, true]) {
+      const session = await page.evaluateHandle(async () => {
+        const live = globalThis.WaffleCollabLive, messages = [], info = WaffleGroupLocal.libraries()[0];
+        let bind, handlers, close, resume, pending;
+        const bound = new Promise(resolve => { bind = resolve; });
+        const closed = new Promise(resolve => { close = resolve; });
+        globalThis.WaffleCollabLive = {session: () => ({t: true}), bindGroupLibrary(h) {
+          handlers = h;
+          bind();
+          return {send: msg => messages.push(msg.op), close() {}};
+        }};
+        const d = await WaffleGroupLibraryUI.dialog({currentProject: WaffleNavHost.project}, info.id, {onClose: close});
+        return {
+          async offer() {
+            await bound;
+            await handlers.receive({op: "offer", library: {id: info.id, name: info.name}}, "peer");
+            return "Join " + info.name;
+          },
+          block() {
+            const blocked = new Promise(resolve => { resume = resolve; });
+            pending = WaffleGroupLocal.edit(info, () => blocked);
+          },
+          async finish(end) {
+            if (end) handlers.ended();
+            resume();
+            await pending;
+            // A later write on the same queue runs after Join's async continuation.
+            await WaffleGroupLocal.edit(info, () => {});
+            return messages.includes("offer");
+          },
+          async cleanup() {
+            resume?.();
+            handlers?.ended();
+            d.close();
+            await closed;
+            globalThis.WaffleCollabLive = live;
+          }
+        };
+      });
+      try {
+        await dialog.getByRole("button", {name: "Find groups in session"}).click();
+        const name = await session.evaluate(s => s.offer());
+        const join = dialog.getByRole("button", {name, exact: true});
+        await join.waitFor({state: "visible"});
+        await session.evaluate(s => s.block());
+        await join.click();
+        assert.equal(await session.evaluate((s, end) => s.finish(end), ended), !ended);
+      } finally {
+        await session.evaluate(s => s.cleanup());
+        await session.dispose();
+      }
+    }
     await restartIdentity(browser, url);
     await namingConventions(browser, url, {theme, capture});
     assert.deepEqual(errors, []);

@@ -248,7 +248,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
   }
   // A folder open is one leave-project transaction (shell/project-io-staging/leave-project.js): asked first, asked again before the
-  // host adopts the folder and once more before the editor does, committed with the adoption. fromSave: a Save
+  // host and editor adopt the folder together, committed with the adoption. fromSave: a Save
   // reopening its own project from the folder it just wrote, the same project ("save-reopen"), so nobody is asked.
   async function open(folder, ctx, options = {}) {
     const H = folder.host || globalThis.WaffleHost;
@@ -342,17 +342,41 @@ globalThis.WaffleFolderProjectUI = (() => {
         await H.folderClose?.({grant:folder.grant});
         return false;
       }
-      // The native adopt moves the host to the new folder and cannot be undone, so the leave's last prompt is
-      // above it; only a programmatic stop is checked across its round trip.
-      if (!leave.current() || current && !current()) {
+      // macOS and Linux retire the previous grant during folderAdopt. Hold the
+      // approved state only for the handoff, never while reading or prompting.
+      let checkRecovery;
+      const previous = ctx.session();
+      const ready = leave.current() && (!current || current());
+      const release = ready && H === globalThis.WaffleHost ? editor.beginFolderAdoption?.(leave) : undefined;
+      if (!ready || release === null) {
         outcome = "cancelled";
         throw Error(t("import_save.folder.changed_before_open"));
       }
-      if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
-      if (!leave.current() || current && !current()) {
-        outcome = "cancelled";
-        throw Error(t("import_save.folder.changed_before_open"));
+      try {
+        if (release) previous?.setParked?.(true);
+        const unchanged = WaffleProjectSession.capture(editor, {revision:true});
+        if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
+        // After native adoption cancellation cannot restore the previous grant.
+        if (!unchanged() || !leave.current() || !release && current && !current()) {
+          outcome = "cancelled";
+          throw Error(t("import_save.folder.changed_before_open"));
+        }
+        checkRecovery = publish(editor);
+      } finally {
+        release?.();
+        if (release && previous && previous === ctx.session()) previous.setParked?.(false);
       }
+      finishOpening(checkRecovery);
+      outcome = "completed";
+      return true;
+    } catch (error) {
+      if (signal?.aborted || error?.name === "AbortError" || error?.code === "cancelled" || error?.code === "stale_target") outcome = "cancelled";
+      off?.(); subscribed?.();
+      await session?.close();
+      throw error;
+    } finally { timing?.end(outcome); }
+
+    function publish(editor) {
       off = U.onAuthored((records, dir, project, action, restored) => {
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
         const changes = ownerChanges(records, dir, project);
@@ -415,6 +439,10 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (session.dirty) ctx.dirty(true);
       fileSession = editor.fileSession();
       leave.commit();
+      return checkRecovery;
+    }
+
+    function finishOpening(checkRecovery) {
       timing?.ready();
       // A folder opened by Finder can be occluded from its first frame. WebKit suppresses rAF
       // there. Its explicit Open still needs a single recovery check before the user edits it.
@@ -441,14 +469,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         try { if (ctx.session() === session) await archive.checkSidecars({host:ctx.host(),refs:session.importIndexes(),lease}); }
         finally { await lease.release(); }
       })().catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
-      outcome = "completed";
-      return true;
-    } catch (error) {
-      if (signal?.aborted || error?.name === "AbortError" || error?.code === "cancelled" || error?.code === "stale_target") outcome = "cancelled";
-      off?.(); subscribed?.();
-      await session?.close();
-      throw error;
-    } finally { timing?.end(outcome); }
+    }
   }
   function present(session, id) {
     if (!session || session.activeId !== id || session.hasPresented(id)) return;

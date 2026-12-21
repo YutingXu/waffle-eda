@@ -141,6 +141,7 @@ globalThis.WaffleToolSurface = (() => {
     if (!spec || typeof spec.id !== "string" || !spec.id || typeof spec.build !== "function") {
       throw Error("WaffleShell.openTool requires { id, build }.");
     }
+    if (spec.isCurrent?.() === false) return null;
     const H = G.WaffleNavHost;
     // Multi-document tools (ECO, Panelize) forward from detached Mirror windows to the Writer.
     if (spec.requiresWriter && G.WaffleProjectWindowClient?.isMirror?.()) {
@@ -162,7 +163,7 @@ globalThis.WaffleToolSurface = (() => {
     // new spec and stays where it is hosted.
     const existing = openTools.get(spec.id);
     if (existing) {
-      const reused = typeof existing.spec.onReuse === "function" ? existing.spec.onReuse(existing.ctx, spec.args) : undefined;
+      const reused = existing.spec.isCurrent?.() !== false && existing.spec.onReuse?.(existing.ctx, spec.args);
       if (reused === false) existing.rebuild(spec);
       existing.handle.reveal();
       return existing.handle;
@@ -173,7 +174,9 @@ globalThis.WaffleToolSurface = (() => {
     let closed = false;
     let lastWindowTitle = "";
     let footerHidden = null;
-    let offDoc = null, offReplace = null, building = false, closeAfterBuild = false;
+    let building = false, closeAfterBuild = false;
+    const offs = [];
+    const unwatch = () => { for (const off of offs.splice(0)) off?.(); };
     const savedSlot = spec.rememberPosition !== false ? D?.toolSlot?.(spec.id) : null;
     const initialHost = savedSlot?.where === "window" ? (spec.defaultHost || "float") : (savedSlot?.where || spec.defaultHost || "float");
     let lastHostState = {host: initialHost, tabbed: false, width: savedSlot?.w || spec.defaultSize?.w || 480};
@@ -321,8 +324,7 @@ globalThis.WaffleToolSurface = (() => {
         if (closed) return;
         closed = true;
         openTools.delete(spec.id);
-        offDoc?.();
-        offReplace?.();
+        unwatch();
         sizeObserver?.disconnect();
         sizeObserver = null;
         // Focus inside a tool that goes away would land on <body>, where no shortcut reaches the editor.
@@ -370,8 +372,7 @@ globalThis.WaffleToolSurface = (() => {
     function failBuild(err) {
       closed = true;
       openTools.delete(spec.id);
-      offDoc?.();
-      offReplace?.();
+      unwatch();
       try { spec.onClose?.(); } catch (e) { G.console?.error?.(e); }
       throw err;
     }
@@ -414,13 +415,18 @@ globalThis.WaffleToolSurface = (() => {
 
     syncTitle();
     // The window title names the project and the document; neither changes on an ordinary edit.
-    offDoc = H?.on?.("document", syncTitle);
+    offs.push(H?.on?.("document", syncTitle));
+    // Switching drafts is an edit and can preserve every board ID. A tool bound
+    // to the previous draft must release its preview and command before reuse.
+    if (spec.isCurrent) offs.push(H?.on?.("change", () => {
+      if (spec.isCurrent?.() === false) handle.close();
+    }));
     // Another project replaced this one: every open tool was built for the old design, so it
     // closes. Undo, redo and branch switches keep the project (sameProject) and only retitle.
-    offReplace = H?.on?.("replace", detail => {
-      if (detail?.sameProject || spec.keepOnProjectReplace === true) syncTitle();
+    offs.push(H?.on?.("replace", detail => {
+      if (spec.keepOnProjectReplace === true || detail?.sameProject && spec.isCurrent?.() !== false) syncTitle();
       else handle.close();
-    });
+    }));
 
     D.registerTool({
       id: spec.id,

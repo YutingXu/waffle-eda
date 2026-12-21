@@ -69,6 +69,7 @@ globalThis.WaffleLeaveProject = (() => {
   function editor(dialog, {name, state, save, reveal}) {
     const id = "editor:" + ++editors;
     let dirty = false, typing = null;
+    const attached = () => dialog.open && dialog.isConnected;
     const unsaved = () => !!typing?.isConnected || state() != null;
     const notify = () => G.WaffleNavHost.syncHostDirty();
     function sync() {
@@ -81,7 +82,12 @@ globalThis.WaffleLeaveProject = (() => {
       const asked = state();
       if (asked == null || answers.get(id) === asked) return true;
       reveal?.();
-      return G.WaffleLazy.need("WaffleDocTabs").then(T => T.askSave(name())).then(async choice => {
+      // Saving another project can temporarily detach this tab while the question is open.
+      return G.WaffleLazy.need("WaffleDocTabs").then(T => attached() && T.askSave(name())).then(async choice => {
+        if (!attached()) return false;
+        // Discard covers only the draft shown. Ask again for newer work, even
+        // when the caller closes this editor directly without a transaction.
+        if (state() !== asked) return choice === "discard" && settle(answers);
         if (choice === "save") return await save() !== false;
         if (choice !== "discard") return false;
         answers.set(id, asked);
@@ -99,7 +105,7 @@ globalThis.WaffleLeaveProject = (() => {
     dialog.requestClose = tryClose;
     dialog.unsaved = unsaved;
     if (reveal) {
-      const live = t => !t.sameProject && !t.inactive && dialog.open && dialog.isConnected;
+      const live = t => !t.sameProject && !t.inactive && attached();
       const off = register(id, {order: "tabs", label: name,
         unsaved: t => live(t) && unsaved(), ask: t => !live(t) || settle(t.answers)});
       // A text field may write its value only on blur, after the native quit request.
@@ -133,6 +139,8 @@ globalThis.WaffleLeaveProject = (() => {
   async function saveForClose(host, session) {
     if (!session || session.disposed) return false;
     const owner = host.activeSession(), away = session !== owner;
+    const {project, projectEpoch, imported} = session;
+    const active = () => host.activeSession() === session && !session.disposed && session.projectEpoch === projectEpoch;
     const resume = away ? G.WaffleDocViews?.parkForClose() : null;
     let saved = false;
     try {
@@ -140,12 +148,13 @@ globalThis.WaffleLeaveProject = (() => {
         // No other draft may be discarded by the temporary project switch.
         const held = holding(host, {reason: "activate", settled: true});
         if (held) { host.info("Finish editing " + held + " before saving " + session.name + "."); return false; }
-        if (!await host.activateProject(session.id) || host.activeSession() !== session) return false;
+        if (!await host.activateProject(session.id) || !active() ||
+            session.project !== project || session.imported !== imported) return false;
       }
-      saved = await host.saveAll() !== false && host.activeSession() === session && !host.isDirty();
+      saved = await host.saveAll() !== false && active() && !host.isDirty();
     } finally {
       try {
-        if (away && host.activeSession() === session) await host.activateProject(owner.id);
+        if (away && active()) await host.activateProject(owner.id);
       } finally { resume?.(); }
     }
     return saved && host.activeSession() === owner;
@@ -190,7 +199,7 @@ globalThis.WaffleLeaveProject = (() => {
       else stale = true;
     });
     const each = fn => { for (const p of ordered()) try { fn(p); } catch (error) { G.console?.error?.(error); } };
-    t.current = () => state === "open" && !stale && (!o.session || !o.session.disposed && (!host?.session || host.session(o.session.id) === o.session));
+    t.current = () => state === "open" && !stale && host?.canLeave?.(t) !== false && (!o.session || !o.session.disposed && (!host?.session || host.session(o.session.id) === o.session));
     t.cancel = () => { if (state !== "open") return; state = "cancelled"; off?.(); each(p => p.keep?.(t)); };
     t.commit = () => { if (state !== "open") return; state = "committed"; off?.(); each(p => p.commit?.(t)); };
     async function pass(final) {
@@ -222,13 +231,14 @@ globalThis.WaffleLeaveProject = (() => {
   register("project", {order: order.project, unsaved: t => ownPrompt(t) && !!t.prompt && isDirty(t), ask(t) {
     if (!ownPrompt(t)) return true;
     const h = t.host;
-    const key = () => (isDirty(t) ? "dirty:" : "clean:") + t.revision;
     const dirty = isDirty(t), held = t.answers.get("project");
-    if (!dirty && (!t.confirmClean || held) || held === key()) return true;
+    // An answer covers the revision shown. Edits made while the dialog or save was pending must be checked again.
+    const key = (dirty ? "dirty:" : "clean:") + t.revision;
+    if (!dirty && (!t.confirmClean || held) || held === key) return true;
     if (!t.prompt) return true;
     const name = (t.inactive ? t.session?.name : h.project?.()?.name) || "Untitled";
     return Promise.resolve(t.prompt({dirty, name})).then(ok => {
-      if (ok) t.answers.set("project", key());
+      if (ok) t.answers.set("project", key);
       return !!ok;
     });
   }});

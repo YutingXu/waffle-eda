@@ -1329,6 +1329,7 @@ globalThis.WaffleStackup = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to edit its layer stack."); return;}
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     const A = globalThis.Waffle, units = A?.units, project = ctx.project, defs = ctx.defs;
     const unit = units ? units.normal(project?.units) : "mm";
     const show = mm => units ? String(units.value(mm, unit, unit === "mil" ? 3 : 5)) : String(round(mm, 5));
@@ -3134,6 +3135,7 @@ globalThis.WaffleStackup = (() => {
     }
 
     function commit() {
+      if (ctx.isCurrent?.() === false) {say("The board changed. Reopen the layer stack manager.", "error"); return false;}
       const layers = rows.map(r => ({...r.layer, source:isCopper(r.layer) ? r.orig ?? undefined : undefined}));
       const cu = copperRows(), drill = pairs.map(p => ({from:keyAt(cu.indexOf(p.a), cu.length), to:keyAt(cu.indexOf(p.b), cu.length)}));
       const bdPairs = serializeBdPairs(cu);

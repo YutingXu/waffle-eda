@@ -22,6 +22,7 @@ const intervals = [];
 const realInterval = setInterval;
 globalThis.setInterval = (fn, ms) => { intervals.push(ms); return realInterval(fn, ms); };
 require("../../app/kernel/model/model.js");
+require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/format2/format-2-codec.js");
 require("../../app/kernel/collab/collab-crdt.js");
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
@@ -81,6 +82,51 @@ const until = async test => { for (let i = 0; i < 100 && !test(); i++) await tic
 const edit = fn => { fn(project); for (const f of listeners.get("change") || []) f(); Live.flush(); };
 
 require("../support/async-suite.cjs")(async () => {
+  // A new project can take this window before the connection is ready, even with identical saved IDs.
+  for (const action of ["start", "join"]) {
+    const pending = Live[action]("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
+    project = clone(project);
+    for (const replaced of listeners.get("replace") || []) replaced();
+    assert.equal(await pending, undefined, action + " cannot follow a project switch during loading");
+    assert.equal(Live.session(), null);
+  }
+  // The first save reopens the same draft from its new folder. An identical
+  // copy replacing it before or during that save cannot continue the join.
+  const dirty = host.isDirty, owner = {id:"window", projectEpoch:1, get project() { return project; }};
+  host.activeProjectId = () => owner.id;
+  host.session = id => id === owner.id ? owner : null;
+  for (const when of ["before", "during", "another draft", "first save"]) {
+    let saves = 0, folder = null;
+    host.isDirty = () => !folder;
+    host.folderProject = () => folder;
+    const replace = () => {
+      project = clone(project);
+      folder = {project};
+      const sameProject = when === "first save" || when === "another draft";
+      if (!sameProject) owner.projectEpoch++;
+      if (when === "another draft") project.revision = {id:"next", letter:"B", status:"draft"};
+      for (const replaced of listeners.get("replace") || []) replaced({sameProject});
+    };
+    host.saveProject = async () => { saves++; replace(); return true; };
+    const join = Live.dialog();
+    const joining = [...join.querySelectorAll("button")].find(b => b.textContent === "Join with this key").onclick();
+    await tick();
+    const save = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Save and join");
+    assert.ok(save);
+    if (when === "before") replace();
+    save.click();
+    await joining;
+    assert.equal(saves, when === "before" ? 0 : 1, "the old prompt cannot save a replacement");
+    assert.equal(!!Live.session(), when === "first save", when);
+    Live.leave();
+    delete project.revision;
+    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  }
+  host.isDirty = dirty;
+  delete host.saveProject;
+  delete host.activeProjectId;
+  delete host.session;
+  delete host.folderProject;
   // Join through an invitation naming HOST, and adopt its snapshot.
   const hostReplica = C.create({replica: HOST, project: JSON.parse(JSON.stringify(base))});
   const malReplica = C.create({replica: MAL, project: JSON.parse(JSON.stringify(base))});

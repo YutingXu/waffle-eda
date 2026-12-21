@@ -105,20 +105,35 @@ globalThis.WaffleDRCWaivers = (() => {
     line.id = "drc-waive-help-" + ++helps; note.setAttribute("aria-label", "Note"); note.setAttribute("aria-describedby", line.id);
     return {row, note};
   }
+  // A manager can apply several edits. Advance its revision only after its own successful edit.
+  function waiverEdits(host, doc) {
+    const capture = () => WaffleProjectSession.capture(host, {document:true, revision:true});
+    let current = capture();
+    return {current: () => current(), edit(fn, report = host.info) {
+      if (!current()) return false;
+      try { Waffle.editOrThrow(host, fn, undefined, touched(doc)); }
+      catch (e) { report(e.message); return false; }
+      current = capture();
+      return true;
+    }};
+  }
   // Waive… on a marker: a note, then one undoable edit.
   async function waiveDialog(host, v, done) {
     const doc = host.doc();
     if (!canWaive(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return null;}
     const S = globalThis.WaffleShell, R = globalThis.WaffleRules;
     const rule = (v.ruleName || R?.types?.[v.type]?.title || v.type);
+    const changes = waiverEdits(host, doc);
     const commit = note => {
-      try {host.edit(() => add(doc, v, {note}), undefined, touched(doc));} catch (e) {host.info(e.message); return false;}
+      if (!changes.edit(() => add(doc, v, {note}))) return false;
       done?.();
       host.info("Waived: " + rule + ". Saved with the board; listed under Waived in Messages. It holds while the value is no worse; otherwise it is listed for review.");
       return true;
     };
     if (!S?.dialog || typeof document === "undefined") return commit("");
-    const K = await kit(), {row, note} = noteRow(K, "Why it is acceptable, for example checked with the fab.");
+    const K = await kit();
+    if (!changes.current()) return null;
+    const {row, note} = noteRow(K, "Why it is acceptable, for example checked with the fab.");
     return S.dialog({title:"Waive violation", className:"drc-waive-dialog", labelWidth:120, body:[
       el("p", rule + " · " + (v.title || "")),
       el("p", WAIVED_FACTS), row],
@@ -133,17 +148,15 @@ globalThis.WaffleDRCWaivers = (() => {
     const shownNow = (V?.violations?.(doc.id) || []).concat((V?.waived?.(doc.id) || []));
     const rows0 = list(doc, shownNow);
     if (!S?.dialog || typeof document === "undefined") {const stale = rows0.filter(w => w.state === "stale").length; host.info(rows0.length + " DRC waiver" + (rows0.length === 1 ? "" : "s") + " on this board" + (stale ? ", " + stale + " to review." : ".")); return null;}
-    const K = await kit();
+    const changes = waiverEdits(host, doc), K = await kit();
+    if (!changes.current()) return null;
     const STATE = {holds:["Holds", "success"], stale:["Stale: review it", "warning"], unused:["Unused: the violation is gone"]};
     let rows = rows0, d = null;
-    const report = status => { d.update({status}); return false; };
     const edit = (change, message) => {
       if (!d.open) return false;
       // A second window can refresh this board under the same id while the confirmation is open.
-      if (host.doc() !== doc) {d.close(); host.info("The board changed. Open DRC waivers again."); return false;}
-      try {
-        if (host.edit(change, undefined, touched(doc)) === false) return report(host.lastInfo());
-      } catch (e) { return report(e.message); }
+      if (!changes.current()) {d.close(); host.info("The board changed. Open DRC waivers again."); return false;}
+      if (!changes.edit(change, status => d.update({status}))) return false;
       done?.(); host.info(message);
       return true;
     };

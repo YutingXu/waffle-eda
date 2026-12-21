@@ -1340,15 +1340,24 @@ globalThis.WaffleExtensions = (() => {
     if (!expr) return true;
     return String(expr).split("&&").every(term => { const t = term.trim(), neg = t.startsWith("!"), k = t.replace(/^!/, "").trim(); return !!ctx[k] !== neg; });
   }
+  function projectGuard() {
+    const project = host.project();
+    return host.capture?.() || (() => host.project() === project);
+  }
   async function execute(id, ...args) {
     if (typeof id !== "string") throw Error("Command id expected.");
     // Commands reachable from extension-described UI: only built-in view commands.
     if (id.startsWith("waffle.") || id.startsWith("atrium.")) return makeCore("waffle", {"ui:command": true}).call("commands.execute", [id, args], false);
+    const current = projectGuard(), documentId = host.documentId();
+    const check = () => {
+      if (!current() || host.documentId() !== documentId) throw Error("The project or document changed while opening the command.");
+    };
     let c = registry?.commands.get(id);
     if (!c) {
       const owner = [...exts.values()].find(e => e.enabled && (e.manifest.activationEvents || []).includes("onCommand:" + id));
       if (!owner) throw Error("Unknown command " + id + ".");
       await activate(owner.id, "onCommand:" + id);
+      check();
       c = registry.commands.get(id);
       if (!c) throw Error(owner.manifest.name + " did not register " + id + ".");
     }
@@ -1361,11 +1370,15 @@ globalThis.WaffleExtensions = (() => {
     const e = exts.get(c.owner);
     if (e && notebookCommand(e.manifest.contributes,id)) {
       await admitNotebook(e);
+      check();
       if (!notebookRuntime?.isReady(e)) throw Error("Notebook extension unavailable.");
     }
     if (c.handler) return c.handler(...args);
     if (!e) throw Error("Unknown command " + id + ".");
-    if (e.status !== "active") await activate(e.id, "onCommand:" + id);
+    if (e.status !== "active") {
+      await activate(e.id, "onCommand:" + id);
+      check();
+    }
     const ctx = contexts.get(e.id);
     try { return await request(ctx.pool, {t: "invoke", ext: e.id, command: id, args}, timeoutOf(e), e.id); }
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
@@ -2482,10 +2495,15 @@ globalThis.WaffleExtensions = (() => {
     if (![...exts.values()].some(x => x.status === "blocked")) ui.status(scriptRecord("waffle.project-trust"), "trust", null);
   }
   async function addToProject(id) {
-    const e = exts.get(id), files = e && await code.get(id);
+    const current = projectGuard(), e = exts.get(id), files = e && await code.get(id);
+    if (!current()) throw Error("The project changed while loading the extension.");
+    if (exts.get(id) !== e) throw Error("The installed extension changed. Try again.");
     if (!files) throw Error("Install the extension first.");
     const bundle = {manifest: e.manifest, files: Object.fromEntries(Object.entries(files).filter(([k]) => k !== "waffle-extension.json"))};
-    host.edit(() => { const p = host.project(); p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]); }, undefined, [{fields: ["extensions"]}]);
+    Waffle.editOrThrow(host, () => {
+      const p = host.project();
+      p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]);
+    }, undefined, [{fields: ["extensions"]}]);
     const set = trustSet(); set.add(id + "@" + bundleDigest(bundle.manifest, bundle.files)); ls.set(TRUST, [...set]);
     host.info?.(e.manifest.name + " is now saved with the project.");
   }

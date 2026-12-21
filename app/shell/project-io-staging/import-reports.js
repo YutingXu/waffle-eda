@@ -2,6 +2,7 @@
 
 // Import reports and source bytes belong to the open file session. Undo can return to a
 // previous session with the same document IDs. Closing a report tab only closes its view.
+if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 globalThis.WaffleImportReports = (() => {
   const t=globalThis.WaffleI18n?.define({
     "import_report.compare_with_original": "Compare with original",
@@ -88,11 +89,14 @@ globalThis.WaffleImportReports = (() => {
     const heading = node("h2", "Import Report"), format = globalThis.WaffleTranslatorRegistry.get(report.translator);
     content.append(heading, node("p", [format?.label || label(report.translator), names.join(", ")].filter(Boolean).join(" · ")));
     if (entry.adopted && ["altium","kicad"].includes(report.translator) && entry.provenance?.files?.length) {
+      const session = host.fileSession();
       const actions=node("div"); actions.className="import-report-actions";
       for (const [id,title] of [["compare",t("import_report.compare_with_original")],["open",t("import_report.reimport_original")]]) {
         const button=node("button",title);button.type="button";globalThis.WaffleUI?.button(button,"secondary");
         button.onclick=async()=>{button.disabled=true;try{
-          const archive=await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");await archive.useOriginal(entry,id,{host});
+          const current = WaffleProjectSession.capture(host);
+          const archive = await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
+          if (current() && host.fileSession() === session) await archive.useOriginal(entry,id,{host});
         }catch(e){host.info(e.message);}finally{button.disabled=false;}};
         actions.append(button);
       }content.append(actions);
@@ -281,10 +285,12 @@ globalThis.WaffleImportReports = (() => {
   async function withOriginals(groups, signal, documentId) {
     const rows=retained().filter(e=>e.index && (!documentId||e.documents.includes(documentId)));
     if(!rows.length)return groups;
+    const current = WaffleProjectSession.capture(host);
     const archive=await globalThis.WaffleLazy.need("WaffleProjectArchiveUI"), mapped=new Map();
     for(const e of rows) {
       const group=groups.find(g=>g===e.provenance||g.precision?.scopeId===e.scopeId);
       if(!group)continue;
+      if (!current()) throw Error("The project changed while reading the original.");
       const files=await archive.originalFiles(e.index,{host,signal});
       mapped.set(group,{...group,files:files.map((f,i)=>({...e.provenance.files[i],...f}))});
     }
@@ -373,10 +379,10 @@ globalThis.WaffleImportReports = (() => {
       (plan.custom ? " · " + plan.custom + " custom symbol placements kept" : ""));
   }
   async function bindSource(project, doc, binding) {
-    const entry = recent(doc.id), revision = host.revision();
+    const entry = recent(doc.id), current = WaffleProjectSession.capture(host, {revision:true});
     if (!entry) throw Error("Reopen the imported project before linking its source.");
     const [projection, copy] = await globalThis.WaffleLazy.need(["WaffleTranslatorProvenance", "WaffleSourceCopy"]);
-    if (host.project() !== project || host.revision() !== revision) throw Error("The source review is stale. Choose the original again.");
+    if (!current() || host.project() !== project || recent(doc.id) !== entry) throw Error("The source review is stale. Choose the original again.");
     const check = projection.toLegacy(project, provenance()).documents.find(d => d.id === doc.id);
     copy.applyBinding(check, binding);
     const values = {sourceSha256: check.sourceSha256};
@@ -394,7 +400,9 @@ globalThis.WaffleImportReports = (() => {
   // its boards' source rules and Restore source appearance…, never Properties. A design without a retained
   // report (an older import) gets its translator notes and rules in an Import details sheet.
   async function openDocument(id = host.currentId()) {
+    const current = WaffleProjectSession.capture(host, {document:true});
     await host.folderProject?.()?.ensureImportReports?.();
+    if (!current()) return null;
     const entry = recent(id), project = host.project(), doc = project.documents.find(d => d.id === id) || host.doc();
     if (entry) {
       const view = show(entry);
@@ -415,7 +423,7 @@ globalThis.WaffleImportReports = (() => {
     const messages = [...new Set(project.importNotes?.length ? project.importNotes : doc?.notes || [])];
     if (!messages.length && !extras.length) { host.info("This document has no import report."); return null; }
     const files = await globalThis.WaffleLazy.need("WaffleEditorFiles");
-    files.report(messages, "Import details", extras);
+    if (current()) files.report(messages, "Import details", extras);
     return null;
   }
   function availableForSession(session, project, folder = null) {
@@ -437,16 +445,17 @@ globalThis.WaffleImportReports = (() => {
       const restore = node("button", "Restore source appearance…"); restore.type = "button"; globalThis.WaffleUI?.button(restore, "secondary");
       const target = () => {
         const live = host.doc();
-        return live?.id === documentId && appearance.eligible(live, origin) ? live : null;
+        return host.project() === project && live?.id === documentId && appearance.eligible(live, origin) ? live : null;
       };
       restore.onclick = async () => {
         const live = target();
         if (!live) return;
-        const at = host.revision(); restore.disabled = true;
-        const ctx = {pickFile:globalThis.WaffleIO.pickFile, current:() => host.doc() === live && host.revision() === at, edit:(fn, label, touched) => host.edit(fn, label, touched), info:text => host.info(text)};
+        const current = WaffleProjectSession.capture(host, {document:true, revision:true});
+        restore.disabled = true;
+        const ctx = {pickFile:globalThis.WaffleIO.pickFile, current, edit:(fn, label, touched) => host.edit(fn, label, touched), info:text => host.info(text)};
         try {
           if (entry) await restoreAppearance(host.project(), live, ctx);
-          else { await globalThis.WaffleLazy.need("WaffleImport"); await appearance.restore(live, host.project(), ctx); }
+          else { await globalThis.WaffleLazy.need("WaffleImport"); if (current()) await appearance.restore(live, project, ctx); }
         } catch (error) { host.info(error.message); } finally { restore.disabled = false; }
       };
       const row = node("div"); row.className = "import-report-actions"; row.append(restore); out.push(row);

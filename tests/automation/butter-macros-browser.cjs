@@ -109,6 +109,19 @@ async function run(browser) {
       assert.deepEqual(await getWidths(), originals, "one ordinary Undo reverses the complete hotkey macro");
     }
 
+    const stale = await page.evaluate(async ({ids, macro}) => {
+      const h = WaffleNavHost, board = h.doc(), sheet = h.project().documents.find(d => d.kind === "schematic");
+      h.select(ids, ids[0]);
+      const result = await WaffleMacros.runStepwise({macro}, {approve:async () => {
+        await h.selectDocument(sheet.id);
+        return true;
+      }});
+      await h.selectDocument(board.id);
+      return {applied:result.applied, code:result.error?.code};
+    }, {ids, macro});
+    assert.deepEqual(stale, {applied:0, code:"stale_source"}, "a tab switch while approving cancels that step");
+    assert.deepEqual(await getWidths(), originals);
+
     const failures = await page.evaluate(async ({ids, macro}) => {
       WaffleNavHost.select(ids, ids[0]);
       const invalid = {id:Waffle.id(), command:"butter.macros.place-power-port", args:{pin:"1"}};

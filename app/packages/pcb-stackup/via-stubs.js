@@ -204,6 +204,7 @@ globalThis.WaffleViaStubs = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout for the via stub report."); return null; }
     const K = await WaffleLazy.need("WaffleUIKit"), el = K.el;
+    if (ctx.isCurrent?.() === false) return;
     openDialog?.close();
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     const fmt = mm => (U ? U.value(mm, unit, unit === "mil" ? 1 : 3) : round(mm)) + "\u00a0" + unit; // "0 mm", as elsewhere in the UI

@@ -277,8 +277,9 @@ globalThis.WaffleRuleSets = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout to choose a rule set."); return null; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return null;
     document.querySelectorAll("dialog.rset-dialog").forEach(x => x.close());
-    const project = () => ctx.currentProject?.() || ctx.project, board = () => project().documents.find(d => d.id === doc.id) || doc;
+    const project = () => ctx.project, board = () => doc;
     let selected = active(project(), board())?.name || list(project())[0]?.name || null, d = null;
     const hasGroups = !!globalThis.WaffleRuleGroups, F = globalThis.WaffleRuleGroups;
     let activeTab = hasGroups ? "board" : "library";

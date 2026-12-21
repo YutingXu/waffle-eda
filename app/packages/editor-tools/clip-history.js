@@ -410,11 +410,22 @@ globalThis.WaffleClipHistory = (() => {
     currentId = e.id; e.used = Date.now(); paint();
     const what = " (" + describe(e.counts, 2) + ")";
     if (paste) {
-      const problem = kindProblem(e);
-      if (problem) say(problem + " It is on the clipboard now.");
-      else try{const ready=prepareAssets(e.id,r.clip);if(ready)await ready;await C.place(r.clip);}catch(error){say(error.message);return false;}
       r.written.catch(() => false);
-      return !problem;
+      const problem = kindProblem(e);
+      if (problem) { say(problem + " It is on the clipboard now."); return false; }
+      const current = WaffleProjectSession.capture(host, {document:true});
+      try {
+        const ready = prepareAssets(e.id, r.clip, {isCurrent:current});
+        if (ready) {
+          await ready;
+          if (!current() || find(id) !== e) {
+            globalThis.WaffleClipboardMedia?.cancelClip(r.clip);
+            return false;
+          }
+        }
+        await C.place(r.clip);
+        return true;
+      } catch (error) { if (current()) say(error.message); return false; }
     }
     say("Copied " + quote(e) + what + " to the clipboard.");
     const system = await r.written.catch(() => false);
@@ -783,7 +794,10 @@ globalThis.WaffleClipHistory = (() => {
     const K = await WaffleLazy.need("WaffleUIKit");
     const listBox = K.list([], {label:"Clipboard history", fixed:true}); listBox.tabIndex = 0;
     const empty = K.empty({}), search = searchBar(paintPicker, {picker:true});
-    const paste = {label:"Paste", role:"primary", run:() => { const id = pickSel; queueMicrotask(() => recopy(id, {paste:true})); }};
+    const paste = {label:"Paste", role:"primary", run:() => {
+      const id = pickSel, current = WaffleProjectSession.capture(host, {document:true});
+      queueMicrotask(() => current() && recopy(id, {paste:true}));
+    }};
     const opened = picker = WaffleShell.dialog({title:"Clipboard history", className:"clip-picker", body:[search.bar, listBox, empty], status:hints(K),
       actions:[{label:"Open clipboard panel", role:"utility", run:() => { queueMicrotask(() => toggle(true)); }}, {label:"Cancel", role:"dismiss"}, paste],
       initialFocus:listBox, onClose:() => { watch?.close(); if (picker === opened) { picker = null; pickUi = null; } }});

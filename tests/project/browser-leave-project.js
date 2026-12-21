@@ -129,6 +129,17 @@ module.exports = async function leaveProject(browser) {
     r = await page.evaluate(async () => ({switched: await __switch, name: WaffleNavHost.doc().name, project: WaffleNavHost.project().name}));
     assert.equal(r.switched, false, "a project edited while the destination loaded asks to save before it goes");
     assert.ok(r.name.endsWith("(edited while loading)") && r.project === "Sensor interface");
+    // An answer to the open prompt cannot discard an edit that arrived after the question.
+    await page.evaluate(() => { globalThis.__switch = WaffleNavHost.replaceProject(__other()); });
+    const question = page.locator("dialog.close-project-dialog[open]");
+    await question.waitFor();
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      h.edit(() => { h.doc().name = "Late edit"; }, "Rename sheet");
+    });
+    await question.getByRole("button", {name: "Don’t save", exact: true}).click();
+    await question.getByRole("button", {name: "Cancel", exact: true}).click();
+    assert.deepEqual(await page.evaluate(async () => [await __switch, WaffleNavHost.doc().name]), [false, "Late edit"]);
     // Accepting every prompt switches, and the tab and the editors close with the old project.
     r = await switchWith(page, [], "Don’t save");
     assert.deepEqual(r, {switched: true, asked: []});

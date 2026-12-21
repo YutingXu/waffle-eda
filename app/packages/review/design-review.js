@@ -114,8 +114,9 @@ globalThis.WaffleDesignReview = (() => {
         const purpose=scope==="project"?"export":"schematic-export";
         if(!session.completeFor(purpose)) await session.requireClosure({purpose,signal:abort.signal});
       } else if(!host.docById(id)) await session.ensureDocument(id,{purpose:"export",signal:abort.signal});
-      return host.docById(id);
+      return current() && host.docById(id);
     }
+    const current=ctx.isCurrent || (()=>!session || host.project()===ctx.project);
     const version=()=>ctx.revision?.() ?? 0;
     const registered=id=>globalThis.WaffleTranslatorRegistry.get(id)?.export;
     const imported=doc=>globalThis.WaffleImportReports?.sourceDocument(doc)||doc;
@@ -160,6 +161,7 @@ globalThis.WaffleDesignReview = (() => {
     });
     choose.hidden=true;
     const link=button("Link source to document",async()=>{
+      if(!current())return;
       if(!binding || reviewedVersion!==version()){await prepare();return;}
       try{
         await WaffleImportReports.bindSource(ctx.project,selected(),binding);
@@ -170,14 +172,14 @@ globalThis.WaffleDesignReview = (() => {
     link.hidden=true;
 
     const write={label:"Export",role:"primary",disabled:true,async run(){
-      if(!output || saving)return false;
-      const binary=format.value==="altium";
+      if(!output || saving || !current())return false;
+      const binary=format.value==="altium", ticket=request;
       if(reviewedVersion!==version()){if(binary)await prepare();else await preview();return false;}
       saving=true;format.disabled=true;select.disabled=true;choose.disabled=true;
       for(const {cb} of checkRows)cb.disabled=true;
       try{
         const saved=binary?await ctx.exportBinaryCopy(output.name,output.bytes,source.file):await ctx.exportFile(output.name,output.content);
-        if(!saved)return false;
+        if(!saved || ticket!==request || !current())return false;
         if(binary && !output.isolated)ctx.onBinaryCopySaved?.({revision:reviewedVersion,documentId:select.value,durable:!!globalThis.WaffleHost});
         ctx.info("Exported "+output.name);
       }catch(error){setStatus(error.message);return false;}
@@ -193,7 +195,7 @@ globalThis.WaffleDesignReview = (() => {
     const emptyNotes=K.empty({title:"No export warnings",text:"All checked items translate cleanly to this format."});
     emptyNotes.hidden=true;
 
-    function active(ticket){return ticket===request && d.isConnected && format.value==="altium";}
+    function active(ticket){return ticket===request && d.isConnected && current();}
     function clear(){
       output=null;binding=null;reviewedVersion=null;link.hidden=true;isolateBtn.hidden=true;ready(false);
       notes.replaceChildren();notesCount.textContent="0";nextChange=0;more.hidden=true;emptyNotes.hidden=true;
@@ -256,7 +258,7 @@ globalThis.WaffleDesignReview = (() => {
       emptyNotes.hidden=notes.childElementCount>0;
     }
     async function prepare(isolate=false){
-      if(!source)return;
+      if(!source || !current())return;
       const ticket=++request;clear();
       try{
         const doc=await loadSelected("document",false);
@@ -308,12 +310,11 @@ globalThis.WaffleDesignReview = (() => {
       try{
         const whole=format.value==="kicad-project", scope=frameExport?.scope || (whole?"project":"document");
         const doc=await loadSelected(scope, !!frameExport);
-        if(ticket!==request||!d.isConnected)return;
-        if(session && host.project()!==ctx.project) throw Error("Open Export design again for this project.");
+        if(!active(ticket))return;
         if(!doc) throw Error("The selected document is unavailable.");
         const pourDoc=whole?(ctx.project.documents.find(x=>x.kind==="pcb")||doc):doc;
         await waitCopper(pourDoc);
-        if(ticket!==request||!d.isConnected)return;
+        if(!active(ticket))return;
         setStatus("Preparing export…",true);
         const at=version();
         const tooLarge=globalThis.WaffleSchematicOutput?.oversized(ctx.project,"kicad",scope==="project"?null:doc.id) || [];
@@ -323,7 +324,7 @@ globalThis.WaffleDesignReview = (() => {
           return;
         }
         const r=await translate("kicad",{scope,documentId:doc.id,pageMode:frameExport?.pageMode});
-        if(ticket!==request||!d.isConnected)return;
+        if(!active(ticket))return;
         if(at!==version())throw Error("The design changed during export. Select the format again.");
         const primary=r.files[0],meta=r.details;
         if(!primary)throw Error("The translator returned no design files.");
@@ -339,7 +340,7 @@ globalThis.WaffleDesignReview = (() => {
         if(!whole && r.files.length>1)msgs.push("Use KiCad project (.zip) to include "+r.files.slice(1).map(f=>f.name).join(", ")+".");
         renderGroupedNotes(msgs);
         setStatus("");ready(true);
-      }catch(error){if(ticket===request){clear();setStatus(error.message);}}
+      }catch(error){if(active(ticket)){clear();setStatus(error.message);}}
     }
     function formats(){
       const old=format.value,doc=selected(),primary=doc.kind==="pcb"?"board":"schematic";
@@ -378,7 +379,7 @@ globalThis.WaffleDesignReview = (() => {
       actions:[{label:"Open active BOM…",role:"utility",run(dialog){dialog.close();globalThis.WaffleNavHost?.act?.("bom");}},{label:"Cancel",role:"dismiss"},write]});
     if (session?.ensureImportReports) {
       setStatus("Preparing export…",true);
-      session.ensureImportReports().catch(error=>ctx.info(error.message)).then(()=>{if(d.open)formats();});
+      session.ensureImportReports().catch(error=>{if(current())ctx.info(error.message);}).then(()=>{if(d.open && current())formats();});
     } else formats();
   }
   async function exportBinaryCopy(name,bytes,sourceFile) {

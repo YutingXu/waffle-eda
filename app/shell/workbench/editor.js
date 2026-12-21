@@ -304,7 +304,7 @@
       const L=globalThis.WaffleLazy,readers=L?.boardRenderers(entry.project)||[];
       if(entry.project.rules!=null&&!globalThis.WaffleDesignQueryRecord)readers.push("WaffleDesignQueryRecord");
       await Promise.all([readers.length&&L?.need(readers),prepareWorkbench(entry.project,{starterView:entry.starter})]);
-      if(!t.current()||!workspace.has(entry)||!await t.ready()||!workspace.has(entry))return false;
+      if(!t.current()||!workspace.has(entry)||!await t.ready()||!t.current()||!workspace.has(entry))return false;
       if(entry===activeEntry){t.commit();await finishDoc();return true;}
       parkActiveProject();
       restoreProjectEntry(entry);
@@ -488,17 +488,17 @@
         if(!other)return true;
         // A first save must not evict a native project whose editor tabs may still be kept.
         if(other===globalThis.WaffleDocViews?.parkedOwner)return false;
-        const savingEntry=activeEntry;
+        const owner=PS.capture(navHost),target=PS.hold(navHost,other.id);
         if(!entryDirty(other)){
           await Promise.resolve(closeOtherEntry(other,{closingPromise:true})).catch(()=>{});
           await workspace.awaitNativeClose();
-          return !hasOtherNativeFolder();
+          return owner()&&!hasOtherNativeFolder();
         }
         const menu=await WaffleLazy.need("WaffleContextMenu");
+        if(!owner()||target()!==other)return false;
         const closed=await menu.closeProject(navHost,other.id);
         await workspace.awaitNativeClose();
-        if(activeEntry!==savingEntry&&workspaceProjects.includes(savingEntry))await activateProject(savingEntry.id);
-        return !!closed&&!hasOtherNativeFolder();
+        return !!closed&&owner()&&!hasOtherNativeFolder();
       },
       syncEntryDirty(session){
         const entry=workspaceProjects.find(e=>e.fileSession?.folder===session);
@@ -537,6 +537,16 @@
   }
   function updateFolderProjectionHold(){
     for(const pane of panes)pane.view?.saveWritePending?.(folderPending||folderSaving);
+  }
+  // The host retires the old grant before its adoption promise resolves.
+  // Keep the final leave decision valid until the editor installs that grant.
+  let folderAdoption=null;
+  function beginFolderAdoption(leave){
+    const field=document.activeElement;
+    if(folderAdoption||folderPending||folderSaving||folder()?.pendingSync||navHost.editInProgress()||liveTool()||
+       field?.waffleNumericWaiting||globalThis.WaffleNumericFields?.draft?.(field))return null;
+    folderAdoption=leave;
+    return ()=>{if(folderAdoption===leave)folderAdoption=null;};
   }
   function setFolderPending(on){
     if(folderPending===on)return;
@@ -648,6 +658,7 @@
     return state;
   };
   function revisionBlocked(){
+    if(folderAdoption)return true;
     if(!WaffleRevisionRecord.blocked(project))return false;
     if(globalThis.WaffleRevisions)WaffleRevisions.guard(project);
     else info(WaffleRevisionRecord.message(project));
@@ -672,6 +683,7 @@
   }
   // n<0 undoes and n>0 redoes |n| steps in one restore (History panel jumps); tree switches to an alternate branch's state.
   function undo(redo=false,n=redo?1:-1,tree=null){
+    if(folderAdoption)return false;
     const live=liveTool();
     if(live){if(redo||tree||n<-1)info("Finish or cancel the "+live.name+" first.");else if(live===held)held.cancel();else live.back();return;}
     if(mirrorWorkspace())return !starter&&forwardMirror(redo?"redo":"undo");
@@ -1488,16 +1500,16 @@
     choose(id,true);
   }
   // New component: the symbol editor (schematic) or the IPC wizard (board); library-editor.js is the fallback.
-  function newComponent(){const L=globalThis.WaffleLazy,ready=globalThis.WaffleSymbolEditor&&globalThis.WaffleLibrary?Promise.resolve():L?.modules?.().includes("WaffleLibrary")?L.need("WaffleLibrary"):null;if(!ready)return false;const board=libraryTarget==="pcb";dialog?.close();ready.then(()=>workflow(board?"footprint-wizard":"component-new"),e=>info(e.message));return true;}
+  function newComponent(owner){const L=globalThis.WaffleLazy,ready=globalThis.WaffleSymbolEditor&&globalThis.WaffleLibrary?Promise.resolve():L?.modules?.().includes("WaffleLibrary")?L.need("WaffleLibrary"):null;if(!ready)return false;const board=libraryTarget==="pcb";dialog?.close();ready.then(()=>owner()&&workflow(board?"footprint-wizard":"component-new"),e=>info(e.message));return true;}
   function showLibrary(kind=null){
-    const session=folder();
-    if(session && FUI().workflow(session,"library-catalogue",()=>{if(folder()===session)showLibrary(kind);},info))return;
+    const session=folder(),owner=PS.capture(navHost,{document:true});
+    if(session && FUI().workflow(session,"library-catalogue",()=>{if(owner())showLibrary(kind);},info))return;
     if(dialog?.open){dialog.search.focus();return;}
     libraryTarget=kind||doc().kind;
     if(libraryTarget==="schematic")prepareSchPlacement()?.catch(()=>{});
-    const newPart=()=>newComponent()||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>E.open({
+    const newPart=()=>!owner()||newComponent(owner)||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>owner()&&E.open({
       library:project.library,target:libraryTarget,commit:(def,place)=>{
-        edit(()=>project.library.push(def),undefined,[{library:[def]}]);if(dialog?.open)dialog.search.value=def.name;renderLibrary();info(def.name+" added to the project library");
+        if(!owner()||!edit(()=>project.library.push(def),undefined,[{library:[def]}]))return;if(dialog?.open)dialog.search.value=def.name;renderLibrary();info(def.name+" added to the project library");
         return ()=>{
           if(place){dialog?.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}
           else dialog?.search.focus();
@@ -1508,7 +1520,7 @@
     const commands=sh=>[{label:"New component…",run:newPart},{label:"Manage families…",enabled:!!sh.manage,run:()=>sh.manage()},
       {label:"Symbol wizard…",title:"Symbol from a datasheet pin table",run:()=>act("symbol-wizard")},{label:"IPC wizard…",title:"IPC-7351B footprint wizard",run:()=>act("footprint-wizard")}];
     WaffleLazy.need("WaffleCatalogue").then(()=>{
-      if(dialog?.open)return;
+      if(!owner()||dialog?.open)return;
       dialog=WaffleCatalogue.open({commands,onCancel:()=>{swapFootprint=null;},onSearch:renderLibrary});
       renderLibrary();
     },()=>info("The component library could not be loaded."));
@@ -1560,13 +1572,23 @@
     showProject(p,id);
   },info}]);}
   function outlineDialog(d){
-    const show=ui=>{if(d===doc())ui.perimeter(d,{project,apply(points){if(d!==doc())return;edit(()=>{d.outline=points;delete d.boardShape;},undefined,[{doc:d,items:[],fields:["outline","boardShape"]}]);fit();}});};
+    const show=ui=>{
+      if(d!==doc())return;
+      const current=PS.capture(navHost,{document:true,revision:true});
+      ui.perimeter(d,{project,apply(points){
+        if(current()&&edit(()=>{d.outline=points;delete d.boardShape;},undefined,[{doc:d,items:[],fields:["outline","boardShape"]}]))fit();
+      }});
+    };
     if(globalThis.WaffleBoardShapeUI)show(WaffleBoardShapeUI);
     else globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(show,e=>info(e.message));
   }
   // Every switch to another project is one leave-project transaction (shell/project-io-staging/leave-project.js): editor tabs,
   // notes, notebook editors, foreign drafts, then this prompt, asked in order and again just before the commit.
-  const projectPrompt=({dirty:d})=>fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty:d,isDirty,save:()=>save({all:true})}));
+  async function projectPrompt({dirty}) {
+    const current = PS.capture(navHost), ui = await fileUI();
+    return current() && ui.confirmReplace({name:project.name || "Untitled", dirty, isDirty,
+      save:() => current() && save({all:true})});
+  }
   const leave=(o={})=>{if(o.reason!=="mirror")settle();return globalThis.WaffleLeaveProject.begin(navHost,{prompt:projectPrompt,...o});};
   const targetDocId=(p,o)=>(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id;
   // A project in a new autosave slot is written there once, also when it opens clean: Reopen last project finds it.
@@ -2096,19 +2118,28 @@
     info(WaffleRouter.modeNames?.[routePrefs.mode]||routePrefs.mode);draw();
   }
   let webPicker;
-  async function openWebFiles(input){
+  const importTarget=()=>PS.capture(navHost,{document:true,revision:true});
+  function pickInput(input,open){
+    const reset=()=>{input.onchange=onFileInput;input.oncancel=null;};
+    input.oncancel=reset;
+    input.onchange=()=>{reset();open(Array.from(input.files));input.value="";};
+    input.click();
+  }
+  function onFileInput(e){importFiles(e.target.files);e.target.value="";}
+  async function openWebFiles(input,open){
     let handles;
     try{handles=await showOpenFilePicker({multiple:input.multiple});}
-    catch(error){if(error.name!=="AbortError")input.click();return;}
+    catch(error){if(error.name!=="AbortError")pickInput(input,open);return;}
     const files=await Promise.all(handles.map(async handle=>
       Object.defineProperty(await handle.getFile(),"fileHandle",{value:handle})));
-    return importFiles(files);
+    return open(files);
   }
   let hostOpens=0,heldOpen=0;
   function openFilePicker(extensions){
     if(openBusy||webPicker)return;
     const source=$("file-input"), input=extensions?document.createElement("input"):source;
-    if(extensions){input.type="file";input.multiple=true;input.accept=extensions.join(",");input.onchange=()=>importFiles(input.files);}
+    const documentCurrent=importTarget(), open=files=>importFiles(files,{documentCurrent});
+    if(extensions){input.type="file";input.multiple=true;input.accept=extensions.join(",");}
     if(globalThis.WaffleHost){
       // The first Open while the page is held is the host's own (Finder, Open Recent): only its refused or empty
       // answer ends the opening state, which the host has already settled. A later attempt's answer reports.
@@ -2116,17 +2147,17 @@
       if(owns)heldOpen=attempt;
       const answered=()=>{if(heldOpen===attempt)heldOpen=0;};
       const none=error=>{answered();if(error&&attempt===hostOpens)info(error.message);if(owns)finishedOpening(false,{selected:false,error});};
-      WaffleHost.open(extensions).then(files=>{if(!files?.length)return none();answered();return importFiles(files);},none).catch(error=>info(error.message));
+      WaffleHost.open(extensions).then(files=>{if(!files?.length)return none();answered();return open(files);},none).catch(error=>info(error.message));
     }
     // The browser API rejects KiCad's underscore suffixes in a type filter. The
     // normal intake still validates selected formats after this multi-file chooser.
     else if(!extensions&&location.protocol!=="file:"&&globalThis.isSecureContext&&typeof showOpenFilePicker==="function")
-      webPicker=openWebFiles(input).catch(error=>info(error.message)).finally(()=>{webPicker=null;});
-    else input.click();
+      webPicker=openWebFiles(input,open).catch(error=>info(error.message)).finally(()=>{webPicker=null;});
+    else pickInput(input,open);
   }
   async function importFiles(files,o={}){
     if(openBusy||!files?.length&&!o.directories?.length)return false;
-    const selection=Array.from(files || []);
+    const selection=Array.from(files || []),documentCurrent=o.documentCurrent||importTarget();
     openBusy=true;
     // selected: the file reader ran, so the host hears how it ended, except for a selection without files.
     let opened=false,selected=false;
@@ -2135,20 +2166,21 @@
     try{
       if(!o.directories?.length&&selection.length&&selection.every(f=>/\.(stackup|rul)$/i.test(f?.name||""))){
         if(selection.length!==1){info("Open one .stackup or .RUL file at a time.");return false;}
+        if(!documentCurrent())return false;
         const file=selection[0],isStackup=/\.stackup$/i.test(file.name);
         const board=pcb()?doc():A.preferredDocument(project,"pcb",current);
         if(!board){info("Open a PCB document to import "+file.name+".");return false;}
         if(board.id!==current)selectDocument(board.id);
-        const action=isStackup?"import-stackup":"import-rules";
+        const action=isStackup?"import-stackup":"import-rules",owner=PS.capture(navHost,{document:true});
         const wf=globalThis.WaffleEditorWorkflows&&(isStackup?globalThis.WaffleAltiumStackup&&globalThis.WaffleStackup&&globalThis.WaffleImpedance&&globalThis.WaffleRigidFlex:globalThis.WaffleRules)
           ? WaffleEditorWorkflows
           : await WaffleLazy.need(isStackup?["WaffleEditorWorkflows","WaffleAltiumStackup","WaffleStackup","WaffleImpedance","WaffleRigidFlex"]:["WaffleEditorWorkflows","WaffleRules"]).then(()=>WaffleEditorWorkflows);
-        await (isStackup?wf.importStackup(workflowContext(action),file):wf.importRules(workflowContext(action),file));
-        return opened=true;
+        if(!owner())return false;
+        return opened=await (isStackup?wf.importStackup:wf.importRules)(workflowContext(action),file);
       }
       const ui=await fileUI();
       selected=true;
-      opened=await ui.open(selection,o,{host:navHost,info,folderUI,folderContext,context:workflowContext,leave,adopt,fitOpened});
+      opened=await ui.open(selection,{...o,documentCurrent},{host:navHost,info,folderUI,folderContext,context:workflowContext,leave,adopt,fitOpened});
       selected=selection.length>0;
       return opened;
     }
@@ -2205,6 +2237,7 @@
     if(!deferFit)fit();
   }
   function save(o={}){
+    if(folderAdoption)return Promise.resolve(false);
     const mirror=mirrorWorkspace();
     if(mirror&&o.as){info("Use Save As in the project’s main window.");return Promise.resolve(false);}
     const field=document.activeElement, session=fileSession, documentId=current;
@@ -2217,14 +2250,16 @@
     const fail=error=>{info(error.message);return false;};
     if(drag?.before)info("Saving when the move ends.");
     const write=()=>afterWorkspaceGesture(()=>{
-      if(fileSession!==session||mirror&&current!==documentId)return false;
+      if(folderAdoption||fileSession!==session||mirror&&current!==documentId)return false;
       if(mirror)return forwardMirror("save",{all:o.all===true});
       // A first save and Save As reopen the project from where it was written.
       if(!folder()||o.as)settleTool();
-      const target=current===documentId?doc():docById(documentId)||doc(), whole=o.all||o.as||!folder(), owner=project;
+      const target=docById(documentId), whole=o.all||o.as||!folder(), owner=project;
+      if(!target)return false;
+      const commitSave=()=>fileSession===session&&project===owner&&docById(documentId)===target&&saveCommitted(o,pending,documentId);
       const copper=globalThis.WafflePolygonPour?.live?.pendingSave?.(whole||o.only?undefined:target,o.only);
-      if(copper){info("Updating copper pours…");return copper.then(()=>fileSession===session&&project===owner&&saveCommitted(o,pending,target.id),fail);}
-      return saveCommitted(o,pending);
+      if(copper){info("Updating copper pours…");return copper.then(commitSave,fail);}
+      return commitSave();
     });
     const settle=()=>{const edits=globalThis.WaffleLazy?.finishNumericEdits?.(navHost);return edits?edits.then(ok=>ok&&write(),fail):write();};
     return commit?commit.then(ok=>ok&&settle(),fail):settle();
@@ -2239,7 +2274,8 @@
       return fileUI().then(ui=>pending.current()&&ui.saveImported(pending,o,{
         host:navHost,folderUI,folderContext:context,clean:()=>dirtyState(false)}));
     }
-    return folderUI().then(ui=>ui.create(context(),{download:o.download})).catch(e=>{info(e.message);return false;});
+    const owner=PS.capture(navHost);
+    return folderUI().then(ui=>owner()&&ui.create(context(),{download:o.download})).catch(e=>{info(e.message);return false;});
   }
   // Print prints what has focus: a report (an element marked data-print-target that holds the focus,
   // else the topmost open dialog marked so: BOM, Messages, the Print dialogs) before the document.
@@ -2300,7 +2336,7 @@
   }
   // What via fences need from the editor, for their commands and for a selected fence's Properties.
   function fenceCtx(){
-    return {project,doc:doc(),defs,edit,info,pickPoint,revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
+    return {...PS.command(navHost,{live:true}),pickPoint,revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
       preview:p=>{fencePreview=p;draw();},select:ids=>{assignSelection(ids);inspect();syncTools();draw();}};
   }
   function boardCommand(action,name,run){
@@ -2368,6 +2404,7 @@
   function attachExtensions(){if(extensionHost&&globalThis.WaffleExtensions){const h=extensionHost;extensionHost=null;WaffleExtensions.attach(h);}}
   // Schematic place objects and the sheet hierarchy (sch-objects.js, hierarchy.js).
   function schCtx(change=edit){return {project:()=>project,doc,defs:()=>defs,edit:change,info,draw,setTool,selectDocument,canvas,view,unit,refresh,keyHint,
+    activeProjectId:navHost.activeProjectId,projectEpoch:navHost.projectEpoch,authoredRevision:navHost.authoredRevision,folderProject:folder,
     choose:(id,center)=>choose(id,center),selected:()=>active(),pickFile:WaffleIO.pickFile};}
   // Mirror X / Y, the Tab placement popover (sch-place.js) and checked toggle menu items.
   function placeCtx(){return {tool:()=>tool,pending:()=>pending,project:()=>project,doc,defs:()=>defs,draw,info,canvas};}
@@ -2466,6 +2503,7 @@
   // A command that throws is rolled back unless it recorded a step (edit() rolls back its own).
   let acting=0;
   function act(a){
+    if(folderAdoption)return false;
     // Opening diagnostics never edits the board. Taking an undo snapshot here
     // can synchronize the journal and invalidate the board's render cache.
     if(globalThis.WaffleLazy?.isDiagnosticAction?.(a)){
@@ -2479,7 +2517,7 @@
     return span?span.run(dispatchAction,a):dispatchAction(a);
   }
   function dispatchAction(a){
-    if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterWorkspaceGesture(()=>dispatchAction(a));
+    if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterDocumentGesture(()=>dispatchAction(a));
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
     if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1];
@@ -2547,7 +2585,10 @@
     case "next-project":cycleProject(1);break;case "prev-project":cycleProject(-1);break;
     case "new":newProject();break;
     case "save":save();break;case "save-all":save({all:true});break;case "save-as":save({as:true});break;case "open":openFilePicker();break;case "undo":undo();break;case "redo":undo(true);break;
-    case "save-project-zip":case "discard-import-data":WaffleLazy.need("WaffleProjectArchiveUI").then(ui=>ui[a==="save-project-zip"?"save":"discard"]({host:navHost})).catch(e=>info(e.message));break;
+    case "save-project-zip":case "discard-import-data":{
+      const owner=PS.capture(navHost);
+      WaffleLazy.need("WaffleProjectArchiveUI").then(ui=>owner()&&ui[a==="save-project-zip"?"save":"discard"]({host:navHost})).catch(e=>info(e.message));break;
+    }
     case "theme-preferences":case "theme-gallery":WaffleTheme.open();break;
     case "keyboard-shortcuts":WaffleKeymap.open({kind:doc().kind,exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile});break;
     case "swap-components":case "swap-components-origin":case "swap-variant":case "swap-variant-back":case "swap-variant-pick":case "swap-library":
@@ -2628,7 +2669,7 @@
     act(b.dataset.action);syncChecks();
     // A pointer click on a tool or status button leaves the keys with the drawing; reached by keyboard, the button keeps them.
     if(e.detail&&document.activeElement===b&&b.closest("#tools, .statusbar"))canvas.focus();}});
-  $("file-input").onchange=e=>{importFiles(e.target.files);e.target.value="";};
+  $("file-input").onchange=onFileInput;
   // Net highlight (Ctrl/⌘+click on board copper, Alt+click, context menu, Nets panel). altium-keys.js
   // (lazy) dims everything else, names the net in the status bar and owns the Altium pick tools.
   function setHighlight(n,scope=null){
@@ -2750,7 +2791,7 @@
   }
   function hitList(v,d,p,o,limit=8){return v.hits(d,defs,p,o,limit);}
   function pointerDown(e){
-    if(drag?.finishing)return;
+    if(folderAdoption||drag?.finishing)return;
     if(e.button===2){rightDown(e);return;}
     if(e.button!==0&&e.button!==1)return;e.preventDefault();
     if(document.activeElement!==canvas)canvas.focus();
@@ -3161,6 +3202,10 @@
     }
     finalizeDrag(d,cancel);
   }
+  function afterDocumentGesture(action){
+    const owner=PS.capture(navHost,{document:true});
+    return afterWorkspaceGesture(()=>owner()&&action());
+  }
   function afterWorkspaceGesture(action){
     // Drag previews mutate the live model under an Undo mark until placement or Escape.
     if(!drag?.before)return action();
@@ -3335,7 +3380,7 @@
   }
   let keyEvent=null;
   function executeKey(action,param=undefined,nextChord=null){
-    if(drag?.finishing&&action!=="escape")return afterWorkspaceGesture(()=>executeKey(action,param,nextChord));
+    if(drag?.finishing&&action!=="escape")return afterDocumentGesture(()=>executeKey(action,param,nextChord));
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())action=WaffleRouteFeel.spaceAction(action,keyEvent);
     if(in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
     const again=()=>executeKey(action,param,nextChord);
@@ -3556,10 +3601,10 @@
     };
     if(e.isTrusted && files.length && !directories.length && globalThis.WafflePrefs?.get("butter.drop")===true){
       const target={isTrusted:e.isTrusted,target:e.target,clientX:e.clientX,clientY:e.clientY,files};
-      const source=doc(), stamp=revision, start=drop=>doc()===source&&revision===stamp
-        ? drop.handle(target,navHost,()=>true) : true;
+      const owner=PS.capture(navHost,{revision:true}),source=doc();
+      const start=drop=>owner()&&doc()===source?drop.handle(target,navHost,()=>true):true;
       (receiver ? Promise.resolve(start(receiver)) : WaffleLazy.need("WaffleDropEditor").then(start))
-        .then(handled=>{if(!handled)fallback();}).catch(error=>info(error.message));
+        .then(handled=>{if(!handled&&owner())fallback();}).catch(error=>info(error.message));
     }else fallback();
   });
   const flushParkedProjects=(reason="exit")=>workspace.flushParked(reason,dirty,info);
@@ -3638,7 +3683,10 @@
     in3D:covered3D,cursorTo,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
-      if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror"].includes(key)&&!globalThis.WaffleSchPlace)return WaffleLazy.need("WaffleSchPlace").then(()=>navHost.setField(items,key,value,o));
+      if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror"].includes(key)&&!globalThis.WaffleSchPlace){
+        const owner=PS.capture(navHost,{document:true,revision:true});
+        return WaffleLazy.need("WaffleSchPlace").then(()=>owner()&&navHost.setField(items,key,value,o));
+      }
       installPCBEdit();return pcbEdit.setField(items,key,value,o);
     },
     placing:()=>tool==="place"&&!!pending,
@@ -3664,6 +3712,7 @@
     project:()=>project,projects:explorerProjects,activeProjectId:()=>activeEntry?.id||null,activateProject,doc,docById,documentRefs:()=>folder()?.documents()||project.documents,currentId:()=>current,defs:()=>defs,revision:()=>revision,
     projectEpoch:()=>activeEntry?.projectEpoch,authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
     folderProject:folder,saveAll:o=>save({...o,all:true}),savedWritePending:()=>folderPending,
+    beginFolderAdoption,canLeave:t=>!folderAdoption||t===folderAdoption,
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
     // The frozen revisions' chunks, which a folder project reads on demand (folder-project.js revisionStore).
     requireRevisions:()=>folder()?.revisionStore?.()||Promise.resolve(project.revisionStore),
@@ -3720,10 +3769,12 @@
     },
     captureWorkspaceSplit(){const s=paneHost.splitState();return s&&otherPane()?.docId?{direction:s.orientation,ratio:s.ratio,secondary:otherPane().docId}:null;},
     async applyWorkspaceSplit(active,split){
+      const owner=PS.capture(navHost);
       if(!split){closeSplit(true);if(folder()?.localState.split)paneHost.saveSplit();}
       await selectDocument(active);
+      if(!owner()||current!==active)return;
       if(split)await openSplit(split.direction,split.secondary,{focus:false,ratio:split.ratio});
-      refresh();
+      if(owner())refresh();
     },
     select(ids,primary=null,{afterMenu=false}={}){
       const owner=doc(),byId=documentItems(owner)?.byId;
@@ -3813,7 +3864,7 @@
         const L=globalThis.WaffleLazy,readers=L?.boardRenderers(p)||[];
         if(p.rules!=null&&!globalThis.WaffleDesignQueryRecord)readers.push("WaffleDesignQueryRecord");
         await Promise.all([readers.length&&L?.need(readers),prepareWorkbench(p,{starterView:!!o.starter})]);
-        if(!t.current()||o.current&&!o.current()||!await t.ready()||o.current&&!o.current())return false;
+        if(!t.current()||o.current&&!o.current()||!await t.ready()||!t.current()||o.current&&!o.current())return false;
         attachNewProject(p,o);t.commit();return true;
       }finally{t.cancel();}
     },
@@ -3863,7 +3914,11 @@
     clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
   globalThis.WaffleNavHost=navHost;
-  globalThis.__waffleCopyNativeDocuments=rows=>fileUI().then(ui=>importFiles(ui.nativeFiles(rows),{into:true})).catch(error=>{info(error.message);return false;});
+  globalThis.__waffleCopyNativeDocuments=rows=>{
+    const owner=PS.capture(navHost);
+    const current=()=>{if(!owner())throw new DOMException("The project changed.","AbortError");};
+    return fileUI().then(ui=>owner()&&importFiles(ui.nativeFiles(rows),{into:true,current})).catch(error=>{info(error.message);return false;});
+  };
   globalThis.__waffleFocusNativeMember=path=>WaffleLazy.need("WaffleNativeMemberUI").then(ui=>ui.focusMember(path,navHost)).catch(error=>{info(error.message);return false;});
   // git-status: a project opened from disk: merge conflicts and "what changed since I last opened" (git-picker.js, lazy).
   let gitOpen = 0;
@@ -3887,8 +3942,8 @@
   refreshDefs();refresh();if(!homeFit)fit();bindCanvas(canvas);paneObserver.observe(canvas);restoreSplit();
   startWorkbench();
   extensionHost=({
-    project:()=>project,documentId:()=>current,defs:()=>defs,revision:()=>revision,selection:()=>[...selectedIds],
-    documentRefs:()=>folder()?.documents()||project.documents,folderProject:folder,
+    project:navHost.project,documentId:navHost.currentId,defs:navHost.defs,revision:navHost.revision,selection:navHost.selection,
+    documentRefs:navHost.documentRefs,folderProject:folder,capture:()=>PS.capture(navHost),
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},
     edit,amend,editInProgress:()=>!!(drag||pan),afterWorkspaceGesture,info,units:unit,activate:id=>selectDocument(id),
     locate:locateDocumentItem,

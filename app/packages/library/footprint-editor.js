@@ -105,10 +105,19 @@ globalThis.WaffleFootprintEditor = (() => {
     btn.disabled = obsolete;
     btn.title = obsolete ? "Obsolete components cannot be placed." : "";
   }
+  function report(hint, message) {
+    hint.textContent = message;
+    hint.classList.add("bad");
+    return false;
+  }
+  function reconcile(ctx, def, hint) {
+    try { return ctx.reconcile ? ctx.reconcile(def) : def; }
+    catch (e) { return report(hint, e.message); }
+  }
   function saveEditor(ctx, def, place, hint) {
-    const fail = msg => { hint.textContent = msg; hint.classList.add("bad"); return false; };
-    try { if (ctx.reconcile) def = ctx.reconcile(def); }
-    catch (e) { return fail(e.message); }
+    def = reconcile(ctx, def, hint);
+    if (!def) return false;
+    const fail = msg => report(hint, msg);
     const v = WaffleLibrary.validateDef(def, {footprintWarnings: false}), S = globalThis.WaffleLibraryStore;
     if (!v.ok) return fail(v.errors[0]);
     if (def.state === "released" && S?.canTransition) {
@@ -2478,7 +2487,15 @@ globalThis.WaffleFootprintEditor = (() => {
       quick("Courtyard from pads and body (+0.25 mm)", function courtyard() { return addCourtyard(.25); });
       quick("Silk outline around pads", function silk() { return addSilk(); });
       quick("Designator text on silk", function designator() { return addDesignator(); });
-      if (fp().wizard && ctx.reopenWizard) list.append(K.button("Re-open in IPC wizard…", {size: "sm", run: async () => { if (!await hist.settle()) return; dlg.close(); ctx.reopenWizard(build()); }}));
+      if (fp().wizard && ctx.reopenWizard) list.append(K.button("Re-open in IPC wizard…", {size: "sm", run: async () => {
+        if (!await hist.settle() || ctx.currentDraft?.() === false) return;
+        // Discard uses the original definition. A clean or saved draft may
+        // still need changes from the symbol editor before the wizard opens.
+        const def = reconcile(ctx, dlg.unsaved() ? ctx.def : build(), hint);
+        if (!def) return;
+        dlg.close();
+        ctx.reopenWizard(def);
+      }}));
     }
     function quickAdd(make) {
       let added = [];

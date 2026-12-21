@@ -1214,8 +1214,8 @@ globalThis.WaffleSchObjects = (() => {
   function command(a, c, target) {
     if (T()) return T().command(a, c, target);
     if (!globalThis.WaffleLazy) return Promise.reject(Error("This feature is unavailable in this build."));
-    const doc = target && c.doc();
-    return WaffleLazy.need("WaffleSchObjectTools").then(t => (!target || c.doc() === doc) && t.command(a, c, target));
+    const current = WaffleProjectSession.capture(c, {document:true});
+    return WaffleLazy.need("WaffleSchObjectTools").then(t => current() && t.command(a, c, target));
   }
   const click = p => T()?.click(p), preview = p => T()?.preview(p) ?? null, finish = () => T()?.finish() ?? false;
   const cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;

@@ -972,78 +972,78 @@ globalThis.WaffleLazy = (() => {
   const stylesheets = () => [...new Set(Object.values(MODULES).flatMap(m => m.css || []))];
 
   // ---- stubs for lazy modules that register things at load time --------------------------
-  // Keymap commands of lazy modules, registered here and nowhere else: [id, action, title, category, key, when, edits, needs]
-  // (keymap.js has the last two). Each dispatches its editor action, which loads the module through the editor's gate
-  // (editor.js lazyGate). A module that is not loaded has no bus and no channel of its own.
-  const COMMANDS = {
-    WaffleLibrary: [["library-panel", "Library panel", "Window", "T L"], ["library-workspace", "Library workspace tab", "Window", null],
-      ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
-      ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y"],
-      ["library-sources", "Library sources (.atrlib files)…", "Tools", null]].map(([id, t, c, k]) => ["library:" + id, id, t, c, k]),
-    WaffleMultichannel: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
-      ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
-    WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"],
-      ["channels:toggle-collapse", "sch-toggle-channel-collapse", "Stack or expand channels", "View", null, "schematic", "",
-        ["Select a channel of the group to stack or expand.", () => !!globalThis.WaffleSchChannels?.groupToStack()]]],
-    WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb", "document"],
-      ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb", "document",
-        ["Select tracks of the bus (two or more nets), or route a bus first.", f => globalThis.WaffleBusRoute?.netsToTune(f.items).length > 1 ||
-          new Set(f.items.filter(i => i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net)).size > 1]],
-      ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null, "pcb", "document",
-        ["Select a track of a bus routed in this session (Route › Interactive bus routing).", f => f.items.some(i => globalThis.WaffleBusRoute?.owns(i.id))]]],
-    WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F", "document"], ["rooms-lock", "Lock or unlock rooms", null, "document"],
-      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null, "document"]].map(([id, t, k, edits]) => ["rooms:" + id, id, t, "Design", k, "pcb", edits]),
-    WafflePCBAnnotate: [["pcb-annotate", "pcb-annotate", "Positional re-annotate PCB…", "Tools", null, "pcb"],
-      ["board-channel-overrides", "board-channel-overrides", "Board-level channel designators…", "Tools", null]]
-  };
-  // Keys of focused lists in lazy modules (registerCommand `focus`): [id, title, category, keys, focus, extra].
-  // The list runs them through WaffleKeymap.focusBinding, so they need no module code and are
-  // registered whether or not the module has loaded. Library: library-ui.js and library-workspace.js;
-  // views and slides: packages/slides-views/views-panel.js.
-  /** @type {[string, string, string, string[], string, {repeatable?: boolean}?][]} */
-  const LIST_COMMANDS = [["library-edit-symbol", "Library: edit symbol", "Edit", ["E"], "library"],
-    ["library-edit-footprint", "Library: edit footprint", "Edit", ["Shift+E"], "library"],
-    ["library-duplicate", "Library: duplicate component", "Edit", ["Mod+D"], "library"],
-    ["library-delete", "Library: delete component", "Edit", ["Backspace", "Delete"], "library"],
-    ["views-rename", "Saved views: rename view", "View", ["F2"], "views"],
-    ["views-copy-link", "Saved views: copy link", "View", ["Mod+C"], "views"],
-    ["views-remove", "Saved views: remove views", "View", ["Backspace", "Delete"], "views"],
-    ["slides-move-earlier", "Slides: move slide earlier", "View", ["Alt+Left"], "slides", {repeatable: true}],
-    ["slides-move-later", "Slides: move slide later", "View", ["Alt+Right"], "slides", {repeatable: true}],
-    ["slides-remove", "Slides: remove slide", "View", ["Backspace", "Delete"], "slides"],
-    ["slides-present", "Slides: present from this slide", "View", ["F5", "Mod+Enter"], "slides"]];
-  // Menu items a lazy module adds when it loads (rooms.js install): [menu, action, label, options].
-  const MENUS = {
-    WaffleCollabPresence: [["project", "collab-status", "Collaboration…", {after: "review-changes", separator: true}],
-      ["project", "collab-live", "Live session…", {after: "collab-status"}], ["project", "collab-ask", "Ask to edit document", {after: "collab-live"}],
-      ["project", "collab-release", "Release document lock", {after: "collab-ask"}]],
-    WaffleComponentClasses: [["design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"}]],
-    WaffleDynamicSymbol: [["place", "dynamic-connector", "Dynamic connector", {after: "sch-power", scope: "schematic"}],
-      ["design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"}]],
-    WaffleVariants: [["project", "variants", "Variants…", {after: "compare"}]],
-    WaffleInsightsUI: [["tools", "insights-panel", "List design insights", {after: "drc-prev"}], ["tools", "insights-next", "Next insight", {after: "insights-panel"}],
-      ["tools", "insights-prev", "Previous insight", {after: "insights-next"}], ["view", "insights-markers", "Design insights", {after: "minimap", checkable: true, checked: true}]],
-    WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, checked: true, scope: "pcb"}], ["tools", "drc-check-net", "Run DRC on net", {after: "drc-online", scope: "pcb"}],
-      ["tools", "drc-clear", "Clear DRC markers", {after: "drc-check-net"}], ["tools", "drc-waivers", "DRC waivers…", {after: "drc-clear", scope: "pcb"}],
-      ["tools", "drc-next", "Next violation", {after: "drc-waivers", scope: "pcb"}], ["tools", "drc-prev", "Previous violation", {after: "drc-next", scope: "pcb"}]],
-    WafflePalette: [["edit", "goto-object", "Jump to object…", {after: "select-all"}],
-      ["edit", "goto-location", "Jump to location…", {after: "goto-object"}]],
-    WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update board from channels", {separator: true}],
-      ["design", "room-replicate", "Rooms: Copy room formats…", {after: "mc-sync", scope: "pcb"}]],
-    WaffleSchChannels: [["edit", "sch-repeat-channels", "Repeat as channels…", {after: "duplicate", scope: "schematic"}]],
-    WaffleRooms: [["design", "room-move", "Rooms: Move room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit rooms to components", {after: "room-move", scope: "pcb"}],
-      ["design", "rooms-lock", "Rooms: Lock / unlock rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show rooms", {after: "rooms-lock", scope: "pcb", checkable: true, checked: true}],
-      ["design", "room-delete", "Rooms: Delete room", {after: "rooms-show", scope: "pcb"}]],
-    WaffleReturnPath: [["view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: globalThis.WafflePref?.get?.("routing.liveReturnPath", true) !== false}]],
-    WafflePCBAnnotate: [["tools", "pcb-annotate", "Annotation » Positional re-annotate PCB…", {scope: "pcb"}],
-      ["tools", "board-channel-overrides", "Annotation » Board-level channel designators…"]],
-    WaffleChannelTabs: [["view", "sch-cross-refs", "Port and off-sheet cross references", {scope: "schematic", checkable: true}],
-      ["tools", "sch-update-cross-refs", "Cross references » Update sheet cross references", {scope: "schematic"}],
-      ["tools", "sch-clear-cross-refs", "Cross references » Clear generated cross references", {scope: "schematic"}]]
-  };
   function stubCommands() {
     const K = globalThis.WaffleKeymap;
     if (!K?.registerCommand) return;
+    // Keymap commands of lazy modules, registered here and nowhere else: [id, action, title, category, key, when, edits, needs]
+    // (keymap.js has the last two). Each dispatches its editor action, which loads the module through the editor's gate
+    // (editor.js lazyGate). A module that is not loaded has no bus and no channel of its own.
+    const COMMANDS = {
+      WaffleLibrary: [["library-panel", "Library panel", "Window", "T L"], ["library-workspace", "Library workspace tab", "Window", null],
+        ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
+        ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y"],
+        ["library-sources", "Library sources (.atrlib files)…", "Tools", null]].map(([id, t, c, k]) => ["library:" + id, id, t, c, k]),
+      WaffleMultichannel: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
+        ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
+      WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"],
+        ["channels:toggle-collapse", "sch-toggle-channel-collapse", "Stack or expand channels", "View", null, "schematic", "",
+          ["Select a channel of the group to stack or expand.", () => !!globalThis.WaffleSchChannels?.groupToStack()]]],
+      WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb", "document"],
+        ["bus:tune-group", "bus-tune-group", "Tune bus group", "Routing", null, "pcb", "document",
+          ["Select tracks of the bus (two or more nets), or route a bus first.", f => globalThis.WaffleBusRoute?.netsToTune(f.items).length > 1 ||
+            new Set(f.items.filter(i => i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net)).size > 1]],
+        ["bus:reroute", "bus-reroute", "Re-route bus", "Routing", null, "pcb", "document",
+          ["Select a track of a bus routed in this session (Route › Interactive bus routing).", f => f.items.some(i => globalThis.WaffleBusRoute?.owns(i.id))]]],
+      WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F", "document"], ["rooms-lock", "Lock or unlock rooms", null, "document"],
+        ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null, "document"]].map(([id, t, k, edits]) => ["rooms:" + id, id, t, "Design", k, "pcb", edits]),
+      WafflePCBAnnotate: [["pcb-annotate", "pcb-annotate", "Positional re-annotate PCB…", "Tools", null, "pcb"],
+        ["board-channel-overrides", "board-channel-overrides", "Board-level channel designators…", "Tools", null]]
+    };
+    // Keys of focused lists in lazy modules (registerCommand `focus`): [id, title, category, keys, focus, extra].
+    // The list runs them through WaffleKeymap.focusBinding, so they need no module code and are
+    // registered whether or not the module has loaded. Library: library-ui.js and library-workspace.js;
+    // views and slides: packages/slides-views/views-panel.js.
+    /** @type {[string, string, string, string[], string, {repeatable?: boolean}?][]} */
+    const LIST_COMMANDS = [["library-edit-symbol", "Library: edit symbol", "Edit", ["E"], "library"],
+      ["library-edit-footprint", "Library: edit footprint", "Edit", ["Shift+E"], "library"],
+      ["library-duplicate", "Library: duplicate component", "Edit", ["Mod+D"], "library"],
+      ["library-delete", "Library: delete component", "Edit", ["Backspace", "Delete"], "library"],
+      ["views-rename", "Saved views: rename view", "View", ["F2"], "views"],
+      ["views-copy-link", "Saved views: copy link", "View", ["Mod+C"], "views"],
+      ["views-remove", "Saved views: remove views", "View", ["Backspace", "Delete"], "views"],
+      ["slides-move-earlier", "Slides: move slide earlier", "View", ["Alt+Left"], "slides", {repeatable: true}],
+      ["slides-move-later", "Slides: move slide later", "View", ["Alt+Right"], "slides", {repeatable: true}],
+      ["slides-remove", "Slides: remove slide", "View", ["Backspace", "Delete"], "slides"],
+      ["slides-present", "Slides: present from this slide", "View", ["F5", "Mod+Enter"], "slides"]];
+    // Menu items a lazy module adds when it loads (rooms.js install): [menu, action, label, options].
+    const MENUS = {
+      WaffleCollabPresence: [["project", "collab-status", "Collaboration…", {after: "review-changes", separator: true}],
+        ["project", "collab-live", "Live session…", {after: "collab-status"}], ["project", "collab-ask", "Ask to edit document", {after: "collab-live"}],
+        ["project", "collab-release", "Release document lock", {after: "collab-ask"}]],
+      WaffleComponentClasses: [["design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"}]],
+      WaffleDynamicSymbol: [["place", "dynamic-connector", "Dynamic connector", {after: "sch-power", scope: "schematic"}],
+        ["design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"}]],
+      WaffleVariants: [["project", "variants", "Variants…", {after: "compare"}]],
+      WaffleInsightsUI: [["tools", "insights-panel", "List design insights", {after: "drc-prev"}], ["tools", "insights-next", "Next insight", {after: "insights-panel"}],
+        ["tools", "insights-prev", "Previous insight", {after: "insights-next"}], ["view", "insights-markers", "Design insights", {after: "minimap", checkable: true, checked: true}]],
+      WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, checked: true, scope: "pcb"}], ["tools", "drc-check-net", "Run DRC on net", {after: "drc-online", scope: "pcb"}],
+        ["tools", "drc-clear", "Clear DRC markers", {after: "drc-check-net"}], ["tools", "drc-waivers", "DRC waivers…", {after: "drc-clear", scope: "pcb"}],
+        ["tools", "drc-next", "Next violation", {after: "drc-waivers", scope: "pcb"}], ["tools", "drc-prev", "Previous violation", {after: "drc-next", scope: "pcb"}]],
+      WafflePalette: [["edit", "goto-object", "Jump to object…", {after: "select-all"}],
+        ["edit", "goto-location", "Jump to location…", {after: "goto-object"}]],
+      WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update board from channels", {separator: true}],
+        ["design", "room-replicate", "Rooms: Copy room formats…", {after: "mc-sync", scope: "pcb"}]],
+      WaffleSchChannels: [["edit", "sch-repeat-channels", "Repeat as channels…", {after: "duplicate", scope: "schematic"}]],
+      WaffleRooms: [["design", "room-move", "Rooms: Move room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit rooms to components", {after: "room-move", scope: "pcb"}],
+        ["design", "rooms-lock", "Rooms: Lock / unlock rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show rooms", {after: "rooms-lock", scope: "pcb", checkable: true, checked: true}],
+        ["design", "room-delete", "Rooms: Delete room", {after: "rooms-show", scope: "pcb"}]],
+      WaffleReturnPath: [["view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: globalThis.WafflePref?.get?.("routing.liveReturnPath", true) !== false}]],
+      WafflePCBAnnotate: [["tools", "pcb-annotate", "Annotation » Positional re-annotate PCB…", {scope: "pcb"}],
+        ["tools", "board-channel-overrides", "Annotation » Board-level channel designators…"]],
+      WaffleChannelTabs: [["view", "sch-cross-refs", "Port and off-sheet cross references", {scope: "schematic", checkable: true}],
+        ["tools", "sch-update-cross-refs", "Cross references » Update sheet cross references", {scope: "schematic"}],
+        ["tools", "sch-clear-cross-refs", "Cross references » Clear generated cross references", {scope: "schematic"}]]
+    };
     for (const [id, action, title, category, key, when, edits, needs] of Object.values(COMMANDS).flat()) {
       try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, edits, needs, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
     }

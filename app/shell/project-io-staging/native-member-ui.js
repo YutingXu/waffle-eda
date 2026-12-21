@@ -117,25 +117,34 @@ globalThis.WaffleNativeMemberUI = (() => {
       }
     };
     if (!await ctx.openFolder(folder)) return false;
-    if (kind === "library") await showLibrary(await ctx.host.folderProject().ensureDocument(id),ctx.host,folder.standalone);
-    if (readOnly) ctx.host.info(folder.standalone.notice);
+    const session = ctx.host.folderProject();
+    if (session?.standalone !== folder.standalone) return false;
+    if (kind === "library") {
+      const component = await session.ensureDocument(id);
+      if (ctx.host.folderProject() !== session) return false;
+      await showLibrary(component,ctx.host,folder.standalone);
+    }
+    if (readOnly && ctx.host.folderProject() === session) ctx.host.info(folder.standalone.notice);
     return true;
   }
   // A component file on its own: its symbol and footprint, each under its head with its editor, then its facts as
   // rows (WaffleCatalogue reads them) and its sourcing. Editable: Close · Save; read-only: Save original copy… · Close.
   async function showLibrary(definition,host,standalone) {
-    const [catalogue,K] = await WaffleLazy.need(["WaffleCatalogue","WaffleUIKit"]), session = host.fileSession();
+    const session = host.fileSession(), currentProject = WaffleProjectSession.capture(host, {revision:true});
+    const active = () => host.fileSession() === session && currentProject();
+    const [catalogue,K] = await WaffleLazy.need(["WaffleCatalogue","WaffleUIKit"]);
+    if (!active()) return false;
     const current = () => host.project().library.find(d => d.id === definition.id);
     const canEdit = standalone && !standalone.readOnly, r = catalogue.record(definition), f = r.f;
     let dialog;
     const edit = async kind => {
       const L = await WaffleLazy.need("WaffleLibrary");
-      const def = current();
-      if (host.fileSession() !== session || !def) return;
+      const def = active() && current();
+      if (!def) return;
       // The component editors save into the library and say what they change (touched); without it, the
       // component's definition as it is after the save.
       const context = {currentProject:host.project,info:host.info,edit:(fn,_label,touched) => {
-        if (host.fileSession() !== session || !host.edit(fn,"Edit component",touched ?? (() => [{library:[def,current()].filter(Boolean)}]),{documents:[def.id]}))
+        if (!active() || !host.edit(fn,"Edit component",touched ?? (() => [{library:[def,current()].filter(Boolean)}]),{documents:[def.id]}))
           throw Error("This Waffle component is read-only.");
         host.saveProject();
       }};
@@ -194,7 +203,7 @@ globalThis.WaffleNativeMemberUI = (() => {
       text:supplier ? "Supplier part: " + supplier : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."}));
     if (definition.description) body.push(K.el("p",null,definition.description));
     const close = {label:"Close",role:canEdit ? "dismiss" : "primary dismiss"};
-    const actions = canEdit ? [close,{label:"Save",role:"primary",run:async () => { await host.saveProject(); return false; }}]
+    const actions = canEdit ? [close,{label:"Save",role:"primary",run:async () => { if (active()) await host.saveProject(); return false; }}]
       : standalone?.readOnly ? [{label:"Save original copy…",run:() => standalone.copyOriginal()},close] : [close];
     // Focus starts where it did when the editors were footer buttons: on Edit footprint…, when there is one.
     dialog = WaffleShell.dialog({title:definition.name,labelWidth:120,body,actions,initialFocus:editors.pcb || undefined});
@@ -297,7 +306,7 @@ globalThis.WaffleNativeMemberUI = (() => {
         if (p.active) continue;
         const info = host.projectEntryInfo?.(p.id);
         if (isNative(info?.folderProject) && info.folderProject.memberAtPath?.(path)) {
-          if (!await host.activateProject?.(p.id)) return false;
+          if (!await host.activateProject?.(p.id) || host.folderProject() !== info.folderProject) return false;
           session = host.folderProject();
           selected = isNative(session) ? session.memberAtPath(path) : null;
           break;

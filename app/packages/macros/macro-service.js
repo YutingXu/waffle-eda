@@ -311,36 +311,48 @@ globalThis.WaffleMacros = (() => {
   async function runStepwise(input, {approve} = {}) {
     if (typeof approve !== "function") fail("write_not_allowed", "The editor must approve each planned change.");
     const host = G.WaffleNavHost, project = host.project();
+    const snapshot = () => G.WaffleProjectSession.capture(host, {document:true, revision:true});
+    let current = snapshot();
+    const selection = input.selection ?? host.selection(), documentId = input.documentId ?? host.currentId();
     const macro = await editorMacro(input), steps = [];
-    const args = {macro, ...(input.parameters ? {parameters:input.parameters} : {}),
-      selection:input.selection ?? host.selection(), documentId:input.documentId ?? host.currentId()};
-    let applied = 0, selected = false, revision = host.revision();
-    const current = () => enabled() && host.project() === project && host.revision() === revision;
+    const args = {macro, selection, documentId, ...(input.parameters ? {parameters:input.parameters} : {})};
+    let applied = 0, selected = false;
     const stopped = (state, index, error) => ({status:state, macro:macro.id, steps, applied, stoppedAt:index,
       ...(error ? {error:{code:error.code ?? "command_failed", message:error.message}} : {})});
     for (const index of macro.steps.keys()) {
       try {
-        if (!current()) fail("stale_source", "The project changed during step-by-step macro replay.");
+        if (!enabled() || !current()) fail("stale_source", "The project changed during step-by-step macro replay.");
         const call = {...args, index};
         const preview = await B.run(prefix + "run-step", call, {mode:"proposal"});
+        if (!enabled() || !current()) fail("stale_source", "The design changed while planning this macro step.");
         const status = preview.result.steps[0];
         if (preview.result.status === "failed") return stopped("failed", index, status);
         if (preview.proposal) {
           if (await approve(preview) !== true) return stopped("cancelled", index);
-          if (!current()) fail("stale_source", "The design changed after previewing this macro step.");
+          if (!enabled() || !current()) fail("stale_source", "The design changed after previewing this macro step.");
           const prepared = G.WaffleProposal.prepare(project, preview.proposal, G.Waffle.validate);
           const count = prepared.apply((change, touched, scope) => host.edit(change, macro.name, touched, scope));
           if (!count) fail("read_only", "The current project did not accept this macro step.");
           applied++;
+          current = snapshot();
         }
         steps.push(status);
         selected ||= preview.result.selected;
         args.selection = preview.result.selection;
         args.documentId = preview.result.documentId;
-        revision = host.revision();
       } catch (error) {return stopped("failed", index, error);}
     }
     return {status:"completed", macro:macro.id, steps, applied, selected, selection:args.selection, documentId:args.documentId};
+  }
+
+  // A saved query can select on another sheet. Its activation can wait for folder I/O.
+  async function reveal(host, result) {
+    const current = G.WaffleProjectSession.capture(host, {revision:true});
+    const doc = host.docById(result.documentId);
+    if (result.documentId !== host.currentId()) await host.selectDocument(result.documentId);
+    if (!current() || !enabled() || host.currentId() !== result.documentId || (doc && host.doc() !== doc)) return false;
+    host.select(result.selection);
+    return true;
   }
 
   function clearKeys() {
@@ -361,14 +373,14 @@ globalThis.WaffleMacros = (() => {
         when:macro.selectionOnly ? "selection" : "", defaultKeys:macro.shortcut,
         async run(parameters) {
           if (!enabled() || workspace !== workspaceOf(host)) return;
+          const current = G.WaffleProjectSession.capture(host, {document:true});
           try {
             const args = {id:macro.id, ...(object(parameters) ? {parameters} : {})};
             const receipt = await G.WaffleButterEditor.apply(prefix + "run", args);
+            if (!current() || !enabled() || workspace !== workspaceOf(host)) return;
             const result = receipt.result;
             if (result.status === "failed") {host.info(result.steps.at(-1).message); return;}
-            if (result.selected && result.documentId !== host.currentId()) await host.selectDocument(result.documentId);
-            if (result.selected && workspace === workspaceOf(host) && result.documentId === host.currentId())
-              host.select(result.selection);
+            if (result.selected && !await reveal(host, result)) return;
             host.info(macro.name + " · " + result.changes + " changes");
           } catch (error) {host.info(error.message);}
         }});
@@ -454,5 +466,5 @@ globalThis.WaffleMacros = (() => {
   } else B.observe(event => {if (event.replayable) capture(event);});
   // The saved macro behind a registered command (the Active Bar opens Run… for one with parameters).
   const forCommand = id => keys.get(id)?.macro ?? null;
-  return Object.freeze({record, recordCurrent, runStepwise, selectionCommands, forCommand});
+  return Object.freeze({record, recordCurrent, runStepwise, reveal, selectionCommands, forCommand});
 })();

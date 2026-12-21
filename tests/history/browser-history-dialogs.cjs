@@ -273,6 +273,48 @@ async function mergeSides(page) {
   }
 }
 
+async function privateBranchSwitch(page) {
+  await page.evaluate(async () => {
+    const panel = await WaffleLazy.need("WaffleHistoryPanel");
+    let session = {};
+    window.branchActions = [];
+    window.WaffleCollabLive = {session:() => session, leave:() => branchActions.push("leave")};
+    WaffleNavHost.historyGo = () => branchActions.push("jump");
+    panel.openPrivately("tip", "Branch");
+    session = {};
+  });
+  await page.getByRole("button", {name:"Leave and open", exact:true}).click();
+  assert.deepEqual(await page.evaluate(() => branchActions), [], "a pending branch confirmation cannot leave a new live session");
+}
+
+async function mergeSwitch(page) {
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, base = structuredClone(h.project());
+    const merge = await WaffleLazy.need("WaffleMergeUI");
+    await WaffleLazy.need("WaffleRevisionsUI");
+    // Exercise the confirmation without having to create and release a board.
+    window.WaffleRevisions = {...WaffleRevisions, releasesAdded: () => ["B"]};
+    await merge.open(h, {base, ours:base, theirs:{...base, name:"Merged"}});
+  });
+  const dialog = page.getByRole("dialog", {name: /^Merge result · /});
+  await dialog.getByRole("button", {name:"Apply to editor", exact:true}).click();
+  const confirm = page.getByRole("button", {name:"Apply merge", exact:true});
+  await confirm.waitFor();
+  assert.ok(await page.evaluate(async () => {
+    const h = WaffleNavHost;
+    return h.replaceProject({...structuredClone(h.project()), name:"Replacement"}, {force:true});
+  }));
+  await page.evaluate(() => {
+    const h = WaffleNavHost;
+    h.edit(() => { h.project().name = "Unsaved edit"; }, "Rename replacement", [{fields:["name"]}]);
+  });
+  await confirm.click();
+  await dialog.getByText(/working design changed/).waitFor();
+  assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.isDirty()]), ["Unsaved edit", true]);
+  await page.evaluate(() => WaffleNavHost.act("undo"));
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Replacement");
+}
+
 async function comparison(page) {
   await page.evaluate(async () => {
     const view = await WaffleLazy.need("WaffleDiffView"), host = WaffleNavHost;
@@ -316,7 +358,7 @@ async function run(browser) {
   const server = appServer();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
-    for (const test of [boardRevisions, jobVariants, releaseComparison, createBranch, mergeSides, comparison]) {
+    for (const test of [boardRevisions, jobVariants, releaseComparison, createBranch, mergeSides, mergeSwitch, privateBranchSwitch, comparison]) {
       const {page, errors} = await page_(browser, "http://127.0.0.1:" + server.address().port);
       try {
         await test(page);

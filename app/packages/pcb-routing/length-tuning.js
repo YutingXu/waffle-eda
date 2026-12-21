@@ -3562,6 +3562,7 @@ globalThis.WaffleLength = (() => {
     const board = ctx.doc?.kind === "pcb" ? ctx.doc : ctx.project?.documents?.find(d => d.kind === "pcb");
     if (!board) { ctx.info?.("Open a board layout first."); return; }
     const K = await WaffleLazy.need("WaffleUIKit"), defs = ctx.defs;
+    if (ctx.isCurrent?.() === false) return;
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets or groups"; search.setAttribute("aria-label", "Filter nets or groups");
     const style = K.select(Object.entries(STYLE_NAMES), {label: "Pattern"});
     const amp = unitField(K, "Amplitude", "mm", "1.0"), gap = unitField(K, "Gap", "mm", "0.3");

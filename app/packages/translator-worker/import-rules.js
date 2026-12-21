@@ -102,8 +102,8 @@ globalThis.WaffleImportRules = (() => {
       await WaffleLazy.need("WaffleQuery");
       if (host.project() !== project) return;
       if (host.currentId() !== x.doc.id) await host.selectDocument(x.doc.id);
-      if (host.project() !== project || host.currentId() !== x.doc.id) return;
-      R().open({project, doc:host.doc(), defs:host.defs(), edit:host.edit, info:host.info, units:host.units?.(),
+      if (host.project() !== project || host.doc() !== x.doc) return;
+      await R().open({...WaffleProjectSession.command(host, {document:false}), units:host.units?.(),
         exportFile:host.exportFile, pickFile:globalThis.WaffleIO?.pickFile, connections:() => host.connections?.(), section:"sources"});
     } catch (error) {host.info(error.message);}
   }

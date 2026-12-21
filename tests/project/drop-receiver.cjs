@@ -120,6 +120,65 @@ async function main() {
   allowCommit();
   await assert.rejects(started,code("cancelled"));
   assert.equal(edited,1,"cancelling during application preparation cannot commit a later edit");
+  await editorDrops();
   console.log("PASS drop registry, bounded PDF bytes, one-shot consent, stale-target and cancellation checks");
+}
+// A state command need not use beforeCommit. Check the actual drop handlers on either side of a lazy load.
+async function editorDrops() {
+  require("../../app/kernel/runtime/project-session.js");
+  const original = {id:"p",doc:{id:"d",items:[{id:"part"}]}}, canvas = {}, calls = [];
+  let project = original, revision = 0, change = false;
+  const host = globalThis.WaffleNavHost = {
+    project:()=>project, doc:()=>project.doc, canvas:()=>canvas, revision:()=>revision, on(){},
+    selectDocument() { if (change) revision++; }, select() { calls.push("select"); }, zoomTo(){}, defs:()=>new Map()
+  };
+  globalThis.document = {addEventListener(){},removeEventListener(){},querySelector:()=>null,getElementById:()=>null};
+  globalThis.WafflePrefs = {get:()=>true,on(){}};
+  globalThis.Waffle = {bounds(){},itemPoints(){}};
+  globalThis.WaffleButter = {run:()=>({result:{status:"found",target:{documentId:"d",objectId:"part"}}})};
+  globalThis.WaffleLazy = {register(){}, async need(name) {
+    if (name === "WaffleDropUI") return {install(){}};
+    if (name === "WaffleUIKit") return {};
+    if (name === "WaffleDatasheets") return {referenceBytes({beforeCommit}) { beforeCommit(); revision++; return {id:"pdf"}; }};
+    if (change) project = structuredClone(original);
+    return {apply(){ calls.push("move"); }, show(){ calls.push("show"); }};
+  }};
+  require("../../app/packages/editor-tools/drop-ui.js");
+  require("../../app/packages/editor-tools/drop-editor.js");
+  const editor = WaffleDropEditor;
+  async function drop(kind,target) {
+    let token;
+    editor.offer({isTrusted:true,type:"dragstart",target:document,dataTransfer:{setData(_,id){token=id;}}},{kind,id:"part"});
+    await editor.reference({isTrusted:true,token},host,{kind:target});
+  }
+  for (change of [true,false]) {
+    await drop("tab","window");
+    await drop("navigator-result","board");
+    await editor.handle({isTrusted:true,files:source().files,target:{closest:()=>true}},host);
+    assert.deepEqual(calls,change ? [] : ["move","select","show"]);
+  }
+  // A second offer supersedes the first while both are waiting on command loading.
+  const timers = new Set(), saved = {setInterval,clearInterval};
+  globalThis.setInterval = fn => { timers.add(fn); return fn; };
+  globalThis.clearInterval = fn => timers.delete(fn);
+  try {
+    const paused = [];
+    WaffleLazy.need = () => new Promise(resolve => paused.push(() => resolve({apply(){}})));
+    const first = drop("tab","window");
+    await new Promise(setImmediate);
+    const second = drop("tab","window");
+    await new Promise(setImmediate);
+    assert.equal(timers.size,1);
+    const [newTimer] = timers;
+    paused[0](); await first;
+    assert.deepEqual([...timers],[newTimer],"an older cancellation cannot settle the current transfer");
+    paused[1](); await second;
+    assert.equal(timers.size,0);
+  } finally { Object.assign(globalThis,saved); }
+  WaffleLazy.need = async () => ({});
+  const c = new AbortController();
+  const consent = WaffleDropUI.consent({},c.signal);
+  c.abort();
+  assert.equal(await consent,false);
 }
 require("../support/async-suite.cjs")(main);

@@ -4,7 +4,7 @@
 // the project's state (a change subscription), not from a "Next" click. Also: the live key map in
 // the instructions, the Altium/KiCad tracks, pause on another project, resume, and the string table.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "connectivity", "altium-rules", "pcb-appearance", "pcb-draw", "component-classes",
+for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "net-ties", "connectivity", "altium-rules", "pcb-appearance", "pcb-draw", "component-classes",
   "query", "stackup", "viastack", "polygon-pour", "rooms", "rules", "pcb-edit", "eco", "sch-author", "annotate", "messages", "multichannel", "erc",
   "router", "diffpair", "autorouter", "library-panel", "footprint-wizard", "starter-library", "templates", "zip", "pcb-pours", "variants", "bom", "rigid-flex",
   "board-shape", "step-export", "fab-outputs", "impedance", "z-clearance", "flex-drc", "drc", "keymap", "tutorial"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
@@ -14,7 +14,7 @@ const T = WaffleTutorial, A = Waffle;
 // events. A parked slot keeps its project and its folder binding; a replace in a slot drops the binding, as the
 // editor's replaceProject closes the folder session.
 function fakeHost(project) {
-  const slots = [{id: "own", project, folder: {grant: "own-folder"}}];
+  const slots = [{id: "own", projectEpoch: 1, project, folder: {grant: "own-folder"}}];
   let active = slots[0], current = project.documents[0].id;
   const listeners = new Map(), emit = k => { for (const f of listeners.get(k) || []) f(); };
   const show = () => { const p = active.project; current = (p.documents.find(d => d.kind === "pcb") || p.documents[0]).id; emit("change"); return true; };
@@ -25,10 +25,11 @@ function fakeHost(project) {
     selectDocument(id) { if (active.project.documents.some(d => d.id === id)) { current = id; emit("document"); } },
     edit(fn) { const before = JSON.stringify(active.project); try { fn(); } catch (e) { active.project = JSON.parse(before); throw e; } host.edits++; emit("change"); },
     on(k, f) { if (!listeners.has(k)) listeners.set(k, new Set()); listeners.get(k).add(f); return () => listeners.get(k).delete(f); },
-    async replaceProject(np) { active.project = np; active.folder = null; return show(); },
-    async openProject(np, o) { assert.equal(o.forceNewSlot, true); slots.push(active = {id: "slot-" + slots.length, project: np, folder: null}); return show(); },
+    async replaceProject(np) { active.projectEpoch++; active.project = np; active.folder = null; return show(); },
+    async openProject(np, o) { assert.equal(o.forceNewSlot, true); slots.push(active = {id: "slot-" + slots.length, projectEpoch: 1, project: np, folder: null}); return show(); },
     async activateProject(id) { const s = slots.find(x => x.id === id); if (!s) return false; active = s; return show(); },
     closeProjectEntry(id) { const i = slots.findIndex(x => x.id === id); if (i < 0 || slots[i] === active) return false; slots.splice(i, 1); return true; },
+    session: id => slots.find(s => s.id === id), revision: () => host.edits,
     projects: () => slots.map(s => ({id: s.id, project: s.project, name: s.project.name, active: s === active})), activeProjectId: () => active.id,
     isStarter: () => false, isDirty: () => true, info: s => host.infos.push(s), act: a => host.acts.push(a),
     async exportFile(name, bytes) { host.exported.push({name, size: bytes.length}); return true; }
@@ -119,6 +120,49 @@ const run = async () => {
   assert.deepEqual(host.folderProject(), {grant: "own-folder"}, "still bound to its folder");
   assert.deepEqual(host.projects().map(e => e.name), ["My own project"], "the practice project closes");
   c.dispose();
+
+  // Even a copy with the same IDs is a different project. Interrupt each async step
+  // at its module load, then return to the tutorial and retry it normally.
+  {
+    const h = fakeHost(userProject()), coach = T.create(h, {storage: memory(), sync: true});
+    await coach.begin();
+    const practice = h.activeProjectId();
+    for (const step of T.STEPS) {
+      if (["annotate", "erc", "eco", "route", "autoroute", "pour", "drc", "fab"].includes(step.id)) {
+        assert.equal(coach.step().id, step.id);
+        const copy = A.clone(h.project()), edits = h.edits, acts = h.acts.length;
+        const pending = coach.skip();
+        await h.openProject(copy, {forceNewSlot: true});
+        assert.equal(await pending, false, step.id);
+        assert.equal(coach.status, "paused");
+        assert.equal(h.edits, edits); assert.equal(h.acts.length, acts); assert.equal(h.exported.length, 0);
+        assert.ok(await coach.returnToSandbox());
+        assert.equal(h.activeProjectId(), practice);
+      }
+      assert.ok(await coach.skip(), step.id);
+    }
+    coach.dispose();
+  }
+
+  // Reusing either workspace slot for a same-ID copy must not restore or close the copy.
+  {
+    const h = fakeHost(userProject()), coach = T.create(h, {storage: memory(), sync: true});
+    const pending = coach.begin();
+    await h.replaceProject(A.clone(h.project()));
+    assert.equal(await pending, false, "the start request predates the new project");
+    await coach.begin();
+    await h.replaceProject(A.clone(h.project()));
+    assert.equal(coach.status, "paused");
+    assert.ok(await coach.returnToSandbox());
+    assert.equal(h.projects().length, 3, "the replaced practice slot is left alone");
+    const sandbox = h.activeProjectId();
+    await h.activateProject("own");
+    await h.replaceProject(A.clone(h.project()));
+    await h.activateProject(sandbox);
+    assert.equal(await coach.goBack(), false, "the user's original slot was replaced");
+    assert.equal(h.activeProjectId(), sandbox);
+    coach.dispose();
+  }
 
   // ---- doing the step by hand (an edit through the host) completes it; work out of order counts
   const h2 = fakeHost(userProject()), c2 = T.create(h2, {storage: memory(), ui: false, sync: true});

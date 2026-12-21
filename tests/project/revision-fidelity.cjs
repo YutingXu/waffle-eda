@@ -10,7 +10,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-for (const m of ["uuid-v7", "model", "parts", "bom", "source-file", "sexpr", "zip", "zipjs-deflate", "format-2-models", "translator-provenance", "format-2-codec", "format-2-upgrades",
+for (const m of ["uuid-v7", "model", "project-session", "parts", "bom", "source-file", "sexpr", "zip", "zipjs-deflate", "format-2-models", "translator-provenance", "format-2-codec", "format-2-upgrades",
   "format-2-units", "format-2-values", "format-2-model", "revisions", "proposal", "collab-crdt", "widget-fallback", "widget-catalogue", "sheet-widgets", "table-data",
   "table-format", "diff", "legacy-command-contract", "commands-headless"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../../mcp/folder-save.js");

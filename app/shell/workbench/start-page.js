@@ -281,21 +281,29 @@ globalThis.WaffleStartPage = (() => {
     s.setAttribute("data-sketch", "board");
     return s;
   }
+  // Only the most recent choice on this Home page may finish opening.
+  let creation = 0;
   async function create(id, title) {
     if (openingRecent) return;
-    const T = globalThis.WaffleTemplates, h = host();
-    if (!T || !h) { status("The editor isn't ready yet.", true); return; }
-    const name = ui.name.value.trim() || globalThis.WaffleProjectSession.untitledName();
-    status("Creating " + name + "…");
+    const T = globalThis.WaffleTemplates, h = host(), demo = id === "demo";
+    if (!h || !demo && !T) { status("The editor isn't ready yet.", true); return; }
+    const started = generation, request = ++creation, owner = WaffleProjectSession.capture(h);
+    const current = () => request === creation && generation === started && dialog.open && !openingRecent && owner();
+    const name = ui.name.value.trim() || WaffleProjectSession.untitledName();
+    if (!demo) status("Creating " + name + "…");
     try {
-      const project = await T.build(id, {name, prefs: P()?.changed?.() || {}, starter: P() ? P().get("library.starterInNewProjects") : true});
-      const fab = id === "blank" || T.list().some(t => t.id === id && t.paper) ? await withFab(project) : null;
-      const ok = h.openProject ? await h.openProject(project, {copy: true}) : h.replaceProject ? await h.replaceProject(project, {copy: true}) : await adopt(project, name);
-      if (ok === false) { status("Kept the current project."); return; }
-      showSchematic(project);
-      close();
-      h.info?.(name + " created from " + title + (fab ? " with " + fab + " rules" : "") + (project.library.length > 10 ? " · " + project.library.length + " parts in the library" : ""));
-    } catch (e) { status(e.message, true); }
+      const project = demo ? WaffleParts.example() : await T.build(id, {name, prefs: P()?.changed?.() || {}, starter: P() ? P().get("library.starterInNewProjects") : true});
+      if (!current()) return;
+      const fab = !demo && (id === "blank" || T.list().some(t => t.id === id && t.paper)) ? await withFab(project) : null;
+      if (!current()) return;
+      const open = h.openProject || h.replaceProject;
+      const ok = open ? await open.call(h, project, {copy:true, current, ...(demo ? {dirty:false} : {})}) : await adopt(project, project.name);
+      if (ok === false) { if (current()) status("Kept the current project."); return; }
+      if (open && h.project() !== project) return;
+      if (!demo) showSchematic(project);
+      if (generation === started) close();
+      h.info?.(demo ? "Opened the Sensor interface demo" : name + " created from " + title + (fab ? " with " + fab + " rules" : "") + (project.library.length > 10 ? " · " + project.library.length + " parts in the library" : ""));
+    } catch (e) { if (current()) status(e.message, true); }
   }
   // Get set up › Fab house ("start.fabPreset"): a new blank project starts with that fab preset applied.
   const FAB_NEEDS = ["WaffleStackup", "WaffleViaStack", "WaffleRules", "WaffleFabProfiles", "WaffleImpedance", "WaffleFabPresets", "WaffleFabPresetsJLCPCB"];
@@ -323,20 +331,10 @@ globalThis.WaffleStartPage = (() => {
     const f = new File([JSON.stringify(project)], name.replace(/[\\/:*?"<>|]/g, "_") + ".waffle", {type: "application/json"});
     return host().openFiles?.([f]) ?? false;
   }
-  async function loadDemo() {
-    if (openingRecent) return;
-    const h = host();
-    if (!h) { status("The editor isn't ready yet.", true); return; }
-    try {
-      const p = WaffleParts.example();
-      const ok = h.openProject ? await h.openProject(p, {copy: true, dirty: false}) : h.replaceProject ? await h.replaceProject(p, {copy: true, dirty: false}) : await adopt(p, p.name);
-      if (ok === false) { status("Kept the current project."); return; }
-      close(); h.info?.("Opened the Sensor interface demo");
-    } catch (e) { status(e.message, true); }
-  }
   let continuing;
   function continueToEditor() {
     if (continuing) return continuing;
+    creation++;
     const opened = generation, editor = host(), original = editor?.doc?.();
     const types = ["keydown","keyup"], keys = [];
     const stop = () => {for (const type of types) globalThis.removeEventListener(type, record, true);};
@@ -490,7 +488,7 @@ globalThis.WaffleStartPage = (() => {
     });
     const recover = startAction("recover", "Recover unsaved work…", "undo", () => run("recover"));
     recover.hidden = !globalThis.WaffleAutosave?.openBrowser;
-    const demo = startAction("demo", "Try the demo", "play", loadDemo);
+    const demo = startAction("demo", "Try the demo", "play", () => create("demo"));
     actions.append(fresh, openProject, imports, gerber, recover, demo);
     const customise = startAction("customise", "Customise Waffle…", "settings", () => { if (!openingRecent) setWelcome(true, true); });
     customise.classList.add("sp-customise");
@@ -700,6 +698,7 @@ globalThis.WaffleStartPage = (() => {
   async function openRecentRow(r, b, time) {
     if (!dialog?.open || openingRecent) return;
     const started = generation, key = recentKey(r), token = {key};
+    creation++;
     openingRecent = token;
     awaiting = true;
     showRecentBusy(b, time);

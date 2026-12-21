@@ -1454,8 +1454,14 @@ globalThis.WaffleECO = (() => {
     const H=globalThis.WaffleNavHost;if(!H?.selectDocument)return;
     globalThis.WaffleToolSurface?.get?.("eco")?.close?.();
     for(const d of document.querySelectorAll("dialog.eco-dialog[open]"))d.close();
-    setTimeout(()=>{try{
-      if(H.currentId?.()!==boardId)H.selectDocument(boardId);
+    const current=WaffleProjectSession.capture(H,{document:true,revision:true});
+    setTimeout(async()=>{try{
+      if(!current())return;
+      if(H.currentId?.()!==boardId){
+        const sameDesign=WaffleProjectSession.capture(H,{revision:true});
+        await H.selectDocument(boardId);
+        if(!sameDesign()||H.currentId()!==boardId)return;
+      }
       H.act?.("fit-document");
       H.info?.(msg+" · showing "+(H.doc?.()?.name||"the board")+". Undo reverts the whole update.");
     }catch{}},0);
@@ -1502,11 +1508,13 @@ globalThis.WaffleECO = (() => {
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return null;}
     const directionInit=o.reverse||o.direction==="sch"?"sch":"pcb";
     const K=await globalThis.WaffleLazy.need("WaffleUIKit");
+    if(ctx.isCurrent?.()===false)return null;
     if(o.settings)return mountECO(K,ctx,o,null);
     // A reopen hands its context to the live instance through onReuse; a build always uses its own.
     const handoff=pendingOpen={ctx,o};
     const opened=globalThis.WaffleShell.openTool({
       id:"eco",
+      isCurrent: ctx.isCurrent,
       title:directionInit==="sch"?"Update schematics from PCB":"Update PCB from schematics",
       scope:"any",
       requiresWriter:true,
@@ -1668,12 +1676,15 @@ globalThis.WaffleECO = (() => {
     const status=K.statusLine(""),say=t=>{status.querySelector(".ui-status-text").textContent=t;};
     const doOpenFile=async()=>{
       try{
+        const token=planToken;
         const f=await ctx.pickFile([".waffle-eco"],{doc:tDoc()});if(!f)return;
-        const r=reopen(proj(),JSON.parse(await f.text()));
+        const text=await f.text();
+        if(!isOpen()||token!==planToken||ctx.isCurrent?.()===false)return;
+        const r=reopen(proj(),JSON.parse(text));
         direction=r.plan.direction;boardId=r.plan.board;scope=choiceOf(r.plan.scope,boardId);populateDocs();
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
         if(current.review?.pending)matchBox.open=true;
-        result=checked=diff=warned=null;executed=false;stale=false;render();
+        result=checked=warned=null;resetDiff();executed=false;stale=false;render();
         say("Opened "+f.name+(r.stale?". "+r.stale+" outdated change"+(r.stale===1?" was":"s were")+" left out.":". Review and validate the changes."));
       }catch(e){say(e.message);}
     };
@@ -1693,9 +1704,14 @@ globalThis.WaffleECO = (() => {
     const board=()=>proj().documents.find(d=>d.id===boardId);
     // ---- the diff engine's preview of the result (WaffleDiff, lazy)
     let diffToken=0;
+    function resetDiff(){
+      diffToken++;diff=null;diffBox.hidden=true;
+    }
     function previewResult(copy){
-      const token=++diffToken;diff=null;diffBox.hidden=true;
+      resetDiff();
+      const token=diffToken;
       const run=D=>{
+        if(token!==diffToken||!isOpen())return;
         const opts={geometry:true,validate:false,worker:false};
         const p=D.compareAsync?D.compareAsync(proj(),copy,opts,()=>token===diffToken&&isOpen()):Promise.resolve(D.compare(proj(),copy,opts));
         return p.then(r=>{if(!r||token!==diffToken)return;diff=r;renderDiff();});
@@ -1804,7 +1820,12 @@ globalThis.WaffleECO = (() => {
         say(msg+". Undo reverts the whole ECO.");ctx.info(msg);
         const added=p.changes.filter(c=>c.action==="addComponent"&&r.rows.find(x=>x.id===c.id)?.state==="done").length;
         // First import (or many new parts): the grouping hint, once the board is showing.
-        if(p.direction!=="sch"&&added&&!arranged?.moved)setTimeout(()=>globalThis.WaffleLazy?.need?.("WaffleSyncStatus").then(S=>S.hint?.({board:p.board,added,clusters:p.clusters?.length||0}),()=>{}),60);
+        if(p.direction!=="sch"&&added&&!arranged?.moved&&H){
+          const current=WaffleProjectSession.capture(H,{revision:true});
+          setTimeout(()=>globalThis.WaffleLazy?.need?.("WaffleSyncStatus").then(S=>{
+            if(current()&&H.currentId()===p.board)S.hint?.({board:p.board,added,clusters:p.clusters?.length||0});
+          },()=>{}),60);
+        }
         // Preferences › Schematic: after Update PCB, show the board fitted to the parts (default) or stay here.
         if(p.direction!=="sch"&&r.applied&&afterUpdate()!=="stay")showBoard(p.board,msg);
       }catch(e){say(e.message);}
@@ -1834,7 +1855,7 @@ globalThis.WaffleECO = (() => {
       const key=JSON.stringify([scope,boardId,direction]),token=++planToken;
       if(key!==planScope){matchDecisions=[];matchPage=0;planScope=key;}
       const active=()=>token===planToken&&!closed;
-      current=null;result=checked=diff=warned=null;confirmArmed=false;syncTotals();
+      current=null;result=checked=warned=null;resetDiff();confirmArmed=false;syncTotals();
       say("Comparing components…");
       shown.clear();
       try{
@@ -1842,14 +1863,14 @@ globalThis.WaffleECO = (() => {
         if(!active()||!next)return;
         current=next;if(current.review.pending)matchBox.open=true;
         const off=memo();for(const c of current.changes)if(off.has(c.id)&&!c.conflict)c.selected=false;
-        result=checked=diff=warned=null;executed=false;confirmArmed=false;focus=null;say("");
+        executed=false;confirmArmed=false;focus=null;say("");
       }catch(e){if(!active())return;current=null;say(e.message);}
       render();
     }
     function toggle(c,on){c.selected=on;const off=memo();if(on)off.delete(c.id);else off.add(c.id);}
     const PAGE=200,shown=new Map();
     let ui={groups:new Map(),rows:new Map()};
-    function invalidate(){if((checked||warned)&&!executed){checked=warned=diff=null;confirmArmed=false;render();return true;}return false;}
+    function invalidate(){if((checked||warned)&&!executed){checked=warned=null;resetDiff();confirmArmed=false;render();return true;}return false;}
     function syncGroup(g){
       const u=ui.groups.get(g);if(!u)return;
       const on=u.list.filter(c=>c.selected).length;
@@ -2181,7 +2202,7 @@ globalThis.WaffleECO = (() => {
       // The preview switched documents or selection: go back unless the update ran. The tool is
       // not modal, so only what the preview set is undone; a document or selection the user has
       // since moved to stays as it is.
-      if(!executed&&H&&previewSel){try{
+      if(!executed&&H&&previewSel&&ctx.isCurrent?.()!==false){try{
         const now=H.selection?.()||[],mine=now.length===previewSel.length&&now.every(id=>previewSel.includes(id));
         if(mine){
           if(shownDoc&&startDoc&&shownDoc!==startDoc&&H.currentId()===shownDoc)H.selectDocument(startDoc);

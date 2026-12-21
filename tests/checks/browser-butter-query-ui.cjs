@@ -401,6 +401,28 @@ async function walk(browser, profile, shots) {
     await page.evaluate(() => WaffleNavHost.act("design-query-panel"));
     await panel.waitFor({state:"visible"});
 
+    // A copy preserves record IDs. Confirming a dialog from the original cannot edit that copy.
+    for (const action of ["Rename", "Delete"]) {
+      const name = "Pending " + action;
+      await page.evaluate(async name => {
+        await WaffleButterEditor.apply("butter.query.save-query", {name, source:"part", scope:{}});
+        WaffleQueryUI.setTab("saved");
+      }, name);
+      const row = panel.locator(".ui-row", {hasText:name});
+      await row.hover();
+      await row.getByRole("button", {name:"More actions for " + name}).click();
+      await page.getByRole("menuitem", {name:action + "…"}).click();
+      dialog = page.locator("dialog[open]");
+      if (action === "Rename") await dialog.getByLabel("Name").fill("Wrong project");
+      await page.evaluate(async () => {
+        const h = WaffleNavHost, original = h.activeProjectId();
+        await h.openProject(Waffle.clone(h.project()), {dirty:false, forceNewSlot:true});
+        if (h.activeProjectId() === original) throw Error("Expected the copy");
+      });
+      await dialog.getByRole("button", {name:action, exact:true}).click();
+      await dialog.waitFor({state:"hidden"});
+      assert.ok(await page.evaluate(name => !WaffleNavHost.isDirty() && WaffleNavHost.project().savedQueries.some(q => q.name === name), name));
+    }
     await page.evaluate(() => WafflePrefs.set("butter.query", false));
     await page.waitForFunction(() => !document.querySelector(".panel-design-query") && !WaffleKeymap.command("assist.design-query"));
     assert.equal(await page.evaluate(() => WaffleQueryUI.open()), null);

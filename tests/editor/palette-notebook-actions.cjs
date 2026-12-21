@@ -84,6 +84,24 @@ async function main() {
   const dead = new AbortController(); dead.abort();
   assert.equal(await row.run({...request(calcContext),signal:dead.signal}),undefined);
   available.length = 0; assert.deepEqual(rows(),[]); assert.equal(one("calculation",context()),undefined);
+  require("../../app/kernel/runtime/project-session.js");
+  const board = {id:"board",kind:"pcb",items:[]}, effects = [];
+  const def = {id:"part", name:"Part", symbol:{}};
+  globalThis.WafflePalette = {};
+  globalThis.WaffleSignalsPanel = {show:() => effects.push("class")};
+  globalThis.WaffleLibrary = {reveal:() => effects.push("reveal")};
+  Object.assign(host, {docById:() => board, selectDocument:() => effects.push("select"),
+    defs:() => new Map([[def.id,def]]), act:id => effects.push(id)});
+  for (const [target,id] of [[{type:"net",docId:board.id,net:"GND"},"class"], [{type:"library",id:def.id},"library"]]) {
+    const run = () => actions.actions({target},request(context())).find(a => a.id === id).run();
+    const pending = run();
+    change(panel);
+    await pending;
+    assert.deepEqual(effects, [], "the " + id + " action does not reopen on another tab");
+    change(sheet);
+    await run();
+    assert.deepEqual(effects.splice(0), id === "class" ? ["select","class"] : ["library","reveal"]);
+  }
   console.log("PASS notebook palette source/permission gates, cold discovery, frozen placement, stale cancellation and calculation composer");
 }
 require("../support/async-suite.cjs")(main);

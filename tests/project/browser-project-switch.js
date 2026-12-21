@@ -4,8 +4,8 @@
 // on "change" follows: the revision chip and the Datasheet panel show the project now in front, a Constraint
 // Manager open on the project left behind closes (a cell being edited in it committed first), and the tabs know
 // which documents an edit changed, also on a project just opened clean. The switch stays a switch: nothing turns
-// unsaved, no Undo step, no autosave, and what works only after edits (onEdit) does not run: no live-pour tile
-// rebuild, no cross-fade, no "last edit" for Jump to Alert, also from an edit of the project left in the switch's
+// unsaved, no Undo step, no autosave, and what works only after edits (onEdit) does not run: no repour,
+// no cross-fade, no "last edit" for Jump to Alert, also from an edit of the project left in the switch's
 // task. Opening a project still has its associative dimensions follow their objects; a refused edit is announced as
 // shown. (The writer's windows: window-workspace.cjs.)
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
@@ -124,9 +124,225 @@ async function views(browser) {
     assert.deepEqual(await shown("tab to the folder", "Folder"), {...clean, folder: false, events: ["replace", "change"], chip: "Rev D · Draft", datasheets: []},
       "a folder's tab comes back saved");
     assert.equal(await page.evaluate(() => __autosaves), 0, "nor does a clean folder open or a tab switch from it");
+    // Opening a DXF directly also needs a board workflow in a native folder.
+    const opened = await page.evaluate(async () => {
+      const line = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0\n20\n0\n11\n20\n21\n8\n0\nENDSEC\n0\nEOF\n";
+      return WaffleNavHost.openFiles([new File([line], "Outline.dxf")], {into:true});
+    });
+    assert.ok(opened, "the folder's board accepts the translated DXF");
+    await page.locator('[data-tool-surface="board-shape"]').getByLabel("Import as", {exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => WaffleNavHost.isDirty()), false, "previewing the imported shape is read-only");
     assert.deepEqual(errors, []);
     console.log("PASS project switch: workspace tabs and a clean folder open announce one change; revision chip, Datasheet panel, Constraint Manager (its cell edit kept; closed when its board is deleted) and tab saved state follow; nothing turns unsaved");
   } finally { await page.close(); }
+}
+
+// The command dispatcher has already loaded each workflow. Pause the dialog's own
+// lazy load and move focus before it resumes, even when both projects have the same IDs.
+async function delayedDialogs(page) {
+  const failures = await page.evaluate(async () => {
+    const h = WaffleNavHost, lazy = WaffleLazy, failures = [];
+    const project = WaffleParts.example();
+    const board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+    const click = (dialog, label) => [...dialog.querySelectorAll("button")].find(b => b.textContent === label).click();
+    const dialogs = [
+      ["stackup", "Layer stack manager"], ["viaTemplates", "Via templates"], ["fabProfiles", "Fab profiles"],
+      ["rule-sets", "Design rule sets"], ["teardrops", "Teardrops"], ["via-stubs", "Via stub report"],
+      ["variants", "Variant management"], ["fab-outputs", "Fabrication outputs"], ["print", "Print"],
+      ["step", "Export 3D model"], ["autoroute", "Autorouter"], ["fanout", "Fanout options"], ["length", "Length tuning"],
+      ["hdi-setup", "HDI via setup"], ["logo", "Logo creator"], ["blocks", "Layout blocks"], ["annotate", "Annotate schematics", sheet],
+      ["dynamic-connector-pins", "Dynamic connector pins", sheet], ["table", "Edit table", sheet],
+      ["multichannel", "Multichannel", sheet], ["paste-array", "Paste array"]
+    ];
+    await lazy.need(["WaffleUIKit", "WaffleEditorWorkflows", "WaffleTableEditor", ...dialogs.flatMap(([action,,doc = board]) => lazy.forAction(action, doc.kind))]);
+    await WafflePrefs.set("butter.tables", true);
+    const {part} = WaffleDynamicSymbol.place(project, sheet, [0, 0]);
+    const table = WaffleSheetWidgets.make("table", [0, 0]);
+    table.widget.state = WaffleTableData.create(2, 2);
+    sheet.items.push(table);
+    const copy = Waffle.clone(project);
+    copy.name = "Other";
+    await h.openProject(project, {dirty:false, forceNewSlot:true});
+    const owner = h.activeProjectId();
+    await h.openProject(copy, {dirty:false, forceNewSlot:true});
+    const other = h.activeProjectId();
+    if (owner === other) throw Error("Expected distinct project sessions");
+    for (const [action, title, doc = board] of dialogs) {
+      await h.activateProject(other);
+      await h.selectDocument(doc.id);
+      for (const target of ["project", "document", "unchanged"]) {
+        await h.activateProject(owner);
+        await h.selectDocument(doc.id);
+        if (h.activeProjectId() !== owner || h.currentId() !== doc.id) throw Error("Expected the requesting document");
+        if (action === "dynamic-connector-pins") h.select([part.id], part.id);
+        if (action === "paste-array") {
+          const id = board.items.find(i => i.kind === "part").id;
+          h.select([id], id);
+          h.act("copy");
+        }
+        let resume;
+        globalThis.WaffleLazy = {...lazy, need:(name, opts) => name === "WaffleUIKit"
+          ? new Promise(resolve => { resume = resolve; }) : lazy.need(name, opts)};
+        try {
+          if (action === "table") WaffleTableEditor.open(h, sheet.id, table.id);
+          else h.act(action);
+        } finally { globalThis.WaffleLazy = lazy; }
+        if (!resume) throw Error(action + " did not reach its dialog load");
+        const destination = target === "document" ? (doc === board ? sheet : board) : doc;
+        if (target === "project") await h.activateProject(other);
+        if (target === "document") await h.selectDocument(destination.id);
+        if (h.activeProjectId() !== (target === "project" ? other : owner) ||
+            h.currentId() !== destination.id) throw Error("Unexpected focus for " + target);
+        resume(WaffleUIKit);
+        await new Promise(requestAnimationFrame);
+        const dialog = document.querySelector("dialog[open]");
+        if (target === "unchanged" ? !dialog?.innerText.startsWith(title) : dialog) failures.push(action + " / " + target);
+        // A dialog already on screen must also refuse a late Save after the switch.
+        if (action === "viaTemplates" && target === "unchanged" && dialog) {
+          const before = JSON.stringify(board.viaTemplates);
+          click(dialog, "New template");
+          await h.activateProject(other);
+          click(dialog, "Save");
+          if (JSON.stringify(board.viaTemplates) !== before || JSON.stringify(h.doc().viaTemplates) !== before ||
+              h.projects().some(p => (p.id === owner || p.id === other) && p.dirty) ||
+              !h.lastInfo().includes("project or document changed")) failures.push("viaTemplates / stale save");
+        }
+        dialog?.close();
+      }
+    }
+    // Undo keeps the same session and document ID but replaces the board a preview targeted.
+    await h.selectDocument(board.id);
+    const unrouted = {...board, items: board.items.filter(i => i.kind === "part")};
+    h.edit(() => { project.documents[project.documents.indexOf(board)] = unrouted; },
+      "Clear routing", [{doc: board, items: board.items}]);
+    h.act("fanout");
+    await new Promise(requestAnimationFrame);
+    const dialog = document.querySelector("dialog.ar-fanout[open]");
+    click(dialog, "Preview");
+    if (!/Preview: [1-9]/.test(dialog.innerText)) throw Error("Expected a nonempty fanout preview");
+    const count = unrouted.items.length;
+    h.act("undo");
+    if (h.doc() === unrouted || h.doc().id !== board.id) throw Error("Expected Undo to restore a different board object");
+    const restored = h.doc().items.length;
+    click(dialog, "Fanout");
+    if (unrouted.items.length !== count || h.doc().items.length !== restored ||
+        !dialog.innerText.includes("project or document changed")) failures.push("fanout / stale preview after undo");
+    dialog.close();
+    return failures;
+  });
+  assert.deepEqual(failures, [], "a delayed dialog opens only on its requesting project and document");
+}
+
+// Pause the workbench's own loads after command dispatch. Copies share all saved IDs.
+async function workbench(page) {
+  const {calls, other} = await page.evaluate(async () => {
+    const h = WaffleNavHost, lazy = WaffleLazy, calls = [];
+    const p = WaffleParts.example(), q = Waffle.clone(p), board = p.documents.find(d => d.kind === "pcb");
+    await h.openProject(p, {dirty:false, forceNewSlot:true});
+    const owner = h.activeProjectId();
+    await h.openProject(q, {dirty:false, forceNewSlot:true});
+    const other = h.activeProjectId();
+    await h.selectDocument(board.id);
+    if (owner === other) throw Error("Expected distinct project sessions");
+    await WafflePrefs.set("butter.datasheets", true);
+    await lazy.need(["WaffleCatalogue", "WaffleBoardShapeUI", "WaffleDatasheetReader", "WaffleEditorWorkflows"]);
+    const archive = {save: () => calls.push("save"), discard: () => calls.push("discard")};
+    for (const switchProject of [true, false]) {
+      await h.activateProject(owner);
+      await h.selectDocument(board.id);
+      const pending = [];
+      globalThis.WaffleLazy = {...lazy, need(name, opts) {
+        if (name === "WaffleCatalogue" || name === "WaffleProjectArchiveUI")
+          return new Promise(resolve => pending.push(() => resolve(name === "WaffleCatalogue" ? WaffleCatalogue : archive)));
+        return lazy.need(name, opts);
+      }};
+      try {
+        h.act("library-catalogue");
+        h.act("save-project-zip");
+        h.act("discard-import-data");
+      } finally { globalThis.WaffleLazy = lazy; }
+      if (pending.length !== 3) throw Error("Expected three paused commands, got " + pending.length);
+      if (switchProject) await h.activateProject(other);
+      for (const resume of pending) resume();
+      await Promise.resolve();
+      const catalogue = document.querySelector("dialog.cat-dialog[open]");
+      if (catalogue) { calls.push("catalogue"); catalogue.close(); }
+      if (switchProject && calls.length) throw Error("Replayed on the copy: " + calls);
+    }
+
+    // A different selected part can reuse the very same Datasheet row.
+    const reader = WaffleDatasheetReader;
+    globalThis.WaffleDatasheetReader = {...reader, openForSelection: () => calls.push(h.selection()[0])};
+    try {
+      const [a, b] = h.doc().items.filter(i => i.kind === "part");
+      h.select([a.id], a.id);
+      h.flushChrome();
+      await new Promise(requestAnimationFrame);
+      const row = document.querySelector("[data-butter-datasheet] button");
+      row.click();
+      h.select([b.id], b.id);
+      await lazy.need("WaffleDatasheetReader");
+      if (calls.includes(b.id)) throw Error("Opened the reader for a replacement selection");
+      document.querySelector("[data-butter-datasheet] button").click();
+      await lazy.need("WaffleDatasheetReader");
+      if (calls.pop() !== b.id) throw Error("Current datasheet request was lost");
+    } finally { globalThis.WaffleDatasheetReader = reader; }
+    h.select([]);
+    return {calls, other};
+  });
+  assert.deepEqual(calls, ["save", "discard", "catalogue"]);
+
+  for (const stale of [true, false]) {
+    await page.evaluate(() => {
+      WaffleNavHost.flushChrome();
+      const summary = [...document.querySelectorAll("#inspector summary")].find(s => s.textContent.trim() === "Document settings");
+      if (!summary.parentElement.open) summary.click();
+    });
+    await page.locator("#inspector button").filter({hasText: "Edit perimeter"}).evaluate(button => button.click());
+    const dialog = page.locator('dialog[open][aria-label="Board perimeter"]');
+    await dialog.locator("textarea").fill("0, 0\n44, 0\n44, 30\n0, 30");
+    if (stale) await page.evaluate(() => {
+      const h = WaffleNavHost, d = h.doc();
+      h.edit(() => { d.outline = [[0,0],[54,0],[54,30],[0,30]]; });
+    });
+    await dialog.getByRole("button", {name: "Apply"}).click();
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().outline[1][0]), stale ? 54 : 44);
+  }
+  // A trusted drop declined by the optional receiver may reach the normal file
+  // opener only on the session and authored revision that received it.
+  const point = await page.evaluate(async () => {
+    await WafflePrefs.set("butter.drop", true);
+    const [drop, files] = await WaffleLazy.need(["WaffleDropEditor", "WaffleEditorFiles"]);
+    const opened = [];
+    globalThis.WaffleDropEditor = {...drop, handle: () => new Promise(resolve => {
+      globalThis.declineDrop = async () => {
+        delete globalThis.declineDrop;
+        resolve(false);
+        await new Promise(requestAnimationFrame);
+        return opened;
+      };
+    })};
+    globalThis.WaffleEditorFiles = {...files, open: selection => { opened.push(selection[0].name); return false; }};
+    const rect = WaffleNavHost.canvas().getBoundingClientRect();
+    return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+  });
+  const cdp = await page.context().newCDPSession(page);
+  for (const change of ["project", "revision", "none"]) {
+    for (const type of ["dragEnter", "dragOver", "drop"]) await cdp.send("Input.dispatchDragEvent", {
+      type, ...point, data: {items: [], files: [path.join(__dirname, "../fixtures/butter-acceptance/drop/input.kicad_pcb")], dragOperationsMask: 1}
+    });
+    await page.waitForFunction(() => !!globalThis.declineDrop);
+    const files = await page.evaluate(async ({change, other}) => {
+      const h = WaffleNavHost;
+      if (change === "project") {
+        await h.activateProject(other);
+        if (h.activeProjectId() !== other) throw Error("Expected a different project");
+      }
+      if (change === "revision") h.edit(() => { h.doc().name += " revised"; });
+      return declineDrop();
+    }, {change, other});
+    assert.deepEqual(files, change === "none" ? ["input.kicad_pcb"] : [], "declined drop after " + change);
+  }
 }
 
 // Two projects whose boards share a document id and differ by 20 vias, and a poured board in live mode.
@@ -134,12 +350,11 @@ async function edits(browser) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "no-preference"});
   const errors = []; page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(30000);
   await page.addInitScript({path: path.join(__dirname, "../pcb/dense-board.js")});
-  // Worker messages that start the live-pour tile preview over (polygon-pour.js tileRebuild), counted from the
-  // first worker on.
+  // tileRebuild uses numbered calls. The unnumbered clear on project teardown releases the previous preview.
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage;
     globalThis.__tilePosts = 0;
-    Worker.prototype.postMessage = function(m, ...rest) { if (m?.op === "init" || m?.op === "clear") __tilePosts++; return post.call(this, m, ...rest); };
+    Worker.prototype.postMessage = function(m, ...rest) { if (m?.id != null && (m.op === "init" || m.op === "clear")) __tilePosts++; return post.call(this, m, ...rest); };
   });
   try {
     await page.goto(url);
@@ -162,22 +377,27 @@ async function edits(browser) {
     });
     const tab = name => page.evaluate(async name => {
       const H = WaffleNavHost, PP = WafflePolygonPour;
-      let pours = 0; const poll = setInterval(() => { if (PP.live.running) pours++; }, 5);
+      const last = PP.live.last;
+      let edits = 0;
+      const off = H.onEdit(() => edits++);
       __tilePosts = 0;
       await H.activateProject(H.projects().find(p => p.name === name).id);
-      const fade = !!WaffleMotion._fx.fade;
+      const fade = !!WaffleMotion._fx.fade, revision = H.revision(), copper = H.doc().pcbDrawing?.pours;
       await new Promise(r => setTimeout(r, 600));
-      clearInterval(poll);
-      return {project: H.project().name, fade, alert: WaffleCamera.alertTarget()?.kind ?? null, tiles: __tilePosts, pours};
+      off();
+      // Restoring poured copper may warm a cold preview. Neither warmup nor a switch can edit the design.
+      return {project: H.project().name, fade, alert: WaffleCamera.alertTarget()?.kind ?? null, edits,
+        rebuiltEmpty: !copper && __tilePosts > 0, repoured: PP.live.last !== last || copper !== H.doc().pcbDrawing?.pours,
+        revisionChanged: revision !== H.revision()};
     }, name);
-    const still = name => ({project: name, fade: false, alert: null, tiles: 0, pours: 0});
+    const still = name => ({project: name, fade: false, alert: null, edits: 0, rebuiltEmpty: false, repoured: false, revisionChanged: false});
     // Beta in front with a part selected, the pointer on the canvas: an edit would leave a "last edit" here.
     const box = await page.locator("#canvas").boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.evaluate(() => WaffleNavHost.select([WaffleNavHost.doc().items.find(i => i.kind === "part").id]));
     assert.deepEqual(await tab("Alpha"), still("Alpha"), "a switch between boards of one document id plays no cross-fade and leaves no last edit");
     assert.deepEqual(await tab("Beta"), still("Beta"), "nor back");
-    assert.deepEqual(await tab("Poured"), still("Poured"), "a poured board in live mode keeps its tile preview and repours nothing");
+    assert.deepEqual(await tab("Poured"), still("Poured"), "a poured board in live mode retains its copper without a repour");
     // A Constraint Manager open on Beta closes when Alpha, whose board has the same id, comes to the front.
     await tab("Beta");
     await page.evaluate(() => WaffleNavHost.act("constraints"));
@@ -295,8 +515,114 @@ async function edits(browser) {
       return WaffleCamera.alertTarget()?.kind ?? null;
     });
     assert.equal(edited, "edit", "an edit leaves its place for Jump to Alert");
+    // Alpha and Beta have the same document IDs. A pending action belongs to its
+    // project and tab, and cannot suppress a fresh request on another tab.
+    const replay = await page.evaluate(async () => {
+      const H = WaffleNavHost, L = WaffleLazy, workflows = globalThis.WaffleEditorWorkflows;
+      const ran = [], waiting = [], record = () => ran.push([H.project().name, H.doc().kind]);
+      H.registerAction("delayed-test", record);
+      globalThis.WaffleEditorWorkflows = undefined;
+      globalThis.WaffleLazy = {...L,
+        forAction: (a, kind) => a === "delayed-test" ? [a] : L.forAction(a, kind),
+        need: (name, opts) => name === "WaffleEditorWorkflows" || name[0] === "delayed-test"
+          ? new Promise(resolve => waiting.push(resolve)) : L.need(name, opts)};
+      try {
+        H.act("drc");
+        H.act("delayed-test");
+        await H.activateProject(H.projects().find(p => p.name === "Beta").id);
+        H.act("drc");
+        await H.selectDocument(H.project().documents.find(d => d.kind === "schematic").id);
+        H.act("delayed-test");
+        H.act("delayed-test");
+        globalThis.WaffleLazy = L;
+        globalThis.WaffleEditorWorkflows = {open: record};
+        for (const resolve of waiting) resolve();
+        await Promise.resolve();
+        return {loads: waiting.length, ran};
+      } finally {
+        globalThis.WaffleLazy = L;
+        globalThis.WaffleEditorWorkflows = workflows;
+      }
+    });
+    assert.deepEqual(replay, {loads: 4, ran: [["Beta","schematic"]]}, "only the newly requested action runs once");
+    // Even the edit counter matches on newly opened copies. A durable binary export
+    // can only mark its own copy clean and a late Release module cannot open on another.
+    const ownership = await page.evaluate(async () => {
+      const H = WaffleNavHost, L = WaffleLazy, p = WaffleParts.example();
+      p.documents = p.documents.filter(d => d.kind === "pcb");
+      const open = name => H.openProject({...Waffle.clone(p), name}, {copy:true, dirty:true, forceNewSlot:true});
+      await open("Export owner");
+      const owner = H.activeProjectId();
+      await L.need(["WaffleDesignReview", "WaffleEditorWorkflows", "WaffleOutputJobs"]);
+      for (const action of ["export", "output-jobs"]) {
+        const needs = L.forAction(action, "pcb");
+        if (needs) await L.need(needs);
+      }
+      const review = WaffleDesignReview, release = globalThis.WaffleReleaseUI;
+      const saved = {documentId:H.currentId(), revision:H.revision(), durable:true};
+      let ctx, finish, opened = false;
+      try {
+        globalThis.WaffleDesignReview = {...review, exportDesign:c => { ctx = c; }};
+        globalThis.WaffleReleaseUI = undefined;
+        globalThis.WaffleLazy = {...L, need:(name, opts) => name === "WaffleReleaseUI"
+          ? new Promise(resolve => { finish = () => resolve({open:() => { opened = true; }}); }) : L.need(name, opts)};
+        H.act("export");
+        H.act("output-jobs");
+        await open("Other copy");
+        ctx.onBinaryCopySaved(saved);
+        finish();
+        await Promise.resolve();
+        const matching = H.currentId() === saved.documentId && H.revision() === saved.revision;
+        const dirty = H.isDirty();
+        await H.activateProject(owner);
+        ctx.onBinaryCopySaved(saved);
+        return {matching, dirty, opened, ownerClean:!H.isDirty()};
+      } finally {
+        globalThis.WaffleLazy = L;
+        globalThis.WaffleReleaseUI = release;
+        globalThis.WaffleDesignReview = review;
+      }
+    });
+    assert.deepEqual(ownership, {matching:true, dirty:true, opened:false, ownerClean:true});
+    const preview = await page.evaluate(async () => {
+      const H = WaffleNavHost, L = WaffleLazy;
+      await L.need("WaffleReleaseUI");
+      const release = WaffleRelease, print = globalThis.WafflePrint, generated = [];
+      let resume;
+      try {
+        globalThis.WafflePrint = undefined;
+        globalThis.WaffleLazy = {...L, need:(name, opts) => name === "WafflePrint"
+          ? new Promise(resolve => { resume = resolve; }) : L.need(name, opts)};
+        globalThis.WaffleRelease = {...release, generate(project) { generated.push(project.name); throw Error("stale preview"); }};
+        const dialog = WaffleReleaseUI.open({project:H.project(), currentProject:H.project}, {job:"Full release"});
+        await H.activateProject(H.projects().find(p => p.name === "Other copy").id);
+        resume();
+        await new Promise(r => requestAnimationFrame(r));
+        dialog.close();
+        return generated;
+      } finally {
+        globalThis.WafflePrint = print;
+        globalThis.WaffleLazy = L;
+        globalThis.WaffleRelease = release;
+      }
+    });
+    assert.deepEqual(preview, [], "a switch cancels waiting previews before generation");
+    // First save replaces the in-memory design with a folder. Unlike a parked
+    // tab, the old design cannot become active again to resume pre-flight.
+    await page.evaluate(async () => {
+      const H = WaffleNavHost;
+      await H.openProject(Waffle.project("Bench", []), {dirty:true, forceNewSlot:true});
+      H.act("output-jobs");
+    });
+    const release = page.locator("dialog.rel-dialog[open]");
+    await release.getByRole("tab", {name:"Pre-flight"}).click();
+    await release.getByRole("button", {name:"Save for Saved and committed"}).click();
+    await page.waitForFunction(() => !!WaffleNavHost.folderProject() && !WaffleNavHost.isDirty());
+    assert.equal(await release.count(), 0, "first save dismisses the replaced design's release checks");
+    await delayedDialogs(page);
+    await workbench(page);
     assert.deepEqual(errors, []);
-    console.log("PASS project switch edits nothing: no live-pour tile rebuild or repour, no cross-fade, no last edit (nor from the project left); a Constraint Manager closes on a board of the same id, an unreadable cell dropped quietly; edit then refresh framed as the edit; a refused edit shown; dimensions follow an open, not a tab");
+    console.log("PASS project switch edits nothing: no repour, no cross-fade, no last edit (nor from the project left); a Constraint Manager closes on a board of the same id, an unreadable cell dropped quietly; edit then refresh framed as the edit; a refused edit shown; dimensions follow an open, not a tab");
   } finally { await page.close(); }
 }
 
