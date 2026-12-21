@@ -120,6 +120,34 @@ test("a proposal that releases the revision is refused unless it is applied as r
     "a reviewed edit never crosses a lock that was already there");
 });
 
+test("a refused release leaves the stored chunks and assets with exactly the keys they had", () => {
+  // The frozen copy's chunks and the bytes it names are outside the undo journal: the refusal takes them back itself,
+  // whether the project had none (the field is set whole) or had some (keys are added to it in place).
+  const asset = path => ({[path]: {mediaType: "image/png", data: "iVBORw0KGgo="}});
+  const fields = p => ["revisionStore", "revisionAssets"].map(k => [k, Object.hasOwn(p, k), p[k], Object.keys(p[k] || {}).sort().join()]);
+  const projects = () => {
+    const present = draft();
+    R.allow(() => { S.freeze(present, {date}); S.newFrom(present, null, {date}); }, present);
+    present.revisionAssets = asset("drop/kept.png");
+    assert.ok(Object.keys(present.revisionStore).length, "Rev A's chunks are stored");
+    return [["absent", draft()], ["present", present]];
+  };
+  // A proposal: the store set whole, or chunk by chunk into the store there is (a proposal never writes the assets).
+  for (const [name, p] of projects()) {
+    const proposal = release(p), before = fields(p);
+    assert.ok(proposal.ops.some(o => o.path?.[0] === "revisionStore"), name);
+    assert.throws(() => P.applyChecked(p, proposal, {validate: A.validate, trial: false}), /is released and read-only/, name);
+    assert.deepEqual(fields(p), before, name + ": the same fields, objects and keys");
+  }
+  // The commit and the store's own pair, on a release that writes both, in place where they are there.
+  for (const [name, p] of projects()) {
+    const before = fields(p);
+    const releasing = () => { S.freeze(p, {date}); if (p.revisionAssets) Object.assign(p.revisionAssets, asset("drop/new.png")); else p.revisionAssets = asset("drop/new.png"); };
+    assert.throws(() => R.commit(p, releasing, S.markChunks(p)), /is released and read-only/, name);
+    assert.deepEqual(fields(p), before, name + ": the same fields, objects and keys");
+  }
+});
+
 test("a design edit on a draft commits", () => {
   const q = draft(), width = track(q).width;
   assert.equal(P.applyChecked(q, widen(q), {validate: A.validate, trial: false}), 1);

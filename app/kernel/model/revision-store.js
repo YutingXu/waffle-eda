@@ -243,6 +243,20 @@ globalThis.WaffleRevisionStore = (() => {
     p.id ||= design.id;
     return result;
   }
+  // What an edit adds to the stored chunks and assets, taken back: called before the edit, markChunks(p) returns the
+  // function that, after the edit is refused, leaves each field with exactly the keys it had (and removes it again when
+  // the project had none), whether the edit replaced the field or added to it in place. Only a proposal's commit pays
+  // for the key lists (WaffleRevisionRecord.commit); the undo journal leaves these fields out.
+  function markChunks(p) {
+    const before = ["revisionStore", "revisionAssets"].map(k => [k, own(p, k), p[k], plain(p[k]) ? new Set(Object.keys(p[k])) : null]);
+    return () => {
+      for (const [k, had, value, keys] of before) {
+        if (!had) { delete p[k]; continue; }
+        p[k] = value;
+        if (keys) for (const h of Object.keys(value)) if (!keys.has(h)) delete value[h];
+      }
+    };
+  }
   function storeSnapshot(p, snap) {
     if (!p.id && list(p).length) fail("The project ID is missing. Restore the original project before adding to its revision history.");
     const enc = encode(snap, p.revisionStore);
@@ -975,7 +989,7 @@ globalThis.WaffleRevisionStore = (() => {
     const before = designOf(p, a, working), after = designOf(p, b, working);
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
-  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
+  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
     validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

@@ -444,6 +444,8 @@ globalThis.WaffleProposal = (() => {
     return {documents: [...documents], items: unknownItems ? null : [...items], project, library};
   }
 
+  // A proposal's write, under the revision lock: a refused one also leaves the stored chunks as they were.
+  const committed = (p, fn) => globalThis.WaffleRevisionRecord.commit(p, fn, globalThis.WaffleRevisionStore.markChunks(p));
   // Judge the selected operations together, before preview, staged edits or direct application.
   const revisionEdit = o => o?.op === "set" && o.target === "project" && ["id", "revision", "revisions", "revisionStore"].includes(o.path?.[0]);
   function revisionsAfter(p, proposal, chosen) {
@@ -607,7 +609,7 @@ globalThis.WaffleProposal = (() => {
         fields.get(owner).add(String(op.path[0]));
         if (owner !== p && !byDoc.has(owner)) byDoc.set(owner, []);
       }
-      return edit(() => globalThis.WaffleRevisionRecord.commit(p, () => {
+      return edit(() => committed(p, () => {
         for (const op of proposal.ops) write(ownerOf(op), op.path, op);
       }), [...[...byDoc].map(([doc,items]) => fields.has(doc) ? {doc,items,fields:[...fields.get(doc)]} : {doc,items}), {fields:[...fields.get(p)]}], footprint(proposal));
     }};
@@ -773,7 +775,7 @@ globalThis.WaffleProposal = (() => {
     // there (with no field when none is set), so the declaration never reads as one that names nothing.
     const scope = footprint(proposal, select);
     if (trialItems) scope.items = [...trialItems];
-    const accepted = edit(() => globalThis.WaffleRevisionRecord.commit(p, () => { count = once(p, touch); if (validate) validate(p); }), undefined,
+    const accepted = edit(() => committed(p, () => { count = once(p, touch); if (validate) validate(p); }), undefined,
       () => unknown ? undefined : [...[...byDoc].map(([doc, items]) => fields.has(doc) ? {doc, items: [...items], fields: [...fields.get(doc)]} : {doc, items: [...items]}),
         ...(library ? [{library}] : []), {fields: [...fields.get(p)]}],
       scope);
