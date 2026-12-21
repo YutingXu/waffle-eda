@@ -807,6 +807,7 @@ declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js
 declare var WaffleECO: WaffleGen<"WaffleECO">; // app/eco.js
+declare var WaffleECOView: WaffleGen<"WaffleECOView">; // app/packages/eco-netlist/eco-view.js
 declare var WaffleECOFindings: WaffleGen<"WaffleECOFindings">; // app/packages/eco-netlist/eco-findings.js
 declare var WaffleECOWorker: WaffleGen<"WaffleECOWorker">; // app/packages/eco-netlist/eco-worker.js
 declare var WaffleEditorDemand: WaffleGen<"WaffleEditorDemand">; // app/editor-demand.js

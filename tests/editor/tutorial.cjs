@@ -46,7 +46,7 @@ const run = async () => {
   assert.equal(T.t("card.step", {n: 3, total: 15}), "Step 3 of 15");
   // A step that names a dialog's button names it as the dialog labels it.
   const source = f => require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile(f), "utf8");
-  for (const [step, file, labels] of [["annotate", "annotate.js", ["Update change list", "Annotate"]], ["eco", "eco.js", ["Execute changes"]],
+  for (const [step, file, labels] of [["annotate", "annotate.js", ["Update change list", "Annotate"]], ["eco", "eco-view.js", ["Execute changes"]],
     ["autoroute", "autorouter.js", ["Route all"]], ["pour", "polygon-pour.js", ["Pour"]], ["fab", "fab-outputs.js", ["Export fab ZIP"]]]) {
     const text = source(file);
     for (const label of labels) {
