@@ -2330,18 +2330,18 @@
       },
       connections:()=>view.boardConnectivity(doc(),defs),
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
-      locate:target.guard((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
-      select:target.guard(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
-      showCatalogue:target.guard(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
-      units:unit(),documentKind:()=>doc().kind,placeDef:target.guard((def,k)=>{placeDefinition(def,k,true);}),
-      place:target.guard((items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message)),
-      placePlan:target.guard(placePlan),fit,pickPoint:target.guard(pickPoint,NO_POINT)};
+      locate:target.whileCurrent((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
+      select:target.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
+      showCatalogue:target.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
+      units:unit(),documentKind:()=>doc().kind,placeDef:target.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
+      place:target.whileCurrent((items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message)),
+      placePlan:target.whileCurrent(placePlan),fit,pickPoint:target.whileCurrent(pickPoint,NO_POINT)};
   }
   // What via fences need from the editor, for their commands and for a selected fence's Properties.
   function fenceCtx(){
     const target=PS.command(navHost,{live:true});
-    return {...target,pickPoint:target.guard(pickPoint,NO_POINT),revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
-      preview:p=>{fencePreview=p;draw();},select:target.guard(selectItems)};
+    return {...target,pickPoint:target.whileCurrent(pickPoint,NO_POINT),revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
+      preview:p=>{fencePreview=p;draw();},select:target.whileCurrent(selectItems)};
   }
   function selectItems(ids){assignSelection(ids);inspect();syncTools();draw();}
   function boardCommand(action,name,run){
@@ -2359,7 +2359,7 @@
     const selection=[...selectedIds];
     resetTools();syncTools();
     const target=PS.command(navHost);
-    return run(feature,{...target,selection,pickPoint:target.guard(pickPoint,NO_POINT),select:target.guard(selectItems)});
+    return run(feature,{...target,selection,pickPoint:target.whileCurrent(pickPoint,NO_POINT),select:target.whileCurrent(selectItems)});
   }
   // Coalesce repeats only in the document that requested the action. A new
   // request in another project can share the module load but owns its replay.
@@ -2412,10 +2412,10 @@
   // acts only in the project and draft that asked.
   function schCtx(change=edit){
     const target=PS.command(navHost,{edit:change,live:true});
-    return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,info,draw,setTool:target.guard(setTool,false),
-      selectDocument:target.guard(selectDocument),canvas,view,unit,refresh,keyHint,
+    return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,info,draw,setTool:target.whileCurrent(setTool,false),
+      selectDocument:target.whileCurrent(selectDocument),canvas,view,unit,refresh,keyHint,
       activeProjectId:navHost.activeProjectId,projectEpoch:navHost.projectEpoch,authoredRevision:navHost.authoredRevision,folderProject:folder,
-      choose:target.guard((id,center)=>choose(id,center)),selected:()=>active(),pickFile:WaffleIO.pickFile};
+      choose:target.whileCurrent((id,center)=>choose(id,center)),selected:()=>active(),pickFile:WaffleIO.pickFile};
   }
   // Mirror X / Y, the Tab placement popover (sch-place.js) and checked toggle menu items.
   function placeCtx(){return {tool:()=>tool,pending:()=>pending,project:()=>project,doc,defs:()=>defs,draw,info,canvas};}

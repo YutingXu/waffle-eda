@@ -155,7 +155,7 @@ globalThis.WaffleProjectSession = (() => {
   // Commands keep their exact document across lazy loads and edits. A tab that
   // checks its own target can follow navigation within the same project object.
   // Live tools that re-read targets after undo can instead hold the session.
-  // guard(fn, refused) is fn while the command is current; afterwards it changes nothing, says why and returns
+  // whileCurrent(fn, refused) is fn while the command is current; afterwards it changes nothing, says why and returns
   // `refused`. edit is guarded so: a refused edit returns false, as a locked or read-only one does.
   function command(host, {live = false, document = true, edit = host.edit} = {}) {
     const session = live && holdDraft(host);
@@ -163,14 +163,14 @@ globalThis.WaffleProjectSession = (() => {
       const owner = session();
       return !!owner && owner.id === host.activeProjectId();
     } : capture(host, {document});
-    const guard = (fn, refused) => (...args) => {
+    const whileCurrent = (fn, refused) => (...args) => {
       if (isCurrent()) return fn(...args);
       host.info?.("The project or document changed.");
       return refused;
     };
-    return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, isCurrent, guard,
+    return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, isCurrent, whileCurrent,
       authoredRevision: () => authoredRevision(host),
-      edit: guard((...args) => edit.apply(host, args), false)};
+      edit: whileCurrent((...args) => edit.apply(host, args), false)};
   }
 
   function create(project, currentId, o = {}) {

@@ -270,7 +270,7 @@ globalThis.WaffleLinksUI = (() => {
   async function addLink(sourceId) {
     const cmd = WaffleProjectSession.command(host(), {document:false});
     const target = await pick("Link to", "Link", {exclude:sourceId});
-    const made = target && cmd.guard(() => apply("create", {sourceId, url:target.url, label:target.label}), null)();
+    const made = target && cmd.whileCurrent(() => apply("create", {sourceId, url:target.url, label:target.label}), null)();
     if (!made) return;
     try { await made; host().info("Linked to " + target.label + " · Undo removes it"); }
     catch (error) { host().info(error.message); }
@@ -279,7 +279,7 @@ globalThis.WaffleLinksUI = (() => {
   async function rebind(record) {
     const cmd = WaffleProjectSession.command(host(), {document:false});
     const target = await pick("Rebind link to", "Rebind", {exclude:record.source.objectId});
-    const made = target && cmd.guard(() => apply("rebind", {recordId:record.id, url:target.url}), null)();
+    const made = target && cmd.whileCurrent(() => apply("rebind", {recordId:record.id, url:target.url}), null)();
     if (!made) return;
     try { await made; host().info("Link now points to " + target.label + " · Undo restores it"); }
     catch (error) { host().info(error.message); }
