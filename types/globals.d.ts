@@ -233,6 +233,7 @@ interface WaffleModelAPI {
   pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
   /** The pin names and numbers a definition shows on the sheet (its stored pin text), or none. */
   shownPinText(def: any): any[];
+  pinTextFor(pin: any, text: any[], used: Set<any>): any;
   padNumericSpec(field: string): {unit: string; storageUnit?: string; min?: number; max?: number; period?: number; nanometres?: boolean; positiveWrap?: boolean; omitZero?: boolean} | undefined;
   padDimensions<T extends {w: number; h: number; drill?: number; layer?: string}>(pad: T, field: "w" | "h" | "drill", value: number): T;
   /** Point identity at 0.1 µm. */
@@ -806,6 +807,7 @@ declare var WaffleDynamicSymbol: WaffleGen<"WaffleDynamicSymbol">; // app/dynami
 declare var WaffleEagleExport: WaffleGen<"WaffleEagleExport">; // app/export-eagle.js
 declare var WaffleEagleImport: WaffleGen<"WaffleEagleImport">; // app/import-eagle.js
 declare var WaffleEasyEDAExport: WaffleGen<"WaffleEasyEDAExport">; // app/export-easyeda.js
+declare var WaffleEasyEDALog: WaffleGen<"WaffleEasyEDALog">; // app/import-easyeda-log.js
 declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import-easyeda.js
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js

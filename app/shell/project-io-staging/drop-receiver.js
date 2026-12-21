@@ -12,8 +12,8 @@ globalThis.WaffleDrop = (() => {
     for (const [extension, mime] of entries) fileKinds.set(extension, {kind, mime});
   }
   files("design", ["waffle","wpcb","wsch","wdraw","wpanel","prjpcb","pcbdoc","schdoc",
-    "kicad_pro","kicad_pcb","kicad_sch","kicad_dru","sch","brd","json","epro","esch","epcb","eprj",
-    "dxf","emn","idf","emp","idx","xml","net","frp","stackup","rul","dblib","svndblib","xlsx","tsv",
+    "kicad_pro","kicad_pcb","kicad_sch","kicad_dru","sch","brd","json","epro","esch","epcb",
+    "epro2","eprj3","esch2","epcb2","eprj","eprj2",    "dxf","emn","idf","emp","idx","xml","net","frp","stackup","rul","dblib","svndblib","xlsx","tsv",
     "zip"].map(extension => [extension, "application/octet-stream"]));
   files("library", ["wlib","atrlib","schlib","pcblib","intlib","kicad_sym","kicad_mod","lbr"]
     .map(extension => [extension, "application/octet-stream"]));

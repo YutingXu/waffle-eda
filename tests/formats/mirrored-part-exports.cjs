@@ -11,7 +11,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "board-shape-sources",
   "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup",
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
-  "pcb-import", "sexpr", "import-easyeda", "import-link", "io", "import-rules", "translator-table", "translator-registry", "translator-provenance",
+  "pcb-import", "sexpr", "import-easyeda-log", "import-easyeda", "import-link", "io", "import-rules", "translator-table", "translator-registry", "translator-provenance",
   "translator-adapters", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "export-easyeda", "export-easyeda-standard",
   "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
   "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));

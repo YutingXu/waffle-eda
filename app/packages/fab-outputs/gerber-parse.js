@@ -1849,7 +1849,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
   // Kept outside buildGerberEngine() so the Web Worker Blob stays pure and DOM-free.
   const camUI = (() => {
     const G = globalThis;
-    const DESIGN_DROP_EXT = /\.(?:waffle|wpcb|wsch|wlib|wdraw|wpanel|prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|epro|esch|epcb|eprj|json|dxf|emn|idf|emp|idx|xml|net|frp|stackup|rul|schlib|pcblib|intlib|atrlib|dblib|svndblib|xlsx|tsv)$/i;
+    const DESIGN_DROP_EXT = /\.(?:waffle|wpcb|wsch|wlib|wdraw|wpanel|prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|epro2?|esch2?|epcb2?|eprj[23]?|json|dxf|emn|idf|emp|idx|xml|net|frp|stackup|rul|schlib|pcblib|intlib|atrlib|dblib|svndblib|xlsx|tsv)$/i;
     const FALLBACK_COLORS = ["--accent", "--ok-ink", "--warning", "--danger", "--info", "--insight"];
 
     const camAccept = () => engine.CAM_ACCEPT || ".gbr,.gtl,.gbl,.drl,.zip";

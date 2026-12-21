@@ -91,7 +91,7 @@ globalThis.WaffleSexpr = (() => {
 })();
 
 globalThis.WaffleImportFormats = (() => {
-  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|eprj)$/i;
+  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|epro2|eprj3|esch2|epcb2|eprj|eprj2)$/i;
   const handles = name => EXT.test(String(name || ""));
   const utf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^﻿/, "");
   const ext = name => (/\.([^.\\/]+)$/.exec(name || "")?.[1] || "").toLowerCase();
@@ -495,7 +495,7 @@ globalThis.WaffleImportFormats = (() => {
   function definitions() {
     const byKey = new Map(), list = [];
     function add(def, key) {
-      const k = key ?? JSON.stringify([def.name, def.symbol, def.footprint, def.footprintName, def.value]);
+      const k = key ?? JSON.stringify([def.name, def.symbol, def.footprint, def.footprintName, def.value, def.schDrawing]);
       const hit = byKey.get(k);
       if (hit) return hit;
       byKey.set(k, def); list.push(def); return def;
@@ -642,7 +642,7 @@ globalThis.WaffleImportFormats = (() => {
     const K = globalThis.WaffleKiCadImport, E = globalThis.WaffleEagleImport, Y = globalThis.WaffleEasyEDAImport;
     const missing = n => { throw Error(n + " import is not available in this build."); };
     if (bytes.length >= 16 && new TextDecoder("latin1").decode(bytes.subarray(0, 16)) === "SQLite format 3\0")
-      throw Error("EasyEDA Pro .eprj projects (SQLite databases) are not supported. In EasyEDA Pro, use File → Save As (or Export) to write an .epro project, then open that.");
+      throw Error("EasyEDA Pro .eprj and .eprj2 projects (SQLite databases) are not supported. In EasyEDA Pro, use File → Save As (or Export) to write an .epro or .epro2 project, then open that.");
     if (format === "easyeda") return Y || missing("EasyEDA");
     if (format === "eagle" && e !== "sch" && e !== "brd" && e !== "lbr") return E || missing("Eagle");
     if (format === "kicad") {
@@ -659,7 +659,7 @@ globalThis.WaffleImportFormats = (() => {
       if (bytes[0] === 0x10 || bytes[0] === 0x00) throw Error("Binary Eagle files (before version 6) are not supported. Open and save them in Eagle 6 or later.");
       throw Error(`Unrecognised .${e} file. Waffle reads Eagle 6+ XML designs.`);
     }
-    if (e === "json" || e === "epro" || e === "esch" || e === "epcb" || e === "eprj") return Y || missing("EasyEDA");
+    if (e === "json" || /^(epro2?|esch2?|epcb2?|eprj[23]?)$/.test(e)) return Y || missing("EasyEDA");
     throw Error("Unsupported file type ." + e + ".");
   }
   function read(name, bytes) {
@@ -704,6 +704,7 @@ globalThis.WaffleImportFormats = (() => {
     if (!docs.length && !libs.length && !results.some(r=>r.pairing?.skipped)) {
       if (files.some(f => ext(f.name)==="kicad_dru")) throw Error("Select the .kicad_dru with its matching .kicad_pcb board.");
       if (results.some(r => r.kicadProject)) throw Error("Select the .kicad_pro together with its .kicad_sch and .kicad_pcb files.");
+      if (results.some(r => r.easyedaProject)) throw Error("Select the .eprj3 together with the .esch2 and .epcb2 files in its sch and pcb folders, or open the project as an .epro2.");
       throw Error("No supported documents were found.");
     }
     return results;

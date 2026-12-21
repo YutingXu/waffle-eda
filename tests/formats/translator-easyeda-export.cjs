@@ -2,7 +2,7 @@
 // Reopen the bytes from a real Task 27 import after editing the native model.
 // The checks of tilde fields and the Pro owner graph inspect the target documents directly.
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
-for(const n of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr","import-easyeda","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+for(const n of ["model","sch-objects","sch-appearance","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr","import-easyeda-log", "import-easyeda","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
 const enc=txt=>WaffleZip.utf8(txt), txt=b=>WaffleImportFormats.utf8(b), fixture=n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/import",n)))}),
   open=files=>WaffleTranslators.import(files.map(f=>({name:f.name,bytes:f.bytes || enc(f.text)})),{source_rules:"use"}),
   copy=v=>JSON.parse(JSON.stringify(v)), close=(a,b)=>assert.ok(Math.abs(a-b)<.0002,a+" must equal "+b);
@@ -318,5 +318,55 @@ async function usedRulesInFirstSave() {
     assert.equal(observations,src.provenance.classRuleDefaults);
     console.log("PASS actual first Save counts only sourced or authored EasyEDA rule dimensions, using typed scopes, historical source and native storage reopens");
   }finally{C.cancel();cleanup();}
+}
+// Pin names and numbers show where EasyEDA shows them, on any side of the symbol and however the part is placed,
+// and a save writes them on the pin: reading it back finds the same pins and no second text.
+{
+  const rows=a=>enc(a.map(r=>JSON.stringify(r)).join("\n")), sides=[["1","IN",-30,0,0,1,1],["2","OUT",30,0,180,0,1],["3","VCC",0,30,270,1,0],["4","GND",0,-30,90,1,1],["5","NC",30,10,180,0,0]];
+  const symbol=[["DOCTYPE","SYMBOL","1.1"],["HEAD",{symbolType:2}],["PART","IC.1",{}],["RECT","r",-20,20,20,-20,0,0,0,"st",0],...sides.flatMap(([number,name,x,y,rot,showName,showNumber])=>[
+    ["PIN","p"+number,1,null,x,y,10,rot,null,0,0,1],["ATTR","n"+number,"p"+number,"Pin Number",number,0,showNumber,x,y,0,"st",0],["ATTR","m"+number,"p"+number,"Pin Name",name,0,showName,x,y,0,"st",0]])];
+  const places=[["U1",0,0],["U2",90,0],["U3",0,1],["U4",90,1]];
+  const source=WaffleZip.create([{name:"project.json",data:enc(JSON.stringify({schematics:{s:{name:"S",sheets:[{name:"P1",id:1}]}},pcbs:{},boards:{},symbols:{ic:{title:"IC",type:2}},footprints:{},devices:{d:{title:"IC",attributes:{Symbol:"ic"}}}}))},
+    {name:"SYMBOL/ic.esym",data:rows(symbol)},{name:"SHEET/s/1.esch",data:rows([["DOCTYPE","SCH","1.1"],...places.flatMap(([ref,angle,mirror],k)=>[
+      ["COMPONENT","c"+k,"IC.1",200*k,0,angle,mirror,{},0],["ATTR","r"+k,"c"+k,"Designator",ref],["ATTR","d"+k,"c"+k,"Device","d"]])])}],{date:new Date(2000,0,1)});
+  // What the sheet paints for one placed part: each text with the point it is drawn at, its side and its turn.
+  function painted(model,ref) {
+    const part=sheet(model).items.find(i=>i.ref===ref), out=[];let at,turn=0;
+    const ctx={save(){turn=0;},restore(){},translate(x,y){at=[x,y];},rotate(a){turn=a;},scale(){},setTransform(){},fillRect(){},measureText:s=>({width:s.length}),
+      fillText(text){out.push([text,Math.round((at[0]-part.x)*100)/100+0,Math.round((at[1]-part.y)*100)/100+0,this.textAlign,Math.round(turn*180/Math.PI)+0].join(" "));}};
+    WaffleSchAppearance.pinText(ctx,part,model.library.find(d=>d.id===part.def),10,false);
+    return out.sort();
+  }
+  const drawing=model=>{const def=model.library.find(d=>d.id===sheet(model).items.find(i=>i.ref==="U1").def),r=n=>Math.round(n*1e3)/1e3+0;return {
+    pins:def.symbol.pins.map(p=>[p.number,p.name,r(p.x),r(p.y),p.orientation,r(p.length),!!p.hideName,!!p.hideNumber]).sort(),shapes:def.symbol.shapes.length,texts:def.symbol.shapes.filter(s=>s.kind==="text").length};};
+  const first=open([{name:"ic.epro",bytes:source}]).model, want=drawing(first), refs=places.map(p=>p[0]), shown=refs.map(ref=>painted(first,ref));
+  assert.deepEqual(want.pins,[["1","IN",-7.62,0,"left",2.54,false,false],["2","OUT",7.62,0,"right",2.54,true,false],["3","VCC",0,-7.62,"up",2.54,false,true],
+    ["4","GND",0,7.62,"down",2.54,false,false],["5","NC",7.62,-2.54,"right",2.54,true,true]]);
+  assert.deepEqual([want.shapes,want.texts],[6,0],"a body and one line per pin");
+  // Text, x, y, alignment, turn: names start .6 mm inside the body end, numbers sit over the middle of the pin.
+  assert.deepEqual(shown,[
+    ["1 -6.35 -0.25 center 0","2 6.35 -0.25 center 0","4 -0.25 6.35 center -90","GND 0 4.48 left -90","IN -4.48 0 left 0","VCC 0 -4.48 right -90"],
+    ["1 -0.25 6.35 center -90","2 -0.25 -6.35 center -90","4 6.35 -0.25 center 0","GND 4.48 0 right 0","IN 0 4.48 left -90","VCC -4.48 0 left 0"],
+    ["1 6.35 -0.25 center 0","2 -6.35 -0.25 center 0","4 -0.25 6.35 center -90","GND 0 4.48 left -90","IN 4.48 0 right 0","VCC 0 -4.48 right -90"],
+    ["1 -0.25 6.35 center -90","2 -0.25 -6.35 center -90","4 -6.35 -0.25 center 0","GND -4.48 0 left 0","IN 0 4.48 left -90","VCC 4.48 0 right 0"]]);
+  for(const edition of ["pro","standard"]) {
+    let model=first,files;
+    for(let pass=0;pass<2;pass++) {
+      const next=save({model},{edition}).files;
+      model=open(next).model;
+      assert.deepEqual(refs.map(ref=>painted(model,ref)),shown,edition+" pass "+pass+" shows the same pin text");
+      const got=drawing(model);
+      assert.deepEqual([got.shapes,got.texts],[want.shapes,want.texts],edition+" pass "+pass+" adds no text or line");
+      assert.deepEqual(got.pins,want.pins);
+      files=next;
+    }
+    if(edition==="pro"){
+      const members=WaffleImportFormats.unzip(files[0].bytes), sym=txt(members.get([...members.keys()].find(k=>k.startsWith("SYMBOL/")))).trim().split("\n").map(r=>JSON.parse(r));
+      assert.ok(!sym.some(r=>r[0]==="TEXT"));
+      assert.deepEqual(sym.filter(r=>r[0]==="ATTR" && r[3]==="NAME").map(r=>[r[4],r[6]]),sides.map(p=>[p[1],p[5]]));
+      assert.deepEqual(sym.filter(r=>r[0]==="PIN").map(r=>[r[6],(r[7]+360)%360]),sides.map(p=>[10,p[4]]));
+    }
+  }
+  console.log("PASS EasyEDA pin names and numbers: four sides, hidden text, rotated and mirrored parts, and two Pro and Standard round trips");
 }
 require("../support/async-suite.cjs")(usedRulesInFirstSave);
