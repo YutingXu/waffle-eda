@@ -386,7 +386,7 @@ async function projectOptions(browser) {
   try {
     const opts = page.getByRole("dialog", {name: /^Project options · /});
     const level = () => page.evaluate(() => WaffleERC.settings(WaffleNavHost.project()).checks.duplicateDesignators ?? null);
-    const open = async () => { await page.evaluate(async () => { await WaffleLazy.need("WaffleERC"); WaffleNavHost.act("erc"); }); await opts.waitFor(); };
+    const open = async () => { await page.evaluate(async () => { await WaffleLazy.need("WaffleERCUI"); WaffleNavHost.act("erc"); }); await opts.waitFor(); };
     await open();
     const restore = opts.getByRole("button", {name: "Restore defaults", exact: true});
     assert.ok(await restore.isDisabled(), "Restore defaults is off while nothing is overridden");

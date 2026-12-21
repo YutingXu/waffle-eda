@@ -346,6 +346,7 @@ globalThis.WaffleLazy = (() => {
     WaffleMessages: {scripts: ["shell/problems-diagnostics/messages.js"], css: ["packages/erc/erc.css"], deps: ["WaffleSpatialMotion"]},
     WaffleChecks: {scripts: ["shell/problems-diagnostics/problem-marks.js", "shell/problems-diagnostics/checks.js", "packages/schematic-authoring/sch-markers.js", "packages/eco-netlist/eco-findings.js", "shell/problems-diagnostics/checks-cross.js", "shell/problems-diagnostics/problem-hover.js"], deps: ["WaffleCanvasHover"]},
     WaffleERC: {scripts: ["packages/erc/erc.js"], deps: ["WaffleMessages", "WaffleMultichannel"]},
+    WaffleERCUI: {scripts: ["packages/erc/erc-ui.js"], deps: ["WaffleERC", "WaffleMessages"]},
     WaffleNoteFields: {scripts: ["kernel/records/note-fields.js"]},
     WaffleMentions: {scripts: ["packages/notebook-authoring/mentions.js"], css: ["packages/notebook-authoring/mentions.css"], deps: ["WaffleNoteFields", "WaffleLinkRecord"]},
     WaffleCalculationIntent: {scripts: ["packages/calculations/calculation-intent.js"]},
@@ -449,7 +450,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleDXF", "WaffleMessages", "WaffleBoardShapeUI"], "board-shape", "board-dimensions", "board-cutouts", "board-wizard", "import-dxf", "export-dxf");
   on(["WaffleBOMUI"], "bom");
   on(["WaffleRevisionReview"], "compare");
-  on(["WaffleERC"], "compile", "erc");
+  on(["WaffleERCUI"], "compile", "erc");
   on(["WaffleDesignReview"], "connectivity", "export");
   on(["WaffleRouter"], "diffpair-gloss", "diffpair-retrace", "route-tabs", "route-tabs-trapezoid", "route-diffpair", "route-gloss", "route-retrace", "route-gloss-effort");
   on({pcb: ["WaffleRouter"]}, "route");

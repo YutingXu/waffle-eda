@@ -81,6 +81,7 @@
     "../app/shell/workbench/editor-workflows.js",
     "../app/engine-core.js",
     "../app/packages/erc/erc.js",
+    "../app/packages/erc/erc-ui.js",
     "../app/shell/extension-host/extension-dev.js",
     "../app/kernel/runtime/extension-host-worker.js",
     "../app/shell/extension-host/extension-registry.js",

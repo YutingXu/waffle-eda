@@ -16,7 +16,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/calculations/calculation-sheet.js | shell | 1 | Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
-| app/packages/erc/erc.js | shell | 1 | Project options |
+| app/packages/erc/erc-ui.js | shell | 1 | Project options |
 | app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 1 | Command palette in palette.js |

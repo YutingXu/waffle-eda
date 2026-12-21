@@ -41,8 +41,9 @@ globalThis.WaffleRulesEditor = (() => {
     const K=globalThis.WaffleUIKit;
     const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
+    const ercOptions=()=>globalThis.WaffleERCUI?WaffleERCUI.options(ctx):lazy.need("WaffleERCUI").then(()=>WaffleERCUI.options(ctx),e=>ctx.info?.(e.message));
     const doc=A.currentBoard(project,ctx.doc);
-    if(!doc){if(E?.options)return E.options(ctx);ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
+    if(!doc){if(E)return ercOptions();ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
     const V=globalThis.WaffleDocViews;
     if(openEditor){
       if(openEditor.open&&openEditor.unsaved?.()){
@@ -1020,7 +1021,7 @@ globalThis.WaffleRulesEditor = (() => {
         const tr=el("tr"),td=el("td");td.append(sev);tr.append(el("td",c.group),el("td",c.name),td,el("td",scoped||"—"));tbody.append(tr);
       }
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);
-      pane.append(wrap,button("Connection matrix and options…",()=>E.options(ctx),"rules-view-link"));
+      pane.append(wrap,button("Connection matrix and options…",ercOptions,"rules-view-link"));
     }
     function calculationView(){
       const C=globalThis.WaffleCalculationChecks,L=globalThis.WaffleLazy;
