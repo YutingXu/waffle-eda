@@ -1511,7 +1511,7 @@ globalThis.WaffleFolderProject = (() => {
         checkPacks(R,project,store,read,revisionPacksOf);
         packIndex = read.packs;
         if (refs.length || project.revisionStore || heldChunks) project.revisionStore = store;
-        heldChunks = null;
+        heldChunks = heldUnsaved = null;
         return {store:project.revisionStore,R};
       })();
       if (independent) return load;
@@ -1531,14 +1531,12 @@ globalThis.WaffleFolderProject = (() => {
       if (!store) return null;
       return R.packPlan({revisions:settings.revisions,revisionStore:store,revisionsUnavailable:project.revisionsUnavailable},packIndex);
     }
-    // The chunks a private draft keeps: those no saved pack holds.
+    // The chunks a private draft keeps: those no saved pack holds, including those held since another window's save
+    // changed the pack list (heldUnsaved).
     function unsavedChunks() {
-      const store = project.revisionStore;
-      if (!store) return null;
-      const saved = new Set(packIndex?.flatMap(pack => pack.hashes)), out = {};
-      let any = false;
-      for (const h in store) if (!saved.has(h)) { out[h] = store[h]; any = true; }
-      return any ? out : null;
+      const store = project.revisionStore, saved = new Set(packIndex?.flatMap(pack => pack.hashes)), out = {...heldUnsaved};
+      for (const h in store) if (!saved.has(h)) out[h] = store[h];
+      return Object.keys(out).length ? out : null;
     }
     function metrics() {
       return {reads:readTrace.slice(),active:activeDoc,loaded:[...owners.keys()],firstPresented,pendingSave:pendingSave>0,lastSave,
@@ -1681,7 +1679,7 @@ globalThis.WaffleFolderProject = (() => {
     // saved, Undo stops there, and one message says what happened and where each piece of its work went. A window that
     // cannot plan its unsaved edits (a document not read yet) keeps its state and will not save over the folder's
     // (switchedAway): Save a copy keeps the edits.
-    let switchedAway = null, savedWorking = null, heldChunks = null, saveAgain = false, followAnyway = false;
+    let switchedAway = null, savedWorking = null, heldChunks = null, heldUnsaved = null, saveAgain = false, followAnyway = false;
     const nameOf = path => [...membership.values()].find(ref => ref.path === path)?.name ?? path;
     // (Key order aside: records read back from a manifest and made here list their fields in different orders.)
     const stable = v => JSON.stringify(v ?? null, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
@@ -1923,8 +1921,9 @@ globalThis.WaffleFolderProject = (() => {
           // Packs saved by someone else: the chunks read from the old list are read again from the new one.
           // (Chunks made here and not saved are held, and join the store when it is read again.)
           if (JSON.stringify(next.revisionPacks) !== JSON.stringify(revisionPacks)) {
+            // (The chunks no old pack holds are told apart first, while the old pack index still says which.)
+            if (project.revisionStore) { heldUnsaved = unsavedChunks(); heldChunks = {...heldChunks,...project.revisionStore}; }
             revisionPacks = next.revisionPacks || []; revisionPacksOf = next.revisionPacksOf || {}; packIndex = null;
-            if (project.revisionStore) heldChunks = {...heldChunks,...project.revisionStore};
             delete project.revisionStore;
           }
           // A draft of this window that another window's save made take another label: said once, with its new label.
@@ -1950,7 +1949,7 @@ globalThis.WaffleFolderProject = (() => {
               else delete project[key];
             }
             packIndex = packs;
-            heldChunks = null;
+            heldChunks = heldUnsaved = null;
             for (const result of incoming.values()) if (membership.has(result.id)) install(result,true);
             outcome.followed = true;
           } else {

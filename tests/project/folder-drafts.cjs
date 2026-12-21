@@ -246,6 +246,41 @@ async function discardDuringDraft() {
     assert.deepEqual([...store.data.values()].flatMap(entry=>[...entry.members.keys()]),[],"the private draft keeps no discarded edit");
   } finally { await session.close(); }
 }
+// A revision released here and not saved keeps its chunks in the private draft after another window's save changed the
+// pack list (they are held until the revisions are read again).
+async function heldChunksInDraft() {
+  for (const m of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","revision-store","folder-project"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const RV=WaffleRevisionStore, design=Waffle.project("Held chunks"), board=design.documents.find(d=>d.kind==="pcb"), store=shelf();
+  const model=WaffleFormat2Model.fromEditor(design,{entryDocument:board.id});
+  const folder=WaffleBrowserProject.create(model.manifestPath,new Map(model.files.map(row=>[row.path,WaffleFormat2.serialize(row.file)])),{temporary:false});
+  async function open(drafted) {
+    const engine=WaffleFolderProjectEngine.create();
+    const session=await WaffleFolderProject.open(drafted?{...folder,draftScope:"held chunks"}:folder,{host:folder.host,draftStore:drafted?store:undefined,
+      workerFactory:()=>({run:(op,args,read,readBatch)=>engine.run({op,...args,read,readBatch}),close(){}})});
+    await session.requireClosure({purpose:"test"});
+    await session.revisionStore();
+    return session;
+  }
+  const change=(session,fn) => { fn(session.project); session.record([{id:session.project.id,kind:"project",settings:WaffleFolderProject.projectSettings(session.project)}]); };
+  const one=await open(false);
+  change(one,p=>RV.start(p,{}));
+  for (let n=0;n<2;n++) { const files=await one.designFiles(); change(one,p=>RV.newFrom(p,null,{files})); }
+  await one.save({all:true});
+  const two=await open(true), [a,b]=RV.list(two.project).filter(r=>r.id!==two.project.revision.id);
+  try {
+    change(two,p=>RV.freezeEntry(p,a.id));
+    const unsaved=Object.keys(two.project.revisionStore).filter(h=>!(one.project.revisionStore||{})[h]);
+    assert.ok(unsaved.length,"the release here made chunks no saved pack holds");
+    change(one,p=>RV.freezeEntry(p,b.id));
+    await one.save({all:true});
+    await two.synchronize([],true);
+    assert.ok(!two.project.revisionStore && two.dirty,"the pack list changed: the chunks are held, unsaved");
+    await two.flushDrafts({required:true});
+    const kept=Object.keys([...store.data.values()][0].head.settings.value.revisionStore||{});
+    assert.deepEqual(unsaved.filter(h=>!kept.includes(h)),[],"the private draft keeps every unsaved chunk");
+  } finally { await two.close(); await one.close(); }
+}
 async function main() {
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const recording = WaffleDiagnostics.startPerformance();
@@ -355,6 +390,7 @@ async function main() {
   await recoverReleasedDraft("REV-9999","A");
   await recoverReleasedDraft("99999999","A");
   await discardDuringDraft();
+  await heldChunksInDraft();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
 module.exports = {shelf};
