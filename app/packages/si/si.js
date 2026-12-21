@@ -2787,6 +2787,7 @@ globalThis.WaffleSI = (() => {
     }
     return globalThis.WaffleShell.openTool({
       id: "si",
+      isCurrent: WaffleProjectSession.command(H, {live: true}).isCurrent,
       title: "Signal integrity",
       scope: "pcb",
       defaultHost: "float",

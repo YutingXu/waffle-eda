@@ -391,6 +391,7 @@ globalThis.WaffleComponentClasses = (() => {
 
     return globalThis.WaffleShell.openTool({
       id: "component-classes",
+      isCurrent: WaffleProjectSession.command(host, {live: true}).isCurrent,
       title: "Component classes",
       scope: "pcb",
       defaultHost: "float",

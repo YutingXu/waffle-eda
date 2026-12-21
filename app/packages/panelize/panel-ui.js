@@ -375,6 +375,7 @@ globalThis.WafflePanelUI = (() => {
     if (globalThis.WaffleProjectWindowClient?.isMirror?.()) {
       return globalThis.WaffleShell?.openTool?.({
         id: "panelize",
+        isCurrent: WaffleProjectSession.capture(host),
         title: "Panelize",
         scope: ["pcb", "panel"],
         requiresWriter: true,
@@ -419,6 +420,7 @@ globalThis.WafflePanelUI = (() => {
 
     return globalThis.WaffleShell.openTool({
       id: "panelize",
+      isCurrent: current,
       title: "Panelize",
       scope: ["pcb", "panel"],
       requiresWriter: true,

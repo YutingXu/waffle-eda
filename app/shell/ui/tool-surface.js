@@ -138,10 +138,12 @@ globalThis.WaffleToolSurface = (() => {
 
   function open(firstSpec) {
     let spec = firstSpec;
-    if (!spec || typeof spec.id !== "string" || !spec.id || typeof spec.build !== "function") {
-      throw Error("WaffleShell.openTool requires { id, build }.");
+    // isCurrent: whether the project and draft the tool was opened for are still the ones in front
+    // (WaffleProjectSession.command(host).isCurrent, or {live: true} for a tool that re-reads the design).
+    if (!spec || typeof spec.id !== "string" || !spec.id || typeof spec.build !== "function" || typeof spec.isCurrent !== "function") {
+      throw Error("WaffleShell.openTool requires { id, build, isCurrent }.");
     }
-    if (spec.isCurrent?.() === false) return null;
+    if (!spec.isCurrent()) return null;
     const H = G.WaffleNavHost;
     // Multi-document tools (ECO, Panelize) forward from detached Mirror windows to the Writer.
     if (spec.requiresWriter && G.WaffleProjectWindowClient?.isMirror?.()) {
@@ -163,7 +165,7 @@ globalThis.WaffleToolSurface = (() => {
     // new spec and stays where it is hosted.
     const existing = openTools.get(spec.id);
     if (existing) {
-      const reused = existing.spec.isCurrent?.() !== false && existing.spec.onReuse?.(existing.ctx, spec.args);
+      const reused = existing.spec.isCurrent() && existing.spec.onReuse?.(existing.ctx, spec.args);
       if (reused === false) existing.rebuild(spec);
       existing.handle.reveal();
       return existing.handle;
@@ -418,13 +420,13 @@ globalThis.WaffleToolSurface = (() => {
     offs.push(H?.on?.("document", syncTitle));
     // Switching drafts is an edit and can preserve every board ID. A tool bound
     // to the previous draft must release its preview and command before reuse.
-    if (spec.isCurrent) offs.push(H?.on?.("change", () => {
-      if (spec.isCurrent?.() === false) handle.close();
+    offs.push(H?.on?.("change", () => {
+      if (!spec.isCurrent()) handle.close();
     }));
     // Another project replaced this one: every open tool was built for the old design, so it
     // closes. Undo, redo and branch switches keep the project (sameProject) and only retitle.
     offs.push(H?.on?.("replace", detail => {
-      if (spec.keepOnProjectReplace === true || detail?.sameProject && spec.isCurrent?.() !== false) syncTitle();
+      if (detail?.sameProject && spec.isCurrent()) syncTitle();
       else handle.close();
     }));
 

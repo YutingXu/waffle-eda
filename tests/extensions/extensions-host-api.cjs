@@ -8,7 +8,7 @@
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
-require("../../app/packages/history-diff-merge/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");
+require("../../app/packages/history-diff-merge/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/kernel/runtime/project-session.js");require("../../app/shell/extension-host/extensions.js");
 require("../../app/extensions/manifests.js");require("../../app/shell/project-io-staging/external-tools.js");
 const {realmWorker}=require("./extension-realm.js");
 const X=WaffleExtensions;

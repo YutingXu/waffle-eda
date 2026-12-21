@@ -1388,9 +1388,10 @@ globalThis.WaffleExtensions = (() => {
     if (!expr) return true;
     return String(expr).split("&&").every(term => { const t = term.trim(), neg = t.startsWith("!"), k = t.replace(/^!/, "").trim(); return !!ctx[k] !== neg; });
   }
+  // The project, its draft and (from the editor's own capture) its session. A host that cannot say more is captured
+  // by the kernel from what it does say.
   function projectGuard() {
-    const project = host.project();
-    return host.capture?.() || (() => host.project() === project);
+    return host.capture?.() ?? globalThis.WaffleProjectSession.capture(host);
   }
   function activationOwner(id) {
     let declared;
@@ -1853,6 +1854,7 @@ globalThis.WaffleExtensions = (() => {
   // A reopen waits for the close before it (one tool id), and a close that belongs to an older tool changes nothing.
   function openPanelTool(e, panel) {
     const tool = panel.tool = Promise.resolve(panel.closing).then(() => globalThis.WaffleShell?.openTool({id: "ext:" + e.id + ":" + panel.id, title: panel.title,
+      isCurrent: globalThis.WaffleProjectSession.command(globalThis.WaffleNavHost, {live: true}).isCurrent,
       defaultHost: "float", preferredDockArea: "right", defaultSize: {w: 560, h: 300}, build: () => panel.body,
       onClose: () => { if (panel.tool !== tool) return; panel.tool = null; if (panel.open) ui.show(e, panel.id, false); }}));
     tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => host?.info?.(err.message));

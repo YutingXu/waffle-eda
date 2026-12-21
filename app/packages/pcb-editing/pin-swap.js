@@ -549,11 +549,12 @@ globalThis.WafflePinSwap = (() => {
     if (b) parts.push(b.applied ? "schematic updated (" + b.applied + " change" + (b.applied === 1 ? "" : "s") + ")" : b.failed ? "schematic: " + b.messages[0] : b.messages?.[0] || "schematic already matches");
     return parts.join(" · ");
   }
-  function commit(plans, what) {
-    const d = board(), project = host.project();
+  // The plans were made on the board in front when the swap was asked for (cmd, a WaffleProjectSession command):
+  // they apply there or nowhere.
+  function commit(plans, what, cmd) {
     let res = null;
     const touched = [];
-    try { host.edit(() => { res = applyPlans(project, d, host.defs(), plans, {touched}); }, undefined, () => touched); }
+    try { if (cmd.edit(() => { res = applyPlans(cmd.project, cmd.doc, host.defs(), plans, {touched}); }, undefined, () => touched) === false) return null; }
     catch (e) { host.info(e.message); return null; }
     host.info(what + (describe(res) ? " · " + describe(res) : ""));
     return res;
@@ -595,9 +596,9 @@ globalThis.WafflePinSwap = (() => {
       if (!c.size) { host.info(hit.part.ref + "-" + hit.number + " has no " + (tool.kind === "gate" ? "equivalent gate" : "swap-equivalent pins") + ". Set a Swap group in the symbol's pin table (Library › Edit Symbol)."); return; }
       tool.first = hit; host.info("Now click " + (tool.kind === "gate" ? "the matching pin of another gate" : "a highlighted pad") + " of " + hit.part.ref + " (" + c.size + " candidate" + (c.size === 1 ? "" : "s") + ")."); host.redraw(); return;
     }
-    const r = planFor(tool.first, hit);
+    const r = planFor(tool.first, hit), cmd = WaffleProjectSession.command(host);
     if (r.error) { host.info(r.error); return; }
-    needECO().then(() => { commit([r.plan], "Swapped " + r.plan.label); if (tool) { tool.first = null; host.redraw(); } }, err => host.info(err.message));
+    needECO().then(() => { commit([r.plan], "Swapped " + r.plan.label, cmd); if (tool) { tool.first = null; host.redraw(); } }, err => host.info(err.message));
   }
   function onMove(e) {
     if (!tool) return;
@@ -652,11 +653,14 @@ globalThis.WafflePinSwap = (() => {
   // Automatic net/pin optimiser: a tool with the proposed swaps and a live preview on the board.
   async function openOptimiser() {
     const d = board(); if (!d) { host.info("Open a PCB layout to optimise pin and gate assignments."); return null; }
+    const cmd = WaffleProjectSession.command(host);
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (!cmd.isCurrent()) return null;
     const sel = host.selection().filter(id => d.items.some(i => i.id === id && i.kind === "part"));
     const run = (routed) => optimise(d, host.defs(), {parts: sel.length ? sel : null, includeRouted: routed});
     return WaffleShell.openTool({
       id: "pin-swap",
+      isCurrent: cmd.isCurrent,
       title: "Automatic net/pin optimiser",
       scope: "pcb",
       defaultHost: "float",
@@ -670,7 +674,7 @@ globalThis.WafflePinSwap = (() => {
         const results = K.el("div"), status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");
         const apply = K.button("Apply swaps", {variant: "primary", disabled: true, run: () => {
           const on = proposal.list.filter(p => proposal.checked.has(p));
-          needECO().then(() => { commit(on, on.length + " swap" + (on.length === 1 ? "" : "s") + " applied"); sctx.close(); }, e => host.info(e.message));
+          needECO().then(() => { if (commit(on, on.length + " swap" + (on.length === 1 ? "" : "s") + " applied", cmd)) sctx.close(); }, e => host.info(e.message));
         }});
         function paint() {
           const items = run(routedBox.checked);
@@ -706,7 +710,8 @@ globalThis.WafflePinSwap = (() => {
   function swapNow(partId, a, b) {
     const d = board(); if (!d) return null;
     let plan; try { plan = planPin(d, host.defs(), partId, a, b); } catch (e) { host.info(e.message); return null; }
-    return needECO().then(() => commit([plan], "Swapped " + plan.label));
+    const cmd = WaffleProjectSession.command(host);
+    return needECO().then(() => commit([plan], "Swapped " + plan.label, cmd));
   }
   // Diff-pair routing that arrives crossed at two swap-equivalent pins: a one-click chip.
   let chip = null, chipKey = "";
