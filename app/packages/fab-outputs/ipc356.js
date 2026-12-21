@@ -996,7 +996,7 @@ globalThis.WaffleIPC356 = (() => {
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     try {
       const p = host.project(), d = host.doc?.();
-      const doc = d?.kind === "pcb" ? d : p?.documents?.find(x => x.kind === "pcb");
+      const doc = Waffle.currentBoard(p, d);
       if (!doc) { host.info("Open a board layout first."); return; }
       const FO = F();
       let file, stats, exportWarnings = [];

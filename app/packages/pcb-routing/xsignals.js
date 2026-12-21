@@ -505,7 +505,7 @@ globalThis.WaffleXSignals = (() => {
     if (dlg?.open) { dlg.focus?.(); return dlg; }
     const val = v => typeof v === "function" ? v() : v;
     const project = val(host.project), cur = val(host.doc);
-    const board = cur?.kind === "pcb" ? cur : project?.documents?.find(d => d.kind === "pcb");
+    const board = Waffle.currentBoard(project, cur);
     if (!board) { host.info?.("Open a board layout first."); return null; }
     const capture = () => typeof host.project === "function" ? WaffleProjectSession.capture(host, {document: true, revision: true}) : host.isCurrent;
     let owner = capture();

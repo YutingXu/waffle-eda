@@ -1073,7 +1073,7 @@ class Automation:
               "source_rules": {"type": "string", "enum": ["keep", "use"], "description": "Boards imported with their own design rules (Altium): \"keep\" (default) "
                                "stores them as source records and keeps Waffle's default rules, as the editor's Keep Waffle defaults; \"use\" converts the "
                                "supported ones (Rules › Altium Source Rules › Replace with supported rules) and repours the pours they make out of date."},
-              "discover_companions": {"type": "boolean", "description": "Automatically discover companion schematics, boards, rules and libraries referenced by a .PrjPcb or .kicad_pro manifest in the same directory."},
+              "discover_companions": {"type": "boolean", "description": "Automatically discover companion schematics, boards, rules and libraries referenced by a .PrjPcb, .kicad_pro or .eprj3 manifest in the same directory."},
               "output_dir": OUTPUT, "report_page": REPORT_PAGE}, [] if self.server.foreign_source else ["paths"], "output")
         if self.server.foreign_source:
             tool("export_design", "Export the selected source to a new destination. Uses the source vendor unless translator explicitly selects another design writer. "

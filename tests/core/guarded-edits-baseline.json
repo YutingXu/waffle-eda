@@ -1,0 +1,4 @@
+{
+ "comment": "Edits that can outlive the project or draft they started on, per app file and rule (tool, wait, identity; tests/core/guarded-edits.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs).",
+ "counts": {}
+}

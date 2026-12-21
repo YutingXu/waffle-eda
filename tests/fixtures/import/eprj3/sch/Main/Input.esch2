@@ -1,0 +1,80 @@
+{"type":"DOCHEAD"}||{"docType":"SYMBOL","client":"b2","uuid":"symres"}|
+{"type":"META","ticket":2,"id":"META"}||{"title":"RES","docType":2}|
+{"type":"PART","ticket":3,"id":"pidr"}||{"BBOX":[0,0,0,0],"title":""}|
+{"type":"RECT","ticket":4,"id":"b"}||{"partId":"pidr","dotX1":-10,"dotY1":-4,"dotX2":10,"dotY2":4,"radiusX":0,"radiusY":0,"rotation":0,"strokeWidth":1,"fillStyle":"NONE"}|
+{"type":"PIN","ticket":5,"id":"p1"}||{"partId":"pidr","display":true,"x":-20,"y":0,"length":10,"rotation":0}|
+{"type":"ATTR","ticket":6,"id":"p1n"}||{"parentId":"p1","key":"Pin Number","value":"1","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidr"}|
+{"type":"ATTR","ticket":7,"id":"p1m"}||{"parentId":"p1","key":"Pin Name","value":"A","keyVisible":false,"valueVisible":false,"x":null,"y":null,"rotation":0,"partId":"pidr"}|
+{"type":"ATTR","ticket":8,"id":"p1t"}||{"parentId":"p1","key":"Pin Type","value":"Passive","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pidr"}|
+{"type":"PIN","ticket":9,"id":"p2"}||{"partId":"pidr","display":true,"x":20,"y":0,"length":10,"rotation":180}|
+{"type":"ATTR","ticket":10,"id":"p2n"}||{"parentId":"p2","key":"Pin Number","value":"2","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidr"}|
+{"type":"ATTR","ticket":11,"id":"p2m"}||{"parentId":"p2","key":"Pin Name","value":"B","keyVisible":false,"valueVisible":false,"x":null,"y":null,"rotation":0,"partId":"pidr"}|
+{"type":"ATTR","ticket":12,"id":"p2t"}||{"parentId":"p2","key":"Pin Type","value":"Passive","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pidr"}|
+{"type":"DOCHEAD"}||{"docType":"SYMBOL","client":"b2","uuid":"symgnd"}|
+{"type":"META","ticket":14,"id":"META"}||{"title":"Ground","docType":18}|
+{"type":"PART","ticket":15,"id":"pidg"}||{"BBOX":[0,0,0,0],"title":""}|
+{"type":"PIN","ticket":16,"id":"p"}||{"partId":"pidg","display":true,"x":0,"y":0,"length":10,"rotation":90}|
+{"type":"ATTR","ticket":17,"id":"pn"}||{"parentId":"p","key":"Pin Number","value":"1","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidg"}|
+{"type":"ATTR","ticket":18,"id":"pm"}||{"parentId":"p","key":"Pin Name","value":"","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidg"}|
+{"type":"ATTR","ticket":19,"id":"pt"}||{"parentId":"p","key":"Pin Type","value":"Undefined","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pidg"}|
+{"type":"DOCHEAD"}||{"docType":"SYMBOL","client":"b2","uuid":"symport"}|
+{"type":"META","ticket":21,"id":"META"}||{"title":"Port","docType":19}|
+{"type":"PART","ticket":22,"id":"pidp"}||{"BBOX":[0,0,0,0],"title":""}|
+{"type":"PIN","ticket":23,"id":"p"}||{"partId":"pidp","display":true,"x":0,"y":0,"length":10,"rotation":0}|
+{"type":"ATTR","ticket":24,"id":"pn"}||{"parentId":"p","key":"Pin Number","value":"1","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidp"}|
+{"type":"ATTR","ticket":25,"id":"pm"}||{"parentId":"p","key":"Pin Name","value":"","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidp"}|
+{"type":"ATTR","ticket":26,"id":"pt"}||{"parentId":"p","key":"Pin Type","value":"Undefined","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pidp"}|
+{"type":"DOCHEAD"}||{"docType":"SYMBOL","client":"b2","uuid":"symshort"}|
+{"type":"META","ticket":28,"id":"META"}||{"title":"Short-Symbol","docType":22}|
+{"type":"PART","ticket":29,"id":"pids"}||{"BBOX":[0,0,0,0],"title":""}|
+{"type":"PIN","ticket":30,"id":"p1"}||{"partId":"pids","display":true,"x":-10,"y":0,"length":10,"rotation":0}|
+{"type":"ATTR","ticket":31,"id":"p1n"}||{"parentId":"p1","key":"Pin Number","value":"1","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pids"}|
+{"type":"ATTR","ticket":32,"id":"p1m"}||{"parentId":"p1","key":"Pin Name","value":"","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pids"}|
+{"type":"ATTR","ticket":33,"id":"p1t"}||{"parentId":"p1","key":"Pin Type","value":"IN","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pids"}|
+{"type":"PIN","ticket":34,"id":"p2"}||{"partId":"pids","display":true,"x":10,"y":0,"length":10,"rotation":180}|
+{"type":"ATTR","ticket":35,"id":"p2n"}||{"parentId":"p2","key":"Pin Number","value":"2","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pids"}|
+{"type":"ATTR","ticket":36,"id":"p2m"}||{"parentId":"p2","key":"Pin Name","value":"","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pids"}|
+{"type":"ATTR","ticket":37,"id":"p2t"}||{"parentId":"p2","key":"Pin Type","value":"IN","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pids"}|
+{"type":"DOCHEAD"}||{"docType":"DEVICE","client":"b2","uuid":"devres"}|
+{"type":"META","ticket":39,"id":"META"}||{"title":"RC0603","attributes":{"Symbol":"symres","Footprint":"fpres","Name":"={Device}","Manufacturer Part":"RC0603FR-0710KL"}}|
+{"type":"DOCHEAD"}||{"docType":"SCH_PAGE","client":"b2","uuid":"page1"}|
+{"type":"META","ticket":41,"id":"META"}||{"title":"Input","schematic":"sch1","zIndex":1}|
+{"type":"COMPONENT","ticket":42,"id":"r1"}||{"partId":"pidr","x":100,"y":200,"rotation":0,"isMirror":false,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":43,"id":"r1s"}||{"parentId":"r1","key":"Symbol","value":"symres","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":44,"id":"r1d"}||{"parentId":"r1","key":"Device","value":"devres","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":45,"id":"r1a0"}||{"parentId":"r1","key":"Designator","value":"R1","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":46,"id":"r1a1"}||{"parentId":"r1","key":"Name","value":null,"keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"COMPONENT","ticket":47,"id":"r2"}||{"partId":"pidr","x":200,"y":-300,"rotation":90,"isMirror":false,"attrs":{},"zIndex":1,"yAxisDirection":"up"}|
+{"type":"ATTR","ticket":48,"id":"r2s"}||{"parentId":"r2","key":"Symbol","value":"symres","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":49,"id":"r2d"}||{"parentId":"r2","key":"Device","value":"devres","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":50,"id":"r2a0"}||{"parentId":"r2","key":"Designator","value":"R2","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":51,"id":"r2a1"}||{"parentId":"r2","key":"Value","value":"4k7","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"COMPONENT","ticket":52,"id":"g1"}||{"partId":"pidg","x":80,"y":200,"rotation":0,"isMirror":false,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":53,"id":"g1s"}||{"parentId":"g1","key":"Symbol","value":"symgnd","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":54,"id":"g1a0"}||{"parentId":"g1","key":"Global Net Name","value":"GND","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"COMPONENT","ticket":55,"id":"k1"}||{"partId":"pids","x":170,"y":200,"rotation":0,"isMirror":false,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":56,"id":"k1s"}||{"parentId":"k1","key":"Symbol","value":"symshort","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":57,"id":"k1a0"}||{"parentId":"k1","key":"Designator","value":"U?","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"COMPONENT","ticket":58,"id":"o1"}||{"partId":"pidp","x":220,"y":200,"rotation":0,"isMirror":false,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":59,"id":"o1s"}||{"parentId":"o1","key":"Symbol","value":"symport","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":60,"id":"o1a0"}||{"parentId":"o1","key":"Name","value":"OUT","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"WIRE","ticket":61,"id":"w1"}||{"zIndex":2}|
+{"type":"ATTR","ticket":62,"id":"w1n"}||{"parentId":"w1","key":"NET","value":"SIG","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"LINE","ticket":63,"id":"w1l0"}||{"startX":120,"startY":200,"endX":160,"endY":200,"lineGroup":"w1"}|
+{"type":"WIRE","ticket":64,"id":"w2"}||{"zIndex":2}|
+{"type":"ATTR","ticket":65,"id":"w2n"}||{"parentId":"w2","key":"NET","value":"OUT","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"LINE","ticket":66,"id":"w2l0"}||{"startX":180,"startY":200,"endX":200,"endY":200,"lineGroup":"w2"}|
+{"type":"LINE","ticket":67,"id":"w2l1"}||{"startX":200,"startY":200,"endX":220,"endY":200,"lineGroup":"w2"}|
+{"type":"WIRE","ticket":68,"id":"w3"}||{"zIndex":2}|
+{"type":"ATTR","ticket":69,"id":"w3n"}||{"parentId":"w3","key":"NET","value":"OUT","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"LINE","ticket":70,"id":"w3l0"}||{"startX":200,"startY":-200,"endX":200,"endY":-280,"lineGroup":"w3","yAxisDirection":"up"}|
+{"type":"TEXT","ticket":900,"id":"t1"}||{"x":100,"y":100,"rotation":0,"value":"old title","fontSize":10}|
+{"type":"TEXT","ticket":901,"id":"t1"}||{"x":100,"y":100,"rotation":0,"value":"Input stage","fontSize":10}|
+{"type":"TEXT","ticket":899,"id":"t1"}||{"x":100,"y":100,"rotation":0,"value":"late copy","fontSize":10}|
+{"type":"TEXT","ticket":74,"id":"t2"}||{"x":0,"y":0,"rotation":0,"value":"deleted text","fontSize":10}|
+{"type":"TEXT","ticket":75,"id":"t2"}|||
+{"type":"DOCHEAD"}||{"docType":"SCH_PAGE","client":"a1","uuid":"page1"}|
+{"type":"TEXT","ticket":901,"id":"t1"}||{"x":100,"y":100,"rotation":0,"value":"smaller client","fontSize":10}|
+{"type":"DOCHEAD"}||{"docType":"SCH_PAGE","client":"b2","uuid":"page9"}|
+{"type":"META","ticket":79,"id":"META"}||{"title":"Removed sheet","zIndex":3}|
+{"type":"DELETE_DOC","ticket":80,"id":"DELETE_DOC"}||{"isDelete":true}|

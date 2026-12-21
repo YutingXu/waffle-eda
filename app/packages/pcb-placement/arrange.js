@@ -290,7 +290,8 @@ globalThis.WaffleArrange = (() => {
     const run = (o, where, list = ids) => {
       let r = null;
       // Both packing and its optional refinement move only the chosen board footprints.
-      try { ctx.edit(() => { r = arrange(doc, D, {...o, ids: list, project: ctx.project}); }, undefined, [{doc, items: list}]); }
+      // A refused edit (another draft, a locked part) has already said why.
+      try { if (ctx.edit(() => { r = arrange(doc, D, {...o, ids: list, project: ctx.project}); }, undefined, [{doc, items: list}]) === false) return null; }
       catch (e) { ctx.info(e.message); return null; }
       ctx.info(summary(r, where));
       if (r.moves.length) ctx.select?.(r.moves.map(m => m.id));

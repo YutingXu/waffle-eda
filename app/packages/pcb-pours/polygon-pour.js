@@ -12047,7 +12047,8 @@ globalThis.WafflePolygonPour=(()=>{
           const values=read();
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
           let result,item,only;
-          ctx.edit(()=>{
+          // A refused edit (another draft, a locked object) has already said why; the dialog stays open.
+          const accepted=ctx.edit(()=>{
             const order=pourOrder(doc);
             item=existing&&(doc.items||[]).find(i=>i.id===existing.id);
             if(!item){item=base;doc.items.push(item);}
@@ -12059,6 +12060,7 @@ globalThis.WafflePolygonPour=(()=>{
             only=affected(doc,[item.id],defs);
             result=apply(doc,defs,{...(ctx.options||{}),only});
           },undefined,()=>[{doc,items:[item,...only],fields:["pcbDrawing","sourcePourSignature"]}]);
+          if(accepted===false)return;
           const n=result?.regions?.length||0;
           const warn=Object.values(result?.stats?.polygons||{}).map(x=>x.warning).filter(Boolean);
           ctx.info?.("Polygon poured · "+n+" region"+(n===1?"":"s")+" · "+Math.round(result?.stats?.ms||0)+" ms"+(warn.length?" · Warning: "+warn.join(" "):""));

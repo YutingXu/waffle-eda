@@ -414,10 +414,16 @@ globalThis.WaffleOutputJobs = (() => {
     if (!sameBoard || (options.variant !== undefined && project.variantApplied === undefined)) return B.collect(project, options);
     return ctx.pcbBOM ??= B.collect(project, options);
   }
+  // The schematic sheets a job's documents cover: the sheets its named board implements, else every sheet.
+  const sheetsOf = ctx => {
+    const own = ctx.namedBoard && Waffle.boardSheets(ctx.project, ctx.board);
+    return ctx.project.documents.filter(d => d.kind === "schematic" && (!own || own.has(d.id)));
+  };
   function bomInput(ctx, opt) {
     const style = opt.style === "jlc" || opt.style === "pcbway" ? opt.style : "default";
     // Explicit base still overrides a view when forOutput reused the original project.
-    const settings = {board: ctx.board?.id, variant: opt.variant};
+    // A job that names its board lists that board's parts, as its pick and place does. With no board named, the BOM is the project's.
+    const settings = {board: ctx.board?.id, forBoard: ctx.namedBoard, variant: opt.variant};
     if (opt.view) settings.view = opt.view;
     if (opt.source) settings.source = opt.source;
     else if (style !== "default") settings.source = "pcb";
@@ -441,7 +447,7 @@ globalThis.WaffleOutputJobs = (() => {
   // Without a BOM file, keep the package-level completeness check and history.
   function* releaseBOMs(project, set, variant, selected = selection(project, set)) {
     const outputs = vendorFill(set).outputs.filter(o => o.kind === "bom" && o.enabled);
-    const ctx = {project, ...selected};
+    const ctx = {project, ...selected, namedBoard: set.board != null};
     let last;
     if (!outputs.length) outputs.push({options: {}});
     for (const out of outputs) {
@@ -617,7 +623,7 @@ globalThis.WaffleOutputJobs = (() => {
     kicad: translatedBy("kicad", (ctx, opt) => {
       const files = [], warnings = [];
       if (ctx.translate) {
-        const docs = [ctx.board, ...(opt.sheets === false ? [] : ctx.project.documents.filter(d => d.kind === "schematic"))];
+        const docs = [ctx.board, ...(opt.sheets === false ? [] : sheetsOf(ctx))];
         // Output jobs publish the primary board and sheet documents with their established names.
         const take = (r, doc) => {
           const primary = jobFiles(r).find(file => file.name === r.details.name);
@@ -642,7 +648,7 @@ globalThis.WaffleOutputJobs = (() => {
       }
       const K = need("WaffleKiCad", "KiCad export (kicad-export.js)"), b = K.exportBoard(ctx.project, ctx.board.id);
       files.push({name: b.name, data: b.content}); warnings.push(...(b.diagnostics || []));
-      if (opt.sheets !== false && globalThis.WaffleKiCadSchematic) for (const d of ctx.project.documents.filter(x => x.kind === "schematic")) {
+      if (opt.sheets !== false && globalThis.WaffleKiCadSchematic) for (const d of sheetsOf(ctx)) {
         const s = WaffleKiCadSchematic.exportSheet(ctx.project, d.id);
         let name = s.name;
         while (files.some(f => f.name === name)) name = name.replace(/(\.kicad_sch)$/, "_" + d.id + "$1");
@@ -697,7 +703,11 @@ globalThis.WaffleOutputJobs = (() => {
           ? {name: base + (i ? "-" + (i + 1) : "") + ".pdf", data: x} : {name: x.name || base + ".pdf", data: x.data ?? x.bytes ?? x.content, warnings: x.notes || x.warnings});
         return {files: items.map(x => ({name: x.name, data: x.data})), warnings: items.flatMap(x => x.warnings || []), summary: items.length + " PDF file" + (items.length === 1 ? "" : "s")};
       };
-      const o = {attachments:!!(ctx.preparePDF || globalThis.WaffleNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: ctx.board?.id, signal: ctx.signal};
+      const o = {attachments:!!(ctx.preparePDF || globalThis.WaffleNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: ctx.board?.id, forBoard: ctx.namedBoard, signal: ctx.signal};
+      if (ctx.namedBoard) {
+        const sheets = new Set(sheetsOf(ctx));
+        o.documents = ctx.project.documents.filter(d => d.kind === "pcb" ? d === ctx.board : d.kind !== "schematic" || sheets.has(d)).map(d => d.id);
+      }
       delete o.name;
       const r = ctx.preparePDF && Pr?.preparePDF ? Pr.preparePDF(ctx.project,o,ctx.pdfProviders) : fn(ctx.project,o);
       return r && typeof r.then === "function" ? {pending: r.then(finish)} : finish(r);
@@ -741,7 +751,7 @@ globalThis.WaffleOutputJobs = (() => {
   const priceOf = p => { for (const k of PRICE_KEYS) { const v = parseFloat(String(p.params?.[k] ?? "").replace(/[^\d.eE+-]/g, "")); if (Number.isFinite(v) && v >= 0) return v; } return null; };
   GEN.bomcost = (ctx, opt) => {
     const B = need("WaffleBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
-    const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id}), rows = B.build(collected, {}).filter(r => !r.dnp);
+    const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id, forBoard: ctx.namedBoard}), rows = B.build(collected, {}).filter(r => !r.dnp);
     const cur = str(opt.currency) ? opt.currency.trim().slice(0, 8) : "", money = v => v == null ? "" : (Math.round(v * 10000) / 10000).toFixed(v < 1 ? 4 : 2);
     let total = 0, priced = 0;
     const lines = rows.map(r => {
@@ -795,7 +805,7 @@ globalThis.WaffleOutputJobs = (() => {
     vars.stem = F?.defaultStem && board ? F.defaultStem(project, board) : vars.board;
     vars.folder = joinPath(expand(set.folder, vars));
     if (panel) vars.panel = panel.name;
-    return {project, ...selected, fabProfile: set.fabProfile || null, date, vars, connections: null,
+    return {project, ...selected, namedBoard: set.board != null, fabProfile: set.fabProfile || null, date, vars, connections: null,
       calculationSnapshot: opts.calculationSnapshot, preparePDF: opts.preparePDF, pdfProviders: opts.pdfProviders, signal: opts.signal,
       odbEnabled:odbAvailable(opts), provenance:opts.provenance,
 

@@ -41,7 +41,7 @@ globalThis.WaffleRulesEditor = (() => {
     const K=globalThis.WaffleUIKit;
     const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
-    const doc=ctx.doc?.kind==="pcb"?ctx.doc:project?.documents?.find(x=>x.kind==="pcb");
+    const doc=A.currentBoard(project,ctx.doc);
     if(!doc){if(E?.options)return E.options(ctx);ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
     const V=globalThis.WaffleDocViews;
     if(openEditor){

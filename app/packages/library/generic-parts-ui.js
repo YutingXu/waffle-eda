@@ -311,7 +311,7 @@ globalThis.WaffleGenericPartsUI = (() => {
         if ((loss.connected.length || loss.gates.length) && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + o.part.ref + " are connected and will be removed" + (loss.gates.length ? ", with parts " + loss.gates.join(", ") : "") + ". Apply?")) return false;
         let r = null;
         const touched = GP().touching(host.project(), o.part);
-        try { host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)); } catch (e) { return fail(dialog, e); }
+        try { if (host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)) === false) return false; } catch (e) { return fail(dialog, e); }
         host.select([o.part.id], o.part.id);
         host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
         return;
@@ -320,7 +320,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       dialog.close();
       startPlace(host, {...spec, value: def.value});
     };
-    d = WaffleShell.dialog({title: editing ? "Edit connector " + o.part.ref : "Connector and header generator", size: "large", labelWidth: 120, className: "gp-generic", body: [body],
+    d = WaffleShell.dialog({title: editing ? "Edit connector " + o.part.ref : "Connector and header generator", size: "large", labelWidth: 120, className: "gp-generic", scope: "project", body: [body],
       actions: [{label: "Cancel", role: "dismiss"}, {label: editing ? "Apply" : "Place", role: "primary", run: go}]});
     build();
     return d;
@@ -405,7 +405,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     const bind = {label: "Bind", role: "primary", disabled: !chosen, run: () => {
       let r = null;
       const touched = GP().touching(host.project(), part);
-      try { host.edit(() => { r = GP().bind(host.project(), part, chosen.def_id); }, "Bind manufacturer part", () => touched(true)); } catch (e) { host.info(e.message); return false; }
+      try { if (host.edit(() => { r = GP().bind(host.project(), part, chosen.def_id); }, "Bind manufacturer part", () => touched(true)) === false) return false; } catch (e) { host.info(e.message); return false; }
       host.select([part.id], part.id); host.info(part.ref + " bound to " + r.mpn + (r.manufacturer ? " (" + r.manufacturer + ")" : "") + ".");
     }};
     // A press, Enter or Space picks a part; Bind or a double-click binds it.
@@ -417,7 +417,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     });
     const candidates = K().list(rows, {label: "Matching parts", fixed: true, onSelect: row => { chosen = list[Number(row.dataset.key)]; bind.button.disabled = false; }});
     const family = GP().UNIT[host.project().library.find(x => x.id === part.def)?.generic?.family];
-    return WaffleShell.dialog({title: "Bind " + part.ref + " to a manufacturer part", labelWidth: 120, className: "gp-generic",
+    return WaffleShell.dialog({title: "Bind " + part.ref + " to a manufacturer part", labelWidth: 120, className: "gp-generic", scope: "project",
       body: [el("p", "Parts from the project library and your library sources with a manufacturer part number, the same package" + (family ? " and value (" + part.value + ")" : "") + "."),
         list.length ? candidates : K().empty({text: "No library part matches. Add one with an MPN (Library panel or a library source), or assign part numbers from Reports › Bill of materials › Optimise › Suppliers."}),
         el("p", part.ref + " stays generic; its Manufacturer and MPN fields are copied from the part you choose.")],
@@ -448,7 +448,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       if (!n) return fail(dialog, Error("Wire at least one pin before finalising the connector."));
       let frozen = null;
       const touched = [];
-      try { host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined, touched}); }, "Finalise dynamic connector", () => touched); } catch (e) { return fail(dialog, e); }
+      try { if (host.edit(() => { frozen = DS.freeze(host.project(), part.def, {name: name.value.trim() || undefined, touched}); }, "Finalise dynamic connector", () => touched) === false) return false; } catch (e) { return fail(dialog, e); }
       let saved = "";
       if (saving.checked) {
         const all = L().sourceStore.list();
@@ -461,7 +461,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       host.select([part.id], part.id);
       host.info(frozen.name + " is now a normal component" + saved + ".");
     };
-    return WaffleShell.dialog({title: "Finalise " + part.ref, labelWidth: 120, className: "gp-generic",
+    return WaffleShell.dialog({title: "Finalise " + part.ref, labelWidth: 120, className: "gp-generic", scope: "project",
       body: [el("p", "Freezes the " + n + "-pin dynamic connector into a normal component. Wires stay connected; new wires no longer add pins."),
         K().propRow("Name", name), K().propRow("", save), library, named],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Finalise", role: "primary", run: go}]});
@@ -476,13 +476,13 @@ globalThis.WaffleGenericPartsUI = (() => {
       let made = null;
       const target = host.project().documents.find(x => x.id === sheet.value);
       const touched = [];
-      try { host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y], touched); }, "Add dynamic connector part", () => touched); } catch (e) { return fail(dialog, e); }
+      try { if (host.edit(() => { made = DS.addPart(host.project(), part.def, target, [part.x, part.y], touched); }, "Add dynamic connector part", () => touched) === false) return false; } catch (e) { return fail(dialog, e); }
       dialog.close();
       if (target.id !== host.doc().id) host.selectDocument(target.id);
       host.select([made.id], made.id);
       host.info("Added " + made.ref + String.fromCharCode(64 + made.unit) + " on " + target.name + ". Draw wires to its edge to add pins.");
     };
-    return WaffleShell.dialog({title: "Add a part of " + part.ref, labelWidth: 120, className: "gp-generic",
+    return WaffleShell.dialog({title: "Add a part of " + part.ref, labelWidth: 120, className: "gp-generic", scope: "project",
       body: [el("p", "Adds part " + String.fromCharCode(65 + Math.max(1, host.project().library.find(x => x.id === part.def).dynamic.parts || 1)) + " of " + part.ref + " to a sheet. Wire to its edge there to add pins; they are numbered on from the other parts."),
         K().propRow("Sheet", sheet)],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Add part", role: "primary", run: go}]});

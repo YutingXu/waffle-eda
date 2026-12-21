@@ -432,7 +432,7 @@ globalThis.WaffleAnnotate=(()=>{
     const accept={label:"Annotate",role:"primary",default:false,run:()=>{acceptChanges();return false;}};
     const eco={label:"Review board ECO…",role:"utility",
       title:"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
-      run:()=>{const target=boards.find(b=>b.id===state.board)||boards[0];queueMicrotask(()=>Promise.resolve(WaffleECOView.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
+      run:()=>{const target=boards.find(b=>b.id===state.board)||A.currentBoard(project,ctx.doc);queueMicrotask(()=>Promise.resolve(WaffleECOView.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
     const actions=[...(globalThis.WaffleECOView&&boards.length?[eco]:[]),{label:"Close",role:"dismiss"},accept];
     const dialog=WaffleShell.dialog({title:"Annotate schematics",size:"large",labelWidth:120,body:[split],actions,initialFocus:order.querySelector("select")});
     const say=text=>dialog.update({status:text});

@@ -232,6 +232,7 @@ require("../support/async-suite.cjs")(async () => {
   const p = WaffleParts.example(), q = A.clone(p), board = boardOf(p);
   let project = p, active = board.id, edits = 0;
   const host = {project:()=>project, doc:()=>project.documents.find(d=>d.id===active), revision:()=>0,
+    activeProjectId:()=>"p", session:id=>({id, projectEpoch:1, project}),
     selectDocument:id=>{active=id;}, info(){}, edit:fn=>{edits++;fn();}};
   globalThis.WaffleShell = {openTool:spec=>spec.args.docId};
   globalThis.WaffleLazy = {async need(name) {

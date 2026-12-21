@@ -44,7 +44,7 @@ globalThis.WaffleNetlist = (() => {
   };
   const footprintName = (d, fp = d?.footprint) => String(fp?.name || d?.footprintName || "").trim();
   function boardOf(p, ref) {
-    if (ref == null) return p.documents.find(d => d.kind === "pcb");
+    if (ref == null) return A.boardSelection(p, {}).board;
     return A.findDocument(p, ref, "pcb") || fail("No board is called " + ref + ".");
   }
   function extract(p, o = {}) {

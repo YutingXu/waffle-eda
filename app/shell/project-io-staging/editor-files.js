@@ -163,10 +163,10 @@ globalThis.WaffleEditorFiles = (() => {
     return true;
   }
   // The name dialog waits on the person. An undo, redo or mirror refresh meanwhile keeps the project (the document
-  // joins it as it is now); another project in its place, or the project closed, gets nothing, and the status line
-  // says so.
+  // joins it as it is now); another project or another draft in its place, or the project closed, gets nothing, and
+  // the status line says so.
   function addDocument(kind,host,accept) {
-    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", held = WaffleProjectSession.hold(host);
+    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", held = WaffleProjectSession.holdDraft(host);
     const here = () => { if (held() === host.session()) return true; host.info(t("import_save.editor.changed_session")); return false; };
     const names = new Set(host.documentRefs().map(d => d.name.trim().toLowerCase()));
     let next = 1;
@@ -379,7 +379,7 @@ globalThis.WaffleEditorFiles = (() => {
   // carries the label. Determinate once the reader reports file counts. Display only.
   function openProgress(selection, info) {
     const status = globalThis.document?.getElementById?.("status");
-    const named = selection.find(f => /\.(prjpcb|kicad_pro|waffle)$/i.test(f?.name || "")) || selection[0];
+    const named = selection.find(f => /\.(prjpcb|kicad_pro|eprj3|waffle)$/i.test(f?.name || "")) || selection[0];
     const name = String(named?.folderProject?.name || named?.name || "").replace(/\.[^./]+$/,"") || "files";
     let node = null;
     if (status?.parentNode) {

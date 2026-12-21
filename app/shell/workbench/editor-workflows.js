@@ -37,8 +37,8 @@ globalThis.WaffleEditorWorkflows = (() => {
     }catch(error){ctx.info?.(error?.message||String(error));return false;}
   }
   async function checkDRC(ctx) {
-    const host = globalThis.WaffleNavHost, d = ctx?.doc, project = ctx?.project;
-    const current = () => !host || globalThis.WaffleNavHost === host && host.doc() === d && host.project() === project;
+    const host = globalThis.WaffleNavHost, d = ctx?.doc;
+    const current = () => !host || globalThis.WaffleNavHost === host && ctx.isCurrent();
     const L = globalThis.WaffleLazy, M = () => globalThis.WaffleMessages;
     const status = text => {
       if (!current()) return;

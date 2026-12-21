@@ -32,7 +32,7 @@ globalThis.WaffleMCADPanel = (() => {
   const board = () => {
     const p = host.project(), d = host.doc?.();
     if (d?.kind === "pcb") return MC().pcbOf(p, d);
-    const b = G.Waffle?.preferredDocument?.(p, "pcb", host.currentId?.()) || p.documents.find(x => x.kind === "pcb");
+    const b = G.Waffle.currentBoard(p);
     if (!b) throw Error("Open a board layout first.");
     host.selectDocument?.(b.id);
     return b;

@@ -981,6 +981,8 @@
   function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
   var pickResolve=null,pickFrom=null;
+  // What a command's pickPoint gives once its project, draft or document is gone.
+  const NO_POINT=Promise.resolve(null);
   // o.from draws a rectangle from that corner to the pointer while picking (area selections, Arrange).
   function pickPoint(prompt,o){
     const signal=o?.signal;if(signal?.aborted)return Promise.resolve(null);
@@ -1454,7 +1456,7 @@
     window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed)flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
-  function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
+  function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
   const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
   function beginPlace(def,other=null){
@@ -1490,7 +1492,7 @@
     if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return false;}
     if(!A.geometries(def,kind)){info("This component has no "+(kind==="pcb"?"footprint":"symbol")+".");return false;}
     if(doc().kind!==kind){
-      const target=A.preferredDocument(project,kind,current);
+      const target=kind==="pcb"?A.currentBoard(project,current):A.preferredDocument(project,kind,current);
       if(!target){info("Add a "+(kind==="pcb"?"board layout":"schematic sheet")+" first.");return false;}
       selectDocument(target.id);
     }
@@ -1540,7 +1542,7 @@
   const report=(...args)=>fileDialog("report",args),promptValue=(...args)=>fileDialog("promptValue",args);
   // (The name dialog checks, just before it adds, that the project is still the one it was opened for.)
   function addDocument(kind){
-    const held=PS.hold(navHost);
+    const held=PS.holdDraft(navHost);
     const open=ui=>{if(held()===activeEntry)ui.addDocument(kind,navHost,added=>{
       checkpoint();project.documents.push(added);selectDocument(added.id,[{doc:added,items:[],fields:true}]);canvas.focus();info(added.name+" added");
     });};
@@ -2171,7 +2173,7 @@
         if(selection.length!==1){info("Open one .stackup or .RUL file at a time.");return false;}
         if(!documentCurrent())return false;
         const file=selection[0],isStackup=/\.stackup$/i.test(file.name);
-        const board=pcb()?doc():A.preferredDocument(project,"pcb",current);
+        const board=A.currentBoard(project,current);
         if(!board){info("Open a PCB document to import "+file.name+".");return false;}
         if(board.id!==current)selectDocument(board.id);
         const action=isStackup?"import-stackup":"import-rules",owner=PS.capture(navHost,{document:true});
@@ -2298,7 +2300,7 @@
     pcbEdit?.beforeOutput?.(a);
     const selectBoard=()=>{
       if(pcb())return true;
-      const board=A.preferredDocument(project,"pcb",current);
+      const board=A.currentBoard(project,current);
       if(!board){info("Open a board layout first.");return false;}
       selectDocument(board.id);return true;
     };
@@ -2331,17 +2333,20 @@
       },
       connections:()=>view.boardConnectivity(doc(),defs),
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
-      locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();},
-      select:locateDocumentItem,selection:()=>[...selectedIds],currentProject:()=>project,
-      showCatalogue:k=>{swapFootprint=null;showLibrary(k);},exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
-      units:unit(),documentKind:()=>doc().kind,placeDef:(def,k)=>{placeDefinition(def,k,true);},
-      place:(items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message),placePlan,fit,pickPoint};
+      locate:target.whileCurrent((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
+      select:target.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
+      showCatalogue:target.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
+      units:unit(),documentKind:()=>doc().kind,placeDef:target.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
+      place:target.whileCurrent((items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message)),
+      placePlan:target.whileCurrent(placePlan),fit,pickPoint:target.whileCurrent(pickPoint,NO_POINT)};
   }
   // What via fences need from the editor, for their commands and for a selected fence's Properties.
   function fenceCtx(){
-    return {...PS.command(navHost,{live:true}),pickPoint,revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
-      preview:p=>{fencePreview=p;draw();},select:ids=>{assignSelection(ids);inspect();syncTools();draw();}};
+    const target=PS.command(navHost,{live:true});
+    return {...target,pickPoint:target.whileCurrent(pickPoint,NO_POINT),revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
+      preview:p=>{fencePreview=p;draw();},select:target.whileCurrent(selectItems)};
   }
+  function selectItems(ids){assignSelection(ids);inspect();syncTools();draw();}
   function boardCommand(action,name,run){
     const feature=globalThis[name];
     if(!feature){
@@ -2350,14 +2355,14 @@
       return;
     }
     if(!pcb()){
-      const board=A.preferredDocument(project,"pcb",current);
+      const board=A.currentBoard(project,current);
       if(!board){info("Open a board layout first.");return;}
       selectDocument(board.id);
     }
     const selection=[...selectedIds];
     resetTools();syncTools();
-    return run(feature,{project,doc:doc(),defs,edit,info,selection,pickPoint,
-      select:ids=>{assignSelection(ids);inspect();syncTools();draw();}});
+    const target=PS.command(navHost);
+    return run(feature,{...target,selection,pickPoint:target.whileCurrent(pickPoint,NO_POINT),select:target.whileCurrent(selectItems)});
   }
   // Coalesce repeats only in the document that requested the action. A new
   // request in another project can share the module load but owns its replay.
@@ -2406,9 +2411,15 @@
   let extensionHost=null;
   function attachExtensions(){if(extensionHost&&globalThis.WaffleExtensions){const h=extensionHost;extensionHost=null;WaffleExtensions.attach(h);}}
   // Schematic place objects and the sheet hierarchy (sch-objects.js, hierarchy.js).
-  function schCtx(change=edit){return {project:()=>project,doc,defs:()=>defs,edit:change,info,draw,setTool,selectDocument,canvas,view,unit,refresh,keyHint,
-    activeProjectId:navHost.activeProjectId,projectEpoch:navHost.projectEpoch,authoredRevision:navHost.authoredRevision,folderProject:folder,
-    choose:(id,center)=>choose(id,center),selected:()=>active(),pickFile:WaffleIO.pickFile};}
+  // project, doc and defs read what is in front, so a placement tool follows Undo; what changes the design or the view
+  // acts only in the project and draft that asked.
+  function schCtx(change=edit){
+    const target=PS.command(navHost,{edit:change,live:true});
+    return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,info,draw,setTool:target.whileCurrent(setTool,false),
+      selectDocument:target.whileCurrent(selectDocument),canvas,view,unit,refresh,keyHint,
+      activeProjectId:navHost.activeProjectId,projectEpoch:navHost.projectEpoch,authoredRevision:navHost.authoredRevision,folderProject:folder,
+      choose:target.whileCurrent((id,center)=>choose(id,center)),selected:()=>active(),pickFile:WaffleIO.pickFile};
+  }
   // Mirror X / Y, the Tab placement popover (sch-place.js) and checked toggle menu items.
   function placeCtx(){return {tool:()=>tool,pending:()=>pending,project:()=>project,doc,defs:()=>defs,draw,info,canvas};}
   // Rotate and mirror on a sheet, for whatever is held or selected.
@@ -2560,7 +2571,7 @@
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
       if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
-      if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
+      if(!pcb()){const board=A.currentBoard(project,current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(setTool(a)!==false)info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
     case "meander-retune":case "meander-regenerate":case "meander-remove":{
       if(!pcb()||!globalThis.WaffleLength)break;
@@ -2630,7 +2641,7 @@
       }
       if(setTool(a)!==false&&pcb())armRouter();break;
     case "route-diffpair":
-      if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
+      if(!pcb()){const board=A.currentBoard(project,current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(!ensureCopperLayer())break;
       setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":{
       if(doc().kind==="schematic"){info("Open a board layout first.");break;}

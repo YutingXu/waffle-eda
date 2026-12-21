@@ -490,7 +490,7 @@ globalThis.WaffleDRCView = (() => {
     const project = owner.project();
     let d = owner.doc();
     if (d.kind !== "pcb") {
-      const board = A()?.preferredDocument(project, "pcb", owner.currentId());
+      const board = A().currentBoard(project);
       if (!board) {owner.info("Open a PCB layout to run the design rule check."); return null;}
       owner.selectDocument(board.id); d = owner.doc();
     }

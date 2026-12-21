@@ -250,7 +250,7 @@ globalThis.WaffleRichTextEditor = (() => {
   }
   function close(save) {
     const s=session;if(!s)return true;
-    if(save && s.host.project()===s.project && s.host.doc()===s.doc && s.doc.items.includes(s.item)) {
+    if(save && s.held() && s.doc.items.includes(s.item)) {
       const body=readBody(s);
       if(!N.validate(body))return false;
       if(JSON.stringify(body)!==s.initial && s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
@@ -260,11 +260,12 @@ globalThis.WaffleRichTextEditor = (() => {
   async function open(host,item) {
     if(session?.item===item){session.root.focus();return true;}
     if(session && close(true)===false)return false;
-    const doc=host.doc(),project=host.project();
+    // held: the project, draft and sheet the note is edited in (WaffleProjectSession.capture); Save writes only there.
+    const doc=host.doc(),project=host.project(),held=WaffleProjectSession.capture(host,{document:true});
     if(!doc.items.includes(item) || !N.validate(item.richText))return false;
     const [kit] = await Promise.all([globalThis.WaffleUIKit || WaffleLazy.need("WaffleUIKit"),F.ready(),F.prepareItem(item)]);
-    if(host.doc()!==doc || !doc.items.includes(item))return false;
-    const s={host,doc,project,item,font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
+    if(!held() || !doc.items.includes(item))return false;
+    const s={host,doc,project,held,item,font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
       tools:kit.toolbar([],{label:"Note formatting",floating:"editing"}),list:elWithAttributes("div",null,"ui-select-list rn-field-list",{id:"rn-field-options",role:"listbox","aria-label":"Design fields","data-completion":"",hidden:""}),
       bar:el("div",null,"ui-popover rn-more"),url:kit.field({type:"url",label:"Link URL",placeholder:"https://"}),rows:[],choice:0,range:null};
     session=s;const {signal}=s.abort;

@@ -264,18 +264,19 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
         if (T) w=T.upgrade(w);
         return {kind:"widget",title,scene:W.view(ctx.host.project(),ctx.host.doc(),w,{defs:ctx.host.defs(),revision:ctx.host.revision()})};
       },run:async r=>{
-        const c=r.context,h=c.host,d=h.doc(),project=h.project();
+        const c=r.context,h=c.host,d=h.doc(),held=G.WaffleProjectSession.capture(h,{document:true});
         const directTable=type==="table" && G.WafflePrefs?.get("butter.tables")===true;
         const [ext,T]=await Promise.all([
           type.startsWith("ext.")?optional("WaffleExtensionWidgets"):null,
           directTable?optional("WaffleTableData"):null
         ]);
-        if (h.project()!==project || h.doc()!==d || d.id!==c.docId || d.kind!=="schematic" || c.surface || r.signal?.aborted)
+        if (!held() || d.id!==c.docId || d.kind!=="schematic" || c.surface || r.signal?.aborted)
           throw Error("The sheet changed. Open the palette again.");
         const at=h.snapAt?.(c.point) || c.point;
         let i=ext?ext.make(type,at):W.make(type,at,{argument:r.argument || "",part:partIn(c)});
         if (T) i=T.upgrade(i);
-        h.edit(()=>d.items.push(i),"Place "+title,[i]);h.setTool("select");h.select([i.id]);h.canvas()?.focus();return i;
+        if(h.edit(()=>d.items.push(i),"Place "+title,[i]) === false)return null;
+        h.setTool("select");h.select([i.id]);h.canvas()?.focus();return i;
       }};
     });
   }

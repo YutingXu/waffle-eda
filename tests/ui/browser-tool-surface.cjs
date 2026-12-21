@@ -30,7 +30,7 @@ async function testToolSurface(browser) {
     const opened = await page.evaluate(async () => {
       window.__toolEvents = {reuse: [], host: [], closed: 0};
       const K = await WaffleLazy.need("WaffleUIKit");
-      await WaffleShell.openTool({
+      await WaffleShell.openTool({isCurrent: () => true,
         id: "test-tool",
         title: "Test Tool",
         scope: "pcb",
@@ -82,7 +82,7 @@ async function testToolSurface(browser) {
 
     // 2. Re-opening with same id invokes onReuse instead of duplicating.
     const reused = await page.evaluate(async () => {
-      await WaffleShell.openTool({
+      await WaffleShell.openTool({isCurrent: () => true,
         id: "test-tool",
         title: "Test Tool",
         args: {mode: "edge"},
@@ -171,7 +171,7 @@ async function testToolSurface(browser) {
     assert.equal(await page.evaluate(() => !!document.querySelector('[data-tool-surface="test-tool"]')), false, "tab close closes docked tool");
     assert.equal(await page.evaluate(() => window.__toolEvents.closed), 1, "onClose invoked once on tab close");
 
-    await page.evaluate(() => WaffleShell.openTool({
+    await page.evaluate(() => WaffleShell.openTool({isCurrent: () => true,
       id: "test-tool",
       title: "Test Tool",
       scope: "pcb",
@@ -203,7 +203,7 @@ async function testToolSurface(browser) {
     assert.equal(afterFloatEsc.closed, 2, "onClose invoked on floating Escape");
 
     // Reopen again for quirks audit.
-    await page.evaluate(() => WaffleShell.openTool({
+    await page.evaluate(() => WaffleShell.openTool({isCurrent: () => true,
       id: "test-tool",
       title: "Test Tool",
       scope: "pcb",
@@ -234,7 +234,7 @@ async function testToolSurface(browser) {
       const log = [];
       const open = (name, args) => {
         let onArgs = null; // set by build, as the migrated tools do
-        return WaffleShell.openTool({
+        return WaffleShell.openTool({isCurrent: () => true,
           id: "reuse-tool", title: "Reuse", scope: "any", args,
           build(ctx) { onArgs = a => log.push(name + ":" + a.what); const d = ctx.doc().createElement("div"); d.className = "reuse-body"; d.textContent = name; return d; },
           onReuse(ctx, a) { if (a?.rebuild) return false; onArgs?.(a); },
@@ -264,9 +264,9 @@ async function testToolSurface(browser) {
     // 9. A tool may close itself from its own build, and a build that throws still releases what it took.
     const early = await page.evaluate(async () => {
       const log = [];
-      const h = await WaffleShell.openTool({id: "early-tool", title: "Early", build(ctx) { ctx.close(); return ctx.doc().createElement("div"); }, onClose() { log.push("closed"); }});
+      const h = await WaffleShell.openTool({isCurrent: () => true, id: "early-tool", title: "Early", build(ctx) { ctx.close(); return ctx.doc().createElement("div"); }, onClose() { log.push("closed"); }});
       let thrown = "";
-      try { await WaffleShell.openTool({id: "bad-tool", title: "Bad", build() { throw Error("no board"); }, onClose() { log.push("bad closed"); }}); }
+      try { await WaffleShell.openTool({isCurrent: () => true, id: "bad-tool", title: "Bad", build() { throw Error("no board"); }, onClose() { log.push("bad closed"); }}); }
       catch (e) { thrown = e.message; }
       return {log, open: h.isOpen(), listed: WaffleToolSurface.list().filter(id => id === "early-tool" || id === "bad-tool"), nodes: document.querySelectorAll('[data-tool-surface="early-tool"], [data-tool-surface="bad-tool"]').length, thrown};
     });
@@ -314,7 +314,7 @@ async function testToolSurface(browser) {
     const chromeAt = await page.evaluate(async () => {
       const K = WaffleUIKit;
       let toolCtx = null;
-      const handle = await WaffleShell.openTool({
+      const handle = await WaffleShell.openTool({isCurrent: () => true,
         id: "chrome-tool", title: "Chrome Tool", rememberPosition: false, defaultSize: {w: 560, h: 320},
         build(ctx) {
           toolCtx = ctx;

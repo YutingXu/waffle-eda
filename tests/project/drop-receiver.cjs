@@ -26,6 +26,7 @@ async function main() {
   assert.equal(D.describe({kind:"net",id:"net-7"},{kind:"rule"}).route,"scope-rule");
   // Expanded design and library extensions plus clear unsupported reasons.
   for (const name of ["board.kicad_dru","board.sch","board.brd","board.epro","board.esch","board.epcb","board.eprj",
+      "board.epro2","board.esch2","board.epcb2","board.eprj3","board.eprj2",
       "board.json","outline.dxf","board.emn","board.idf","board.emp","board.idx","board.xml","board.net","board.frp",
       "board.stackup","board.rul","parts.dblib","parts.svndblib","parts.xlsx","parts.tsv"]) {
     assert.equal(D.fileMetadata({name, size:64}).kind, "design", name);

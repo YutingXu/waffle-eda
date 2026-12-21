@@ -447,11 +447,11 @@ globalThis.WaffleClipHistory = (() => {
       const A = globalThis.Waffle, d = host.doc(), at = hit.point.map(v => A.snap(v, A.snapStep(d)));
       const pending = WaffleEditSelection.demand(clip);
       if (pending) {pending.then(() => {if (host.doc() === d) dropAt(id, canvas, x, y);}, error => say(error.message)); return true;}
-      const owner=host.project();
+      const owner=host.project(), held=WaffleProjectSession.capture(host, {document:true});
       const place=()=>{
         let plan;
         try {
-          if(host.doc()!==d || host.project()!==owner)return false;
+          if(!held())return false;
           plan=WaffleEditSelection.prepare(owner,d,clip,host.defs());
           let ids=[],wired=[];
           if(host.edit(()=>{ids=plan.commit(at);wired=globalThis.WafflePastePlan?.finish(d,host,ids)||[];},undefined,()=>globalThis.WafflePastePlan?.touched(d,ids,plan,wired))===false)return false;

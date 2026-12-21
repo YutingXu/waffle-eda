@@ -251,7 +251,7 @@ globalThis.WaffleDrawing = (() => {
     // Section and detail views show their parent's board.
     if (view?.parent && !view.board) { const up = (drawing.views || []).find(v => v.id === view.parent); if (up && up !== view) view = up; }
     const want = view?.board || drawing.board;
-    return project.documents.find(d => d.kind === "pcb" && (!want || d.id === want)) || null;
+    return (want ? project.documents.find(d => d.kind === "pcb" && d.id === want) : A().boardSelection(project, {}).board) || null;
   }
   // Report stale IDs even on sheets where no view requests geometry (e.g. notes).
   function missingBoards(project, drawing) {
@@ -1517,12 +1517,15 @@ globalThis.WaffleDrawing = (() => {
   // Add drawing, Add drawing view, Add table, Place text and Edit text: one small form on the builder. build(K) returns
   // the rows (caption and control), the hint and a reader of the values; onOk(values) throws to refuse them, and its
   // message takes the footer status.
+  // The dialog belongs to the project and draft in front when it was asked for, and closes when they are not.
   async function modal(title, build, onOk, okText = "Add") {
+    const held = WaffleProjectSession.capture(H);
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (!held()) return null;
     const {rows, hint, get} = build(K), fields = K.el("div");
     fields.append(...rows.map(([caption, control]) => caption ? K.propRow(caption, control) : control));
     // A <form> on main: Enter in any field runs Add (form:true).
-    return globalThis.WaffleShell.dialog({title, size: "small", labelWidth: 120, form: true, body: [fields, K.el("p", null, hint)],
+    return globalThis.WaffleShell.dialog({title, size: "small", labelWidth: 120, form: true, body: [fields, K.el("p", null, hint)], scope: "project",
       actions: [{label: "Cancel", role: "dismiss"}, {label: okText, role: "primary", run: d => {
         // A required field left empty shows the browser's own prompt on it, as the form did.
         const empty = fields.querySelector(":invalid");
@@ -1531,11 +1534,11 @@ globalThis.WaffleDrawing = (() => {
       }}]});
   }
   function addDrawing(host) {
-    const p = host.project(), boards = boardsOf(p), DT = globalThis.WaffleDrawingTemplates;
+    const cmd = WaffleProjectSession.command(host, {document: false}), p = cmd.project, boards = boardsOf(p), DT = globalThis.WaffleDrawingTemplates;
     const tpls = DT?.listTemplates ? DT.listTemplates(p) : [];
     void modal("Add drawing", K => {
       const name = K.field({value: uniqueName(p, "Drawing")}); name.required = true;
-      const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], boards[0]?.id || "", "Board");
+      const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], A().currentBoard(p, host.doc?.())?.id || "", "Board");
       const presetOpts = [
         ["full", "Fabrication and assembly sheets"],
         ["fabrication-full", "Fabrication drawing (drill, stackup legend, impedance)"],
@@ -1550,12 +1553,11 @@ globalThis.WaffleDrawing = (() => {
         hint: "Views, tables and dimensions read the board live: board edits flow into the drawing.",
         get: () => ({name: name.value, board: board.value || undefined, preset: preset.value, size: size.value})};
     }, o => {
-      if (host.project() !== p) return;
       const createOpts = o.preset?.startsWith("tpl:")
         ? {name: o.name, board: o.board, template: o.preset.slice(4), size: o.size, date: new Date()}
         : {...o, date: new Date()};
       const doc = create(p, createOpts);
-      host.edit(() => { p.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]);
+      if (cmd.edit(() => { p.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return;
       host.selectDocument(doc.id);
       fitTo(doc);
       host.info(doc.name + " added: " + doc.drawing.sheets.length + " sheet" + (doc.drawing.sheets.length === 1 ? "" : "s") + ", " + doc.drawing.views.length + " views.");

@@ -246,7 +246,7 @@ globalThis.WaffleNativeMemberUI = (() => {
     return owner;
   }
   async function copy(member,host,options={}) {
-    const session = host.fileSession(), project = host.project(), folder = host.folderProject();
+    const session = host.fileSession(), project = host.project(), folder = host.folderProject(), held = WaffleProjectSession.holdDraft(host);
     if (folder?.standalone) throw Error("Open a Waffle project folder before adding a document copy.");
     const raw = member.record.readOnly;
     if (raw && !folder) throw Error("Save this project to a Waffle folder before adding a read-only document.");
@@ -270,7 +270,7 @@ globalThis.WaffleNativeMemberUI = (() => {
     if (raw && globalThis.WaffleHost && (!member.proof?.grant || member.proof.sha256 !== F.sha256(member.bytes)))
       throw Error("Choose the original file with Add Existing to Project so Waffle can verify the copy.");
     const stage = raw && await folder.prepareNativeCopy(owner,member.kind,member.bytes,member.proof);
-    if (host.fileSession() !== session || host.project() !== project) throw Error("The open project changed. Add the file again.");
+    if (host.fileSession() !== session || host.project() !== project || held() !== host.session()) throw Error("The open project changed. Add the file again.");
     options.current?.();
     options.beforeCommit?.();
     const discard = stage && stage();

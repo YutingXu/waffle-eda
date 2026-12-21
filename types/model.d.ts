@@ -553,7 +553,7 @@ interface PcbDocument extends DocumentBase, PcbBodyGeometry {
   /** An external rule file replaced the constraints that produced the stored Altium copper. */
   sourceRulesReplaced?: true;
   sourceRuleLayers?: Record<string, LayerName | null>;
-  rooms?: unknown[];
+  rooms?: {name?: string}[];
   componentClasses?: unknown;
   boardShape?: PcbBoardShape;
   pcbDrawing?: PcbDrawing;

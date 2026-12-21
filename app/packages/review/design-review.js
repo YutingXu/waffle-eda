@@ -312,7 +312,7 @@ globalThis.WaffleDesignReview = (() => {
         const doc=await loadSelected(scope, !!frameExport);
         if(!active(ticket))return;
         if(!doc) throw Error("The selected document is unavailable.");
-        const pourDoc=whole?(ctx.project.documents.find(x=>x.kind==="pcb")||doc):doc;
+        const pourDoc=whole?(Waffle.boardSelection(ctx.project,{}).board||doc):doc;
         await waitCopper(pourDoc);
         if(!active(ticket))return;
         setStatus("Preparing export…",true);

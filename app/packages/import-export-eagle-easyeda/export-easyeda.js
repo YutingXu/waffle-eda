@@ -2,13 +2,13 @@
 // Worker-local writers for EasyEDA Standard JSON and the Pro 2.x project archive.
 globalThis.WaffleEasyEDAExport = (() => {
   const design = d => d.kind === "schematic" || d.kind === "pcb";
-  const safe = v => String(v || "Design").replace(/[\\/:*?"<>|\x00-\x1f]/g,"-").replace(/\.(?:json|epro|esch|epcb)$/i,"").trim() || "Design";
+  const safe = v => String(v || "Design").replace(/[\\/:*?"<>|\x00-\x1f]/g,"-").replace(/\.(?:json|epro2?|esch2?|epcb2?)$/i,"").trim() || "Design";
   const round = n => {
     if (!Number.isFinite(n)) throw Error("EasyEDA export encountered a non-finite coordinate.");
     return Math.round(n * 1e7) / 1e7 || 0;
   };
   const mode = d => d.sourceEncoding === "easyeda-pro" ? "pro" : d.sourceEncoding === "easyeda-standard" ? "standard" :
-    /\.(?:esch|epcb|epro)$/i.test(d.sourceName || "") ? "pro" : /\.json$/i.test(d.sourceName || "") ? "standard" : null;
+    /\.(?:esch2?|epcb2?|epro2?)$/i.test(d.sourceName || "") ? "pro" : /\.json$/i.test(d.sourceName || "") ? "standard" : null;
   const check = signal => {if (signal?.aborted) {const e = Error("EasyEDA export cancelled."); e.name = "AbortError"; throw e;}};
   // Read each authenticated original at most once, and only on an explicit same-edition
   // export. A reusable source record must still have the same native owner and geometry.
@@ -76,6 +76,19 @@ globalThis.WaffleEasyEDAExport = (() => {
       }};
     };
   }
+  // How each pin of a symbol unit is drawn: the line from its connection point to the body, and the name and
+  // number the sheet shows (Waffle.shownPinText). Both editions write these on the pin itself, so the line's
+  // shape is in `lines`, to leave out of the symbol artwork. `out` points from the body to the connection point.
+  function pinDrawing(part,def) {
+    const text=Waffle.shownPinText(def),used=new Set(),lines=new Set(),of=new Map();
+    for(const pin of part.pins || []){
+      const line=(part.shapes || []).find(s=>s.style==="pin" && s.kind==="path" && s.points?.length===2 && !lines.has(s) && Waffle.same(s.points[0],[pin.x,pin.y]));
+      if(line)lines.add(line);
+      const shown=pin.hidden?null:Waffle.pinTextFor(pin,text,used),inner=line?.points[1];
+      of.set(pin,{inner,text:shown,out:inner?[pin.x-inner[0],pin.y-inner[1]]:shown?.direction || Waffle.PIN_DIR[pin.orientation]});
+    }
+    return {lines,of};
+  }
   function exportDesign(model,options={},fidelity) {
     check(options.signal);
     const project=globalThis.WaffleTranslatorProvenance?.toLegacy(model,options.provenance) || model;
@@ -122,7 +135,7 @@ globalThis.WaffleEasyEDAExport = (() => {
       const list=normalized.list.filter(r=>!used || used(d,r));
       return list.length?{list,all:normalized.list}:null;
     }
-    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
+    const ctx={project,docs,defs,edition,options,scope,stems,safe,round,add,rules,defaultRuleKeys,pinDrawing,check:()=>check(options.signal),source:d=>sources.get(d.id)?.edition===edition ? sources.get(d.id) : null};
     const defaulted=new Set(["NET","LAYER","HEAD","LINESTYLE","FONTSTYLE","CANVAS"]);
     const reportedSources=new Set();
     for(const d of docs){

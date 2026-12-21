@@ -217,7 +217,7 @@ globalThis.WafflePanel = (() => {
   }
   const boardsOf = project => (project?.documents || []).filter(d => d.kind === "pcb");
   function selectBoard(project, ref) {
-    const board = ref == null ? boardsOf(project)[0] : A().findDocument(project, ref, "pcb");
+    const board = ref == null ? A().boardSelection(project, {}).board : A().findDocument(project, ref, "pcb");
     return board || fail(ref == null ? "The project has no board layout to panelize." : "The project has no board layout " + ref + ".");
   }
   function panelOf(project, ref) {
@@ -1465,14 +1465,14 @@ globalThis.WafflePanel = (() => {
   }
   function orderNotes(project, ref, options = {}) {
     const Fo = F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.");
-    const doc = ref == null ? boardsOf(project)[0] : A().findDocument(project, ref);
+    const doc = ref == null ? A().boardSelection(project, {}).board : A().findDocument(project, ref);
     if (!doc) fail(plain(ref) ? "Choose a document in this project." : "The project has no document " + ref + ".");
     let panel = null, board = doc;
     if (doc.kind === "panel") {
       panel = doc;
-      const boards = sourceBoards(project, doc);
-      board = options.board == null ? boards[0] : selectBoard(project, options.board);
-      if (!boards.includes(board)) fail(board.name + " is not on the panel.");
+      const selected = A().boardSelection(project, {panel: doc.id}, sourceBoards);
+      board = options.board == null ? selected.board : selectBoard(project, options.board);
+      if (!selected.sourceBoards.includes(board)) fail(board.name + " is not on the panel.");
     }
     if (board.kind !== "pcb") fail("Choose a board layout or a panel.");
     const model = Fo.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined), f = facts(project, board, model);

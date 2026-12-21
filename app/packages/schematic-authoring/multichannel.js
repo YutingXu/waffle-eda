@@ -394,7 +394,7 @@ globalThis.WaffleMultichannel = (() => {
     return made;
   }
   function boardFor(project, boardId) {
-    const board = boardId ? project.documents.find(d => d.id === boardId && d.kind === "pcb") : project.documents.find(d => d.kind === "pcb");
+    const board = boardId ? project.documents.find(d => d.id === boardId && d.kind === "pcb") : A().boardSelection(project, {}).board;
     if (!board) throw Error("Choose a board layout from this project.");
     return board;
   }
@@ -844,7 +844,7 @@ globalThis.WaffleMultichannel = (() => {
   }
   const boardOf = () => {
     const h = HOST, p = h.project(), d = h.doc();
-    return d.kind === "pcb" ? d : globalThis.Waffle?.preferredDocument?.(p, "pcb", h.currentId?.()) || p.documents.find(x => x.kind === "pcb") || null;
+    return globalThis.Waffle.currentBoard(p, d);
   };
   function runSync() {
     const h = HOST, p = h.project(), board = boardOf();
