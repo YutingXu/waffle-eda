@@ -660,6 +660,7 @@ declare var WaffleSchTemplates: WaffleGen<"WaffleSchTemplates">; // app/packages
 declare var WaffleSheetSync: WaffleGen<"WaffleSheetSync">; // app/packages/schematic-authoring/sheet-sync.js
 declare var WaffleSlides: WaffleGen<"WaffleSlides">; // app/slides.js
 declare var WaffleSpiceImportUI: WaffleGen<"WaffleSpiceImportUI">; // app/packages/spice/spice-import-ui.js
+declare var WaffleStackupUI: WaffleGen<"WaffleStackupUI">; // app/packages/pcb-stackup/stackup-ui.js
 declare var WaffleTabOverflow: WaffleGen<"WaffleTabOverflow">; // app/shell/ui/tab-overflow.js
 declare var WaffleTestpointManager: WaffleGen<"WaffleTestpointManager">; // app/packages/drc/testpoint-manager.js
 declare var WaffleToolbarsPage: WaffleGen<"WaffleToolbarsPage">; // app/shell/workbench/toolbars-page.js

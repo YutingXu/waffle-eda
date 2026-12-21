@@ -89,7 +89,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-autorouter/autorouter.js | shell | 1 | Autorouter |
 | app/packages/pcb-autorouter/fanout.js | shell | 1 | Fanout options |
 | app/packages/pcb-stackup/hdi.js | shell | 1 | HDI via setup |
-| app/packages/pcb-stackup/stackup.js | shell | 1 | Layer stack manager |
+| app/packages/pcb-stackup/stackup-ui.js | shell | 1 | Layer stack manager |
 | app/packages/pcb-stackup/via-stubs.js | shell | 1 | Via stub report |
 | app/packages/pcb-stackup/viastack.js | shell | 2 | Via stack and Via templates |
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
