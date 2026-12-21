@@ -1221,6 +1221,7 @@ declare var WaffleUpdate: WaffleGen<"WaffleUpdate">; // app/update-check.js
 declare var WaffleVariants: WaffleGen<"WaffleVariants">; // app/variants.js
 declare var WaffleVectorize: WaffleGen<"WaffleVectorize">; // app/vectorize.js
 declare var WaffleViaFence: WaffleGen<"WaffleViaFence">; // app/via-fence.js
+declare var WaffleViaFenceUI: WaffleGen<"WaffleViaFenceUI">; // app/via-fence-ui.js
 declare var WaffleViaStack: WaffleGen<"WaffleViaStack">; // app/viastack.js
 declare var WaffleViaStubs: WaffleGen<"WaffleViaStubs">; // app/via-stubs.js
 declare var WaffleViewConfig: WaffleGen<"WaffleViewConfig">; // app/view-config.js

@@ -400,8 +400,11 @@ globalThis.WaffleInspectorHost = (() => {
         for (const [kind, n] of counts) row(s, labels[kind] || kind, String(n));
         const fenceId = pcb && G.WaffleViaFence ? G.WaffleViaFence.fenceOfSelection(d, selectedIds, items) : null;
         const meanderId = !fenceId ? h.activeMeander?.(d, null, items) ?? null : null;
-        if (fenceId) G.WaffleViaFence.inspector(panel, {...h.fenceCtx(), fenceId});
-        else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
+        if (fenceId) {
+          const fence = (ui, target) => ui.inspector(target, {...h.fenceCtx(), fenceId});
+          if (G.WaffleViaFenceUI) fence(G.WaffleViaFenceUI, panel);
+          else G.WaffleLazy.appendOnLoad("WaffleViaFenceUI", panel, fence, h.info);
+        } else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
         else {
           pcbEdit?.inspectMulti(panel, s);
           if (!pcb) s.append(inspectorButton(G.WaffleSchChannels?.managesGroup?.(d, h.defs(), [...selectedIds]) ? "Manage channel group…" : "Repeat as channels…", "sch-repeat-channels"));
