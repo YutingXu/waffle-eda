@@ -486,6 +486,12 @@ globalThis.WaffleUndoStore = (() => {
   // revisions a window cannot read (revisionsUnavailable) are what it found on disk, not an edit.
   const UNTRACKED = new Set(["revisionStore", "revisionsUnavailable", "revisionAssets"]);
   const untracked = (n, k) => n.depth === 0 && UNTRACKED.has(k);
+  // A mark keeps which untracked fields the project had, by reference, so that going back to it (a refused or failed
+  // edit) also takes back a store the edit replaced or added: chunks no step ever held would be kept unsaved.
+  const untrackedOf = p => [...UNTRACKED].map(k => [k, Object.hasOwn(p, k), p[k]]);
+  function restoreUntracked(p, fields) {
+    for (const [k, had, value] of fields || []) if (had) p[k] = value; else delete p[k];
+  }
   // The untracked fields' places in the project's key order: each after the tracked key it follows (null: first).
   function anchorsOf(n) {
     let last = null, out = null;
@@ -2125,7 +2131,7 @@ globalThis.WaffleUndoStore = (() => {
   function mark(project, meta = {}) {
     sync(project);
     if (!root) { legacyMade = true; return {project: JSON.stringify(project), ...meta}; }
-    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, projectEpoch: meta.projectEpoch, workingId: meta.workingId, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
+    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, projectEpoch: meta.projectEpoch, workingId: meta.workingId, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null, untracked: untrackedOf(project)};
   }
   const recsBytes = recs => recs.reduce((a, r) => a + weigh(r), 0);
   // Records' own bytes (copper apart).
@@ -2283,6 +2289,7 @@ globalThis.WaffleUndoStore = (() => {
     }
     if (state.pos >= base && state.pos <= end()) cutTo(state.pos);
     settleStrays();
+    restoreUntracked(root.ref, state.untracked);
     return root.ref;
   }
   // A refused local transaction was never authored. Roll it back without
