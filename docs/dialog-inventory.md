@@ -185,7 +185,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/library/library-panel-ui.js | library | 1 | Symbol editor and Footprint editor as dialogs when no document view hosts their tab (editorSurface) |
 | app/packages/library/library-panel-ui.js | shell | 7 | Update parts from, Check library (its progress and result), Save to a library, Library sources, Add alternate footprint, and the editors' dialog above |
 | app/packages/library/library-sources-ui.js | shell | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
-| app/packages/library/symbol-wizard.js | shell | 1 | Symbol wizard |
+| app/packages/library/symbol-wizard-ui.js | shell | 1 | Symbol wizard |
 
 ## System-owned prompts and pickers
 

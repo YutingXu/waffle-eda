@@ -680,8 +680,9 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleRules"], "repour", "repour-selected");
   on({pcb: ["WaffleViaStack","WaffleRules"]}, "via");
   on(["WaffleLibrary"], "library-panel", "library-workspace", "library-sources", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol");
-  // Symbol Wizard (symbol-wizard.js): a symbol from a datasheet pin table.
-  register("WaffleSymbolWizard", {scripts: ["packages/library/symbol-wizard.js"], css: ["packages/library/symbol-wizard.css"], deps: ["WaffleLibrary", "WaffleWindowedTable"]}, ["symbol-wizard"]);
+  // Symbol Wizard (symbol-wizard.js, and its dialog symbol-wizard-ui.js): a symbol from a datasheet pin table.
+  register("WaffleSymbolWizard", {scripts: ["packages/library/symbol-wizard.js"], deps: ["WaffleLibrary"]});
+  register("WaffleSymbolWizardUI", {scripts: ["packages/library/symbol-wizard-ui.js"], css: ["packages/library/symbol-wizard.css"], deps: ["WaffleSymbolWizard", "WaffleWindowedTable"]}, ["symbol-wizard"]);
   on(["WaffleSwap"], "swap-components", "swap-components-origin", "swap-library", "swap-variant", "swap-variant-back", "swap-variant-pick");
   on(["WaffleSymbols"], "symbols");
   on(["WafflePCBEdit", "WaffleTeardrops"], "teardrops");

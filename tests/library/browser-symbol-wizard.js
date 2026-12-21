@@ -25,7 +25,7 @@ module.exports = async function symbolWizard(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(async () => {
-      const W = await WaffleLazy.need("WaffleSymbolWizard");
+      const W = await WaffleLazy.need("WaffleSymbolWizardUI");
       const proto = CanvasRenderingContext2D.prototype, fillText = proto.fillText;
       window.wizardText = new Set();
       proto.fillText = function (text, ...args) {
@@ -105,7 +105,7 @@ module.exports = async function symbolWizard(browser) {
     assert.equal(await page.evaluate(() => {
       const editor = globalThis.WaffleSymbolEditor;
       globalThis.WaffleSymbolEditor = undefined;
-      try { const w = WaffleSymbolWizard.open({library: [], text: "1 VDD power\n2 GND power"}), open = w.dialog.open; w.dialog.close(); return open; }
+      try { const w = WaffleSymbolWizardUI.open({library: [], text: "1 VDD power\n2 GND power"}), open = w.dialog.open; w.dialog.close(); return open; }
       finally { globalThis.WaffleSymbolEditor = editor; }
     }), true, "the wizard opens without WaffleSymbolEditor");
     assert.deepEqual(errors, []);

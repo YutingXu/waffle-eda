@@ -1193,6 +1193,7 @@ declare var WaffleSwap: WaffleGen<"WaffleSwap">; // app/component-swap.js
 declare var WaffleSymbolEditor: WaffleGen<"WaffleSymbolEditor">; // app/symbol-editor.js
 declare var WaffleSymbols: WaffleGen<"WaffleSymbols">; // app/symbols.js
 declare var WaffleSymbolWizard: WaffleGen<"WaffleSymbolWizard">; // app/symbol-wizard.js
+declare var WaffleSymbolWizardUI: WaffleGen<"WaffleSymbolWizardUI">; // app/packages/library/symbol-wizard-ui.js
 declare var WaffleSyncStatus: WaffleGen<"WaffleSyncStatus">; // app/sync-status.js
 declare var WaffleTableData: WaffleGen<"WaffleTableData">; // app/table-data.js
 declare var WaffleTableEditor: WaffleGen<"WaffleTableEditor">; // app/table-editor.js

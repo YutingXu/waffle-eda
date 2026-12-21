@@ -1122,7 +1122,7 @@ globalThis.WaffleSymbolEditor = (() => {
         K.button("Symbol wizard…", {size: "sm", run: async () => {
           const current = captureDraft();
           try {
-            const W = await globalThis.WaffleLazy.need("WaffleSymbolWizard");
+            const W = await globalThis.WaffleLazy.need("WaffleSymbolWizardUI");
             if (!current()) return;
             W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => {
               if (!current()) return;

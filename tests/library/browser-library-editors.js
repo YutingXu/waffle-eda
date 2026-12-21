@@ -21,7 +21,7 @@ module.exports = async function libraryEditors(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleDocViews", "WaffleDocTabs", "WaffleSymbolWizard", "WaffleLibraryEditor"]);
+      await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleDocViews", "WaffleDocTabs", "WaffleSymbolWizardUI", "WaffleLibraryEditor"]);
       window.commits = [];
       window.record = (def, place, edit) => { commits.push({name: def.name, place: !!place, edit: !!edit}); };
     });
@@ -51,7 +51,7 @@ module.exports = async function libraryEditors(browser) {
 
     // b3-34: Smart typing decides what GND becomes (power with it, its typed type without it).
     const gndType = () => page.evaluate(() => wizard.result().pins.find(p => p.base === "GND")?.electrical);
-    await page.evaluate(() => { window.wizard = WaffleSymbolWizard.open({library: [], text: "1 GND input\n2 OUT output"}); });
+    await page.evaluate(() => { window.wizard = WaffleSymbolWizardUI.open({library: [], text: "1 GND input\n2 OUT output"}); });
     const symbolWizard = page.getByRole("dialog", {name: "Symbol wizard"});
     const smart = await gndType();
     await symbolWizard.getByRole("checkbox", {name: "Smart typing", exact: true}).uncheck();
