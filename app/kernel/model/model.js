@@ -595,10 +595,11 @@ globalThis.Waffle = (() => {
     return {board, boards, panel, sourceBoards};
   }
   // The board a tool computes, edits or outputs against: the board the user is on (a document or its ID),
-  // else boardSelection's default. null when the project has no board.
+  // else boardSelection's default. null when no project is open or it has no board.
   function currentBoard(project, active) {
     const doc = active && typeof active === "object" ? active : project?.documents?.find(d => d.id === active);
-    return doc?.kind === "pcb" ? doc : boardSelection(project, {}).board || null;
+    if (doc?.kind === "pcb") return doc;
+    return Array.isArray(project?.documents) ? boardSelection(project, {}).board || null : null;
   }
   // The document to show, for example when a project opens: the active one, else an imported or populated one.
   // A tool that computes or outputs against a board uses currentBoard.

@@ -55,6 +55,8 @@ const bomOf = r => {
   const sheet = p.documents.find(d => d.kind === "schematic");
   assert.equal(A.currentBoard(p, sheet).id, "card");
   assert.equal(A.currentBoard(p, populated.id), populated);
+  // The tools it replaced tolerated no open project and a project with no board.
+  assert.deepEqual([A.currentBoard(null, sheet), A.currentBoard(undefined), A.currentBoard({documents: [sheet]}, sheet)], [null, null, null]);
   assert.deepEqual([B.collect(p, {board: A.currentBoard(p, sheet).id}).mismatches.length, B.collect(p).mismatches.length], [7, 7]);
 }
 
