@@ -246,6 +246,20 @@ require("../support/async-suite.cjs")(async () => {
   delete legacy.id;
   assert.equal(RV.designOf(legacy, pin.id).id, draft.id, "older projects without an ID can still read their snapshots");
 
+  // A nested key called "revision" is still part of the design, both for approval and for keeping unsaved work.
+  {
+    const project = Waffle.project("Demo", []);
+    RV.start(project);
+    project.parameters = {key:"revision", Fab:"Vendor A"};
+    const edited = clone(project);
+    edited.parameters.Fab = "Vendor B";
+    RV.freeze(edited);
+    const {proposal} = P.build(project, edited), original = clone(project);
+    const select = proposal.ops.flatMap((op, i) => P.revisionEdit(op) ? [i] : []);
+    assert.throws(() => P.applyChecked(project, proposal, {select, validate:Waffle.validate}), /does not match its frozen copy/);
+    assert.deepEqual(project, original);
+    assert.ok(RV.keepDraft(project, M.revisionFiles(project), {also:[M.revisionFiles(RV.frozenDesign(edited))]}));
+  }
   const fixtures = JSON.parse(fs.readFileSync(path.join(ROOT, "projects.json"), "utf8"));
   const seen = [], opaqueSeen = [];
   for (const {directory, manifest} of fixtures) {
@@ -272,9 +286,19 @@ require("../support/async-suite.cjs")(async () => {
     const held = new Set(own.files.map(f => f.path));
     for (const ref of read.members) if (ref.kind !== "import-index" && files.has(ref.path)) assert.ok(held.has(ref.path), directory + ": the snapshot holds " + ref.path);
     if (opaque.size) opaqueSeen.push(directory + " (" + [...opaque.keys()].join(", ") + ")");
-    const draftId = RV.working(p).id;
+    const toApprove = clone(p), draftId = RV.working(p).id;
     const entry = RV.freeze(p, {date: "2026-12-20", time: 1, files: planned});
     if (draftId) assert.equal(entry.id, draftId, directory + ": release keeps the draft ID");
+    // Release approval sees the same editor projection even for members a first save cannot rewrite.
+    const release = P.build(toApprove, p).proposal;
+    P.inspect(release, toApprove);
+    const prepared = P.prepare(toApprove, release, Waffle.validate);
+    assert.deepEqual(prepared.project, p, directory + ": preparation preserves the saved projection");
+    prepared.apply(change => change());
+    assert.deepEqual(toApprove, p, directory + ": approval preserves all native snapshot chunks");
+    RV.checkWorkingRelease(toApprove);
+    RV.setStatus(toApprove, entry.id, "obsolete");
+    RV.checkWorkingRelease(toApprove);
     // It compares identical with the working design.
     const c = WaffleCommandsHeadless.run(p, "compare_revisions", {before: entry.id}, {designFiles});
     assert.ok(c.identical, directory + ": a revision compares identical with its design");

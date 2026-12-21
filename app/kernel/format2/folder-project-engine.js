@@ -642,7 +642,12 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "owners": return m.records.map((record,i) => readOwner(record,m.refs[i],m));
         case "finishRead": {
           const pending = pendingReads.get(m.readToken);
-          for (const id of m.installed) saved.set(id,pending.get(id));
+          for (const id of m.installed) {
+            saved.set(id,pending.get(id));
+            external.delete(id);
+          }
+          const ref = m.conflict;
+          if (ref) external.set(ref.id,{ref,item:pending.get(ref.id)});
           return pendingReads.delete(m.readToken);
         }
         case "workspaceReferences": {

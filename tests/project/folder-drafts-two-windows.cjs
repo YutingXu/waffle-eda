@@ -38,7 +38,8 @@ async function folder() {
 // One window: a folder session and what the editor keeps for it (its Undo and Redo, sealed where the editor seals).
 // lazy: the window reads only the document it shows (the others stay unread, as a large project's do at first).
 async function window_(storage, name, {lazy = false} = {}) {
-  const engine = WaffleFolderProjectEngine.create(), before = new Map();
+  const before = new Map();
+  let engine;
   // A change read from disk goes into the document the window shows (by id: a draft operation or Undo may have given
   // it another object), as the editor's install does (folder-project-ui.js install, updateInPlace).
   const install = ({result, old, list, at}) => {
@@ -49,17 +50,19 @@ async function window_(storage, name, {lazy = false} = {}) {
     if (!list.includes(live)) list.splice(at, 0, live);
     return live;
   };
-  const session = await WaffleFolderProject.open(storage, {host: storage.host, install, workerFactory: () => ({
-    async run(op, message, read, readBatch) {
+  const session = await WaffleFolderProject.open(storage, {host: storage.host, install, workerFactory: () => {
+    const job = WaffleFolderProjectEngine.create();
+    engine ??= job;
+    return {async run(op, message, read, readBatch) {
       const once = before.get(op);
       if (once) { before.delete(op); await once(); }
-      const result = await engine.run({op, ...message, read, readBatch});
+      const result = await job.run({op, ...message, read, readBatch});
       if (op === "manifest" && message.install !== false && before.has("install")) {
         const edit = before.get("install"); before.delete("install"); edit();
       }
       return result;
-    }, close() {}
-  })});
+    }, close() {}};
+  }});
   const w = {name, session, engine, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
   session.on((event, detail) => {
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
@@ -483,6 +486,95 @@ async function scenarios() {
     await save(two);
     assert.ok(kept((await window_(storage, "disk")).session.project), field + " survives reopening");
     await one.session.close();
+  }
+  // A concurrent Save waits for the copy's lease. A cold revision read must
+  // use that lease, or both operations wait for the other to finish.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2",{lazy:true}), {session} = two;
+    assert.equal(session.project.revisionStore,undefined);
+    edit(two,p => p.name = "Renamed",{fields:true});
+    let saving, timer;
+    two.before.set("closure", () => { saving = session.save({all:true}); });
+    try {
+      const [copy,saved] = await Promise.race([
+        session.copyTo("Copy.waffle").then(copy => Promise.all([copy,saving])),
+        new Promise((_,reject) => { timer = setTimeout(() => reject(Error("Save and Save As deadlocked")),3000); })
+      ]);
+      assert.ok(saved.saved && copy.plan.some(row => row.path === "Copy.waffle"));
+    } finally { clearTimeout(timer); }
+    await session.close();
+  }
+  // Save As before the watcher arrives cannot graft local edits onto another
+  // window's release, or mix in a separately changed sheet from the folder.
+  for (const change of ["release","sheet","late edit","late refresh"]) {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const {session} = two, run = {tags:0,origin:new Map(),step:0}, original = await savedFiles(two);
+    await OPS.edit(two,0,run);
+    const changeSheet = () => edit(one,p => p.documents.find(d => d.kind === "schematic").items.push({kind:"wire",id:"external",points:[[0,0],[5,0]]}));
+    if (change === "release") {
+      const files = await one.session.designFiles();
+      edit(one,p => RV.freeze(p,{files,checks:[]}),{seal:true});
+    } else if (change === "sheet") changeSheet();
+    else if (change === "late edit") two.before.set("copy", () => OPS.edit(two,0,run));
+    else two.before.set("copy", async () => {
+      changeSheet(); await save(one); await OPS.deliver(two);
+    });
+    await save(one);
+    const manifest = "Copy.waffle";
+    await assert.rejects(session.copyTo(manifest),/changed/i,change);
+    assert.ok(session.dirty && two.undo.length === run.tags);
+    assert.ok(!session.project.revision && tagsOf(session.project).has("tag-2-" + run.tags));
+    if (change !== "late refresh") assert.deepEqual(await savedFiles(two),original);
+    await OPS.deliver(two);
+    const copy = await session.copyTo(manifest);
+    const target = WaffleBrowserProject.create(manifest);
+    target.host.folderCommit({grant:target.grant,manifest,plan:copy.plan});
+    const disk = await onDisk(target);
+    if (change === "release") {
+      assert.equal(disk.working.status,"released");
+      assert.equal(disk.held.get("working").size,0);
+    }
+    assert.ok(disk.tags.has("tag-2-" + run.tags));
+    await session.close();
+  }
+  // Cancel left a missing board open on A. A follow sees the file again even
+  // when B uses exactly the bytes the window had already read on A.
+  for (const changed of [true,false]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session} = two;
+    const {id} = session.project.documents.find(d => d.kind === "pcb"), {path} = session.getDocumentRef(id);
+    const {host,grant,manifest} = storage, {lease} = host.folderReadLease({grant});
+    const [board] = host.folderRead({grant,lease,paths:[path]}).files;
+    host.folderRelease({grant,lease});
+    host.folderCommit({grant,manifest,plan:[{path,expected:board.sha256,remove:true}]});
+    await OPS.deliver(two);
+    const missing = session.conflicts.get(id);
+    assert.ok(missing && session.getDocumentRef(id).missing);
+    host.folderCommit({grant,manifest,plan:[{path,expected:null,text:new TextDecoder().decode(board.bytes)}]});
+    await OPS.newDraft(one);
+    if (changed) await OPS.edit(one,0,run);
+    await save(one);
+    two.before.set("revisionPacks", async () => {
+      await OPS.edit(two,0,run);
+      throw Error("Interrupted after board read");
+    });
+    await assert.rejects(OPS.deliver(two),/Interrupted after board read/);
+    assert.equal(session.conflicts.get(id),missing);
+    assert.ok(session.getDocumentRef(id).missing && session.dirty && two.undo.length);
+    assert.equal(session.project.revision.letter,"A");
+    await OPS.deliver(two);
+    assert.equal(session.project.revision.letter,"B");
+    assert.ok(!session.getDocumentRef(id).missing);
+    assert.ok(!session.conflicts.has(id),"the restored board no longer blocks Save");
+    const parked = "tag-2-" + run.tags;
+    await OPS.edit(two,0,run);
+    await session.save({all:true});
+    const disk = await onDisk(storage);
+    assert.ok(disk.tags.has(parked) && disk.held.get("working").has("tag-2-" + run.tags));
+    await session.close();
   }
   // Refuse a partial installation even after the outgoing draft has been captured.
   {

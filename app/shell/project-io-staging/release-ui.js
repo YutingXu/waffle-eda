@@ -587,8 +587,7 @@ globalThis.WaffleReleaseUI = (() => {
       const byId = new Map();
       say("Making previews…");
       try {
-        const variant = Array.isArray(set.variants) && set.variants.length ? set.variants[0] : set.variants === "base" || set.variants === "all" ? null : undefined;
-        const res = await R().generate(live(), set, {cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(), variant, progress: e => {
+        const res = await R().generate(live(), set, {cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(), progress: e => {
           if (run !== me) return;
           if (e.phase === "pours") { say(poursText(e)); return; }
           const r = rows.get(e.id), out = set.outputs.find(x => x.id === e.id);

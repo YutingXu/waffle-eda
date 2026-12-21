@@ -186,9 +186,9 @@ globalThis.WaffleFolderProjectUI = (() => {
   }
   // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
   // frozen copy is gone is left out with a note (revision-store.js recover).
-  function recoverRevisions(R,host,project,saved) {
+  function recoverRevisions(R,host,project,saved,copy) {
     if (!project.revisions && !saved.length) return;
-    const left = R.recover(project,saved);
+    const left = R.recover(project,saved,copy);
     if (left.length) host.info?.("Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
       " frozen copy is no longer in the folder or the draft. The other changes are recovered.");
   }
@@ -210,16 +210,9 @@ globalThis.WaffleFolderProjectUI = (() => {
     // The folder remains the source of the saved version. This copy has no file target until its
     // owner selects one. Preserve verified originals for its ordinary Save As path.
     const {project,binary,savedRevisions} = copy;
+    const disk = project.revision;
     installDraft(project,bundle,true);
-    recoverRevisions(R,host,project,savedRevisions ?? []);
-    // A release keeps the old draft ID. Keep its frozen entry intact and give
-    // recovered edits a writable identity in the separate copy.
-    if (R?.locked(project)) R.newFrom(project,null);
-    else if (R?.isDraft(project.revision) && R.list(project).some(r => r.id === project.revision.id)) {
-      const {notes} = project.revision;
-      delete project.revision;
-      R.start(project,{notes});
-    }
+    recoverRevisions(R,host,project,savedRevisions ?? [],{disk,workingId:bundle.header.workingId});
     for (const doc of project.documents) for (const item of doc.items || []) if (item.kind === "image" && item.asset) {
       const data = binary.get("assets/"+item.asset.sha256);
       if (data) item.src = "data:"+item.asset.mediaType+";base64,"+data;

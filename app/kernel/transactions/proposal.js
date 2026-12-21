@@ -443,12 +443,12 @@ globalThis.WaffleProposal = (() => {
   }
 
   // Judge the selected operations together, before preview, staged edits or direct application.
-  const revisionEdit = o => o?.op === "set" && o.target === "project" && ["revision", "revisions", "revisionStore"].includes(o.path?.[0]);
+  const revisionEdit = o => o?.op === "set" && o.target === "project" && ["id", "revision", "revisions", "revisionStore"].includes(o.path?.[0]);
   function revisionsAfter(p, proposal, chosen) {
     const R = globalThis.WaffleRevisionStore, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
     if (!ops.length) return null;
     if (!R) fail("The proposal changes the board revisions, which needs the revisions model.");
-    const copy = {revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
+    const copy = {id: p.id, revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
     for (const o of ops) write(copy, o.path, o);
     return {R, copy};
   }
@@ -462,6 +462,8 @@ globalThis.WaffleProposal = (() => {
     const after = revisionsAfter(p, proposal, chosen);
     if (!after) return;
     const {R, copy} = after;
+    if (p.id && copy.id !== p.id) fail("A proposal cannot change the project ID.");
+    if (copy.revisions?.length && !copy.id) fail("Apply the project ID with its revision history.");
     R.checkHistory(p.revisions, copy.revisions);
     R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h, text]) => p.revisionStore?.[h] !== text)));
     // A release may share chunks with earlier revisions, but a status alone must never lock a draft (#655).
@@ -475,15 +477,17 @@ globalThis.WaffleProposal = (() => {
         fail("Rev " + w.letter + " needs its frozen copy. Apply the complete release or use Release revision.");
       R.checkWorkingRecord(copy);
     }
-    // A new release must open, including every member named in its manifest. For earlier
-    // revisions only pruning chunks could make a previously readable snapshot incomplete.
+    // Check each introduced snapshot against the selected owner, including the first park
+    // of a legacy project. Unchanged snapshots can stay unloaded unless chunks were pruned.
+    const previous = new Map(R.list(p).map(r => [r.id, r.root]));
     const pruned = Object.keys(p.revisionStore || {}).some(h => !Object.hasOwn(copy.revisionStore || {}, h));
     const reached = new Set();
     for (const r of entries) {
-      if (added.has(r.id)) {
+      if (added.has(r.id) || R.isDraft(r) && previous.get(r.id) !== r.root) {
         let frozen;
-        try { frozen = R.readSnapshot(copy.revisionStore, r.root, p.id, r); }
+        try { frozen = R.readSnapshot(copy.revisionStore, r.root, copy.id, r); }
         catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
+        if (R.isDraft(r)) continue;
         if (locked && w.id === r.id) {
           // Replay only the approved operations before writing anything to the live design.
           const selected = chosen ? {ops: proposal.ops.filter((_, i) => chosen.has(i))} : proposal;

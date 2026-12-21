@@ -29,6 +29,7 @@
 // meaning (id or name; null or "" for the base design; absent for the active variant). Pass it to
 // forOutput(project, options.variant) before generating, or to WaffleBOM.collect / report as
 // settings.variant. BOM views (project.bomViews) may also store `variant`.
+if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
 globalThis.WaffleVariants = (() => {
   const {LIMIT, sameName, checkEntry, validate, list, find, current} = globalThis.Waffle.variants;
   const {clean} = globalThis.Waffle.partParameters;

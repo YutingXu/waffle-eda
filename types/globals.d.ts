@@ -151,6 +151,8 @@ interface WaffleBoardTransform {
   angle(degrees?: number): number;
   inner: number;
 }
+type AssemblyVariant = NonNullable<Project["variants"]>[number];
+type VariantRef = string | {id: string} | null;
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -319,6 +321,21 @@ interface WaffleModelAPI {
   sameDocumentMetadata(documents: readonly DocumentMetadata[], previous?: readonly DocumentMetadata[] | null): boolean;
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
+  findDocument<D extends DocumentMetadata>(project: {documents: readonly D[]}, ref: D | string | null | undefined, kind?: DocumentKind): D | null;
+  boardSelection(project: Project, set: {board?: string; panel?: string},
+    panelSources?: (project: Project, panel: PanelDocument) => PcbDocument[],
+    options?: {panel?: PanelDocument | string | null}):
+    {board: PcbDocument | undefined; boards: PcbDocument[]; panel: PanelDocument | null; sourceBoards: PcbDocument[]};
+  readonly variants: {
+    readonly LIMIT: Readonly<Record<"variants" | "name" | "description" | "parts" | "params" | "key" | "text", number>>;
+    sameName(a: string, b: string): boolean;
+    checkEntry(entry: unknown, where: string, lenient?: boolean): void;
+    validate(list: unknown): AssemblyVariant[];
+    list(project: Project): AssemblyVariant[];
+    byName(project: Project, name: string): AssemblyVariant | null;
+    find(project: Project, ref: VariantRef): AssemblyVariant | null;
+    current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+  };
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
   /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */
   findPart(doc: {name: string; items: Item[]}, key: string, arg?: string): PartItem;

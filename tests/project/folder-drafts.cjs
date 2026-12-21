@@ -133,17 +133,17 @@ async function recoverRevisions() {
 }
 // A document can have identical saved bytes before and after release. Only the
 // original working draft may accept its private edit in place.
-async function recoverReleasedDraft() {
+async function recoverReleasedDraft(letter,expected,issued) {
   for (const m of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","folder-project"])
     require(require("../support/app-source-paths.cjs").appFile(m+".js"));
   const design=Waffle.project("Private edit"), store=shelf(), RV=WaffleRevisionStore;
-  RV.start(design,{letter:"A"});
+  RV.start(design,{letter,notes:"Initial notes"});
   const board=design.documents.find(d=>d.kind==="pcb");
   let active,recovered;
   const host={project:()=>active.project,edit:()=>assert.fail("stale edit"),replaceProject:async p=>{recovered=p;return true;}};
   const restoreDraft=await captureRestore(host,()=>active);
-  function files(previous) {
-    const model=WaffleFormat2Model.fromEditor(design,{manifestPath:"Board.waffle",entryDocument:board.id});
+  function files(project,previous) {
+    const model=WaffleFormat2Model.fromEditor(project,{manifestPath:"Board.waffle",entryDocument:board.id});
     const source=new Map(previous);
     for (const row of model.files) if (row.path===model.manifestPath || !source.has(row.path))
       source.set(row.path,WaffleFormat2.serialize(row.file));
@@ -156,12 +156,17 @@ async function recoverReleasedDraft() {
     return WaffleFolderProject.open({...folder,draftScope:"same folder",temporary:false},{host:folder.host,draftStore:store,restoreDraft,
       workerFactory:()=>({run:(op,args,read,readBatch)=>engine.run({op,...args,read,readBatch}),close(){}})});
   }
-  const source=files(),writer=await open(source),reader=await open(source);
+  const source=files(design),writer=await open(source),reader=await open(source);
   const item={id:"private",kind:"track",points:[[0,0],[5,0]],width:.2,layer:"Top",net:"N"};
   writer.project.documents.find(d=>d.id===board.id).items.push(item);
   writer.record([{id:board.id,kind:"pcb",put:[item]}]);
+  // The folder issued D after the private window opened, then relabelled back to A.
+  if (issued) {
+    RV.relabel(design,"working",issued);
+    RV.relabel(design,"working",letter);
+  }
   RV.freeze(design);
-  const released=await open(files(source));
+  const released=await open(files(design,source));
   try {
     for (const settings of [false,true]) {
       if (settings) {
@@ -184,15 +189,21 @@ async function recoverReleasedDraft() {
       await released.resolveDraft(offer,"separate");
       Waffle.validate(recovered);
       assert.equal(recovered.revision.status,"draft");
-      assert.equal(recovered.revision.letter,"B");
+      assert.equal(recovered.revision.letter,expected);
+      assert.equal(recovered.revision.from,design.revision.letter);
+      assert.equal(recovered.revision.fromId,id);
       assert.notEqual(recovered.revision.id,id);
-      if (settings) assert.equal(recovered.revision.notes,"Private notes");
+      assert.equal(recovered.revision.notes,settings?"Private notes":"Initial notes");
       assert.ok(recovered.documents.find(d=>d.id===board.id).items.some(i=>i.id===item.id));
       assert.deepEqual(recovered.revisions,released.project.revisions);
-      WaffleFormat2Model.fromEditor(recovered);
-      RV.newFrom(recovered,null);
-      assert.deepEqual(recovered.revisions[0],released.project.revisions[0]);
-      assert.equal(recovered.revisions[1].status,"draft");
+      const reopened=await open(files(recovered));
+      try {
+        assert.deepEqual(reopened.project.revision,recovered.revision);
+        await reopened.revisionStore();
+        RV.newFrom(reopened.project,null);
+        assert.deepEqual(reopened.project.revisions[0],released.project.revisions[0]);
+        assert.equal(reopened.project.revisions[1].status,"draft");
+      } finally { await reopened.close(); }
       assert.ok(writer.modified(board.id));
       if (settings) {
         offer.head.settings.value.revision.id="different";
@@ -308,7 +319,10 @@ async function main() {
   recording.stop();
   await restoreLayoutBlocks();
   await recoverRevisions();
-  await recoverReleasedDraft();
+  await recoverReleasedDraft("A","B");
+  await recoverReleasedDraft("A","E","D");
+  await recoverReleasedDraft("REV-9999","A");
+  await recoverReleasedDraft("99999999","A");
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
 module.exports = {shelf};

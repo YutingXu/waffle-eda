@@ -574,7 +574,8 @@ globalThis.Waffle = (() => {
   // Stored board and panel links are IDs. Only an explicit panel selector can match a name.
   // Panel layout owns cell membership and order. This model only needs its
   // distinct active documents, without loading a layout engine at startup.
-  function boardSelection(project, {board: boardId, panel: panelId}, panelSources, {panel: panelRef} = {}) {
+  function boardSelection(project, {board: boardId, panel: panelId}, panelSources, options) {
+    const panelRef = options?.panel;
     if (!Array.isArray(project?.documents)) throw Error("Open a project first.");
     const boards = project.documents.filter(d => d.kind === "pcb");
     const panel = panelRef != null ? findDocument(project, panelRef, "panel") :
@@ -2039,20 +2040,13 @@ globalThis.Waffle = (() => {
     }
 
     const list = project => Array.isArray(project?.variants) ? project.variants.filter(v => obj(v) && str(v.id)) : [];
-    // Stored and object references are IDs. Only explicit strings may also name a variant.
+    // Release job arrays store names. Active selections and object references store IDs.
+    const byName = (project, name) => str(name) && list(project).find(v => sameName(v.name, name)) || null;
     function find(project, ref) {
-      const allowName = str(ref);
-      if (obj(ref)) ref = ref.id;
-      if (!str(ref) || !ref) return null;
-      const arr = project?.variants;
-      if (!Array.isArray(arr) || !arr.length) return null;
-      let byName = null;
-      for (const v of arr) {
-        if (!obj(v) || !str(v.id)) continue;
-        if (v.id === ref) return v;
-        if (allowName && !byName && sameName(v.name, ref)) byName = v;
-      }
-      return byName;
+      const id = obj(ref) ? ref.id : ref;
+      if (!str(id) || !id || !Array.isArray(project?.variants)) return null;
+      for (const v of project.variants) if (obj(v) && v.id === id) return v;
+      return str(ref) ? byName(project, ref) : null;
     }
     // The variant an output uses. undefined: the active one; null or "": the base design.
     function current(project, requested) {
@@ -2064,7 +2058,7 @@ globalThis.Waffle = (() => {
         (list(project).map(x => x.name).join(", ") || "none") + ".");
       return v;
     }
-    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, find, current});
+    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, find, current});
   })();
   const notebookKinds = new Set(["richtext", "math", "calculation", "widget", "imageMarkup",
     "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);

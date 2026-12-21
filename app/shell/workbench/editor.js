@@ -1278,7 +1278,11 @@
       const gone=globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
       if(gone?.length&&settle!==null)settle={library:[...(settle?.library||[]),...gone]};
       if(revisionBlocked())throw blocked;
-      if(scope&&!wasLocked&&WaffleRevisionRecord.locked(project))WaffleRevisionStore.checkWorkingRelease(project);
+      if(scope&&!wasLocked&&WaffleRevisionRecord.locked(project)){
+        const store=globalThis.WaffleRevisionStore;
+        if(!store)throw Error("Load revision history before releasing a design.");
+        store.checkWorkingRelease(project);
+      }
     };
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}

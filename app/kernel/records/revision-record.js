@@ -14,6 +14,10 @@ globalThis.WaffleRevisionRecord = (() => {
   }
   const list = p => Array.isArray(p?.revisions) ? p.revisions.filter(r => plain(r) && str(r.id) && str(r.letter)) : [];
   const normalizeLetter = letter => String(letter ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+  function isOpen(p, ref) {
+    const w = working(p);
+    return w?.status === "draft" && !w.legacy && ref != null && (w.id === ref || normalizeLetter(w.letter) === normalizeLetter(ref));
+  }
   // REV2 can itself be a label. Only try the friendly spelling of Rev 2 after literal lookup.
   function lookup(p, ref) {
     const all = list(p), id = plain(ref) ? ref.id : ref;
@@ -29,7 +33,7 @@ globalThis.WaffleRevisionRecord = (() => {
       return matches[0] || null;
     }
     const short = key.replace(/^rev(ision)?\s*/i, "");
-    return byLetter(key) || (short && short !== key ? byLetter(short) : null);
+    return byLetter(key) || (short && short !== key && !isOpen(p, key) ? byLetter(short) : null);
   }
   // A saved selection can pin the snapshot as well as its ID or letter.
   function find(p, ref) {
@@ -116,5 +120,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return p;
   }
 
-  return Object.freeze({LIMIT, STATUS, working, workingCopies, list, find, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, working, workingCopies, list, find, isOpen, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

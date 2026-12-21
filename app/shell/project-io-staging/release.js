@@ -129,19 +129,20 @@ globalThis.WaffleRelease = (() => {
 
   // ---------------------------------------------------------------- names and variants
   const V = () => globalThis.WaffleVariants;
-  const {list: variantList, find: findVariant, current: currentVariant} = globalThis.Waffle.variants;
+  const {list: variantList, byName: variantByName, find: findVariant, current: currentVariant} = globalThis.Waffle.variants;
+  const target = v => v ? {ref: v.id, key: v.id, name: v.name} : {ref: null, key: "base", name: "Base"};
   function targets(project, set, choice) {
     const want = choice ?? set?.variants ?? "active", all = variantList(project);
-    if (!all.length) return [{ref: undefined, key: "", name: ""}];
-    if (want === "base") return [{ref: null, key: "base", name: "Base"}];
-    if (want === "all") return [{ref: null, key: "base", name: "Base"}, ...all.map(v => ({ref: v.id, key: v.id, name: v.name}))];
-    if (Array.isArray(want)) return want.map(n => {
-      if (n === "" || n === null || String(n).toLowerCase() === "base") return {ref: null, key: "base", name: "Base"};
-      const v = findVariant(project, n) || fail("There is no assembly variant called " + n + ". Variants: " + all.map(x => x.name).join(", ") + ".");
-      return {ref: v.id, key: v.id, name: v.name};
+    if (Array.isArray(want)) return want.map(name => {
+      const v = variantByName(project, name);
+      if (!v && name && String(name).toLowerCase() !== "base")
+        fail("There is no assembly variant called " + name + ". Variants: " + (all.map(x => x.name).join(", ") || "none") + ".");
+      return target(v);
     });
-    const active = currentVariant(project);
-    return [active ? {ref: active.id, key: active.id, name: active.name} : {ref: null, key: "base", name: "Base"}];
+    if (!all.length) return [{ref: undefined, key: "", name: ""}];
+    if (want === "base") return [target(null)];
+    if (want === "all") return [target(null), ...all.map(target)];
+    return [target(currentVariant(project))];
   }
   function outputsFor(project, outputs, target) {
     const fabrication = new Map();
@@ -234,9 +235,9 @@ globalThis.WaffleRelease = (() => {
   }
   function variantCheck(project, set, choice) {
     const all = variantList(project);
-    if (!all.length) return check("variants", "Assembly variants", "skip", "The project has no assembly variants.");
     let tgts;
     try { tgts = targets(project, set, choice); } catch (e) { return check("variants", "Assembly variants", "fail", e.message, [], {action: "variants", label: "Open variants"}); }
+    if (!all.length) return check("variants", "Assembly variants", "skip", "The project has no assembly variants.");
     const keys = new Set(), defs = new Set(project.library.map(d => d.id)), items = [];
     for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part") keys.add(i.link || i.id);
     for (const t of tgts) {
@@ -478,7 +479,7 @@ globalThis.WaffleRelease = (() => {
   // A preview run of one job set (the Release page's cards): no gates, no manifest, the same cache.
   async function generate(project, ref, opts = {}) {
     const base = J().resolve(project, ref, opts), date = dateOf(opts.date);
-    const tg = targets(project, base, opts.variant !== undefined ? [opts.variant ?? "base"] : "active")[0];
+    const tg = opts.variant === undefined ? targets(project, base)[0] : target(currentVariant(project, opts.variant));
     const set = {...base, zip: false, package: base.package?.mode === "zip" ? {mode: "folder"} : base.package,
       outputs: outputsFor(project, base.outputs, tg)};
     // An already cancelled preview still reports which outputs were skipped.

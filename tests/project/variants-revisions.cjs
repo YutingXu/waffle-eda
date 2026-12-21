@@ -229,6 +229,21 @@ require("../support/async-suite.cjs")(async () => {
     assert.throws(() => RV.packPlan(broken, [saved]), /missing a chunk/);
   }
 
+  // Repacking a scattered revision retires its old packs. Feed the retained index into
+  // a second save, just as a folder session does before the next reopen.
+  {
+    const q = Waffle.project("Scattered", []);
+    q.documents = Array.from({length: 20}, (_, i) => Waffle.sheet("pcb", "Board " + i));
+    RV.freeze(q, {date});
+    const chunks = RV.packPlan(q).chunks, stage = rows => WaffleFormat2Model.stageRevisionPacks({payloads: new Map()}, rows);
+    const split = Array.from({length: 32}, (_, i) => stage(chunks.filter((_, j) => j % 32 === i))[0]);
+    const repack = RV.packPlan(q, split), next = stage(repack.chunks);
+    assert.equal(next.length, 1);
+    assert.deepEqual(repack.drop, split.map(pack => pack.ref));
+    const retained = split.filter(pack => repack.keep.includes(pack.ref)).concat(next);
+    assert.deepEqual(RV.packPlan(q, retained).chunks, [], "an unchanged second save writes no new packs");
+  }
+
   // ------------------------------------------------------------ several drafts at once
   {
     const q = example();
@@ -362,6 +377,29 @@ require("../support/async-suite.cjs")(async () => {
       const q = A.clone(p); delete q.revisionStore;
       const after = A.clone(q); after.revisions[0].root = "f".repeat(32);
       assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /frozen: only its status/);
+    }
+    // A first parked draft binds a legacy project. The selection must include the matching owner.
+    {
+      const draft = example();
+      delete draft.id;
+      RV.start(draft, {date});
+      const parked = A.clone(draft), original = JSON.stringify(draft);
+      RV.newFrom(parked);
+      const {proposal} = P.build(draft, parked);
+      const select = proposal.ops.flatMap((op, i) => op.path[0] === "id" ? [] : [i]);
+      const apply = (proposal, select) => P.applyChecked(draft, proposal, {select, validate: A.validate});
+      assert.throws(() => apply(proposal, select), /project ID/);
+      const foreign = {...parked, id: A.id()};
+      assert.throws(() => apply(P.build(draft, foreign).proposal), /different project/);
+      assert.equal(JSON.stringify(draft), original);
+      apply(proposal);
+      assert.equal(RV.designOf(draft, "A").id, parked.id);
+      assert.doesNotThrow(() => WaffleFormat2Model.fromEditor(draft));
+      RV.freeze(draft, {date});
+      RV.newFrom(draft);
+      const updated = {...draft, id: A.id()};
+      assert.throws(() => apply(P.build(draft, updated).proposal), /project ID|protected field/);
+      assert.equal(RV.designOf(draft, "B").id, parked.id);
     }
     // An older release with the same label need not have its pack loaded. Only the new ID is being released.
     {
@@ -807,6 +845,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(WaffleCommandsHeadless.run(s, "list_revisions", {}).working.locked, "read commands still run");
     WaffleCommandsHeadless.run(s, "new_revision", {});
     WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"});
+  }
+
+  // A literal open label wins over the friendly "Rev 2" spelling of a parked draft.
+  {
+    const q = example();
+    RV.start(q, {letter: "2"});
+    RV.newFrom(q, null, {letter: "REV2"});
+    assert.throws(() => WaffleCommandsHeadless.run(q, "delete_revision", {revision: "REV2"}), /open draft/);
+    assert.equal(RV.find(q, "Rev 2").id, q.revisions[0].id);
+    assert.equal(RV.isWorkingRef(q, "rev2"), true);
   }
 
   // ------------------------------------------------------------ compare between revisions

@@ -623,10 +623,9 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- BOM
   function bom(a) {
     const B = need("WaffleBOM", "packages/bom/bom.js"), base = project();
-    const p = variantOf(base, a.variant !== undefined ? a : {variant: B.findView(base, a.view || "")?.variant});
-    const view = a.view ? (B.findView(p, a.view) || fail("There is no BOM view called " + a.view + ". Views: " + (B.views(p).map(v => v.name).join(", ") || "none") + ".")) : null;
-    const collected = B.collect(p, {source: a.source ?? view?.source, board: boardId(p, a)});
-    const settings = view ? {view: view.name} : {};
+    const settings = B.viewSettings(base, {view: a.view, variant: a.variant});
+    const p = variantOf(base, settings);
+    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a)});
     if (a.columns) settings.columns = a.columns;
     if (a.group_by) settings.groupBy = a.group_by;
     if (a.sort) settings.sort = {key: a.sort.key, dir: a.sort.descending ? -1 : 1};
@@ -637,7 +636,7 @@ globalThis.WaffleHeadless = (() => {
     for (const k of [...(a.columns || []), ...(a.group_by || []), ...(a.sort ? [a.sort.key] : [])])
       if (!known.has(k)) fail("Unknown BOM column " + k + ". Available: " + [...known].join(", ") + ".");
     const r = B.report(p, settings, collected), format = a.format || "csv";
-    const head = {name: B.fileName(p.name, format), format, view: view?.name || null, variant: variantName(p), source: r.source, line_count: r.lineCount, total_parts: r.totalParts,
+    const head = {name: B.fileName(p.name, format), format, view: settings.name || null, variant: variantName(p), source: r.source, line_count: r.lineCount, total_parts: r.totalParts,
       excluded: r.excluded, columns: r.columns.map(c => c.key), available_columns: [...known]};
     if (a.preview) head.preview = r.rows.slice(0, a.preview);
     if (format === "xlsx") return [{...head, parts: true}, JSON.stringify(B.xlsxFiles(r).map(f => ({name: f.name, data: typeof f.data === "string" ? f.data : latin1(f.data), binary: typeof f.data !== "string"})))];
