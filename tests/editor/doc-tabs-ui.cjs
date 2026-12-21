@@ -303,6 +303,14 @@ async function run() {
     assert.equal(KM.resolve("Ctrl+W", {kind: "pcb", tool: "select", canvas: true, documentId: "d"}), "route");
     reset();
   });
+  await test("keyboard: a refused Close document says why, as the tab's × does", async () => {
+    const refusal = "This document changed during review. Open the comparison again.", told = [], info = H.info, lazy = globalThis.WaffleLazy;
+    H.info = message => told.push(message);
+    globalThis.WaffleLazy = {...lazy, need: name => name === "WaffleDocTabs" ? Promise.resolve({run: () => Promise.reject(Error(refusal))}) : lazy.need(name)};
+    try { await K.closeDocument(); }
+    finally { H.info = info; globalThis.WaffleLazy = lazy; }
+    assert.deepEqual(told, [refusal]);
+  });
 
   await test("Single \\ negation: the preference redraws every open sheet", async () => {
     const P = await L.need("WafflePrefs"), S = globalThis.WaffleSchAppearance;
