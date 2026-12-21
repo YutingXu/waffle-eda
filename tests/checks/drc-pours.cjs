@@ -282,7 +282,13 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
     assert.ok(session.size().items > 0);
     const third = check({key:"plane", seq:3, changes:{ids:new Set(), items:new Map()}});
     assert.equal(third.mode, "incremental");
-    for (const run of [second, third]) assert.deepEqual(run.violations, result.violations);
+    // Repour All records the copper it made on the polygon (copperBasis): no input of the check, so the next
+    // run stays incremental.
+    plane.copperBasis = {inputs:"refill " + global, contours:"copper " + global};
+    const fourth = check({key:"plane", seq:4, changes:{ids:new Set([plane.id]), items:new Map([[plane.id, plane]])}});
+    assert.equal(fourth.mode, "incremental", "a polygon's copper record leaves the session incremental: " + fourth.why);
+    delete plane.copperBasis;
+    for (const run of [second, third, fourth]) assert.deepEqual(run.violations, result.violations);
   }
   delete plane.powerPlane;
   const book = R.create(), clearance = book.list.find(rule=>rule.type==="clearance");

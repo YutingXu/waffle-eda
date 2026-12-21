@@ -131,6 +131,10 @@ test("duplicate checks merge: one finding per object, the stricter limit, old id
   assert.equal(h.length, 1); assert.equal(h[0].measure.required, .3, "the rule's 0.3 mm is stricter here"); assert.equal(h[0].bound, "rule");
   assert.equal(K.violations({doc: "b", merge: true, check: "layout.fab.ring"}).length, 2, "the old id filters the merged check");
   assert.equal(K.violations({doc: "b"}).length, 6, "without merge every engine's finding is there");
+  // Merged again, the same findings give the same merged objects (a reader keeps its rows).
+  const again = K.violations({doc: "b", merge: true});
+  assert.equal(again.find(v => v.check === "layout.annularRing" && v.objects[0].id === "v1"), v1, "the merged finding is kept");
+  assert.equal(again.find(v => v.check === "layout.annularRing" && v.objects[0].id === "v2"), v2, "a hint under the merged id is kept");
   assert.ok(K.shadowed(K.fromInsight({check: "ringMin", kind: "pcb", objects: ["v1"], at: [0, 0], doc: "b", key: "ringMin:aa"})), "the v1 hint's marker is left out");
   assert.ok(!K.shadowed(K.fromInsight({check: "ringMin", kind: "pcb", objects: ["v2"], at: [3, 0], doc: "b", key: "ringMin:bb"})));
   K.clear();
