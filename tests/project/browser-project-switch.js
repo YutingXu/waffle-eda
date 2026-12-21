@@ -14,7 +14,152 @@ const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 module.exports = async function projectSwitch(browser) {
   await views(browser);
   await edits(browser);
+  await draftsInPlace(browser);
 };
+
+// Opening another draft keeps the project object and every document object it shares (#622), so a guard that
+// compares objects still passes. A dialog already open, a tool and a delayed command each started on one draft must
+// leave the other alone: no change to its design, no Undo step, no authored edit (what marks it unsaved) and no
+// success message. Without the switch each applies as exactly one Undo step.
+async function draftsInPlace(browser) {
+  const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
+  const errors = []; page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(30000);
+  try {
+    await page.goto(url);
+    await page.getByRole("button", {name: "Continue to editor", exact: true}).click();
+    const failures = await page.evaluate(async () => {
+      const h = WaffleNavHost, lazy = WaffleLazy, failures = [];
+      const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const open = selector => document.querySelector(selector + "[open]");
+      const click = (root, label) => [...root.querySelectorAll("button")].find(b => b.textContent.trim() === label).click();
+      await lazy.need(["WaffleUIKit", "WaffleRevisions", "WaffleRevisionsUI", ...lazy.forAction("drawing-title-block", "drawing"),
+        ...lazy.forAction("autoplace-proposal", "pcb"), ...lazy.forAction("pdn-analysis", "pcb")]);
+      const RV = WaffleRevisionStore, project = WaffleParts.example();
+      project.name = "Drafts";
+      const board = project.documents.find(d => d.kind === "pcb");
+      // Unrouted, so that Auto place and Arrange move footprints.
+      board.items = board.items.filter(i => i.kind !== "track" && i.kind !== "via");
+      const drawing = WaffleDrawing.create(project, {name: "Assembly", board: board.id});
+      project.documents.push(drawing);
+      RV.start(project, {letter: "A"});
+      await h.openProject(project, {dirty: false, forceNewSlot: true});
+      const first = RV.working(h.project()).id;
+      h.edit(() => RV.newFrom(h.project()), "New revision", h.touchedAll);
+      const drafts = [first, RV.working(h.project()).id];
+      // History › Open on the parked draft: an edit that keeps the project and its documents.
+      let switched = null;
+      const switchDraft = async () => {
+        const kept = [h.project(), h.project().documents.find(d => d.id === board.id)];
+        const parked = drafts.find(id => id !== RV.working(h.project()).id);
+        if (!await WaffleRevisionsUI.switchDraft({}, parked)) throw Error("The draft did not open: " + h.lastInfo());
+        if (h.project() !== kept[0] || h.project().documents.find(d => d.id === board.id) !== kept[1]) throw Error("Expected the switch to keep its objects");
+        switched = state();
+      };
+      // Opens the PDN analyser and sets its maximum drop, as typed in the field.
+      const openPDN = async drop => {
+        h.act("pdn-analysis");
+        for (let n = 0; n < 100 && !globalThis.WaffleToolSurface?.get("pdn")?.isOpen(); n++) await frame();
+        const field = document.querySelector('[data-tool-surface="pdn"] input[aria-label="Maximum drop (%)"]');
+        field.value = String(drop);
+        for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, {bubbles: true}));
+      };
+      const state = () => ({design: JSON.stringify(h.project().documents), undo: h.undoSteps().history.length, authored: h.authoredRevision()});
+      // Each case starts the pending work, optionally switches drafts, then finishes it. `applied` says whether it landed.
+      const cases = {
+        async "title block editor"(switching) {
+          await h.selectDocument(drawing.id);
+          h.act("drawing-title-block");
+          await frame();
+          const d = open("dialog"), title = d.querySelector("input");
+          title.value = "Draft title " + switching; title.dispatchEvent(new Event("input", {bubbles: true}));
+          if (switching) await switchDraft();
+          if (d.open) click(d, "Apply");
+          d.open && d.close();
+          return {applied: h.doc().drawing?.titleBlock?.fields?.title === "Draft title " + switching, success: /Title block updated/};
+        },
+        async "auto place proposal"(switching) {
+          await h.selectDocument(board.id);
+          h.act("autoplace-proposal");
+          await frame();
+          const d = open("dialog.autoplace-dialog");
+          for (let n = 0; n < 100 && !/footprints move/.test(d.innerText); n++) await new Promise(r => setTimeout(r, 20));
+          const before = JSON.stringify(board.items.filter(i => i.kind === "part").map(i => [i.x, i.y]));
+          if (switching) await switchDraft();
+          if (d.open) click(d, "Apply selected");
+          d.open && d.close();
+          const parts = h.project().documents.find(x => x.id === board.id).items.filter(i => i.kind === "part");
+          return {applied: JSON.stringify(parts.map(i => [i.x, i.y])) !== before, success: /Auto place · /};
+        },
+        // The analyser writes a setting the user changed in it when it closes.
+        async "PDN analyser"(switching) {
+          await h.selectDocument(board.id);
+          await openPDN(switching ? 7 : 8);
+          if (switching) await switchDraft();
+          globalThis.WaffleToolSurface?.get("pdn")?.close();
+          return {applied: h.project().documents.find(x => x.id === board.id).pdn?.nets?.[0]?.maxDropPct === (switching ? 7 : 8), success: /PDN/};
+        },
+        async "delayed auto place"(switching) {
+          await h.selectDocument(board.id);
+          let resume;
+          globalThis.WaffleLazy = {...lazy, need: (name, o) => name === "WaffleUIKit" ? new Promise(r => { resume = r; }) : lazy.need(name, o)};
+          try { h.act("autoplace-proposal"); } finally { globalThis.WaffleLazy = lazy; }
+          if (!resume) throw Error("Auto place did not reach its dialog load");
+          if (switching) await switchDraft();
+          resume(WaffleUIKit);
+          await frame();
+          const d = open("dialog.autoplace-dialog");
+          d?.close();
+          return {applied: !!d, steps: 0, success: /Auto place · /};
+        },
+        // A board command waits on two clicks; the editor's command context binds what it edits.
+        async "arrange within rectangle"(switching) {
+          await h.selectDocument(board.id);
+          const parts = () => h.project().documents.find(x => x.id === board.id).items.filter(i => i.kind === "part");
+          const ids = parts().map(i => i.id), at = () => JSON.stringify(parts().map(i => [i.x, i.y]));
+          let before = at();
+          h.select(ids, ids[0]);
+          h.act("arrange-rect");
+          for (let n = 0; n < 100 && !/first corner/.test(h.lastInfo()); n++) await frame();
+          // (The other draft has its own placement: what counts is any move after it opens.)
+          if (switching) { await switchDraft(); before = at(); }
+          const canvas = h.canvas(), r = canvas.getBoundingClientRect();
+          for (const [x, y] of switching ? [[.2, .2], [.8, .8]] : [[.1, .1], [.6, .6]]) {
+            const at = {clientX: r.left + r.width * x, clientY: r.top + r.height * y, button: 0, buttons: 1, bubbles: true, pointerId: 1, isPrimary: true};
+            canvas.dispatchEvent(new PointerEvent("pointerdown", at));
+            canvas.dispatchEvent(new PointerEvent("pointerup", {...at, buttons: 0}));
+            await frame();
+          }
+          h.act("escape");
+          return {applied: at() !== before, success: /Arranged/};
+        }
+      };
+      for (const [name, run] of Object.entries(cases)) {
+        for (const switching of [true, false]) {
+          const said = h.lastInfo(), before = state();
+          switched = null;
+          const result = await run(switching);
+          const after = state();
+          if (!switching && (!result.applied || after.undo !== before.undo + (result.steps ?? 1))) failures.push(name + ": a valid application is one Undo step");
+          if (switching && (result.applied || JSON.stringify(after) !== JSON.stringify(switched))) failures.push(name + ": changed the draft opened in its place");
+          if (switching && h.lastInfo() !== said && result.success.test(h.lastInfo())) failures.push(name + ": reported success after the switch");
+        }
+      }
+      // A setting the analyser saved and the user then undid stays undone when the analyser closes.
+      await h.selectDocument(board.id);
+      await openPDN(9);
+      await WafflePDNView.analyse();
+      if (h.doc().pdn?.nets?.[0]?.maxDropPct !== 9) failures.push("PDN analyser: Analyse saves its setup");
+      h.act("undo");
+      const undone = state();
+      globalThis.WaffleToolSurface?.get("pdn")?.close();
+      if (JSON.stringify(state()) !== JSON.stringify(undone)) failures.push("PDN analyser: closing re-applied an undone setup");
+      return failures;
+    });
+    assert.deepEqual(failures, [], "work started on one draft leaves the draft opened in its place alone");
+    assert.deepEqual(errors, []);
+    console.log("PASS drafts switched in place: an open dialog, a tool and a delayed command leave the other draft alone; each applies as one Undo step otherwise");
+  } finally { await page.close(); }
+}
 
 async function views(browser) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
