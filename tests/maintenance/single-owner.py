@@ -229,7 +229,7 @@ ADAPTERS = {
     "UI01": adapter_sites("WaffleUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
         """app/packages/drc/constraints-view.js app/packages/drc/rules.js app/shell/prefs-theme-i18n/prefs.js
            app/packages/editor-tools/signals-panel.js app/shell/workbench/start-page.js
-           app/packages/onboarding-compat/vscode-keys.js app/packages/bom/bom.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js
+           app/packages/onboarding-compat/vscode-keys.js app/packages/bom/bom-ui.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js
            app/packages/review/review-comments.js
            app/packages/calculations/calculation-sheet.js app/packages/eco-netlist/eco.js"""),
     "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',

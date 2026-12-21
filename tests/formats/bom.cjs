@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 require("../../app/kernel/runtime/project-session.js");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/bom/bom-ui.js");
 const A=Waffle,B=WaffleBOM;
 
 // The displayed view must give the same answers before, during and after idle indexing.
@@ -518,7 +518,7 @@ require("../support/async-suite.cjs")(async () => {
       loadSettings: () => ({providers: {}, quantity: 1}), providers: new Map()
     };
     let exportedName = "";
-    const d = B.open({
+    const d = WaffleBOMUI.open({
       project: liveProj, currentProject: () => liveProj, doc: liveProj.documents[0],
       exportFile: async name => { exportedName = name; return true; }
     });
