@@ -540,7 +540,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16) / 255) : null;
   }
   function boardFor(project, requested) {
-    const doc = requested == null ? project.documents?.find(d => d.kind === "pcb") : Waffle.findDocument(project, requested, "pcb");
+    const doc = requested == null ? Waffle.boardSelection(project, {}).board : Waffle.findDocument(project, requested, "pcb");
     if (!doc) throw Error("Choose a PCB layout to export.");
     return doc;
   }
@@ -1619,7 +1619,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   const remembered = {};
   async function open(ctx) {
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");
-    let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
+    let doc = ctx.doc?.kind === "pcb" ? ctx.doc : Waffle.boardSelection(project, {}).board;
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;

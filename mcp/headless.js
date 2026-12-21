@@ -178,7 +178,7 @@ globalThis.WaffleHeadless = (() => {
   function documentFor(p, id, kind, arg = "document_id") {
     let d;
     try {
-      if (id == null) d = p.documents.find(x => x.kind === kind) || p.documents[0];
+      if (id == null) d = kind === "pcb" ? Waffle.boardSelection(p, {}).board : p.documents.find(x => x.kind === kind) || p.documents[0];
       else d = Waffle.findDocument(p, id, kind) || (kind && Waffle.findDocument(p, id));
     } catch (e) { fail(arg + ": " + e.message); }
     if (!d) fail(id != null ? arg + ": The project has no document " + id + ". list_documents lists the documents with their IDs." :

@@ -198,7 +198,7 @@ globalThis.WaffleDesignReader = (() => {
       work.check();
       if (!documentCurrent()) throw Error("The project or document changed. Open the mechanical file again.");
       if (id === "dxf") {
-        const board = Waffle.preferredDocument(current, "pcb", host.currentId());
+        const board = Waffle.currentBoard(current, host.currentId());
         if (!board) throw Error("Open a PCB document to import the board outline.");
         if (host.currentId() !== board.id) host.selectDocument(board.id);
         return {handled: !!(await WaffleBoardShapeUI.open(context("import-dxf", true), {tab:"import", dxfTranslation:input}))};

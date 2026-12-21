@@ -206,11 +206,12 @@ globalThis.WaffleRelease = (() => {
     });
   }
   // Persisted job sets and overrides enter the same selector used by the runner.
-  // Keep IDs in the run so a worker never has to reinterpret a display name.
+  // Keep IDs in the run so a worker never has to reinterpret a display name. A job that names no board
+  // stays unnamed, so its outputs cover the project as a Run of the job does; the record still names the board.
   const plan = (project, ref, opts) => select(project, J().resolve(project, ref, opts), opts);
   function select(project, set, opts) {
     const selected = J().selection(project, set, opts), {board, panel} = selected;
-    if (board) set.board = board.id;
+    if (board && set.board != null) set.board = board.id;
     if (panel) set.panel = panel.id;
     else delete set.panel;
     return {set, ...selected};

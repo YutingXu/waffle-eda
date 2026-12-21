@@ -2084,7 +2084,7 @@ globalThis.WaffleFabOutputs = (() => {
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   async function open(ctx) {
     const boards = ctx.project.documents.filter(d => d.kind === "pcb");
-    let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
+    let doc = ctx.doc?.kind === "pcb" ? ctx.doc : A.boardSelection(ctx.project, {}).board;
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;

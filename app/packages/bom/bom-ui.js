@@ -92,7 +92,7 @@ globalThis.WaffleBOMUI = (() => {
     const state = {
       tab: prefs.tab === "optimise" && O ? "optimise" : "lines", viewName: findView(project, prefs.viewName) ? prefs.viewName : "",
       source: prefs.source === "pcb" || prefs.source === "schematic" ? prefs.source : null,
-      board: ctx.doc?.kind === "pcb" ? ctx.doc.id : globalThis.Waffle?.preferredDocument?.(project, "pcb", ctx.doc?.id)?.id,
+      board: Waffle.currentBoard(project, ctx.doc)?.id,
       ...personal, format: ["csv", "xlsx", "html"].includes(prefs.format) ? prefs.format : "csv",
       titleBlock: prefs.titleBlock !== false, expanded: new Set(), active: {r: 0, c: 0}, anchor: null, solutions: new Map(), offers: new Map(),
       hints: prefs.hints !== false, hintsOnly: false, strip: null,

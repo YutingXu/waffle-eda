@@ -129,12 +129,12 @@ p2.documents[1].items.find(i=>i.ref==="J1").def="fp-alt";
 p2.documents[1].items.push({...A.clone(p2.documents[1].items.find(i=>i.ref==="C1")),id:"b-C9",ref:"C9",link:"link-C9"});
 assert.deepEqual(B.collect(p2).mismatches.map(m=>[m.ref,m.kind,m.schematic,m.board]),
   [["C9","board-only","","10 nF"],["J1","footprint","PinHeader_1×03_2.54mm","Conn_Alt"],["R2","comment","220 Ω","100 Ω"]]);
-// Omission retains the populated-board default. Explicit selectors never redirect to it.
+// Omission takes the kernel's first board, empty or not (Waffle.boardSelection). Explicit selectors never redirect to it.
 {
   const q = WaffleParts.example(), [sheet, populated] = q.documents, empty = A.sheet("pcb", populated.id);
   q.documents.unshift(empty);
   const collect = board => B.collect(q, {source:"pcb", board});
-  assert.equal(collect().board.id, populated.id);
+  assert.equal(collect().board.id, empty.id);
   assert.equal(collect(populated.id).board.id, populated.id, "an ID beats a matching name");
   assert.equal(collect(empty.id).parts.length, 0);
   assert.throws(() => collect("removed"), /has no board/);
@@ -406,7 +406,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   declared(q,()=>B.saveView(q,{name:"Purchasing",columns:["designator"]}),{hint:VIEWS,label:"save over a BOM view"});
   declared(q,()=>B.deleteView(q,"Purchasing"),{hint:VIEWS,label:"delete a BOM view"});
 }
-// Saved views hold IDs. A removed ID matching a name follows the active selection, as in the grid.
+// Saved views hold IDs. A removed ID refuses, as an output pinned to it does, even when it matches a variant's name.
 {
   require("../../app/packages/editor-tools/variants.js");
   require("../../mcp/headless.js");
@@ -417,11 +417,14 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   B.saveView(q, {name:"Pinned", variant:"one"});
   B.saveView(q, {name:"Base", variant:""});
   const call = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body).split("\n", 1)[0]);
-  function check(project, active) {
+  function check(project) {
     const before = JSON.stringify(project);
     assert.equal(call("load", {}, before).name, project.name);
+    const message = "There is no assembly variant called Lite. Variants: Lite, Pro.";
+    assert.throws(() => B.report(project, {view:"Removed"}), {message});
+    assert.throws(() => call("bom", {view:"Removed"}), {message});
     for (const [args, variant, count] of [
-      [{view:"Removed"}, active, 7], [{view:"Pinned"}, "Lite", 6], [{view:"Base"}, null, 7],
+      [{view:"Pinned"}, "Lite", 6], [{view:"Base"}, null, 7],
       [{view:"Removed", variant:"Lite"}, "Lite", 6], [{view:"Pinned", variant:null}, null, 7]
     ]) {
       const report = B.report(project, args), head = call("bom", args);
@@ -430,8 +433,8 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
     }
     assert.equal(JSON.stringify(project), before);
   }
-  check(q, "Pro");
-  check(require("../support/native-cad.cjs").nativeRoundTrip(q), null);
+  check(q);
+  check(require("../support/native-cad.cjs").nativeRoundTrip(q));
 }
 // Regressions (#4 live() after project rename/replace, #5 ResizeObserver + RAF cleanup on close). The dialog's frame,
 // tabs and keys are the builder's (WaffleShell.dialog), stubbed here.

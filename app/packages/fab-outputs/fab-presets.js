@@ -434,7 +434,7 @@ globalThis.WaffleFabPresets = (() => {
     return row;
   }
   function presetBoard(project, ref) {
-    if (ref == null) return project?.documents.find(d => d.kind === "pcb");
+    if (ref == null) return project && Waffle.boardSelection(project, {}).board;
     return project && Waffle.findDocument(project, ref, "pcb") ||
       fail("No board layout " + ref + ". list_documents lists the documents with their IDs and kinds.");
   }

@@ -1451,7 +1451,7 @@
     window.addEventListener(type,e=>{if(!e.isTrusted&&viewsOwed)flushChrome();});
   const isObsoleteDef=def=>globalThis.WaffleLibraryStore?.isPlaceable?!WaffleLibraryStore.isPlaceable(def):String(def?.state||"").trim().toLowerCase()==="obsolete";
   const obsoleteDefMessage=def=>globalThis.WaffleLibraryStore?.obsoleteMessage?WaffleLibraryStore.obsoleteMessage(def):(def?.name||def?.id||"This component")+" is marked obsolete and cannot be placed. Replace it with another component or change its lifecycle state.";
-  function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
+  function placeLinked(def){if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return;}const part=focusedPart||swapFootprint,board=A.currentBoard(project,current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
   const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
   function beginPlace(def,other=null){
@@ -1487,7 +1487,7 @@
     if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return false;}
     if(!A.geometries(def,kind)){info("This component has no "+(kind==="pcb"?"footprint":"symbol")+".");return false;}
     if(doc().kind!==kind){
-      const target=A.preferredDocument(project,kind,current);
+      const target=kind==="pcb"?A.currentBoard(project,current):A.preferredDocument(project,kind,current);
       if(!target){info("Add a "+(kind==="pcb"?"board layout":"schematic sheet")+" first.");return false;}
       selectDocument(target.id);
     }
@@ -2168,7 +2168,7 @@
         if(selection.length!==1){info("Open one .stackup or .RUL file at a time.");return false;}
         if(!documentCurrent())return false;
         const file=selection[0],isStackup=/\.stackup$/i.test(file.name);
-        const board=pcb()?doc():A.preferredDocument(project,"pcb",current);
+        const board=A.currentBoard(project,current);
         if(!board){info("Open a PCB document to import "+file.name+".");return false;}
         if(board.id!==current)selectDocument(board.id);
         const action=isStackup?"import-stackup":"import-rules",owner=PS.capture(navHost,{document:true});
@@ -2295,7 +2295,7 @@
     pcbEdit?.beforeOutput?.(a);
     const selectBoard=()=>{
       if(pcb())return true;
-      const board=A.preferredDocument(project,"pcb",current);
+      const board=A.currentBoard(project,current);
       if(!board){info("Open a board layout first.");return false;}
       selectDocument(board.id);return true;
     };
@@ -2347,7 +2347,7 @@
       return;
     }
     if(!pcb()){
-      const board=A.preferredDocument(project,"pcb",current);
+      const board=A.currentBoard(project,current);
       if(!board){info("Open a board layout first.");return;}
       selectDocument(board.id);
     }
@@ -2557,7 +2557,7 @@
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
       if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
-      if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
+      if(!pcb()){const board=A.currentBoard(project,current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(setTool(a)!==false)info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
     case "meander-retune":case "meander-regenerate":case "meander-remove":{
       if(!pcb()||!globalThis.WaffleLength)break;
@@ -2627,7 +2627,7 @@
       }
       if(setTool(a)!==false&&pcb())armRouter();break;
     case "route-diffpair":
-      if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
+      if(!pcb()){const board=A.currentBoard(project,current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(!ensureCopperLayer())break;
       setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":{
       if(doc().kind==="schematic"){info("Open a board layout first.");break;}

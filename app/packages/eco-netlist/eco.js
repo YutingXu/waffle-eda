@@ -232,7 +232,7 @@ globalThis.WaffleECO = (() => {
   }
   function *contextSteps(project,scope,boardId,opts={}){
     let tick=0;
-    let board=boardId!=null?project.documents.find(d=>d.kind==="pcb"&&d.id===boardId):project.documents.find(d=>d.kind==="pcb");
+    let board=boardId!=null?project.documents.find(d=>d.kind==="pcb"&&d.id===boardId):A.boardSelection(project,{}).board;
     const all=project.documents.filter(d=>d.kind==="schematic");
     if(boardId!=null&&!board)board=project.documents.find(d=>d.kind==="pcb"&&up(d.name)===up(boardId));
     // Sheets by ID or name, like the authoring tools; no scope is the board's stored one. "*" is no stored

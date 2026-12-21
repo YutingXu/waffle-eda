@@ -692,7 +692,7 @@ globalThis.WaffleDFM = (() => {
   globalThis.WaffleNavCommon?.ready?.(attach);
   // MCP dfm_check: {document_id, preset?, checks?, limit?}.
   function headless(a, env) {
-    const p = env.project(), doc = a.document_id == null ? p.documents.find(d => d.kind === "pcb") : A().findDocument(p, a.document_id, "pcb");
+    const p = env.project(), doc = a.document_id == null ? A().boardSelection(p, {}).board : A().findDocument(p, a.document_id, "pcb");
     if (!doc) throw Error("No board layout " + (a.document_id || "") + ".");
     const FP = globalThis.WaffleFabPresets;
     const L = a.preset ? FP?.limits(a.preset) : limitsFor(p, doc, null) || (FP && FP.limits(FP.list().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id));

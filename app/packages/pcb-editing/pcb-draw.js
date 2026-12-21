@@ -1110,7 +1110,7 @@ globalThis.WafflePCBDraw = (() => {
 
   function ensureBoard() {
     if (isPcb()) return true;
-    const p = H.project(), b = globalThis.Waffle?.preferredDocument?.(p, "pcb", H.currentId?.()) || p.documents.find(d => d.kind === "pcb");
+    const b = globalThis.Waffle.currentBoard(H.project());
     if (!b) { H.info("Open a board layout first."); return false; }
     H.selectDocument(b.id); return isPcb();
   }

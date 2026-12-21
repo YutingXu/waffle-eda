@@ -3559,7 +3559,7 @@ globalThis.WaffleLength = (() => {
   // The section head's muted meta before its actions (kind, target, result).
   const meta = text => el("span", text, "ui-split-meta");
   async function open(ctx) {
-    const board = ctx.doc?.kind === "pcb" ? ctx.doc : ctx.project?.documents?.find(d => d.kind === "pcb");
+    const board = Waffle.currentBoard(ctx.project, ctx.doc);
     if (!board) { ctx.info?.("Open a board layout first."); return; }
     const K = await WaffleLazy.need("WaffleUIKit"), defs = ctx.defs;
     if (ctx.isCurrent?.() === false) return;

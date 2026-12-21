@@ -16,7 +16,7 @@ globalThis.WaffleConstraintsView = (() => {
     const host = globalThis.WaffleNavHost;
     if (openDialog?.isConnected) { openDialog.reveal?.(); openDialog.querySelector(".cm-search")?.focus(); return openDialog; }
     const project = () => host?.project?.() || ctx.project;
-    const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb") || null;
+    const board0 = Waffle.currentBoard(project(), ctx.doc);
     if (!board0 && !project().documents.some(d => d.kind === "schematic")) { ctx.info?.("Open a schematic or board layout first."); return null; }
     const boardId = board0?.id || null;
     const board = () => project().documents.find(d => d.kind === "pcb" && (!boardId || d.id === boardId)) || null;

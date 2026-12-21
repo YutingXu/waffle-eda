@@ -1022,7 +1022,7 @@ globalThis.WafflePrint = (() => {
       // projections. The first sorted board retains the standard attachment names.
       boards.forEach((board,index)=>{
         const suffix=index ? "-"+(index+1)+"-"+fileName(project.documents.find(d=>d.id===board)).slice(0,-4) : "";
-        const bom=B.report(project,{titleBlock:false,variant:o.variant,board});
+        const bom=B.report(project,{titleBlock:false,variant:o.variant,board,forBoard:o.forBoard===true});
         pdf.attach({name:"bom"+suffix+".csv",mime:"text/csv",bytes:encode(B.csv(bom))});
         pdf.attach({name:"netlist"+suffix+".txt",mime:"text/plain",bytes:encode(N.compile(project,{board}).text)});
       });
