@@ -498,9 +498,13 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         counts.properties++;
       }
 
-      const exportedPins = pins.filter(p => styleOf(p) != null);
-      const hideAllNames = exportedPins.length > 0 && exportedPins.every(p => !pinText.get(p).name || !p.name);
+      // KiCad shows or hides pin names, and pin numbers, for a whole symbol; a hidden pin shows neither.
+      const exportedPins = pins.filter(p => styleOf(p) != null && !p.hidden), named = exportedPins.filter(p => p.name);
+      const mixed = (list, k) => list.some(p => pinText.get(p)[k]) && list.some(p => !pinText.get(p)[k]);
+      const hideAllNames = exportedPins.length > 0 && named.every(p => !pinText.get(p).name);
       const hideAllNumbers = exportedPins.length > 0 && exportedPins.every(p => !pinText.get(p).number);
+      if (mixed(named, "name") || mixed(exportedPins, "number"))
+        report("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
       const isGraphical = def.componentKind === "graphical";
       const isNoBom = isGraphical || def.componentKind === "mechanical" || def.componentKind === "standardNoBom" || def.componentKind === "netTieNoBom";
       const headerFlags = [

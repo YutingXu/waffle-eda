@@ -1180,34 +1180,40 @@ globalThis.Waffle = (() => {
   const textMode = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : x?.alt == null ? null : x.alt ? 1 : 0;
   // The stored text of pin p: at its tip, in its gate and view, each text used once (pins stacked at one
   // tip, as Altium imports them, each keep their own): the one showing p's number, else one showing no number.
-  function pinTextFor(p, text, used) {
-    const m = textMode(p);
-    const at = text.filter(t => !used.has(t) && same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
+  // A text of no gate shows on every gate, as the sheet paints it; one of p's own gate comes first.
+  // byTip (optional, from pinTextByTip): the texts grouped by tip, so a large symbol is not searched per pin.
+  const pinTextByTip = text => { const m = new Map(); for (const t of text) { const k = pointKey(t.end); if (!m.has(k)) m.set(k, []); m.get(k).push(t); } return m; };
+  function pinTextFor(p, text, used, byTip) {
+    const m = textMode(p), part = p.part || 0;
+    const at = (byTip ? byTip.get(pointKey([p.x, p.y])) || [] : text).filter(t => !used.has(t) && same(t.end, [p.x, p.y]) && (!t.part || t.part === part) && (m == null || textMode(t) == null || textMode(t) === m));
+    at.sort((a, b) => Number((a.part || 0) !== part) - Number((b.part || 0) !== part));
     const t = at.find(x => x.number === String(p.number)) || at.find(x => !x.number) || at[0];
     if (t) used.add(t);
     return t;
   }
-  // A symbol text shape that draws a pin's name or number: a KiCad import's names, an Altium import's
-  // fallback names, and the text of gated symbols saved before it moved into schDrawing. An exporter
-  // writes that text on the pin (pinTextShown), so it leaves these shapes out.
+  // A symbol text shape that draws a pin's name or number: a KiCad import's names, the names Eagle and
+  // EasyEDA imports draw (pinNameText), an Altium import's fallback names, and the text of gated symbols
+  // saved before it moved into schDrawing. An exporter writes that text on the pin (pinTextShown), so it
+  // leaves these shapes out.
   function isPinText(s) {
-    return s?.kind === "text" && !!(s.kicadPinName || s.schPaint?.pinNameFallback || s.pinArt);
+    return s?.kind === "text" && !!(s.kicadPinName || s.pinNameText || s.schPaint?.pinNameFallback || s.pinArt);
   }
   // Whether an exporter writes each pin's name and number as shown: Map(pin -> {name, number}).
   // The stored pin text decides, as on the sheet. A definition that stores none shows none, unless it
   // was read from a file or draws its pin text as shapes: then the pins' own flags say what the original
   // shows (hideName and hideNumber; showName and showDesignator from Altium). They also decide for
-  // hidden pins, which store no text, and for KiCad names still drawn as shapes.
+  // hidden pins, which store no text (a writer leaves them out of whole-symbol choices), and for KiCad
+  // names still drawn as shapes.
   function pinTextShown(def, pins) {
-    const text = shownPinText(def), shapes = def?.symbol?.shapes || [], used = new Set(), out = new Map();
+    const text = shownPinText(def), shapes = def?.symbol?.shapes || [], used = new Set(), out = new Map(), byTip = pinTextByTip(text);
     const original = !text.length && !!(def?.sourceName || def?.source?.file || shapes.some(isPinText));
     const drawnNames = shapes.some(s => s.kicadPinName);
     // Of pins stacked at one tip, those with a text of their own take it first.
-    const owns = p => text.some(t => same(t.end, [p.x, p.y]) && (t.number ? t.number === String(p.number) : t.name === p.name));
+    const owns = p => (byTip.get(pointKey([p.x, p.y])) || []).some(t => same(t.end, [p.x, p.y]) && (t.number ? t.number === String(p.number) : t.name === p.name));
     const own = new Set(pins.filter(owns));
     for (const p of [...own, ...pins.filter(p => !own.has(p))]) {
       const name = !p.hideName && p.showName !== false, number = !p.hideNumber && p.showDesignator !== false;
-      const t = original || p.hidden ? null : pinTextFor(p, text, used);
+      const t = original || p.hidden ? null : pinTextFor(p, text, used, byTip);
       out.set(p, t === null ? {name, number} : {name: !!t?.name || drawnNames && name, number: !!t?.number});
     }
     return out;

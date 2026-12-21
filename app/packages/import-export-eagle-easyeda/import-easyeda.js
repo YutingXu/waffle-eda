@@ -288,11 +288,13 @@ globalThis.WaffleEasyEDAImport = (() => {
         // The connection point is required; the name label and the pin graphic are minor.
         const label = name[0] === "1" && name[4] ? minorPart(notes, () => local([num(name[1]), num(name[2])]), null) : null;
         const graphic = minorPart(notes, () => svgPath((seg[2] || "").split("~")[0]), []);
-        pins.push({x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 4)});
+        // Name and number visibility are the first field of their segments; a writer reads them (Waffle.pinTextShown).
+        pins.push({x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 4),
+          ...name[4] && name[0] !== "1" && {hideName: true}, ...(numb[4] || h[3]) && numb[0] !== "1" && {hideNumber: true}});
         // A pin line of no length ("M x y h 0", as Waffle writes a pin drawn by the symbol's body) draws nothing.
         for (const line of graphic) if (line.some(q => q[0] !== line[0][0] || q[1] !== line[0][1]))
           shapes.push({kind: "path", style: "body", points: line.map(local), closed: false, fill: false, width: 0});
-        if (label) shapes.push({kind: "text", x: label[0], y: label[1], text: name[4], size: 1.27, style: "body"});
+        if (label) shapes.push({kind: "text", x: label[0], y: label[1], text: name[4], size: 1.27, style: "body", pinNameText: true});
       } else if (t === "T") {
         const q = local([num(g[2]), num(g[3])]);
         if (g[1] === "P") { ref = g[12] || ""; refAt = q; showRef=g[13]!=="0"; }
@@ -877,7 +879,9 @@ globalThis.WaffleEasyEDAImport = (() => {
     const parts = Math.max(1, ...sym.rows.filter(r => r[0] === "PART").map(r => partOf(r[1])));
     let part = 0;
     const attrSources = sym.reported ? new Map() : null;
+    const visible = new Set();
     for (const r of sym.rows) if (r[0] === "ATTR" && r[2]) { if (!pinAttrs.has(String(r[2]))) pinAttrs.set(String(r[2]), Object.create(null)); pinAttrs.get(String(r[2]))[String(r[3])] = r[4];
+      if (r[6]) visible.add(String(r[2]) + "\u001f" + r[3]);
       if (attrSources && r.fidelity) attrSources.set(String(r[2]) + "\u001f" + r[3], r.fidelity);
     }
     const tag = () => parts > 1 && part > 0 ? {part} : {};
@@ -888,7 +892,9 @@ globalThis.WaffleEasyEDAImport = (() => {
         // The connection point is required; the length and angle only draw the pin line.
         const c = [num(r[4]), num(r[5])], len = minor(r[6]), a = minor(r[7]) * Math.PI / 180, inner = [c[0] + len * Math.cos(a), c[1] + len * Math.sin(a)];
         const at = pinAttrs.get(String(r[1])) || {}, hot = map(c);
-        pins.push({x: hot[0], y: hot[1], number: String(at["Pin Number"] ?? at.NUMBER ?? ""), name: String(at["Pin Name"] ?? at.NAME ?? ""), hidden: r[2]===0, electrical: pick(ELECTRIC,r[3],4)});
+        // valueVisible (r[6]) on a pin's name and number attributes: whether EasyEDA shows them.
+        const shows = (...keys) => keys.some(key => visible.has(String(r[1]) + "\u001f" + key)), pin = {x: hot[0], y: hot[1], number: String(at["Pin Number"] ?? at.NUMBER ?? ""), name: String(at["Pin Name"] ?? at.NAME ?? ""), hidden: r[2]===0, electrical: pick(ELECTRIC,r[3],4)};
+        pins.push({...pin, ...pin.name && !shows("Pin Name", "NAME") && {hideName: true}, ...pin.number && !shows("Pin Number", "NUMBER") && {hideNumber: true}});
         if (len) shapes.push({kind: "path", style: "body", points: [hot, map(inner)], closed: false, fill: false, width: 0});
       } else if (r[0] === "RECT") {
         const x1 = num(r[2]), y1 = num(r[3]), x2 = num(r[4]), y2 = num(r[5]);

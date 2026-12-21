@@ -73,7 +73,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       if (pin.partSwapGroup != null && String(pin.partSwapGroup).trim() && String(pin.partSwapGroup).trim() !== "0")
         report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");
       const style = KR.wafflePinStyleToKiCad(pin), shown = pinText.get(pin);
-      written.push({named: shown.name && !!pin.name, numbered: shown.number});
+      if (!pin.hidden) written.push({named: shown.name && !!pin.name, unnamed: !shown.name && !!pin.name, numbered: shown.number, unnumbered: !shown.number});
       put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
     }
@@ -95,6 +95,9 @@ globalThis.WaffleKiCadSchematic = (() => {
       } else report("Unsupported library shape " + s.kind + " omitted.");
     }
     const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)]];
+    // KiCad shows or hides pin names, and pin numbers, for a whole symbol: a symbol that hides some of either shows them all.
+    if (written.some(p => p.named) && written.some(p => p.unnamed) || written.some(p => p.numbered) && written.some(p => p.unnumbered))
+      report("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
     const names = written.some(p => p.named) ? "(pin_names (offset 0.508))" : "(pin_names (offset 0) hide)";
     return ["(symbol "+q(cached),names+(written.some(p => p.numbered) ? "" : " (pin_numbers hide)")+" (in_bom yes) (on_board yes)",
       ...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),

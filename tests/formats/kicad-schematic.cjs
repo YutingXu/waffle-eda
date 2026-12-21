@@ -563,5 +563,23 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   assert.equal(children(libs.find(s => Array.isArray(s) && s[1] === "Waffle:MIX"), "symbol").flatMap(u => children(u, "text")).length, 0, "its drawn names are written once, on the pins");
   const back = WaffleKiCadImport.readSheet(out.name, out.content).library.find(d => d.name === "MIX");
   assert.deepEqual(back.symbol.shapes.filter(s => s.kicadPinName).map(s => s.text), ["B", "C"], "read back, the same names are drawn");
+  // KiCad shows pin names and numbers for a whole symbol, so a symbol that hides only some is reported.
+  assert.ok(out.diagnostics.some(m => /hide only some of them/.test(m)));
+  // A hidden pin shows nothing, so it does not decide whether the symbol shows its names.
+  const quiet = {id: "quiet", name: "Quiet", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
+    {number: "1", name: "A", x: -7.62, y: 0, orientation: "left", length: 2.54, hideName: true},
+    {number: "2", name: "VCC", x: 0, y: -7.62, orientation: "up", length: 2.54, hidden: true, electrical: 7}]})};
+  // Names an Eagle or EasyEDA import draws as text (pinNameText) are written on the pins, not a second time as text.
+  const drawn = {id: "drawn", name: "Drawn", prefix: "U", sourceName: "drawn.sch", symbol: {pins: [{number: "1", name: "IN", x: -7.62, y: 0, electrical: 0, hideNumber: true}],
+    shapes: [{kind: "path", style: "body", points: [[-7.62, 0], [-5.08, 0]], closed: false, fill: false, width: 0}, {kind: "text", x: -4.48, y: .5, text: "IN", size: 1.42, style: "body", pinNameText: true}]}};
+  const again = A.project("Pins", [quiet, drawn]), page = again.documents.find(d => d.kind === "schematic");
+  [quiet, drawn].forEach((d, k) => page.items.push({id: "q" + k, kind: "part", def: d.id, ref: "Q" + (k + 1), value: "v", x: 50.8 + k * 25.4, y: 50.8, angle: 0, pinNets: {}}));
+  const lib2 = child(parse(K.exportSheet(again, page).content), "lib_symbols"), entry = name => lib2.find(s => Array.isArray(s) && s[1] === name);
+  assert.ok(child(entry("Waffle:Quiet"), "pin_names").includes("hide"), "a hidden pin leaves the names hidden");
+  assert.ok(!child(entry("Waffle:Drawn"), "pin_names").includes("hide") && child(entry("Waffle:Drawn"), "pin_numbers"), "the drawn name shows on its pin, its number stays hidden");
+  assert.equal(children(entry("Waffle:Drawn"), "symbol").flatMap(u => children(u, "text")).length, 0, "the drawn name is not written again as text");
+  // A pin text of no gate (a pin every gate shares) belongs to the pin on whichever gate it is drawn.
+  const shared = {end: [0, -7.62], name: "VCC", number: "8"};
+  assert.equal(A.pinTextFor({x: 0, y: -7.62, number: "8", part: 2}, [shared], new Set()), shared);
   console.log("PASS KiCad sheet symbols show pin names and numbers as the Waffle sheet does");
 }
