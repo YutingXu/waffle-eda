@@ -56,7 +56,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         leads.set(key, leads.has(key) ? null : value);
       }
     }
-    const trim = new Map(), seenNumbers = new Set();
+    // Pin names and numbers show as on the sheet (Waffle.pinTextShown); names an import drew as text go on the pins.
+    const trim = new Map(), seenNumbers = new Set(), pinText = A.pinTextShown(def, symbol.pins), written = [];
     for (const [index,pin] of symbol.pins.entries()) {
       if (!activeMode(pin)) continue;
       if (!pin.number) { report("Unnumbered electrical pins were omitted. Their source artwork remains visible."); continue; }
@@ -71,9 +72,10 @@ globalThis.WaffleKiCadSchematic = (() => {
       if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
       if (pin.partSwapGroup != null && String(pin.partSwapGroup).trim() && String(pin.partSwapGroup).trim() !== "0")
         report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");
-      const style = KR.wafflePinStyleToKiCad(pin);
+      const style = KR.wafflePinStyleToKiCad(pin), shown = pinText.get(pin);
+      written.push({named: shown.name && !!pin.name, numbered: shown.number});
       put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
-        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
+        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
       if (!activeMode(s)) continue;
@@ -86,13 +88,15 @@ globalThis.WaffleKiCadSchematic = (() => {
       } else if (s.kind === "circle") {
         put(sec(s), "(circle (center " + point(local([s.x,s.y])) + ") (radius " + rounded(s.r) + ") " + stroke(s.width) + " " + fill + ")");
       } else if (s.kind === "text") {
+        if (A.isPinText(s)) continue;
         const p = local([s.x,s.y]);
         const a = local([s.x+1,s.y]), angle = positiveAngle(Math.round(Math.atan2(a[1]-p[1],a[0]-p[0])*180/Math.PI-(s.angle||0)));
         put(sec(s), "(text " + q(s.text) + " " + pos(p,angle*10) + " " + effects(s.size || 1.27, s.align==="center"?"bottom":s.align==="right"?"right bottom":"left bottom") + ")");
       } else report("Unsupported library shape " + s.kind + " omitted.");
     }
     const props = [["Reference",def.prefix||"U"],["Value",def.value||def.name],["Footprint",def.footprint?.name?KR.footprintId(def.footprint.name):""],["Datasheet",datasheet(def)]];
-    return ["(symbol "+q(cached),"(pin_names (offset 0) hide) (pin_numbers hide) (in_bom yes) (on_board yes)",
+    const names = written.some(p => p.named) ? "(pin_names (offset 0.508))" : "(pin_names (offset 0) hide)";
+    return ["(symbol "+q(cached),names+(written.some(p => p.numbered) ? "" : " (pin_numbers hide)")+" (in_bom yes) (on_board yes)",
       ...props.map(([key,value],i)=>property(key,value,[0,0],0,1.27,i>1)),
       ...[...sections].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([k,body])=>["(symbol "+q(entry+"_"+k),...body,")"]),...lines,...pinLines,")"].join("\n      ");
   }

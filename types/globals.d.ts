@@ -233,6 +233,12 @@ interface WaffleModelAPI {
   pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
   /** The pin names and numbers a definition shows on the sheet (its stored pin text), or none. */
   shownPinText(def: any): any[];
+  /** The stored pin text of one pin, each text used once. */
+  pinTextFor(pin: any, text: any[], used: Set<any>): any;
+  /** Whether an exporter writes each pin's name and number as shown. */
+  pinTextShown(def: any, pins: any[]): Map<any, {name: boolean, number: boolean}>;
+  /** A symbol text shape that draws a pin's name or number, written on the pin instead. */
+  isPinText(shape: any): boolean;
   padNumericSpec(field: string): {unit: string; storageUnit?: string; min?: number; max?: number; period?: number; nanometres?: boolean; positiveWrap?: boolean; omitZero?: boolean} | undefined;
   padDimensions<T extends {w: number; h: number; drill?: number; layer?: string}>(pad: T, field: "w" | "h" | "drill", value: number): T;
   /** Point identity at 0.1 µm. */

@@ -532,3 +532,36 @@ try{
   }
 }finally{fs.rmSync(dir,{force:true,recursive:true});}
 console.log("PASS editable KiCad sheets, cross-file identities, ordinary and baked rotations, wire splits, named nets and bare crossings");
+
+// Pin names and numbers show in KiCad as on the Waffle sheet (Waffle.pinTextShown): a starter resistor's
+// numbers, a Symbol Editor symbol's shown name and number, none for a part with no pin text, and a KiCad
+// import's own, with its drawn names written on the pins and read back the same.
+{
+  for (const module of ["library-store", "library-panel", "footprint-packages", "footprint-wizard", "starter-library", "library-import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  const font = "(effects (font (size 1.27 1.27)))", hide = "(effects (font (size 1.27 1.27)) hide)";
+  const kicad = WaffleLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) (generator test)
+ (symbol "MIX" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
+  (symbol "MIX_1_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0)) (fill (type none)))
+   (pin input line (at -7.62 2.54 0) (length 2.54) (name "A" ${hide}) (number "1" ${font}))
+   (pin input line (at -7.62 0 0) (length 2.54) (name "B" ${font}) (number "2" ${hide}))
+   (pin input line (at -7.62 -2.54 0) (length 2.54) (name "C" ${font}) (number "3" ${font})))))`, {file: "Orig.kicad_sym"}).symbols[0].def;
+  const made = {id: "made", name: "Made", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
+    {number: "1", name: "HID", x: -7.62, y: 0, orientation: "left", length: 2.54, hideName: true},
+    {number: "2", name: "VIS", x: 7.62, y: 0, orientation: "right", length: 2.54, hideNumber: true}]})};
+  const defs = [WaffleStarterLibrary.defs().find(d => /^Resistor/.test(d.name)), made, {...kicad, id: "kicad"}, WaffleParts.catalogue.find(d => d.id === "std-r")];
+  const project = A.project("Pins", defs), sheet = project.documents.find(d => d.kind === "schematic");
+  defs.forEach((d, k) => sheet.items.push({id: "p" + k, kind: "part", def: d.id, ref: "U" + (k + 1), value: "v", x: 50.8 + k * 25.4, y: 50.8, angle: 0, pinNets: {}}));
+  const out = K.exportSheet(project, sheet), libs = child(parse(out.content), "lib_symbols");
+  const shown = (name, part) => children(libs.find(s => Array.isArray(s) && s[1] === name), "symbol").flatMap(u => children(u, "pin")).map(p => {
+    const hidden = field => child(child(p, field), "effects").includes("hide");
+    return [child(p, "number")[1], !hidden("name"), !hidden("number")];
+  });
+  assert.deepEqual(shown("Waffle:Resistor_0402"), [["1", false, true], ["2", false, true]], "starter resistor: numbers shown, names hidden");
+  assert.deepEqual(shown("Waffle:Made"), [["1", false, true], ["2", true, false]], "Symbol Editor hidden name and hidden number");
+  assert.deepEqual(shown("Waffle:Resistor"), [["1", false, false], ["2", false, false]], "a part with no pin text shows none");
+  assert.deepEqual(shown("Waffle:MIX"), [["1", false, true], ["2", true, false], ["3", true, true]], "a KiCad import keeps its own");
+  assert.equal(children(libs.find(s => Array.isArray(s) && s[1] === "Waffle:MIX"), "symbol").flatMap(u => children(u, "text")).length, 0, "its drawn names are written once, on the pins");
+  const back = WaffleKiCadImport.readSheet(out.name, out.content).library.find(d => d.name === "MIX");
+  assert.deepEqual(back.symbol.shapes.filter(s => s.kicadPinName).map(s => s.text), ["B", "C"], "read back, the same names are drawn");
+  console.log("PASS KiCad sheet symbols show pin names and numbers as the Waffle sheet does");
+}

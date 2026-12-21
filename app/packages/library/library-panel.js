@@ -311,16 +311,6 @@ globalThis.WaffleLibrary = (() => {
     const shown = A.shownPinText(def);
     return shown.length || !(symbol?.shapes || []).some(s => s.pinArt && s.kind === "text") ? shown : null;
   }
-  const textMode = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : x?.alt == null ? null : x.alt ? 1 : 0;
-  // The stored text of pin p: at its tip, in its gate and view, each text used once (pins stacked at one
-  // tip, as Altium imports them, each keep their own): the one showing p's number, else one showing no number.
-  function pinTextFor(p, text, used) {
-    const m = textMode(p);
-    const at = text.filter(t => !used.has(t) && A.same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
-    const t = at.find(x => x.number === String(p.number)) || at.find(x => !x.number) || at[0];
-    if (t) used.add(t);
-    return t;
-  }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
   const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "displayMode", "swapGroup", "partSwapGroup", "partSwapSeq", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
   // def (the stored definition): the pin text it shows on the sheet sets each pin's hideName and
@@ -338,7 +328,7 @@ globalThis.WaffleLibrary = (() => {
       const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : undefined);
       const pin = {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
       if (text && !p.hidden) {
-        const t = pinTextFor(p, text, used), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
+        const t = A.pinTextFor(p, text, used), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
         const stored = {hideName: !!p.hideName, hideNumber: !!p.hideNumber};
         const hide = {hideName: pin.name ? !t?.name : stored.hideName, hideNumber: pin.number ? !t?.number : stored.hideNumber};
         delete pin.hideName; delete pin.hideNumber; delete pin.textPaint;
