@@ -11,7 +11,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
-| app/packages/bom/bom.js | shell | 1 | Bill of materials |
+| app/packages/bom/bom-ui.js | shell | 1 | Bill of materials |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part |
 | app/packages/calculations/calculation-sheet.js | shell | 1 | Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
