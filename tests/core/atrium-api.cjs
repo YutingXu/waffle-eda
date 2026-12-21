@@ -429,8 +429,9 @@ require("../support/async-suite.cjs")(async()=>{
     await Promise.resolve(core.call("slides.list")).catch(()=>{});
     assert.deepEqual(loads,["extension","extension"],"slides load their own source");
   }
-  // Each transaction keeps the project, draft and document it began on. Edits made meanwhile, its own
-  // overlapping or nested transactions included, do not invalidate it, and an empty one needs no edit permission.
+  // Each transaction keeps the project, draft and document it began on, and the design as it was then, give or take
+  // the script's own edits: its overlapping or nested transactions do not invalidate it, anyone else's edit does.
+  // An empty one needs no edit permission.
   {
     const h=API.headless(A.clone(base),{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}}});
     const tracks=h.project.documents.find(d=>d.id===board.id).items.filter(i=>i.kind==="track").map(i=>i.id);
@@ -444,6 +445,39 @@ require("../support/async-suite.cjs")(async()=>{
     });
     assert.deepEqual([outer.applied,outer.result],[1,1],"a nested transaction keeps the outer edit");
     assert.deepEqual(h.steps,["A","B","Inner","Outer"]);
+    // Another edit while the callback waits: the script's read is out of date, so nothing it wrote applies.
+    const widened=await h.api.transaction("Double",async tx=>{
+      const seen=h.api.items.get(tracks[4]).width;
+      await null;h.host.edit(()=>{h.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[4]).width=0.77;},"User");
+      tx.update(tracks[4],{width:seen*2});
+    });
+    assert.deepEqual(widened,{applied:0,stale:true,result:undefined},"an edit made underneath refuses the transaction");
+    assert.equal(h.api.items.get(tracks[4]).width,0.77);
+    // A sibling refused by a lock or by validation takes back only its own edit: the other still applies.
+    h.host.edit(()=>{h.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[5]).locked=true;},"Lock");
+    const project=h.project;
+    const siblings=await Promise.all([
+      h.api.transaction("Free",async tx=>{await null;await null;tx.move(tracks[6],1,0);}),
+      h.api.transaction("Locked",async tx=>{await null;tx.move(tracks[5],1,0);}),
+      h.api.transaction("Invalid",async tx=>{await null;tx.update(tracks[7],{kind:"via"});}).catch(e=>e.message)]);
+    assert.deepEqual(siblings.map(r=>r.applied??r.replace(/:.*/,"")),[1,0,"Operation 1 (update)"]);
+    assert.equal(siblings[1].blocked,true);
+    assert.equal(h.project,project,"a refused edit keeps the project object, as the editor does");
+    assert.deepEqual(h.steps.slice(-3),["User","Lock","Free"]);
+    // Transactions on a sheet wait for its transform with their own binding, so one does not refuse the other.
+    const place=globalThis.WaffleSchPlace,lazy=globalThis.WaffleLazy;
+    try {
+      delete globalThis.WaffleSchPlace;
+      globalThis.WaffleLazy={modules:()=>["WaffleSchPlace"],need:()=>new Promise(resolve=>setTimeout(()=>{globalThis.WaffleSchPlace=place;resolve();},5))};
+      const symbols=h.project.documents.find(d=>d.id===sheet.id).items.filter(i=>i.kind==="part").map(i=>i.id);
+      const moved=await Promise.all([
+        h.api.transaction("Sheet A",async tx=>{await null;tx.move(symbols[0],2.54,0);}),
+        h.api.transaction("Sheet B",async tx=>{await null;await null;tx.move(symbols[1],2.54,0);})]);
+      assert.deepEqual(moved.map(r=>r.applied),[4,3],"both wait for the sheet transform and apply");
+    } finally {
+      globalThis.WaffleSchPlace=place;
+      if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
+    }
     const ro=API.headless(A.clone(base),{extension:{id:"script",permissions:{"read:project":true}}});
     assert.deepEqual(await ro.api.transaction(()=>42),{applied:0,result:42},"a read-only script's empty transaction returns its result");
     assert.deepEqual((await S.runHeadless(base,"return api.transaction(tx => 42)",{write:false})).result,{applied:0,result:42});
@@ -456,6 +490,7 @@ require("../support/async-suite.cjs")(async()=>{
     assert.equal(h.call("transaction.commit",[...rename("Once"),token]).applied,1);
     for(const used of [token,"forged"])assert.deepEqual(h.call("transaction.commit",[...rename("Again"),used]),{applied:0,stale:true});
     assert.throws(()=>ro.call("transaction.commit",rename("Read-only")),/propose:edits or write:edits/);
+    assert.throws(()=>h.call("transaction.commit",{length:2}),/Transaction operations must be a list/,"a commit whose arguments are not a list");
     let current=true;
     const latched=API.headless(A.clone(base),{commandCurrent:()=>current});
     current=false;latched.api.documents.active();current=true;
@@ -466,8 +501,8 @@ require("../support/async-suite.cjs")(async()=>{
   // switch still does.
   {
     const inner=API.headless(A.clone(base),{});
-    let render=0,authored=0;
-    const host={...inner.host,revision:()=>render,authoredRevision:()=>authored,activeProjectId:()=>"session",projectEpoch:()=>1,
+    let render=0,authored=0,asked=0;
+    const host={...inner.host,revision:()=>render,authoredRevision:()=>authored,activeProjectId:()=>(asked++,"session"),projectEpoch:()=>1,
       capture:o=>WaffleProjectSession.capture(host,o),
       edit(fn,label){const done=inner.host.edit(fn,label);if(done!==false){render++;authored++;}return done;}};
     const api=API.create(host,{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}},approve:()=>true}).api;
@@ -500,6 +535,22 @@ require("../support/async-suite.cjs")(async()=>{
       api.transaction("After",async tx=>{await null;await null;inner.project.revision={id:"C",letter:"C"};tx.move(tracks[3],1,0);})]);
     assert.deepEqual(switched.map(r=>r.applied),[1,0],"only the transaction whose draft changed is refused");
     assert.deepEqual(inner.steps,["Move","Rename","Proposed edit","Rename again","Before"]);
+    const underneath=await api.transaction("Double",async tx=>{
+      const seen=api.items.get(tracks[4]).width;
+      await null;host.edit(()=>{inner.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[4]).width=0.77;},"User");
+      tx.update(tracks[4],{width:seen*2});
+    });
+    assert.deepEqual(underneath,{applied:0,stale:true,result:undefined},"an authored edit while the callback waits");
+    assert.equal(api.items.get(tracks[4]).width,0.77);
+    // Transactions left open hold one binding between them: a call does not walk them.
+    for(let n=0;n<100;n++)api.transaction(()=>new Promise(()=>{}));
+    await null;asked=0;api.documents.active();
+    assert.ok(asked<10,"a call after 100 open transactions asked the session "+asked+" times");
+    // Write permission taken away while the callback waits: revoked, as before the commit asked for it.
+    let epoch=0;const perms={"read:project":true,"write:edits":true};
+    const revocable=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>epoch}).api;
+    const revoked=await revocable.transaction("Move",async tx=>{await null;epoch++;delete perms["write:edits"];tx.move(tracks[5],1,0);});
+    assert.deepEqual(revoked,{applied:0,revoked:true,result:undefined});
   }
   // Security regressions: own fields only, no code-bearing proposals.
   {

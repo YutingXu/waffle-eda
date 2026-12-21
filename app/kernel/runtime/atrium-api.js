@@ -776,9 +776,17 @@ globalThis.WaffleAPI = (() => {
       checkDeadline();
       if (!current()) throw Error("The design changed while preparing the request.");
     }
-    function editRequest({mode, versioned = true} = {}) {
-      const current = capture({revision: versioned, document: true}), epoch = options.editEpoch?.();
-      return {mode, current, denied() {
+    // The design as this API's own edits left it. A transaction stays current across them (its own overlapping and
+    // nested transactions), not across anyone else's authored edit; a derived refill never counts.
+    let ownEdits = null, foreignAt = 0;
+    function ownSince() {
+      if (!ownEdits?.unchanged()) foreignAt = (ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})}).gen;
+      return ownEdits.gen;
+    }
+    const ownCurrent = since => since >= foreignAt && ownEdits.unchanged();
+    function editRequest({mode, current = capture()} = {}) {
+      const epoch = options.editEpoch?.();
+      return {mode, current, epoch, denied() {
         if (!editIsCurrent(current)) return {applied:0, stale:true};
         if (epoch !== options.editEpoch?.() || !allowed(E)) return {applied:0, revoked:true};
         if (options.alive && !options.alive()) return {applied:0, cancelled:true};
@@ -896,8 +904,11 @@ globalThis.WaffleAPI = (() => {
       const run = () => { fn(); ran = true; };
       // Earlier v1 hosts provide a monotonic revision plus amend, but no checkpoint token.
       const legacy = previous === true && typeof host.amend === "function";
+      const continuous = !ownEdits || ownEdits.unchanged();
       const result = legacy ? host.amend(run, label, touched, scope) : host.edit(run, label, touched, {...scope, previous});
       if (!ran || result === false) return false;
+      ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})};
+      if (!continuous) foreignAt = ownEdits.gen;
       if (group) {
         group.transactions = (group.transactions || 0) + 1;
         if (!legacy && !result?.amended) group.steps = (group.steps || 0) + 1;
@@ -997,7 +1008,7 @@ globalThis.WaffleAPI = (() => {
       };
       return then(decide, choice => host.afterWorkspaceGesture ? host.afterWorkspaceGesture(() => apply(choice)) : apply(choice));
     }
-    function commit(label, ops, select, mode) {
+    function commit(label, ops, select, mode, pending) {
       if (!Array.isArray(ops)) throw Error("Transaction operations must be a list.");
       const live = project(), docs = new Set(), ids = new Set(), named = new Set();
       for (const o of ops) {
@@ -1006,8 +1017,8 @@ globalThis.WaffleAPI = (() => {
       }
       // The sheet transform comes with a sheet, or with the first script that changes objects of one.
       if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id)))) {
-        const request = editRequest({mode});
-        return WaffleLazy.need("WaffleSchPlace").then(() => request.denied() || commit(label, ops, select, mode));
+        const request = pending || editRequest({mode});
+        return WaffleLazy.need("WaffleSchPlace").then(() => request.denied() || commit(label, ops, select, mode, request));
       }
       const work = {...live, library: [...live.library], documents: live.documents.map(d => {
         const target = named.has(d.id) || ids.size && d.items.some(i => ids.has(i.id));
@@ -1735,21 +1746,33 @@ globalThis.WaffleAPI = (() => {
       const perm = h[0];
       if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
     }
-    // Private facade messages: each transaction holds the project, draft and document it began on, by its own
-    // token. Edits made meanwhile, its own overlapping transactions included, do not invalidate it: its operations
-    // apply to the design as it is when it commits. Permission is checked at commit, so an empty transaction
-    // needs none. A transaction whose target changed is dropped, so an abandoned callback cannot pin an old project.
-    const transactions = new Map();
+    // Private facade messages: each transaction has its own token, bound to the project, draft and document it
+    // began on and to the design as it was then, give or take this API's own edits (ownSince). Permission is
+    // checked at commit, so an empty transaction needs none. The transactions begun on one binding share it: the
+    // first call that sees the binding gone drops them all, so an abandoned callback cannot pin an old project
+    // and a draft switched away and back does not revive them.
+    let open = null;
+    function transactionRequest() {
+      if (!open) open = {current: capture({revision: false, document: true}), tokens: new Map()};
+      const {current} = open, since = ownSince();
+      return editRequest({current: () => current() && ownCurrent(since)});
+    }
     function beginTransaction() {
       checkDeadline();
-      const token = A.id();
-      transactions.set(token, editRequest({versioned: false}));
+      const token = A.id(), request = transactionRequest();
+      open.tokens.set(token, request);
       return token;
     }
     function takeTransaction(token) {
-      const request = transactions.get(token);
-      transactions.delete(token);
+      const request = open?.tokens.get(token);
+      open?.tokens.delete(token);
       return request;
+    }
+    // A commit reports a permission taken away while it waited as revoked; one never granted gets the permission error.
+    function commitDenied(request, method) {
+      const denied = request.denied();
+      if (denied?.revoked && request.epoch === options.editEpoch?.()) assertAllowed(method);
+      return denied;
     }
     // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
     const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
@@ -1760,24 +1783,25 @@ globalThis.WaffleAPI = (() => {
       // A callback can read a second project or document, then switch back before commit.
       // Once another call observes the switch, the original token stays invalid.
       commandCurrent?.();
-      for (const [token, request] of transactions) if (!request.current()) transactions.delete(token);
+      if (open && !open.current()) open = null;
       if (method === "transaction.begin") return beginTransaction();
       if (method === "transaction.discard") return !!takeTransaction(args[0]);
       let transaction;
       if (method === "transaction.commit") {
         // A host's own commit without a token has no wait to bind: it begins where it commits.
-        transaction = args.length > 3 ? takeTransaction(args[3]) : editRequest({versioned: false});
+        const list = Array.isArray(args) ? args : [args];
+        transaction = list.length > 3 ? takeTransaction(list[3]) : transactionRequest();
         if (!transaction) return {applied: 0, stale: true};
-        args = args.slice(0, 3);
+        args = [...list.slice(0, 3), undefined, transaction];
       }
       const h = handlers[method];
       if (!h) throw Error("Unknown API method " + method + ".");
       checkDeadline();
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
-      assertAllowed(method);
-      const denied = transaction?.denied();
+      const denied = transaction && commitDenied(transaction, method);
       if (denied) return denied;
+      assertAllowed(method);
       // A script can wait before opening its first transaction. Its own edits
       // advance the edit counter, but must stay in the invoking session and draft.
       if (perm === E && stale) return {applied:0, stale:true};
@@ -1787,8 +1811,9 @@ globalThis.WaffleAPI = (() => {
       const folder = (reads || perm === E || activate) && !READS_ON_DEMAND.has(method) && folderOf(project());
       let value;
       if (folder && !folder.completeFor("extension")) {
-        const edit = perm === E && (transaction || editRequest());
+        const edit = perm === E && !transaction && editRequest();
         value = folder.requireClosure({purpose:"extension"}).then(() => {
+          if (transaction) return commitDenied(transaction, method) || run();
           assertAllowed(method);
           if (edit) return edit.denied() || run();
           checkRead(current, perm);
@@ -1829,6 +1854,11 @@ globalThis.WaffleAPI = (() => {
     let current = (options.documentId ? documentById(p, options.documentId) : p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
     // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object.
+    // Taking an edit back keeps the project object, as the editor's does, so work bound to the project stays bound.
+    function restore(before) {
+      for (const key of Object.keys(p)) delete p[key];
+      Object.assign(p, JSON.parse(before));
+    }
     function step(fn, done) {
       if (globalThis.WaffleRevisionRecord.blocked(p)) {
         host.info(globalThis.WaffleRevisionRecord.message(p));
@@ -1836,9 +1866,9 @@ globalThis.WaffleAPI = (() => {
       }
       const before = JSON.stringify(p), held = A.locks.held(p);
       A.locks.begin();
-      try { fn(); } catch (e) { p = JSON.parse(before); throw e; }
+      try { fn(); } catch (e) { restore(before); throw e; }
       const locked = A.locks.refused(A.locks.changes(held, p));
-      if (locked.length) { p = JSON.parse(before); host.info(A.locks.message(locked)); return false; }
+      if (locked.length) { restore(before); host.info(A.locks.message(locked)); return false; }
       rev++; done();
     }
     const host = {

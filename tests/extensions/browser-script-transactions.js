@@ -1,8 +1,8 @@
 "use strict";
 // Console scripts in the editor against a live copper refill: a derived change advances the render revision but not
 // the design, so neither a transaction nor a read that waits on its module goes stale. Overlapping transactions each
-// apply, a read-only script's empty transaction returns its result, and a project switch while a transaction waits
-// refuses it.
+// apply, and a sibling refused by a lock leaves the other one applying; a read-only script's empty transaction
+// returns its result. A user edit, an Undo or a project switch while a transaction waits refuses it.
 // Run: node tests/extensions/browser-script-transactions.js (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -24,15 +24,21 @@ module.exports = async function scriptTransactions(browser) {
       const id = name => h.projects().find(p => p.name === name).id;
       return {tracks: h.doc().items.filter(i => i.kind === "track").map(i => i.id), scripts: id("Scripts"), other: id("Other")};
     });
-    // Runs a console script. When it logs "refill", a live copper refill lands; when it logs "switch", the project
-    // `to` comes to the front.
+    // Runs a console script. When it logs "refill", a live copper refill lands; "widen <id>", the user sets that
+    // track's width to 0.77; "undo", the user undoes; "switch", the project `to` comes to the front.
     const run = (source, {write, to} = {}) => page.evaluate(async ({source, write, to}) => {
       const h = WaffleNavHost, before = {render: h.revision(), authored: h.authoredRevision()};
-      const step = text => text === "refill" ? h.derive(() => {}, {source: "pours"}) : text === "switch" && h.activateProject(to);
+      const steps = {
+        refill: () => h.derive(() => {}, {source: "pours"}),
+        widen: id => h.edit(() => { h.doc().items.find(i => i.id === id).width = 0.77; }, "Widen"),
+        undo: () => h.act("undo"),
+        switch: () => h.activateProject(to)};
+      const step = text => { const [what, id] = text.split(" "); steps[what]?.(id); };
       const r = await WaffleExtensions.runScript(source, {write, timeoutMs: 6000, onLog: (_, text) => step(text)});
       return {...r, render: h.revision() - before.render, authored: h.authoredRevision() - before.authored};
     }, {source, write, to});
     const x = id => page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).points[0][0], id);
+    const width = id => page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).width, id);
 
     const moved = await x(tracks[0]);
     let r = await run(`return api.transaction("Move", async tx => {
@@ -58,6 +64,32 @@ module.exports = async function scriptTransactions(browser) {
       })));`);
     assert.deepEqual(r.value.map(t => t.applied), [1, 1], "overlapping transactions both apply");
 
+    // The script doubles the width it read; the user sets 0.77 meanwhile.
+    r = await run(`const id = ${JSON.stringify(tracks[4])};
+      return api.transaction("Double", async tx => {
+        const seen = (await api.items.get(id)).width;
+        console.log("widen " + id);
+        await api.selection.get();
+        tx.update(id, {width: seen * 2});
+      });`);
+    assert.deepEqual(r.value, {applied: 0, stale: true, result: undefined}, "a user edit while the callback waits refuses the transaction");
+    assert.equal(await width(tracks[4]), 0.77);
+    r = await run(`return api.transaction("After undo", async tx => {
+      console.log("undo");
+      await api.selection.get();
+      tx.move(${JSON.stringify(tracks[4])}, 1, 0);
+    });`);
+    assert.deepEqual(r.value, {applied: 0, stale: true, result: undefined}, "an Undo while the callback waits refuses the transaction");
+    assert.notEqual(await width(tracks[4]), 0.77, "the Undo took the width back");
+
+    await page.evaluate(id => WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === id).locked = true; }, "Lock"), tracks[5]);
+    const free = await x(tracks[6]);
+    r = await run(`return Promise.all([
+      api.transaction("Free", async tx => { for (let i = 0; i < 3; i++) await api.selection.get(); tx.move(${JSON.stringify(tracks[6])}, 1, 0); }),
+      api.transaction("Locked", async tx => { await api.selection.get(); tx.move(${JSON.stringify(tracks[5])}, 1, 0); })]);`);
+    assert.deepEqual(r.value.map(t => [t.applied, !!t.blocked]), [[1, false], [0, true]], "a sibling refused by a lock leaves the other applying");
+    assert.equal(await x(tracks[6]), free + 1);
+
     r = await run("return api.transaction(tx => 42)", {write: false});
     assert.deepEqual(r.value, {applied: 0, result: 42}, "a read-only script's empty transaction returns its result");
 
@@ -74,7 +106,7 @@ module.exports = async function scriptTransactions(browser) {
   } finally {
     await page.close();
   }
-  console.log("PASS script transactions survive a copper refill and overlap; a project switch underneath refuses them");
+  console.log("PASS script transactions survive a copper refill and overlap; a user edit, an Undo or a project switch underneath refuses them");
 };
 
 if (require.main === module)
