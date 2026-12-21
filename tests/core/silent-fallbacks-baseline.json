@@ -675,7 +675,7 @@
   "shell/project-io-staging/release-ui.js|.catch": 1,
   "shell/project-io-staging/release-ui.js|catch": 17,
   "shell/project-io-staging/release-ui.js|dependency": 14,
-  "shell/project-io-staging/release.js|catch": 15,
+  "shell/project-io-staging/release.js|catch": 14,
   "shell/project-io-staging/save-cache.js|dependency": 1,
   "shell/project-io-staging/window-commands-ui.js|catch": 1,
   "shell/project-io-staging/window-commands-ui.js|dependency": 3,
