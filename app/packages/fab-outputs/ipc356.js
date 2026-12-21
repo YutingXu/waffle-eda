@@ -992,24 +992,24 @@ globalThis.WaffleIPC356 = (() => {
   }
 
   // ---------------------------------------------------------------- editor direct action
-  let host = null;
-  async function exportAction() {
-    if (!host) return;
+  async function exportAction(host) {
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     try {
-      const p = host.project(), d = host.doc?.(), revision = host.revision?.();
+      const p = host.project(), d = host.doc?.();
       const doc = d?.kind === "pcb" ? d : p?.documents?.find(x => x.kind === "pcb");
       if (!doc) { host.info("Open a board layout first."); return; }
       const FO = F();
       let file, stats, exportWarnings = [];
       if (globalThis.WaffleTranslatorClient || globalThis.WaffleLazy) {
         const client = globalThis.WaffleTranslatorClient || await globalThis.WaffleLazy.need("WaffleTranslatorClient");
+        if (!current()) return;
         const r = await client.export("ipc356", p, {
           documentId: doc.id,
           date: new Date().toISOString(),
           fileStem: FO.defaultStem(p, doc),
           provenance: globalThis.WaffleImportReports?.provenance()
         });
-        if (host.project() !== p || revision !== host.revision?.()) throw Error("The project changed. Export the IPC-D-356 netlist again.");
+        if (!current() || !p.documents.includes(doc)) return;
         file = r.files[0];
         stats = r.details.stats;
         exportWarnings = [...new Set([...(r.details.warnings || []), ...(r.details.check?.warnings || [])])];
@@ -1021,16 +1021,15 @@ globalThis.WaffleIPC356 = (() => {
         stats = r.stats;
         exportWarnings = [...new Set([...(r.warnings || []), ...c.warnings])];
       }
-      if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false) return;
+      if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false || !current()) return;
       const warnNote = exportWarnings.length
         ? " " + exportWarnings.length + " warning" + (exportWarnings.length === 1 ? "" : "s") + ": " + exportWarnings[0]
         : "";
       host.info("Exported " + file.name + " (" + stats.records + " test points, " + stats.nets + " nets)." + warnNote);
-    } catch (e) { host.info(e.message); }
+    } catch (e) { if (current()) host.info(e.message); }
   }
   function attach(h) {
-    host = h;
-    h.registerAction("export-ipc356", exportAction);
+    h.registerAction("export-ipc356", () => exportAction(h));
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 

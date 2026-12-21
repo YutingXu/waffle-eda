@@ -8,7 +8,7 @@ if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require
 // Stored on the board (format 1.3, optional; app/compat.js): doc.mcad =
 //   {version: 1,
 //    ids:      {atriumKey: {s: systemScope, n: number}}   objects MCAD created, keyed to the Waffle object
-//    baseline: {seq, at, objects: {key: hash}, versions: {key: n}}   the last baseline or change set sent
+//    baseline: {seq, at, variant, objects: {key: hash}, versions: {key: n}}   the last baseline or change set sent
 //    inbox:    [proposal]                                 incoming proposals and their decisions
 //    received: [{batch, file, kind, source, at, count}]   incoming files (one row each)
 //    constraints: {maxHeightTop, maxHeightBottom}         mechanical constraints sent with the baseline
@@ -44,7 +44,7 @@ globalThis.WaffleMCAD = (() => {
   function validate(m, invalid = () => { throw Error("Invalid MCAD data on the board."); }) {
     if (!obj(m) || m.version !== VERSION) invalid();
     if (m.ids != null && (!obj(m.ids) || Object.keys(m.ids).length > MAX_IDS || !Object.values(m.ids).every(v => obj(v) && typeof v.s === "string" && typeof v.n === "string"))) invalid();
-    if (m.baseline != null && (!obj(m.baseline) || !obj(m.baseline.objects) || !Number.isInteger(m.baseline.seq))) invalid();
+    if (m.baseline != null && (!obj(m.baseline) || !obj(m.baseline.objects) || !Number.isInteger(m.baseline.seq) || (m.baseline.variant != null && typeof m.baseline.variant !== "string"))) invalid();
     if (m.inbox != null && (!Array.isArray(m.inbox) || m.inbox.length > MAX_INBOX || !m.inbox.every(p => obj(p) && typeof p.id === "string" && KINDS.includes(p.kind)))) invalid();
     if (m.received != null && (!Array.isArray(m.received) || m.received.length > 1000)) invalid();
     if (m.enclosure != null && (!obj(m.enclosure) || typeof m.enclosure.name !== "string")) invalid();
@@ -136,10 +136,42 @@ globalThis.WaffleMCAD = (() => {
     return {outline: points(shape ? B.flattenContour(shape.contour, .005) : doc.outline || []),
       cutouts: cutoutContours.map(c => points(B.flattenContour(c, .005))), contour: shape?.contour || null, cutoutContours};
   }
+  // Interpret legacy baselines as base only when their recorded population permits it.
+  // A recorded ID must never fall back to another variant with that name.
+  function checkVariant(base, variant) {
+    if (base && (base.variant ?? null) !== variant)
+      throw Error("The assembly variant differs from the IDX baseline. Export a new baseline first.");
+  }
+  function baselineOptions(project, doc, opts = {}) {
+    const base = peek(doc)?.baseline;
+    if (!base) return opts;
+    const id = base.variant ?? null, V = A().variants;
+    if (id !== null && !V.find(project, {id}))
+      throw Error("The IDX baseline's assembly variant was removed. Export a new baseline.");
+    if (project.variantApplied !== undefined) checkVariant(base, project.variantApplied?.id ?? null);
+    if (opts.variant !== undefined)
+      checkVariant(base, opts.variant === null || opts.variant === "" ? null : V.find(project, opts.variant)?.id);
+    return {...opts, variant: id};
+  }
+  const variantOf = (project, requested) => (project.variantApplied ?? A().variants.current(project, requested))?.id ?? null;
   // opts.pinHoles: also every plated footprint hole (default: free holes and non-plated footprint holes only).
   function snapshot(project, doc, opts = {}) {
+    pcbOf(project, doc);
+    const variant = variantOf(project, opts.variant);
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const datum = G.WaffleGeometryMaterial.datum(doc, defs);
+    const include = G.WaffleVariants?.includer(project, variant, defs);
+    // The writer and baseline compare the same outline. Build it lazily once
+    // per package and mirror orientation, even for a board with many placements.
+    const bodies = new Map();
+    function packageBody(part) {
+      const face = part.def + (part.mirror ? "|mirrored" : "|normal");
+      if (!bodies.has(face)) {
+        const outline = G.WaffleIDX.footprintOutline({defs}, part);
+        bodies.set(face, {outline, hash: digest(outline)});
+      }
+      return bodies.get(face);
+    }
     const shape = outlineOf(doc);
     const m = peek(doc) || {};
     const board = {key: "board", name: String(doc.name || project.name || "Board"), thickness: r4(datum.nominal), ...shape,
@@ -149,9 +181,14 @@ globalThis.WaffleMCAD = (() => {
       if (i.kind === "part") {
         const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, doc, i);
         if (!def?.footprint) continue;
-        parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(i.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
-          side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(i, def, project, defs), package: String(def.footprint.name || def.name || def.id), def: def.id,
-          model: modelName(i, def), locked: i.locked === true, ...(i.mirror === true && {mirror: true})});
+        if (!include || include(i, def)) {
+          const {altDef: alt, item: modelItem} = G.WaffleSTEP?.modelPart(project, doc, i, defs, variant) || {item: i};
+          const body = alt ? G.WafflePCBAppearance.readDefinition(defs, alt.id, doc, i) : def;
+          parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(modelItem.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
+            side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(modelItem, body, project, defs), package: String(body.footprint?.name || body.name || body.id), def: body.id,
+            get body() { return packageBody(this); }, model: modelName(modelItem, body), locked: i.locked === true, ...(i.mirror === true && {mirror: true})});
+        }
+        // Assembly variants never change the board's drilled holes.
         // Footprints repeat pad numbers (shield tabs, mounting holes): the second hole of a number is "<part>/<number>#2".
         const repeats = new Map();
         for (const p of def.footprint.pads || []) {
@@ -177,7 +214,7 @@ globalThis.WaffleMCAD = (() => {
     }
     for (const b of doc.stackup?.bends || []) if (b && Array.isArray(b.a) && Array.isArray(b.b))
       bends.push({key: "bend:" + b.id, id: b.id, name: String(b.name || b.id), a: b.a.map(r4), b: b.b.map(r4), width: r4(+b.width || 0), angle: r4(+b.angle || 0), radius: r4(+b.radius || 0)});
-    const snap = {board, parts, holes, keepouts, bends, index: new Map()};
+    const snap = {board, parts, holes, keepouts, bends, variant, index: new Map()};
     snap.index.set("board", board);
     for (const list of [parts, holes, keepouts, bends]) for (const o of list) snap.index.set(o.key, o);
     return snap;
@@ -191,27 +228,41 @@ globalThis.WaffleMCAD = (() => {
   // A stable 32-bit FNV-1a digest of what MCAD cares about for one object.
   function hashOf(o) {
     const pick = o.key === "board" ? {o: o.outline, c: o.cutouts, t: o.thickness, k: o.constraints}
-      : o.ref != null ? {x: o.x, y: o.y, a: o.angle, s: o.side, h: o.height, m: o.model, l: o.locked, p: o.package, r: o.mirror}
+      : o.ref != null ? {x: o.x, y: o.y, a: o.angle, s: o.side, h: o.height, m: o.model, l: o.locked, p: o.package, r: o.mirror,
+        def: o.def, outline: o.body.hash, ref: o.ref, value: o.value}
       : o.points ? {p: o.points, k: o.kind, z: [o.z0, o.z1], l: o.layer}
       : o.d != null ? {x: o.x, y: o.y, d: o.d, p: o.plated, s: o.slot}
       : {a: o.a, b: o.b, w: o.width, g: o.angle, r: o.radius};
-    const s = JSON.stringify(pick);
+    return digest(pick);
+  }
+  function digest(value) {
+    const s = JSON.stringify(value);
     let h = 0x811c9dc5;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
     return (h >>> 0).toString(16).padStart(8, "0");
   }
   function hashes(snap) { const out = {}; for (const [k, o] of snap.index) out[k] = hashOf(o); return out; }
+  function checkBaseline(doc, base, snap) {
+    checkVariant(base, snap.variant);
+    // Older exporters included unfitted parts. Reinterpreting that as a deletion
+    // would ask MCAD to remove a component that is still present on this board.
+    if (base && base.variant === undefined && doc.items.some(i =>
+      i.kind === "part" && Object.hasOwn(base.objects, i.id) && !snap.index.has(i.id)))
+      throw Error("The legacy IDX baseline includes components now omitted from the assembly. Export a new baseline first.");
+  }
   // Record what was sent (a baseline, or a change set on top of it). Versions count changes per object.
   function recordSent(doc, snap, o = {}) {
     const m = store(doc), prev = m.baseline, now = hashes(snap), versions = {...(o.reset ? {} : prev?.versions || {})};
+    if (!o.reset) checkBaseline(doc, prev, snap);
     for (const [k, h] of Object.entries(now)) if (!o.reset && prev?.objects?.[k] != null && prev.objects[k] !== h) versions[k] = (versions[k] || 1) + 1;
-    m.baseline = {seq: o.reset ? 1 : (prev?.seq || 0) + 1, at: o.at || "", objects: now, versions};
+    m.baseline = {variant: snap.variant, seq: o.reset ? 1 : (prev?.seq || 0) + 1, at: o.at || "", objects: now, versions};
     return m.baseline;
   }
   // Objects added, changed or removed since the recorded baseline.
   function changesSince(doc, snap) {
     const base = peek(doc)?.baseline;
     if (!base) return null;
+    checkBaseline(doc, base, snap);
     const now = hashes(snap), out = {added: [], changed: [], removed: []};
     for (const [k, h] of Object.entries(now)) { if (base.objects[k] == null) out.added.push(k); else if (base.objects[k] !== h) out.changed.push(k); }
     for (const k of Object.keys(base.objects)) if (now[k] == null) out.removed.push(k);
@@ -237,6 +288,7 @@ globalThis.WaffleMCAD = (() => {
   // Each design object carries ident {scope, number} (or null) and, for parts, ref.
   function compare(project, doc, design, opts = {}) {
     opts = {...(design.compare || {}), ...opts};
+    if (design.source === "idx") opts = baselineOptions(project, doc, opts);
     // tolerance: how far apart two objects may be and still be one; precision: the smallest change the design
     // can state (a section through single-precision STEP triangles, rounded to 0.1 um, then fitted, is good to about 1 um).
     const snap = snapshot(project, doc, opts), out = [], tol = opts.tolerance ?? 0.01, same = Math.max(EPS, opts.precision ?? 0);
@@ -261,7 +313,7 @@ globalThis.WaffleMCAD = (() => {
       if (!moved && !turned && !flipped) continue;
       const what = [moved && "moved", turned && "rotated", flipped && "flipped to " + c.side].filter(Boolean).join(", ");
       add("place", key, c.ident, cur.ref + " " + what + (cur.locked ? " (locked in Waffle)" : ""),
-        {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle: norm(c.angle), side: c.side || "Top"}, {ref: cur.ref});
+        {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle: norm(c.angle), side: c.side || "Top"}, {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"})});
     }
     // IDF 3.0 carries a slotted hole as a board cutout, and a STEP section reads a hole wider than 6.5 mm as one:
     // a cutout on a hole's outline is that hole, and any new or edited stadium cutout (not matching an existing
@@ -375,7 +427,7 @@ globalThis.WaffleMCAD = (() => {
   // ---------------------------------------------------------------- inbox
   // Store a received design's proposals (call inside edit()). meta: {file, at, source}.
   function receive(project, doc, design, meta = {}) {
-    const m = store(doc), list = compare(project, doc, design, meta);
+    const list = compare(project, doc, design, meta), m = store(doc);
     m.inbox ||= []; m.received ||= [];
     const batch = "b" + (m.received.reduce((n, r) => Math.max(n, +String(r.batch).slice(1) || 0), 0) + 1);
     let n = m.inbox.reduce((k, p) => Math.max(k, +String(p.id).replace(/^\D+/, "") || 0), 0);
@@ -401,14 +453,23 @@ globalThis.WaffleMCAD = (() => {
     if (!B) { doc.outline = after.outline.map(p => [p[0], p[1]]); return; }
     const contour = after.contour && after.contour.length ? after.contour : B.polySegments(after.outline, true, {fitArcs: true});
     const cutouts = after.cutoutContours && after.cutoutContours.length === (after.cutouts || []).length ? after.cutoutContours : (after.cutouts || []).map(c => B.polySegments(c, true, {fitArcs: true}));
-    B.apply(doc, B.orient ? {contour, cutouts} : {contour, cutouts}, "mcad");
+    B.apply(doc, {contour, cutouts}, "mcad");
   }
   function apply(project, doc, p) {
+    if (!p.id) pcbOf(project, doc);
+    else if (pendingProposal(project, doc, p.id) !== p) throw Error("This MCAD proposal does not belong to this board.");
+    return applyProposal(project, doc, p);
+  }
+  function applyProposal(project, doc, p) {
     const item = id => doc.items.find(i => i.id === id);
     switch (p.kind) {
       case "place": {
         const part = item(p.key);
-        if (!part) throw Error("The component " + (p.ref || p.key) + " is no longer on the board.");
+        if (part?.kind !== "part") throw Error("The component " + (p.ref || p.key) + " is no longer on the board.");
+        // A pending move can outlive its baseline, or the fitted state can change in place.
+        const variant = variantOf(project, p.source === "idx" ? baselineOptions(project, doc).variant : undefined);
+        if (variant !== (p.variant ?? null) || (G.WaffleVariants && !G.WaffleVariants.includer(project, variant)(part)))
+          throw Error("This placement no longer matches the assembly variant. Import the MCAD changes again.");
         const a = p.after, side = part.layer === "Bottom" ? "Bottom" : "Top", flipped = a.side !== side;
         let library = [];
         if (flipped) {
@@ -492,45 +553,57 @@ globalThis.WaffleMCAD = (() => {
       default: throw Error("Unknown MCAD proposal " + p.kind + ".");
     }
   }
-  // Accepting brings the board to MCAD's state for that object, so it is not sent back as a change.
-  function settleBaseline(project, doc, p) {
-    const base = peek(doc)?.baseline;
-    if (!base) return;
-    const snap = snapshot(project, doc), key = p.created || p.key;
-    const o = key && snap.index.get(key);
-    if (o) base.objects[key] = hashOf(o); else if (key) delete base.objects[key];
+  function pendingProposal(project, doc, id) {
+    pcbOf(project, doc);
+    const p = find(doc, id);
+    if (!p) throw Error("MCAD proposal " + id + " does not belong to this board.");
+    if (p.status !== "pending") throw Error("This proposal was already " + p.status + ".");
+    return p;
   }
   function accept(project, doc, id) {
-    const p = find(doc, id);
-    if (!p) throw Error("No MCAD proposal " + id + ".");
-    if (p.status !== "pending") throw Error("This proposal was already " + p.status + ".");
+    const p = pendingProposal(project, doc, id);
     const locked = doc.items.find(i => i.id === String(p.key).split("/")[0] && Waffle.locks.is(i));
     if (locked) throw Error(Waffle.locks.message([locked]));
-    const r = apply(project, doc, p);
+    // A move shares a hash with the package and height, an outline with the
+    // board constraints. Advance only a clean IDX object, so local changes
+    // still go out with the next change set. Other imports never settle IDX.
+    const base = p.source === "idx" && peek(doc)?.baseline;
+    const opts = base && baselineOptions(project, doc);
+    const prior = base && p.key && base.objects[p.key];
+    const before = prior && snapshot(project, doc, opts).index.get(p.key);
+    const dirty = before && hashOf(before) !== prior;
+    const r = applyProposal(project, doc, p);
     p.status = "accepted";
-    settleBaseline(project, doc, p);
+    if (dirty) {
+      // The old hash is no longer MCAD's state either. Force one resend even
+      // if the user restores the original placement before the next export.
+      base.objects[p.key] = "pending";
+    } else if (base && (p.created || before)) {
+      const key = p.created || p.key, after = snapshot(project, doc, opts).index.get(key);
+      if (after) base.objects[key] = hashOf(after);
+      else delete base.objects[key];
+    }
     return r;
   }
   function reject(project, doc, id, comment) {
-    const p = find(doc, id);
-    if (!p) throw Error("No MCAD proposal " + id + ".");
-    if (p.status !== "pending") throw Error("This proposal was already " + p.status + ".");
+    const p = pendingProposal(project, doc, id);
     p.status = "rejected";
     if (comment) p.comment = String(comment).slice(0, 500);
     return {};
   }
   // A copy of the project with the given proposals applied (preview, diff view). Failures are skipped.
   function preview(project, doc, ids) {
-    const copy = JSON.parse(JSON.stringify(project)), d = copy.documents.find(x => x.id === doc.id);
+    pcbOf(project, doc);
+    const copy = JSON.parse(JSON.stringify(project)), d = pcbOf(copy, doc.id);
     const want = new Set(ids || pending(doc).map(p => p.id)), errors = [];
-    for (const p of (d.mcad?.inbox || [])) if (want.has(p.id) && p.status === "pending") { try { apply(copy, d, p); p.status = "accepted"; } catch (e) { errors.push(p.id + ": " + e.message); } }
+    for (const p of (d.mcad?.inbox || [])) if (want.has(p.id) && p.status === "pending") { try { applyProposal(copy, d, p); p.status = "accepted"; } catch (e) { errors.push(p.id + ": " + e.message); } }
     return {project: copy, doc: d, errors};
   }
-  function status(project, doc) {
+  function status(project, doc, opts) {
     const m = peek(doc) || {}, inbox = m.inbox || [], by = {};
     for (const p of inbox) by[p.status] = (by[p.status] || 0) + 1;
-    const snap = snapshot(project, doc), ch = changesSince(doc, snap);
-    return {document_id: doc.id, baseline: m.baseline ? {sequence: m.baseline.seq, at: m.baseline.at, objects: Object.keys(m.baseline.objects).length} : null,
+    const snap = snapshot(project, doc, baselineOptions(project, doc, opts)), ch = changesSince(doc, snap);
+    return {document_id: doc.id, baseline: m.baseline ? {variant: snap.variant, sequence: m.baseline.seq, at: m.baseline.at, objects: Object.keys(m.baseline.objects).length} : null,
       changes_since_baseline: ch ? {added: ch.added.length, changed: ch.changed.length, removed: ch.removed.length} : null,
       inbox: {pending: by.pending || 0, accepted: by.accepted || 0, rejected: by.rejected || 0, info: by.info || 0},
       mapped_ids: Object.keys(m.ids || {}).length, received: (m.received || []).length,
@@ -538,8 +611,8 @@ globalThis.WaffleMCAD = (() => {
       board: {parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length, thickness: snap.board.thickness}};
   }
   const pcbOf = (project, id) => {
-    const d = (project.documents || []).find(x => id != null ? x.id === id || x.name === id : x.kind === "pcb");
-    if (!d || d.kind !== "pcb") throw Error("Choose a PCB layout.");
+    const d = id == null ? project.documents.find(x => x.kind === "pcb") : A().findDocument(project, id, "pcb");
+    if (!d) throw Error("Choose a PCB layout.");
     return d;
   };
 
@@ -549,6 +622,6 @@ globalThis.WaffleMCAD = (() => {
     return WaffleGeometryCurves.project([{kind: "arc", center, radius, start: -start, sweep: -sweep}],
       0.005 * Math.min(1, radius / 0.01), {minSegments, maxSegments, maxStep: 360});
   }
-  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, validate, store, peek, identOf, keyOf, remember, snapshot, exportSnapshot, hashOf, hashes, recordSent, changesSince,
+  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, validate, store, peek, identOf, keyOf, remember, snapshot, baselineOptions, exportSnapshot, hashOf, hashes, recordSent, changesSince,
     compare, receive, find, pending, apply, accept, reject, preview, status, pcbOf, samePoly, keepoutOf, norm, r4});
 })();

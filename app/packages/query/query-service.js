@@ -40,7 +40,7 @@ globalThis.WaffleQueryService = (() => {
         return failure("stale","The design snapshot changed.");
       return null;
     }
-    return {...options, revision, check, definitions:() => defs ??= new Map((project.library || []).map(d => [d.id,d]))};
+    return {...options, revision, check, population:{}, definitions:() => defs ??= new Map((project.library || []).map(d => [d.id,d]))};
   }
   function scoped(input, options) {
     const bad = options.check();
@@ -130,8 +130,8 @@ globalThis.WaffleQueryService = (() => {
     const {project,authority,revision} = options, store = options.store ?? G.WaffleUndoStore;
     const {instanceId,occurrence} = selected;
     const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,
-      defs:authority ? undefined : options.definitions()});
-    if (revision == null || authority && stamp(authority) == null) return make();
+      population:options.population,bomDnp:options.bomDnp,defs:authority ? undefined : options.definitions()});
+    if (options.bomDnp || revision == null || authority && stamp(authority) == null) return make();
     let documents = contexts.get(project);
     if (!documents) contexts.set(project,documents = new WeakMap());
     let entries = documents.get(doc);

@@ -1,9 +1,10 @@
 "use strict";
 const assert=require("node:assert/strict");
+require("../../app/kernel/model/model.js");
 require("../../app/packages/fab-outputs/notebook-output.js");
 const O=WaffleNotebookOutput;
 const simple={id:"plain",kind:"schematic",items:[{kind:"textframe",text:"$19.99"}]};
-const rich={id:"notes",kind:"schematic",items:[{kind:"textframe",richText:{blocks:[{runs:[{type:"text",text:"See R1"}]}]}}]};
+const rich={id:"notes",name:"Instructions",kind:"schematic",items:[{kind:"textframe",richText:{blocks:[{runs:[{type:"text",text:"See R1"}]}]}}]};
 const math={id:"eq",kind:"schematic",items:[{kind:"textframe",math:true,text:"x"}]};
 const p={documents:[simple,rich,math]};
 assert.deepEqual(O.roots(p,["plain"]),[]);assert.deepEqual(O.roots(p,[]),[]);
@@ -12,6 +13,7 @@ assert.deepEqual(O.roots(p,["eq"]),["math"]);
 rich.items[0].richText.blocks[0].runs.push({type:"math",tex:"x^2"});
 assert.deepEqual(O.roots(p,["notes"]),["math","rich-text"]);assert.deepEqual(O.roots(p),["math","rich-text"]);
 assert.deepEqual(O.foreign(p,{documentId:"plain"}),[]);
+assert.deepEqual(O.foreign(p,{documentId:"INSTRUCTIONS"}),["math","notebook"]);
 assert.deepEqual(O.foreign(p,{scope:"project",documentId:"plain"}),["math","notebook"]);
 for (const kind of ["widget","calculation","sticky","callout"]) {
   const annotated={documents:[{...simple,items:[{kind:"textframe",[kind]:{}}]}]};

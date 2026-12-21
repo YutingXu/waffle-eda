@@ -1,5 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
+require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");
 const A=Waffle,B=WaffleBOM;
 
@@ -128,6 +129,25 @@ p2.documents[1].items.find(i=>i.ref==="J1").def="fp-alt";
 p2.documents[1].items.push({...A.clone(p2.documents[1].items.find(i=>i.ref==="C1")),id:"b-C9",ref:"C9",link:"link-C9"});
 assert.deepEqual(B.collect(p2).mismatches.map(m=>[m.ref,m.kind,m.schematic,m.board]),
   [["C9","board-only","","10 nF"],["J1","footprint","PinHeader_1×03_2.54mm","Conn_Alt"],["R2","comment","220 Ω","100 Ω"]]);
+// Omission retains the populated-board default. Explicit selectors never redirect to it.
+{
+  const q = WaffleParts.example(), [sheet, populated] = q.documents, empty = A.sheet("pcb", populated.id);
+  q.documents.unshift(empty);
+  const collect = board => B.collect(q, {source:"pcb", board});
+  assert.equal(collect().board.id, populated.id);
+  assert.equal(collect(populated.id).board.id, populated.id, "an ID beats a matching name");
+  assert.equal(collect(empty.id).parts.length, 0);
+  assert.throws(() => collect("removed"), /has no board/);
+  empty.name = sheet.id;
+  assert.throws(() => collect(sheet.id), /has no board/, "wrong-kind IDs are not names");
+  empty.name = "Control";
+  assert.equal(collect("CONTROL").board.id, empty.id);
+  populated.name = "control";
+  assert.equal(collect("control").board.id, populated.id, "exact spelling wins");
+  assert.throws(() => collect("CONTROL"), /ambiguous/i);
+  populated.name = empty.name;
+  assert.throws(() => collect("Control"), /ambiguous/i);
+}
 // A second board implementing its own sheet: each board is compared with the sheets it implements
 // (board.sync.scope, Waffle.boardSheets), so neither lists the other's parts as schematic-only.
 {

@@ -17,7 +17,6 @@
   "packages/datasheets/datasheet-reader.js|WaffleButter": 2,
   "packages/datasheets/datasheet-reader.js|WaffleButterEditor": 2,
   "packages/datasheets/datasheets.js|WaffleButterEditor": 2,
-  "packages/dfm-dfa/dfm.js|WafflePanel": 1,
   "packages/drc/drc-certs.js|WaffleRules": 1,
   "packages/drc/drc-markers.js|WaffleDRCView": 1,
   "packages/drc/drc-online.js|WaffleDRCPours": 1,

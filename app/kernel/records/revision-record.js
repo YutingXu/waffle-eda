@@ -120,5 +120,14 @@ globalThis.WaffleRevisionRecord = (() => {
     return p;
   }
 
-  return Object.freeze({LIMIT, STATUS, working, workingCopies, list, find, isOpen, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  // Folder projects load snapshots on demand. Output jobs need the working
+  // revision and descriptors regardless of which packs have been read.
+  const snapshotData = Object.freeze(["revisionStore", "revisionAssets", "revisionsUnavailable"]);
+  function withoutSnapshotData(project) {
+    const image = {...project};
+    for (const field of snapshotData) delete image[field];
+    return image;
+  }
+
+  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isOpen, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

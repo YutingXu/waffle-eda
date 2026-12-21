@@ -655,8 +655,9 @@ globalThis.WaffleCommandsHeadless = (() => {
         if (other === doc) continue;
         if (other.kind === "schematic" && other.items.some(i => i.kind === "sheetsymbol" && A().childSheet(p, other, i)?.id === doc.id))
           fail("Cannot delete " + doc.name + ": referenced by a sheet symbol on " + other.name + ".");
-        if ((other.kind === "panel" && other.panel?.board === doc.id) ||
-            (other.kind === "drawing" && other.drawing?.board === doc.id))
+        if (doc.kind !== "pcb") continue;
+        if ((other.kind === "panel" && need("WafflePanel", "packages/panelize/panel.js").sourceBoards(p, other, {allowIncomplete:true}).includes(doc)) ||
+            (other.kind === "drawing" && need("WaffleDrawing", "packages/drawings/drawing.js").referencesBoard(p, other, doc)))
           fail("Cannot delete " + doc.name + ": referenced by " + other.kind + " " + other.name + ".");
       }
       p.documents = p.documents.filter(d => d !== doc);

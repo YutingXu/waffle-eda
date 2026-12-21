@@ -15,6 +15,7 @@ const presetRules = () => { const r = WaffleRules.create(); r.list.find(x => x.t
 const board = (items, extra = {}) => ({id: "b", kind: "pcb", name: "DFM", items, outline: rect(0, 0, 50, 40), grid: .25, notes: [], rules: presetRules(), ...extra});
 const track = (id, points, net = "A", width = .25, layer = "Top") => ({id, kind: "track", points, width, layer, net});
 const via = (id, x, y, diameter = .6, drill = .3, net = "A") => ({id, kind: "via", x, y, diameter, drill, layer: "Multi", net});
+const closeVias = () => [via("v1", 10, 10), via("v2", 10.65, 10, .6, .3, "B")].map(v => ({...v, maskExpansion: 0}));
 const smd = (id, x, y, w = 1, h = 1, net = "A") => ({id, kind: "pad", number: "1", x, y, w, h, shape: "rect", layer: "Top", net});
 const tht = (id, x, y, w, drill, net = "A", plated = true) => ({id, kind: "pad", number: "1", x, y, w, h: w, shape: "round", layer: "Multi", drill, net, plated});
 const run = (items, check, extra, o = {}) => D.run(board(items, extra), new Map(), L, {checks: [check], ...o}).issues.filter(i => i.check === check);
@@ -93,7 +94,7 @@ pair("maskWeb", [smd("p1", 10, 10), {...smd("p2", 11.05, 10), net: "B"}], [smd("
 //    a via with no tent flag is covered as the Gerber export covers it, unless the output settings or a
 //    mask rule open it; each finding names what decided the opening.
 {
-  const near=[via("v1",10,10),via("v2",10.65,10,.6,.3,"B")].map(v=>({...v,maskExpansion:0})), sides=found=>found.map(issue=>issue.maskSide).sort();
+  const near=closeVias(), sides=found=>found.map(issue=>issue.maskSide).sort();
   assert.deepEqual(run(near,"maskWeb"),[],"the export's default tents both vias");
   const exported=run(near,"maskWeb",{},{maskPolicies:[{...WaffleMaskOpenings.DEFAULTS,tentVias:false}]});
   assert.deepEqual(sides(exported),["bottom","top"],"output settings that open vias");
@@ -188,6 +189,9 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
     const i = at(bottom, scored, limits);
     assert.equal(i.length, 1); assert.equal(i[0].level, "error"); assert.match(i[0].text, /0\.3 mm from the V-score line/);
   }
+  const incomplete = {rows: 1, cols: 2, separation: "vscore", board: "missing", cells: {"0,1": {board: "dfm"}}};
+  assert.equal(at(bottom, incomplete).length, 1, "a cell named by case-insensitive board name remains checkable beside a missing board");
+  assert.deepEqual(at(bottom, {...incomplete, board: bottom.id, cells: {"0,0": {skip: true}, "0,1": {board: "missing"}}}), [], "unused default");
   // Column gap routed on a scored panel: the right edge needs the mouse-bite clearance (0.2 + 0.5 / 2), never the V-score one.
   const right = d => board([track("t", [[50 - d - .1, 5], [50 - d - .1, 30]], "A", .2)]), routed = {rows: 1, cols: 2, separation: "vscore", cuts: {"x:0": "mousebite"}};
   const near = at(right(.42), routed);
@@ -302,6 +306,42 @@ assert.deepEqual(D.CHECKS.map(c => c.id).sort(), [...covered].sort());
   project.documents[0].items = [via("v", 10, 10, .6, .3)];
   assert.equal(D.releaseGate(project, {name: "x", outputs: []}, check).status, "pass");
   assert.equal(D.releaseGate(project, {name: "x", gates: {dfm: false}, outputs: []}, check), null, "the gate can be turned off");
+
+  // A 0.16 mm ring clears the four-layer minimum but fails the two-layer minimum.
+  const source = (id, preset) => board([tht("pad", 10, 10, .92, .6)], {id, name: id, fabPreset: FP.recordOf(FP.get(preset))});
+  const unused = source("unused", "jlcpcb-2l"), first = source("first", "jlcpcb-4l"), second = source("second", "jlcpcb-2l");
+  const panel = {id: "panel", kind: "panel", name: "Array", panel: {board: unused.id, rows: 1, cols: 3,
+    cells: {"0,0": {board: first.id}, "0,1": {board: second.id}, "0,2": {board: second.id}}}};
+  const mixed = {documents: [unused, first, second, panel], library: []};
+  const gate = outputs => D.releaseGate(mixed, {panel: "Array", outputs}, check).items.map(i => i.target.doc);
+  assert.deepEqual(gate(), ["second"], "only effective sources, once each and with their own limits");
+  assert.throws(() => D.releaseGate(mixed, {name: "Saved", panel: "Array"}, check), /no panel Array/);
+  for (const m of ["fab-outputs", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  assert.deepEqual(gate([{kind: "gerber", options: {profileOnly: true}}]), ["second"], "non-mask checks still apply without mask films");
+  delete first.fabPreset;
+  assert.deepEqual(gate([]), ["second"], "a source without a preset cannot suppress the others");
+
+  // The same board can ship alone, scored or routed. Only stand-alone DFM considers all panels.
+  const edge = source("edge", "jlcpcb-2l");
+  edge.items = [track("t", [[5, 39.6], [40, 39.6]], "A", .2)];
+  const array = (id, separation) => ({id, kind: "panel", name: id, panel: {board: edge.id, rows: 2, cols: 1, separation}});
+  const shared = {documents: [edge, array("old", "vscore"), array("current", "mousebite")], library: []};
+  const release = set => D.releaseGate(shared, set, check);
+  assert.equal(release({panel: "old"}).status, "fail");
+  for (const outputs of [undefined, [{kind: "gerber"}]]) {
+    const routed = release({panel: "current", outputs});
+    assert.equal(routed.status, "warn");
+    assert.match(routed.items[0].text, /mouse-bite edge of panel current/);
+  }
+  assert.equal(release({board: edge.id}).status, "pass");
+  assert.match(D.run(edge, null, L, {project: shared, checks: ["panel"]}).issues[0].text, /panel old/);
+
+  mixed.outputJobs = [{name: "Opened", panel: panel.id, outputs: [{kind: "gerber", options: {tentVias: false}}]}];
+  for (const doc of [unused, second]) {
+    doc.items = closeVias();
+    const web = D.run(doc, null, L, {project: mixed, checks: ["maskWeb"]});
+    assert.equal(web.issues.length, doc === second ? 2 : 0, "stand-alone checks use the panel films only for effective sources");
+  }
 }
 
 // ---- speed: cold and incremental checks on a 20k-object board (spatial index)

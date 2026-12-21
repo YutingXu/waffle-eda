@@ -281,11 +281,10 @@ globalThis.WaffleFabOutputs = (() => {
     } catch { pairs.clear(); }
     return pairs;
   }
-  // Board parts marked do-not-populate, with the BOM's rules (item flags,
-  // DNP/fitted parameters and comment marks, schematic mates) when loaded.
+  // Standalone fabrication uses the same linked population as the BOM.
   // Parts the BOM excludes as "Not in BOM" are marked notInBOM: like Altium,
   // only Standard components are placed. The BOM counts a designator once.
-  function dnpParts(project, doc, parts, collect = globalThis.WaffleBOM?.collect) {
+  function dnpParts(project, doc, parts, defs, collect = globalThis.WaffleBOM?.collect) {
     const out = new Set();
     if (collect) {
       try {
@@ -300,20 +299,20 @@ globalThis.WaffleFabOutputs = (() => {
         return out;
       } catch { out.clear(); }
     }
-    for (const {item} of parts) {
-      if (item.dnp === false) continue;
-      if (item.dnp === true || item.doNotPopulate === true || item.populate === false || item.fitted === false) out.add(item);
-    }
+    const dnp = A.partParameters.notFittedParts(project, defs);
+    for (const {item} of parts) if (dnp(item)) out.add(item);
     return out;
   }
   // Altium special strings on board text (".ProjectTitle", "Revision .ProjectRev"): a ".Name"
   // token resolves from the project's parameters (the PrjPcb's [ParameterN], project.parameters),
   // ignoring case, as Altium plots it. Names without a parameter are plotted as written.
   const specialText=A.projectText;
-  function boardFor(project, requested) {
-    const doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
+  function boardFor(project, requested, options) {
+    const source = globalThis.WaffleVariants?.forOutput(project, options?.variant) || project;
+    const doc = typeof requested === "string" ? A.findDocument(source, requested, "pcb") :
+      source === project ? requested : source.documents.find(d => d.id === requested?.id);
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to generate fabrication outputs.");
-    return doc;
+    return {project:source, doc};
   }
   const plotArc = (edge, end = edge.start + edge.sweep) =>
     ({kind:"arc", c:edge.center, r:edge.radius, start:edge.start, end, ccw:edge.sweep > 0});
@@ -394,8 +393,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
   }
   function stepArtwork(project, requested, options) {
-    const policy = settle(options), source = globalThis.WaffleVariants?.forOutput(project, options?.variant) || project;
-    const doc = boardFor(source, source === project ? requested : requested.id);
+    const policy = settle(options), {project:source, doc} = boardFor(project, requested, options);
     const defs = new Map(source.library.map(d => [d.id, d]));
     const copper = outputCopper(source, doc, defs, options);
     if (options?.strictLayers) enforceLayers(admitCopper(doc, defs, copper).layerIssues);
@@ -405,14 +403,8 @@ globalThis.WaffleFabOutputs = (() => {
       {...source, documents:[...source.documents.filter(d => d.id !== board.id), board]};
     return {view:globalThis.WaffleGeometryReceipts.outputSnapshot(exact, board, policy, copper.regions || []), copper};
   }
-  function analyse(project, requested, options) {
-    // Assembly variants: the active variant, or options.variant (id or name; null or "" for the base
-    // design). Not-fitted parts leave the pick and place file and are crossed out on assembly drawings.
-    if (globalThis.WaffleVariants) {
-      const v = WaffleVariants.forOutput(project, options?.variant);
-      if (v !== project) { project = v; if (requested && typeof requested === "object") requested = requested.id; }
-    }
-    const doc = boardFor(project, requested), defs = new Map(project.library.map(d => [d.id, d]));
+  function analyse(input, requested, options) {
+    const {project, doc} = boardFor(input, requested, options), defs = new Map(project.library.map(d => [d.id, d]));
     const film = options?.provenance && globalThis.WaffleTranslatorPrecision?.forExport(project, options.provenance, "gerber");
     const retainedDrill = doc.sourceDrillDrawing && options?.provenance && globalThis.WaffleTranslatorProvenance?.drillDrawing(options.provenance,doc.id);
     const notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
@@ -700,7 +692,7 @@ globalThis.WaffleFabOutputs = (() => {
         authoredGraphic(i.layer || "Silk", {...plotted, kind: "label", size: i.size || .75}, null, 0);
       }
     }
-    const dnp = dnpParts(project, doc, parts, options?.collectBOM);
+    const dnp = dnpParts(project, doc, parts, defs, options?.collectBOM);
     const refs = keep => parts.filter(keep).map(x => x.item.ref || "?").sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".";
     if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + refs(x => dnp.has(x.item)));
     if (parts.some(x => x.notInBOM)) note("Components not in the BOM are left out of the pick and place file: " + refs(x => x.notInBOM));
@@ -2095,8 +2087,14 @@ globalThis.WaffleFabOutputs = (() => {
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
-    const boardOptions = remembered.get(ctx.project) || new Map();
-    remembered.set(ctx.project, boardOptions);
+    if (ctx.isCurrent?.() === false) return;
+    const working = globalThis.WaffleProjectSession?.workingId(ctx.project);
+    let memory = remembered.get(ctx.project);
+    if (!memory || memory.working !== working) {
+      memory = {working, boardOptions: new Map()};
+      remembered.set(ctx.project, memory);
+    }
+    const {boardOptions} = memory;
     // Closing the dialog cancels a fill it is waiting for (a Repour All it started commits nothing) and any export.
     const download = new AbortController();
     let model = null, options = null, busy = false, current = "gerber", settling = null, modelVersion = null, choice = 0, stats = "", message = "", d = null;
@@ -2134,7 +2132,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
     function checkDownload(selected, source) {
       if (!d.open) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
-      if (choice !== selected || (ctx.currentProject && ctx.currentProject() !== ctx.project) ||
+      if (choice !== selected || ctx.isCurrent?.() === false || (ctx.currentProject && ctx.currentProject() !== ctx.project) ||
           !ctx.project.documents.includes(doc) || (source && !sameVersion(source, version()))) {
         throw Error("The design or output settings changed. Export again.");
       }
@@ -2143,24 +2141,15 @@ globalThis.WaffleFabOutputs = (() => {
     // thread) while settle() waits for the live repour or runs Repour All with its progress display;
     // the analysis refreshes by itself when the fill lands, and exports wait for it.
     async function load(fill) {
-      if (!options) {
-        const pnpInit = WafflePickAndPlace.resolveProjectSettings({project: ctx.project, doc}, {});
-        const pnpSeed = {
-          pnpCentroid: pnpInit.centroidMode,
-          pnpPadFilter: pnpInit.padFilter,
-          pnpAssembler: pnpInit.assembler,
-          pnpBottomConvention: pnpInit.bottomConvention,
-          pnpProvenance: pnpInit.provenance
-        };
-        options = {...defaults(), ...pnpSeed, fileStem: defaultStem(ctx.project, doc), ...(boardOptions.get(doc.id) || {})};
-      }
+      // Only explicit choices override the board, project or fab profile at export.
+      options ??= {...defaults(), fileStem: defaultStem(ctx.project, doc), ...boardOptions.get(doc.id)};
       // Check each snapshot. A board switch or live edit can introduce the first scoped rule.
       const board = doc;
       try {
         if (globalThis.WaffleGeometryReceipts.requiresRuleQuery(ctx.project, board)) {
           model = null;
           await globalThis.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
-          if (download.signal.aborted || board !== doc) return;
+          if (download.signal.aborted || board !== doc || ctx.isCurrent?.() === false) return;
         }
         model = analyse(ctx.project, board, {pourFill: fill ? undefined : "defer", omitUnconnectedMidLayerPads: options.omitUnconnectedMidLayerPads});
         modelVersion = version();
@@ -2269,11 +2258,11 @@ globalThis.WaffleFabOutputs = (() => {
         el("p", "Plated and non-plated holes are written to separate files (<board>-Plated.TXT, <board>-NonPlated.TXT). Blind and buried vias get a file per layer pair.", "ui-section-note")));
     }
     function renderAssembly() {
-      const P = WafflePickAndPlace;
+      const P = WafflePickAndPlace, resolvedPnp = P.resolveProjectSettings(model, options);
       const units = select([["mm", "Millimetres"], ["mil", "Mils"]], options.pnpUnits, "Pick and place units", change(t => { options.pnpUnits = t.value; }));
       const style = select([["altium", "Altium-style CSV"], ["jlc", "JLCPCB CPL format (mm)"], ["macrofab", "MacroFab CSV"], ["eurocircuits", "Eurocircuits CPL (mm)"]], options.pnpStyle || "altium", "Pick and place layout", change(t => { options.pnpStyle = t.value; }));
-      const centroid = select(P.CENTROID_MODES, options.pnpCentroid || "pad-bbox", "Pick and place centroid", change(t => { options.pnpCentroid = t.value; }));
-      const asm = select(P.ASSEMBLER_OPTIONS, options.pnpAssembler || "none", "Pick and place assembler", change(t => {
+      const centroid = select(P.CENTROID_MODES, resolvedPnp.centroidMode, "Pick and place centroid", change(t => { options.pnpCentroid = t.value; }));
+      const asm = select(P.ASSEMBLER_OPTIONS, resolvedPnp.assembler, "Pick and place assembler", change(t => {
         options.pnpAssembler = t.value;
         options.pnpBottomConvention = P.assembler(t.value).bottomConvention;
       }));
@@ -2290,7 +2279,6 @@ globalThis.WaffleFabOutputs = (() => {
         requestAnimationFrame(() => { if (d.open && !d.contains(document.activeElement)) panel.assembly.querySelector("button")?.focus(); });
       }});
       const bottoms = model.parts.filter(x => x.side === "Bottom").length;
-      const resolvedPnp = P.resolveProjectSettings(model, options);
       const ruleCount = resolvedPnp.rotationOverrides.length + resolvedPnp.projectOverrides.length;
       panel.assembly.replaceChildren(K.section("Pick and place", {},
         row("Pick and place", check(options.pnp, "Pick and place file", change(t => { options.pnp = t.checked; })), "True pad centroids with per-assembler rotation offsets."),
@@ -2308,11 +2296,12 @@ globalThis.WaffleFabOutputs = (() => {
       panel.files.replaceChildren(K.list(planned.files.map(f => K.row({title: f.name, detail: f.title, role: "listitem", reveal: false,
         actions: [K.button("Export", {size: "sm", title: "Export " + f.name, run: () => save(f)})]})), {role: "list", label: "Files"}));
     }
-    async function translated(fileName) {
+    async function translated(fileName, check) {
       const timing = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "build");
       let outcome = "failed";
       try {
         const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
+        check();
         const result = await client.export("fabrication", ctx.project, {...options, documentId:doc.id, fileName,
           provenance:globalThis.WaffleImportReports?.provenance(), signal:download.signal});
         outcome = "completed";
@@ -2338,21 +2327,22 @@ globalThis.WaffleFabOutputs = (() => {
         const source = modelVersion, check = () => checkDownload(selected, source);
         check();
         if (!file) say("Generating…");
-        const {files, details} = await translated(file?.name);
+        const {files, details} = await translated(file?.name, check);
         check();
         if (file) {
-          if (await ctx.exportFile(files[0].name, files[0].text, {manufacturing:true})) ctx.info?.("Exported " + files[0].name);
+          if (await ctx.exportFile(files[0].name, files[0].text, {manufacturing:true}) && ctx.isCurrent?.() !== false) ctx.info?.("Exported " + files[0].name);
           return;
         }
         const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
         say("");
-        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true})) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); return; }
+        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true}) && ctx.isCurrent?.() !== false) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); return; }
       } catch (e) { if (e?.name !== "AbortError") say(e.message); }
       finally { busy = false; }
       return false;
     }
     const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open({...ctx, doc}); }}] : [];
     await load();
+    if (ctx.isCurrent?.() === false) { settling?.abort(); return; }
     d = globalThis.WaffleShell.dialog({title: title(), status: message || stats, size: "large", height: 720, labelWidth: 160, className: "fab-dialog",
       tabs: {items: [["gerber", "Gerber"], ["drill", "NC drill"], ["assembly", "Assembly"], ["files", "Files"]], value: current, onChange: show},
       ...(boards.length > 1 ? {headActions: [K.toolbarField("Board", boardSelect)]} : {}), body: [warn, panel[current]],

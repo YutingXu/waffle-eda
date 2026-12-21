@@ -195,7 +195,7 @@ globalThis.WaffleQueryFilter = (() => {
       }
     }
 
-    const stamp = project ? cacheStamp(project, rawDocs, opts) : null;
+    const stamp = project && !opts.strict ? cacheStamp(project, rawDocs, opts) : null;
     const cacheKey = stamp != null ? trimmed + "\0" + domain + "\0" + stamp : null;
     if (cacheKey) {
       const bucket = filterCache.get(project);
@@ -240,6 +240,7 @@ globalThis.WaffleQueryFilter = (() => {
             if (domain === "nets") collectItemNets(project, d, it, nets, schNetsCache);
           }
         });
+        if (opts.strict && !res.complete) throw Error(res.diagnostics?.[0]?.message || "The design query could not finish.");
         anySucceeded = true;
         count += res.count || 0;
         if (res.kind === "net") {
@@ -283,6 +284,7 @@ globalThis.WaffleQueryFilter = (() => {
           if (domain === "nets" && sub.net) nets.add(lower(sub.net));
         }
       } catch (e) {
+        if (opts.strict) throw e;
         firstError ||= e?.message || String(e);
       }
     }

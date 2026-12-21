@@ -1,18 +1,81 @@
 "use strict";
 // Assembly variants (app/packages/editor-tools/variants.js) and the outputs that follow them.
-// Run against the repository or a copy with the variants integration patches applied:
-// the integration checks at the end run only when model.js / step-export.js / fab-outputs.js
-// carry the variants hooks.
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/editor-tools/variants.js");
+require("../../app/kernel/model/model.js");
+// Opening a project must not depend on having opened the assembly editor first.
+{
+  const p = Waffle.project("Variants"), first = {id:"a", name:"Lite"}, second = {id:"Lite", name:"Pro"};
+  p.variants = [first, second];
+  p.activeVariant = second.id;
+  Waffle.validate(p);
+  const variants = Waffle.variants;
+  assert.equal(variants.current(p), second, "an exact ID takes precedence over an earlier name");
+  assert.equal(variants.current(p, "Lite"), second);
+  assert.equal(variants.current(p, " lite "), first);
+  assert.equal(variants.current(p, null), null);
+  const stale = {...p, variants:[first]};
+  Waffle.validate(stale);
+  require("../../app/shell/commands-keymap/legacy-command-contract.js");
+  require("../../app/shell/commands-keymap/commands-headless.js");
+  assert.equal(WaffleCommandsHeadless.run(stale, "list_variants", {}).active, null);
+  assert.equal(variants.current(stale), null, "a deleted active ID leaves the base design selected");
+  assert.equal(variants.find(stale, second), null, "a stale object cannot select another variant by name");
+  assert.throws(() => variants.current(stale, second), /no assembly variant/);
+  assert.equal(variants.current(stale, second.id), first, "explicit string names remain supported");
+  assert.equal(variants.current({...p, variantApplied:second}), null);
+  assert.throws(() => variants.current(p, "missing"), /no assembly variant/);
+  assert.throws(() => Waffle.validate({...p, variants:[first, {...second, name:" lite "}]}), /two variants/);
+  first.parts = {x:{fitted:"no"}};
+  assert.throws(() => Waffle.validate(p), /fitted must be/);
+}
+require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/editor-tools/variants.js");
 const A=Waffle,B=WaffleBOM,V=WaffleVariants;
+for (const key of ["list","find","current","validate"]) assert.equal(V[key], A.variants[key]);
 
 const base=WaffleParts.example(),[sch,brd]=base.documents;
 const refs=d=>d.items.filter(i=>i.kind==="part").map(i=>i.ref);
 assert.ok(refs(sch).includes("R1")&&refs(brd).includes("R1"));
 const part=(doc,ref)=>doc.items.find(i=>i.kind==="part"&&i.ref===ref);
 const key=ref=>V.keyOf(part(sch,ref));
+
+// An unrelated override must preserve the BOM's choice among purchasing aliases.
+for (const names of [["MPN","Manufacturer Part Number"],["Manufacturer Part Number","MPN"]]) {
+  const q=A.clone(base), resistor=part(q.documents[0],"R1"), v=V.create(q,{name:"Tint"});
+  resistor.parameters=Object.fromEntries(names.map(k=>[k,k==="MPN"?"  ":"RC-10"]));
+  const mpn=variant=>B.collect(q,{variant}).parts.find(e=>e.ref==="R1").mpn;
+  V.setParts(q,v.id,[resistor.link],{params:{Color:"Red"}});
+  assert.equal(mpn(null),"RC-10");
+  assert.equal(mpn(v.id),mpn(null));
+  V.setParts(q,v.id,[resistor.link],{params:{MPN:null}});
+  assert.equal(mpn(v.id),"","an explicit removal clears the field across spellings");
+}
 assert.equal(key("R1"),part(brd,"R1").link,"a schematic part and its footprint share a key");
+
+// A removed variant's ID can survive in a view while another variant has that name.
+{
+  const q = A.clone(base), other = V.create(q, {name:"gone"});
+  V.setParts(q, other.id, [key("R1")], {fitted:false});
+  q.activeVariant = "gone";
+  assert.equal(V.forOutput(q).variantApplied, null);
+  assert.equal(V.forOutput(q, "gone").variantApplied.id, other.id);
+  assert.deepEqual(WaffleCommandsHeadless.run(q, "set_variant", {variant:"gone"}), {before:null, active:"gone"});
+  q.variantApplied = {id:"gone", name:"Former"};
+  assert.equal(V.appliedParameters(q), null);
+  assert.equal(V.appliedDescription(q), null);
+}
+
+// The canvas and 3D filters see edits to linked gates even when the parameter object is reused.
+{
+  const project=A.clone(base), [sheet,board]=project.documents, footprint=part(board,"R1");
+  const params=part(sheet,"R1").parameters={bom_status:"DNP"};
+  for(const status of ["DNP","Fitted","DNI"]) {
+    params.bom_status=status;
+    const fitted=V.resolve(project)[key("R1")].fitted;
+    assert.equal(fitted,status==="Fitted");
+    assert.equal(V.includer(project)(footprint),fitted);
+    assert.equal(V.notFittedBoxes(project,board,null,i=>i===footprint).length,fitted?0:1);
+  }
+}
 
 // ------------------------------------------------------------ data model and validation
 assert.deepEqual(V.list(base),[]);
@@ -86,10 +149,48 @@ assert.deepEqual(diff.map(x=>x.ref+":"+x.fields.join("+")),["C1:params","R2:valu
 diff=V.compare(p,lite.id,pro.id);
 assert.ok(diff.some(x=>x.ref==="J2"&&x.fields[0]==="fitted"));
 
-// Rows for the manager: one per designator, physical parts only.
+// Rows for the manager: one per physical part.
 const rows=V.rows(p);
 assert.deepEqual(rows.map(x=>x.ref),["C1","C2","J1","J2","R1","R2","U1"]);
 assert.equal(rows.find(x=>x.ref==="U1").keys.length,1);
+
+// An unlinked symbol and footprint on one board still edit together.
+{
+  const q = A.clone(base), pair = q.documents.map(d => part(d, "R1"));
+  for (const item of pair) delete item.link;
+  const row = V.rows(q).find(r => r.ref === "R1");
+  assert.equal(row.label, "R1");
+  V.setParts(q, null, row.keys, {fitted:false});
+  assert.ok(pair.every(i => i.dnp));
+}
+
+// A shared designator cannot make a local placement part of another board's assembly.
+{
+  require("../../app/packages/history-diff-merge/revisions.js");
+  const q = A.clone(base), [sheet, board] = q.documents, other = A.sheet("pcb", "Daughterboard");
+  const local = {...part(board, "R1"), id:A.id()};
+  delete local.link;
+  other.items.push(local);
+  q.documents.push(other);
+  sheet.items.push({...part(sheet, "R1"), id:A.id()});
+  const v = V.create(q, {name:"Test"});
+  A.validate(q);
+  const matches = V.rows(q).filter(r => r.ref === "R1");
+  assert.deepEqual(matches.map(r => r.id), [key("R1"), local.id]);
+  assert.deepEqual(matches.map(r => r.label), ["R1 · " + board.name, "R1 · Daughterboard"]);
+  const edit = designators => WaffleCommandsHeadless.run(q, "variant_edit", {op:"set_parts", variant:v.id, designators, fitted:false});
+  assert.throws(() => edit(["R2", "r1"]), /ambiguous/);
+  assert.deepEqual(v.parts, {});
+  edit(["r2"]);
+  assert.equal(v.parts[key("R2")].fitted, false);
+  V.setParts(q, v.id, matches[0].keys, {fitted:false});
+  const restored = JSON.parse(JSON.stringify(q));
+  A.validate(restored);
+  const include = V.includer(restored, v.id);
+  assert.ok(!include(part(board, "R1")) && sheet.items.filter(i => i.ref === "R1").every(i => !include(i)));
+  assert.ok(include(local));
+  assert.ok(B.collect(restored, {source:"pcb", board:other.id, variant:v.id}).parts.some(e => e.id === local.id));
+}
 
 // Rename, duplicate, active variant.
 V.rename(p,lite.id,{name:"Lite edition",description:""});
@@ -183,9 +284,8 @@ assert.deepEqual(V.parseParams("Value = 4.7k\n\n -Supplier \nNote=a=b"),{Value:"
 assert.throws(()=>V.parseParams("just text"),/Name = value/);
 assert.equal(V.formatParams({Value:"4.7k",Supplier:null}),"Value = 4.7k\n-Supplier");
 
-// ------------------------------------------------------------ integration (after the patches)
-const integrated=String(A.validationSteps).includes("WaffleVariants");
-if(integrated){
+// ------------------------------------------------------------ integration
+{
   const broken=A.clone(p);broken.variants[0].parts.x={fitted:"no"};
   assert.throws(()=>A.validate(broken));
   const notList=A.clone(p);notList.variants={};assert.throws(()=>A.validate(notList));

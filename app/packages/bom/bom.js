@@ -57,25 +57,9 @@ globalThis.WaffleBOM = (() => {
   }
 
   // ------------------------------------------------------------- collection
-  const {clean, upper, paramKey, parameters, fieldOf, FIELD_KEYS, fallbackParameters} = globalThis.Waffle.partParameters;
-  const truthy = v => /^(1|y|yes|true|t|x|on)$/i.test(clean(v));
-  const falsy = v => /^(0|n|no|false|f|off|none)$/i.test(clean(v));
+  const {clean, upper, paramKey, parameters, fieldOf, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, samePart, notFittedParts} = globalThis.Waffle.partParameters;
   // Parameters shown through dedicated columns or used only for exclusion.
   const reserved = new Set(["COMMENT", "DESCRIPTION", "DESIGNATOR", "FOOTPRINT", "LIBREF", "LIB REF", "LIBREFERENCE"]);
-  const dnpKeys = ["DNP", "DNI", "DNF", "DO NOT POPULATE", "DONOTPOPULATE", "DO NOT FIT", "NOT FITTED", "NOTFITTED", "NO POP", "NOPOP", "NO STUFF"];
-  const fitKeys = ["FITTED", "POPULATE", "POPULATED", "STUFF", "STUFFED", "FIT"];
-  const dnpText = /^(dnp|dni|dnf|no ?pop|not ?fitted|no ?fit|no ?stuff|do not (populate|fit|place|stuff|mount))$/i;
-  const dnpMark = /(^|[\s_/(\[,;-])(DNP|DNI|DNF)($|[\s_/)\],;-])/;
-  function doNotPopulate(item, comment, params) {
-    if (item?.dnp === false) return false; // an explicit "fitted" set in the BOM editor
-    if (item?.dnp === true || item?.doNotPopulate === true || item?.populate === false || item?.fitted === false) return true;
-    for (const k of dnpKeys) if (k in params && (truthy(params[k]) || dnpText.test(params[k]) || params[k] === "")) return true;
-    for (const k of fitKeys) if (k in params && (falsy(params[k]) || dnpText.test(params[k]))) return true;
-    for (const k of ["VARIANT", "ASSEMBLY", "BOM STATUS", "STATUS"]) if (k in params && dnpText.test(params[k])) return true;
-    return dnpText.test(comment) || dnpMark.test(comment);
-  }
-  // The base design's do-not-populate state of one part (variants.js uses it as "not fitted").
-  const isDnp = (item, def) => doNotPopulate(item, clean(item?.value), parameters(item, def));
   // Altium component kinds: 1 mechanical, 2 graphical, 4 net tie (no BOM), 5 standard (no BOM).
   function notInBOM(item, def, params) {
     if (item?.excludeFromBOM === true || def?.excludeFromBOM === true || item?.inBOM === false || def?.inBOM === false) return true;
@@ -140,7 +124,9 @@ globalThis.WaffleBOM = (() => {
     const docs = project.documents || [];
     const sheets = docs.filter(d => d.kind === "schematic"), boards = docs.filter(d => d.kind === "pcb");
     const hasParts = d => d.items.some(i => i.kind === "part");
-    const board = boards.find(b => b.id === options.board) || boards.find(hasParts) || boards[0] || null;
+    const board = options.board == null ? boards.find(hasParts) || boards[0] || null :
+      Waffle.findDocument(project, options.board, "pcb");
+    if (options.board != null && !board) throw Error("The project has no board " + options.board + ".");
     let source = options.source === "pcb" || options.source === "schematic" ? options.source : null;
     if (!source) source = sheets.some(hasParts) || !board ? "schematic" : "pcb";
     if (source === "pcb" && !board) source = "schematic";
@@ -164,7 +150,8 @@ globalThis.WaffleBOM = (() => {
   function collectParts(project, options = {}) {
     const live = project, applied = variantFor(project, options);
     if (applied) project = applied.project;
-    const variant = applied ? {id: applied.variant.id, name: applied.variant.name} : project.variantApplied || null;
+    const selected = project.variantApplied;
+    const variant = selected ? {id: selected.id, name: selected.name} : null;
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const {sheets, board, source} = pick(project, options);
     const parts = (d, list) => {
@@ -177,85 +164,108 @@ globalThis.WaffleBOM = (() => {
     const read = appliedParams || parameters;
     const sch = [], notes = [], multichannel = globalThis.WaffleMultichannel;
     const hierarchy = multichannel && sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
-    const withPrimary = (entry, item) => {
-      const d = defs.get(item.def);
-      entry.primaryDef = d?.mirrorOf ? defs.get(d.mirrorOf) || d : d;
-      return entry;
+    const entry = (item, doc) => {
+      const def = defs.get(item.def), e = describe(item, def, doc, read, alternateDescription);
+      e.primaryDef = def?.mirrorOf ? defs.get(def.mirrorOf) || def : def;
+      return e;
     };
-    for (const sheet of sheets) for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) sch.push(withPrimary(describe(item, defs.get(item.def), sheet, read, alternateDescription), item));
-    const brd = parts(board).map(item => withPrimary(describe(item, defs.get(item.def), board, read, alternateDescription), item));
-    const index = list => {
-      const byLink = new Map(), byRef = new Map();
+    const expected = board && sheets.length ? Waffle.boardExpects(project, board) : null;
+    const scope = expected && expected.sheets.size !== sheets.length ? expected.sheets : null;
+    for (const sheet of sheets) {
+      if (source === "pcb" && scope && !scope.has(sheet.id)) continue;
+      for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) sch.push(entry(item, sheet));
+    }
+    const brd = parts(board).map(item => entry(item, board));
+    const duplicates = [], paired = brd.length && sch.length;
+    // Schematic reports still group the whole project. Only in-scope sheets
+    // can supply a board mate or participate in its mismatch checks.
+    const local = source === "schematic" && scope ? e => scope.has(e.docId) : null;
+    const index = (list, inScope) => {
+      const byLink = new Map(), byRef = new Map(), unique = [];
       for (const e of list) {
         const link = e.item.link;
-        if (link) byLink.set(link, byLink.has(link) ? null : e);
+        // An unannotated gate still belongs to its link, even without a usable ref.
+        if (link && (!inScope || inScope(e))) {
+          const first = byLink.get(link);
+          if (!first) byLink.set(link, e);
+          else {
+            e.gates = first.gates ??= [first];
+            e.gates.push(e);
+          }
+        }
         const ref = upper(e.ref);
-        if (ref && !ref.includes("?")) byRef.set(ref, byRef.has(ref) ? byRef.get(ref) : e);
+        if (ref && !ref.includes("?")) {
+          const first = byRef.get(ref);
+          if (first) {
+            first.instances.push(e);
+            duplicates.push([first, e]);
+            continue;
+          }
+          byRef.set(ref, e);
+          e.instances = [e];
+        }
+        unique.push(e);
       }
-      return e => (e.item.link && byLink.get(e.item.link)) || byRef.get(upper(e.ref)) || null;
+      if (inScope) for (const [ref, first] of byRef) {
+        const match = first.instances.find(inScope);
+        if (match) byRef.set(ref, match);
+        else byRef.delete(ref);
+      }
+      const mate = e => (e.item.link && byLink.get(e.item.link)) || byRef.get(upper(e.ref)) || null;
+      return {byRef, mate, unique};
     };
-    if (brd.length && sch.length) {
-      const boardMate = index(brd), sheetMate = index(sch);
+    const sheetIndex = index(sch, local), boardIndex = index(brd);
+    if (paired) {
       for (const e of sch) {
-        const mate = boardMate(e);
+        if (local && !local(e)) continue;
+        const mate = boardIndex.mate(e);
         e.mate = mate;
         if (!e.footprint && mate) e.footprint = mate.footprint;
       }
       for (const e of brd) {
-        const mate = sheetMate(e);
+        const mate = sheetIndex.mate(e);
         e.mate = mate;
         if (!mate) continue;
         e.description = e.description || mate.description;
         e.libRef = e.libRef || mate.libRef;
-        e.params = appliedParams ? appliedParams(e.item, e.def, mate.params) : fallbackParameters(e.params, mate.params);
+        e.params = appliedParams ? appliedParams(e.item, e.def, mate.params, e.params) : fallbackParameters(e.params, mate.params);
       }
     }
-    // Once per entry (the mismatch pass asks again).
-    const classes = new Map();
+    const notFitted = notFittedParts(project, defs);
     function classify(e) {
-      let r = classes.get(e);
-      if (r === undefined) classes.set(e, r = classify0(e));
-      return r;
-    }
-    function classify0(e) {
       const footprint = Boolean(e.footprint);
       if (notInBOM(e.item, e.def, e.params)) return "Not in BOM";
       if (virtualSymbol(e.item, e.def, footprint || Boolean(e.mate))) return "Power or virtual symbol";
-      if (doNotPopulate(e.item, e.comment, e.params)) return "Do not populate";
+      if (notFitted(e.item)) return "Do not populate";
+      // Expanded channels and reference-only matches can inherit parameters outside their link.
+      if ((e.item.mcInstance || (e.mate && !samePart(e.item, e.mate.item))) &&
+          doNotPopulate(e.item, e.comment, e.params)) return "Do not populate";
       if (!footprint) return "No footprint";
       return null;
     }
-    // Multi-part schematic components (U1A, U1B) share one designator and
-    // count once, as in Altium.
-    function unique(list) {
-      const seen = new Map(), out = [];
-      for (const e of list) {
-        const ref = upper(e.ref);
-        if (!ref || ref.includes("?")) { out.push(e); continue; }
-        const first = seen.get(ref);
-        if (!first) { seen.set(ref, e); out.push(e); e.instances = [e]; continue; }
-        first.instances.push(e);
-        if (!sameText(first.comment, e.comment) || !sameText(first.footprint, e.footprint)) {
-          first.duplicate = true;
-          notes.push(e.ref + " is used more than once with a different comment or footprint (" + first.docName + ", " + e.docName + ").");
-        }
+    // Compare only after any missing schematic footprints came from the board.
+    for (const [first, e] of duplicates) {
+      if (!sameText(first.comment, e.comment) || !sameText(first.footprint, e.footprint)) {
+        first.duplicate = true;
+        notes.push(e.ref + " is used more than once with a different comment or footprint (" + first.docName + ", " + e.docName + ").");
       }
-      return out;
     }
-    const sheetUnique = unique(sch), boardUnique = unique(brd);
-    const chosen = source === "pcb" ? boardUnique : sheetUnique;
+    const chosen = source === "pcb" ? boardIndex.unique : sheetIndex.unique;
     const included = [], excluded = [], dnp = [];
+    // Only schematic rows are classified again for the board mismatch checks.
+    const reasons = source === "schematic" && board ? new Map() : null;
     const PC = globalThis.WafflePartChoices, SOURCING = ["mpn", "manufacturer", "supplier", "supplierPn"];
-    const activeVar = applied?.variant || (project.variantApplied ? (project.variants || []).find(v => v && v.id === project.variantApplied.id) : null);
+    const activeVar = applied?.variant || Waffle.variants.find(project, selected);
     const isSourcingKey = k => { const nk = paramKey(k); return SOURCING.some(f => FIELD_KEYS[f].test(nk)); };
     for (const e of chosen) {
       Object.assign(e, fieldOf(e.params));
-      const choices = PC ? PC.resolve(e.item, e.def, e.params) : [];
+      const varEntry = globalThis.WaffleVariants?.partEntry(activeVar, e.item);
+      // A fitted replacement owns purchasing, even when the PCB keeps its original copper.
+      const alternate = varEntry?.fitted !== false && varEntry?.alternate?.def;
+      const choices = PC ? PC.resolve(alternate ? null : e.item, alternate ? defs.get(alternate) : e.def, e.params) : [];
       e.partChoices = choices;
       const top = PC ? PC.primary(choices) : null;
       if (top) {
-        const vKey = activeVar?.parts ? (globalThis.WaffleVariants ? WaffleVariants.keyOf(e.item) : (e.item.link || e.item.id)) : null;
-        const varEntry = vKey && Object.hasOwn(activeVar.parts, vKey) ? activeVar.parts[vKey] : null;
         const varOverrides = !!(varEntry && varEntry.fitted !== false && (varEntry.alternate || (varEntry.params && Object.keys(varEntry.params).some(isSourcingKey))));
         const preferItemChoices = Array.isArray(e.item?.partChoices) && e.item.partChoices.length > 0 && !varOverrides;
         for (const f of SOURCING) if (top[f] && (preferItemChoices || !e[f])) e[f] = top[f];
@@ -264,21 +274,24 @@ globalThis.WaffleBOM = (() => {
       if (reason) excluded.push({ref: e.ref, reason, comment: e.comment, id: e.id, docId: e.docId, docName: e.docName, at: e.at});
       else included.push(e);
       if (reason === "Do not populate") { e.dnp = true; dnp.push(e); }
+      reasons?.set(e, reason);
     }
     const unannotated = included.filter(e => !e.ref || e.ref.includes("?")).length;
     if (unannotated) notes.push(unannotated + " component" + (unannotated === 1 ? " is" : "s are") + " not annotated.");
     // Differences between the board and the parts it expects (Waffle.boardExpects: the sheets it implements,
     // less the parts another board shares), matched by designator.
     let mismatches = [];
-    if (board && sheets.length) {
-      const physical = e => !["Not in BOM", "Power or virtual symbol", "No footprint"].includes(classify(e));
-      const left = new Map(), right = new Map(), own = Waffle.boardExpects(project, board);
-      for (const e of sheetUnique) if (own.sheets.has(e.docId) && own.expects(e.item || e) && e.ref && !e.ref.includes("?") && physical(e)) left.set(upper(e.ref), e);
-      for (const e of boardUnique) if (e.ref && !e.ref.includes("?")) right.set(upper(e.ref), e);
+    if (expected) {
+      const left = sheetIndex.byRef, right = boardIndex.byRef;
       const add = (kind, s, b) => mismatches.push({ref: (s || b).ref, kind,
         schematic: s ? (kind === "footprint" ? s.footprint : s.comment) : "", board: b ? (kind === "footprint" ? b.footprint : b.comment) : "",
         schematicId: s?.id || null, boardId: b?.id || null});
       for (const [ref, s] of left) {
+        const reason = reasons?.has(s) ? reasons.get(s) : classify(s);
+        if (!expected.expects(s.item) || (reason && reason !== "Do not populate")) {
+          left.delete(ref);
+          continue;
+        }
         const b = right.get(ref);
         if (!b) { add("schematic-only", s, null); continue; }
         if (!sameText(s.comment, b.comment)) add("comment", s, b);
@@ -295,17 +308,24 @@ globalThis.WaffleBOM = (() => {
     const paramNames = new Set();
     for (const e of included) for (const k of Object.keys(e.params)) if (!reserved.has(k)) paramNames.add(k);
     if (applied) {
-      const items = new Map(), liveDefs = new Map((live.library || []).map(d => [d.id, d]));
-      for (const d of live.documents) for (const i of d.items) if (i.kind === "part") items.set(d.id + "\u0001" + i.id, i);
-      for (const e of [...sch, ...brd]) {
-        e.item = items.get(e.docId + "\u0001" + e.id) || e.item;
-        if (e.def) e.def = liveDefs.get(e.def.id) || e.def;
-        if (e.primaryDef) e.primaryDef = liveDefs.get(e.primaryDef.id) || e.primaryDef;
+      // apply() shares definitions, but edits must address the live placements.
+      const originals = new Map();
+      for (const doc of live.documents) {
+        if (doc.kind !== "schematic" && doc.id !== board?.id) continue;
+        const items = new Map();
+        for (const item of doc.items) if (item.kind === "part") items.set(item.id, item);
+        originals.set(doc.id, items);
+      }
+      for (const entries of [sch, brd]) for (const e of entries) {
+        const item = originals.get(e.docId).get(e.id) || e.item;
+        // Keep the occurrence link when editing a synchronized channel in a variant.
+        e.item = e.item.mcInstance && e.mate && samePart(e.item, e.mate.item)
+          ? multichannel.virtual(item, e.item.mcInstance, live) : item;
       }
     }
     const result = {source, variant, board: board ? {id: board.id, name: board.name} : null, sheets: sheets.map(s => ({id: s.id, name: s.name})),
       parts: included, excluded, dnp, mismatches, notes, params: [...paramNames].sort(naturalCompare)};
-    querySources.set(result,project);
+    querySources.set(result,{project,defs});
     return result;
   }
 
@@ -390,10 +410,11 @@ globalThis.WaffleBOM = (() => {
     for (const e of parts) {
       const ref = upper(e.ref);
       if (ref && !ref.includes("?")) refCount.set(ref, (refCount.get(ref) || 0) + 1);
-      // DNP parts never share a line with fitted ones.
-      const key = (e.dnp ? "D" : "F") + (groupBy.length ? JSON.stringify(groupBy.map(k => field(e, k, settings))) : "#" + e.id) +
+      // Ungrouped rows are individual occurrences, even on repeated sheets.
+      // Grouped DNP parts never share a line with fitted ones.
+      const key = !groupBy.length ? e : (e.dnp ? "D" : "F") + JSON.stringify(groupBy.map(k => field(e, k, settings))) +
         // Generic parts (generic-parts.js): their ratings (def.generic.fields) are part of the line.
-        (groupBy.length && Array.isArray(e.def?.generic?.fields) ? JSON.stringify(e.def.generic.fields.map(k => e.params[paramKey(k)] ?? "")) : "");
+        (Array.isArray(e.def?.generic?.fields) ? JSON.stringify(e.def.generic.fields.map(k => e.params[paramKey(k)] ?? "")) : "");
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(e);
     }
@@ -522,16 +543,68 @@ globalThis.WaffleBOM = (() => {
     };
   }
   const queryKey = (documentId,instanceId,id) => JSON.stringify([documentId,instanceId ?? "",id]);
-  async function queryMatches(service, collected, source, options) {
-    const project = querySources.get(collected);
-    if (!project) throw Error("The bill of materials source is unavailable.");
-    const scopes = new Map(), matches = new Set();
+  function queryScopes(collected) {
+    const scopes = new Map();
     for (const part of [...collected.parts,...collected.dnp]) for (const member of part.instances || [part]) {
       const {docId:documentId,instanceId} = member;
-      scopes.set(queryKey(documentId,instanceId,""),{documentId,instanceId});
+      const key = queryKey(documentId,instanceId,"");
+      let scope = scopes.get(key);
+      if (!scope) scopes.set(key, scope = {documentId,instanceId,bomDnp:new Set()});
+      // The collected row already accounts for linked gates, fallback fields and the selected variant.
+      if (part.dnp) scope.bomDnp.add(member.id);
     }
-    for (const scope of scopes.values()) {
-      const result = await service.selection(source,{...options,project,...scope});
+    return [...scopes.values()];
+  }
+  function localQueryMatches(snapshot, source, strict = false) {
+    if (!source?.trim()) return null;
+    const project = querySources.get(snapshot)?.project;
+    const qf = globalThis.WaffleQueryFilter?.compile(source, project, null, {domain:"parts", strict});
+    if (strict && qf?.mode !== "query") throw Error("Invalid BOM query: " + (qf?.error || source));
+    if (!qf || (qf.mode !== "query" && qf.mode !== "error")) return null;
+    const ids = new Set();
+    for (const part of [...(snapshot?.parts || []), ...(snapshot?.dnp || [])]) {
+      for (const member of part.instances || [part]) {
+        if (qf.matchesPart(member) || (part.ref && qf.matchesPart(part.ref))) {
+          ids.add(queryKey(member.docId, member.instanceId, member.id));
+        }
+      }
+    }
+    return ids;
+  }
+  // Synchronous reports use the same applied project, occurrence and population
+  // as the indexed editor query. Never turn a failed query into an empty text search.
+  function reportMatches(collected, raw) {
+    const source = String(raw || "").trim();
+    if (!source) return null;
+    if (!globalThis.WaffleQueryFilter && typeof require === "function") require("../query/query-filter.js");
+    const filter = globalThis.WaffleQueryFilter, D = globalThis.WaffleDesignQuery;
+    if (!filter) throw Error("The BOM query filter is unavailable.");
+    if (!filter.looksLikeQuery(source)) return null;
+    const query = globalThis.WaffleQuery, exchange = globalThis.WaffleQueryExchange;
+    if (!query || !D || !exchange) throw Error("The design query engine is unavailable for this BOM view.");
+    const expression = filter.stripExplicitPrefix(source);
+    if (!exchange.nativeInput(expression)) return localQueryMatches(collected, source, true);
+    const snapshot = querySources.get(collected);
+    if (!snapshot) throw Error("The bill of materials source is unavailable.");
+    const {project} = snapshot, matches = new Set();
+    const scopes = snapshot.scopes ??= queryScopes(collected);
+    if (!scopes.length) scopes.push({documentId:collected.source === "pcb" ? collected.board?.id : collected.sheets[0]?.id});
+    for (const scope of scopes) {
+      const doc = project.documents.find(d => d.id === scope.documentId);
+      const match = query.matcher(expression, D.context(project, doc, {...scope, defs:snapshot.defs}));
+      for (const item of doc?.items || []) if (item.kind === "part" && match(item))
+        matches.add(queryKey(doc.id, scope.instanceId, item.id));
+      if (match.missing()) throw Error("A measurement required by the BOM query is unavailable.");
+    }
+    return matches;
+  }
+  async function queryMatches(service, collected, source, options) {
+    const snapshot = querySources.get(collected);
+    if (!snapshot) throw Error("The bill of materials source is unavailable.");
+    const matches = new Set();
+    snapshot.scopes ??= queryScopes(collected);
+    for (const scope of snapshot.scopes) {
+      const result = await service.selection(source,{...options,project:snapshot.project,...scope});
       if (!result.complete) throw Error(result.diagnostic?.message || "The design query could not finish.");
       for (const row of result.rows) matches.add(queryKey(row.documentId,row.instanceId,row.id));
     }
@@ -668,10 +741,11 @@ globalThis.WaffleBOM = (() => {
     for (const src of [item?.parameters, def?.parameters]) if (src && typeof src === "object") for (const k of Object.keys(src)) if (test(k)) return k;
     return null;
   }
+  const dnpValue = value => value !== "" && !falsy(value) && !/^fitted$/i.test(value);
   // Changes that set column `key` to `text` on every part (and its board copy).
   function planEdit(parts, key, text) {
     if (!editableKey(key)) throw Error("This column can't be edited.");
-    const value = clean(text), out = [];
+    const value = clean(text), out = [], edited = new Set();
     const set = (target, path, after) => {
       const [k, sub] = path;
       const has = sub == null ? own(target.item, k) : own(target.item.parameters, sub);
@@ -683,8 +757,13 @@ globalThis.WaffleBOM = (() => {
       const targets = [e, ...(e.mate ? [e.mate] : [])];
       if (key === "comment") { for (const t of targets) if (clean(t.item.value) !== value) set(t, ["value"], value); continue; }
       if (key === "dnp") {
-        const on = value !== "" && !falsy(value) && !/^fitted$/i.test(value);
-        for (const t of targets) set(t, ["dnp"], on);
+        for (const t of targets) {
+          if (edited.has(t.id)) continue;
+          for (const gate of t.gates || [t]) {
+            edited.add(gate.id);
+            set(gate, ["dnp"], dnpValue(value));
+          }
+        }
         continue;
       }
       const label = key.startsWith("p:") ? titleCase(key.slice(2)) : FIELD_LABEL[key];
@@ -735,16 +814,17 @@ globalThis.WaffleBOM = (() => {
   // ------------------------------------------------------------------ report
   const pad2 = n => String(n).padStart(2, "0");
   const isoDate = d => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
-  function report(project, settings = {}, collected, matches) {
+  function prepareReport(project, settings = {}, collected, matches) {
     settings = viewSettings(project, settings);
     collected = collected || collect(project, settings);
     const all = columns(collected), byKey = new Map(all.map(c => [c.key, c]));
     const visible = (settings.columns ?? defaultColumns).map(k => byKey.get(k)).filter(Boolean);
+    if (matches === undefined) matches = reportMatches(collected, settings.query);
     const rows = filterRows(build(collected, settings, all), settings, visible.map(c => c.key), matches);
     const now = settings.now ? new Date(settings.now) : new Date();
     const source = collected.source === "pcb" ? "Board · " + (collected.board?.name || "") :
       "Schematic · " + collected.sheets.length + " sheet" + (collected.sheets.length === 1 ? "" : "s");
-    return {
+    const report = {
       title: "Bill of Materials", project: clean(project.name) || "Untitled", source, view: typeof settings.view === "string" ? settings.view : settings.name,
       ...(collected.variant ? {variant: collected.variant.name} : {}),
       date: settings.date || isoDate(now), created: settings.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
@@ -753,6 +833,10 @@ globalThis.WaffleBOM = (() => {
       columns: visible.map(c => ({key: c.key, label: c.header || c.label, numeric: c.numeric})),
       rows: rows.map(r => visible.map(c => r.values[c.key] ?? ""))
     };
+    return {report, rows};
+  }
+  function report(project, settings, collected, matches) {
+    return prepareReport(project, settings, collected, matches).report;
   }
   function meta(r) {
     return [["Project", r.project], ["Source", r.source], ...(r.variant ? [["Variant", r.variant]] : []), ["Date", r.date], ["Total parts", r.totalParts], ["Excluded", r.excluded]];
@@ -1137,33 +1221,27 @@ globalThis.WaffleBOM = (() => {
         variant: state.variant};
     }
     const baseName = () => { const n = live().name; return state.tab === "optimise" ? n + "-optimised" : n; };
-    function localQueryMatches(snapshot) {
-      const rawQ = String(state.query || "").trim();
-      if (!rawQ) return null;
-      const qf = globalThis.WaffleQueryFilter?.compile?.(rawQ, live(), null, {domain: "parts"});
-      if (!qf || (qf.mode !== "query" && qf.mode !== "error")) return null;
-      const ids = new Set();
-      for (const part of [...(snapshot?.parts || []), ...(snapshot?.dnp || [])]) {
-        for (const member of part.instances || [part]) {
-          if (qf.matchesPart(member) || (part.ref && qf.matchesPart(part.ref))) {
-            ids.add(queryKey(member.docId, member.instanceId, member.id));
-          }
-        }
-      }
-      return ids;
-    }
+    // The dialog follows Undo when recollecting. Each calculation belongs to
+    // the exact collection it started with, including the original placements.
+    const designRevision = () => WaffleProjectSession.authoredRevision(ctx);
+    let owner, revision;
+    const staleLines = "The bill of materials changed. Reopen it to refresh the lines.";
+    const currentCollection = source => d.open && ctx.isCurrent?.() !== false && source === collected &&
+      live() === owner && designRevision() === revision;
     async function currentReport() {
+      if (!currentCollection(collected)) throw Error(staleLines);
       if (state.tab === "optimise" && optView) return optView.report({titleBlock:state.titleBlock});
       const source = collected, options = settings(), request = designMatches();
-      let matches = await request?.promise;
-      if (source !== collected || request && !request.current()) throw Error("The bill of materials changed. Try again.");
-      if (!request) matches = localQueryMatches(source);
-      return report(live(), options, source, matches);
+      const matches = await request?.promise;
+      if (!currentCollection(source) || request && !request.current()) throw Error("The bill of materials changed. Try again.");
+      return report(live(), options, source, matches ?? undefined);
     }
     async function exportNow() {
       say("");
       try {
-        const r = await currentReport(), base = baseName();
+        const source = collected, r = await currentReport();
+        if (!currentCollection(source)) return;
+        const base = baseName();
         let saved;
         if (state.format === "xlsx") {
           const bytes = xlsx(r), name = fileName(base, "xlsx");
@@ -1180,9 +1258,10 @@ globalThis.WaffleBOM = (() => {
     async function printReport(mode) {
       say("");
       try {
+        const source = collected;
         const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
         if (!R) throw Error("Printing is unavailable in this build.");
-        if (!d.open) return;
+        if (!currentCollection(source)) return;
         const base = baseName();
         R.open(ctx, {mode, title: "Bill of materials", report: async () => printable(await currentReport(), base)});
       } catch (e) { say(e.message || String(e)); }
@@ -1209,13 +1288,14 @@ globalThis.WaffleBOM = (() => {
       viewSelect.value = state.viewName;
     }
     function recollect(layoutChanged = false) {
-      if (!d.open) return;
+      if (!d.open || ctx.isCurrent?.() === false) return;
       paintVariants();
       const next = collect(live(), {source: state.source, board: state.board, variant: state.variant,
         [previousMismatchOrder]: collected?.mismatches});
       const before = collected?.params;
       layoutChanged ||= !state.columns.length || before?.length !== next.params.length || next.params.some((name, i) => name !== before[i]);
-      collected = next;
+      collected = next; owner = live(); revision = designRevision();
+      state.offers.clear();
       state.source = collected.source; state.board = collected.board?.id;
       sourceSelect.value = collected.source === "pcb" ? "pcb:" + state.board : "schematic";
       if (layoutChanged) {
@@ -1239,6 +1319,9 @@ globalThis.WaffleBOM = (() => {
       searchIndex = prepareSearch(rows, state.columns);
     }
     function regroup({layoutChanged = true, rebuild = true} = {}) {
+      // A live dialog can receive a replacement on Undo. Refresh the rows
+      // before presenting that project's name or accepting a new export.
+      if (!currentCollection(collected)) return recollect(layoutChanged);
       const previous = cols;
       if (layoutChanged) {
         state.columns = state.order.filter(k => state.columns.includes(k));
@@ -1263,9 +1346,8 @@ globalThis.WaffleBOM = (() => {
       }
       if (designFilter?.current()) return designFilter;
       designFilter?.controller.abort();
-      const controller = new AbortController(), {signal} = controller, base = live(), snapshot = collected, revision = ctx.revision?.();
-      const current = () => !signal.aborted && d.open && live() === base && collected === snapshot &&
-        ctx.revision?.() === revision && state.query === source && labs.butterEnabled("query");
+      const controller = new AbortController(), {signal} = controller, snapshot = collected;
+      const current = () => !signal.aborted && currentCollection(snapshot) && state.query === source && labs.butterEnabled("query");
       const promise = labs.designQueryService(source).then(service => {
         if (!current()) return null;
         return service && queryMatches(service,snapshot,source,{signal,revision,isCurrent:current,enabled:() => labs.butterEnabled("query")});
@@ -1276,7 +1358,7 @@ globalThis.WaffleBOM = (() => {
       const request = designMatches();
       if (!request) {
         gridWrap.removeAttribute("aria-busy");
-        const localMatches = localQueryMatches(collected);
+        const localMatches = localQueryMatches(collected, state.query);
         displayRows(searchIndex.filter(state, localMatches), keepId);
         return;
       }
@@ -1723,7 +1805,7 @@ globalThis.WaffleBOM = (() => {
     }
     function runHints(deadline) {
       hintIdle = 0;
-      if (!d.isConnected) return;
+      if (!currentCollection(collected)) return;
       // Never while a cell is being edited, and only in a long enough idle period (or once overdue).
       if (editor || (deadline && !deadline.didTimeout && deadline.timeRemaining() < 8)) {
         hintTimer = setTimeout(() => { hintTimer = 0; hintIdle = idle(runHints); }, editor ? 400 : 40);
@@ -1856,7 +1938,7 @@ globalThis.WaffleBOM = (() => {
       // With a variant chosen, DNP is that variant's fitted state, not the base design's flag.
       const V = globalThis.WaffleVariants;
       if (c.key === "dnp" && V && collected.variant) {
-        const on = clean(value) !== "" && !falsy(value) && !/^fitted$/i.test(clean(value));
+        const on = dnpValue(clean(value));
         const keys = targetParts(f).flatMap(p => [p.item, p.mate?.item].filter(Boolean).map(V.keyOf));
         try {
           const touched = [], run = () => V.setParts(live(), collected.variant.id, keys, {fitted: !on}, touched);
@@ -1937,6 +2019,7 @@ globalThis.WaffleBOM = (() => {
       views_.append(viewsTitle,el("p", "Saved in the project with column order, widths, grouping, sort and filters. Exports use the current view.", "bom-hint"));
       const name = el("input", null, "ui-field"); name.type = "text"; name.placeholder = "View name"; name.value = state.viewName; name.setAttribute("aria-label", "View name");
       const save = button("Save view", () => {
+        if (!currentCollection(collected)) return say(staleLines);
         const v = {name: name.value, columns: state.columns, order: state.order, widths: state.widths, pinned: state.pinned, groupBy: state.groupBy,
           sort: state.sort, filters: state.filters, query: state.query, showDnp: state.showDnp, source: state.source,
           ...(variantField.hidden ? {} : {variant: state.variant || ""})};
@@ -1944,6 +2027,7 @@ globalThis.WaffleBOM = (() => {
           let saved;
           const run = () => { saved = saveView(live(), v); };
           Waffle.editOrThrow(ctx, run, undefined, [{fields: ["bomViews"]}]);
+          revision = designRevision();
           state.viewName = saved.name; paintViews(); remember(); paintPanel();
           say("Saved view " + saved.name + " in the project.");
         } catch (e) { say(e.message); }
@@ -1981,6 +2065,8 @@ globalThis.WaffleBOM = (() => {
         .map(p => O.provider(p.id, {settings: s.providers[p.id]}));
     }
     async function findOffers(row) {
+      const source = collected;
+      if (!currentCollection(source)) return;
       const mpn = row.parts.find(p => p.mpn)?.mpn;
       const providers = supplierProviders();
       if (!providers.length) { say("Enable a supplier in Optimise › Suppliers first. Waffle stays offline until you do."); return; }
@@ -1989,7 +2075,7 @@ globalThis.WaffleBOM = (() => {
         supplierPn: row.parts.find(p => p.supplierPn)?.supplierPn};
       try {
         const res = await O.price([line], {providers});
-        if (!d.open) return;
+        if (!currentCollection(source) || !rows.includes(row)) return;
         const offers = res.lines.get("x")?.offers || [];
         state.offers.set(lineKey(row), offers);
         const qty = row.parts.length * Math.max(1, O.loadSettings().quantity || 1);
@@ -1998,7 +2084,7 @@ globalThis.WaffleBOM = (() => {
           unit: ranked[0].unit, currency: ranked[0].offer.currency, lifecycle: ranked[0].offer.lifecycle});
         say(offers.length ? count(offers.length, "offer") + " found." : "No exact match." + (res.errors[0] ? " " + res.errors[0].message : ""));
         rebuildRows(); applyFilter(row.parts[0].id);
-      } catch (e) { say(e.message || String(e)); }
+      } catch (e) { if (currentCollection(source)) say(e.message || String(e)); }
     }
     // Offers that cover the quantity first, then by price at that quantity.
     function rank(offers, qty) {
@@ -2242,7 +2328,7 @@ globalThis.WaffleBOM = (() => {
   const optimise = (project, options = {}) => optimiser().analyse(project, options);
   const applyOptimisation = (project, analysis, ids) => optimiser().apply(project, analysis, ids);
 
-  return {open, collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, rowHints, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
+  return {open, collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, rowHints, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
     editable: editableKey, planEdit, applyChanges, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xlsxFiles, xlsx, html, printable, fileName,
     defaults: {columns: defaultColumns, groupBy: defaultGroups}};
 })();

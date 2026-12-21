@@ -51,6 +51,159 @@ require("../support/async-suite.cjs")(async () => {
     RV.setStatus(q, left.id, "released");
     assert.equal(q.revision.status, "released", "an unambiguous older release still follows its entry");
   }
+  // Independent selections at each level. A repeated source shares work, while
+  // every physical position retains its own quantity and local designators.
+  {
+    const S = WaffleProjectSelection, instrument = A.project("Instrument"), main = A.project("Main"), card = example();
+    const compact = V.create(instrument, {name: "Compact"}), low = V.create(main, {name: "Lite"});
+    const lite = V.create(card, {name: "Lite"});
+    V.setParts(card, lite.id, [key(card, "U1")], {fitted: false});
+    V.setActive(card, lite.id);
+    const a = RV.freeze(card, {date});
+    RV.newFrom(card);
+    part(card.documents[0], "R1").value = "22k";
+    const b = RV.freeze(card, {date});
+    RV.newFrom(card);
+    const original = JSON.stringify(card);
+    const root = {project: instrument, variant: compact.id};
+    const child = {id: "main", project: main, variant: low.id};
+    const links = version => ({owner}) => owner === instrument ? [child] : owner === main
+      ? ["left", "right", "spare"].map(id => ({id, project: card, revision: version, variant: id === "spare" ? lite.id : null}))
+      : [];
+    const before = S.resolve(root, {children: links(a.id)}), after = S.resolve(root, {children: links(b.id)});
+    assert.deepEqual(before.map(s => s.variant?.id ?? null), [compact.id, low.id, null, null, lite.id]);
+    assert.equal(before[2].project, before[3].project, "the same state is resolved once");
+    assert.equal(before[2].project.documents, before[4].project.documents, "one decoded snapshot across variants");
+    assert.equal(part(before[2].project.documents[0], "R1").value, part(RV.designOf(card, a.id).documents[0], "R1").value);
+    assert.equal(part(after[3].project.documents[0], "R1").value, "22k");
+    const pairs = S.pairs(before, after);
+    const repeated = pairs.find(g => g.positions.length === 3);
+    const slots = [["main", "left"], ["main", "right"], ["main", "spare"]];
+    assert.deepEqual(repeated.positions.map(x => x.path), slots);
+    const swapped = S.resolve(root, {children: s => links(a.id)(s).map(l => l.id === "left" ? {...l, variant: lite.id} : l)});
+    const unchanged = S.pairs(before, swapped).find(g => g.positions.length === 3);
+    assert.ok(same(unchanged.before, unchanged.after));
+    assert.deepEqual(unchanged.positions.filter(o => o.beforeVariant !== o.afterVariant),
+      [{path: ["main", "left"], beforeVariant: null, afterVariant: lite.id}]);
+    assert.ok(!same(repeated.before, repeated.after), "one compared source change affects both positions");
+    const separate = S.pairs(before.slice(0, 3), after.slice(0, 2).concat(after.slice(3)));
+    assert.deepEqual(separate.filter(g => !g.after).flatMap(g => g.positions.map(o => o.path)), [["main", "left"]]);
+    assert.equal(separate.filter(g => !g.before).flatMap(g => g.positions).length, 2);
+
+    const bill = RV.bom(instrument, {variant: compact.id, children: links(a.id)});
+    const qty = RV.bom(card, {revision: a.id}).parts;
+    assert.equal(bill.parts, 3 * qty - 1);
+    assert.deepEqual(bill.lines.flatMap(l => l.occurrences).filter(o => o.ref === "U1").map(o => o.path), slots.slice(0, 2));
+    assert.deepEqual(bill.notFittedOccurrences.filter(o => o.ref === "U1"), [{path: ["main", "spare"], ref: "U1"}]);
+    assert.equal(RV.bom(card, {revision: a.id}).variant, null, "frozen snapshots never borrow a live active choice");
+    assert.equal(RV.bom(card, {revision: "working"}).variant.id, lite.id);
+    const frozen = args => WaffleCommandsHeadless.run(card, "variant_bom", {revision: a.id, ...args});
+    const base = frozen({});
+    assert.equal(base.variant, "base design");
+    assert.deepEqual(frozen({variant: null}), base);
+    assert.deepEqual(frozen({variant: ""}), base);
+    const chosen = frozen({variant: lite.id});
+    assert.equal(chosen.total, base.total - 1);
+    assert.deepEqual(chosen.not_fitted, ["U1"]);
+    assert.deepEqual(frozen({variant: "Lite"}), chosen);
+    assert.equal(WaffleCommandsHeadless.run(card, "variant_bom", {}).variant, "Lite");
+    const live = A.clone(card);
+    V.setActive(live, null);
+    V.setParts(live, lite.id, [key(live, "U1")], {fitted: true});
+    assert.deepEqual(WaffleCommandsHeadless.run(live, "variant_bom", {revision: a.id, variant: lite.id}), chosen);
+    const hasChip = s => WaffleSTEP.model(s.project, s.project.documents[1].id).parts.some(p => p.ref === "U1");
+    assert.ok(hasChip(before[2]) && !hasChip(before[4]));
+    const job = WaffleOutputJobs.run(before[4].project, {name: "Pinned base", outputs: [{kind: "pnp", options: {variant: null}}]}, {date});
+    assert.ok(job.files.some(f => /\bU1\b/.test(typeof f.data === "string" ? f.data : new TextDecoder().decode(f.data))), "a saved output override still chooses base");
+    assert.equal(JSON.stringify(card), original, "no selection updates another session's project");
+
+    const pin = {id: "card", project: card, revision: a.id, variant: null};
+    const inspect = (patch, release = true) => S.resolve(root, {release, children: s => s.owner === instrument ? [{...pin, ...patch}] : []});
+    assert.equal(inspect({})[1].revision.root, a.root);
+    for (const revision of ["working", a.letter, null]) assert.throws(() => inspect({revision}), /released revision ID/);
+    for (const variant of [undefined, "Lite"]) assert.throws(() => inspect({variant}), /variant ID/);
+    assert.throws(() => inspect({revision: {...a, root: b.root}}), /snapshot/);
+    assert.throws(() => inspect({revision: "missing"}, false), /no revision/);
+    assert.throws(() => inspect({variant: "missing"}, false), /no assembly variant/);
+    assert.throws(() => inspect({project: null}), /Missing project/);
+    assert.throws(() => S.resolve(root, {children: () => [child, child]}), /unique ID/);
+    assert.throws(() => S.resolve(root, {children: s => s.owner === instrument ? [child] : [{...root, id:"back"}]}), /cycle/);
+    assert.throws(() => S.resolve(root, {children: () => [{id: "reopened", project: {...instrument}}]}), /cycle/);
+    const chain = Array.from({length: 200}, (_, i) => ({id: String(i), project: A.project("Stage")}));
+    assert.equal(S.resolve(chain[0], {children: s => chain.slice(s.path.length + 1, s.path.length + 2)}).length, chain.length);
+
+    // A parked draft stays selectable by ID alongside the open draft, but
+    // releasing the assembly still requires a released revision of each card.
+    const first = RV.working(card).id, second = RV.newFrom(card, null, {date}).id;
+    part(card.documents[0], "R1").value = "33k";
+    RV.newFrom(card, null, {date});
+    part(card.documents[0], "R1").value = "47k";
+    const drafts = S.resolve(root, {children: s => s.owner === instrument
+      ? [{...pin, id: "one", revision: first}, {...pin, id: "two", revision: second}, {...pin, id: "live", revision: "working"}] : []});
+    assert.deepEqual(drafts.slice(1).map(s => s.revision?.id ?? null), [first, second, null]);
+    assert.deepEqual(drafts.slice(1).map(s => part(s.project.documents[0], "R1").value), ["22k", "33k", "47k"]);
+    assert.throws(() => inspect({revision: first}), /released revision ID/);
+    const forged = A.clone(card), mislabelled = RV.find(forged, first);
+    mislabelled.status = "released";
+    assert.throws(() => inspect({project: forged, revision: {id: first, root: mislabelled.root}}), /not released/i);
+    card.revisionsUnavailable = [{id: b.id, reason: "missing pack"}];
+    assert.throws(() => RV.bom(instrument, {children: links(b.id)}), /missing pack/);
+  }
+
+  // Compare each occurrence with a direct leaf collection. Paths that look identical
+  // when joined must stay distinct, even when the same card and carrier repeat.
+  {
+    const root = A.project("Rack"), carrier = A.project("Carrier"), card = example();
+    const lite = V.create(card, {name:"Lite"}), pro = V.create(card, {name:"Pro"});
+    pro.id = "Lite"; // An exact ID wins over another variant's name.
+    V.setParts(card, lite.id, [key(card, "U1")], {fitted:false});
+    V.setParts(card, pro.id, [key(card, "R1")], {fitted:false});
+    V.setActive(card, lite.id);
+    const revision = RV.freeze(card, {date}).id, frozen = RV.designOf(card, revision);
+    RV.newFrom(card);
+    part(card.documents[0], "R2").value = "470k";
+    const choices = [
+      [{}, card, lite.id], [{variant:null}, card, null],
+      [{revision}, frozen, null], [{revision, variant:"Lite"}, frozen, pro]
+    ].map(([options, source, variant]) => {
+      const {parts, dnp} = WaffleBOM.collect(source, {variant});
+      return {options, expected: [...parts.map(e => [e.ref, e.comment]), ...dnp.map(e => [e.ref])]};
+    });
+    for (const left of choices) for (const right of choices) {
+      const slots = [["a/b", "c", left], ["a", "b/c", right]];
+      const bill = order => RV.bom(root, {children: s => {
+        if (s.owner === root) return order.map(([id]) => ({id, project:carrier}));
+        if (s.owner !== carrier) return [];
+        const [, id, choice] = slots.find(([parent]) => parent === s.path[0]);
+        return [{id, project:card, ...choice.options}];
+      }});
+      const result = bill(slots);
+      assert.deepEqual(bill([...slots].reverse()), result);
+      const rows = result.lines.flatMap(l => l.occurrences.map(o => [o.path, [o.ref, l.comment]]));
+      for (const o of result.notFittedOccurrences) rows.push([o.path, [o.ref]]);
+      const expected = slots.flatMap(([a, b, choice]) => choice.expected.map(row => [[a, b], row]));
+      const sorted = entries => entries.map(row => JSON.stringify(row)).sort();
+      assert.deepEqual(sorted(rows), sorted(expected));
+    }
+  }
+
+  // A part number is scoped to its manufacturer, even across repeated placements.
+  {
+    const parent = A.project("Instrument");
+    const placements = ["Alpha", "Beta"].map(id => {
+      const project = example(), source = V.create(project, {name: "Source"});
+      V.setParts(project, source.id, [key(project, "R1")], {params: {Manufacturer: id, MPN: "Shared-123"}});
+      V.setParts(project, source.id, [key(project, "U1")], {fitted: false});
+      return {id, project, variant: source.id, revision: RV.freeze(project, {date}).id};
+    });
+    placements.push({...placements[0], id: "Spare"});
+    const combined = links => RV.bom(parent, {release: true, children: s => s.owner === parent ? links : []});
+    const bill = combined(placements);
+    assert.deepEqual(bill.lines.filter(l => l.mpn === "Shared-123").map(l => [l.manufacturer, l.quantity]),
+      [["Alpha", 2], ["Beta", 1]]);
+    assert.deepEqual(combined([...placements].reverse()), bill);
+  }
+
   // ------------------------------------------------------------ hashing and letters
   assert.equal(RV.sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   assert.equal(RV.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -151,6 +304,28 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(same(RV.designOf(p, "B"), afterEdit));
   assert.ok(!same(RV.designOf(p, "A"), afterEdit), "Rev B has its own design");
   assertRunReuse(p, previousStore, a, rb, [boardR2.id, sheetR2.id]);
+  // Both 2 and REV2 are valid labels. Compare the selected design through the command as well as by ID.
+  {
+    const q = example(), first = RV.freeze(q, {letter: "2", date});
+    RV.newFrom(q, null, {letter: "REV2", date});
+    part(q.documents[0], "R2").value = "4.7k";
+    const second = RV.freeze(q, {date});
+    const compare = after => RV.headless("compare_revisions", q, {before: first.id, after});
+    assert.ok(compare("REV2").total > 0);
+    assert.equal(require("../support/native-cad.cjs").nativeRoundTrip(p, rb.id).revision.letter, "B");
+    assert.deepEqual(compare(" rev2 "), compare(second.id));
+    for (const ref of ["Rev 2", "revision2", "Revision 2"]) assert.equal(RV.find(q, ref), first);
+    assert.equal(RV.find(q, {id: "deleted", letter: "REV2"}), null);
+    const draft = {...first, id: "REV2", status: "draft"};
+    q.revisions.push(draft);
+    assert.equal(RV.find(q, "REV2"), draft, "an exact ID wins over a different entry's label");
+    assert.throws(() => compare("2"), /ambiguous/);
+    assert.throws(() => RV.newFrom(q, "Rev 2"), /ambiguous/);
+    assert.equal(RV.find(q, first.id), first);
+    draft.letter = "rev2";
+    assert.equal(RV.find(q, "Rev REV2"), second, "exact label case wins over a folded match");
+    assert.throws(() => compare("Rev2"), /ambiguous/);
+  }
   // Big boards: moving one track costs a few chunks.
   {
     const big = A.clone(p);
@@ -209,7 +384,7 @@ require("../support/async-suite.cjs")(async () => {
     const live = new Set(); for (const r of RV.list(p)) RV.reach(p.revisionStore, r.root, live);
     assert.deepEqual(first.chunks.map(([h]) => h), [...live].sort());
     assert.deepEqual([first.keep, first.drop], [[], []]);
-    const saved = packOf(p, first.chunks.map(([h]) => h));
+    const saved = Object.freeze(packOf(p, first.chunks.map(([h]) => h)));
     assert.deepEqual(kept(RV.packPlan(p, [saved])), {chunks: [], keep: [saved.ref], drop: []}, "nothing new: the pack stays and nothing is written");
     // Each revision is told the packs it reads.
     assert.deepEqual(Object.values(RV.packPlan(p, [saved]).entries), RV.list(p).map(() => ({keep: [saved.ref.sha256], fresh: false})));
@@ -365,6 +540,21 @@ require("../support/async-suite.cjs")(async () => {
     RV.checkChunks({[RV.chunkHash("v1")]: "v1"});
     // A proposal that deletes or rewrites one is refused before anything is written.
     require(require("../support/app-source-paths.cjs").appFile("proposal.js")); const P = globalThis.WaffleProposal;
+    // A working draft must never overwrite the release whose ID it borrowed.
+    {
+      const q = example(), release = RV.freeze(q, {date});
+      RV.newFrom(q);
+      const bad = A.clone(q), before = RV.canon(q);
+      bad.revision.id = release.id;
+      const {proposal} = P.build(q, bad), duplicate = /open draft.*unique id/i;
+      assert.throws(() => A.validate(bad), duplicate);
+      assert.throws(() => P.inspect(proposal, q), duplicate);
+      assert.throws(() => P.applyChecked(q, proposal, {validate: A.validate}), duplicate);
+      assert.equal(RV.canon(q), before);
+      assert.throws(() => RV.newFrom(bad), duplicate);
+      assert.throws(() => RV.freeze(bad, {date}), duplicate);
+      assert.deepEqual(bad.revisions, q.revisions);
+    }
     for (const edit of [q => { q.revisions = []; }, q => { q.revisions[0].letter = "Q"; }, q => { q.revisions[0].root = "f".repeat(32); }]) {
       const q = A.clone(p), after = A.clone(p); edit(after);
       const ops = P.diff(q, after);
@@ -468,9 +658,25 @@ require("../support/async-suite.cjs")(async () => {
       const status = proposal.ops.findIndex(o => o.path?.join(".") === "revision.status");
       assert.ok(status >= 0);
       const only = {...proposal, ops: [proposal.ops[status]]};
-      assert.throws(() => P.inspect(only, draft), /frozen copy/);
-      assert.throws(() => P.prepare(draft, only, A.validate), /frozen copy/);
-      assert.throws(() => P.applyChecked(draft, proposal, {select: [status], validate: A.validate}), /frozen copy/);
+      // Preview, staging and application work before the history extension has loaded.
+      delete globalThis.WaffleRevisions;
+      try {
+        assert.throws(() => P.inspect(only, draft), /frozen copy/);
+        assert.throws(() => P.prepare(draft, only, A.validate), /frozen copy/);
+        assert.throws(() => P.applyChecked(draft, proposal, {select: [status], validate: A.validate}), /frozen copy/);
+        const wrongId = A.clone(released);
+        wrongId.revision.id = "other-release";
+        assert.throws(() => P.inspect(P.build(draft, wrongId).proposal, draft), /frozen copy/);
+        assert.throws(() => P.applyChecked(A.clone(released), P.build(released, wrongId).proposal, {validate: A.validate}), /frozen copy/);
+        const corrupt = A.clone(draft);
+        corrupt.revisionStore[corrupt.revisions[0].root] += "changed";
+        assert.throws(() => P.apply(draft, P.build(draft, corrupt).proposal), /not named by its content/);
+        const copy = A.clone(draft);
+        P.apply(copy, proposal);
+        assert.ok(same(WaffleRevisionStore.designOf(copy, copy.revision.letter), released));
+      } finally {
+        globalThis.WaffleRevisions = RV;
+      }
       const fields = proposal.ops.flatMap((op, i) => op.path[0] === "revisionStore" ? [] : [i]);
       assert.throws(() => P.apply(draft, proposal, {select: fields}), /missing a chunk/);
       assert.throws(() => P.apply(draft, proposal, {select: fields.filter(i => i !== status)}), /missing a chunk/);
@@ -748,8 +954,7 @@ require("../support/async-suite.cjs")(async () => {
     q => { q.revisionStore = []; },
     q => { q.revisionStore[q.revisions[0].root] = 5; },
   ]) { const q = A.clone(p); bad(q); assert.throws(() => RV.validate(q), /Board revisions/); }
-  const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/kernel/model/model.js", "utf8"));
-  if (integrated) { const q = A.clone(p); q.revisions[0].status = "frozen"; assert.throws(() => A.validate(q), /Board revisions|Invalid Waffle editor model/); }
+  { const q = A.clone(p); q.revisions[0].status = "frozen"; assert.throws(() => A.validate(q), /Board revisions|Invalid Waffle editor model/); }
 
   // Independent native revision files retain their original placements after later edits.
   {
@@ -803,17 +1008,16 @@ require("../support/async-suite.cjs")(async () => {
   // ------------------------------------------------------------ revision fields feed title blocks and outputs
   {
     const r = example(); RV.start(r, {letter: "C", date});
-    const S = WaffleSchAppearance;
-    const sheet = r.documents[0];
-    const t = S.resolveSpecialStrings("Rev =Revision (=RevisionStatus)", r, sheet);
-    if (/=Revision|\*/.test(t) === false) assert.equal(t, "Rev C (Draft)", "title block special strings");
-    else assert.fail("=Revision does not resolve from project.revision: " + t);
     r.parameters = {Revision: "7"};
-    assert.equal(S.resolveSpecialStrings("=Revision", r, sheet), "C", "the managed revision wins over a stale project parameter");
     assert.equal(WaffleRelease.revisionOf(r, {}), "C", "release package names use the revision");
-    const F = WaffleFabOutputs, m = F.analyse(r, r.documents[1].id), plan = F.plan(m, {date: new Date(0)});
-    const pnp = F.generate(m, plan, plan.files.find(f => f.kind === "pnp")).content;
-    assert.ok(/Revision:\s+C\b/.test(pnp), "pick and place header carries the revision");
+    for (const [revision, letter, status] of [[r.revision, "C", "Draft"], [" A ", "A", "Draft"], [{letter: "B", status: "review"}, "B", "review"]]) {
+      const project = {...r, revision};
+      const title = WaffleSchAppearance.resolveSpecialStrings("Rev =Revision (=RevisionStatus)", project, project.documents[0]);
+      assert.equal(title, "Rev " + letter + " (" + status + ")", "revision fields win over a stale project parameter");
+      const F = WaffleFabOutputs, m = F.analyse(project, project.documents[1].id), plan = F.plan(m, {date: new Date(0)});
+      const pnp = F.generate(m, plan, plan.files.find(f => f.kind === "pnp")).content;
+      assert.equal(/^Revision:\s+(.+)$/m.exec(pnp)?.[1], letter, "pick and place header carries the revision");
+    }
   }
 
   // ------------------------------------------------------------ release read-only enforcement
@@ -874,6 +1078,48 @@ require("../support/async-suite.cjs")(async () => {
     assert.throws(() => RV.compare(r, "Q"), /no revision Q/);
   }
 
+  // A batch resolves the physical rows once, keeping the first unannotated match.
+  {
+    const r = example(), edit = args => WaffleCommandsHeadless.run(r, "variant_edit", args);
+    const first = key(r, "R1"), second = key(r, "R2");
+    for (const doc of r.documents) for (const ref of ["R1", "R2"]) part(doc, ref).ref = "R?";
+    let scans = 0;
+    globalThis.WaffleVariants = {...V, rows(p) { scans++; return V.rows(p); }};
+    try {
+      const {id} = edit({op: "create", name: "Batch"});
+      assert.equal(scans, 0);
+      edit({op: "set_parts", variant: id, designators: ["u1", "R?", "U1"], fitted: false});
+      assert.equal(scans, 1);
+      const parts = V.find(r, id).parts;
+      assert.equal(parts[key(r, "U1")].fitted, false);
+      assert.equal(parts[first].fitted, false);
+      assert.equal(parts[second], undefined);
+      assert.throws(() => edit({op: "rename", variant: id, name: "Bad", designators: ["U1", "missing"]}), /no component missing/);
+      assert.equal(V.find(r, id).name, "Batch");
+    } finally { globalThis.WaffleVariants = V; }
+  }
+
+  // Saved variant IDs must stay pinned both at freeze and in the suggested release command.
+  for (const id of ["legacy", "base"]) {
+    const q = example(), job = "Pinned";
+    q.variants = [{id, name: "Former", parts: {}}];
+    WaffleOutputJobs.save(q, {name: job, variants: [id], variantIds: true, gates: {drc: false, erc: false, bom: false, git: false}, outputs: [{kind: "pnp"}]});
+    const freeze = args => RV.headless("release_revision", q, {job, ...args});
+    const pinned = freeze().outputs.args;
+    assert.ok(!Object.hasOwn(pinned, "variants"));
+    RV.newFrom(q);
+    V.remove(q, id);
+    if (id === "legacy") q.variants = [{id: "other", name: id, parts: {[key(q, "R1")]: {fitted: false}}}];
+    A.validate(q);
+    const plan = WaffleRelease.headless("release_plan", pinned, {project: () => q, dateOf: () => date});
+    assert.equal(plan.ready, false);
+    assert.equal(plan.packages.length, 0);
+    assert.throws(() => freeze(), /no assembly variant/);
+    assert.throws(() => freeze({overrides: [{check: "variants", reason: "reviewed"}]}), /no assembly variant/);
+    assert.equal(RV.locked(q), false);
+    assert.equal(freeze({variants: "base"}).outputs.args.variants, "base");
+  }
+
   // ------------------------------------------------------------ headless commands
   {
     const H = WaffleCommandsHeadless, r = example();
@@ -921,6 +1167,12 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(H.run(r, "variant_bom", {variant}).total, base);
     }
     H.run(r, "set_variant", {variant: null});
+    const release = globalThis.WaffleRelease;
+    try {
+      delete globalThis.WaffleRelease;
+      assert.throws(() => H.run(r, "release_revision", {}), /preflight is unavailable/);
+      assert.equal(RV.working(r), null);
+    } finally { globalThis.WaffleRelease = release; }
     const rel = H.run(r, "release_revision", {notes: "Proto", job: "Generic fab + assembly", overrides: [{check: "drc", reason: "sample board"}, {check: "erc", reason: "sample"}, {check: "bom", reason: "sample"}]});
     assert.equal(rel.revision, "A"); assert.equal(rel.outputs.args.output_dir, "A"); assert.equal(RV.find(r, "A").outputs, "Sensor_interface-outputs/A/");
     // A saved project's outputs are named after its file, as the MCP server names them (automation.py output_base).

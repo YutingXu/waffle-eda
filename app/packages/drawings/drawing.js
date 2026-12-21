@@ -241,16 +241,27 @@ globalThis.WaffleDrawing = (() => {
   const boardsOf = project => project.documents.filter(d => d.kind === "pcb");
   function drawingOf(project, ref) {
     if (plain(ref) && ref.kind === "drawing") return ref;
-    const all = drawingsOf(project);
-    if (ref == null || ref === "") return all[0] || fail("The project has no drawing. Create one with create.");
-    return all.find(d => d.id === ref || d.name === ref) || fail("The project has no drawing " + ref + ".");
+    if (ref == null) return drawingsOf(project)[0] || fail("The project has no drawing. Create one with create.");
+    return A().findDocument(project, ref, "drawing") || fail("The project has no drawing " + ref + ".");
+  }
+  function requireBoard(project, ref) {
+    return A().findDocument(project, ref, "pcb") || fail("The project has no PCB layout " + ref + ".");
   }
   function boardOf(project, drawing, view) {
     // Section and detail views show their parent's board.
     if (view?.parent && !view.board) { const up = (drawing.views || []).find(v => v.id === view.parent); if (up && up !== view) view = up; }
     const want = view?.board || drawing.board;
-    const boards = boardsOf(project);
-    return (want ? boards.find(d => d.id === want || d.name === want) : boards[0]) || null;
+    return project.documents.find(d => d.kind === "pcb" && (!want || d.id === want)) || null;
+  }
+  // Report stale IDs even on sheets where no view requests geometry (e.g. notes).
+  function missingBoards(project, drawing) {
+    const ids = new Set([drawing.board, ...drawing.views.map(v => v.board)]);
+    return [...ids].filter(id => id && !boardOf(project, {board:id})).map(id => "The drawing references missing PCB layout " + id + ".");
+  }
+  function referencesBoard(project, doc, board) {
+    const D = doc.drawing;
+    return !!D && ((D.board && boardOf(project, D) === board) ||
+      (D.views || []).some(v => (v?.board || !D.board) && boardOf(project, D, v) === board));
   }
 
   // ------------------------------------------------------------------ context (geometry, cache)
@@ -487,7 +498,7 @@ globalThis.WaffleDrawing = (() => {
     return tpl;
   }
   function create(project, o = {}) {
-    const board = o.board ? boardsOf(project).find(d => d.id === o.board || d.name === o.board) || fail("The project has no PCB layout " + o.board + ".") : boardsOf(project)[0] || null;
+    const board = o.board ? requireBoard(project, o.board) : boardsOf(project)[0] || null;
     const DT = globalThis.WaffleDrawingTemplates;
     const tpl = o.template && DT ? DT.getTemplate(project, o.template) : null;
     const size = V()?.SIZES?.[o.size] ? o.size : (tpl && V()?.SIZES?.[tpl.size] ? tpl.size : "A3");
@@ -583,7 +594,7 @@ globalThis.WaffleDrawing = (() => {
       const done = (o = {}) => results.push({op: op.op, ...o});
       switch (op.op) {
         case "rename": doc.name = text(op.name, 120).trim() || doc.name; done({name: doc.name}); break;
-        case "set_board": { const want = op.board ?? fail("set_board needs board: a PCB layout's ID or name."), b = boardsOf(project).find(d => d.id === want || d.name === want) || fail("The project has no PCB layout " + want + "."); D.board = b.id; done({board: b.id}); break; }
+        case "set_board": { const want = op.board ?? fail("set_board needs board: a PCB layout's ID or name."), b = requireBoard(project, want); D.board = b.id; done({board: b.id}); break; }
         case "set_parameters": {
           if (!plain(op.parameters)) fail("parameters must be an object of strings.");
           for (const [k, v] of Object.entries(op.parameters)) { if (!str(v) || !v.trim()) delete D.parameters[k]; else D.parameters[k] = v; }
@@ -640,7 +651,7 @@ globalThis.WaffleDrawing = (() => {
             D.views.push(v);
             done({id: v.id, scale: v.scale, label: normalize(D).views.find(x => x.id === v.id)?.label || null}); break;
           }
-          if (op.board) v.board = (boardsOf(project).find(d => d.id === op.board || d.name === op.board) || fail("The project has no PCB layout " + op.board + ".")).id;
+          if (op.board) v.board = requireBoard(project, op.board).id;
           if (str(op.title) && op.title.trim()) v.title = op.title.slice(0, 120);
           if (fin(op.scale) && op.scale > 0) v.scale = op.scale;
           else if (V().BOARD_TYPES.has(op.type)) { const e = extentsOf(project, boardOf(project, D, v)), z = V().sheetSize(s); v.scale = V().fitScale(e[2] - e[0], e[3] - e[1], (z.w - 2 * z.margin) * .45, (z.h - 2 * z.margin) * .45); }
@@ -761,7 +772,7 @@ globalThis.WaffleDrawing = (() => {
 
   // ------------------------------------------------------------------ summary
   function summary(project, ref, o = {}) {
-    const doc = drawingOf(project, ref), ctx = contextFor(project, doc, o), D = ctx.drawing, problems = [];
+    const doc = drawingOf(project, ref), ctx = contextFor(project, doc, o), D = ctx.drawing, problems = missingBoards(project, D);
     ctx.problem = m => problems.push(m);
     const board = boardOf(project, D, null);
     if (board) {
@@ -819,6 +830,8 @@ globalThis.WaffleDrawing = (() => {
   // One page per sheet, at the sheet's own size (1:1).
   function pages(project, ref, o = {}) {
     const P = PDF() || fail("PDF output needs pdf.js."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
+    const missing = missingBoards(project, D);
+    if (missing.length) fail(missing.join(" "));
     const ctx = contextFor(project, {...doc,drawing:D}, {date:o.date,dateText:o.dateText,variant:o.variant,cache:o.cache});
     const notes = [];
     ctx.problem = m => notes.push(m);
@@ -855,8 +868,7 @@ globalThis.WaffleDrawing = (() => {
     });
   }
   function build(project, o = {}) {
-    const all = drawingsOf(project), want = Array.isArray(o.documents) && o.documents.length ? o.documents : null;
-    const docs = want ? want.map(r => all.find(d => d.id === r || d.name === r) || fail("The project has no drawing " + r + ".")) : all;
+    const docs = Array.isArray(o.documents) && o.documents.length ? o.documents.map(r => drawingOf(project, r)) : drawingsOf(project);
     if (!docs.length) fail("The project has no drawings. Add one with Project › Add drawing….");
     const out = [], notes = [], started = Date.now();
     for (const d of docs) {
@@ -1900,7 +1912,7 @@ globalThis.WaffleDrawing = (() => {
   if (hasDOM()) install();
 
   return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName, contextFor, inputAt, paintPresentation,
-    drawingOf, inspect, fitBox, sheetOrigins, locate, retainSelection, selectIds, selection:() => state.sel ? [state.sel.id] : [], placeAt(kind, op, point) {
+    drawingOf, referencesBoard, inspect, fitBox, sheetOrigins, locate, retainSelection, selectIds, selection:() => state.sel ? [state.sel.id] : [], placeAt(kind, op, point) {
       const doc = liveDoc(), at = doc && locate(doc.drawing, point);
       if (!at) { H?.info("Choose a point on a drawing sheet."); return; }
       if (TOOLS[op]) {

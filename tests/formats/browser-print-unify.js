@@ -374,6 +374,77 @@ async function smartPdfDialog(page) {
   console.log("PASS Print / Export PDF dialog Smart PDF checkboxes independently control layers, pop-up notes, and searchable text");
 }
 
+async function slideCleanup(page) {
+  const results = await page.evaluate(async () => {
+    const project = WaffleNavHost.project(), sheet = project.documents.find(d => d.kind === "schematic");
+    const job = {documentId:sheet.id, camera:{cx:0,cy:0,scale:1}, viewport:{pixelWidth:123,pixelHeight:89}};
+    const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage, results = [];
+    try {
+      for (const failure of ["paint", "encode", "none"]) {
+        let target, sub, result;
+        proto.drawImage = function(image, ...args) {
+          if (this.canvas.width === 123 && this.canvas.height === 89) {
+            target = this.canvas;
+            sub = image;
+            if (failure === "paint") throw Error("Paint failed");
+            if (failure === "encode") target.toBlob = callback => callback(null);
+          }
+          return draw.call(this, image, ...args);
+        };
+        try {
+          const slide = await WafflePrint.renderPresentationSlide(project,job,{width:123,height:89});
+          result = slide.png[0];
+        } catch (error) { result = error.message; }
+        results.push([result, target?.width, target?.height, sub?.width, sub?.height]);
+      }
+    } finally { proto.drawImage = draw; }
+    return results;
+  });
+  assert.deepEqual(results, [["Paint failed",1,1,1,1],["The slide image could not be encoded.",1,1,1,1],[137,1,1,1,1]]);
+}
+
+// Switch documents after the dialog has opened and the user has started exporting.
+async function delayedExports(page) {
+  const saved = await page.evaluate(async () => {
+    const host = WaffleNavHost, lazy = WaffleLazy, shell = WaffleShell, saved = [];
+    await lazy.need(["WafflePrint", "WaffleFabOutputs", "WaffleUIKit"]);
+    const board = host.project().documents.find(d => d.kind === "pcb"), sheet = host.project().documents.find(d => d.kind === "schematic");
+    for (const pdf of [true, false]) for (const change of [true, false]) {
+      await host.selectDocument(board.id);
+      let run, pause, resume;
+      const started = new Promise(resolve => { pause = resolve; });
+      const wait = () => new Promise(resolve => { resume = resolve; pause(); });
+      const ctx = {...WaffleProjectSession.command(host), pdfProviders:{loadNotebookModules:wait},
+        exportFile:async name => { saved.push([name.split(".").pop(), change]); return !pdf; }};
+      let dialog;
+      try {
+        globalThis.WaffleShell = {...shell, dialog(options) {
+          run = options.actions.find(a => a.role === "primary").run;
+          return shell.dialog(options);
+        }};
+        dialog = pdf ? await WafflePrint.open(ctx,{mode:"pdf"}) : await WaffleFabOutputs.open(ctx);
+        if (!pdf) globalThis.WaffleLazy = {...lazy, need:(name, opts) => name === "WaffleTranslatorClient"
+          ? {export:async () => { await wait(); return {files:[{name:"test.GTL",text:"test"}],details:{packageName:"test.zip",options:{date:new Date()}}}; }}
+          : lazy.need(name, opts)};
+        const pending = run(dialog, new AbortController().signal);
+        await Promise.race([started, pending.then(() => {throw Error("Export did not reach preparation");})]);
+        if (change) await host.selectDocument(sheet.id);
+        resume();
+        await pending;
+        if (pdf && !change && dialog.querySelector(".ui-dialog-status").textContent !== "Export cancelled.") {
+          throw Error("Cancelled PDF export must leave the working state");
+        }
+      } finally {
+        globalThis.WaffleShell = shell;
+        globalThis.WaffleLazy = lazy;
+        dialog?.close();
+      }
+    }
+    return saved;
+  });
+  assert.deepEqual(saved, [["pdf", false], ["zip", false]]);
+}
+
 module.exports = async function printUnify(browser) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, deviceScaleFactor: 2, reducedMotion: "reduce"});
   const errors = [];
@@ -384,7 +455,8 @@ module.exports = async function printUnify(browser) {
     await page.clock.install();
     await page.goto(appUrl);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length);
+    // The initial untitled project already has two documents. Wait for the demo board.
+    await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
     await stubHost(page);
     // Mod+P is Quick open since 2026-11-23; a user binding for Print keeps the context print (reports, dialogs).
     await page.evaluate(() => WaffleKeymap.setBindings("print", ["Mod+Alt+P"]));
@@ -394,6 +466,8 @@ module.exports = async function printUnify(browser) {
     await filePrint(page);
     await printVariants(page);
     await smartPdfDialog(page);
+    await delayedExports(page);
+    await slideCleanup(page);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 };

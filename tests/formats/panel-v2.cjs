@@ -6,7 +6,7 @@
 // fields kept).
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-for (const m of ["model", "parts", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "spatial", "stackup", "pcb-pours", "pcb-appearance", "board-shape",
+for (const m of ["model", "project-session", "parts", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "spatial", "stackup", "pcb-pours", "pcb-appearance", "board-shape",
   "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check: gerberCheck} = require("./gerber-check.cjs");
 const A = Waffle, P = WafflePanel;
@@ -227,4 +227,36 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
   assert.throws(() => P.headless(p, {op: "setup", preset: "nope"}), /Unknown panel preset/);
   A.validate(JSON.parse(JSON.stringify(p)));
 }
-console.log("PASS panel-v2: format compatibility, X/Y gaps, alternation, dragged tabs, thieving, fillets, component checks, presets, fill, drawing, linking, headless");
+// The two lazy loads must keep their initiating document, including when the next project is a copy.
+require("../support/async-suite.cjs")(async () => {
+  const p = WaffleParts.example(), q = A.clone(p), board = boardOf(p);
+  let project = p, active = board.id, edits = 0;
+  const host = {project:()=>project, doc:()=>project.documents.find(d=>d.id===active), revision:()=>0,
+    selectDocument:id=>{active=id;}, info(){}, edit:fn=>{edits++;fn();}};
+  globalThis.WaffleShell = {openTool:spec=>spec.args.docId};
+  globalThis.WaffleLazy = {async need(name) {
+    if (name === "WafflePanelUI") require(require("../support/app-source-paths.cjs").appFile("panel-ui.js"));
+    else assert.equal(name,"WaffleUIKit");
+  }};
+  for (const copy of [q,p]) {
+    const pending = P.open(host);
+    project = copy;
+    assert.equal(await pending,null);
+  }
+  board.name = "missing";
+  for (const docId of ["missing",p.documents.find(d=>d.kind==="schematic").id])
+    assert.equal(await P.open(host,{docId}),null);
+  assert.equal(edits,0);
+  const panel = await P.open(host);
+  assert.equal(host.doc().panel.board,board.id);
+  assert.equal(await P.open(host,{docId:board.id}),panel);
+  assert.equal(edits,1);
+  const hit = () => WafflePanelUI.inputAt([12,12],10).box;
+  const before = hit();
+  project = A.clone(p);
+  boardOf(project).outline = [[0,0],[80,0],[80,50],[0,50]];
+  const after = hit();
+  assert.notDeepEqual(after,before);
+  assert.deepEqual(after,P.layout(project,host.doc()).instances[0].box);
+  console.log("PASS panel-v2: layout, headless, lazy panel opening and hit testing across projects");
+});

@@ -2,9 +2,9 @@
 
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
+for (const name of ["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
   "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
-  "wire-edit", "edit-selection", "eco", "rules", "pcb-edit", "teardrops", "smart-guides", "query-fields", "sch-author", "sch-appearance", "erc"])
+  "wire-edit", "edit-selection", "eco", "rules", "pcb-edit", "teardrops", "smart-guides", "query-fields", "sch-author", "sch-appearance", "erc", "panel", "drawing"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -273,6 +273,26 @@ async function sheetSyncRegression() {
   }
 }
 
+// A stale cell must neither hide another cell's source nor block unrelated edits.
+{
+  const project = A.project("Panel sources"), board = project.documents.find(d => d.kind === "pcb");
+  const override = A.sheet("pcb", "Override"), skipped = A.sheet("pcb", "Skipped");
+  board.name = override.id; // deleting the override would silently rebind the cell to this board
+  const panel = WafflePanel.create(project, {board:board.id, name:"Mixed", rows:1, cols:3,
+    cells:{"0,0":{board:"missing"}, "0,1":{board:override.id}, "0,2":{board:skipped.id, skip:true}}});
+  project.documents.push(override, skipped, panel);
+  const remove = document_id => H.run(project, "delete_document", {document_id});
+  assert.throws(() => remove("missing"), /no document/);
+  assert.throws(() => remove(override.id), /panel Mixed/);
+  assert.ok(project.documents.includes(override));
+  remove(skipped.id);
+  remove(board.id); // every active cell overrides the default
+  panel.panel.cells["0,1"].board = "OVERRIDE";
+  assert.throws(() => remove(override.id), /panel Mixed/);
+  project.documents.push(A.sheet("pcb", override.name));
+  assert.throws(() => remove(override.name), /ambiguous/i);
+}
+
 // delete_document refuses dangling sheetsymbol, panel, and drawing references.
 {
   const project = A.project("Delete guard");
@@ -286,7 +306,12 @@ async function sheetSyncRegression() {
   assert.throws(() => H.run(project, "delete_document", {document_id: pcb.id}), /panel Panel1/);
   H.run(project, "delete_document", {document_id: panel.id});
   assert.throws(() => H.run(project, "delete_document", {document_id: pcb.id}), /drawing Drawing1/);
+  const override = A.sheet("pcb", "Detail board");
+  project.documents.push(override);
+  drawing.drawing.views = [{board:"missing"}, {board:override.id}];
+  assert.throws(() => H.run(project, "delete_document", {document_id: override.id}), /drawing Drawing1/);
   H.run(project, "delete_document", {document_id: "drawing1"});
+  H.run(project, "delete_document", {document_id: override.id});
 }
 
 // room: add with each binding, set_points, delete; locked rooms and crossing outlines are refused.

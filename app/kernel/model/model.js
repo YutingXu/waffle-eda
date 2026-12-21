@@ -147,19 +147,13 @@ globalThis.Waffle = (() => {
   function notFittedParts(project, defs = new Map((project.library || []).map(d => [d.id, d])), override,
       variant = project.variantApplied && variants.find(project, project.variantApplied)) {
     // Keep the two namespaces internal. Callers always pass the actual part.
-    const links = new Set(), ids = new Set(), channels = [];
+    const links = new Set(), ids = new Set();
     const excluded = item => item.link ? links.has(item.link) : ids.has(keyOf(item));
     for (const doc of project.documents || []) for (const item of doc.items || []) {
       if (item.kind !== "part" || excluded(item)) continue;
       if (override?.(item) ?? isDnp(item, defs.get(item.def))) (item.link ? links : ids).add(keyOf(item));
-      else if (channelSource(item)) channels.push(item);
     }
-    if (!channels.length) return excluded;
     const direct = channelEntries(project, variant);
-    for (const item of channels) {
-      const source = channelSource(item);
-      if (!direct.get(source)?.has(item.link) && links.has(source)) links.add(item.link);
-    }
     // A direct entry replaces the source variant, but still applies to every
     // original schematic gate. A parameter edit alone need not change DNP.
     if (direct.size) for (const doc of project.documents) if (doc.kind === "schematic") for (const item of doc.items) {
@@ -169,7 +163,14 @@ globalThis.Waffle = (() => {
         if (override?.(gate, entry) ?? isDnp(gate, defs.get(gate.def))) links.add(link);
       }
     }
-    return excluded;
+    // Repeated schematic gates exist before a footprint is synchronized.
+    // Resolve each occurrence from its source unless it has its own entry.
+    if (!links.size) return excluded;
+    return item => {
+      if (excluded(item)) return true;
+      const source = channelSource(item);
+      return links.has(source) && !direct.get(source)?.has(item.link);
+    };
   }
   const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // Project files keep twelve significant digits for noninteger coordinates below 1e9.
@@ -2040,7 +2041,7 @@ globalThis.Waffle = (() => {
     }
 
     const list = project => Array.isArray(project?.variants) ? project.variants.filter(v => obj(v) && str(v.id)) : [];
-    // Release job arrays store names. Active selections and object references store IDs.
+    // Legacy release jobs store names. Active selections and pinned jobs store IDs.
     const byName = (project, name) => str(name) && list(project).find(v => sameName(v.name, name)) || null;
     function find(project, ref) {
       const id = obj(ref) ? ref.id : ref;
@@ -2048,17 +2049,20 @@ globalThis.Waffle = (() => {
       for (const v of project.variants) if (obj(v) && v.id === id) return v;
       return str(ref) ? byName(project, ref) : null;
     }
+    function requireVariant(project, requested, v) {
+      if (!v) throw Error("There is no assembly variant called " + (obj(requested) ? requested.name || requested.id : requested) + ". Variants: " +
+        (list(project).map(x => x.name).join(", ") || "none") + ".");
+      return v;
+    }
+    const named = (project, name) => requireVariant(project, name, byName(project, name));
     // The variant an output uses. undefined: the active one; null or "": the base design.
     function current(project, requested) {
       if (project?.variantApplied !== undefined) return null; // already resolved by apply()
       if (requested === undefined) return project?.activeVariant ? find(project, {id: project.activeVariant}) : null;
       if (requested === null || requested === "") return null;
-      const v = find(project, requested);
-      if (!v) throw Error("There is no assembly variant called " + (obj(requested) ? requested.name || requested.id : requested) + ". Variants: " +
-        (list(project).map(x => x.name).join(", ") || "none") + ".");
-      return v;
+      return requireVariant(project, requested, find(project, requested));
     }
-    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, find, current});
+    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current});
   })();
   const notebookKinds = new Set(["richtext", "math", "calculation", "widget", "imageMarkup",
     "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);

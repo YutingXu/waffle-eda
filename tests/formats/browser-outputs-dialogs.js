@@ -304,6 +304,47 @@ module.exports = async function outputDialogs(browser) {
     assert.deepEqual(await exportFabZip(), edited, "a live profile edit exports the same updated board as reopening");
     console.log("PASS Fabrication outputs refreshes after the first scoped rule is applied while open");
 
+    // A remembered Gerber choice must not pin inherited pick-and-place settings.
+    await openDemo();
+    await page.evaluate(async () => {
+      const [R] = await WaffleLazy.need(["WaffleRevisionsUI", "WaffleFabOutputs", "WaffleImportFormats"]);
+      const h = WaffleNavHost;
+      window.setAssembly = (assembler, centroidMode) => h.edit(() => {
+        WafflePickAndPlace.setProjectSettings(h.project(), {assembler, centroidMode});
+      }, "Assembly settings", [{fields:["pickAndPlace"]}]);
+      await R.newFrom({}, null);
+      window.setAssembly("jlcpcb", "origin");
+      await R.newFrom({}, null);
+      window.setAssembly("pcbway", "pad-mean");
+    });
+    const readme = async () => {
+      await exportFabZip();
+      return page.evaluate(() => WaffleImportFormats.utf8(WaffleImportFormats.unzip(window.__fabZip).get("Sensor-interface-Fabrication-Readme.txt")));
+    };
+    const units = top().getByRole("combobox", {name:"Gerber units"});
+    await run("fab");
+    await units.selectOption("in");
+    await page.keyboard.press("Escape");
+    await closed();
+    await page.evaluate(() => window.setAssembly("pcbway", "pad-bbox"));
+    await run("fab");
+    assert.equal(await units.inputValue(), "in");
+    assert.match(await readme(), /centroid pad-bbox, assembler profile pcbway/);
+
+    // Explicit overrides survive reopening the same board but not a same-ID draft switch.
+    await run("fab");
+    await top().getByRole("tab", {name:"Assembly"}).click();
+    await top().getByRole("combobox", {name:"Pick and place centroid"}).selectOption("pad-mean");
+    await page.keyboard.press("Escape");
+    await closed();
+    await run("fab");
+    assert.match(await readme(), /centroid pad-mean, assembler profile pcbway/);
+    assert.equal(await page.evaluate(async () => (await WaffleRevisionsUI.switchDraft({}, "A"))?.letter), "A");
+    await run("fab");
+    assert.equal(await units.inputValue(), "mm");
+    assert.match(await readme(), /centroid origin, assembler profile jlcpcb/);
+    console.log("PASS Fabrication ZIP inherits the active draft's pick-and-place settings");
+
     assert.deepEqual(errors, []);
   } finally { await page?.close(); }
 };

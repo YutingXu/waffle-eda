@@ -153,10 +153,14 @@ globalThis.WaffleRevisions = (() => {
         const byRef = new Map();
         if (a.designators?.length) for (const row of V.rows(p)) {
           const ref = row.ref.toUpperCase();
-          if (!byRef.has(ref)) byRef.set(ref, row); // Unannotated rows may share the same designator.
+          if (!byRef.has(ref)) byRef.set(ref, row);
+          else if (!ref.includes("?")) byRef.set(ref, null); // Keep the first unannotated match.
         }
-        const rows = (a.designators || []).map(ref => byRef.get(String(ref).toUpperCase()) ||
-          fail("designators: The project has no component " + ref + ". list_components lists the components with their designators."));
+        const rows = (a.designators || []).map(ref => {
+          const row = byRef.get(String(ref).toUpperCase());
+          if (row === null) fail("designators: " + ref + " is ambiguous. Select the component in Variant management.");
+          return row || fail("designators: The project has no component " + ref + ". list_components lists the components with their designators.");
+        });
         if (a.op === "create") { const v = V.create(p, {name: a.name, description: a.description, from: a.from}); return {variant: v.name, id: v.id}; }
         const v = V.find(p, a.variant) || fail("The project has no variant " + a.variant + ".");
         if (a.op === "rename") { V.rename(p, v.id, {name: a.name ?? v.name, description: a.description ?? v.description}); return {variant: v.name, id: v.id}; }

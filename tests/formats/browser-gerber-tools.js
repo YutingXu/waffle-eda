@@ -405,8 +405,23 @@ module.exports = async function gerberTools(browser) {
     await relDlg.locator(".ui-row").filter({hasText: /Gerber/i}).first().click();
     const previewBtn = relDlg.getByRole("button", {name: /Preview/i});
     if (await previewBtn.count()) await previewBtn.first().click();
-    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in viewer…"}).waitFor({timeout: 8000});
-    await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in viewer…"}).click();
+    const inspect = relDlg.locator(".rel-insp-files button", {hasText: "Inspect in viewer…"});
+    await inspect.waitFor({timeout: 8000});
+    const launched = await inspect.evaluate(async button => {
+      const lazy = WaffleLazy, dialog = button.closest("dialog");
+      let opened = false;
+      try {
+        globalThis.WaffleLazy = {...lazy, need:name => name === "WaffleGerberViewer"
+          ? Promise.resolve({open() { opened = true; }}) : lazy.need(name)};
+        button.click();
+        dialog.querySelector('.rel-output[aria-selected="false"]').click();
+        await Promise.resolve();
+        return opened;
+      } finally { globalThis.WaffleLazy = lazy; }
+    });
+    assert.equal(launched, false, "changing inspector cancels the pending launch");
+    await relDlg.locator(".rel-output").filter({hasText:/Gerber/i}).first().click();
+    await inspect.click();
     await page.locator(".gv-root").waitFor();
     await page.waitForFunction(() => (WaffleGerberViewer.current()?.layers()?.length || 0) > 0, null, {timeout: 8000});
     assert.ok((await page.evaluate(() => WaffleGerberViewer.current()?.layers()?.length || 0)) > 0, "Release 'Inspect in Viewer…' opens generated CAM layers");

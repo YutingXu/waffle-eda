@@ -163,7 +163,9 @@ MODULES = ModuleTable({
     "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place"),
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
-    "bom": _app("packages/bom/bom", "model", "hierarchy", "zip"),
+    "part-choices": _app("packages/bom/part-choices", "model"),
+    "query-filter": _app("packages/query/query-filter", "query"),
+    "bom": _app("packages/bom/bom", "part-choices", "hierarchy", "zip", "query-filter"),
     "bom-optimiser": _app("packages/bom/bom-optimiser", "bom", optional=True),
     "component-match": _app("packages/library/component-match"),
     "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),

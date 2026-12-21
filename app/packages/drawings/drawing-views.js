@@ -434,17 +434,15 @@ globalThis.WaffleDrawingViews = (() => {
     const board = ctx.boardDoc?.() || null, sheets = drawing.sheets || [], sheet = sheets[sheetIndex] || sheets[0];
     const main = (drawing.views || []).find(v => v.sheet === sheet?.id && BOARD_TYPES.has(v.type));
     const date = ctx.date instanceof Date ? ctx.date : new Date();
-    // Board revisions (revisions.js) and assembly variants (variants.js), when those modules are
-    // loaded: the working revision's letter, status and date, and the variant the drawing shows.
-    let rv = {}, variant = "";
-    try { rv = globalThis.WaffleRevisions?.fields?.(project) || {}; } catch { rv = {}; }
+    const rv = globalThis.WaffleRevisionRecord.fields(project);
+    let variant = "";
     try {
-      const VA = globalThis.WaffleVariants, v = VA?.current?.(project, ctx.variant);
-      variant = v ? String(v.name || "") : VA?.list?.(project)?.length ? "Base design" : "";
+      const VA = Waffle.variants, v = project.variantApplied ?? VA.current(project, ctx.variant);
+      variant = v ? String(v.name || "") : VA.list(project).length ? "Base design" : "";
     } catch { variant = typeof ctx.variant === "string" ? ctx.variant : ""; }
     return {variant, revisionStatus: !last && !ownLower.revision && rv.Revision ? String(rv.RevisionStatus || "") : "",
       company: get("CompanyName", "Company"), title: get("Title") || doc.name, number: get("DocumentNumber", "DrawingNumber"),
-      revision: last?.rev || ownLower.revision || rv.Revision || (plain(project.revision) && typeof project.revision.letter === "string" ? project.revision.letter : "") || get("Revision"), drawn: get("DrawnBy", "Author"), checked: get("CheckedBy"), approved: get("ApprovedBy"),
+      revision: last?.rev || ownLower.revision || rv.Revision || get("Revision"), drawn: get("DrawnBy", "Author"), checked: get("CheckedBy"), approved: get("ApprovedBy"),
       date: last?.date || get("Date") || rv.RevisionDate || (ctx.dateText ?? date.toISOString().slice(0,10)), size: sheetSize(sheet).size, scale: main ? ratio(main.scale) : "NTS",
       sheet: (sheetIndex + 1) + " of " + Math.max(1, sheets.length), project: project.name || "", board: board?.name || "", units: "mm"};
   }
