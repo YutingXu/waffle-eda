@@ -305,7 +305,7 @@ globalThis.WaffleComponentClasses = (() => {
 
   // ------------------------------------------------------------------ headless (MCP run_command component_classes)
   function headless(project, a = {}) {
-    const doc = (a.document_id != null ? project.documents.find(d => d.id === a.document_id || d.name === a.document_id) : project.documents.find(d => d.kind === "pcb"));
+    const doc = (a.document_id != null ? project.documents.find(d => d.id === a.document_id || d.name === a.document_id) : A().boardSelection(project, {}).board);
     if (!doc) throw Error(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no PCB layout.");
     if (doc.kind !== "pcb") throw Error("Choose a PCB document.");
     const op = a.op || "list";
@@ -391,6 +391,7 @@ globalThis.WaffleComponentClasses = (() => {
 
     return globalThis.WaffleShell.openTool({
       id: "component-classes",
+      isCurrent: WaffleProjectSession.command(host, {live: true}).isCurrent,
       title: "Component classes",
       scope: "pcb",
       defaultHost: "float",

@@ -127,6 +127,65 @@ async function run(browser) {
     return fs.readFile(await archive.path());
   }
   try {
+    const switching = await browser.newPage();
+    await switching.goto(url);
+    await switching.getByRole("button",{name:"Continue to editor",exact:true}).click();
+    const fixture = async name => (await fs.readFile(p("../"+name))).toString("base64");
+    const raced = await switching.evaluate(async ({sheet,idx})=>{
+      const h=WaffleNavHost, lazy=WaffleLazy;
+      const a=Waffle.project("Alpha",[]), b=Waffle.project("Beta",[]);
+      b.documents.push(Waffle.sheet("pcb","Other board"));
+      await h.replaceProject(a,{copy:true,dirty:false,force:true});
+      const alpha=h.activeProjectId();
+      await h.openProject(b,{copy:true,dirty:false,forceNewSlot:true});
+      const beta=h.activeProjectId(), failures=[];
+      async function switchDuring(service,run){
+        await h.activateProject(alpha);
+        await h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);
+        let moved=false;
+        globalThis.WaffleLazy={...lazy,async need(name){
+          if(name===service&&!moved){moved=true;await h.activateProject(beta);}
+          return lazy.need(name);
+        }};
+        const opened=await run();
+        globalThis.WaffleLazy=lazy;
+        if(!moved || opened!==false || h.activeProjectId()!==beta || h.project().documents.length!==3 ||
+          document.querySelector(".rules-window,.stk-dialog")) failures.push(service);
+      }
+      for(const service of ["WaffleEditorFiles","WaffleNativeMemberUI"])
+        await switchDuring(service,()=>__waffleCopyNativeDocuments([{name:"Incoming.wsch",data:sheet}]));
+      await lazy.need(["WaffleRulesEditor","WaffleEditorWorkflows"]);
+      await switchDuring("WaffleQuery",()=>h.openFiles([new File([""],"x.rul")]));
+      await h.activateProject(alpha);
+      const stack=await h.openFiles([{name:"x.stackup",async arrayBuffer(){
+        await h.activateProject(beta);
+        return new ArrayBuffer(0);
+      }}]);
+      if(stack!==false || h.activeProjectId()!==beta) failures.push("stackup read");
+      const layers=["STACKUPVERSION=1","LAYER_V8_0NAME=Top|LAYER_V8_0LAYERID=16777217|LAYER_V8_0COPTHICK=1.4mil",
+        "LAYER_V8_1NAME=Core|LAYER_V8_1DIELHEIGHT=40mil|LAYER_V8_1DIELCONST=4.6",
+        "LAYER_V8_2NAME=Bottom|LAYER_V8_2LAYERID=16842751|LAYER_V8_2COPTHICK=1.4mil"];
+      await switchDuring("WaffleUIKit",()=>h.openFiles([new File([layers.join("|")],"x.stackup")]));
+      const [first,second]=h.project().documents.filter(d=>d.kind==="pcb");
+      await h.selectDocument(first.id);
+      globalThis.showOpenFilePicker=async()=>[{async getFile(){
+        await h.selectDocument(second.id);
+        return new File([Uint8Array.from(atob(idx),c=>c.charCodeAt(0))],"baseline.idx");
+      }}];
+      const reader=await lazy.need("WaffleDesignReader");
+      const done=new Promise(resolve=>{
+        globalThis.WaffleDesignReader={...reader,async open(...args){
+          const ok=await reader.open(...args);
+          resolve(ok);
+          return ok;
+        }};
+      });
+      h.openFilePicker();
+      return {failures,opened:await done,switched:h.currentId()===second.id,changed:h.isDirty()};
+    },{sheet:await fixture("format-2/auto-junctions/Junctions.wsch"),idx:await fixture("mcad/baseline.idx")});
+    assert.deepEqual(raced,{failures:[],opened:false,switched:true,changed:false});
+    await switching.close();
+
     const a = "source-a/Board.kicad_pcb", b = "source-b/Board.kicad_pcb";
     const initial=await open([a]);
     await initial.evaluate(async ({a,b,original,rootSheet,childSheet})=>{

@@ -459,3 +459,22 @@ test("returnPath updates chip/state cleanly, guards missing via coordinates, and
 });
 
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }
+
+require("../support/async-suite.cjs")(async () => {
+  require("../../app/kernel/runtime/project-session.js");
+  let project = {documents: [{id: "pcb", kind: "pcb", items: [{id: "t", kind:"track"}]}]}, edits = 0;
+  const host = globalThis.WaffleNavHost = {project: () => project, doc: () => project.documents[0], selection: () => ["t"],
+    edit: fn => { edits++; fn(); }, info: text => { throw Error(text); }};
+  globalThis.WaffleLazy = {modules: () => ["WaffleSignalsPanel"], need: async () => {
+    globalThis.WaffleSignalsPanel = {actions: {accept: p => { p.declared = true; }}};
+  }};
+  let confirm;
+  F.editTracks("diffpair-retrace", host, {promptValue: (_label, _initial, submit) => { confirm = submit; }});
+  const pending = F.declarePair({name: "Pair"});
+  project = Waffle.clone(project);
+  confirm("preferred");
+  await pending;
+  assert.equal(edits, 0, "a pending pair offer cannot change a same-ID replacement");
+  await F.declarePair({name: "Pair"});
+  assert.equal(project.declared, true);
+});

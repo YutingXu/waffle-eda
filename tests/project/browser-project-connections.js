@@ -116,6 +116,20 @@ module.exports = async function projectConnections(browser) {
           bounds(port).height, bounds(port.querySelector(".doc-port-io")).width];
       });
       assert.deepEqual(portGeometry, [14, 24, 16], "a port shares the aligned glyph and text slots of document rows");
+      const stayed = await focus.evaluate(async (port, ids) => {
+        const h = WaffleNavHost, L = WaffleLazy, preview = await L.need("WaffleConnectionPreview");
+        let resume;
+        globalThis.WaffleConnectionPreview = undefined;
+        globalThis.WaffleLazy = {...L, need:(name,opts) => name === "WaffleConnectionPreview" ?
+          new Promise(resolve => {resume = resolve;}) : L.need(name,opts)};
+        try { port.click(); } finally { globalThis.WaffleLazy = L; globalThis.WaffleConnectionPreview = preview; }
+        await h.selectDocument(ids.top);
+        resume(preview);
+        await Promise.resolve();
+        return h.currentId() === ids.top;
+      }, ids);
+      assert.equal(stayed, true, "a delayed port preview cannot undo a later tab selection");
+      await page.locator('#documents [data-port="branch-port"]').last().focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(id => WaffleNavHost.currentId() === id && WaffleNavHost.selection().includes("branch-port"), ids.child);
       await group.focus(); await page.keyboard.press("ArrowLeft"); assert.equal(await group.getAttribute("aria-expanded"),"false");

@@ -99,11 +99,11 @@ globalThis.WaffleImportRules = (() => {
   async function review(host, x, project) {
     if (host.project() !== project) return;
     try {
-      await WaffleLazy.need("WaffleQuery");
+      await WaffleLazy.need(["WaffleQuery", "WaffleRulesEditor"]);
       if (host.project() !== project) return;
       if (host.currentId() !== x.doc.id) await host.selectDocument(x.doc.id);
-      if (host.project() !== project || host.currentId() !== x.doc.id) return;
-      R().open({project, doc:host.doc(), defs:host.defs(), edit:host.edit, info:host.info, units:host.units?.(),
+      if (host.project() !== project || host.doc() !== x.doc) return;
+      await WaffleRulesEditor.open({...WaffleProjectSession.command(host, {document:false}), units:host.units?.(),
         exportFile:host.exportFile, pickFile:globalThis.WaffleIO?.pickFile, connections:() => host.connections?.(), section:"sources"});
     } catch (error) {host.info(error.message);}
   }

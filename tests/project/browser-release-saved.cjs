@@ -63,7 +63,7 @@ require("../support/async-suite.cjs")(async () => {
   // What the window shows of its board revisions.
   const shown = page => page.evaluate(async () => {
     const p = WaffleNavHost.project(), R = globalThis.WaffleRevisions || await WaffleLazy.need("WaffleRevisions");
-    return {working: R.working(p), frozen: R.list(p).map(r => r.letter + " " + r.status), locked: R.locked(p)};
+    return {working: R.working(p), frozen: R.list(p).map(r => r.letter + " " + r.status), locked: WaffleRevisionRecord.locked(p)};
   });
   const revisions = page => page.locator("dialog.revisions-dialog[open]");
   const close = async page => { await page.keyboard.press("Escape"); await revisions(page).waitFor({state: "detached"}); };
@@ -92,6 +92,57 @@ require("../support/async-suite.cjs")(async () => {
     const draft = fs.readFileSync(manifest, "utf8");
     assert.deepEqual(packsOf(dir), [], "a draft has no frozen copy");
 
+    // The same project object can hold two drafts with different versions of a named job.
+    {
+      const other = await open(), dialog = other.locator("dialog.rel-dialog[open]");
+      const notes = dialog.getByLabel("Release notes"), name = dialog.getByLabel("Job set name");
+      const saveJob = kind => other.evaluate(kind => {
+        const h = WaffleNavHost;
+        h.edit(() => WaffleOutputJobs.save(h.project(), {name:"Build", outputs:[{kind}]}), "Save job", [{fields:["outputJobs"]}]);
+      }, kind);
+      await other.evaluate(async () => {
+        await WaffleLazy.need(["WaffleRevisionsUI", "WaffleOutputJobs"]);
+        await WaffleNavHost.requireProjectClosure({purpose:"release"});
+      });
+      await saveJob("bom");
+      await other.evaluate(() => WaffleRevisionsUI.newFrom({}, null));
+      assert.equal((await shown(other)).working.letter, "B");
+      await saveJob("readme");
+      await act(other, "output-jobs");
+      await dialog.getByRole("tab", {name:"Pre-flight"}).click();
+      await notes.fill("Only B");
+      await name.fill("B unsaved");
+      const dismiss = async () => {
+        await other.keyboard.press("Escape");
+        await dialog.waitFor({state:"detached"});
+      };
+      await dismiss();
+      await act(other, "output-jobs");
+      assert.equal(await notes.inputValue(), "Only B");
+      assert.equal(await name.inputValue(), "B unsaved");
+      await dismiss();
+      await other.evaluate(() => WaffleRevisionsUI.switchDraft({}, "A"));
+      assert.equal((await shown(other)).working.letter, "A");
+      await act(other, "output-jobs");
+      await dialog.getByRole("tab", {name:"Pre-flight"}).click();
+      assert.equal(await notes.inputValue(), "");
+      assert.equal(await name.inputValue(), "Build");
+      await dialog.getByRole("tab", {name:"Outputs"}).click();
+      await dialog.locator('article[data-kind="bom"]').waitFor();
+      await dismiss();
+      await saveJob("notes");
+      await act(other, "output-jobs");
+      await dialog.locator('article[data-kind="notes"]').waitFor();
+      await other.evaluate(() => WaffleRevisionsUI.switchDraft({}, "B"));
+      assert.equal((await shown(other)).working.letter, "B");
+      assert.equal(await dialog.count(), 0, "switching drafts closes the open release dialog");
+      await act(other, "output-jobs");
+      await dialog.locator('article[data-kind="readme"]').waitFor();
+      const session = sessions.pop();
+      await session.close();
+      assert.deepEqual(session.errors, [], "no page errors while switching drafts");
+    }
+
     // Project › Release revision…, as a person chooses it, then Save all.
     await page.locator('.menubar [data-menu="project"] > summary').click();
     await page.getByRole("menuitem", {name: "Release revision…", exact: true}).click();
@@ -103,16 +154,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await shown(page), released, "Undo does not take a release back");
     // Any edit that adds a released revision (a proposal, a merge, a restored version: the editor's one seal point).
     {
-      const before = await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisions.allow(() => h.edit(() => { h.project().notes = "a step to undo"; }, "Notes", [{fields: ["notes"]}])); return h.project().notes; });
+      const before = await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisionRecord.allow(() => h.edit(() => { h.project().notes = "a step to undo"; }, "Notes", [{fields: ["notes"]}]), h.project()); return h.project().notes; });
       assert.equal(before, "a step to undo");
       const other = await page.evaluate(() => {
         const h = WaffleNavHost, p = h.project();
-        WaffleRevisions.allow(() => h.edit(() => { p.revisions = [...p.revisions, {...p.revisions[0], id: "by-a-proposal", letter: "AP"}]; }, "Apply proposal", [{fields: ["revisions"]}]));
+        WaffleRevisionRecord.allow(() => h.edit(() => { p.revisions = [...p.revisions, {...p.revisions[0], id: "by-a-proposal", letter: "AP"}]; }, "Apply proposal", [{fields: ["revisions"]}]), p);
         h.act("undo");
         return {letters: h.project().revisions.map(r => r.letter), notes: h.project().notes};
       });
       assert.deepEqual(other, {letters: ["A", "AP"], notes: "a step to undo"}, "Undo stops at it, whatever made the release");
-      await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisions.allow(() => h.edit(() => { h.project().revisions = h.project().revisions.filter(r => r.id !== "by-a-proposal"); delete h.project().notes; }, "Test cleanup", [{fields: ["revisions", "notes"]}])); });
+      await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisionRecord.allow(() => h.edit(() => { h.project().revisions = h.project().revisions.filter(r => r.id !== "by-a-proposal"); delete h.project().notes; }, "Test cleanup", [{fields: ["revisions", "notes"]}]), h.project()); });
     }
     await saveAll(page);
     const [packA] = packsOf(dir), saved = revisionsOf(manifest);
@@ -125,12 +176,36 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await shown(page), released, "a fresh window shows the board revisions the window showed");
     assert.equal(await page.evaluate(() => "revisionStore" in WaffleNavHost.project()), false, "opening reads no pack");
     await act(page, "revisions");
-    await revisions(page).getByRole("button", {name: "Compare Rev A with the working design", exact: true}).click();
+    // Compare on a row picks what to compare with: here the working design.
+    await revisions(page).locator("tbody tr").filter({has: page.locator('[aria-label="Compare Rev A with another revision or the open draft"]')}).hover();
+    await revisions(page).getByRole("button", {name: "Compare Rev A with another revision or the open draft", exact: true}).click();
+    await page.getByRole("dialog", {name: "Compare with a revision", exact: true}).getByText("Rev A (working, released)").click();
     await page.waitForFunction(() => document.querySelector(".dv-empty, .ui-empty.dv-empty")?.textContent?.includes("No changes"), null, {timeout: 60000})
       .catch(async () => { throw Error("Compare with Rev A: " + await page.evaluate(() => document.getElementById("status")?.textContent)); });
     assert.equal(await page.evaluate(() => Object.keys(WaffleNavHost.project().revisionStore || {}).length > 0), true, "Compare read the pack");
     assert.equal(await page.evaluate(() => WaffleNavHost.folderProject().dirty), false, "reading the pack is no edit");
     await page.keyboard.press("Escape");
+
+    // An identical project in another tab must not receive the pending Start from A edit.
+    const switched = await page.evaluate(async () => {
+      const h = WaffleNavHost, p = h.project(), read = h.requireRevisions, copy = JSON.parse(JSON.stringify(p));
+      let message;
+      h.requireRevisions = async () => {
+        await read();
+        if (!await h.openProject(copy, {dirty:false})) throw Error("Could not open the duplicate project");
+      };
+      try {
+        const result = await WaffleRevisionsUI.newFrom({info: text => { message = text; }}, p.revisions[0].id);
+        return {result, message, duplicate: h.project() === copy, letters: [p.revision.letter, copy.revision.letter]};
+      } finally {
+        h.requireRevisions = read;
+        if (h.project() === copy) h.closeProjectEntry();
+      }
+    });
+    assert.equal(switched.duplicate, true);
+    assert.equal(switched.result, null);
+    assert.match(switched.message, /design changed/);
+    assert.deepEqual(switched.letters, ["A", "A"]);
 
     // Rev B from A, a part moved, released through the command palette: a second pack with only what changed.
     await act(page, "revisions");
@@ -251,7 +326,7 @@ require("../support/async-suite.cjs")(async () => {
     await act(page, "revisions");
     await revisions(page).getByText(/^Rev B is unavailable: its frozen copy \(assets\/[0-9a-f]{12}…\) is missing\. Restore the project's assets folder/).waitFor({timeout: 60000});
     await shot(page, "unavailable-revision");
-    assert.ok(!(await revisions(page).locator('[aria-label="Compare Rev B with the working design"]').count()), "no Compare on an unavailable revision");
+    assert.ok(!(await revisions(page).locator('[aria-label="Compare Rev B with another revision or the open draft"]').count()), "no Compare on an unavailable revision");
     await revisions(page).getByRole("button", {name: "Release Rev D…", exact: true}).click();
     await revisions(page).getByRole("button", {name: "Run checks", exact: true}).click();
     await release(page, "D");
@@ -314,6 +389,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions), undefined, "the window has no revision the folder lost");
       await act(page, "revisions");
       await revisions(page).getByRole("button", {name: /^New revision from /}).click();
+      await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "E");
       await close(page);
       await saveAll(page);
       assert.ok(!fs.readFileSync(manifest, "utf8").includes("boardRevision."), "and its next save writes none back");

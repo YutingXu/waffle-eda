@@ -86,13 +86,14 @@ let state="source";
 globalThis.WafflePolygonPour={state:()=>state};
 d.pcbDrawing={pours:[{links:[[part.id,"pad0"],[other.id,0]]}]};U.record(project);
 check("pour joins two islands",false);
-state="stale";edit("a stale pour drops its links",()=>{part.x+=.1;},false);
-state="source";edit("fresh copper reinstates the links",()=>{part.x+=.1;},false);
-edit("duplicate region endpoints use the full projection",()=>{d.pcbDrawing.pours[0].links=[[other.id,0],[other.id,0]];},false);
-edit("single endpoint stops making any joins",()=>{d.pcbDrawing.pours[0].links=[[other.id,0]];},false);
+// (a board whose pours join copper keeps its contact-only islands: an edit there is read locally too)
+state="stale";edit("a stale pour drops its links",()=>{part.x+=.1;},true);
+state="source";edit("fresh copper reinstates the links",()=>{part.x+=.1;},true);
+edit("duplicate region endpoints",()=>{d.pcbDrawing.pours[0].links=[[other.id,0],[other.id,0]];},true);
+edit("single endpoint stops making any joins",()=>{d.pcbDrawing.pours[0].links=[[other.id,0]];},true);
 edit("one-endpoint region",()=>{part.y+=.1;},true);
-edit("a new pair of endpoints broadens the scope",()=>{d.pcbDrawing.pours[0].links=[...d.pcbDrawing.pours[0].links,[part.id,"pad0"]];},false);
-edit("no remaining links",()=>{d.pcbDrawing.pours=[];},false);
+edit("a new pair of endpoints broadens the scope",()=>{d.pcbDrawing.pours[0].links=[...d.pcbDrawing.pours[0].links,[part.id,"pad0"]];},true);
+edit("no remaining links",()=>{d.pcbDrawing.pours=[];},true);
 edit("project replacement or expired cursor",()=>{project.documents.push(A.sheet("schematic","S"));},false);
 // quick(): the edit frame's pass. Finished within its budget, it equals the full inspection;
 // unfinished, deferAirwires continues the same pass in the edit pipeline.

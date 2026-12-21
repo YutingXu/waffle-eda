@@ -60,7 +60,7 @@ globalThis.WaffleContextMenu = (() => {
   const SHEET_TURN = [["Rotate selection", "rotate"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
   const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Git (blame.js): who changed the object under the pointer, every change listed.
-  const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:objectHistory}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
+  const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
   // Filter panel (query.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -73,14 +73,14 @@ globalThis.WaffleContextMenu = (() => {
   const EDIT_OUTLINE = ["Edit outline", "board-edit-vertices", {kind:"pcb", borrowed:true, label:() => "Edit outline", run:editOutline}];
   const NET = [
     ["Select net", "select-net", {when:net, label:ctx => t("ctx.select_net", {net:ctx.net}),
-      run:ctx => globalThis.WaffleLazy.need("WaffleAltiumKeys").then(K => {if (ctx.host.doc() === ctx.doc) K.selectNet(ctx.net);}, e => ctx.host.info(e.message))}],
+      run:ctx => globalThis.WaffleLazy.need("WaffleAltiumKeys").then(K => {if (ctx.isCurrent()) K.selectNet(ctx.net);}, e => ctx.host.info(e.message))}],
     ["Highlight net", "highlight-net", {when:net, check:ctx => ctx.host.highlight() === ctx.net}],
     ["Net properties", "net-properties", {when:net}],
     ["Show net history", "object-history", {when:net, label:ctx => t("ctx.net_history", {net:ctx.net}), run:ctx => objectHistory(ctx, {net:ctx.net, label:t("ctx.net_label", {net:ctx.net})})}],
     ["Run DRC on net", "drc-check-net", {kind:"pcb", when:net, label:ctx => t("ctx.drc_net", {net:ctx.net}),
       run:ctx => {
         if (globalThis.WaffleDRCView?.checkNet) return WaffleDRCView.checkNet(ctx.net);
-        return globalThis.WaffleLazy?.need?.("WaffleDRCView")?.then?.(() => WaffleDRCView.checkNet?.(ctx.net));
+        return globalThis.WaffleLazy?.need?.("WaffleDRCView")?.then?.(() => ctx.isCurrent() && WaffleDRCView.checkNet?.(ctx.net));
       }}],
     // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
     ["Show signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
@@ -192,7 +192,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Waive…", "drc-waive", {enabled:ctx => waivable(ctx.marker)}],
       SEP,
       ["Show in messages", "messages", {run:ctx => {
-        const show = () => {if (!globalThis.WaffleMessages?.revealProblem?.(ctx.marker, ctx.host.messageContext?.())) ctx.host.act("messages");};
+        const show = () => {if (ctx.isCurrent() && !globalThis.WaffleMessages?.revealProblem?.(ctx.marker, ctx.host.messageContext?.())) ctx.host.act("messages");};
         const L = globalThis.WaffleLazy;
         if (globalThis.WaffleMessages || !L?.need) show(); else L.need("WaffleMessages").then(show, e => ctx.host.info?.(e.message));
       }}],
@@ -243,9 +243,9 @@ globalThis.WaffleContextMenu = (() => {
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
   }
   function runPourOp(ctx, action) {
-    const doc = ctx.doc, targetId = ctx.item?.id || null;
+    const targetId = ctx.item?.id || null;
     const go = () => {
-      if (ctx.host.doc() !== doc) return;
+      if (!ctx.isCurrent()) return;
       globalThis.WafflePCBDraw?.setContextTarget?.(targetId);
       ctx.host.act(action);
     };
@@ -276,6 +276,7 @@ globalThis.WaffleContextMenu = (() => {
   async function signalsPanel(ctx, fn) {
     const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleSignalsPanel && L?.modules?.().includes("WaffleSignalsPanel")) await L.need("WaffleSignalsPanel");
+    if (!ctx.isCurrent()) return;
     const P = globalThis.WaffleSignalsPanel;
     if (!P) { ctx.host.act("signals-panel"); return; }
     fn(P);
@@ -283,35 +284,41 @@ globalThis.WaffleContextMenu = (() => {
   // touched: what fn changes, for the undo journal. A Signals action writes the Signals store (project.signals).
   const SIGNALS = [{fields:["signals"]}];
   function edit(ctx, fn, touched) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
-  // Rules and Constraints Editor (rules.js) opened on the rules that apply to the object under the pointer.
+  // Rules and Constraints Editor (rules-editor.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
     const L = globalThis.WaffleLazy, i = ctx.item;
-    if (!globalThis.WaffleRules?.rulesFor && L?.modules?.().includes("WaffleRules")) await L.need("WaffleRules");
+    // rulesFor stages a one-shot subject. Finish loading its consumer before staging it.
+    if (L?.modules?.().includes("WaffleRulesEditor")) {
+      const modules = [...(L.forAction?.("rules", ctx.kind) || ["WaffleRulesEditor"]), "WaffleEditorWorkflows", "WaffleUIKit"];
+      if (!L.has?.(modules)) await L.need(modules);
+    }
+    if (!ctx.isCurrent()) return;
     const component = i?.kind === "part" ? i.ref || undefined : undefined;
-    globalThis.WaffleRules?.rulesFor?.({net:ctx.net || undefined, component, layer:ctx.kind === "pcb" ? i?.layer || undefined : undefined});
+    globalThis.WaffleRulesEditor?.rulesFor?.({net:ctx.net || undefined, component, layer:ctx.kind === "pcb" ? i?.layer || undefined : undefined});
     ctx.host.act("rules");
   }
   async function filterByThis(ctx) {
     const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleQuery && L?.modules?.().includes("WaffleQuery")) await L.need("WaffleQuery");
+    if (!ctx.isCurrent()) return;
     const Q = globalThis.WaffleQuery;
     if (!Q?.fromItem) {ctx.host.act("query-panel"); return;}
     const project=ctx.host.project();
-    if (ctx.doc!==ctx.host.doc()) return;
     const text = Q.fromItem(ctx.doc, ctx.item, {project, defs:ctx.defs});
     Q.toggle(true);
     if (!text) return;
     const r=await Q.applyIndexed(text);
+    if (!ctx.isCurrent()) return;
     if (r?.ok) ctx.host.info(t("ctx.filter", {query:text}));
     else if(r) ctx.host.info(r.diagnostics[0]?.message || globalThis.WaffleDesignQuery.unavailable());
   }
   async function objectHistory(ctx, target) {
-    const project = ctx.host.project(), session = ctx.host.fileSession?.();
+    const session = ctx.host.fileSession?.();
     try {
       const history = await globalThis.WaffleLazy.need("WaffleHistoryEntry");
-      if (ctx.host.project() !== project || ctx.host.fileSession?.() !== session) return;
+      if (!ctx.isCurrent() || ctx.host.fileSession?.() !== session) return;
       if (!target && ctx.item) {
-        if (ctx.host.doc() === ctx.doc) ctx.host.select([ctx.item.id], ctx.item.id);
+        ctx.host.select([ctx.item.id], ctx.item.id);
         target = history.targetFor(ctx.doc, ctx.item);
       }
       await history.open({target});
@@ -321,6 +328,7 @@ globalThis.WaffleContextMenu = (() => {
   async function addComment(ctx) {
     const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleReviewAnnotate && L?.modules?.().includes("WaffleReviewAnnotate")) await L.need("WaffleReviewAnnotate");
+    if (!ctx.isCurrent()) return;
     const M = globalThis.WaffleReviewAnnotate;
     if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add");
   }
@@ -356,15 +364,16 @@ globalThis.WaffleContextMenu = (() => {
     if (k === "wire" || k === "bus" || globalThis.Waffle.isNetTag(item)) return "wire";
     return "object";
   }
+  const canvasTarget = host => G.WaffleProjectSession.capture(host, {document:true, revision:true});
   function context(host, opts = {}) {
     const doc = host.doc(), defs = host.defs(), sel = host.selection(), hit = opts.hit || null;
-    let item = hit?.item && hit.doc?.id === doc.id ? hit.item : null;
+    let item = hit?.item && hit.doc === doc ? hit.item : null;
     if (!item && !opts.hit && sel.length) item = doc.items.find(i => i.id === sel[0]) || null;
     const target = opts.target || (item ? XP()?.targetAt?.(doc, defs, item, hit?.point || null) : XP()?.targetForSelection?.(doc, defs, sel, ""));
     const marker = doc.kind === "pcb" && hit?.pane && opts.clientX != null ? globalThis.WaffleDRCView?.markerAt(hit.pane, opts.clientX, opts.clientY) : null;
     const netName = target?.net || (item ? XP()?.netOf?.(doc, defs, item) : "") || "";
     const type = marker ? "marker" : item ? kindOfItem(item) : sel.length ? "object" : "canvas";
-    return {host, doc, defs, kind:doc.kind, sel, item, def:item?.def ? defs.get(item.def) : null, target, marker, net:netName, type, point:hit?.point || null};
+    return {host, doc, defs, isCurrent:canvasTarget(host), kind:doc.kind, sel, item, def:item?.def ? defs.get(item.def) : null, target, marker, net:netName, type, point:hit?.point || null};
   }
   function headOf(ctx) {
     const R = globalThis.WaffleRules;
@@ -505,6 +514,7 @@ globalThis.WaffleContextMenu = (() => {
         close();
         const run = async () => {
           try {
+            if (ctx.isCurrent?.() === false) return;
             if (ctx.project) {
               // A project menu acts on its project as it is now: undo, redo, Add Existing or a mirror refresh while
               // the menu was open replaced the project object but kept the project. A project closed since, or one
@@ -512,8 +522,8 @@ globalThis.WaffleContextMenu = (() => {
               const session = ctx.held();
               if (!session) return;
               ctx.project = session.project;
-              if (ctx.host.project() !== ctx.project && !e.keepInactive) {
-                if (!await ctx.host.activateProject?.(ctx.projectId) || ctx.host.activeProjectId() !== ctx.projectId) return;
+              if (ctx.host.activeProjectId() !== ctx.projectId && !e.keepInactive) {
+                if (!await ctx.host.activateProject?.(ctx.projectId) || !activeProject(ctx)) return;
                 ctx.project = ctx.host.project();
               }
             }
@@ -556,6 +566,7 @@ globalThis.WaffleContextMenu = (() => {
   // right-click or touch hold opened the menu at [x, y] (Shift+F10 and the menu key do not).
   function open(host, x, y, opts = {}) {
     const doc=host.doc();
+    if (opts.hit?.doc && opts.hit.doc !== doc) return null;
     if(doc.kind==="drawing"||doc.kind==="panel"){
       const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
       const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
@@ -563,7 +574,7 @@ globalThis.WaffleContextMenu = (() => {
         local.pick();
         const list=[{label:tx("Properties"),enabled:true,run:()=>showProperties({host})},
           {label:tx("Zoom to selected object"),enabled:!!local.box,run:()=>input.zoomBox({canvas,view},local.box,()=>host.redraw())}];
-        return popup({host},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
+        return popup({host, isCurrent:canvasTarget(host)},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
       }
     }
     const ctx = lastCtx = context(host, opts), list = resolve(TYPES[ctx.type] || TYPES.object, ctx);
@@ -576,12 +587,19 @@ globalThis.WaffleContextMenu = (() => {
   // opts.returnFocus: where Escape or a command returns focus (default the target). A pointer menu passes
   // what was focused before the right-click, so dismissing it does not move focus or ring the row.
   // opts.pointer: a right-click opened the menu at [x, y]; a keyboard menu hangs from the row.
+  function activeProject(ctx) {
+    return ctx.host.activeProjectId() === ctx.projectId && !!ctx.held();
+  }
+  const projectAction = (modules, run) => async ctx => {
+    const loaded = await G.WaffleLazy.need(modules);
+    if (activeProject(ctx)) return run(loaded);
+  };
   // Project windows (butter.windows): a main-window tab can leave for its own native window.
   function detach(id, strip) {
     const W = globalThis.WaffleProjectWindowClient;
     if (globalThis.WafflePrefs?.get("butter.windows") !== true || !W || !globalThis.WaffleHost?.workspaceWindow || strip?.id !== "document-tabs") return [];
-    return [["Move to new window", "butter.windows.move-tab-to-new-window", {run:() => globalThis.WaffleLazy.need("WaffleWindowsUI")
-      .then(ui => ui.liveSource().run("move-tab-to-new-window", {tab:id})).catch(e => globalThis.WaffleNavHost?.info(e.message))}], SEP];
+    return [["Move to new window", "butter.windows.move-tab-to-new-window", {run:projectAction("WaffleWindowsUI",
+      ui => ui.liveSource().run("move-tab-to-new-window", {tab:id}))}], SEP];
   }
   function explorer(host, target, x, y, opts = {}) {
     const project = opts.project ?? host.project();
@@ -597,11 +615,11 @@ globalThis.WaffleContextMenu = (() => {
     // An undo while the menu was open can take the document away: say so rather than do nothing.
     const onDocument = action => async ctx => {
       await host.selectDocument(id);
-      if (host.activeProjectId?.() !== ctx.projectId) return;
+      if (!activeProject(ctx)) return;
       if (host.currentId() === id) host.act(action);
       else if (!host.documentRefs().some(d => d.id === id)) host.info(doc.name + " is no longer in the project.");
     };
-    const compare = fn => () => globalThis.WaffleLazy.need("WaffleDiffView").then(fn, e => host.info(e.message));
+    const compare = fn => projectAction("WaffleDiffView", fn);
     const reveal = revealable(host, projectId) ? [["Reveal in Finder", "reveal-project"]] : [];
     const save = [["Save project", "save"], ["Save project as…", "save-as"]];
     // A document tab (the document strip or a split pane's strip, split-tabs.js): Altium's Close commands
@@ -609,7 +627,7 @@ globalThis.WaffleContextMenu = (() => {
     const strip = active && doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
     const tabs = strip ? [...strip.querySelectorAll("[data-tab]")].filter(n => !n.hidden).map(n => n.dataset.tab) : [], at = tabs.indexOf(id);
     const pane = strip?.classList.contains("pane-tabs") ? +strip.dataset.pane : null, kinds = tabs.map(x => host.docById(x)?.kind);
-    const close = cmd => () => globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, cmd, {id, pane}), e => host.info(e.message));
+    const close = cmd => projectAction("WaffleDocTabs", T => T.run(host, cmd, {id, pane}));
     const ofKind = {schematic:"Close all schematic documents", pcb:"Close all PCB documents", drawing:"Close all Draftsman documents",
       panel:"Close all panel documents"}[doc?.kind] || "Close all " + (doc?.kind || "") + " documents";
     const closing = strip ? [
@@ -683,8 +701,8 @@ globalThis.WaffleContextMenu = (() => {
     const list = resolve(actions, ctx);
     if (!add) {
       const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      const item = {label, action:"project-connection-scope", enabled:true, run:ctx => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
-        .then(() => host.activeProjectId?.() === ctx.projectId && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))};
+      const item = {label, action:"project-connection-scope", enabled:true, run:projectAction(
+        ["WaffleProjectConnections", "WaffleRules"], () => G.WaffleProjectConnections.open(host))};
       const at = !active ? 2 : 0;
       list.splice(at, 0, item, SEP);
     }
@@ -726,11 +744,10 @@ globalThis.WaffleContextMenu = (() => {
     if (closingProjects.has(lockKey)) return false;
     closingProjects.add(lockKey);
     const session = entry ? host.session?.(entry.id) || null : host.activeSession?.() || null;
-    const startedInactive = !!(entry && !entry.active);
-    const startActiveId = startedInactive ? host.activeProjectId?.() || null : null;
+    let returnTo;
     const restoreReturnTo = async () => {
-      if (startActiveId && host.activeProjectId?.() !== startActiveId && host.projects?.().some(p => p.id === startActiveId))
-        await host.activateProject?.(startActiveId);
+      const previous = returnTo?.();
+      if (previous && previous.id !== host.activeProjectId()) await host.activateProject(previous.id);
     };
     const closeEntry = (id, label, onCommit) => {
       lastCtx = null;
@@ -756,8 +773,14 @@ globalThis.WaffleContextMenu = (() => {
           const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
           if (!t.current()) return false;
           if (choice !== "Save") return choice === "Don’t Save";
-          if (t.inactive && (!await host.activateProject?.(session.id) || host.activeProjectId?.() !== session.id)) return false;
-          return await host.saveProject?.() !== false && t.current() && !host.isDirty();
+          if (t.inactive) {
+            const previous = G.WaffleProjectSession.hold(host);
+            if (!await host.activateProject?.(session.id) || !t.current() || t.inactive) return false;
+            returnTo = previous;
+          }
+          const saved = await host.saveProject?.();
+          if (t.inactive || !t.current()) { returnTo = null; return false; }
+          return saved !== false && !host.isDirty();
         }
       });
       try {
@@ -885,7 +908,7 @@ globalThis.WaffleContextMenu = (() => {
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = focus;
     lastCtx = ctx;
-    if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.hold(ctx.host, ctx.projectId);
+    if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.holdDraft(ctx.host, ctx.projectId);
     const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
     // The focus moves into the menu even when no item is enabled: the menu itself takes it, so Escape closes the menu
@@ -973,7 +996,9 @@ globalThis.WaffleContextMenu = (() => {
   }
   async function drcFix(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to fix it."); return;}
+    const current = canvasTarget(host);
     if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes")) await WaffleLazy.need("WaffleDRCFixes");
+    if (!current()) return;
     const F = fixes(), fn = F && (F.fix || F.apply || F.open);
     if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
     return fn.call(F, host, v);
@@ -983,7 +1008,9 @@ globalThis.WaffleContextMenu = (() => {
     const M = globalThis.WaffleDRCMarkers, d = M?.describe ? M.describe(v, host.units()) : {title:v.ruleName || v.type, measured:v.detail || "", objects:[], where:""};
     const S = globalThis.WaffleShell;
     if (!S?.dialog) {host.info(d.title + ": " + d.measured); return;}
+    const current = canvasTarget(host);
     const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = NC().el;
+    if (!current()) return;
     // The facts as rows: what was measured, then the objects and the place when the marker has them.
     const facts = el("div");
     // describe() starts the measurement with "Measured", which the caption already says.
@@ -994,7 +1021,7 @@ globalThis.WaffleContextMenu = (() => {
     const [name, kind = name] = d.title.split(" · ");
     S.dialog({title:kind + " violation" + (name === kind ? "" : " · " + name), labelWidth:120, body:[facts, ...(d.detail ? [el("p", d.detail)] : []),
       el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.")],
-    actions:[{label:"Rules…", role:"utility", run:() => {host.act("rules");}}, {label:"Close", role:"primary"}]});
+    actions:[{label:"Rules…", role:"utility", run:() => {if (current()) host.act("rules");}}, {label:"Close", role:"primary"}]});
   }
   function drcIgnore(host) {
     const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId());
@@ -1008,7 +1035,9 @@ globalThis.WaffleContextMenu = (() => {
     const v = markerNow(host);
     if (!v || !(globalThis.WaffleDRCView?.violations?.(host.currentId()) || []).includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
     if (!waivable(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return;}
+    const current = canvasTarget(host);
     if (!globalThis.WaffleDRCWaivers && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCWaivers")) await WaffleLazy.need("WaffleDRCWaivers");
+    if (!current()) return;
     const W = globalThis.WaffleDRCWaivers;
     if (!W) {host.info("Waivers are unavailable in this build."); return;}
     lastCtx = null;
@@ -1130,5 +1159,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu});
+  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu});
 })();

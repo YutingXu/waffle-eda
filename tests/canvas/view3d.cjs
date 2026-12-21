@@ -196,13 +196,14 @@ const project=WaffleParts.example(),proj=project,board=project.documents.find(d=
   const bom=globalThis.WaffleBOM;
   try {
     globalThis.WaffleBOM=undefined;
-    check(true,"switching to equivalent fitted-state rules keeps the mesh");
-    change(()=>{mate.value="Optional (DNP)";},true,"fallback fitted-state rules still include the part");
+    check(true,"unloading BOM keeps the mesh");
+    change(()=>{mate.value="Optional (DNP)";},false,"DNP comments exclude the linked component even before BOM loads");
+    assert.ok(!c.meshed.parts.some(i=>i.id===part.id),"DNP body is absent without BOM");
     globalThis.WaffleBOM=bom;
     const ready=V.meshFor(p,layout,revision,true);
-    assert.notEqual(ready,c,"newly available fitted-state rules can invalidate without a new edit");
+    assert.equal(ready,c,"loading BOM preserves the mesh and fitted state");
     assert.ok(!ready.meshed.parts.some(i=>i.id===part.id),"the fitted-state reader excludes marked components");
-    assertFresh(ready,p,"late fitted-state reader");c=ready;
+    assertFresh(ready,p,"late BOM load");
     jump(-1,false,"undoing a fitted-state comment restores the part");
   } finally {globalThis.WaffleBOM=bom;}
   const bodyOf=mesh=>mesh.meshed.parts.find(i=>i.id===part.id);

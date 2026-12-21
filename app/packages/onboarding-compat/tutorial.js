@@ -257,13 +257,13 @@ globalThis.WaffleTutorial = (() => {
         const want = [[f.res, otherPin(f, f.res), "VCC"], [f.conn, "1", "VCC"], [f.led, cathode(f), "GND"], [f.conn, "2", "GND"]].filter(([part, pin, net]) => !has(part, pin, net));
         c.editSch(p => { for (const [part, pin, net] of want) c.author().addPowerPort(p, {sheet: f.sch.id, net, at: {designator: part.ref, pin}}); }, sheet(f)); }},
     {id: "annotate", kind: "schematic", action: "annotate", done: (f, c) => f.annotated && (c.ran.annotate || c.seen.annotate || c.entry.annotated === false),
-      skip: async c => { const AN = await c.need("WaffleAnnotate"); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }, everything(c.host, () => [])); c.ran.annotate = true; }},
+      skip: async (c, f, {check}) => { const AN = await c.need("WaffleAnnotate"); check(); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }, everything(c.host, () => [])); c.ran.annotate = true; }},
     {id: "erc", kind: "schematic", action: "compile", done: (f, c) => c.ran.erc?.errors === 0,
       wait: (f, c) => c.ran.erc?.errors ? t("step.erc.errors", {count: c.ran.erc.errors}) : null,
-      skip: async c => { const E = await c.need("WaffleERC"); const r = await E.runAsync(c.host.project());
+      skip: async (c, f, {check}) => { const E = await c.need("WaffleERC"); check(); const r = await E.runAsync(c.host.project()); check();
         c.ran.erc = {errors: (r.counts?.Error || 0) + (r.counts?.Fatal || 0), at: Date.now()}; c.show("compile"); }},
     {id: "eco", kind: "schematic", action: "eco", done: f => f.synced,
-      skip: async (c, f) => { const E = await c.need("WaffleECO");
+      skip: async (c, f, {check}) => { const E = await c.need("WaffleECO"); check();
         let r = null;
         c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || r.failed + " changes failed"); }, everything(c.host, () => r.library ?? true));
         c.view(f.pcb.id, "fit-document"); }},
@@ -277,30 +277,31 @@ globalThis.WaffleTutorial = (() => {
         c.edit(p => { for (const [i, x, y, rotation] of slots) if (i) c.author().moveComponent(p, {board: f.pcb.id, component: i.id, x, y, rotation}); }, board(f));
         c.view(f.pcb.id, "fit-document"); }},
     {id: "route", kind: "pcb", action: "route", menu: '[data-action="route"][data-scope="pcb"][data-hint], [data-action="route"][data-scope="pcb"]', done: f => f.tracks > 0,
-      skip: async (c, f) => { const R = await c.need("WaffleRouter"), [from, to] = firstConnection(f) || need(null, "Update the PCB and place the parts first.");
+      skip: async (c, f, {check}) => { const R = await c.need("WaffleRouter"); check(); const [from, to] = firstConnection(f) || need(null, "Update the PCB and place the parts first.");
         c.edit(() => { const r = R.route(f.pcb, f.defs, {from: from.at, to: to.at, net: from.net, layer: "Top", budgetMs: 2000}); if (!r.ok) throw Error("No route was found (" + (r.status || "blocked") + ")."); R.apply(f.pcb, r.plan); }, board(f)); }},
     {id: "autoroute", kind: "pcb", action: "autoroute-all", done: f => f.synced && f.unrouted === 0,
       wait: f => f.unrouted ? t("step.autoroute.wait", {count: f.unrouted}) : null,
-      skip: async (c, f) => { const AR = await c.need("WaffleAutorouter"), st = AR.STRATEGIES.find(s => s.id === "default2") || AR.STRATEGIES[0];
+      skip: async (c, f, {check}) => { const AR = await c.need("WaffleAutorouter"); check(); const st = AR.STRATEGIES.find(s => s.id === "default2") || AR.STRATEGIES[0];
         c.edit(p => { const plan = AR.routeBoard(f.pcb, f.defs, {project: p, scope: {}, fanout: false, router: {...st.router, timeLimit: 20000}});
           globalThis.WaffleRouter?.apply ? WaffleRouter.apply(f.pcb, plan) : (f.pcb.items.push(...(plan.add || []))); }, board(f)); }},
     {id: "pour", kind: "pcb", action: "polygon-pour", done: f => f.pour,
-      skip: async (c, f) => { const PP = await c.need("WafflePolygonPour"); need(f.outline, "Give the board a shape first.");
+      skip: async (c, f, {check}) => { const PP = await c.need("WafflePolygonPour"); check(); need(f.outline, "Give the board a shape first.");
         c.edit(() => { f.pcb.items.push(PP.make(f.outline.map(q => [...q]), {net: "GND", layer: "Top", name: "GND pour"})); PP.apply(f.pcb, f.defs, {}); }, board(f)); }},
     {id: "drc", kind: "pcb", action: "drc", done: (f, c) => c.ran.drc?.errors === 0,
       wait: (f, c) => c.ran.drc?.errors ? t("step.drc.errors", {count: c.ran.drc.errors}) : null,
-      skip: async (c, f) => { const R = await c.need("WaffleRules"), defs = f.defs, p = c.host.project();
+      skip: async (c, f, {check}) => { const R = await c.need("WaffleRules"); check(); const defs = f.defs, p = c.host.project();
         if (globalThis.WaffleLazy && !globalThis.WaffleDRC) await c.need("WaffleDRC").catch(() => null);
         // As run_drc does: the DRC module's headless entry when it is loaded, else the rule engine.
+        check();
         const rules = R.stored(f.pcb, p) || R.defaults(), D = globalThis.WaffleDRC, go = D?.headless || D?.run;
         const opts = {connections: () => globalThis.WaffleConnectivity?.inspect(f.pcb, defs), project: p};
         const res = typeof go === "function" ? go(f.pcb, defs, rules, opts) : R.drc(f.pcb, defs, rules, opts);
         c.ran.drc = {errors: res.total, at: Date.now()}; c.show("drc"); }},
     {id: "fab", kind: "pcb", action: "fab", done: (f, c) => !!c.ran.fab,
-      skip: async (c, f, o) => { const F = await c.need("WaffleFabOutputs"), p = c.host.project();
+      skip: async (c, f, {check, replay}) => { const F = await c.need("WaffleFabOutputs"); check(); const p = c.host.project();
         const result = F.build(p, f.pcb.id, {fileStem: F.defaultStem ? F.defaultStem(p, f.pcb) : f.pcb.name});
         if (!result.files.length) throw Error("No files were generated.");
-        if (!o?.replay) { const saved = await c.host.exportFile?.(result.name, F.zip(result)); if (saved === false) return; c.host.info?.("Exported " + result.name + " (" + result.files.length + " files)"); }
+        if (!replay) { const saved = await c.host.exportFile?.(result.name, F.zip(result)); if (saved === false) return; check(); c.host.info?.("Exported " + result.name + " (" + result.files.length + " files)"); }
         c.ran.fab = {files: result.files.length, name: result.name}; }}
   ];
   const TRACKS = ["standard", "altium", "kicad"];
@@ -329,7 +330,7 @@ globalThis.WaffleTutorial = (() => {
   function create(host, o = {}) {
     const storage = o.storage, listeners = new Set();
     const c = {host, ran: {}, seen: {}, entry: {}, ids: null, index: 0, track: "standard", status: "intro", error: "", busy: false,
-      done: new Set(), skipped: new Set(), last: null, returnTo: null, slot: null};
+      done: new Set(), skipped: new Set(), last: null, returnTo: null};
     const emit = ev => { for (const fn of listeners) try { fn(ev, c); } catch (e) { globalThis.console?.error?.(e); } };
     c.on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
     c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring (sch-author.js) is not loaded.");
@@ -350,14 +351,27 @@ globalThis.WaffleTutorial = (() => {
     c.state = () => ({status: c.status, index: c.index, total: STEPS.length, step: c.step()?.id || null, track: c.track, done: [...c.done], skipped: [...c.skipped], error: c.error});
     const persist = () => save(storage, {v: 1, index: c.index, track: c.track, done: [...c.done], skipped: [...c.skipped], finished: c.status === "finished", at: Date.now()});
     const isSandbox = p => !!c.ids && !!p?.documents?.some(d => d.id === c.ids.sch) && !!p.documents.some(d => d.id === c.ids.pcb);
-    const inSandbox = () => isSandbox(host.project());
-    // The practice project's own workspace slot (c.slot), while it still shows the practice project.
-    const slot = () => host.projects().find(e => e.id === c.slot && isSandbox(e.project)) || null;
-    // The practice project replaces only the Starter or itself (Restart); any other project stays open in its slot.
+    // A copy can have both document IDs. Bind the coach to the practice slot and
+    // its project generation so replacing that slot also releases the copy.
+    let held = () => null, original;
+    const slot = () => { const owner = held(); return isSandbox(owner?.project) ? owner : null; };
+    const inSandbox = () => slot()?.id === host.activeProjectId();
     async function practice(p) {
-      const ok = host.isStarter?.() || inSandbox() ? await host.replaceProject(p, {copy: true}) : await host.openProject(p, {copy: true, forceNewSlot: true});
-      if (ok !== false) c.slot = host.activeProjectId();
-      return ok;
+      const same = WaffleProjectSession.capture(host), status = c.status;
+      const current = () => same() && c.status === status;
+      const ok = host.isStarter?.() || inSandbox() ? await host.replaceProject(p, {copy:true, current}) :
+        await host.openProject(p, {copy:true, forceNewSlot:true, current});
+      if (ok === false || host.project() !== p) return false;
+      held = WaffleProjectSession.hold(host);
+      return true;
+    }
+    function perform(step, replay = false) {
+      const current = WaffleProjectSession.capture(host, {revision:true}), f = c.facts();
+      const {sch, pcb} = f;
+      const check = () => need(c.status === "running" && current() && inSandbox() &&
+        host.project().documents.includes(sch) && host.project().documents.includes(pcb), "The practice project changed. Try this step again.");
+      check();
+      return step.skip(c, f, {replay, check});
     }
     function enter(i) {
       c.index = i; c.error = ""; c.seen = {}; c.stepStart = Date.now();
@@ -395,12 +409,15 @@ globalThis.WaffleTutorial = (() => {
     c.begin = async (opts = {}) => {
       const saved = load(storage);
       c.track = TRACKS.includes(opts.track) ? opts.track : saved?.track || c.track;
+      const current = WaffleProjectSession.capture(host), status = c.status;
       const project = await build();
+      if (!current() || c.status !== status) return false;
       const sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
       const own = !host.isStarter?.() && host.project?.() && !inSandbox() ? {id: host.activeProjectId(), name: host.project().name} : null;
+      const returning = own && WaffleProjectSession.hold(host);
       const ok = await practice(project);
       if (ok === false) { host.info?.(t("status.kept")); emit("kept"); return false; }
-      if (own) c.returnTo = own;
+      if (own) { c.returnTo = own; original = returning; }
       c.ids = {sch: sch.id, pcb: pcb.id};
       c.done = new Set(); c.skipped = new Set(); c.ran = {}; c.status = "running";
       host.selectDocument?.(sch.id);
@@ -409,13 +426,14 @@ globalThis.WaffleTutorial = (() => {
       c.busy = upto > 0;
       try {
         for (let i = 0; i < upto; i++) {
-          try { await STEPS[i].skip(c, c.facts(), {replay: true}); } catch { break; }
-          if (STEPS[i].id === "annotate") c.ran.annotate = true;
+          try { await perform(STEPS[i], true); } catch { break; }
+          if (!inSandbox() || c.status !== "running") break;
           if (!STEPS[i].done(c.facts(), c)) break;
           c.done.add(STEPS[i].id); if (saved.skipped?.includes(STEPS[i].id)) c.skipped.add(STEPS[i].id);
           enter(i + 1);
         }
       } finally { c.busy = false; }
+      if (!inSandbox() || c.status !== "running") { evaluate(); return false; }
       if (STEPS[c.index]?.kind === "schematic") host.selectDocument?.(sch.id);
       host.info?.(t("status.started"));
       emit("started"); evaluate(); emit("step");
@@ -426,11 +444,11 @@ globalThis.WaffleTutorial = (() => {
       if (!s || c.status !== "running" || c.busy) return false;
       const was = c.index;
       c.busy = true; c.error = ""; c.skipped.add(s.id); emit("busy");
-      try { await s.skip(c, c.facts(), {}); }
+      try { await perform(s); }
       catch (e) { c.error = t("card.skipFailed", {message: e.message}); }
       finally { c.busy = false; }
       evaluate();
-      if (c.index === was) { if (!c.error && !s.done(c.facts(), c)) c.error = t("card.skipFailed", {message: c.waitText()}); c.skipped.delete(s.id); emit("step"); }
+      if (c.index === was) { if (c.status === "running" && !c.error && !s.done(c.facts(), c)) c.error = t("card.skipFailed", {message: c.waitText()}); c.skipped.delete(s.id); emit("step"); }
       return c.index !== was;
     };
     c.restart = () => { save(storage, null); try { store(storage)?.removeItem(KEY); } catch {} return c.begin({track: c.track}); };
@@ -438,11 +456,13 @@ globalThis.WaffleTutorial = (() => {
     c.returnToSandbox = async () => {
       if (!c.last) return false;
       const open = slot(), ok = open ? await host.activateProject(open.id) : await practice(JSON.parse(JSON.stringify(c.last)));
-      if (ok !== false) evaluate(); return ok !== false;
+      if (ok === false || !inSandbox()) return false;
+      evaluate(); return true;
     };
     // Leave the practice project: the user's project, parked as it was, comes to the front and the practice project closes.
     c.goBack = async () => {
-      const r = c.returnTo; if (!r || !await host.activateProject(r.id)) return false;
+      const r = c.returnTo;
+      if (!r || !original() || !await host.activateProject(r.id) || !original() || host.activeProjectId() !== r.id) return false;
       const open = slot(); if (open) host.closeProjectEntry(open.id);
       c.returnTo = null; host.info?.(t("status.returned", {name: r.name}));
       return true;
@@ -675,7 +695,11 @@ globalThis.WaffleTutorial = (() => {
     };
     body.append(message("body", "tut-text"));
     const how = el("p", "tut-how"), path = menuPath(s, kind), keys = keyFor(s, kind);
-    const go = btn(path, () => { if (s.kind && kindNow(host) !== s.kind) c.view(s.kind === "pcb" ? c.ids.pcb : c.ids.sch); setTimeout(() => host.act?.(s.action), 0); }, "tut-link tut-path");
+    const go = btn(path, () => {
+      if (s.kind && kindNow(host) !== s.kind) c.view(s.kind === "pcb" ? c.ids.pcb : c.ids.sch);
+      const current = WaffleProjectSession.capture(host, {document:true});
+      setTimeout(() => { if (current() && c.status === "running" && c.step() === s) host.act?.(s.action); }, 0);
+    }, "tut-link tut-path");
     go.dataset.tut = "run";
     WaffleNavCommon.shortcutTitle(go, path, keys, " from the design canvas");
     how.append(el("span", null, t("card.how") + " "), go);

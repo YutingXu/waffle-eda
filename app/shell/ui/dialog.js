@@ -211,7 +211,8 @@ globalThis.WaffleUI = (() => {
   // lost: a failure, or the status it left when it kept the dialog open (resolved false), goes to the app's status
   // line (WaffleNavHost.info); a run that stops on the abort reports nothing. `value` is what `done` resolves for an
   // action (its label by default).
-  // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
+  // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed, or
+  // another of its drafts is opened (a draft switch keeps the project and document objects).
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
     labelWidth, height, form = false, modeless = false, scope = "app", doc: targetDoc = doc} = {}) {
@@ -482,7 +483,9 @@ globalThis.WaffleUI = (() => {
       return d;
     };
 
-    const offProject = scope === "project" && G.WaffleNavHost?.on?.("replace", detail => { if (!detail?.sameProject && d.open) d.close(); });
+    const host = scope === "project" && G.WaffleNavHost, project = host && G.WaffleProjectSession.command(host, {live: true});
+    const offProject = host && [host.on("replace", detail => { if ((!detail?.sameProject || !project.isCurrent()) && d.open) d.close(); }),
+      host.on("change", () => { if (!project.isCurrent() && d.open) d.close(); })];
     let settle;
     d.done = new Promise(resolve => {
       let settled = false;
@@ -490,7 +493,7 @@ globalThis.WaffleUI = (() => {
         if (settled) return;
         settled = true;
         running?.controller.abort();
-        if (offProject) offProject();
+        if (offProject) for (const off of offProject) off();
         resolve(result);
         onClose?.(result);
       };

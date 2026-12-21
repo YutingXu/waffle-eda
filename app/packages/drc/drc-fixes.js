@@ -724,6 +724,7 @@ globalThis.WaffleDRCFixes = (() => {
     const d = host.doc(); if (d?.kind !== "pcb" || !v) return null;
     const defs = host.defs(), rules = rulesOf(d), fixes = fixesFor(d, defs, rules, v);
     if (!fixes.length) return null;
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const verdicts = new Map();
     const verdict = f => { if (!verdicts.has(f)) verdicts.set(f, preview(d, defs, rules, v, f)); return verdicts.get(f); };
     // Best first: clears and introduces nothing, then clears, then the rest.
@@ -733,11 +734,12 @@ globalThis.WaffleDRCFixes = (() => {
     const list = sorted.filter((f, i) => !/^nudge-/.test(f.id) || !sorted.slice(0, i).some(g => /^nudge-/.test(g.id) && g.track === f.track && rank(g) <= rank(f)));
     const show_ = f => {
       const x = verdict(f);
+      if (!current()) return x;
       show = {doc: x.doc, base: d, fix: f, verdict: x, defs: x.defs, defs0: defs, lib: x.lib};
       host.redraw();
       return x;
     };
-    return {base: d, list, verdict, show: show_};
+    return {current, list, verdict, show: show_, run:f => current() && run(v, f)};
   }
   const stateOf = x => x.ok ? "ok" : x.clears ? "warn" : "bad";
   const remaining = x => x.remaining[0]?.actual != null ? x.remaining[0].actual.toFixed(3) + " mm" : "unchanged";
@@ -761,7 +763,7 @@ globalThis.WaffleDRCFixes = (() => {
       b.dataset.state = stateOf(x);
       b.title = (x.ok ? "Clears the violation. " : x.clears ? "Clears it but adds other violations. " : "Does not clear it. ") + (f.detail || "");
       b.onpointerenter = b.onfocus = () => preview_(f);
-      b.onclick = () => run(v, f);
+      b.onclick = () => p.run(f);
       box.append(b);
     }
     const wrap = el("div", null, "drc-fix-panel");
@@ -781,7 +783,7 @@ globalThis.WaffleDRCFixes = (() => {
     if (!p) return false;
     const trigger = at?.trigger || (document.activeElement !== document.body ? document.activeElement : null), ticket = ++opening;
     const open = K => {
-      if (ticket !== opening || host.doc() !== p.base) return;
+      if (ticket !== opening || !p.current()) return;
       const md = globalThis.WaffleDRCMarkers?.describe?.(v, host.units?.() || "mm");
       const choose = row => { for (const r of list.children) r.setAttribute("aria-selected", String(r === row)); };
       const rows = p.list.map(f => {
@@ -792,7 +794,7 @@ globalThis.WaffleDRCFixes = (() => {
         row.title = (x.ok ? "Clears the violation. " : x.clears ? "Clears it but adds other violations. " : "Does not clear it (" + remaining(x) + "). ") + (f.detail || "");
         row.addEventListener("pointerenter", () => { p.show(f); choose(row); });
         row.addEventListener("focus", () => { p.show(f); choose(row); });
-        row.addEventListener("click", () => { closePop({restoreFocus: true}); run(v, f); });
+        row.addEventListener("click", () => { closePop({restoreFocus: true}); p.run(f); });
         return row;
       });
       const list = K.list(rows, {label: "Suggested fixes"});
@@ -856,7 +858,7 @@ globalThis.WaffleDRCFixes = (() => {
   }
   function attach(h) {
     host = h;
-    host.addRenderer(d => show && d.id === show.base.id ? {overlay} : null);
+    host.addRenderer(d => show && d === show.base ? {overlay} : null);
     host.on?.("document", closePop);
     host.on?.("change", () => { if (pop) closePop(); });
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;

@@ -1156,13 +1156,8 @@ globalThis.WaffleResolvedGeometry = (() => {
   function requiresRuleQuery(project, root) {
     const L = G.WaffleLazy, R = G.WaffleRules;
     if (!L || !R || G.WaffleDesignQuery && G.WaffleQueryExchange) return false;
-    let scratch = [root];
-    if (root.kind === "panel") {
-      const panel = module("WafflePanel").normalize(root.panel);
-      const ids = new Set([panel.board, ...Object.values(panel.cells).filter(cell => !cell.skip).map(cell => cell.board)]);
-      scratch = project.documents.filter(doc => doc.kind === "pcb" && (ids.has(doc.id) || ids.has(doc.name)));
-    }
-    return scratch.some(doc => L.needsRuleQuery(R.stored(doc, project), "pcb"));
+    const sources = root.kind === "panel" ? module("WafflePanel").sourceBoards(project, root, {allowIncomplete: true}) : [root];
+    return sources.some(doc => L.needsRuleQuery(R.stored(doc, project), "pcb"));
   }
 
   function authoredRow(view, item, documentId, instancePath = []) {

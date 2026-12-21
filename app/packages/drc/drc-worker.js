@@ -64,8 +64,10 @@ globalThis.WaffleDRCWorker = (() => {
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
     let state = boards.get(doc);
-    // (request.shorts false: the editor takes the board's shorts from its own connectivity)
-    if (!state || state.shorts !== (request.shorts !== false)) boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts:request.shorts !== false}), extras:WaffleDRCFixes.extras(), shorts:request.shorts !== false});
+    // (request.shorts and .unrouted false: the editor takes the board's shorts and un-routed nets from its own connectivity)
+    const shorts = request.shorts !== false, unrouted = request.unrouted !== false;
+    if (!state || state.shorts !== shorts || state.unrouted !== unrouted)
+      boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted}), extras:WaffleDRCFixes.extras(), shorts, unrouted});
     const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
     const {engine, extras} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);

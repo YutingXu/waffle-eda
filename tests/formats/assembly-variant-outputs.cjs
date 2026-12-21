@@ -1,12 +1,11 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+function load(name) { require(require("../support/app-source-paths.cjs").appFile(name + ".js")); }
 for (const name of ["model", "parts", "component-families", "pcb-appearance", "pcb-pours", "board-shape",
-  "stackup", "variants", "bom", "kicad-export", "fab-outputs", "output-jobs", "release"]) {
-  require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-}
+  "stackup", "variants", "step-export", "mcad", "drawing-views"]) load(name);
 
-const A = Waffle, V = WaffleVariants, B = WaffleBOM, F = WaffleFabOutputs, J = WaffleOutputJobs;
+const A = Waffle, V = WaffleVariants;
 const date = new Date("2026-01-02T12:00:00Z");
 const standard = A.clone(WaffleParts.example().library.find(def => def.id === "std-r"));
 Object.assign(standard, {description: "Standard 0603", parameters: {MPN: "BASE-0603"}, footprintName: "R_0603"});
@@ -31,9 +30,27 @@ V.setParts(project, "full", ["link-R1"], {alternate: {def: precision.id, value: 
 V.setParts(project, "full", ["link-R3"], {fitted: true});
 V.setParts(project, "lean", ["link-R1"], {alternate: {def: larger.id}});
 V.setParts(project, "lean", ["link-R2"], {fitted: false});
+
+// R3 inherits the schematic Assembly marker even before the BOM package loads.
+function checkPopulation() {
+  assert.equal(V.resolve(project)["link-R3"].fitted, false);
+  assert.equal(WaffleSTEP.model(project, board.id, {}).parts.some(p => p.ref === "R3"), false);
+  assert.equal(V.notFittedBoxes(project, board, undefined, i => i.ref === "R3").length, 1);
+}
+assert.equal(globalThis.WaffleBOM, undefined);
+checkPopulation();
+for (const name of ["bom", "kicad-export", "fab-outputs", "output-jobs", "release"]) load(name);
+const B = WaffleBOM, F = WaffleFabOutputs, J = WaffleOutputJobs;
+checkPopulation();
+
 V.setActive(project, "full");
 A.validate(project);
 const original = JSON.stringify(project);
+for (const source of [project, V.forOutput(project)]) {
+  const ctx = {project: source, doc: board, drawing: {sheets: [{id: "sheet"}]}};
+  assert.equal(WaffleDrawingViews.titleFields(ctx, 0).variant, "Full");
+  assert.equal(B.report(source).variant, "Full");
+}
 
 function fabrication(p, variant) {
   const b = p.documents.find(d => d.kind === "pcb");
@@ -70,6 +87,123 @@ assert.deepEqual(lean.dnp, ["R2", "R3"]);
 assert.equal((lean.svg.match(/stroke="#d0281e"/g) || []).length, 4);
 assert.ok(WaffleKiCad.exportBOM(V.forOutput(project, "lean"), board.id).content.includes('"R3"'));
 assert.equal(selection(project, null).description, standard.description);
+
+// A schematic-only flag or comment applies to the footprint unless the variant explicitly fits it.
+for (const marker of [{dnp: true}, {value: "10k (DNP)"}]) {
+  const linked = A.clone(project);
+  const r3 = linked.documents[0].items.find(i => i.ref === "R3");
+  delete r3.parameters;
+  Object.assign(r3, marker);
+  const omitted = fabrication(linked, null), fitted = fabrication(linked, "full");
+  assert.deepEqual(omitted.dnp, ["R3"]);
+  assert.doesNotMatch(omitted.csv, /"R3"/);
+  assert.deepEqual(fitted.dnp, []);
+  assert.match(fitted.csv, /"R3"/);
+}
+
+// Parameter edits affect the live assembly and the already-applied output equally.
+for (const [baseDnp, params, explicit, fitted] of [
+  [false, {DNP: "yes"}, undefined, false],
+  [true, {DNP: null}, undefined, true],
+  [false, {DNP: "yes"}, true, true],
+  [true, {DNP: null}, false, false]
+]) {
+  const p = A.clone(project);
+  if (baseDnp) p.library.find(d => d.id === larger.id).parameters.DNP = "yes";
+  V.setParts(p, "full", ["link-R2"], {params, ...(explicit === undefined ? {} : {fitted: explicit})});
+  for (const source of [p, V.forOutput(p)]) {
+    const pcb = source.documents[1], hasR2 = parts => parts.some(i => i.ref === "R2");
+    assert.equal(V.resolve(source)["link-R2"].fitted, fitted);
+    assert.equal(hasR2(WaffleSTEP.model(source, pcb.id, {}).parts), fitted);
+    assert.equal(hasR2(WaffleMCAD.snapshot(source, pcb).parts), fitted);
+    assert.equal(hasR2(B.collect(source, {source: "pcb"}).parts), fitted);
+    assert.equal(fabrication(source).csv.includes('"R2"'), fitted);
+  }
+}
+
+// A PCB row edits all gates of the linked component, including a secondary DNP gate.
+for (const ref of ["R2", "R?"]) {
+  const p = A.clone(project), [sheet, board] = p.documents;
+  V.setActive(p, null);
+  sheet.items[1].ref = board.items[1].ref = ref;
+  sheet.items.push({...sheet.items[1], id: A.id(), dnp: true});
+  A.validate(p);
+  const row = B.collect(p, {source: "pcb"}).dnp.find(i => i.ref === ref);
+  B.applyChanges(p, B.planEdit([row], "dnp", ""));
+  assert.ok(B.collect(p, {source: "pcb"}).parts.some(i => i.ref === ref));
+}
+
+// Reference fallback belongs to the board's own schematic subtree, including repeated sheets.
+{
+  for (const name of ["sch-objects", "hierarchy", "multichannel"]) load(name);
+  const p = A.clone(project), [child, pcb] = p.documents;
+  V.setActive(p, null);
+  const check = (target, ref, fitted) => {
+    A.validate(p);
+    const run = J.run(p, {...output(null), board:target.id}, {date});
+    assert.equal(run.report.ok, true);
+    for (const id of ["bom", "pnp"]) {
+      const name = run.report.outputs.find(row => row.id === id).files[0].name;
+      const csv = text(run.files.find(file => file.name === run.report.folder + "/" + name).data);
+      assert.equal(csv.includes(ref), fitted, target.name + " " + id + " " + ref);
+    }
+  };
+  const r3 = pcb.items[2];
+  delete r3.link;
+  check(pcb, "R3", false);
+  const top = A.sheet("schematic", "Top"), other = A.sheet("pcb", "Other"), local = A.sheet("schematic", "Local");
+  top.items.push(WaffleSchObjects.make("sheetsymbol", [0, 0], {name:"Repeat(CH,1,2)", sheet:child.id}));
+  p.documents.push(top, other, local);
+  pcb.sync = {scope:[top.id]};
+  other.sync = {scope:[local.id]};
+  other.outline = A.clone(pcb.outline);
+  r3.ref = "R3_CH2";
+  other.items.push({...r3, id:A.id(), link:"other-R3"});
+  check(pcb, r3.ref, false);
+  check(other, r3.ref, true);
+  assert.ok(WaffleSTEP.model(p, other.id, {}).parts.some(part => part.ref === r3.ref));
+  const match = {...child.items[2], id:A.id(), ref:r3.ref, link:"local-R3", parameters:{}, value:"47k"};
+  local.items.push(match);
+  for (const source of ["pcb", "schematic"]) {
+    const collected = B.collect(p, {source, board:other.id});
+    assert.deepEqual(collected.mismatches.map(m => [m.kind, m.schematicId]), [["comment", match.id]]);
+    if (source === "pcb") assert.equal(collected.parts[0].mate.id, match.id);
+    else assert.ok(collected.parts.some(e => e.ref === "R1_CH1"), "schematic reports retain other sheets");
+  }
+  delete other.sync;
+  check(other, r3.ref, true);
+}
+
+// An unlinked ID equal to a link on another board is not a mate, even in a panel.
+{
+  const p = A.clone(project), pcb = p.documents[1], other = A.sheet("pcb", "Other");
+  const unrelated = {...pcb.items[0], ref: "R4", id: "link-R1", dnp: true};
+  delete unrelated.link;
+  other.items.push(unrelated);
+  other.outline = A.clone(pcb.outline);
+  p.documents.push(other);
+  V.setActive(p, null);
+  A.validate(p);
+  assert.ok(selection(p, null));
+  assert.equal(B.collect(p, {source: "pcb", board: other.id}).dnp[0].ref, "R4");
+  assert.match(fabrication(p, null).csv, /"R1"/);
+  for (const b of [pcb, other]) {
+    assert.equal(WaffleSTEP.model(p, b.id, {}).parts.length, b === pcb ? 2 : 0);
+    assert.equal(WaffleMCAD.snapshot(p, b).parts.length, b === pcb ? 2 : 0);
+  }
+  const before = JSON.stringify(p);
+  assert.throws(() => V.setParts(p, null, ["link-R2", "link-R1"], {fitted: false}), /both a component link/);
+  assert.throws(() => V.setParts(p, "full", ["link-R1"], {fitted: true}), /both a component link/);
+  assert.throws(() => V.forOutput(p, "full"), /both a component link/);
+  load("panel");
+  const panel = WafflePanel.create(p, {board: other.id}), flat = WafflePanel.stepInput(p, panel);
+  assert.equal(WaffleSTEP.model(flat.project, flat.doc, {}).parts.length, 0);
+  for (const item of flat.doc.items.filter(i => i.kind === "part")) {
+    assert.equal(V.keyOf(item), unrelated.id);
+    assert.equal(JSON.parse(JSON.stringify(item)).link, undefined);
+  }
+  assert.equal(JSON.stringify(p), before);
+}
 
 // Parts not in the BOM are left out of pick and place, but stay drawn and uncrossed: the DNP set is unchanged.
 {

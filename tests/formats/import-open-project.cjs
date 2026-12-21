@@ -8,7 +8,45 @@ for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "b
 const ALTIUM = path.join(__dirname,"../fixtures/altium/pidp11-io-expander"), DEMO = path.join(__dirname,"../fixtures/import");
 const file = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(dir,name)))});
 
+async function mechanicalOpen() {
+  const bytes = file(path.join(__dirname,"../fixtures/mcad"),"baseline.idx").bytes;
+  const input = {name:"baseline.idx", arrayBuffer:async () => bytes.slice().buffer};
+  const a = {kind:"pcb",id:"a"}, b = {kind:"pcb",id:"b"};
+  let project = {id:"copy", documents:[a,b]}, doc = a, authoredRevision = 1, adopted = 0;
+  const host = {project:()=>project, doc:()=>doc, currentId:()=>doc.id, revision:()=>1, authoredRevision:()=>authoredRevision, info(){}, isStarter:()=>false};
+  const lazy = globalThis.WaffleLazy;
+  async function check(change, expected, options = {}) {
+    const messages = [];
+    globalThis.WaffleLazy = {async need(name) {
+      assert.equal(name, "WaffleMCADPanel");
+      change();
+      return {adoptTranslation(result) {adopted++; return result.provenance.mechanical.design;}};
+    }};
+    assert.equal(await WaffleDesignReader.open([input],options,host,{report:rows=>messages.push(...rows)}),expected);
+    if (!expected) assert.match(messages.join(" "), /document changed/i);
+  }
+  try {
+    await check(()=>{doc=b;},false);
+    await check(()=>{project=Waffle.clone(project); doc=project.documents[1];},false);
+    const documentCurrent = WaffleProjectSession.capture(host,{document:true,revision:true});
+    doc=project.documents[0];
+    await check(()=>{},false,{documentCurrent});
+    await check(()=>{authoredRevision++;},false);
+    await check(()=>{},true);
+    assert.equal(adopted,1);
+    const source = file(DEMO,"demo.kicad_pcb"), messages = [];
+    const picked = WaffleProjectSession.capture(host,{document:true,revision:true});
+    project=Waffle.clone(project); doc=project.documents[0];
+    assert.equal(await WaffleDesignReader.open([{name:source.name,arrayBuffer:async()=>source.bytes.buffer}],
+      {into:true,documentCurrent:picked},host,{report:rows=>messages.push(...rows)}),false);
+    assert.match(messages.join(" "),/project changed/i);
+  } finally {
+    if (lazy) globalThis.WaffleLazy = lazy; else delete globalThis.WaffleLazy;
+  }
+}
+
 async function run() {
+  await mechanicalOpen();
   const mine = Waffle.project("My board", WaffleParts.catalogue);
   mine.documents[0].items.push({id:"mine-r",kind:"part",def:WaffleParts.catalogue[0].id,ref:"R99",value:"10k",x:0,y:0,angle:0});
   const before = JSON.stringify(mine), myDocs = new Set(mine.documents.map(d => d.id));

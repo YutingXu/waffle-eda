@@ -222,7 +222,7 @@ globalThis.WaffleTestpointManager = (() => {
     const host = G.WaffleNavHost;
     if (openDialog?.isConnected) { openDialog.querySelector(".tpm-search input, .tpm-search")?.focus(); return openDialog; }
     const project = () => host?.project?.() || ctx.project;
-    const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb");
+    const board0 = Waffle.currentBoard(project(), ctx.doc);
     if (!board0) { ctx.info?.("Open a PCB layout to manage testpoints."); return null; }
     const boardId = board0.id, board = () => project().documents.find(d => d.id === boardId) || board0;
     const defs = () => host?.defs?.() || ctx.defs, el = (tag, text, cls) => G.WaffleNavCommon.el(tag, text, cls);

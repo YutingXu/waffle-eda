@@ -201,8 +201,12 @@ globalThis.WaffleAskUI = (() => {
       source:"From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
       rows:() => AI.inspect(turn.result.proposal, project),
       note:turn.result.proposal.ops.length > 1 ? "Connected wires move with the component, so the changes apply together." : undefined,
-      apply:() => AI.apply(context, turn.result.proposal)});
-    if (outcome.status === "applied") { turn.proposal = "applied"; turn.applied = outcome.count; turn.appliedRevision = h.revision(); }
+      apply:() => {
+        const count = AI.apply(context, turn.result.proposal);
+        turn.appliedRevision = h.revision();
+        return count;
+      }});
+    if (outcome.status === "applied") { turn.proposal = "applied"; turn.applied = outcome.count; }
     else if (outcome.status === "cancelled") {
       try { AI.inspect(turn.result.proposal, project); } catch (error) { turn.proposal = "stale"; turn.proposalError = error.message; }
     }

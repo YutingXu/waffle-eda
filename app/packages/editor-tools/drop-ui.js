@@ -274,6 +274,7 @@ globalThis.WaffleDropUI = (() => {
   }
   async function consent(p, signal) {
     if (!K) K = await L.need("WaffleUIKit");
+    if (signal?.aborted) return false;
     const [verb] = VERBS[p.route] ?? ["Continue"], file = p.files?.[0];
     const doc = host()?.doc(), part = p.target.id && doc?.items.find(i => i.id === p.target.id);
     const shared = part && doc.items.filter(i => i.def === part.def).length;
@@ -295,7 +296,9 @@ globalThis.WaffleDropUI = (() => {
   function track({receiver, ticket, cancel}) {
     let p;
     try { p = receiver.inspect(ticket); } catch { return () => true; }
-    const me = transfer = {busy:true, started:performance.now(), route:p.route};
+    if (transfer) stopTransfer(transfer);
+    const me = transfer = {busy:true, started:performance.now(), route:p.route, mixed};
+    mixed = null;
     const stage = dropped ?? document.querySelector("#editor-panes .split-pane.is-active, #editor-panes .split-pane");
     const label = state => ({"awaiting-consent":"Waiting for approval", reading:"Reading", preparing:"Preparing", applying:"Applying"})[state];
     const paint = () => {
@@ -315,15 +318,18 @@ globalThis.WaffleDropUI = (() => {
     return (preview, signal) => needsConsent(preview) ? consent(preview, signal) : true;
   }
 
-  function settle(outcome, error) {
-    const me = transfer;
-    if (!me) return;
+  function stopTransfer(me) {
     clearInterval(me.timer);
     transfer = null;
     if (me.stage && K) K.dropState(me.stage, null);
     light(null);
-    const p = me.preview, [, done] = VERBS[p.route] ?? ["", "Done"], offer = mixed;
-    mixed = null;
+  }
+
+  function settle(outcome, error) {
+    const me = transfer;
+    if (!me) return;
+    stopTransfer(me);
+    const p = me.preview, [, done] = VERBS[p.route] ?? ["", "Done"], offer = me.mixed;
     const cancelled = error?.name === "AbortError" || ["cancelled", "consent_required"].includes(error?.code) || !error && outcome === false;
     if (offer) return counts({...offer, accepted:cancelled || error ? 0 : offer.accepted, cancelled:cancelled ? offer.accepted : 0,
       failed:error && !cancelled ? error.message : null});

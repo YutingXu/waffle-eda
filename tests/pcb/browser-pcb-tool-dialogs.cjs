@@ -176,6 +176,28 @@ async function test(browser) {
     await dialog.waitFor({state: "detached"});
   });
 
+  await section(browser, "Autorouter delayed engine", async page => {
+    await page.evaluate(async () => {
+      const lazy = WaffleLazy;
+      await lazy.need("WaffleAutorouter");
+      const ready = new Promise(resolve => { window.finishLoad = resolve; });
+      window.WaffleLazy = {...lazy, need: name => name === "WaffleAutorouterV2" ? ready : lazy.need(name)};
+      WaffleNavHost.act("autoroute-all");
+    });
+    const dialog = page.getByRole("dialog", {name: /Autorouter/});
+    await dialog.getByLabel("Engine", {exact:true}).selectOption("v2");
+    await dialog.getByRole("button", {name:"Route all", exact:true}).click();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"detached"});
+    assert.equal(await page.evaluate(async () => {
+      let started = false;
+      window.WaffleAutorouterV2 = {preview:{clear() {}}, start() { started = true; throw Error("Unexpected route"); }};
+      window.finishLoad();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return started;
+    }), false, "closing the dialog cancels the pending route");
+  });
+
   await section(browser, "Via stack and Via templates", async page => {
     const via = await page.evaluate(async () => {
       const h = WaffleNavHost, v = h.doc().items.find(i => i.kind === "via");

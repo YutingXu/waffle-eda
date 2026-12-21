@@ -351,7 +351,7 @@ globalThis.WaffleDiffView = (() => {
     const t0 = now();
     const prefs = store.get(PREF_KEY, {});
     const model = M().create(b.project, a.project, {from: b.label || "Before", to: a.label || "After", missingSide: !!(b.missing || a.missing)});
-    S = {model, b, a, t0, mode: MODES.some(m => m[0] === prefs.mode) ? prefs.mode : "side", onion: Number.isFinite(prefs.onion) ? prefs.onion : .5, swipe: .5,
+    S = {model, b, a, t0, refresh: o.refresh, mode: MODES.some(m => m[0] === prefs.mode) ? prefs.mode : "side", onion: Number.isFinite(prefs.onion) ? prefs.onion : .5, swipe: .5,
       blink: {on: false, auto: motion(), delay: null}, cam: null, doc: null, current: null, list: [], pointer: null, hidden: new Map(),
       filter: {severities: new Set(M().SEVERITIES.filter(x => x !== "cosmetic" || !prefs.hideCosmetic)), statuses: new Set(M().STATUSES), hideCosmetic: false, query: "", kind: "", net: "", layer: "", scope: "all"},
       groupBy: prefs.groupBy === "severity" ? "severity" : "document", expanded: new Set(), sideW: Number.isFinite(prefs.sideW) ? prefs.sideW : 340,
@@ -437,17 +437,18 @@ globalThis.WaffleDiffView = (() => {
       host.info?.("Compare closed"); host.invalidate?.();
     }
   }
-  // The geometry and rows retain references to the working model. Once it changes,
+  // A working comparison may use live objects or a native snapshot. After an edit,
   // retire that comparison (including any worker). Refresh is explicit and uses the latest edit.
   function workingChanged() {
     if (!S || !(S.a.working || S.b.working)) return;
-    const {a, b, doc} = S;
+    const {a, b, doc, refresh: reopen} = S;
     close(true);
     // Refresh stays open: the new comparison's start() closes this dialog through close().
     const refresh = async d => {
       try {
         const side = s => s.working ? {...s, project: host.project()} : s;
-        if (outdated === d) await start(side(b), side(a), {doc});
+        const active = () => outdated === d;
+        if (active()) await (reopen ? reopen({doc, active}) : start(side(b), side(a), {doc, active}));
       } catch (e) { say(e.message); }
       return false;
     };

@@ -80,6 +80,22 @@ namespace Waffle.Windows.Tests
             Throws(() => PortableArchive.Run(fs, "install", request), "version", "failed ZIP verification publishes no folder");
             Check(!Directory.Exists(Path.Combine(root, "Sensor (3)")), "failed ZIP installation preserves existing directories");
 
+            // Version of the revisions fixture after JS ZIP extraction. Only live members enter the frame.
+            var revisions = Path.Combine(AppContext.BaseDirectory, "fixtures", "revisions");
+            var rows = new List<object>();
+            foreach (var file in Directory.GetFiles(revisions, "*", SearchOption.AllDirectories))
+                rows.Add(new Map { ["path"] = Path.GetRelativePath(revisions, file).Replace('\\', '/'),
+                    ["data"] = Convert.ToBase64String(File.ReadAllBytes(file)) });
+            rows.Add(new Map { ["path"] = ".waffle/.gitignore", ["data"] = Convert.ToBase64String(Encoding.UTF8.GetBytes("/cache/\n")) });
+            var history = new Map { ["parent"] = root, ["manifest"] = "Revisions.waffle", ["files"] = rows,
+                ["version"] = "7f627efa6384719381e557101640a318b6ce8d5c12c9fffd7eaea9512f58e850" };
+            PortableArchive.Run(fs, "install", history);
+            var pack = rows.Cast<Map>().First(r => ((string)r["path"]).StartsWith("assets/", StringComparison.Ordinal));
+            pack["data"] = "AQID";
+            Throws(() => PortableArchive.Run(fs, "install", history), "digest", "optional revision bytes are verified");
+            rows.Remove(pack);
+            PortableArchive.Run(fs, "install", history);
+
             const string futureManifest = "Future.waffle", trace = "Trace.wwave";
             var header = Head("project", "future");
             var row = Line(new Map { ["kind"] = "document", ["docKind"] = "waveform", ["id"] = "trace", ["name"] = "Trace", ["path"] = trace });

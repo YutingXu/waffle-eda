@@ -229,20 +229,7 @@ class IndependentReader(unittest.TestCase):
         settings = {record["key"]: record["value"] for record, _ in project.values() if record["kind"] == "projectSetting"}
         self.assertFalse({"revisions", "revisionEntries", "revisionPacks"} & set(settings))
         values = sorted((value for key, value in settings.items() if key.startswith("boardRevision.")), key=lambda v: v["order"])
-
-        def pack(ref):
-            raw = (folder / "assets" / ref["sha256"]).read_bytes()
-            self.assertEqual((ref["mediaType"], ref["byteLength"], hashlib.sha256(raw).hexdigest()),
-                             ("application/vnd.waffle.revision-chunks+gzip", len(raw), ref["sha256"]))
-            self.assertEqual(raw[:10], bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255]))
-            previous, own = "", {}
-            for line in gzip.decompress(raw).decode("utf-8").split("\n")[:-1]:
-                name, body = line[:32], line[33:]
-                self.assertRegex(line, r"^[0-9a-f]{32} [srfp]")
-                self.assertGreater(name, previous)
-                self.assertEqual(hashlib.sha256(body.encode("utf-8")).hexdigest()[:32], name)
-                own[previous := name] = body
-            return own
+        pack = lambda ref: self.revision_pack(folder, ref)
 
         self.assertEqual([(v["format"], v["entry"]["letter"], v["entry"]["status"]) for v in values],
                          [("waffle-revision-2", "A", "released"), ("waffle-revision-2", "B", "released")])
@@ -286,6 +273,78 @@ class IndependentReader(unittest.TestCase):
         self.assertEqual(images, [1, 0], "Rev A keeps the image the working design dropped")
         live = {record["kind"] for record, _ in read_file(folder / "Schematic.wsch")[2].values()}
         self.assertNotIn("image", live)
+
+    def revision_pack(self, folder, ref):
+        # A chunk pack: the deterministic gzip of "<32 hex> <chunk>" lines, sorted and unique, each named by its text.
+        raw = (folder / "assets" / ref["sha256"]).read_bytes()
+        self.assertEqual((ref["mediaType"], ref["byteLength"], hashlib.sha256(raw).hexdigest()),
+                         ("application/vnd.waffle.revision-chunks+gzip", len(raw), ref["sha256"]))
+        self.assertEqual(raw[:10], bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255]))
+        previous, own = "", {}
+        for line in gzip.decompress(raw).decode("utf-8").split("\n")[:-1]:
+            name, body = line[:32], line[33:]
+            self.assertRegex(line, r"^[0-9a-f]{32} [srfp]")
+            self.assertGreater(name, previous)
+            self.assertEqual(hashlib.sha256(body.encode("utf-8")).hexdigest()[:32], name)
+            own[(previous := name)] = body
+        return own
+
+    def revision_design(self, folder, value):
+        # A revision's snapshot, written out and read as a project: its manifest's revision record, and its members.
+        held = {}
+        for ref in value["packs"]:
+            held.update(self.revision_pack(folder, ref))
+        snap = json.loads(held[value["entry"]["root"]][1:])
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in snap["f"]:
+                file = json.loads(held[name][1:])
+                lines, pending = [], ""
+                for part in file["r"]:
+                    if held[part][0] == "p":
+                        pending += held[part][1:]
+                        continue
+                    run = held[part][1:].split("\x1e")
+                    run[0] = pending + run[0]
+                    pending = ""
+                    lines += run
+                target = Path(tmp) / file["p"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(("\n".join(lines) + ("\n" if file["n"] else "")).encode("utf-8"))
+            manifest, refs, found = self.check_members(Path(tmp), snap["m"])
+            rows = {record["key"]: record["value"] for record, _ in refs.values() if record["kind"] == "projectSetting"}
+            return manifest, rows, found
+
+    def test_parked_drafts(self):
+        # Several drafts at once (#586): a parked draft is a boardRevision setting of status "draft", its snapshot the
+        # design as it was parked; an entry names the revision it started from by label (from) and by id (fromId). The
+        # working revision record may carry issued, the highest label a draft has been given above its own (a draft D
+        # was started and deleted here, so the next draft is E), and fromId. The manifest stays 2.0.
+        folder = ROOT / "drafts"
+        header, _, project, issues = read_file(folder / "Drafts.waffle")
+        self.assertFalse(issues)
+        self.assertEqual(header["formatVersion"], "2.0")
+        settings = {record["key"]: record["value"] for record, _ in project.values() if record["kind"] == "projectSetting"}
+        values = sorted((value for key, value in settings.items() if key.startswith("boardRevision.")), key=lambda v: v["order"])
+        entries = [value["entry"] for value in values]
+        self.assertEqual([(e["letter"], e["status"]) for e in entries], [("A", "released"), ("B", "draft")])
+        a, b = entries
+        self.assertEqual((b["from"], b["fromId"]), ("A", a["id"]))
+        working = settings["revision"]
+        self.assertEqual((working["letter"], working["status"], working["issued"], working["from"], working["fromId"], working["notes"]),
+                         ("C", "draft", "D", "B", b["id"], "Bench rework"))
+        widths = []
+        for value in values:
+            manifest, rows, found = self.revision_design(folder, value)
+            self.assertEqual(manifest["id"], header["id"])
+            self.assertEqual((rows["revision"]["letter"], rows["revision"]["status"]), (value["entry"]["letter"], value["entry"]["status"]))
+            self.assertNotIn("issued", rows["revision"], "the label mark is the working record's alone")
+            self.assertFalse(any(key.startswith("boardRevision.") for key in rows), "a snapshot holds no revision")
+            (_, records), = found["pcb"]
+            widths.append(sorted({record["width"] for record, _ in records.values() if record["kind"] == "track"}))
+        (_, live), = [(None, read_file(folder / "Board.wpcb")[2])]
+        widths.append(sorted({record["width"] for record, _ in live.values() if record["kind"] == "track"}))
+        self.assertEqual(widths, [[200_000], [200_000, 300_000], [200_000, 300_000, 400_000]],
+                         "each draft keeps its own board: A as released, B parked with its edit, C open with both")
 
     def test_capabilities_are_checked_before_body(self):
         header = b'{"kind":"pcb","formatVersion":"2.0","id":"p","requires":["continuation-parts-v1"]}\n'

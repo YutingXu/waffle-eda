@@ -896,7 +896,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       const r = api.updateParts(project(), def, {sources: ids, touched});
       ctx.info?.("Updated " + r.parts + " part(s): " + r.retargeted + " retargeted, " + r.rewired + " wire end(s) followed moved pins, " + (r.stubs ? r.stubs + " stub(s) kept connections, " : "") +
         r.dropped + " stale pin net(s) cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
-    }, undefined, () => touched.length ? touched : NOTHING);
+    }, undefined, () => touched.length ? touched : NOTHING, ctx);
     const older = api.similar(project(), def);
     if (!older.length) go([]); else api.chooseCopies(def, older, go);
   }
@@ -944,7 +944,13 @@ globalThis.WaffleLibraryDockUI = (() => {
 
   function createActions({getCtx, api, project, currentKind, getLib, getLibs, getDef, setSelected, guard, render, asTab = false}) {
     const LIBRARY = defs => () => [{fields: true}, {library: defs()}];
-    const run = (fn, message, touched) => { try { getCtx().edit(fn, undefined, touched); if (message) getCtx().info?.(message); render(); } catch (e) { getCtx().info?.(e.message); } };
+    function run(fn, message, touched, ctx = getCtx()) {
+      try {
+        if (ctx.edit(fn, undefined, touched) === false) return;
+        if (message) ctx.info?.(message);
+        render();
+      } catch (e) { ctx.info?.(e.message); }
+    }
     function replace(id, change, message) {
       const touched = [];
       run(() => {
@@ -962,7 +968,7 @@ globalThis.WaffleLibraryDockUI = (() => {
         if (!live) return false;
         const check = S?.canTransition ? S.canTransition(live, next, {project: project()}) : {ok: true, state: next, warnings: []};
         if (!check.ok) { ctx.info?.(check.errors[0]); return false; }
-        ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; }, undefined, [{library: [live]}]);
+        if (ctx.edit(() => { if (S?.setLifecycle) S.setLifecycle(live, next); else live.state = next; }, undefined, [{library: [live]}]) === false) return false;
         const label = (S?.LIFECYCLE_LABELS?.[next]) || next;
         ctx.info?.(live.name + " marked " + label + (check.warnings?.length ? " (" + check.warnings[0] + ")" : ""));
         render();
@@ -1099,7 +1105,22 @@ globalThis.WaffleLibraryDockUI = (() => {
 
   function mount(ctx, api) {
     const k = K(), el = k.el;
-    const P = {ctx, node: null, selected: null, filter: "all", source: "project", pinsOpen: false, lastRevision: -1, lastLibrary: null};
+    const N = globalThis.WaffleNavHost;
+    const project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
+    let needsRender = true;
+    const P = {
+      // Actions can start before the dock repaints after navigation. Replace
+      // the command on access so pending dialogs keep their original guard.
+      get ctx() {
+        if (ctx.isCurrent && !ctx.isCurrent() && N.project() === project()) {
+          ctx = {...ctx, ...WaffleProjectSession.command(N), folderProject: N.folderProject()};
+          needsRender = true;
+        }
+        return ctx;
+      },
+      set ctx(next) { ctx = next; },
+      node: null, selected: null, filter: "all", source: "project", pinsOpen: false, lastRevision: -1, lastLibrary: null
+    };
     const host = document.getElementById("properties") || document.body;
     const node = el("section", "panel panel-library");
     node.setAttribute("aria-label", "Library");
@@ -1212,11 +1233,10 @@ globalThis.WaffleLibraryDockUI = (() => {
     if (components) components.after(node); else host.append(node);
     P.node = node;
 
-    const project = () => P.ctx.currentProject ? P.ctx.currentProject() : P.ctx.project;
     const visible = () => node.isConnected && !node.hidden && document.visibilityState !== "hidden" &&
       globalThis.WafflePower?.visible?.() !== false &&
       (node.checkVisibility?.() ?? (!node.closest("[hidden], .dock-inactive") && (node.getClientRects?.().length ?? 1) > 0));
-    let checkTimer = 0, tick = 0, showing = false, needsRender = true, focusOnShow = false, intent = 0;
+    let checkTimer = 0, tick = 0, showing = false, focusOnShow = false, intent = 0;
 
     function cancelIntent() { intent++; P.detailRead = null; P.detailBody = null; }
     function guard(lib, placement = false) {
@@ -1611,7 +1631,6 @@ globalThis.WaffleLibraryDockUI = (() => {
       }
     }
     function scheduleCheck() { if (showing && !node.hidden && !checkTimer) checkTimer = setTimeout(check, 0); }
-    const N = globalThis.WaffleNavHost;
     const offs = typeof N?.on === "function" ? ["change", "document", "selection"].map(t => N.on(t, scheduleCheck)) : null;
 
     function stop() {

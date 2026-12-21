@@ -918,15 +918,27 @@ require("../support/async-suite.cjs")(async () => {
   const near = B.membersNear(board, defs, BYTE, [18, 25]).map((m, k) => ({id: "stub" + k, kind: "track", net: m.net, layer: m.layer || "Top", width: 0.1, points: [m.at.slice(), m.at.slice()]}));
   board.items.push(...near);
   require("../../app/packages/pcb-routing/route-feel.js");
-  let shown = board;
+  require("../../app/kernel/runtime/project-session.js");
+  let shown = board, revision = 0;
+  const actions = new Map();
   const netAt = p => ({net: near.find(i => i.points[0][0] === p[0] && i.points[0][1] === p[1] && shown.items.some(j => j.id === i.id))?.net || ""});
-  const host = {netAt, doc: () => shown, defs: () => defs, project: () => project, selection: () => near.map(i => i.id), info() {}, redraw() {}, registerAction() {}, on() {},
+  const host = {netAt, doc: () => shown, defs: () => defs, project: () => project, selection: () => near.map(i => i.id), info() {}, redraw() {}, registerAction(id, fn) { actions.set(id, fn); }, on() {},
+    revision: () => revision, selectedItems: () => shown.items.filter(i => i.kind === "track"),
     activeLayer: () => "Top", startRoute: s => { session = s; }, edit: fn => { calls.push("edit"); fn(); }, derive: fn => { calls.push("derive"); fn(); }};
   {
     B.attach(host);
+    const delayed = B.interactive();
+    shown = structuredClone(board);
+    await delayed;
+    assert.equal(session, null, "a delayed bus command cannot start on a copy with the same IDs");
+    shown = board;
     await B.interactive();
     assert.ok(session, "a bus session started from the selected fanout");
-    session.cancel(); session = null; B.restart([18, 25]);  // the same bus again, from its pads
+    session.cancel(); session = null;
+    shown = structuredClone(board);
+    assert.deepEqual(B.netsToTune([]), [], "remembered nets belong to one board");
+    shown = board;
+    B.restart([18, 25]);  // the same bus again, from its pads
     assert.ok(session);
     session.move([26, 24.6]); session.click(); session.move([40, 24.6]); session.click();
     // Read again after another window's edit: the same bus on the new board, or none when its start is gone.
@@ -941,6 +953,20 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(calls, [], "nothing before the editor has placed the route");
     plan.applied();
     assert.deepEqual(calls, ["derive"], "no second undo step");
+    const routed = applyAll(clone(board), plan);
+    shown = routed;
+    const tune = actions.get("bus-tune-group");
+    tune();
+    shown = structuredClone(routed);
+    await Promise.resolve();
+    assert.deepEqual(calls, ["derive"], "tuning cannot move tracks on a replacement board");
+    tune();
+    revision++;
+    await Promise.resolve();
+    assert.deepEqual(calls, ["derive"], "an intervening edit cancels tuning");
+    tune();
+    await Promise.resolve();
+    assert.deepEqual(calls, ["derive", "edit"], "a current tuning request edits the routed board");
   }
   console.log("ok - pin swaps back-annotate in the route's undo step");
 });

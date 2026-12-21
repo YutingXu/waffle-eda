@@ -12,7 +12,9 @@
 //     {op:"remove", target:"item"|"document"|"library", document?, id, before}]}
 // An absent `before` means the key did not exist. An absent `after` deletes it.
 // Item order changes without additions or removals are not represented.
-// No DOM access: the editor and the headless engine share this file.
+// No DOM access: the editor and the headless engine share this file. Revision edits are judged by the revision store,
+// which loads with this file in every host (app/lazy.js, mcp/board_runner.py), so no answer depends on load order.
+if (!globalThis.WaffleRevisionStore && typeof require === "function") require("../model/revision-store.js");
 globalThis.WaffleProposal = (() => {
   const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
   const TARGETS = new Set(["project", "document", "item", "library"]);
@@ -442,13 +444,14 @@ globalThis.WaffleProposal = (() => {
     return {documents: [...documents], items: unknownItems ? null : [...items], project, library};
   }
 
+  // A proposal's write, under the revision lock: a refused one also leaves the stored chunks as they were.
+  const committed = (p, fn) => globalThis.WaffleRevisionRecord.commit(p, fn, globalThis.WaffleRevisionStore.markChunks(p));
   // Judge the selected operations together, before preview, staged edits or direct application.
-  const revisionEdit = o => o?.op === "set" && o.target === "project" && ["revision", "revisions", "revisionStore"].includes(o.path?.[0]);
+  const revisionEdit = o => o?.op === "set" && o.target === "project" && ["id", "revision", "revisions", "revisionStore"].includes(o.path?.[0]);
   function revisionsAfter(p, proposal, chosen) {
-    const R = globalThis.WaffleRevisions, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
+    const R = globalThis.WaffleRevisionStore, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
     if (!ops.length) return null;
-    if (!R) fail("The proposal changes the board revisions, which needs the revisions model.");
-    const copy = {revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
+    const copy = {id: p.id, revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
     for (const o of ops) write(copy, o.path, o);
     return {R, copy};
   }
@@ -462,28 +465,44 @@ globalThis.WaffleProposal = (() => {
     const after = revisionsAfter(p, proposal, chosen);
     if (!after) return;
     const {R, copy} = after;
+    if (copy.id !== p.id && (p.id || p.revisions?.length)) fail("A proposal cannot change the project ID.");
+    if (copy.revisions?.length && !copy.id) fail("Apply the project ID with its revision history.");
     R.checkHistory(p.revisions, copy.revisions);
     R.checkChunks(Object.fromEntries(Object.entries(copy.revisionStore || {}).filter(([h, text]) => p.revisionStore?.[h] !== text)));
     // A release may share chunks with earlier revisions, but a status alone must never lock a draft (#655).
-    const w = R.working(copy), before = R.working(p), entries = R.list(copy), locked = R.locked(copy);
-    const added = new Set(R.releasesAdded(p.revisions, entries));
-    if (locked && (w.letter !== before?.letter || w.status !== before?.status)) {
-      const flip = R.locked(p) && before.letter === w.letter;
-      if ((!flip && !added.has(w.letter)) || !entries.some(r => r.letter === w.letter && r.status === w.status))
+    const records = globalThis.WaffleRevisionRecord;
+    const w = R.working(copy), before = R.working(p), entries = R.list(copy), locked = records.locked(copy);
+    const added = new Set(records.newReleases(records.releasedIds(p.revisions), entries).map(r => r.id));
+    // Either half of a status change can be deselected: the working row and history must agree.
+    if (locked) {
+      const existing = records.locked(p) && before.letter === w.letter && before.id === w.id;
+      if (!existing && (!w.id || !added.has(w.id)))
         fail("Rev " + w.letter + " needs its frozen copy. Apply the complete release or use Release revision.");
+      R.checkWorkingRecord(copy);
     }
-    // A new release must open, including every member named in its manifest. For earlier
-    // revisions only pruning chunks could make a previously readable snapshot incomplete.
+    // Check each introduced snapshot against the selected owner, including the first park
+    // of a legacy project. Unchanged snapshots can stay unloaded unless chunks were pruned.
+    const previous = new Map(R.list(p).map(r => [r.id, r.root]));
     const pruned = Object.keys(p.revisionStore || {}).some(h => !Object.hasOwn(copy.revisionStore || {}, h));
     const reached = new Set();
     for (const r of entries) {
-      if (added.has(r.letter)) {
-        try { R.readSnapshot(copy.revisionStore, r.root); }
+      if (added.has(r.id) || R.isDraft(r) && previous.get(r.id) !== r.root) {
+        let frozen;
+        try { frozen = R.readSnapshot(copy.revisionStore, r.root, copy.id, r); }
         catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
+        if (R.isDraft(r)) continue;
+        if (locked && w.id === r.id) {
+          // Replay only the approved operations before writing anything to the live design.
+          const selected = chosen ? {ops: proposal.ops.filter((_, i) => chosen.has(i))} : proposal;
+          const trial = fork(p, selected);
+          writeOps(trial, selected, null, index(trial, selected));
+          R.checkWorkingRelease(trial, frozen);
+        }
         if (w && !locked && R.normalizeLetter(w.letter) === R.normalizeLetter(r.letter))
           fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
       } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);
     }
+    records.checkDraftId(copy);
   }
 
   // Apply a version 2 proposal, or the operations whose indexes are in
@@ -494,7 +513,9 @@ globalThis.WaffleProposal = (() => {
   function apply(p, proposal, options = {}) {
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
     check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
-    const {docs, items, lib} = lookup;
+    return writeOps(p, proposal, chosen, lookup, options);
+  }
+  function writeOps(p, proposal, chosen, {docs, items, lib}, options = {}) {
     const after = (list, id, value) => {
       const at = id == null ? 0 : list.findIndex(x => x.id === id) + 1;
       list.splice(at > 0 || id == null ? at : list.length, 0, value);
@@ -588,16 +609,15 @@ globalThis.WaffleProposal = (() => {
         fields.get(owner).add(String(op.path[0]));
         if (owner !== p && !byDoc.has(owner)) byDoc.set(owner, []);
       }
-      return edit(() => {
+      return edit(() => committed(p, () => {
         for (const op of proposal.ops) write(ownerOf(op), op.path, op);
-      }, [...[...byDoc].map(([doc,items]) => fields.has(doc) ? {doc,items,fields:[...fields.get(doc)]} : {doc,items}), {fields:[...fields.get(p)]}], footprint(proposal));
+      }), [...[...byDoc].map(([doc,items]) => fields.has(doc) ? {doc,items,fields:[...fields.get(doc)]} : {doc,items}), {fields:[...fields.get(p)]}], footprint(proposal));
     }};
   }
 
   // Apply the checked proposal to a scratch root. Copy only its touched lists,
   // keyed records and ancestor paths. Existing proposal guards run before forking.
   function fork(p, plan) {
-    inspect(plan, p, 0);
     const root = {...p}, docs = new Map(), libs = new Map(), items = new Map(), copies = new WeakSet();
     function forkAt(list, cache, id) {
       if (!cache.has(id)) {
@@ -645,8 +665,10 @@ globalThis.WaffleProposal = (() => {
       validate(stage.project, {normalize:false, scoped:stage.validate});
       return stage;
     }
+    inspect(proposal, p, 0);
+    // The scratch fork is not committed: the revision lock judges the edit when `apply` commits it to `p`.
     const project = fork(p, proposal);
-    applyChecked(project, proposal, {validate:q => validate(q, {normalize:false}), trial:false});
+    globalThis.WaffleRevisionRecord.allow(() => applyChecked(project, proposal, {validate:q => validate(q, {normalize:false}), trial:false}), project);
     return {project, apply:edit => applyChecked(p, proposal, {
       edit:(change, _, touched, scope) => edit(change, touched, scope)})};
   }
@@ -699,10 +721,24 @@ globalThis.WaffleProposal = (() => {
     return checked.length;
   }
 
+  // AI review and Git merge warn about sealing Undo before calling this. Keep the
+  // exception local to the checked edit, never to a project that is already locked.
+  function applyReviewed(p, proposal, {edit, currentProject, ...options}) {
+    return applyChecked(p, proposal, {...options, edit(fn, label, touched, scope) {
+      const run = () => edit(globalThis.Waffle.locks.declared("checked", fn), label, touched, scope);
+      const R = globalThis.WaffleRevisionRecord;
+      const release = proposal.version === 2 && releasesAdded(p, proposal, options.select).length && !R.locked(p);
+      const result = release ? R.allow(run, p) : run();
+      // A rollback can replace the edited object with the checkpoint.
+      return currentProject && currentProject() !== p ? false : result;
+    }});
+  }
+
   // The one checked apply path for proposals from AI tools, agents and extensions. Structure,
   // project binding and the applicable live guards are rechecked against the live project,
   // the proposal is first applied to a copy that must pass `validate`, then applied to `p`
-  // inside `edit` (one undo step) and validated again.
+  // inside `edit` (one undo step) and validated again. Whichever host commits it, the write answers to the
+  // revision lock (WaffleRevisionRecord.commit): only a reviewed release (applyReviewed) crosses it.
   // options: {select, validate(project), edit(fn), transform(doc, poses: Map id → {x, y, angle}) → the items it changed, trial: false | copy(p), designators: false (see check)}
   function applyChecked(p, proposal, options = {}) {
     const {select, validate, edit = fn => fn(), transform} = options;
@@ -722,6 +758,10 @@ globalThis.WaffleProposal = (() => {
       try { validate(trial); } catch (e) { fail("The proposal would leave the project invalid: " + e.message); }
     }
     if (options.validateOnly) return 0;
+    // A read-only design refuses the write, but a proposal its own checks refuse says why first (a released revision is
+    // never deleted, its record is frozen): the checks run before the lock does, on this path only.
+    if (!v1 && globalThis.WaffleRevisionRecord.blocked(p))
+      check(proposal, p, 0, index(p, proposal), 0, select ? new Set(select) : null, options.designators !== false);
     let count = 0;
     const byDoc = new Map(), fields = new Map([[p, new Set()]]);
     let library = null, unknown = false;
@@ -739,12 +779,12 @@ globalThis.WaffleProposal = (() => {
     // there (with no field when none is set), so the declaration never reads as one that names nothing.
     const scope = footprint(proposal, select);
     if (trialItems) scope.items = [...trialItems];
-    const accepted = edit(() => { count = once(p, touch); if (validate) validate(p); }, undefined,
+    const accepted = edit(() => committed(p, () => { count = once(p, touch); if (validate) validate(p); }), undefined,
       () => unknown ? undefined : [...[...byDoc].map(([doc, items]) => fields.has(doc) ? {doc, items: [...items], fields: [...fields.get(doc)]} : {doc, items: [...items]}),
         ...(library ? [{library}] : []), {fields: [...fields.get(p)]}],
       scope);
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

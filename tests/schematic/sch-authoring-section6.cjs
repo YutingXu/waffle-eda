@@ -5,7 +5,7 @@ const {load, defsOf, wire, nl, close: closeVal, mockCanvas} = require("./support
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 
 load([
-  "model", "parts", "prefs", "sch-appearance", "sch-objects", "sch-harness", "sch-fields",
+  "model", "kernel/runtime/project-session", "parts", "prefs", "sch-appearance", "sch-objects", "sch-harness", "sch-fields",
   "wire-edit", "sch-author", "edit-selection", "hierarchy", "erc", "eco", "variants", "bom",
   "nav-common", "pcb-appearance", "pcb-edit", "pcb-list", "spatial", "canvas",
   "sch-place", "paste-special", "sch-import", "auto-wire", "parameter-manager", "sch-templates"
@@ -570,4 +570,19 @@ const makeProject = (name = "Sec6", lib = [R_DEF, C_DEF, U_DEF]) => {
   assert.ok(t2.has(w0));
 }
 
-console.log("sch-authoring-section6 ok");
+require("../support/async-suite.cjs")(async () => {
+  for (const changed of [false, true]) {
+    const {project, sch, defs} = makeProject();
+    let revision = 0, picks = 0, writes = 0;
+    AW.attach({doc:() => sch, project:() => project, defs:() => defs, revision:() => revision,
+      async pickPoint() {
+        if (!picks++) return [0, 0];
+        if (changed) { sch.items.push(A.instantiate(project, R_DEF, [15.24, 0])); revision++; }
+        return [30.48, 0];
+      },
+      edit(fn) { writes++; fn(); }});
+    await AW.run();
+    assert.equal(writes, changed ? 0 : 1, "a route cannot use obstacles from an earlier revision");
+  }
+  console.log("sch-authoring-section6 ok");
+});

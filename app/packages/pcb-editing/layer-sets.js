@@ -101,14 +101,14 @@ globalThis.WaffleLayerSets = (() => {
     const list = custom(d).filter(s => s.name !== name);
     if (list.length >= MAX_SETS) throw Error("A board keeps at most " + MAX_SETS + " layer sets.");
     const set = {name, shown:currentShown()};
-    host.edit(() => {d.layerSets = [...list, set];}, undefined, SETS(d));
+    if (host.edit(() => {d.layerSets = [...list, set];}, undefined, SETS(d)) === false) return;
     active.set(d.id, "custom:" + name);
     refresh();
     host.info("Saved layer set " + name + " (" + set.shown.length + " layers)");
   }
   function remove(name) {
     const d = host.doc(), list = custom(d).filter(s => s.name !== name);
-    host.edit(() => {if (list.length) d.layerSets = list; else delete d.layerSets;}, undefined, SETS(d));
+    if (host.edit(() => {if (list.length) d.layerSets = list; else delete d.layerSets;}, undefined, SETS(d)) === false) return;
     if (active.get(d.id) === "custom:" + name) active.delete(d.id);
     refresh();
   }
@@ -116,7 +116,7 @@ globalThis.WaffleLayerSets = (() => {
     const d = host.doc(); to = String(to || "").trim();
     const why = refusal(d, to, from);
     if (why) throw Error(why);
-    host.edit(() => {d.layerSets = custom(d).map(s => s.name === from ? {...s, name:to} : s);}, undefined, SETS(d));
+    if (host.edit(() => {d.layerSets = custom(d).map(s => s.name === from ? {...s, name:to} : s);}, undefined, SETS(d)) === false) return;
     if (active.get(d.id) === "custom:" + from) active.set(d.id, "custom:" + to);
     refresh();
   }

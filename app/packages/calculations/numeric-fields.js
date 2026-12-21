@@ -94,8 +94,8 @@ globalThis.WaffleNumericFields = (() => {
   }
   // target: the field, when it is to be judged alone; some fields of a locked object stay open (Waffle.locks).
   function writeAllowed(project, owner, doc, host, target) {
-    return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisions?.locked?.(project) &&
-      !["released","obsolete"].includes(project.revision?.status) && !doc.readOnly && !doc.locked && !owner.readOnly &&
+    return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisionRecord.locked(project) &&
+      !doc.readOnly && !doc.locked && !owner.readOnly &&
       !(owner.locked && (target?.scope !== "item" || Waffle.locks.holds(target.path[0]))) &&
       host?.folderProject?.()?.canEdit?.(doc.id) !== false && host?.canEdit?.(doc.id) !== false &&
       !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked([owner.id]);

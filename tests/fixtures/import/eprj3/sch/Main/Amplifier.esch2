@@ -1,0 +1,40 @@
+{"type":"DOCHEAD"}||{"docType":"SYMBOL","client":"b2","uuid":"symamp"}|
+{"type":"META","ticket":2,"id":"META"}||{"title":"AMP","docType":2}|
+{"type":"PART","ticket":3,"id":"pida1"}||{"BBOX":[0,0,0,0],"title":""}|
+{"type":"PART","ticket":4,"id":"pidz9"}||{"BBOX":[0,0,0,0],"title":""}|
+{"type":"PIN","ticket":5,"id":"p4"}||{"partId":"pidz9","display":true,"x":-20,"y":10,"length":10,"rotation":0}|
+{"type":"ATTR","ticket":6,"id":"p4n"}||{"parentId":"p4","key":"Pin Number","value":"4","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidz9"}|
+{"type":"ATTR","ticket":7,"id":"p4m"}||{"parentId":"p4","key":"Pin Name","value":"IN2","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidz9"}|
+{"type":"ATTR","ticket":8,"id":"p4t"}||{"parentId":"p4","key":"Pin Type","value":"IN","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pidz9"}|
+{"type":"PIN","ticket":9,"id":"p5"}||{"partId":"pidz9","display":true,"x":20,"y":10,"length":10,"rotation":180}|
+{"type":"ATTR","ticket":10,"id":"p5n"}||{"parentId":"p5","key":"Pin Number","value":"5","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidz9"}|
+{"type":"ATTR","ticket":11,"id":"p5m"}||{"parentId":"p5","key":"Pin Name","value":"OUT2","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pidz9"}|
+{"type":"ATTR","ticket":12,"id":"p5t"}||{"parentId":"p5","key":"Pin Type","value":"OUT","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pidz9"}|
+{"type":"PIN","ticket":13,"id":"p1"}||{"partId":"pida1","display":true,"x":-20,"y":10,"length":10,"rotation":0}|
+{"type":"ATTR","ticket":14,"id":"p1n"}||{"parentId":"p1","key":"Pin Number","value":"1","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pida1"}|
+{"type":"ATTR","ticket":15,"id":"p1m"}||{"parentId":"p1","key":"Pin Name","value":"IN1","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pida1"}|
+{"type":"ATTR","ticket":16,"id":"p1t"}||{"parentId":"p1","key":"Pin Type","value":"IN","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pida1"}|
+{"type":"PIN","ticket":17,"id":"p2"}||{"partId":"pida1","display":true,"x":20,"y":10,"length":10,"rotation":180}|
+{"type":"ATTR","ticket":18,"id":"p2n"}||{"parentId":"p2","key":"Pin Number","value":"2","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pida1"}|
+{"type":"ATTR","ticket":19,"id":"p2m"}||{"parentId":"p2","key":"Pin Name","value":"OUT1","keyVisible":false,"valueVisible":true,"x":null,"y":null,"rotation":0,"partId":"pida1"}|
+{"type":"ATTR","ticket":20,"id":"p2t"}||{"parentId":"p2","key":"Pin Type","value":"OUT","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0,"partId":"pida1"}|
+{"type":"ELLIPSE","ticket":21,"id":"d1"}||{"partId":"pida1","centerX":-15,"centerY":-5,"radiusX":1.5,"radiusY":-1.5,"rotation":0}|
+{"type":"ARC","ticket":22,"id":"a1"}||{"partId":"pida1","startX":0,"startY":0,"referX":5,"referY":5,"endX":10,"endY":0,"strokeWidth":1}|
+{"type":"DOCHEAD"}||{"docType":"DEVICE","client":"b2","uuid":"devamp"}|
+{"type":"META","ticket":24,"id":"META"}||{"title":"DUAL","attributes":{"Symbol":"symamp","Footprint":"fpamp","Value":"LM358"}}|
+{"type":"DOCHEAD"}||{"docType":"SCH_PAGE","client":"b2","uuid":"page2"}|
+{"type":"META","ticket":26,"id":"META"}||{"title":"Amplifier","schematic":"sch1","zIndex":2}|
+{"type":"COMPONENT","ticket":27,"id":"u1a"}||{"partId":"pida1","x":100,"y":100,"rotation":0,"isMirror":false,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":28,"id":"u1as"}||{"parentId":"u1a","key":"Symbol","value":"symamp","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":29,"id":"u1ad"}||{"parentId":"u1a","key":"Device","value":"devamp","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":30,"id":"u1aa0"}||{"parentId":"u1a","key":"Designator","value":"U1.1","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"COMPONENT","ticket":31,"id":"u1b"}||{"partId":"pidz9","x":300,"y":100,"rotation":0,"isMirror":false,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":32,"id":"u1bs"}||{"parentId":"u1b","key":"Symbol","value":"symamp","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":33,"id":"u1bd"}||{"parentId":"u1b","key":"Device","value":"devamp","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"ATTR","ticket":34,"id":"u1ba0"}||{"parentId":"u1b","key":"Designator","value":"U1.2","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"WIRE","ticket":35,"id":"w1"}||{"zIndex":2}|
+{"type":"ATTR","ticket":36,"id":"w1n"}||{"parentId":"w1","key":"NET","value":"OUT","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"LINE","ticket":37,"id":"w1l0"}||{"startX":40,"startY":110,"endX":80,"endY":110,"lineGroup":"w1"}|
+{"type":"WIRE","ticket":38,"id":"w2"}||{"zIndex":2}|
+{"type":"ATTR","ticket":39,"id":"w2n"}||{"parentId":"w2","key":"NET","value":"MID","keyVisible":false,"valueVisible":null,"x":null,"y":null,"rotation":0}|
+{"type":"LINE","ticket":40,"id":"w2l0"}||{"startX":120,"startY":110,"endX":280,"endY":110,"lineGroup":"w2"}|

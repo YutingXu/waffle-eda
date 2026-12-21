@@ -6,7 +6,7 @@
 // and no listeners or renderer while the mode is off.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-for (const m of ["model", "sch-objects", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "project-session", "sch-objects", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleReviewComments, N = WaffleReviewAnnotate;
 
 function project() {
@@ -146,7 +146,8 @@ Waffle.validate(p);
   const view = {scale: () => 10, flipped: () => false, worldToScreen: ([x, y]) => [x * 10, y * 10], screenToWorld: ([x, y]) => [x / 10, y / 10],
     query: () => qb.items};
   let renderers = new Set(), edits = 0, infos = [];
-  const host = {project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
+  const session = {id: "p", projectEpoch: 1, project: q};
+  const host = {activeProjectId: () => session.id, session: () => session, project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
     panes: () => [{canvas, view, docId: qb.id, active: true}], selectable: () => true, edit: fn => { edits++; fn(); }, info: t => infos.push(t), redraw() {}, redrawOverlay() {}, invalidate() {},
     hit: (c, x, y) => { const pt = [x / 10, y / 10]; const item = qb.items.find(i => { const b = WaffleNavCommon.itemBox(qb, qdefs, i); return b && pt[0] >= b[0] - .2 && pt[0] <= b[2] + .2 && pt[1] >= b[1] - .2 && pt[1] <= b[3] + .2; }) || null; return {doc: qb, item, point: pt}; },
     addRenderer: f => { renderers.add(f); return () => renderers.delete(f); }, registerAction() {}, on() {}, pointer: () => null};

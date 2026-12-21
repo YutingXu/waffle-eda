@@ -45,6 +45,29 @@ assert.equal(J.sha256(123), J.sha256("123"));
 assert.equal(J.sha256("\ud800"), J.sha256("\ufffd"), "text follows the output encoder's replacement policy");
 
 // ---- Format, validation, storage ----------------------------------------------
+// Resolving or saving a job must never turn a long target ID into another valid ID.
+{
+  const p = project(), first = p.documents.find(d => d.kind === "pcb");
+  first.id = "a".repeat(200);
+  const second = {...first, id: first.id + "b", name: "Second"};
+  const panel = {kind: "panel", id: "p".repeat(200), name: "First panel", panel: {board:first.id}};
+  const next = {...panel, id: panel.id + "q", name: "Next panel", panel: {board:second.id}};
+  p.documents.push(second, panel, next);
+  const job = {name: "Long IDs", outputs: [{kind: "readme"}]};
+  for (const key of ["board", "panel"]) {
+    const raw = {...job, [key]: key === "board" ? second.id : next.id};
+    assert.equal(J.selection(p, raw).board, second);
+    J.save(p, raw);
+    assert.equal(J.run(p, job.name, {date}).report.board_id, second.id);
+    for (const bad of ["", "  ", false, 0, null, {}]) {
+      const invalid = {...job, [key]: bad};
+      assert.throws(() => J.selection(p, invalid), /non-empty/);
+      assert.throws(() => J.resolve(p, invalid), /non-empty/);
+    }
+  }
+  const variant = "v".repeat(81);
+  assert.deepEqual(J.resolve(p, {...job, variants:[variant]}).variants, [variant]);
+}
 assert.throws(() => J.normalise(null), /must be an object/);
 assert.throws(() => J.normalise({name: "", outputs: []}), /needs a name/);
 assert.throws(() => J.normalise({name: "x".repeat(81), outputs: []}), /needs a name/);
@@ -245,8 +268,128 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
   assert.deepEqual(trav.files.map(f => f.name), ["Sensor interface/evil.csv"]);
 }
 
+// Saved variant choices and per-output overrides must keep the requested assembly.
+async function checkVariantJobs() {
+  for (const m of ["release-worker-modules", "release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const R = WaffleRelease, V = WaffleVariants, p = project();
+  const lite = V.create(p, {name:"Lite"}), full = V.create(p, {name:"Full"});
+  V.setParts(p, lite.id, V.rows(p).find(r => r.ref === "R1").keys, {fitted:false});
+  const pick = variant => ({kind:"pnp", options:{style:"jlc", name:variant.name + ".csv", variant:{id:variant.id}}});
+  const pinned = J.save(p, {name:"Pinned", outputs:[pick(lite), pick(full)]});
+  Waffle.validate(p);
+  for (const value of [false, {}, {id:""}, {id:123}, ["Lite"]])
+    assert.throws(() => J.normalise({name:"Invalid", outputs:[{kind:"pnp", options:{variant:value}}]}), /invalid output variant/);
+  const h = {project:() => p, dateOf:() => date, state:{}};
+  R.headless("release_run", {job:pinned.name}, h);
+  for (const run of [h.state.release, await R.generate(p, pinned.name, {date})]) {
+    const fitted = v => /^"R1",/m.test(text(run.files.find(f => f.name.endsWith("/" + v.name + ".csv")).data));
+    assert.equal(fitted(lite), false);
+    assert.equal(fitted(full), true);
+  }
+
+  // An explicit base design wins over a view pin, with or without an applied project copy.
+  WaffleBOM.saveView(p, {name:"Test", variant:lite.id});
+  const view = J.save(p, {name:"View", outputs:[{kind:"bom", options:{view:"Test"}}]});
+  const base = {name:"Base", outputs:[{kind:"bom", options:{view:"Test", variant:null}}]};
+  const csv = run => text(run.files.find(f => f.name.endsWith(".csv")).data);
+  assert.match(csv(J.run(p, view.name, {date})), /Variant,Lite/);
+  assert.match(csv(J.run(p, base, {date})), /,R1,/);
+  const cache = R.createCache(), preview = cache => R.generate(p, base, {date, variant:null, cache});
+  const original = csv(await preview(cache));
+  assert.match(original, /,R1,/);
+  V.setActive(p, lite.id);
+  assert.equal(csv(await preview(cache)), original);
+  assert.equal(csv(await preview()), original);
+  V.setActive(p, null);
+  for (const job of [base, view.name]) {
+    const run = R.releaseSync(p, job, {date, variants:"base"});
+    assert.match(csv(run), /,R1,/);
+    assert.equal(run.record.packages[0].bom.length, 7);
+    assert.match(run.record.gates.find(g => g.id === "bom").summary, /7 fitted lines/);
+  }
+
+  const saved = J.save(p, {name:"Saved", variants:[lite.id], outputs:[{kind:"pnp"}]});
+  assert.equal(R.releaseSync(p, saved.name, {date}).record.packages[0].variantId, lite.id);
+  V.remove(p, lite.id);
+  V.create(p, {name:lite.id});
+  // A stale BOM view pin refuses, as an output pinned to it does, even beside a variant named like its ID.
+  const stale = J.run(p, view.name, {date}).report.outputs[0];
+  assert.deepEqual([stale.status, stale.message], ["error", "There is no assembly variant called " + lite.id + ". Variants: " + V.list(p).map(v => v.name).join(", ") + "."]);
+  // A release names each package's variant, which wins over the view.
+  assert.match(csv(R.releaseSync(p, view.name, {date})), /,R1,/);
+  assert.throws(() => R.releaseSync(p, saved.name, {date, force:true}), /no assembly variant/i);
+  assert.throws(() => R.releaseSync(p, pinned.name, {date, force:true}), /no assembly variant/i);
+  assert.throws(() => R.targets(p, {variants:[lite.id]}), /no assembly variant/i, "older job with a generated ID");
+  assert.equal(R.targets(p, {variants:["Full"]})[0].ref, full.id, "older job with a display name");
+
+  const imported = V.create(p, {name:"Imported"});
+  imported.id = "local-id";
+  const mixed = J.save(p, {name:"Mixed", variants:[imported.id, full.id, null], variantIds:true, outputs:[{kind:"pnp"}]});
+  assert.deepEqual(R.targets(p, mixed).map(v => v.ref), [imported.id, full.id, null]);
+  V.remove(p, imported.id);
+  const replacement = V.create(p, {name:imported.id});
+  assert.throws(() => R.targets(p, Waffle.clone(mixed)), /no assembly variant/i);
+  assert.equal(R.targets(p, mixed, [replacement.name])[0].ref, replacement.id, "explicit name override");
+  assert.equal(R.targets(p, mixed, "base")[0].ref, null);
+}
+
+async function checkBOMViews() {
+  for (const m of ["part-choices", "design-query", "query", "butter-query-service"])
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const p = project(), B = WaffleBOM, R = WaffleRelease, V = WaffleVariants;
+  const job = {name:"Purchasing", outputs:[{kind:"bom", options:{view:"Purchase"}}]};
+  const save = query => B.saveView(p, {name:"Purchase", source:"pcb", query});
+  const query = "part where fitted";
+  save(query);
+  const settings = B.viewSettings(p, {view:"Purchase"}), collected = B.collect(p, settings);
+  const hits = await B.queryMatches(WaffleQueryService, collected, query, {enabled:true, revision:1});
+  const expected = B.report(p, settings, collected, hits);
+  assert.equal(expected.lineCount, 7);
+  for (const run of [R.releaseSync(p, job, {date}), await R.release(p, job, {date})]) {
+    assert.equal(run.record.gates.find(g => g.id === "bom").status, "warn");
+    assert.equal(run.record.packages[0].bom.length, expected.lineCount);
+    assert.match(text(run.files.find(f => f.name.endsWith(".csv")).data), /R1/);
+  }
+  const engine = globalThis.WaffleDesignQuery;
+  try {
+    delete globalThis.WaffleDesignQuery;
+    assert.match(R.preflight(p, job).checks.find(c => c.id === "bom").summary, /query engine is unavailable/);
+  } finally { globalThis.WaffleDesignQuery = engine; }
+  save("part where dnp");
+  assert.deepEqual(R.releaseSync(p, job, {date}).record.packages[0].bom, []);
+  for (const [source, count] of [["R1", 1], ["made in china", 0], ['ref = "R1"', 1], ["IsComponent", 7], ['?part where ref = "R1"', 1]]) {
+    save(source);
+    assert.equal(R.releaseSync(p, job, {date}).record.packages[0].bom.length, count, source);
+  }
+  save("part where (");
+  assert.equal(R.preflight(p, job).checks.find(c => c.id === "bom").status, "fail");
+  assert.equal(J.run(p, job, {date}).report.ok, false);
+
+  const [sheet, board] = p.documents, r1 = doc => doc.items.find(i => i.ref === "R1");
+  const base = p.library.find(d => d.id === r1(sheet).def);
+  const variant = V.create(p, {name:"Replacement"});
+  const choice = (mpn, supplierPn) => ({id:mpn, mpn, supplierPn, manufacturer:mpn, rank:1, status:"preferred"});
+  base.partChoices = [choice("BASE", "C111111")];
+  r1(board).partChoices = [choice("PLACEMENT", "C333333")];
+  const alt = {...Waffle.clone(base), id:"alternate", value:"15k", parameters:{MPN:"ALT"}, partChoices:[choice("ALT", "C222222")]};
+  alt.footprint.name = "Different";
+  p.library.push(alt);
+  V.setParts(p, variant.id, [r1(sheet).link], {alternate:{def:alt.id}});
+  for (const source of ["pcb","schematic"]) {
+    const part = B.collect(p, {source, variant:variant.id}).parts.find(e => e.ref === "R1");
+    assert.deepEqual([part.mpn, part.manufacturer, part.supplierPn, part.partChoices[0].id], ["ALT","ALT","C222222","ALT"]);
+  }
+  const jlc = {name:"JLC", outputs:[{kind:"bom", options:{style:"jlc", variant:variant.id}}]};
+  const csv = text(J.run(p, jlc, {date}).files[0].data);
+  assert.match(csv, /^15k,R1,R_0603,C222222/m);
+  delete alt.partChoices;
+  assert.equal(B.collect(p, {source:"pcb", variant:variant.id}).parts.find(e => e.ref === "R1").supplierPn, "");
+}
+
 // ---- Asynchronous runner with progress and an asynchronous PDF -----------------
 require("../support/async-suite.cjs")(async () => {
+  await checkVariantJobs();
+  await checkBOMViews();
   const p = project(), events = [];
   require("../../app/shell/problems-diagnostics/diagnostics.js");
   const one = {name:"Synthetic",outputs:[{kind:"readme"}]}, original = J.run(p, one, {date});

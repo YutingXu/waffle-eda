@@ -55,8 +55,10 @@ async function readProjectZIP(bytes) {
 function reshapeImportedPolygon(page) {
   return page.evaluate(() => {
     const h = WaffleNavHost, polygon = h.doc().items.find(i => i.kind === "polygon");
-    if (!h.edit(() => { delete polygon.locked; polygon.points[0][0] += .2; }, "Change the original copper contour"))
-      throw Error(h.lastInfo());
+    const x = polygon.points[0][0] + .2;
+    Waffle.editOrThrow(h, () => { delete polygon.locked; polygon.points[0][0] = x; }, "Change the original copper contour");
+    const live = h.doc().items.find(i => i.id === polygon.id);
+    if (!live || live.locked || live.points[0][0] !== x) throw Error("The source polygon was not unlocked and reshaped.");
     return "Copper polygon on " + polygon.layer + " (" + polygon.net + ")";
   });
 }

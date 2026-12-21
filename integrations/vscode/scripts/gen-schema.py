@@ -6,8 +6,8 @@
 
 The constants for the editor's in-memory project projection (the format tag and version, the
 document kinds, the item kinds, which kinds are paths and their minimum vertex counts, the
-coordinate bound and the collection limits) are read out of `validationSteps` in
-app/model.js. Every pattern must match exactly once, so a change to the validator that
+coordinate bound and the collection limits) come from the validators in
+app/kernel/model/model.js. Every pattern must match exactly once, so a change to the validator that
 this script does not understand fails loudly instead of producing a stale schema.
 
 The schema is a structural subset: Waffle's validator stays the authority (the extension
@@ -51,8 +51,8 @@ def extract(src):
     poly, more, fewer = one(r'i\.points\.length<\(i\.kind==="(\w+)"\?(\d+):(\d+)\)', src, "minimum vertices")
     c["polyKind"], c["polyMin"], c["pathMin"] = poly, int(more), int(fewer)
     c["bound"] = float(one(r'const xy = v => typeof v==="number" && Number\.isFinite\(v\) && Math\.abs\(v\)<([0-9e.]+);', src, "coordinate bound"))
-    c["variants"] = int(one(r'p\.variants\.length>(\d+)', src, "variants limit"))
-    c["activeVariant"] = int(one(r'p\.activeVariant\.length>(\d+)', src, "activeVariant length"))
+    variants, key = one(r'const LIMIT = Object\.freeze\(\{variants:\s*(\d+),[^}]*\bkey:\s*(\d+)', src, "variant limits")
+    c["variants"], c["activeVariant"] = int(variants), int(key)
     c["outputJobs"] = int(one(r'p\.outputJobs\.length>(\d+)', src, "outputJobs limit"))
     c["bomViews"] = int(one(r'p\.bomViews\.length>(\d+)', src, "bomViews limit"))
     c["sha"] = one(r'd\.sourceSha256!=="string" \|\| !/(\^\[0-9a-f\]\{64\}\$)/', src, "sourceSha256 pattern")

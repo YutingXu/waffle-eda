@@ -305,18 +305,20 @@ globalThis.WaffleProjectTree = (() => {
     if (r.inst) st.occurrence.set(r.doc.id, r.inst.id);
     if (r.item) {
       const jump = preview => {
-        if (host.project() !== targetProject || !r.doc.items.includes(r.item)) return;
         preview.jump({doc:r.doc, item:r.item, entry:null, instance:r.inst, name:r.item.text, kind:"port", io:r.io});
       };
       const goPort = () => {
-        if (host.project() !== targetProject) return;
+        if (host.project() !== targetProject || host.docById(r.doc.id) !== r.doc || !r.doc.items.includes(r.item)) return;
         if (globalThis.WaffleConnectionPreview) jump(globalThis.WaffleConnectionPreview);
-        else if (globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview")) globalThis.WaffleLazy.need("WaffleConnectionPreview").then(jump, e => host.info(e.message));
+        else if (globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview")) {
+          const current = WaffleProjectSession.capture(host, {document:true, revision:true});
+          globalThis.WaffleLazy.need("WaffleConnectionPreview").then(m => current() && jump(m), e => host.info(e.message));
+        }
         else {host.selectDocument(r.doc.id); host.select([r.item.id]); host.zoomTo([r.item.x - 3, r.item.y - 3, r.item.x + 3, r.item.y + 3]);}
       };
       if (host.project() !== targetProject) {
         const pending = st.selectFromExplorer?.(r.doc.id);
-        if (pending?.then) pending.then(goPort, e => host.info(e.message)); else goPort();
+        if (pending?.then) pending.then(() => host.currentId() === r.doc.id && goPort(), e => host.info(e.message)); else goPort();
       } else goPort();
     } else {
       const activated = () => {

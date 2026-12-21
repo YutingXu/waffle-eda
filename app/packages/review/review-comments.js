@@ -422,7 +422,7 @@ globalThis.WaffleReviewComments = (() => {
     const p = mutable();
     if (a.op === "add") {
       if (a.reply_to) { const r = reply(p, a.reply_to, {text: a.text, author: a.author || "AI assistant (MCP)", now: a.now}); touched(); return {comment_id: r.id, thread_id: r.thread, type: "reply"}; }
-      const d = docOf(p, a.document_id) || p.documents.find(x => x.kind === "pcb") || p.documents[0], defs = defsOf(p);
+      const d = docOf(p, a.document_id) || A().boardSelection(p, {}).board || p.documents[0], defs = defsOf(p);
       let anchor;
       if (a.component) {
         const part = d.items.find(i => i.kind === "part" && (i.ref === a.component || i.id === a.component)) || fail("The document has no component " + String(a.component).slice(0, 64) + ".");
@@ -580,7 +580,7 @@ globalThis.WaffleReviewComments = (() => {
     if (!panel || panel.hidden || !host) return;
     clearMentions();
     const doc = filter.scope === "doc" ? host.currentId?.() : null, query = line(filter.query, 200).toLowerCase();
-    const groups = new Map();
+    const groups = new Map(), cmd = WaffleProjectSession.command(host, {live: true});
     let openCount = 0;
     for (const t of orderedThreads(host.project())) {
       if (t.status === "open") openCount++;
@@ -591,7 +591,7 @@ globalThis.WaffleReviewComments = (() => {
         const heading = el("h3", docName(t.doc)); group.setAttribute("aria-label", heading.textContent); group.append(heading);
         groups.set(t.doc, group);
       }
-      group.append(card(t));
+      group.append(card(t, cmd));
     }
     ui.count.textContent = openCount ? openCount + " open" : ""; ui.count.hidden = !openCount;
     ui.list.replaceChildren(...groups.values());
@@ -599,7 +599,8 @@ globalThis.WaffleReviewComments = (() => {
     ui.empty.replaceChildren(globalThis.WaffleUIKit.empty(filter.query ? {title: "No comments match."} : filter.status === "resolved" ? {title: "No resolved comments."} :
       {title: "No comments yet", text: "Choose Add comment, then click a part, net, track or point on the canvas."}));
   }
-  function card(t) {
+  // A card acts on its thread in the project and draft it was painted for (cmd, which follows Undo).
+  function card(t, cmd) {
     const c = el("article", null, "rc-thread"); c.setAttribute("role", "listitem"); c.dataset.status = t.status;
     if (t.id === selected) c.setAttribute("aria-selected", "true");
     const top = el("button", null, "rc-head"); top.type = "button";
@@ -629,18 +630,20 @@ globalThis.WaffleReviewComments = (() => {
     const actions = el("div", null, "rc-buttons");
     const send = btn("Reply", () => {
       const text = box.value; if (!clean(text).trim()) { box.focus(); return; }
-      host.edit(() => reply(host.project(), t.id, {text, author: author()}), undefined, REVIEW); host.info("Reply added"); paint();
+      if (cmd.edit(() => reply(host.project(), t.id, {text, author: author()}), undefined, REVIEW) === false) return;
+      host.info("Reply added"); paint();
     }, "is-primary");
     const detach = globalThis.WaffleMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
     if (detach) mentionCleanups.push(detach);
     box.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } };
     const status = btn(t.status === "resolved" ? "Reopen" : "Resolve", () => {
-      host.edit(() => setStatus(host.project(), t.id, t.status === "resolved" ? "open" : "resolved", {author: author()}), undefined, REVIEW);
+      if (cmd.edit(() => setStatus(host.project(), t.id, t.status === "resolved" ? "open" : "resolved", {author: author()}), undefined, REVIEW) === false) return;
       host.info(t.status === "resolved" ? "Comment reopened" : "Comment resolved"); paint(); host.invalidate?.();
     });
     const del = btn("Delete", () => {
       // Undo restores it (comments are design edits), so no confirmation.
-      host.edit(() => remove(host.project(), t.id), undefined, REVIEW); selected = null; host.info("Comment deleted. Undo restores it."); paint(); host.invalidate?.();
+      if (cmd.edit(() => remove(host.project(), t.id), undefined, REVIEW) === false) return;
+      selected = null; host.info("Comment deleted. Undo restores it."); paint(); host.invalidate?.();
     }, "rc-delete");
     actions.append(del, status, send);
     c.append(box, actions);
@@ -686,34 +689,36 @@ globalThis.WaffleReviewComments = (() => {
     const doc = host.doc();
     if (doc.kind !== "pcb" && doc.kind !== "schematic") { host.info("Open a schematic sheet or board layout to comment on it."); return; }
     composing = true;
+    const cmd = WaffleProjectSession.command(host, {live: true});
     try {
       const sel = host.selection?.() || [];
       if (!area && sel.length === 1) {
         const item = doc.items.find(i => i.id === sel[0]);
-        if (item) { compose(doc, candidates(doc, host.defs(), item, centre(doc, item))); return; }
+        if (item) { composeFor(cmd, doc, candidates(doc, host.defs(), item, centre(doc, item))); return; }
       }
       if (area) {
         const a = await host.pickPoint("Click the first corner of the area to comment on. Esc cancels.");
         if (!a) return;
         const b = await host.pickPoint("Click the opposite corner.", {from: a});
-        if (!b) return;
+        if (!b || !cmd.isCurrent() || host.doc() !== doc) return;
         const bx = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-        compose(doc, [{kind: "area", label: "Area " + (+(bx[2] - bx[0]).toFixed(2)) + " × " + (+(bx[3] - bx[1]).toFixed(2)) + " mm", at: [(bx[0] + bx[2]) / 2, bx[1]], box: bx}]);
+        composeFor(cmd, doc, [{kind: "area", label: "Area " + (+(bx[2] - bx[0]).toFixed(2)) + " × " + (+(bx[3] - bx[1]).toFixed(2)) + " mm", at: [(bx[0] + bx[2]) / 2, bx[1]], box: bx}]);
         return;
       }
       const at = await host.pickPoint("Click a part, net, track or point to comment on. Esc cancels.");
-      if (!at) return;
+      if (!at || !cmd.isCurrent() || host.doc() !== doc) return;
       const item = host.hitAt?.(at) || null;
-      compose(host.doc(), candidates(host.doc(), host.defs(), item, at));
+      composeFor(cmd, doc, candidates(doc, host.defs(), item, at));
     } finally { composing = false; }
   }
   function centre(doc, item) {
     const b = itemBox(doc, host.defs(), item);
     return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [item.x || 0, item.y || 0];
   }
-  // The composer: where the comment attaches and the text. The author comes from author(). Enter in Attach to
-  // commits nothing (Cmd/Ctrl+Enter in the text does).
-  function compose(doc, options, extra = {}) {
+  // The composer: where on doc the comment attaches and the text, added in the project and draft of cmd (a live
+  // WaffleProjectSession command). The author comes from author(). Enter in Attach to commits nothing (Cmd/Ctrl+Enter
+  // in the text does).
+  function composeFor(cmd, doc, options, extra = {}) {
     const K = globalThis.WaffleUIKit;
     const where = el("select", null, "ui-field"); where.setAttribute("aria-label", "Attach to");
     options.forEach((o, n) => where.add(new Option(o.label, String(n))));
@@ -722,14 +727,14 @@ globalThis.WaffleReviewComments = (() => {
     const ok = {label: "Comment", role: "primary", default: false, run: d => {
       if (!clean(text.value).trim()) { d.update({status: "Write a comment first."}); text.focus(); return false; }
       let made = null;
-      try { host.edit(() => { made = add(host.project(), {doc: doc.id, anchor: options[+where.value], text: text.value, author: author(), diff: extra.diff}); }, undefined, REVIEW); }
+      try { if (cmd.edit(() => { made = add(host.project(), {doc: doc.id, anchor: options[+where.value], text: text.value, author: author(), diff: extra.diff}); }, undefined, REVIEW) === false) return false; }
       catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
       d.close(); host.info("Comment added");
       if (made) focus(made.id, false);
     }};
     const detach = globalThis.WaffleMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
     text.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.button.click(); } };
-    return globalThis.WaffleShell.dialog({title: "Add comment", labelWidth: 120, body: [K.propRow("Attach to", where), K.propRow("Comment", text)], initialFocus: text,
+    return globalThis.WaffleShell.dialog({title: "Add comment", labelWidth: 120, body: [K.propRow("Attach to", where), K.propRow("Comment", text)], initialFocus: text, scope: "project",
       actions: [{label: "Cancel", role: "dismiss"}, ok], onClose() { detach?.(); host.canvas?.()?.focus?.(); }});
   }
 
@@ -855,6 +860,7 @@ globalThis.WaffleReviewComments = (() => {
     globalThis.WaffleNavCommon?.setChecked("comments-show", visible);
   }
   globalThis.WaffleNavCommon?.ready(attach);
+  const compose = (doc, options, extra) => composeFor(WaffleProjectSession.command(host, {live: true}), doc, options, extra);
   return Object.freeze({...api, toggle, focus, compose, setVisible, isOpen: () => !!panel && !panel.hidden, visible: () => visible, attach,
     author, setAuthor, dropIn, pinAt, hotPin: () => hotPin, filterStatus: () => filter.status});
 })();

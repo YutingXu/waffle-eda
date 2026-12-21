@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 require("../../app/shell/project-io-staging/window-workspace.js");
+require("../../app/kernel/runtime/project-session.js");
 
 const W = globalThis.WaffleWindowWorkspace;
 const uuid = n => "01938100-0000-7000-8000-" + String(n).padStart(12, "0");
@@ -52,8 +53,8 @@ assert.throws(() => W.plan(initial, "window-view", {tab:board, bounds:{...viewpo
 
 require("../support/async-suite.cjs")(async () => {
   let revision = 50, epoch = "first writer", shown, barrier, rejectEdit;
-  const commands = [];
-  globalThis.WaffleNavHost = {on(){}, currentId:()=>schematic, info:message=>{throw Error(message);},
+  const commands = [], listeners = {};
+  globalThis.WaffleNavHost = {on(type, f){listeners[type]=f;}, currentId:()=>schematic, info:message=>{throw Error(message);},
     async replaceProject(view) { shown = view.name; }};
   globalThis.WaffleHost = {async workspaceWindow(request) {
     if (request.operation === "describe") return {writer:false, project, window:secondary, tab:schematic};
@@ -63,7 +64,7 @@ require("../support/async-suite.cjs")(async () => {
       return true;
     }
     assert.equal(request.operation,"snapshot");
-    const packet = {document:schematic, project:{id:project,name:`${epoch} revision ${revision}`}, epoch, revision};
+    const packet = {document:request.value.document, auxiliary:{revision}, project:{id:project,name:`${epoch} revision ${revision}`}, epoch, revision};
     if (barrier) {
       const pending = barrier;
       barrier = null;
@@ -99,11 +100,83 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(await client.forward("save",{all:true}),true);
   assert.deepEqual(commands,["edit","save"]);
 
+  // Supersede a view while the editor is waiting on leave checks, then refuse its replacement.
+  const replacing = new Promise(resolve=>{read=resolve;});
+  const resumeReplace = new Promise(resolve=>{resume=resolve;});
+  let obsolete;
+  WaffleNavHost.replaceProject = async (view, options) => {
+    if (options.document === board) {
+      read();
+      await resumeReplace;
+      obsolete = !options.current();
+      if (!obsolete) shown = view.name;
+      return !obsolete;
+    }
+    return false;
+  };
+  epoch = "another writer";
+  revision = 4;
+  const pending = client.receive({type:"view",tab:board});
+  await replacing;
+  const refused = client.receive({type:"view",tab:schematic});
+  resume();
+  await Promise.all([pending, refused]);
+  assert.equal(obsolete,true);
+  assert.equal(shown,"recovered writer revision 3");
+  assert.deepEqual(client.presenter(),{revision:3});
+  let submitted;
+  const mirrorHost = WaffleHost.workspaceWindow;
+  const lazy = globalThis.WaffleLazy;
+  globalThis.WaffleLazy = {need:async () => ({diff:()=>[{}]})};
+  WaffleHost.workspaceWindow = async request => { submitted = request.value.data; };
+  await client.submit({}, {}, "Edit the displayed snapshot");
+  globalThis.WaffleLazy = lazy;
+  assert.deepEqual([submitted.document,submitted.epoch,submitted.revision],[schematic,"recovered writer",3]);
+
+  // Refusing or failing a switch must not redirect the next refresh to the rejected tab.
+  WaffleHost.workspaceWindow = mirrorHost;
+  const attempts = [], errors = [];
+  let active = schematic;
+  WaffleNavHost.info = message => errors.push(message);
+  WaffleNavHost.currentId = () => active;
+  WaffleNavHost.replaceProject = async (_, {document}) => {
+    attempts.push(document);
+    if (document === board) return false;
+    if (document === library) throw Error("Cannot open library");
+    active = document;
+  };
+  for (const tab of [board, library]) {
+    await client.receive({type:"view",tab});
+    await client.receive({type:"change",revision:++revision});
+  }
+  assert.deepEqual(attempts,[board,schematic,library,schematic]);
+  assert.deepEqual(errors,["Cannot open library"]);
+
+  // A lazy probe cannot mute local selection or run in a replacement snapshot.
+  globalThis.WafflePrefs = {get:key => key === "butter.windows"};
+  WaffleNavHost.selection = () => [];
+  WaffleNavHost.highlight = () => "";
+  WaffleNavHost.replaceProject = async (_, {document}) => { active = document; };
+  const probes = [];
+  globalThis.WaffleLazy = {need:() => new Promise(resolve => {resume = resolve;})};
+  const delayedProbe = client.receive({type:"probe",value:{docId:schematic}});
+  listeners.selection();
+  assert.equal(commands.at(-1),"selection");
+  await client.receive({type:"view",tab:board});
+  const probe = {go:value => { probes.push(value.docId); listeners.selection(); }};
+  resume(probe);
+  await delayedProbe;
+  globalThis.WaffleLazy = {need:async () => probe};
+  await client.receive({type:"probe",value:{docId:board}});
+  assert.deepEqual(probes,[board]);
+  assert.deepEqual(commands,["edit","save","selection"],"the applied probe does not echo its selection");
+  assert.deepEqual(errors,["Cannot open library"]);
+  globalThis.WaffleLazy = lazy;
+
   // The writer tells its detached windows about its own edits only: a project shown in the main window (a
   // workspace tab, an open) edits nothing they show, so it is not published as a "change" for them to refetch.
   const heard = {}, broadcasts = [], session = {grant:"grant", setView:async () => true,
     localState:{projectWindows:{version:W.version, project, owner:primary, current:detached, saved:[]}}};
-  globalThis.WafflePrefs = {get:key => key === "butter.windows"};
   globalThis.WaffleNavHost = {on(type, f) { (heard[type] ||= []).push(f); }, onEdit(f) { (heard.edit ||= []).push(f); },
     folderProject:() => session, project:() => ({id:project}), authoredRevision:() => 7, info:message => { throw Error(message); }};
   globalThis.WaffleHost = {async workspaceWindow(request) {
@@ -119,5 +192,90 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(broadcasts, [], "a project shown in the writer is not published to its windows");
   for (const f of heard.edit || []) f({});
   assert.deepEqual(broadcasts, ["change"], "the writer's edit is");
+  // A command from a detached window must not launch its tool in a different project.
+  const actions = [];
+  let current = session;
+  WaffleNavHost.folderProject = () => current;
+  assert.equal(WaffleProjectWindowClient.routeProbe({docId:schematic}), true);
+  current = {...session};
+  assert.equal(WaffleProjectWindowClient.routeProbe({docId:schematic}), false, "a copy cannot target the original's detached tab");
+  WaffleNavHost.act = action => actions.push(action);
+  WaffleNavHost.selectDocument = async () => { current = null; };
+  for (const stage of ["closure", "module", "selection"]) {
+    current = session;
+    session.requireClosure = async () => { if (stage === "closure") current = null; };
+    globalThis.WaffleLazy = {need:async () => {
+      if (stage === "module") current = null;
+      return {open:() => actions.push("panelize")};
+    }};
+    const data = {action:stage === "selection" ? "eco" : "panelize",args:{docId:board}};
+    await assert.rejects(WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",data}}), /writer is unavailable/);
+  }
+  assert.deepEqual(actions,[]);
+
+  // Document activation may be cancelled or fail without rejecting.
+  current = session;
+  WaffleNavHost.currentId = () => library;
+  WaffleNavHost.selectDocument = async () => {};
+  await assert.rejects(WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",
+    data:{action:"eco",args:{docId:board}}}}), /tab is unavailable/);
+  assert.deepEqual(actions, []);
+  WaffleNavHost.currentId = () => board;
+  await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",data:{action:"eco",args:{docId:board}}}});
+  assert.deepEqual(actions, ["eco"]);
+
+  // Recovery readiness belongs to the session that raised the event.
+  const loaded = [], diagnostics = [];
+  const other = {grant:"other",localState:{workspacePending:{label:"Other project's edit"}}};
+  current = session;
+  const menu = {};
+  WaffleNavHost.registerAction = (id,run) => {menu[id]=run;};
+  WaffleNavHost.info = message => diagnostics.push(message);
+  WafflePrefs.on = () => {};
+  globalThis.WaffleNavCommon = {menuItem(){}};
+  globalThis.addEventListener = (type, fn) => {listeners[type] = fn;};
+  globalThis.WaffleLazy = {need:async name => {
+    loaded.push(name);
+    if (name === "WaffleButterEditor") current = other;
+    return {installTabs(){}};
+  }};
+  WaffleProjectWindowClient.install();
+  await WaffleProjectWindowClient.discardPending(); // wait for install's initial readiness check
+  session.workspaceRecoveryReady = true;
+  await listeners["atrium-window-workspace-ready"]();
+  assert.deepEqual(loaded,["WaffleWindowsUI","WaffleButterEditor"]);
+  assert.deepEqual(diagnostics,[]);
+  assert.equal(WaffleProjectWindowClient.status().recovery,null);
+  // A queued discard or lazy menu action must not act on the copy now in front.
+  const writes = [];
+  current = session;
+  const discard = WaffleProjectWindowClient.discardPending();
+  current = {...session, setView:async value => writes.push(value)};
+  await assert.rejects(discard, /writer is unavailable/);
+  assert.deepEqual(writes, []);
+  const owner = {id:project}, moved = [];
+  let live = owner, tab = board;
+  WaffleNavHost.project = () => live;
+  WaffleNavHost.currentId = () => tab;
+  const move = menu["butter.windows.move-tab-to-new-window"];
+  const need = async () => ({apply:id => moved.push(id)});
+  globalThis.WaffleLazy = {need};
+  globalThis.WaffleButter = {failure:()=>null};
+  require("../../app/shell/project-io-staging/window-commands-ui.js");
+  const source = WaffleWindowsUI.liveSource();
+  const drag = () => source.run("move-tab-to-new-window", {tab:board});
+  const menuWait = move(), dragWait = drag();
+  live = {...owner};
+  await menuWait;
+  await assert.rejects(dragWait, /project changed/);
+  live = owner;
+  const tabWait = move();
+  tab = library;
+  await tabWait;
+  assert.deepEqual(moved, []);
+  await move();
+  await drag();
+  assert.deepEqual(moved, Array(2).fill("butter.windows.move-tab-to-new-window"));
+  globalThis.WaffleLazy = lazy;
   console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
 });

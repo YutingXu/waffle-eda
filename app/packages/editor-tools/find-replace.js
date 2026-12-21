@@ -185,6 +185,7 @@ globalThis.WaffleFindReplace = (() => {
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     H.info(focusReplace ? "Find and replace: type the text and its replacement." : "Find: type the text to look for.");
     return globalThis.WaffleShell.openTool({id:"find-replace", title:"Find and replace text", scope:"any", defaultHost:"float",
+      isCurrent:WaffleProjectSession.command(H, {live:true}).isCurrent,
       defaultSize:{w:470, h:440}, minSize:{w:320, h:300}, labelWidth:120, className:"fr-tool", args:{focusReplace},
       build: ctx => build(K, H, ctx, focusReplace),
       onReuse: (ctx, args) => focusField?.(args?.focusReplace), onClose: () => teardown?.()});

@@ -45,6 +45,16 @@ def archive(data):
 
 
 class ButterODB(unittest.TestCase):
+    def test_board_id_precedes_an_earlier_board_name(self):
+        with tempfile.TemporaryDirectory(prefix="waffle-odb-selection-") as scratch:
+            board = {"kind": "pcb", "grid": .25, "notes": [], "items": [],
+                     "outline": [[0, 0], [12, 0], [12, 10], [0, 10]]}
+            docs = [{**board, "id": "a", "name": "b"}, {**board, "id": "b", "name": "Second"}]
+            project = write_design(Path(scratch) / "Board.waffle", {"name": "Board", "documents": docs})
+            command = {"command": COMMAND, "args": {"board": "b"}, "mode": "plan"}
+            plan = receipt(project, "run_command", command)
+            self.assertEqual(plan["untrusted_design_text"]["target"], "Second")
+
     def test_isolated_inner_land_choice_reaches_all_output_routes(self):
         with tempfile.TemporaryDirectory(prefix="waffle-odb-inner-land-") as scratch:
             option = {"origin": "absolute", "omitUnconnectedMidLayerPads": True}

@@ -105,7 +105,9 @@ globalThis.WaffleFolderDrafts = (() => {
     }
     configure();
     async function saveVersion(capturing, required, timing) {
-      const capture = cursor(), before = new Map(own?.rows.map(r => [r.id,r]));
+      const capture = cursor(), {workingId,workingStatus} = (capturing ? capture : own) || {};
+      const sameRevision = workingId === own?.workingId && workingStatus === own?.workingStatus;
+      const before = new Map(sameRevision ? own?.rows.map(r => [r.id,r]) : []);
       const active = new Set(capture.rows.map(r => r.id));
       const changed = capturing ? capture.rows.filter(row => {
         const prior = before.get(row.id);
@@ -123,7 +125,7 @@ globalThis.WaffleFolderDrafts = (() => {
       let settings = capturing ? capture.settings : own?.settings;
       if (!capture.settings || settings && capture.covered?.(projectId,settings.seq)) settings = undefined;
       const head = rows.length || settings ? {version:VERSION,scope:key,writer,stamp:uuid(),projectId,
-        rows,settings,assets,written:capturing ? Date.now() : own.written} : null;
+        workingId,workingStatus,rows,settings,assets,written:capturing ? Date.now() : own.written} : null;
       if ((own || head) && (capturing || rows.length !== before.size || (settings ?? undefined) !== (own?.settings ?? undefined))) {
         timing?.ready();
         try { await store.write(key,writer,own?.stamp,head,fresh.rows,fresh.assets); }

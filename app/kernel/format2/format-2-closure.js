@@ -41,6 +41,9 @@ globalThis.WaffleFormat2Closure = (() => {
     modelProofs.set(checked,{length:value.length,sha256:F.checkDigest(value.sha256)});
     return checked;
   }
+  function nativeDigest(file, physicalSha256) {
+    return file.transport === "lf" ? physicalSha256 : F.sha256(F.serialize(file));
+  }
   function provenanceDigest(raw, physicalSha256) {
     if (!raw.includes(13)) return physicalSha256;
     const text = new TextDecoder("utf-8", {fatal: true}).decode(raw);
@@ -121,6 +124,8 @@ globalThis.WaffleFormat2Closure = (() => {
       const ahead = readAhead && ref.kind !== "source" && !ref.optional ?
         pending.slice(index + 1, index + readAhead).filter(next => next.kind !== "source" && !next.optional) : [];
       const input = yield {ref, ahead};
+      // The original an unreadable import record's path names (guessed) may be absent: then it is no member.
+      if (input == null && ref.guessed) continue;
       // An optional member (a revision's chunk pack, or an asset only a revision names) that is missing or damaged is
       // reported with the digest the manifest names: the revisions that read it are unavailable, not the project.
       const present = ref.optional && (input?.bytes ?? input) != null && (ArrayBuffer.isView(input?.bytes ?? input) || (input?.bytes ?? input) instanceof ArrayBuffer);
@@ -164,7 +169,7 @@ globalThis.WaffleFormat2Closure = (() => {
         for (const required of I.dependencies({inputs})) {
           const input = inputs.find(input => input.sha256 === required.sha256);
           if (!input?.id) fail("invalid-member", "The import binding lacks the input " + required.path + ".");
-          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id});
+          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id, ...(input.guessed && {guessed: true})});
         }
       } else {
         const archived = ref.kind === "archived", opaque = ref.kind === "opaque";
@@ -178,7 +183,7 @@ globalThis.WaffleFormat2Closure = (() => {
         if (archived || ref.kind === "snapshot") identity(ref, length, physicalSha256);
         else {
           F.checkMemberVersion(manifest, file);
-          if (file.transport !== "lf") sha256 = F.sha256(F.serialize(file));
+          sha256 = nativeDigest(file, physicalSha256);
           registerLiveIds(file, used, legacyAliases);
         }
         if (ref.kind === "snapshot") archives.push(M.snapshot(file));
@@ -193,9 +198,7 @@ globalThis.WaffleFormat2Closure = (() => {
     }
     for (const index of archives) validateArchive(index, available);
     members.sort((a, b) => F.compare(a.path, b.path));
-    // An optional member (named by a revision only) is outside the version: the manifest names it by digest, and whether
-    // it was read, is missing or is damaged leaves the version as it is.
-    return {sha256: F.projectDigest(manifest, members.filter(member => !member.optional)), members, unreadable};
+    return {sha256: M.projectVersion(manifest, members), members, unreadable};
   }
   async function verify(manifest, read, {signal, verifyModel, loadModels, onNative, onBinding, nativeCache, readBatch, proveModels, accelerateDigests} = {}) {
     const cursor = steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead:readBatch ? 8 : 0});
@@ -223,6 +226,8 @@ globalThis.WaffleFormat2Closure = (() => {
             prefetched.set(item.path,proveModels && item.kind === "model" ? modelReceipt(item,value) : value);
           }
         }
+        // A reader gives null for an absent guessed original (ref.guessed) and reports every other failure; an optional
+        // member that cannot be read is reported as unavailable (above).
         let value = prefetched.has(ref.path) ? prefetched.get(ref.path) :
           ref.optional ? await Promise.resolve().then(() => read(ref.path, ref, signal)).catch(error => { if (signal?.aborted) throw error; return null; }) :
           await read(ref.path, ref, signal);
@@ -243,5 +248,5 @@ globalThis.WaffleFormat2Closure = (() => {
     return state.value;
   }
 
-  return Object.freeze({verify, steps});
+  return Object.freeze({verify, steps, nativeDigest});
 })();

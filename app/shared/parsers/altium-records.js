@@ -55,6 +55,8 @@ globalThis.WaffleAltiumRecords = (() => {
   const mod = (a, m) => ((a % m) + m) % m;
   const n4 = v => String(Math.round(v * 1e4) / 1e4 + 0);
   const tickMM = t => t * 127 / 50000000;
+  // The tick as an import's source grid (format-2-model.js gridResidual): 127/50 nm.
+  const TICK_GRID = Object.freeze({unit: "nm", numerator: 127, denominator: 50});
   const ticks = mm => Math.max(-2147483648, Math.min(2147483647, Math.round((Number(mm) || 0) / TICK)));
   const mil = mm => n4((Number(mm) || 0) / MIL) + "mil";
   // Delphi Round: ties go to the even integer, as Altium turns its double coordinates into ticks.
@@ -858,7 +860,7 @@ globalThis.WaffleAltiumRecords = (() => {
   }
 
   return Object.freeze({
-    MIL, DXP, TICK, TICK_SQ,
+    MIL, DXP, TICK, TICK_SQ, TICK_GRID,
     isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
     mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,

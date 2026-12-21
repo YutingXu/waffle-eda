@@ -468,6 +468,23 @@ module.exports = async function datasheetsUI(browser) {
     await panelMenuItem.click();
     await panel.waitFor();
     await panel.locator(".ui-row", {hasText:"LMV321 datasheet"}).waitFor();
+    await panel.locator(".ui-row", {hasText:"LMV321 datasheet"}).click();
+    await panel.locator(".docs-page img").first().waitFor();
+    // An already chosen file may finish reading after a same-ID project takes this window.
+    assert.deepEqual(await page.evaluate(async bytes => {
+      const h = WaffleNavHost, before = h.project(), next = structuredClone(before), count = before.datasheets.length;
+      let picker, resume;
+      const click = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function () { picker = this; };
+      try { await WaffleDatasheetReader.choose(); }
+      finally { HTMLInputElement.prototype.click = click; }
+      Object.defineProperty(picker, "files", {value:[{name:"Delayed.pdf", arrayBuffer: () => new Promise(resolve => { resume = resolve; })}]});
+      const read = picker.onchange();
+      if (!await h.replaceProject(next, {force:true, copy:true})) throw Error("Project replacement failed");
+      resume(Uint8Array.from(bytes).buffer);
+      await read;
+      return [before.datasheets.length - count, h.project().datasheets.length - count, WaffleDatasheetReader.current()];
+    }, [...fixture(2)]), [0, 0, null]);
     assert.deepEqual(page.errors, []);
     console.log("PASS datasheet reader: graduated default-on, Window › Panels, editable pager, outline, zoom/pan, multi-match find, snip Place on sheet & reopen, pin-table, part integration, opt-out and back in");
   } finally { await page.close(); }

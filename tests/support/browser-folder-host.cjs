@@ -87,8 +87,10 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
       default: throw Error("Unexpected host action " + action);
     }
   }
-  async function session() {
-    const context = await browser.newContext({viewport}), page = await context.newPage(), errors = [];
+  // touch: a touch screen (the library's touch sizes); theme: "dark" for the dark theme.
+  async function session({touch = false, theme} = {}) {
+    const context = await browser.newContext({viewport, hasTouch: touch}), page = await context.newPage(), errors = [];
+    const dark = theme;
     page.on("pageerror", e => errors.push(String(e.stack || e.message).slice(0, 600)));
     page.setDefaultTimeout(20000);
     await page.exposeFunction("folderHostCall", call);
@@ -110,6 +112,8 @@ function folderHost(browser, {url, viewport = {width: 1400, height: 900}}) {
     const go = page.getByRole("button", {name: "Continue to editor", exact: true});
     if (await go.isVisible().catch(() => false)) await go.click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+    // (The theme through the app's own setting, as a user picks it.)
+    if (dark) await page.evaluate(preset => WaffleTheme.set({preset, followSystem: false}), dark);
     return {page, errors, close: () => context.close()};
   }
   // The folderChanged event a host sends after files change, then the reload it starts.
