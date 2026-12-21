@@ -124,6 +124,7 @@ SOURCES = [
     ("app/packages/library/generic-parts.js", "generic", r'\[' + STR + r', ' + STR + r', (?:\w+|\[|null)'),
     # footprint wizard (2026-11-19): the dialog, and the package families' titles, field labels and choices.
     ("app/packages/library/footprint-wizard.js", "fpwizard", "literals"),
+    ("app/packages/library/footprint-wizard-ui.js", "fpwizard", "literals"),
     ("app/packages/library/footprint-packages.js", "fpwizard", r'\b(?:fam|termFamily|connectorFamily)\(\s*"[\w-]+",\s*' + STR),
     ("app/packages/library/footprint-packages.js", "fpwizard", r'\b(?:tol|num|int)Field\(\s*"[\w.]+",\s*' + STR),
     ("app/packages/library/footprint-packages.js", "fpwizard", r'\["[\w.-]+", ' + STR + r'(?:\]|, \[\[|, "text"\])'),

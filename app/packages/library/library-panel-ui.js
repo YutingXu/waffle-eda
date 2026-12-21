@@ -713,7 +713,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       current = capture();
       return true;
     }
-    return WaffleFootprintWizard.open({commitBatch, spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
+    return WaffleFootprintWizardUI.open({commitBatch, spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
       if (!current()) { ctx.info?.("Return to the original project and document to save the footprint."); return false; }
       if (def) {
         made.id = def.id;

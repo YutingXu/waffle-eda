@@ -860,6 +860,7 @@ declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorke
 declare var WaffleFootprintEditor: WaffleGen<"WaffleFootprintEditor">; // app/footprint-editor.js
 declare var WaffleFootprintPackages: WaffleGen<"WaffleFootprintPackages">; // app/footprint-packages.js
 declare var WaffleFootprintWizard: WaffleGen<"WaffleFootprintWizard">; // app/footprint-wizard.js
+declare var WaffleFootprintWizardUI: WaffleGen<"WaffleFootprintWizardUI">; // app/packages/library/footprint-wizard-ui.js
 declare var WaffleForeignDrafts: WaffleGen<"WaffleForeignDrafts">; // app/foreign-drafts.js
 declare var WaffleForeignDraftUI: WaffleGen<"WaffleForeignDraftUI">; // app/foreign-draft-ui.js
 declare var WaffleFormat2: WaffleGen<"WaffleFormat2">; // app/format-2-codec.js

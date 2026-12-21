@@ -29,7 +29,7 @@ module.exports = async function libraryEditors(browser) {
 
     // b3-16: Add to library and Add and place each commit once, with their own place flag.
     for (const [label, place] of [["Add to library", false], ["Add and place", true]]) {
-      await page.evaluate(() => WaffleFootprintWizard.open({commit: record}));
+      await page.evaluate(() => WaffleFootprintWizardUI.open({commit: record}));
       const wizard = page.getByRole("dialog", {name: "IPC-7351B footprint wizard"});
       await wizard.getByRole("button", {name: label, exact: true}).click();
       await wizard.waitFor({state: "detached"});

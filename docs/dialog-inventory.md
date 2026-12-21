@@ -181,7 +181,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/library/footprint-editor.js | shell | 1 | Footprint editor and Symbol editor (as dialogs; as document tabs they are Library editor surfaces) |
-| app/packages/library/footprint-wizard.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
+| app/packages/library/footprint-wizard-ui.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
 | app/packages/library/library-panel-ui.js | library | 1 | Symbol editor and Footprint editor as dialogs when no document view hosts their tab (editorSurface) |
 | app/packages/library/library-panel-ui.js | shell | 7 | Update parts from, Check library (its progress and result), Save to a library, Library sources, Add alternate footprint, and the editors' dialog above |
 | app/packages/library/library-sources-ui.js | shell | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
