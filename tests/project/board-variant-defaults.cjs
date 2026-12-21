@@ -1,15 +1,17 @@
 "use strict";
 // The board and variant an output uses when none is named, and a board-bound output's BOM. The kernel owns the
 // omitted board (Waffle.boardSelection: the first board, or the panel's first source); the BOM collector, output
-// jobs, the release BOM check, DFM, the netlist, panelizing, KiCad export and MCP all ask it. A job's BOM lists its
-// board's parts, as its pick and place does. A BOM view pinned to a removed variant refuses, as an output pin does.
+// jobs, the release BOM check, DFM, the netlist, panelizing, KiCad export and MCP all ask it. A job that names its
+// board lists that board's parts in its BOM, as its pick and place does; with no board named the BOM is the project's.
+// A BOM view pinned to a removed variant refuses, as an output pin does.
 require("../support/utc.cjs");
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "project-session", "hierarchy", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance",
   "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom",
-  "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "netlist", "dfm"]) require(appFile(m + ".js"));
+  "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "netlist", "dfm", "ipc356",
+  "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release"]) require(appFile(m + ".js"));
 require("../../mcp/headless.js");
 const A = Waffle, B = WaffleBOM, J = WaffleOutputJobs, V = WaffleVariants;
 const date = new Date(Date.UTC(2026, 10, 18, 12));
@@ -46,7 +48,8 @@ const bomOf = r => {
   assert.throws(() => B.collect(p, {board: "removed"}), /^Error: The project has no board removed\.$/);
 }
 
-// Two boards with stored scopes. A job's BOM, BOM cost and release BOM check list its board's parts, as its pick and place does.
+// Two boards with stored scopes. A job that names a board lists that board's parts in its BOM, BOM cost and release BOM
+// check, as its pick and place does. A job that names none keeps the project's BOM; a release names the board it resolves.
 {
   const p = WaffleParts.example();
   const sheet1 = p.documents.find(d => d.kind === "schematic"), board1 = p.documents.find(d => d.kind === "pcb");
@@ -67,10 +70,17 @@ const bomOf = r => {
   assert.match(bound.report.outputs.find(o => o.kind === "bomcost").summary, /\/1 lines priced$/);
   const set = {name: "Job", board: "card", outputs: [{id: "b", kind: "bom", enabled: true, options: {}}]};
   assert.deepEqual([...J.releaseBOMs(p, set, undefined)].map(b => refsOf(b.rows)), [["R50"]], "the release BOM check takes the same path");
-  // A job that names no board is for the kernel's first board, here the sensor board.
-  const unbound = bomOf(run(null)).csv;
-  assert.doesNotMatch(unbound, /R50/);
-  assert.match(unbound, /^Source,Schematic · 1 sheet$/m);
+  const unbound = bomOf(run(null));
+  assert.equal(unbound.row.summary, "7 lines, 8 parts", "with no board named the BOM is the project's, as on main");
+  assert.match(unbound.csv, /^Source,Schematic · 2 sheets$/m);
+  assert.match(unbound.csv, /"R1, R50"/);
+  const whole = {...set, board: undefined};
+  assert.deepEqual([...J.releaseBOMs(p, whole, undefined)].map(b => refsOf(b.rows).includes("R50")), [true]);
+  // A release names the board it resolves (the kernel's first board here), so its BOM is that board's.
+  const released = WaffleRelease.releaseSync(p, whole, {date, force: true}).record.packages[0].bom.flatMap(r => r[0].split(","));
+  assert.ok(released.length && !released.includes("R50"));
+  const releasedCard = WaffleRelease.releaseSync(p, set, {date, force: true}).record.packages[0].bom.flatMap(r => r[0].split(","));
+  assert.deepEqual(releasedCard, ["R50"]);
   // The BOM dialog and generate_bom with a board still group the whole project, pairing with that board.
   assert.equal(B.report(p, {source: "schematic", board: "card"}).totalParts, 8);
 }

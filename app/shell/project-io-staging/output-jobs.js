@@ -417,8 +417,8 @@ globalThis.WaffleOutputJobs = (() => {
   function bomInput(ctx, opt) {
     const style = opt.style === "jlc" || opt.style === "pcbway" ? opt.style : "default";
     // Explicit base still overrides a view when forOutput reused the original project.
-    // The package is for one board, so its BOM lists that board's parts, as its pick and place does.
-    const settings = {board: ctx.board?.id, forBoard: true, variant: opt.variant};
+    // A job that names its board lists that board's parts, as its pick and place does. With no board named, the BOM is the project's.
+    const settings = {board: ctx.board?.id, forBoard: ctx.namedBoard, variant: opt.variant};
     if (opt.view) settings.view = opt.view;
     if (opt.source) settings.source = opt.source;
     else if (style !== "default") settings.source = "pcb";
@@ -442,7 +442,7 @@ globalThis.WaffleOutputJobs = (() => {
   // Without a BOM file, keep the package-level completeness check and history.
   function* releaseBOMs(project, set, variant, selected = selection(project, set)) {
     const outputs = vendorFill(set).outputs.filter(o => o.kind === "bom" && o.enabled);
-    const ctx = {project, ...selected};
+    const ctx = {project, ...selected, namedBoard: set.board != null};
     let last;
     if (!outputs.length) outputs.push({options: {}});
     for (const out of outputs) {
@@ -742,7 +742,7 @@ globalThis.WaffleOutputJobs = (() => {
   const priceOf = p => { for (const k of PRICE_KEYS) { const v = parseFloat(String(p.params?.[k] ?? "").replace(/[^\d.eE+-]/g, "")); if (Number.isFinite(v) && v >= 0) return v; } return null; };
   GEN.bomcost = (ctx, opt) => {
     const B = need("WaffleBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
-    const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id, forBoard: true}), rows = B.build(collected, {}).filter(r => !r.dnp);
+    const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id, forBoard: ctx.namedBoard}), rows = B.build(collected, {}).filter(r => !r.dnp);
     const cur = str(opt.currency) ? opt.currency.trim().slice(0, 8) : "", money = v => v == null ? "" : (Math.round(v * 10000) / 10000).toFixed(v < 1 ? 4 : 2);
     let total = 0, priced = 0;
     const lines = rows.map(r => {
@@ -796,7 +796,7 @@ globalThis.WaffleOutputJobs = (() => {
     vars.stem = F?.defaultStem && board ? F.defaultStem(project, board) : vars.board;
     vars.folder = joinPath(expand(set.folder, vars));
     if (panel) vars.panel = panel.name;
-    return {project, ...selected, fabProfile: set.fabProfile || null, date, vars, connections: null,
+    return {project, ...selected, namedBoard: set.board != null, fabProfile: set.fabProfile || null, date, vars, connections: null,
       calculationSnapshot: opts.calculationSnapshot, preparePDF: opts.preparePDF, pdfProviders: opts.pdfProviders, signal: opts.signal,
       odbEnabled:odbAvailable(opts), provenance:opts.provenance,
 
