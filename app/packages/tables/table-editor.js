@@ -9,8 +9,9 @@ globalThis.WaffleTableEditor=(()=>{
   async function open(host,docId,itemId,initialCell){
     if(G.WafflePrefs?.get("butter.tables")!==true)return false;
     // A second open while the kit loads wins; this one stops, so two editors never stack.
+    const current=G.WaffleProjectSession.capture(host,{document:true});
     const ticket=++opening,K=await G.WaffleLazy.need("WaffleUIKit");
-    if(ticket!==opening)return false;
+    if(ticket!==opening||!current())return false;
     active?.close();
     // project and doc follow a replace of the same project (offProj below), else the table belongs to the project it was opened on.
     let project=host.project(),doc=host.doc(),follow=false,dialog=null;
@@ -376,11 +377,15 @@ globalThis.WaffleTableEditor=(()=>{
       if(content.url)return G.WaffleSheetWidgets.openURL(content.url);
       const target=content.target,d=project.documents.find(d=>d.id===target.documentId);
       if(!d)throw Error("The linked document is unavailable.");
+      const sameProject=G.WaffleProjectSession.capture(host);
       await host.selectDocument?.(d.id);
-      const owner=host.doc()?.items.find(i=>i.id===target.itemId);
+      if(!sameProject() || host.doc()!==d)return;
+      const owner=d.items.find(i=>i.id===target.itemId);
       if(!owner)throw Error("The linked object is unavailable.");
       dialog.close();host.select?.([owner.id],owner.id);
-      const cell=T.resolveTarget(project,target);if(cell)queueMicrotask(()=>open(host,d.id,owner.id,{rowId:cell.rowId,columnId:cell.columnId}));
+      const cell=T.resolveTarget(project,target);if(cell)queueMicrotask(()=>{
+        if(sameProject() && host.doc()===d && d.items.includes(owner))open(host,d.id,owner.id,{rowId:cell.rowId,columnId:cell.columnId});
+      });
     },"sm");
     const queryDoc=select("Query document",project.documents.map(d=>[d.id,d.name]),()=>{});
     const initialQuery=get().widget.state.query?.scope;

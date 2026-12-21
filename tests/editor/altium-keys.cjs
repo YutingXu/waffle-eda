@@ -102,3 +102,43 @@ const sm=K.maskShapes(sch,pdefs,net);
 assert.ok(sm.strokes.length&&sm.fills.length,"schematic mask: wires and pins of "+net);
 function A_net(d){return Waffle.connectivity(d,pdefs).nets.find(n=>n.name&&n.name!=="GND")?.name||"GND";}
 console.log("PASS Un-Route all/net/connection/component/room (pad-to-pad, vias, locked kept) and the net highlight mask.");
+
+// Routing commands may still be waiting for the room tool or a point when the board changes.
+require("../../app/kernel/runtime/project-session.js");
+require("../../app/packages/schematic-authoring/altium-tools.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/multi-route.js");
+require("../support/async-suite.cjs")(async () => {
+  const actions = {}, rooms = WaffleRooms, lazy = globalThis.WaffleLazy;
+  let project, revision, picked, effects, messages;
+  const host = {
+    registerAction: (key, run) => { actions[key] = run; }, addRenderer() {}, highlight: () => "",
+    project: () => project, doc: () => project.documents[0], defs: () => defs, revision: () => revision,
+    selection: () => picked, hitAt: () => host.doc().items[0], info: text => messages.push(text),
+    pickPoint: async () => [25, 10], edit: () => effects.push("edit"), select: () => effects.push("select"),
+    act: key => effects.push(key)
+  };
+  for (const tool of [K, WaffleAltiumTools, WaffleMultiRoute]) tool.attach(host);
+  actions.multi = WaffleMultiRoute.legacy;
+  const cases = [["unroute-connection", ["edit","select"]], ["autoroute-room", ["select","autoroute-component"]], ["multi", ["edit"]], ["load-room", ["select","autoroute-component"]]];
+  for (const [name, expected] of cases) for (const change of ["none", "project", "board", "revision"]) {
+    const doc = {id:"pcb", kind:"pcb", outline:[[0,0],[40,0],[40,30],[0,30]], items:[
+      track("a",[[2,10],[5,10]]), track("b",[[2,11],[5,11]],"Top","M"),
+      {id:"u",kind:"part",x:25,y:10}], rooms:[{id:"r",name:"Right",points:[[20,5],[30,5],[30,15],[20,15]]}]};
+    project = {id:"p", documents:[doc], library:[]};
+    revision = 0; effects = []; messages = []; picked = name === "multi" ? ["a","b"] : [];
+    const loading = name === "load-room";
+    if (loading) {
+      picked = ["u"];
+      globalThis.WaffleRooms = undefined;
+      globalThis.WaffleLazy = {need: async () => { await Promise.resolve(); globalThis.WaffleRooms = rooms; }};
+    }
+    const pending = actions[loading ? "autoroute-room" : name]();
+    if (change === "project") project = Waffle.clone(project);
+    if (change === "board") project.documents[0] = Waffle.clone(doc);
+    if (change === "revision") revision++;
+    await pending;
+    if (loading) globalThis.WaffleLazy = lazy;
+    assert.deepEqual(effects, change === "none" ? expected : [], name + " " + change + ": " + messages.join());
+  }
+});

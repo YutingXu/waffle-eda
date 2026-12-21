@@ -2781,12 +2781,13 @@ globalThis.WaffleSI = (() => {
     H = host || H;
     const doc = H.doc();
     if (doc?.kind !== "pcb") {
-      const board = H.project().documents.find(d => d.kind === "pcb");
+      const board = Waffle.currentBoard(H.project());
       if (!board) { H.info("Open a board layout for the signal integrity analysis."); return null; }
       H.selectDocument(board.id);
     }
     return globalThis.WaffleShell.openTool({
       id: "si",
+      isCurrent: WaffleProjectSession.command(H, {live: true}).isCurrent,
       title: "Signal integrity",
       scope: "pcb",
       defaultHost: "float",

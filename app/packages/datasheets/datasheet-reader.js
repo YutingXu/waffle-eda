@@ -20,13 +20,15 @@ globalThis.WaffleDatasheetReader = (() => {
 
   async function ensure() {
     if (!enabled()) return false;
+    const current = G.WaffleProjectSession.capture(G.WaffleNavHost);
     K = await G.WaffleLazy.need("WaffleUIKit");
+    if (!current() || !enabled()) return false;
     host = G.WaffleNavHost;
     if (!panel) build();
     if (panel.hidden) panel.hidden = false; else G.WaffleDock?.reveal?.("datasheet");
-    return true;
+    return current;
   }
-  async function toggle() { if (panel && !panel.hidden) close(); else { await ensure(); paint(); } }
+  async function toggle() { if (panel && !panel.hidden) close(); else if (await ensure()) paint(); }
   // Closing only folds the narrow-dock drawer; a wide dock keeps its rail state for the next open.
   function close() {
     cancelSnip();
@@ -60,7 +62,10 @@ globalThis.WaffleDatasheetReader = (() => {
     snip.dataset.tooltip = "Drag over a page to copy or place a region";
     const more = K.button("More…", {variant: "quiet", size: "sm"});
     more.setAttribute("aria-haspopup", "menu");
-    more.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(more, menuEntries().map(e => e === "-" ? e : {...e, enabled: e.enabled ?? true})));
+    more.onclick = async () => {
+      const reader = open_, M = await G.WaffleLazy.need("WaffleContextMenu");
+      if (reader && open_ === reader) M.dropdown(more, menuEntries().map(e => e === "-" ? e : {...e, enabled: e.enabled ?? true}));
+    };
     const bar = K.toolbar([railBtn, zoomGroup, "->", find, snip, more], {label: "Datasheet"});
 
     const findRow = K.el("div", "docs-find");
@@ -129,7 +134,15 @@ globalThis.WaffleDatasheetReader = (() => {
     // The panel for the dock's width and a hidden tab. The page view too: it can gain a size while the
     // panel keeps its own, and a page that waits for a size (goTo) is shown then.
     resized.observe(panel); resized.observe(pages);
-    host.on?.("change", () => { if (!panel.hidden && !open_) paint(); });
+    function refresh() {
+      if (open_ && (host.project() !== open_.project || !refs().some(r => r.id === open_.ref.id && r.sha256 === open_.ref.sha256))) {
+        release();
+        panel.querySelector("h2").textContent = "Datasheet";
+      }
+      if (!open_) paint();
+    }
+    host.on?.("replace", refresh);
+    host.on?.("change", refresh);
   }
 
   // ------------------------------------------------------------------ library (nothing open)
@@ -311,7 +324,8 @@ globalThis.WaffleDatasheetReader = (() => {
   // ------------------------------------------------------------------ opening
   /** Open a project datasheet reference at a 1-based page. */
   async function show(id, page = 1) {
-    if (!await ensure()) return false;
+    const owner = await ensure();
+    if (!owner || !owner()) return false;
     const ref = refs().find(r => r.id === id);
     if (!ref) { setNotice({tone: "danger", title: "Unavailable.", text: "This datasheet is no longer in the project."}); paint(); return false; }
     release();
@@ -391,32 +405,36 @@ globalThis.WaffleDatasheetReader = (() => {
   /** Open PDF…: a file the user chose becomes a project reference (one Undo step). With expected, the
    *  chosen bytes only verify an existing reference into this user's cache. */
   async function choose({expected} = {}) {
-    if (!await ensure()) return;
+    const current = await ensure();
+    if (!current || !current()) return;
     const input = Object.assign(document.createElement("input"), {type: "file", accept: "application/pdf,.pdf"});
     input.onchange = async () => {
-      const file = input.files?.[0]; if (!file) return;
+      const file = input.files?.[0]; if (!file || !current()) return;
       status("Reading " + file.name + "…", true);
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!current()) return;
         if (expected) {
-          const ref = await D().openBytes({bytes, name: file.name});
+          const ref = await D().openBytes({bytes, name: file.name, current});
           if (ref.sha256 !== expected.sha256 || ref.byteLength !== expected.byteLength) throw Object.assign(Error("This PDF differs from the recorded datasheet."), {code: "source_changed"});
-          await show(expected.id, open_?.page || 1);
+          if (current()) await show(expected.id, open_?.page || 1);
         } else {
-          const ref = await D().referenceBytes({bytes, name: file.name});
-          await show(ref.id, 1);
+          const ref = await D().referenceBytes({bytes, name: file.name, current});
+          if (!current() || !await show(ref.id, 1)) return;
           G.WaffleToast?.show("Added “" + (ref.title || file.name) + "” to the project.");
         }
-      } catch (error) { status(""); if (open_) failOpen(error); else setNotice({tone: "danger", title: "Not added.", text: error.message}); }
+      } catch (error) { if (!current()) return; status(""); if (open_) failOpen(error); else setNotice({tone: "danger", title: "Not added.", text: error.message}); }
     };
     input.click();
   }
   async function fetchSource(ref) {
+    const current = G.WaffleProjectSession.capture(host);
     status("Downloading from the supplier…", true);
     try {
-      await D().download({url: ref.sourceURL, expected: ref, authorizeURL: url => confirmDownload(url)});
-      await show(ref.id, open_?.page || 1);
+      await D().download({url: ref.sourceURL, expected: ref, current, authorizeURL: url => confirmDownload(url)});
+      if (current()) await show(ref.id, open_?.page || 1);
     } catch (error) {
+      if (!current()) return;
       status("");
       setNotice(error.code === "consent_required" ? null : {tone: "danger", title: error.code === "source_changed" ? "Different PDF." : "Offline or refused.", text: error.message,
         actions: [K.button("Select PDF…", {size: "sm", run: () => void choose({expected: ref})})]});
@@ -888,7 +906,7 @@ globalThis.WaffleDatasheetReader = (() => {
     let extra = null;
     const more = K.iconButton("more", "More snip actions", {size: "sm"});
     more.setAttribute("aria-haspopup", "menu");
-    more.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(more, [
+    more.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => !closed && M.dropdown(more, [
       {label: "Save PNG…", enabled: !!extra, run: () => extra.save()},
       {label: "Copy text", enabled: !!extra, run: () => extra.copyText()},
       {label: "Extract pins…", enabled: !!extra, run: () => extra.extractPins()}
@@ -967,12 +985,13 @@ globalThis.WaffleDatasheetReader = (() => {
         catch { G.WaffleToast?.show("Couldn't copy the image.", {kind: "warn"}); }
       };
       place.onclick = async () => {
+        const current = G.WaffleProjectSession.capture(host, {document: true});
         try {
           const [imageUI, bytes] = await Promise.all([
             G.WaffleLazy.need("WaffleNotebookImageUI"),
             D().readBytes(o.ref, {load: D().loadFor(o.project.id)})
           ]);
-          if (closed || open_ !== o || !enabled()) return;
+          if (closed || open_ !== o || !enabled() || !current()) return;
           const file = new File([bytes], (o.ref.title || "Datasheet") + ".pdf", {type: "application/pdf"});
           done({disarm: true});
           await imageUI.insert({host, file, clipSelection: {page, region}});
@@ -982,6 +1001,7 @@ globalThis.WaffleDatasheetReader = (() => {
       };
       extra = {
         async save() {
+          if (closed || open_ !== o) return;
           try { await G.WaffleButterEditor.apply("butter.datasheets.snip", {id: o.ref.id, page, region}); done({disarm: true}); }
           catch (error) { G.WaffleToast?.show(error.message, {kind: "error"}); }
         },
@@ -995,7 +1015,7 @@ globalThis.WaffleDatasheetReader = (() => {
             done({disarm: true});
           } catch (error) { G.WaffleToast?.show(error.message, {kind: "warn"}); }
         },
-        extractPins() { done({disarm: true}); void pinTable(region, page); }
+        extractPins() { if (!closed) { done({disarm: true}); void pinTable(region, page); } }
       };
       (canPlace ? place : copy).focus();
     } catch (error) {
@@ -1031,7 +1051,7 @@ globalThis.WaffleDatasheetReader = (() => {
       {label: "Extract pin table from this page…", enabled: !!o, run: () => pinTable()},
       "-",
       {label: "Open selected part's datasheet", enabled: !!part, run: () => openForSelection()},
-      {label: part ? "Assign to " + (part.ref || "selected part") : "Assign to selected part", enabled: !!o && !!part?.def, run: () => assignToSelection()},
+      {label: part ? "Assign to " + (part.ref || "selected part") : "Assign to selected part", enabled: !!o && !!part?.def, run: () => assignToSelection(o, part)},
       {label: "Embed in project…", enabled: !!o && !o.ref.asset && !!host.folderProject?.(), run: () => embed()}
     ];
   }
@@ -1054,25 +1074,27 @@ globalThis.WaffleDatasheetReader = (() => {
   }
   async function pinTable(region = FULL, page = open_?.page) {
     const o = open_; if (!o || !page) return;
+    const current = G.WaffleProjectSession.capture(host, {document: true});
     status("Reading the pin table on page " + page + "…", true);
     try {
       const r = (await G.WaffleButter.run("butter.datasheets.pin-table", {id: o.ref.id, page, region}, {mode: "read"})).result;
       if (open_ !== o || !enabled()) return;
       status(statusText());
+      if (!current()) return;
       if (!r.rows?.length) { setNotice({tone: "info", title: "No table found.", text: "Page " + page + " has no table Waffle can read. Try the page with the pin list, or copy the rows by hand."}); return; }
       if (r.partial) setNotice({tone: "warning", title: "Partial table.", text: "Only the first rows fit. Check the wizard's preview before you build the symbol."});
       host.act?.("symbol-wizard");
       const field = await waitFor(() => document.querySelector("dialog[open] .sw-paste"));
-      if (open_ !== o || !enabled()) return;
-      if (field) { field.value = r.wizardInput.table; field.dispatchEvent(new Event("input", {bubbles: true})); }
+      if (open_ !== o || !enabled() || !current()) return;
+      if (field && !field.value) { field.value = r.wizardInput.table; field.dispatchEvent(new Event("input", {bubbles: true})); }
     } catch (error) {
       if (open_ !== o || !enabled()) return;
-      status(statusText()); setNotice({tone: "danger", title: "Not extracted.", text: error.message});
+      status(statusText());
+      if (current()) setNotice({tone: "danger", title: "Not extracted.", text: error.message});
     }
   }
-  async function assignToSelection() {
-    const o = open_, part = selectedPart();
-    if (!o || !part?.def) return;
+  async function assignToSelection(o, part) {
+    if (!o || open_ !== o || !part?.def || selectedPart() !== part) return;
     try {
       await G.WaffleButterEditor.apply("butter.datasheets.assign-part", {id: o.ref.id, definitionId: part.def});
       G.WaffleToast?.show("Assigned “" + (o.ref.title || "datasheet") + "” to " + (part.ref || "part") + ".", {kind: "ok"});
@@ -1087,8 +1109,9 @@ globalThis.WaffleDatasheetReader = (() => {
       const ref = await D().chooseEmbedded({expected: o.ref, confirm: () => new Promise(resolve => G.WaffleShell.dialog({title: "Embed datasheet",
         body: [K.el("p", null, "Copy this PDF into the project so everyone who opens it can read it offline. Embed only datasheets whose licence allows redistribution.")],
         actions: [{label: "Cancel", role: "dismiss", focus: true, run: () => resolve(false)}, {label: "Choose PDF…", role: "primary", run: () => resolve(true)}], onClose: () => resolve(false)}))});
-      if (ref) { G.WaffleToast?.show("Embedded “" + (ref.title || "datasheet") + "” in the project.", {kind: "ok"}); o.ref = ref; status(statusText()); }
+      if (ref && open_ === o) { G.WaffleToast?.show("Embedded “" + (ref.title || "datasheet") + "” in the project.", {kind: "ok"}); o.ref = ref; status(statusText()); }
     } catch (error) {
+      if (open_ !== o) return;
       const text = {source_changed: "The chosen PDF differs from this datasheet. Choose the exact original.", unsupported_surface: "Open the project as an editable folder to embed files."}[error.code] || error.message;
       setNotice({tone: "danger", title: "Not embedded.", text});
     }
@@ -1098,7 +1121,8 @@ globalThis.WaffleDatasheetReader = (() => {
   /** Follow a waffle://…#datasheet:page=N link or a part's Datasheet link. */
   async function openLink({id, page = 1}) { return show(id, page); }
   async function openForSelection() {
-    if (!await ensure()) return false;
+    const current = await ensure();
+    if (!current || !current()) return false;
     const p = host.project(), item = selectedPart(), def = item?.def;
     const link = item && Object.values(p.links || {}).find(l => (l.source?.objectId === def || l.source?.objectId === item.id) &&
       (l.label === "Datasheet" || l.target?.kind === "datasheet"));
@@ -1112,7 +1136,8 @@ globalThis.WaffleDatasheetReader = (() => {
   }
   /** Open a sheet image's source clip in the Datasheet Reader at `page` and briefly highlight `region`. */
   async function openSourceClip({source, name, page = 1, region, bytes} = {}) {
-    if (!await ensure()) return false;
+    const current = await ensure();
+    if (!current || !current()) return false;
     let ref = source?.sha256 ? refs().find(r => r.sha256 === source.sha256 && r.byteLength === source.byteLength) : null;
     const copyBytes = b => b instanceof ArrayBuffer ? new Uint8Array(b.slice(0)) : Uint8Array.from(b);
     try {
@@ -1121,14 +1146,13 @@ globalThis.WaffleDatasheetReader = (() => {
           try { await D().openBytes({bytes: copyBytes(bytes), name: name || ref.title}); } catch { /* ignore cache errors */ }
         }
       } else if (bytes?.length) {
-        ref = await D().referenceBytes({bytes: copyBytes(bytes), name: name || "Datasheet"});
+        ref = await D().referenceBytes({bytes: copyBytes(bytes), name: name || "Datasheet", current});
       } else {
         paint();
         setNotice({tone: "warning", title: "Source unavailable.", text: "The source PDF for this image could not be found."});
         return false;
       }
-      const ok = await show(ref.id, page);
-      if (!ok) return false;
+      if (!current() || !await show(ref.id, page)) return false;
       if (Array.isArray(region) && region.length === 4 && region.every(Number.isFinite) && region[2] > region[0] && region[3] > region[1]) {
         clearClipFlash();
         const node = pageNode(page);
@@ -1146,6 +1170,7 @@ globalThis.WaffleDatasheetReader = (() => {
       }
       return true;
     } catch (error) {
+      if (!current()) return false;
       paint();
       setNotice({tone: "danger", title: "Can't open source.", text: error.message});
       return false;

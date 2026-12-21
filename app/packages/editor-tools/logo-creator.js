@@ -168,6 +168,7 @@ globalThis.WaffleLogo = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     const U = A().units, unit = U.normal(ctx.units || ctx.project?.units);
     const PCB = globalThis.WafflePCBAppearance;
     const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);

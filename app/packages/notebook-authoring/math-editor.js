@@ -75,7 +75,10 @@ globalThis.WaffleMathEditor = (() => {
       initial = existing?.text,
       initialSize = existing?.size,
       size = existing?.size ?? M.DEFAULT_SIZE;
+    // held: the project, draft and sheet the equation was opened on (WaffleProjectSession.capture).
+    const held = G.WaffleProjectSession.capture(host, { document: true });
     const stale = () =>
+      !held() ||
       host.project() !== project ||
       host.doc() !== original ||
       !project.documents.includes(original) ||

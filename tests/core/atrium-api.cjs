@@ -8,6 +8,7 @@ require("../../app/packages/schematic-authoring/sch-appearance.js");require("../
 for(const m of ["sch-objects","wire-edit","auto-wire"])require("../../app/packages/schematic-authoring/"+m+".js");
 require("../../app/shell/workbench/edit-selection.js");require("../../app/packages/schematic-authoring/sch-place.js");require("../../app/packages/pcb-editing/pcb-edit.js");
 require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
+require("../../app/kernel/runtime/project-session.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
 const ref=(p,doc,r)=>p.documents.find(d=>d.id===doc.id).items.find(i=>i.ref===r);
@@ -100,6 +101,22 @@ assert.match(spice,/^C1 FILTER 0 10n$/m,"unit letters are dropped: SPICE reads F
   const draft=host.api.proposals.draft("transaction",{ops});
   assert.equal(host.steps.length,0);assert.equal(host.api.proposals.review(draft.handle).applied,oracle.length);
   assert.deepEqual(reviewed,oracle);assert.deepEqual(host.project,scratch);assert.equal(host.steps.length,1);
+}
+// Another callback can read a different draft while the first awaits approval.
+// Switching back does not revive the outstanding edit.
+{
+  let original = true;
+  const h = API.headless(A.clone(base), {commandCurrent:() => original, approve() {
+    original = false;
+    h.api.documents.active();
+    original = true;
+    return true;
+  }});
+  const result = h.api.transaction(tx => tx.setDocument(board.id, {name:"Stale"}));
+  assert.equal(result.stale, true);
+  assert.equal(result.applied, 0);
+  assert.deepEqual(h.steps, []);
+  assert.equal(h.api.documents.active().name, board.name);
 }
 // ------------------------------------------------------------ transactions
 let r=api.transaction("Add via",tx=>{tx.add({kind:"via",x:5,y:5,diameter:.6,drill:.3,layer:"Multi",net:"GND"});});
@@ -370,6 +387,29 @@ require("../support/async-suite.cjs")(async()=>{
     if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
     if(hadLazy)globalThis.WaffleLazy=hadLazy;else delete globalThis.WaffleLazy;
   }
+  // Loading the BOM alone need not load the query engine. An API report using
+  // a saved filter needs it even if the BOM dialog has never been opened.
+  {
+    const lazy = globalThis.WaffleLazy, filter = globalThis.WaffleQueryFilter, p = A.clone(base);
+    WaffleBOM.saveView(p, {name:"One resistor", query:'part where ref = "R1"'});
+    const api = API.headless(p, {extension:{id:"script", permissions:API.SCRIPT_PERMISSIONS}}).api;
+    const asked = [];
+    try {
+      delete globalThis.WaffleQueryFilter;
+      globalThis.WaffleLazy = {async need(name) {
+        asked.push(name);
+        require("../../app/packages/query/query-filter.js");
+        globalThis.WaffleQueryFilter ??= filter;
+      }};
+      assert.ok(api.bom().rows.length);
+      assert.deepEqual(asked, []);
+      assert.equal((await api.bom({view:"One resistor"})).lineCount, 1);
+      assert.deepEqual(asked, ["WaffleQueryFilter"]);
+    } finally {
+      if (lazy) globalThis.WaffleLazy = lazy; else delete globalThis.WaffleLazy;
+      if (filter) globalThis.WaffleQueryFilter = filter; else delete globalThis.WaffleQueryFilter;
+    }
+  }
   // A folder project: a call that reads or edits the project waits until every member and definition is
   // loaded; settings and slides (which load their own source) do not; a permission revoked meanwhile refuses.
   {
@@ -388,6 +428,129 @@ require("../support/async-suite.cjs")(async()=>{
     perms={"read:project":true};complete=false;
     await Promise.resolve(core.call("slides.list")).catch(()=>{});
     assert.deepEqual(loads,["extension","extension"],"slides load their own source");
+  }
+  // Each transaction keeps the project, draft and document it began on, and the design as it was then, give or take
+  // the script's own edits: its overlapping or nested transactions do not invalidate it, anyone else's edit does.
+  // An empty one needs no edit permission.
+  {
+    const h=API.headless(A.clone(base),{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}}});
+    const tracks=h.project.documents.find(d=>d.id===board.id).items.filter(i=>i.kind==="track").map(i=>i.id);
+    const overlapping=await Promise.all([
+      h.api.transaction("A",async tx=>{await null;tx.move(tracks[0],1,0);}),
+      h.api.transaction("B",async tx=>{await null;await null;tx.move(tracks[1],1,0);})]);
+    assert.deepEqual(overlapping.map(r=>r.applied),[1,1],"overlapping transactions both apply");
+    const outer=await h.api.transaction("Outer",async tx=>{
+      tx.move(tracks[2],1,0);
+      return (await h.api.transaction("Inner",inner=>inner.move(tracks[3],1,0))).applied;
+    });
+    assert.deepEqual([outer.applied,outer.result],[1,1],"a nested transaction keeps the outer edit");
+    assert.deepEqual(h.steps,["A","B","Inner","Outer"]);
+    // Another edit while the callback waits: the script's read is out of date, so nothing it wrote applies.
+    const widened=await h.api.transaction("Double",async tx=>{
+      const seen=h.api.items.get(tracks[4]).width;
+      await null;h.host.edit(()=>{h.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[4]).width=0.77;},"User");
+      tx.update(tracks[4],{width:seen*2});
+    });
+    assert.deepEqual(widened,{applied:0,stale:true,result:undefined},"an edit made underneath refuses the transaction");
+    assert.equal(h.api.items.get(tracks[4]).width,0.77);
+    // A sibling refused by a lock or by validation takes back only its own edit: the other still applies.
+    h.host.edit(()=>{h.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[5]).locked=true;},"Lock");
+    const project=h.project;
+    const siblings=await Promise.all([
+      h.api.transaction("Free",async tx=>{await null;await null;tx.move(tracks[6],1,0);}),
+      h.api.transaction("Locked",async tx=>{await null;tx.move(tracks[5],1,0);}),
+      h.api.transaction("Invalid",async tx=>{await null;tx.update(tracks[7],{kind:"via"});}).catch(e=>e.message)]);
+    assert.deepEqual(siblings.map(r=>r.applied??r.replace(/:.*/,"")),[1,0,"Operation 1 (update)"]);
+    assert.equal(siblings[1].blocked,true);
+    assert.equal(h.project,project,"a refused edit keeps the project object, as the editor does");
+    assert.deepEqual(h.steps.slice(-3),["User","Lock","Free"]);
+    // Transactions on a sheet wait for its transform with their own binding, so one does not refuse the other.
+    const place=globalThis.WaffleSchPlace,lazy=globalThis.WaffleLazy;
+    try {
+      delete globalThis.WaffleSchPlace;
+      globalThis.WaffleLazy={modules:()=>["WaffleSchPlace"],need:()=>new Promise(resolve=>setTimeout(()=>{globalThis.WaffleSchPlace=place;resolve();},5))};
+      const symbols=h.project.documents.find(d=>d.id===sheet.id).items.filter(i=>i.kind==="part").map(i=>i.id);
+      const moved=await Promise.all([
+        h.api.transaction("Sheet A",async tx=>{await null;tx.move(symbols[0],2.54,0);}),
+        h.api.transaction("Sheet B",async tx=>{await null;await null;tx.move(symbols[1],2.54,0);})]);
+      assert.deepEqual(moved.map(r=>r.applied),[4,3],"both wait for the sheet transform and apply");
+    } finally {
+      globalThis.WaffleSchPlace=place;
+      if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
+    }
+    const ro=API.headless(A.clone(base),{extension:{id:"script",permissions:{"read:project":true}}});
+    assert.deepEqual(await ro.api.transaction(()=>42),{applied:0,result:42},"a read-only script's empty transaction returns its result");
+    assert.deepEqual((await S.runHeadless(base,"return api.transaction(tx => 42)",{write:false})).result,{applied:0,result:42});
+    // A host's own commit without a token begins where it commits; a token that was never issued, or was
+    // already used, stays stale; the edit permission and the command's latch still apply.
+    const rename=name=>["Rename",[{op:"document",doc:board.id,set:{name}}],null];
+    assert.equal(h.call("transaction.commit",rename("Raw")).applied,1,"a host commit without a token applies");
+    assert.equal(h.project.documents.find(d=>d.id===board.id).name,"Raw");
+    const token=h.call("transaction.begin");
+    assert.equal(h.call("transaction.commit",[...rename("Once"),token]).applied,1);
+    for(const used of [token,"forged"])assert.deepEqual(h.call("transaction.commit",[...rename("Again"),used]),{applied:0,stale:true});
+    assert.throws(()=>ro.call("transaction.commit",rename("Read-only")),/propose:edits or write:edits/);
+    assert.throws(()=>h.call("transaction.commit",{length:2}),/Transaction operations must be a list/,"a commit whose arguments are not a list");
+    let current=true;
+    const latched=API.headless(A.clone(base),{commandCurrent:()=>current});
+    current=false;latched.api.documents.active();current=true;
+    assert.deepEqual(latched.call("transaction.commit",rename("Late")),{applied:0,stale:true},"a host commit after its command saw a switch");
+  }
+  // The editor's session predicate decides whether the design changed. A derived copper refill advances only the
+  // render revision, so it makes neither a transaction nor a read that waited stale; an authored edit or a draft
+  // switch still does.
+  {
+    const inner=API.headless(A.clone(base),{});
+    let render=0,authored=0,asked=0;
+    const host={...inner.host,revision:()=>render,authoredRevision:()=>authored,activeProjectId:()=>(asked++,"session"),projectEpoch:()=>1,
+      capture:o=>WaffleProjectSession.capture(host,o),
+      edit(fn,label){const done=inner.host.edit(fn,label);if(done!==false){render++;authored++;}return done;}};
+    const api=API.create(host,{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}},approve:()=>true}).api;
+    const refill=()=>{render++;};
+    const tracks=inner.project.documents.find(d=>d.id===board.id).items.filter(i=>i.kind==="track").map(i=>i.id);
+    assert.equal((await api.transaction("Move",async tx=>{await null;refill();tx.move(tracks[0],1,0);})).applied,1,
+      "a refill while the callback waits leaves the transaction current");
+    const had=globalThis.WaffleERC,lazy=globalThis.WaffleLazy;
+    let loaded;
+    try {
+      delete globalThis.WaffleERC;
+      globalThis.WaffleLazy={modules:()=>["WaffleERC"],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleERC={run:()=>({violations:[]})};resolve();};})};
+      let read=api.erc();refill();loaded();
+      assert.deepEqual(await read,{violations:[]},"a refill while a read waits on its module");
+      delete globalThis.WaffleERC;
+      read=api.erc();host.edit(()=>{inner.project.name="Edited";},"Rename");loaded();
+      await assert.rejects(read,/design changed/,"an authored edit while a read waits");
+    } finally {
+      if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
+      if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
+    }
+    let drafted=api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[4],dx:1,dy:0}]});refill();
+    assert.equal(api.proposals.review(drafted.handle).applied,1,"a refill between a draft and its review");
+    drafted=api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[4],dx:1,dy:0}]});host.edit(()=>{inner.project.name="Edited again";},"Rename again");
+    assert.equal(api.proposals.review(drafted.handle).stale,true,"an authored edit between a draft and its review");
+    const late=await api.transaction("Late",async tx=>{await null;inner.project.revision={id:"B",letter:"B"};tx.move(tracks[1],1,0);});
+    assert.deepEqual(late,{applied:0,stale:true,result:undefined},"a draft switch while the callback waits refuses the transaction");
+    const switched=await Promise.all([
+      api.transaction("Before",async tx=>{await null;tx.move(tracks[2],1,0);}),
+      api.transaction("After",async tx=>{await null;await null;inner.project.revision={id:"C",letter:"C"};tx.move(tracks[3],1,0);})]);
+    assert.deepEqual(switched.map(r=>r.applied),[1,0],"only the transaction whose draft changed is refused");
+    assert.deepEqual(inner.steps,["Move","Rename","Proposed edit","Rename again","Before"]);
+    const underneath=await api.transaction("Double",async tx=>{
+      const seen=api.items.get(tracks[4]).width;
+      await null;host.edit(()=>{inner.project.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[4]).width=0.77;},"User");
+      tx.update(tracks[4],{width:seen*2});
+    });
+    assert.deepEqual(underneath,{applied:0,stale:true,result:undefined},"an authored edit while the callback waits");
+    assert.equal(api.items.get(tracks[4]).width,0.77);
+    // Transactions left open hold one binding between them: a call does not walk them.
+    for(let n=0;n<100;n++)api.transaction(()=>new Promise(()=>{}));
+    await null;asked=0;api.documents.active();
+    assert.ok(asked<10,"a call after 100 open transactions asked the session "+asked+" times");
+    // Write permission taken away while the callback waits: revoked, as before the commit asked for it.
+    let epoch=0;const perms={"read:project":true,"write:edits":true};
+    const revocable=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>epoch}).api;
+    const revoked=await revocable.transaction("Move",async tx=>{await null;epoch++;delete perms["write:edits"];tx.move(tracks[5],1,0);});
+    assert.deepEqual(revoked,{applied:0,revoked:true,result:undefined});
   }
   // Security regressions: own fields only, no code-bearing proposals.
   {

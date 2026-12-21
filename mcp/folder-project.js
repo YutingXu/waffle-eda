@@ -135,21 +135,21 @@ globalThis.WaffleMCPFolder = (() => {
       else if (ref.kind === "block") blocks.push(M.block(file, {modelPayload}));
     }
     if (blocks.length) result.layoutBlocks = blocks;
+    const assets = M.revisionAssetPaths(manifest.project.revisions);
     return [{source_rule_counts: counts, source_sha256: version, project_id: opened.root.header.id, project_format: opened.root.header.formatVersion,
       ...(modelDiagnostics.size && {model_diagnostics: [...modelDiagnostics]}),
       ...(formatDiagnostics.length && {format_diagnostics:formatDiagnostics}),
       ...(opened.unreadable?.length && {import_notes:opened.unreadable.map(lost => globalThis.WaffleImportSidecars.unreadableNote(lost).text)}),
       opaque_documents: manifest.members.filter(ref => ref.kind === "opaque").map(({id, fileKind, name}) => ({id, kind: fileKind, name, read_only: true})),
       ...(manifest.revisionPacks.length && {revision_packs: manifest.revisionPacks.map(ref => ({...ref, path: M.assetPath(ref)}))}),
-      ...(revisionAssetPaths().length && {revision_assets: revisionAssetPaths()}),
+      ...(assets.length && {revision_assets: assets.sort()}),
       ...(version && {members: opened.members.map(({path, sha256}) => [path, sha256]),
         manifest_sha256: F.sha256(F.serialize(opened.root))})}, JSON.stringify(result)];
   }
   // The frozen revisions' chunk packs, read on demand (automation.py revision_store): one pack per call, checked against
   // the manifest's reference. Their chunks wait in revisionStore until the session adopts them (headless.js
   // adopt_revision_store); the chunks each pack holds stay as packIndex, which the folder writer plans against.
-  // missing: the host could not read the pack. A missing or damaged pack leaves the revisions that read it unavailable
-  // (opened.unavailable, which the session adopts), never the project.
+  // Report each failed read once. The store identifies affected revisions on adoption.
   function revisionPack({sha256, missing}, body) {
     const ref = opened?.manifest.revisionPacks.find(pack => pack.sha256 === sha256);
     if (!ref) throw Error("The saved project lists no such revision chunk pack.");
@@ -158,14 +158,11 @@ globalThis.WaffleMCPFolder = (() => {
     catch {
       const reason = typeof missing === "string" ? missing : missing || body == null ? "missing" : "damaged";
       opened.packIndex ||= [];
-      for (const [id, refs] of Object.entries(opened.manifest.revisionPacksOf)) if (refs.some(r => r.sha256 === sha256)) {
-        const r = opened.manifest.project.revisions.find(x => x.id === id);
-        (opened.unavailable ||= []).push({id, letter: r?.letter, reason: "its frozen copy (assets/" + sha256.slice(0, 12) + "…) is " + reason +
-          ". Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
-      }
+      (opened.failedPacks ||= new Map()).set(sha256, reason);
       return [{chunks: 0, unavailable: reason}];
     }
     const hashes = Object.keys(chunks);
+    opened.failedPacks?.delete(sha256);
     opened.revisionStore = Object.assign(opened.revisionStore || {}, chunks);
     opened.packIndex = [...(opened.packIndex || []).filter(pack => pack.ref.sha256 !== sha256), {ref, hashes}];
     return [{chunks: hashes.length}];
@@ -194,11 +191,12 @@ globalThis.WaffleMCPFolder = (() => {
       F.checkMemberVersion(root,next);
       if (!P.equal(M.dependencies(next), M.dependencies(prior)) ||
           !P.equal(M.documentDependencies(next), M.documentDependencies(prior))) return [{refresh:false}];
-      files.set(row.path,next); changed.set(row.path,row.sha256);
+      files.set(row.path,next);
+      changed.set(row.path,{sha256:C.nativeDigest(next,row.sha256),physicalSha256:row.sha256,length:raw.length});
       documents.push(M.document(next,{name:ref.name,modelPayload}));
     }
-    const members = opened.members.map(member => changed.has(member.path) ? {...member,sha256:changed.get(member.path)} : member);
-    const version = F.projectDigest(root,members);
+    const members = opened.members.map(member => changed.has(member.path) ? {...member,...changed.get(member.path)} : member);
+    const version = M.projectVersion(root,members);
     for (const [path,file] of files) opened.files.set(path,file);
     Object.assign(opened,{root,manifest,members,version});
     return [{refresh:true,source_sha256:version,manifest_sha256:F.sha256(F.serialize(root)),
@@ -236,7 +234,8 @@ globalThis.WaffleMCPFolder = (() => {
     const members = new Map(converted.files.slice(1).map(({path, file}) => [path, F.serialize(file)]));
     for (const {path, bytes} of [...converted.models, ...converted.assets]) members.set(path, bytes);
     for (const [path, bytes] of retained.files) members.set(path, bytes);
-    const version = F.projectDigest(manifest, Array.from(members, ([path, data]) => ({path, sha256: F.sha256(data)})));
+    const digests = Array.from(members, ([path, data]) => ({path, sha256: F.sha256(data)}));
+    const version = M.projectVersion(manifest, digests, converted.files);
     const encoder = new TextEncoder();
     members.set(converted.manifestPath, F.serialize(manifest));
     members.set(I.IGNORE, encoder.encode(I.ignoreText));
@@ -254,14 +253,8 @@ globalThis.WaffleMCPFolder = (() => {
 
   // The assets and models only a revision names: read with its packs (automation.py revision_store), so a revision
   // whose asset is gone is unavailable rather than restored with a reference the project cannot find.
-  function revisionAssetPaths() {
-    const paths = new Set();
-    for (const r of opened?.manifest.project.revisions || []) for (const a of r.assets || []) paths.add(a.mediaType === "model/step" ? M.modelPath(a) : M.assetPath(a));
-    return [...paths].sort();
-  }
   function revisionAsset({path}) {
-    for (const r of opened?.manifest.project.revisions || []) if ((r.assets || []).some(a => (a.mediaType === "model/step" ? M.modelPath(a) : M.assetPath(a)) === path))
-      (opened.unavailable ||= []).push({id: r.id, letter: r.letter, reason: "an asset it names (" + path.slice(0, 19) + "…) is missing. Restore the project's assets folder from Git or a backup; the other revisions work as usual."});
+    (opened.missingAssets ||= new Set()).add(path);
     return [{missing: path}];
   }
   const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),

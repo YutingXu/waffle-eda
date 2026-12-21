@@ -393,21 +393,20 @@ globalThis.WafflePickAndPlace = (() => {
   }
 
   // Returns 0 (no match), 1 (direct match), or 2 (panel base-refdes fallback match).
-  function matchCompiled(compiled, hasUnderscore, target, kind = "footprint") {
+  function matchCompiled(compiled, target, kind, baseRef) {
     const rawTarget = String(target || "").trim();
     if (!rawTarget || !compiled) return 0;
     if (matchSingle(compiled, rawTarget, kind)) return 1;
-    if (kind === "ref" && !hasUnderscore) {
-      const baseRef = rawTarget.replace(/_\d+$/, "");
-      if (baseRef && baseRef !== rawTarget && matchSingle(compiled, baseRef, kind)) return 2;
-    }
+    if (kind === "ref" && baseRef && baseRef !== rawTarget && matchSingle(compiled, baseRef, kind)) return 2;
     return 0;
   }
 
   function matchPattern(pattern, target, kind = "footprint") {
     const compiled = compilePattern(pattern);
     if (!compiled) return false;
-    return matchCompiled(compiled, String(pattern || "").includes("_"), target, kind) > 0;
+    // Only the public string matcher infers a panel suffix. Placements carry their source explicitly.
+    const baseRef = kind === "ref" && !String(pattern).includes("_") ? String(target).trim().replace(/_\d+$/, "") : null;
+    return matchCompiled(compiled, target, kind, baseRef) > 0;
   }
 
   // ---------------------------------------------------------------------------
@@ -891,7 +890,7 @@ globalThis.WafflePickAndPlace = (() => {
     for (const r of rules) {
       const c = r._compiled || compilePattern(r.pattern);
       if (!c) continue;
-      out.push(r._compiled ? r : {...r, _compiled: c, _hasUnderscore: String(r.pattern).includes("_")});
+      out.push(r._compiled ? r : {...r, _compiled: c});
     }
     if (Object.isFrozen(rules)) compiledCache.set(rules, out);
     return out;
@@ -907,8 +906,8 @@ globalThis.WafflePickAndPlace = (() => {
   }
 
   function stripCompiled(rule) {
-    const {_compiled, _hasUnderscore, ...rest} = rule;
-    void _compiled; void _hasUnderscore;
+    const {_compiled, ...rest} = rule;
+    void _compiled;
     return rest;
   }
 
@@ -917,13 +916,15 @@ globalThis.WafflePickAndPlace = (() => {
     if (!rules || !rules.length) return null;
     // Order by specificity (direct ref > panel base-ref > mpn > value > footprint),
     // preserving user order within each specificity level.
+    // Stored settings describe source parts. Only job rules address occurrences.
+    const storedRef = tierName !== "job-override" && targets.sourceRef != null;
     let best = null, bestPrio = Infinity;
     for (const r of rules) {
       if (r[field] === undefined) continue;
       const basePrio = MATCH_PRIORITY[r.match] ?? 99;
       if (basePrio >= bestPrio) continue;
-      const target = targets[r.match];
-      const hitKind = matchCompiled(r._compiled || compilePattern(r.pattern), r._hasUnderscore ?? String(r.pattern).includes("_"), target, r.match);
+      const target = storedRef && r.match === "ref" ? targets.sourceRef : targets[r.match];
+      const hitKind = matchCompiled(r._compiled, target, r.match, targets.baseRef);
       if (!hitKind) continue;
       const prio = (r.match === "ref" && hitKind === 2) ? 0.5 : basePrio;
       if (prio < bestPrio) {
@@ -941,8 +942,10 @@ globalThis.WafflePickAndPlace = (() => {
     return side === "Bottom" ? rule.offset * (bottomOffsetSign === -1 ? -1 : 1) : rule.offset;
   }
 
-  function matchTargets({item, def, fp}) {
+  function matchTargets({item, def, fp, sourceRef}, panelRefs = null) {
     return {
+      sourceRef,
+      baseRef: panelRefs?.has(sourceRef?.toLowerCase()) ? null : sourceRef,
       ref: item?.ref || "",
       mpn: extractMpn(item, def),
       value: item?.value != null ? String(item.value) : "",
@@ -959,7 +962,7 @@ globalThis.WafflePickAndPlace = (() => {
     return null;
   }
 
-  function resolveRotation(part, opts = {}) {
+  function resolveRotation(part, opts = {}, targets = matchTargets(part)) {
     const {item, def, fp, side} = part;
     const resolvedSide = side || (item?.layer === "Bottom" ? "Bottom" : "Top");
     const profile = assembler(opts.assembler ?? opts.pnpAssembler ?? "none");
@@ -979,8 +982,6 @@ globalThis.WafflePickAndPlace = (() => {
       else if (bottomConvention === "top-view-add180") sideRotation = normalizeAngle(baseRotation + 180, "[0,360)");
     }
     if (direction === "cw") sideRotation = normalizeAngle(-sideRotation, "[0,360)");
-
-    const targets = matchTargets(part);
 
     // Tier precedence: component param > call-site overrides > project overrides > fab-profile overrides > assembler built-in table.
     const tiers = opts._compiledTiers || buildTiers(opts, profile);
@@ -1124,9 +1125,21 @@ globalThis.WafflePickAndPlace = (() => {
 
   function computePlacements(model, options = {}, rows) {
     const list = rows || fittedPlacements(model);
-    const cfg = resolveProjectSettings(model, options);
-    const profile = assembler(cfg.assembler);
-    const rotOpts = {...cfg, _compiledTiers: buildTiers(cfg, profile)};
+    // A panel has one CAM origin and CSV format, but each board owns its
+    // placement rules. Compile them once per source for this computation.
+    const instances = model.panel?.instances;
+    const settings = new Map();
+    function settingsFor(doc) {
+      if (!settings.has(doc)) {
+        const cfg = resolveProjectSettings({project: model.project, doc}, options);
+        settings.set(doc, {cfg, rotOpts: {...cfg, _compiledTiers: buildTiers(cfg, assembler(cfg.assembler))}});
+      }
+      return settings.get(doc);
+    }
+    const primary = settingsFor(instances?.[0]?.board ?? model.doc);
+    // Reserve even unpopulated occurrences so variant changes cannot redirect a job rule.
+    const panelRefs = instances && primary.cfg.rotationOverrides.some(r => r.match === "ref")
+      ? new Set(model.parts.map(p => p.item.ref.trim().toLowerCase())) : null;
     const F = globalThis.WaffleFabOutputs;
     const camOrigin = options.originPoint || (F?.originFor ? F.originFor(model, options) : [0, 0]);
     const projectPoint = options.projectCam || (F?.projectCam ? F.projectCam(camOrigin) : (pt => [pt[0] - camOrigin[0], camOrigin[1] - pt[1]]));
@@ -1138,10 +1151,11 @@ globalThis.WafflePickAndPlace = (() => {
     for (const part of list) {
       const {item, def, fp, side} = part;
       const layer = side === "Bottom" ? "Bottom" : "Top";
-      const targets = matchTargets(part);
-      const centroidHit = centroidRule(targets, rotOpts._compiledTiers, profile.id);
+      const targets = matchTargets(part, panelRefs);
+      const {cfg, rotOpts} = instances ? settingsFor(instances[part.instance - 1]?.board ?? model.doc) : primary;
+      const centroidHit = centroidRule(targets, rotOpts._compiledTiers, cfg.assembler);
       const centroidInfo = padCentroid(item, fp, layer, {centroidMode: centroidHit?.centroid || cfg.centroidMode, padFilter: cfg.padFilter});
-      const rotInfo = resolveRotation({...part, side: layer}, rotOpts);
+      const rotInfo = resolveRotation({...part, side: layer}, rotOpts, targets);
       const cam = projectPoint(centroidInfo.at);
       const originCam = projectPoint(centroidInfo.origin);
       const dCamX = cam[0] - originCam[0], dCamY = cam[1] - originCam[1];
@@ -1182,6 +1196,7 @@ globalThis.WafflePickAndPlace = (() => {
       });
     }
 
+    const {cfg} = primary;
     return {
       placements,
       settings: cfg,
@@ -1266,7 +1281,7 @@ globalThis.WafflePickAndPlace = (() => {
         "",
         "Date:       " + pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getFullYear() % 100),
         "Time:       " + pad(d.getHours()) + ":" + pad(d.getMinutes()),
-        "Revision:   " + (typeof model.project?.revision?.letter === "string" && model.project.revision.letter || "Not in VersionControl"),
+        "Revision:   " + (globalThis.WaffleRevisionRecord.working(model.project)?.letter ?? "Not in VersionControl"),
         "Variant:    " + (model.project?.variantApplied?.name || "No variations"),
         "Units used: " + unit,
         "Origin:     " + originLabel,
@@ -1309,7 +1324,7 @@ globalThis.WafflePickAndPlace = (() => {
   async function openOverridesDialog(ctx, model, options = {}, onApply) {
     const domDoc = ctx?.container?.ownerDocument || globalThis.document;
     const K = await globalThis.WaffleLazy?.need?.("WaffleUIKit") || globalThis.WaffleUIKit;
-    if (!domDoc || !K || !globalThis.WaffleShell?.dialog) return;
+    if (!domDoc || !K || !globalThis.WaffleShell?.dialog || ctx?.isCurrent?.() === false) return;
 
     const cfg = resolveProjectSettings(model, options);
     const hasExplicitOverrides = options.pnpRotationOverrides !== undefined || options.rotationOverrides !== undefined;
@@ -1494,7 +1509,7 @@ globalThis.WafflePickAndPlace = (() => {
     renderPreview();
 
     const saveToProject = () => {
-      if (!ctx?.project) return;
+      if (!ctx?.project || ctx.isCurrent?.() === false) return;
       const valid = state.overrides.map(r => cleanRule(r)).filter(Boolean);
       const prev = getProjectSettings(ctx.project);
       const prevConv = prev.bottomConvention || assembler(prev.assembler || "none").bottomConvention;
@@ -1509,7 +1524,7 @@ globalThis.WafflePickAndPlace = (() => {
       };
       if (prevConv !== state.bottomConvention) delete next.bottomOffsetSign;
       if (typeof ctx.edit === "function") {
-        ctx.edit(() => setProjectSettings(ctx.project, next), "Update pick-and-place settings", [{fields: ["pickAndPlace"]}]);
+        if (ctx.edit(() => setProjectSettings(ctx.project, next), "Update pick-and-place settings", [{fields: ["pickAndPlace"]}]) === false) return;
       } else {
         setProjectSettings(ctx.project, next);
       }
@@ -1526,6 +1541,7 @@ globalThis.WafflePickAndPlace = (() => {
         label: "Apply",
         role: "primary",
         run: () => {
+          if (ctx?.isCurrent?.() === false) return;
           const valid = state.overrides.map(r => cleanRule(r)).filter(Boolean);
           onApply?.({
             pnpCentroid: state.centroidMode,

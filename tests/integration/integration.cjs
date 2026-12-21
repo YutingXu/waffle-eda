@@ -191,7 +191,8 @@ async function setup({demo=true,coldScripts=[]}={}) {
   // Keep opt-in features and their dependents out of the ordinary editor preload.
   // Real first-use requests still load the complete dependency graph.
   const lazy = globalThis.WaffleLazy;
-  const optedIn = new Set([...lazy.files("WaffleButterEditor"), ...coldScripts]);
+  // The Rules editor has one script: preloaded here, its first use would find nothing to load and skip its stylesheet.
+  const optedIn = new Set([...lazy.files("WaffleButterEditor"), "packages/drc/rules-editor.js", ...coldScripts]);
   const ordinary = lazy.modules().filter(name => !lazy.files(name).some(file => optedIn.has(file)));
   for (const file of lazy.files(ordinary)) readScript(file);
   require("../support/folder-worker.cjs")();

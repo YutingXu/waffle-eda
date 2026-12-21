@@ -5,6 +5,8 @@ globalThis.WaffleFormat2Model = (() => {
   const G = globalThis, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
   if (!G.WafflePourMarker && typeof require === "function") require("../geometry/pour-marker.js");
   if (!G.WafflePourMarker && typeof importScripts === "function") importScripts("../../kernel/geometry/pour-marker.js");
+  if (!G.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
+  if (!G.WaffleRevisionRecord && typeof importScripts === "function") importScripts("../../kernel/records/revision-record.js");
   const FORMAT = F.FORMAT, EDITOR_FORMAT = "1.5";
   const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
@@ -1001,7 +1003,12 @@ globalThis.WaffleFormat2Model = (() => {
       return {path: modelPath(ref), kind: "model", ...ref};
     }
     const ref = assetRef(value);
-      return {path: assetPath(ref), kind: ref.mediaType === MEDIA.snapshot ? "snapshot" : "asset", ...ref};
+    return {path: assetPath(ref), kind: ref.mediaType === MEDIA.snapshot ? "snapshot" : "asset", ...ref};
+  }
+  function revisionAssetPaths(revisions) {
+    const paths = new Set();
+    for (const r of revisions || []) for (const ref of r.assets || []) paths.add(binaryMember(ref).path);
+    return [...paths];
   }
   function snapshot(file) {
     if (file.header.kind !== "snapshot") fail("Expected a frozen revision root.");
@@ -1202,6 +1209,18 @@ globalThis.WaffleFormat2Model = (() => {
   // chunks (revisionStore) in chunk packs those settings reference; revisionsUnavailable lists what this build cannot read.
   const UNSTORED = new Set([...LOCAL, "documents", "library", "layoutBlocks", "revisions", "revisionStore", "revisionsUnavailable", "revisionAssets", "blobs", "sourceDrillPlots", "source"]);
   const manifestField = key => !UNSTORED.has(key);
+  // Compare the editor's full settings record with the actual saved cursor.
+  // Lists are a unit. A change to a variant must not overwrite a concurrent
+  // edit to another variant in the same list. Revision history merges by ID.
+  function manifestChanges(base, local, disk) {
+    const saved = manifest(base).project, keep = [], conflicts = [];
+    for (const key of new Set([...Object.keys(saved), ...Object.keys(local)])) {
+      if (!manifestField(key) || key === "revision" || key === "releaseDescriptors") continue;
+      if (sameNativeValue(local[key], saved[key]) || sameNativeValue(local[key], disk[key])) continue;
+      (sameNativeValue(disk[key], saved[key]) ? keep : conflicts).push(key);
+    }
+    return {keep, conflicts};
+  }
   function queryRecords() {
     if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../../kernel/records/design-query-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
@@ -1401,8 +1420,8 @@ globalThis.WaffleFormat2Model = (() => {
   }
   // options.revisionPacks: {revision id: the chunk packs it reads}, from a save that wrote or dropped a pack; a revision
   // it does not name keeps its saved packs, which its root must still be. Every writer goes through here, so here the
-  // rule holds that a frozen revision never changes or goes (revisions.js checkHistory).
-  // options.snapshot: the edits for a revision's snapshot of the design (revisions.js): no board revision is written,
+  // rule holds that a frozen revision never changes or goes (revision-store.js checkHistory).
+  // options.snapshot: the edits for a revision's snapshot of the design (revision-store.js): no board revision is written,
   // so the delta drops them; designManifest drops the other history rows.
   function manifestEdits(base, project, {revisionPacks, snapshot = false} = {}) {
     const references = [], releases = [];
@@ -1483,7 +1502,7 @@ globalThis.WaffleFormat2Model = (() => {
   const releaseDescriptors = rows => rows.map(({id, value}) => ({id, name:value?.name, letter:value?.letter}));
 
   // ---- board revisions and their chunk packs
-  // A revision (revisions.js) is the setting boardRevision.<id>: {format: "waffle-revision-2", order, entry, packs}. order
+  // A revision (revision-store.js) is the setting boardRevision.<id>: {format: "waffle-revision-2", order, entry, packs}. order
   // keeps the list's order (a key that sorts as text); entry is the revision as the editor holds it: its root (the
   // snapshot's top chunk) and assets (the binary members its files reference, by digest) included; packs are the chunk
   // packs it reads. A reader that does not know the format tag, a status, a pack's media type, or
@@ -1493,13 +1512,13 @@ globalThis.WaffleFormat2Model = (() => {
   // JSON behind a one-letter tag and never holds a line break. A save that freezes a revision writes new packs with the
   // chunks no kept pack holds; a pack's file is never deleted.
   const REVISION_KEY = "boardRevision.", REVISION_FORMAT = "waffle-revision-2";
-  const REVISION_STATUS = new Set(["released", "obsolete", "draft"]), REVISION_LIMIT = 500, PACK_LIMIT = 64, PACK_RAW = 16 * 1048576;
+  const PACK_LIMIT = 64, PACK_RAW = 16 * 1048576;
   const PACK_LINE = /^([0-9a-f]{32}) ([srfp][^\n\r]*)$/;
   function revisionsModule() {
-    if (!G.WaffleRevisions && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
+    if (!G.WaffleRevisionStore && typeof importScripts === "function") importScripts("../../kernel/model/revision-store.js");
     // @ts-ignore Standalone CommonJS format tests use the same model.
-    if (!G.WaffleRevisions && typeof require === "function") require("../../packages/history-diff-merge/revisions.js");
-    return G.WaffleRevisions || fail("Load the revisions model before saving board revisions.");
+    if (!G.WaffleRevisionStore && typeof require === "function") require("../model/revision-store.js");
+    return G.WaffleRevisionStore || fail("Load the revisions model before saving board revisions.");
   }
   function packCodec() {
     if (!G.WaffleFormat2Models && typeof importScripts === "function")
@@ -1528,21 +1547,25 @@ globalThis.WaffleFormat2Model = (() => {
       if (!object(value) || typeof value.format !== "string") { away(value, "The revision record is damaged."); continue; }
       if (value.format !== REVISION_FORMAT) { away(value, "Made by a newer Waffle (" + value.format + ")."); continue; }
       if (!object(entry) || typeof entry.id !== "string" || revisionKey(entry.id) !== key || typeof entry.letter !== "string" || !/^[0-9a-f]{32}$/.test(entry.root ?? "")) { away(value, "The revision record is damaged."); continue; }
-      if (!REVISION_STATUS.has(entry.status)) { away(value, "Its status " + entry.status + " is from a newer Waffle."); continue; }
+      if (!G.WaffleRevisionRecord.STATUS.includes(entry.status)) { away(value, "Its status " + entry.status + " is from a newer Waffle."); continue; }
       if (!Array.isArray(value.packs) || value.packs.length > PACK_LIMIT || value.packs.some(ref => !object(ref) || ref.mediaType !== MEDIA.revisionChunks)) {
         away(value, "Its frozen copy is stored in a way a newer Waffle reads."); continue;
       }
       let refs;
-      try { refs = value.packs.map(revisionPackRef); } catch { /* silent: probe */ away(value, "Its frozen copy reference is damaged."); continue; }
+      try {
+        refs = value.packs.map(revisionPackRef);
+        // Check paths before either host requests assets. Keep a damaged record intact for the next save.
+        if (entry.assets != null) entry.assets.forEach(binaryMember);
+      } catch { /* silent: probe */ away(value, "Its frozen copy reference is damaged."); continue; }
       ok.push({order: typeof value.order === "string" ? value.order : "", entry, refs, key, value});
     }
     ok.sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : F.compare(a.entry.id, b.entry.id));
     for (const [i, {entry, refs, ...row}] of ok.entries()) {
-      if (i >= REVISION_LIMIT) { ({key, value} = row); away({entry}, "More revisions than this Waffle reads."); continue; }
+      if (i >= G.WaffleRevisionRecord.LIMIT.revisions) { ({key, value} = row); away({entry}, "More revisions than this Waffle reads."); continue; }
       packsOf[entry.id] = refs;
       for (const ref of refs) all.set(ref.sha256, ref);
     }
-    return {entries: ok.slice(0, REVISION_LIMIT).map(x => x.entry), packs: [...all.values()], packsOf, unavailable};
+    return {entries: ok.slice(0, G.WaffleRevisionRecord.LIMIT.revisions).map(x => x.entry), packs: [...all.values()], packsOf, unavailable};
   }
   // The revision settings of a project, each with its packs (revisionPacks[id], else its saved ones while its root is
   // the saved root) and an order key that keeps a saved one where it can.
@@ -1571,7 +1594,7 @@ globalThis.WaffleFormat2Model = (() => {
       setting(key, {format: REVISION_FORMAT, order, entry, packs: packs.map(revisionPackRef).sort((a, b) => F.compare(a.sha256, b.sha256))});
     }
   }
-  // ---- a revision's snapshot: native files (revisions.js stores them as chunks)
+  // ---- a revision's snapshot: native files (revision-store.js stores them as chunks)
   // A revision's design is the set of files the folder writer produces for it: a manifest with the design's own rows
   // and every member file (documents, libraries, layout blocks). Assets, 3D models and blobs are referenced by their
   // digests, never copied: the revision lists them (entry.assets), so the project's closure keeps them while it exists.
@@ -1737,7 +1760,7 @@ globalThis.WaffleFormat2Model = (() => {
     }
     return out;
   }
-  // The packs each revision reads after a save (revisions.js packPlan): its kept packs, and the new ones if it reads them.
+  // The packs each revision reads after a save (revision-store.js packPlan): its kept packs, and the new ones if it reads them.
   function revisionPacksOf(plan, fresh) {
     const keep = new Map(plan.keep.map(ref => [ref.sha256, ref])), out = {};
     for (const [id, use] of Object.entries(plan.entries)) out[id] = [...use.keep.map(sha => keep.get(sha)), ...(use.fresh ? fresh.map(pack => pack.ref) : [])];
@@ -1791,6 +1814,9 @@ globalThis.WaffleFormat2Model = (() => {
     }
     const allocate = idPool(claimedIds);
     const id = allocate(options.projectId || project.id);
+    // A new manifest ID would orphan every frozen copy. Old unbound snapshots shared a seeded ID.
+    if (project.revisions?.length && id !== project.id)
+      fail("Cannot save revision history without its original project ID. Restore the original project from a backup.");
     const manifestPath = options.manifestPath ? F.portablePath(options.manifestPath) : namePart(project.name, "Project") + ".waffle";
     const pathFor = pathPool([manifestPath]);
     const files = [], references = [];
@@ -1821,8 +1847,8 @@ globalThis.WaffleFormat2Model = (() => {
       files.push({path, file: createBlock(value, blockId, {state, blobs: project.blobs})});
     }
     for (const ref of options.importIndexes || []) references.push({...ref, kind: "importIndex"});
-    // The frozen revisions' chunks: packs of those their roots reach (revisions.js packPlan); and the assets a revision
-    // names whose bytes the editor held only in memory (revisions.js revisionAssets).
+    // The frozen revisions' chunks: packs of those their roots reach (revision-store.js packPlan); and the assets a revision
+    // names whose bytes the editor held only in memory (revision-store.js revisionAssets).
     for (const {mediaType, data} of Object.values(object(project.revisionAssets) ? project.revisionAssets : {})) attach(state, base64(data), mediaType);
     let revisionPacks;
     if (project.revisions?.length) {
@@ -2013,13 +2039,23 @@ globalThis.WaffleFormat2Model = (() => {
     return {...result, assets: [...state.payloads.values()], models,
       report: input?.report, provenance, residuals: state.residuals, modelDiagnostics: state.modelDiagnostics};
   }
+  // A revision-only member is named by digest in the manifest. Its availability cannot affect the version.
+  // A first save has no verified closure yet. Resolve shared assets from the files just written.
+  function projectVersion(manifest, members, convertedFiles) {
+    const optional = convertedFiles && new Set(dependencies(manifest).filter(ref => ref.optional).map(ref => ref.path));
+    if (optional?.size) for (const {file} of convertedFiles) {
+      if (file.header.kind === "project") continue;
+      for (const ref of dependencies(file)) optional.delete(ref.path);
+    }
+    return F.projectDigest(manifest, members.filter(member => !member.optional && !optional?.has(member.path)));
+  }
   function detachImports(project, ids) {
     for (const id of ids) if (project.get(id)?.kind !== "importIndex") fail("Choose a retained import index.");
     return F.edit(project, {remove: ids});
   }
 
-  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
+  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
     parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual, gridReproduces, exactValue, witnessOf, witnessCount,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, quantize, withPrecision, detachImports,
-    assetRef, assetPath, modelRef, modelPath, pathPool, pathStem, MEDIA});
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, withPrecision, detachImports,
+    assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();

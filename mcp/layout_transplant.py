@@ -32,7 +32,7 @@ def _extract_props():
     return {
         "source_project": {
             "type": "string", "maxLength": 1024,
-            "description": "Optional path to another native Waffle project or foreign EDA design (.PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro) inside the allowed workspace roots. Defaults to the active project.",
+            "description": "Optional path to another native Waffle project or foreign EDA design (.PrjPcb, .PcbDoc, .kicad_pro, .kicad_pcb, .brd, .epro, .epro2) inside the allowed workspace roots. Defaults to the active project.",
         },
         "source_files": {
             "type": "array", "items": STRING, "maxItems": 199, "uniqueItems": True,

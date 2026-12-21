@@ -257,15 +257,19 @@ globalThis.WaffleNaming = (() => {
   function render(root, host) {
     const x = X();
     if (!root || !x) return;
-    const st = view.get(root) || {declinedOpen: false, tryText: ""};
-    view.set(root, st);
+    let st = view.get(root);
+    if (!st?.current() || st.host !== host) {
+      st = {declinedOpen: false, tryText: "", host, current: G.WaffleProjectSession.capture(host)};
+      view.set(root, st);
+    }
+    const current = () => view.get(root) === st && st.current();
     const project = host.project();
     if (!project) { root.replaceChildren(el("p", t("naming.intro"), "nm-intro")); return; }
     const C = x.conventions(project), E = C.effective, S = C.stored;
     // Every edit of this view goes through WaffleSignals.edit, which writes project.signals and nothing else.
     const act = (fn, focus) => {
       let msg = "";
-      const go = () => { try { host.edit(() => { msg = fn(host.project()); }, undefined, [{fields: ["signals"]}]); } catch (e) { host.info?.(e.message); return; } if (msg) host.info?.(msg); render(root, host); if (focus) root.querySelector(focus)?.focus(); };
+      const go = () => { if (!current()) return; try { host.edit(() => { msg = fn(project); }, undefined, [{fields: ["signals"]}]); } catch (e) { host.info?.(e.message); return; } if (msg) host.info?.(msg); render(root, host); if (focus) root.querySelector(focus)?.focus(); };
       if (G.WaffleSignals || !G.WaffleLazy) go(); else G.WaffleLazy.need("WaffleSignals").then(go, e => host.info?.(e.message));
     };
     const edits = x.conventionEdits;
@@ -286,7 +290,7 @@ globalThis.WaffleNaming = (() => {
       st.groupLoaded = true;
       let used = !!G.WaffleGroupLocal;
       try { used ||= !!G.localStorage?.getItem("atrium.group-library.v1"); } catch { /* storage unavailable */ }
-      if (used) groupUI().then(u => u.restore()).then(() => { if (root.isConnected && !root.hidden) render(root, host); }).catch(() => {});
+      if (used) groupUI().then(u => u.restore()).then(() => { if (current() && root.isConnected && !root.hidden) render(root, host); }).catch(() => {});
     }
 
     // Try a name: the first thing to reach for when a suggestion or hint surprises you.
@@ -316,9 +320,10 @@ globalThis.WaffleNaming = (() => {
       const open = button(t("naming.group.open"), async () => {
         try {
           const u = await groupUI(), IO = G.WaffleIO;
+          if (!current()) return;
           await u.dialog({currentProject: host.project, pickFile: extensions => IO.pickFile(extensions), exportFile: (name, data) => IO.exportFile(name, data)},
             active?.id || st.groupId, {
-              onClose: chosen => { st.groupId = chosen; render(root, host); root.querySelector(".nm-group-open")?.focus(); }
+              onClose: chosen => { if (!current()) return; st.groupId = chosen; render(root, host); root.querySelector(".nm-group-open")?.focus(); }
             });
         } catch (e) { host.info?.(e.message); }
       });
@@ -474,12 +479,14 @@ globalThis.WaffleNaming = (() => {
       }), button(t("naming.import"), async () => {
         try {
           const f = await IO?.pickFile?.([".json"]);
-          if (!f) return;
-          const text = await f.text(), data = JSON.parse(text);
-          x.planImport(host.project(), data); // validates; throws with a readable message
+          if (!f || !current()) return;
+          const text = await f.text();
+          if (!current()) return;
+          const data = JSON.parse(text);
+          x.planImport(project, data); // validates; throws with a readable message
           st.importing = {data, file: f.name || "", prefer: "file"};
           render(root, host);
-        } catch (e) { host.info?.(e instanceof SyntaxError ? t("naming.bad_file") : e.message); }
+        } catch (e) { if (current()) host.info?.(e instanceof SyntaxError ? t("naming.bad_file") : e.message); }
       }));
       s.append(bar);
       if (st.importing) {

@@ -174,6 +174,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await state(page), {open: "D draft", list: ["A draft", "B released", "C draft"]});
     await act(page, "revisions");
     await shot(page, "6-reopened");
+
+    // Both sides are parked. Neither side may fall back to the open draft D.
+    await rowAction(page, "Compare Rev A with another revision or the open draft");
+    await page.getByRole("dialog", {name: "Compare with a revision", exact: true}).getByText(/^Rev C · Draft/).click();
+    await page.waitForFunction(() => globalThis.WaffleDiffView?.session());
+    const sides = await page.evaluate(() => {
+      const {a, b} = WaffleDiffView.session();
+      return [b, a].map(side => [side.label.split(" · ")[0], !!side.working]);
+    });
+    assert.deepEqual(sides, [["Rev A", false], ["Rev C", false]]);
+    await page.evaluate(() => WaffleDiffView.close());
+    await act(page, "revisions");
     await rowAction(page, "Open Rev A: Rev D is parked with its edits");
     await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "A", null, {timeout: 60000});
     assert.equal(await partX(page), at(x0 + 2.54), "Rev A opens with its own design");
@@ -184,6 +196,19 @@ require("../support/async-suite.cjs")(async () => {
     await saveAll(page);
     page = await open();
     assert.deepEqual(await state(page), {open: "C draft", list: ["B released", "D draft", "A draft"]}, "the switch is saved");
+    // Two branches can release the same label. Show both even though a label-only lookup is ambiguous.
+    const merged = await host.session();
+    sessions.push(merged);
+    assert.equal(await merged.page.evaluate(async () => {
+      const R = await WaffleLazy.need("WaffleRevisions"), p = WaffleNavHost.project(), branch = Waffle.clone(p);
+      R.freeze(p, {notes:"left"});
+      p.revisions.push(R.freeze(branch, {notes:"right"}));
+      Object.assign(p.revisionStore, branch.revisionStore);
+      Waffle.validate(p);
+      const ui = await WaffleLazy.need("WaffleRevisionsUI");
+      await ui.open();
+      return document.querySelectorAll("dialog.revisions-dialog tbody tr").length;
+    }), 2);
     for (const x of sessions) assert.deepEqual(x.errors, [], "no page errors");
     console.log("browser-drafts: ok");
   } finally {

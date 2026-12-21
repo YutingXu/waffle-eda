@@ -24,7 +24,11 @@ globalThis.WaffleWhatsNew = (() => {
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const rows = ITEMS.map(([title, text, where, action, shortcut = action]) => {
       // A row that runs its command closes this dialog first; the others only say where to find the feature.
-      const row = K.row({title, detail:text, role:"listitem", run:action ? () => { row.closest("dialog")?.close(); setTimeout(() => host?.act?.(action), 0); } : null});
+      const row = K.row({title, detail:text, role:"listitem", run:action && host ? () => {
+        const current = WaffleProjectSession.capture(host, {document:true});
+        row.closest("dialog")?.close();
+        setTimeout(() => { if (current()) host.act(action); }, 0);
+      } : null});
       const hint = shortcut && KM?.hintKey?.(shortcut, kind), path = el("span", where, "ui-row-detail whats-new-where");
       if (hint) path.append(" ", WaffleShortcut.render(hint, {variant:"inline-keycap"}));
       row.querySelector(".ui-row-text").append(path);

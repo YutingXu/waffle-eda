@@ -8,7 +8,8 @@ for (const name of ["model","source-file","sexpr","revisions","zip","shared/enco
   "format-2-codec","format-2-units","format-2-values","format-2-model","format-2-models","format-2-closure",
   "import-sidecars","project-archive","folder-project-engine"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const installed = [];
-globalThis.WaffleImportReports = {capture:() => null, retained:() => [], installRetained:(session, entries, lost) => installed.push({entries, lost})};
+globalThis.WaffleImportReports = {retainedForSession:session => installed.find(i=>i.session===session)?.entries || [],
+  installRetained:(session, entries, lost) => installed.push({session, entries, lost})};
 require(require("../support/app-source-paths.cjs").appFile("project-archive-ui.js"));
 require("../../mcp/folder-project.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars, Z = WaffleProjectArchive, U = WaffleProjectArchiveUI;
@@ -149,7 +150,22 @@ async function main() {
   assert.deepEqual(plan.plan.filter(p => p.remove).map(p => p.path), [again.refs[0].path], "the discarded record goes, its shared original stays");
   assert.ok(plan.members.some(m => m.path === S.logical(sha256) && m.sha256 === sha256));
   // A save before the reports load installs the unreadable record with the readable ones, so its note is not lost.
-  await U.sidecarPlan({host:{info(){}, fileSession:() => "session"}, prior:[overRef, again.refs[0]], read});
+  const alerts = [], first = {};
+  let live = first;
+  const tell = session => U.announceUnreadable({fileSession:()=>live, info:text=>alerts.push(text)}, session, [lost]);
+  await tell({});
+  assert.equal(alerts.length,0,"a file session that is no longer open is told nothing");
+  await tell(first);
+  await tell(first);
+  const second = live = {};
+  await tell(second);
+  live = first;
+  await tell(first);
+  assert.equal(alerts.length,2,"one notice per file session");
+  const parked = await U.sidecarPlan({host:{info(){}, fileSession:() => "active"}, fileSession:"parked",
+    prior:[overRef, again.refs[0]], read});
+  assert.equal(installed.at(-1).session, "parked");
+  assert.ok(parked.refs.some(r=>r.path===again.refs[0].path), "the parked session keeps its own readable import");
   assert.deepEqual(installed.at(-1).lost.map(g => g.exactNote), [S.unreadableGroup(lost).exactNote]);
 
   // MCP: an import past the limit says so (notes), counts only the inputs it kept, and later outputs repeat it.
@@ -182,4 +198,4 @@ async function main() {
   assert.deepEqual(H.run({action:"read_rules", path:own, documentId:board.id}, B.encode(files.get(own))), {rules:undefined});
   console.log("import-sidecar-bounds: ok");
 }
-main().catch(error => { console.error(error); process.exit(1); });
+require("../support/async-suite.cjs")(main);

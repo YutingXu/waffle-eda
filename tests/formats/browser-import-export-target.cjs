@@ -91,6 +91,20 @@ const {chromium}=require('../support/playwright.cjs');
       return {saved,actual:await read(target),remembered:await service.recalledImportExport(req)};
     });
     assert.ok(updated.saved.destination);assert.match(updated.saved.preferenceError,/quota/);assert.equal(updated.actual,'verified completed export');assert.equal(updated.remembered,null);
+    // A revision can change while the final digest is pending, after the stream received its bytes.
+    const late=await page.evaluate(async()=>{
+      const target=await create("late.sch","before");
+      let current=true, writing=false;
+      window.showSaveFilePicker=async()=>target;
+      const get=target.getFile.bind(target), createWriter=target.createWritable.bind(target);
+      target.createWritable=async options=>{writing=true;return createWriter(options);};
+      target.getFile=async()=>{const value=await get();if(writing)current=false;return value;};
+      let stale=false;
+      try {await service.writeImportExport({...req,name:target.name,bytes:b("obsolete")},{current:()=>current});}
+      catch(e){stale=e.code==="stale_destination";}
+      return {stale,text:await read(target)};
+    });
+    assert.deepEqual(late,{stale:true,text:"before"});
     const secondPage=await context.newPage();await secondPage.goto(url);
     const pages=[page,secondPage];
     async function sameBytes(side) {

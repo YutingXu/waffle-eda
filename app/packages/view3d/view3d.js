@@ -462,7 +462,6 @@ void main(){
   // One entry per board document, dropped a minute after its last view closes.
   const cache = new WeakMap(), dropTimers = new WeakMap();
   const BODY_MODULES = ["WaffleSTEP", "WaffleBoardShape", "WaffleStackup", "WaffleRigidFlex", "WaffleGeometryMaterial"];
-  const FIT_MODULES = ["WaffleVariants", "WaffleBOM"];
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
   const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
@@ -514,15 +513,14 @@ void main(){
     if (!c || c.invalid || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
     if (c.readyModels || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
     const old = c.versions, next = geometry.revision;
-    const fitterChanged = modulesChanged(FIT_MODULES, c.fitModules);
     const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
-    if (fitterChanged || old?.assembly !== versions?.assembly || variantSig !== c.variantSig) {
+    if (c.variants !== globalThis.WaffleVariants || old?.assembly !== versions?.assembly || variantSig !== c.variantSig) {
       const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
       if (variantModelSig !== c.variantModelSig) return null;
       const excluded = excludedParts(project, doc);
       if (excluded.size !== c.excluded.size || [...excluded].some(part => !c.excluded.has(part))) return null;
       c.variantSig = variantSig;
-      if (fitterChanged) c.fitModules = moduleRefs(FIT_MODULES);
+      c.variants = globalThis.WaffleVariants;
     }
     if (next !== c.geometryRevision) {
       const change = geometry.changes(c.geometryRevision);
@@ -598,7 +596,7 @@ void main(){
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
       excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, bodyBytes, bodyRevision: 0, bodyWarnings: [], external, loadingModels: false,
-      readyModels: null, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), fitModules: moduleRefs(FIT_MODULES), ms: now() - t0};
+      readyModels: null, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
       c.layers = old.layers;
@@ -1089,7 +1087,7 @@ void main(){
       return null;
     }
     function foldedParts(c, d, project, layers) {
-      foldSrc = {c, d, project, layers};
+      foldSrc = {c, d, project, layers, placement: globalThis.WaffleMCADStep?.current?.(d)?.matrix};
       const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
       let has = false;
       try { has = !!F?.hasBends(d); } catch { has = false; }
@@ -1399,7 +1397,11 @@ void main(){
         }
         hudText();
         if (openingSpan && wantLayers() && c.layerError) endOpening("failed");
-        if (unchanged && !force && !sceneDirty) { span?.ready(); span?.end("completed"); return; }
+        // Enclosure placement and clearance colors can change without rebuilding the PCB mesh.
+        if (unchanged && !force && !sceneDirty && foldSrc?.placement === globalThis.WaffleMCADStep?.current?.(d)?.matrix) {
+          if (scene.flagged && scene.flagged !== globalThis.WaffleMCADPanel?.clearance?.(d)?.flagged) v.recolor();
+          span?.ready(); span?.end("completed"); return;
+        }
         if (span === undefined) span = perf?.begin("3d", "build");
         sceneDirty = false;
         scene = buildScene({parts: foldedParts(c, d, project, layers)});
@@ -1451,13 +1453,14 @@ void main(){
     }
     function colors() {
       const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), covered = coveredCopper(mask), selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
         const list = [];
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
           let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
-          if (x.id && (coll.ids.has(x.id) || globalThis.WaffleMCADPanel?.flagged?.(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
+          if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
           x.rgba = [c[0], c[1], c[2], a]; list.push(x);

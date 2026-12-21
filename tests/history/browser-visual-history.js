@@ -112,6 +112,25 @@ async function run(browser){
     // Library search field: the first Escape clears the query, the next closes the picker.
     await page.keyboard.press("Escape");assert.equal(await picker.getByRole("searchbox").inputValue(),"","Escape clears the clipboard search first");
     await page.keyboard.press("Escape");await picker.waitFor({state:"detached"});
+    // Paste runs after the picker closes. A tab switch in that gap must not even replace the clipboard.
+    for(const switchTab of [false,true]){
+      await page.evaluate(()=>WaffleNavHost.act("clipboard-picker"));
+      await picker.getByRole("searchbox").fill("pcb");await picker.locator(".clip-item").first().waitFor();
+      const calls=await picker.getByRole("button",{name:"Paste",exact:true}).evaluate(async(button,switchTab)=>{
+        const saved=WaffleSelectionClipboard,h=WaffleNavHost,calls=[];
+        globalThis.WaffleSelectionClipboard={...saved,active:()=>({
+          adopt:data=>{calls.push("adopt");return {clip:saved.decode(data),written:Promise.resolve(true)};},
+          place:()=>calls.push("place")
+        })};
+        try{
+          button.click();
+          if(switchTab)h.selectDocument(h.project().documents.find(d=>d.kind==="schematic").id);
+          await Promise.resolve();
+          return calls;
+        }finally{globalThis.WaffleSelectionClipboard=saved;}
+      },switchTab);
+      assert.deepEqual(calls,switchTab?[]:["adopt","place"]);
+    }
     await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();
     await page.evaluate(()=>{
       const h=WaffleNavHost,transfer=new DataTransfer();transfer.setData("text/plain","Thermal reference");

@@ -11,7 +11,7 @@ globalThis.WaffleCalculationActions = (() => {
   }
   function writable(project, doc, host) {
     if (!project || doc?.kind !== "schematic" || project.atriumCompat?.readOnly || project.readOnly || doc.readOnly || doc.locked) return false;
-    if (host?.canEdit?.(doc.id) === false || host?.canWrite?.(doc.id) === false || host?.folderProject?.()?.canEdit?.(doc.id) === false || globalThis.WaffleRevisions?.locked?.(project)) return false;
+    if (host?.canEdit?.(doc.id) === false || host?.canWrite?.(doc.id) === false || host?.folderProject?.()?.canEdit?.(doc.id) === false || globalThis.WaffleRevisionRecord.locked(project)) return false;
     return !globalThis.WaffleCollabLock?.manager?.()?.blocked(doc.id);
   }
   function selectedValue(project, doc, selection) {

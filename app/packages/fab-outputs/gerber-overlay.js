@@ -326,24 +326,32 @@ globalThis.WaffleGerberOverlay = (() => {
     invalidateOverlay(wasActive !== state.active);
   }
 
-  async function loadRawFiles(items) {
+  let loadGen = 0;
+  function beginLoad() {
+    const current = U()?.captureTarget(), gen = ++loadGen;
+    return () => gen === loadGen && (!current || current());
+  }
+  async function loadRawFiles(items, current = beginLoad()) {
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
-    if (!parser?.camUI) return [];
-    const out = await parser.camUI.parseCamItems(items);
+    if (!parser?.camUI || !current()) return [];
+    const out = await parser.camUI.parseCamItems(items, {isStale: () => !current()});
+    if (!current()) return [];
     if (out.parsed.length) setEntries(out.parsed);
     (U() || parser.camUI)?.reportLoadOutcome?.(out, false);
     return out.parsed;
   }
 
   async function loadFileList(fileList) {
+    const current = beginLoad();
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
-    if (!parser?.camUI) return [];
-    const res = await parser.camUI.readFileList(fileList);
-    return res.done ? [] : loadRawFiles(res.loaded);
+    if (!parser?.camUI || !current()) return [];
+    const res = await parser.camUI.readFileList(fileList, {isStale: () => !current()});
+    return res.done || !current() ? [] : loadRawFiles(res.loaded, current);
   }
 
-  async function loadFromPCB() {
+  async function loadFromPCB(current = beginLoad()) {
     await G.WaffleLazy?.need?.(["WaffleFabOutputs", "WaffleGerberParser"]);
+    if (!current()) return [];
     const { project, doc } = activeDocAndProject();
     if (!project || !doc) {
       G.WaffleNavHost?.info?.("Open a PCB layout to generate Gerber overlay layers.");
@@ -352,6 +360,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const pkg = FAB().build(project, doc);
     const cam = (pkg?.files || []).filter(f => P().isCamFilename(f.name) && typeof f.content === "string");
     const entries = await Promise.all(cam.map(f => P().parseFileAsync(f.name, f.content)));
+    if (!current()) return [];
     if (entries.length) setEntries(entries);
     return entries;
   }
@@ -441,20 +450,16 @@ globalThis.WaffleGerberOverlay = (() => {
 
     const actionsBar = kit.toolbar([loadFilesBtn, loadPcbBtn, alignBtn, resetNudgeBtn], { label: "Overlay actions", wrap: true });
 
-    const footViewerBtn = kit.button("Inspect in Viewer…", {
-      size: "sm",
-      run: async () => {
-        const v = await G.WaffleLazy?.need?.("WaffleGerberViewer");
-        v?.open?.({ files: state.layers.map(l => l.entry), project: state.project, doc: state.doc });
-      }
-    });
-    const footDiffBtn = kit.button("Visual Diff…", {
-      size: "sm",
-      run: async () => {
-        const d = await G.WaffleLazy?.need?.("WaffleGerberDiff");
-        d?.open?.({ afterEntries: state.layers.map(l => l.entry), project: state.project, doc: state.doc });
-      }
-    });
+    async function inspect(diff) {
+      const current = U().captureTarget(), layers = state.layers;
+      const tool = await G.WaffleLazy?.need?.(diff ? "WaffleGerberDiff" : "WaffleGerberViewer");
+      if (!state.panelOpen || !current() || layers !== state.layers) return;
+      const entries = layers.map(l => l.entry);
+      const {project, doc} = activeDocAndProject();
+      return tool?.open?.({project, doc, ...(diff ? {afterEntries: entries} : {files: entries})});
+    }
+    const footViewerBtn = kit.button("Inspect in Viewer…", {size: "sm", run: () => inspect(false)});
+    const footDiffBtn = kit.button("Visual Diff…", {size: "sm", run: () => inspect(true)});
 
     const panel = kit.panel({
       title: "Gerber Overlay",
@@ -545,15 +550,18 @@ globalThis.WaffleGerberOverlay = (() => {
   }
 
   async function open(options = {}) {
+    const current = beginLoad();
     await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleFabOutputs", "WaffleUIKit"]);
+    if (!current()) return;
     if (options.project) state.project = options.project;
     if (options.doc) state.doc = options.doc;
     ensureHook();
     if (options.entries?.length) setEntries(options.entries);
-    else if (options.files?.length) await loadRawFiles(options.files);
+    else if (options.files?.length) await loadRawFiles(options.files, current);
     else if (options.fromPcb || (!state.layers.length && activeDocAndProject().doc)) {
-      await loadFromPCB();
+      await loadFromPCB(current);
     }
+    if (!current()) return;
     if (options.blend) state.blend = options.blend;
     if (options.originMode) state.originMode = options.originMode;
     if (Number.isFinite(options.dx)) state.dx = options.dx;
@@ -578,7 +586,8 @@ globalThis.WaffleGerberOverlay = (() => {
       // Building the layers from the board takes a moment; say so, then say what was drawn.
       const host = hostRef || G.WaffleNavHost, hasBoard = !!activeDocAndProject().doc;
       if (hasBoard) host?.info?.("Loading Gerber overlay…");
-      return void open({ showPanel: true }).then(() => {
+      return void open({ showPanel: true }).then(opened => {
+        if (!opened) return;
         if (state.layers.length) host?.info?.("Gerber overlay: " + state.layers.length + " layers generated from this board.");
         else if (hasBoard) host?.info?.("This board has no Gerber layers to overlay.");
       }, error => host?.info?.("Gerber overlay failed: " + (error?.message || error)));
@@ -601,6 +610,7 @@ globalThis.WaffleGerberOverlay = (() => {
   }
 
   function resetForProjectSwitch() {
+    loadGen++;
     const wasActive = state.active;
     state.layers = [];
     state.active = false;

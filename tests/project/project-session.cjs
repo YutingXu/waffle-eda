@@ -24,7 +24,7 @@ require("../support/async-suite.cjs")(async () => {
   });
   ctx.globalThis = ctx;
   loadScript(ctx, "app/shared/encoding-crypto/uuid-v7.js"); // an eager script the page loads first
-  loadScript(ctx, "app/shell/workbench/project-session.js");
+  loadScript(ctx, "app/kernel/runtime/project-session.js");
   loadScript(ctx, "app/shell/project-io-staging/leave-project.js");
   loadScript(ctx, "app/kernel/transactions/undo-store.js");
 
@@ -253,6 +253,71 @@ require("../support/async-suite.cjs")(async () => {
     uClean.dispose();
     assert.equal(u1.root(), null);
     assert.equal(u2.root(), null);
+  }
+
+  // Async results belong to the exact source they read. A panel can remain open
+  // through edits while each computation within it watches the authored revision.
+  {
+    const s = PS.create({name: "Source"}, "d1");
+    let active = s.id, doc = "d1", authored = 1, folder = {};
+    const host = {project: () => s.project, activeProjectId: () => active, session: () => s,
+      folderProject: () => folder, currentId: () => doc, authoredRevision: () => authored};
+    const current = PS.capture(host), edit = PS.capture(host, {revision: true});
+    const view = PS.capture(host, {document: true});
+    doc = "d2";
+    assert.ok(!view() && current() && edit());
+    let board = {id: doc};
+    host.doc = () => board;
+    host.defs = () => new Map();
+    host.edit = fn => fn();
+    const fixed = PS.command(host), tab = PS.command(host, {document: false}), live = PS.command(host, {live: true});
+    host.revision = () => 42;
+    assert.equal(fixed.authoredRevision(), 1, "an incidental redraw does not advance the design");
+    assert.equal(PS.authoredRevision({revision() {return this.count;}, count:7}), 7, "a standalone editor can supply one counter");
+    assert.equal(fixed.edit(() => 42), 42);
+    const importTarget = PS.capture(host, {document: true});
+    assert.ok(importTarget());
+    board = {...board};
+    assert.ok(!importTarget() && current(), "an equal-ID document replacement invalidates the import target");
+    const refused = () => assert.fail("must not dispatch a stale edit");
+    assert.equal(fixed.edit(refused), false);
+    assert.equal(tab.edit(() => tab.doc), tab.doc);
+    assert.notEqual(tab.doc, board, "project tabs keep their original target across navigation");
+    assert.equal(live.edit(() => host.doc()), board, "a live tool can rebind after undo");
+    authored++;
+    assert.equal(fixed.authoredRevision(), 2, "commands read the live authored counter");
+    assert.ok(!edit() && current());
+    active = "another";
+    assert.ok(!current());
+    assert.equal(tab.edit(refused), false);
+    assert.equal(live.edit(refused), false);
+    active = s.id;
+    s.newProjectEpoch();
+    assert.ok(!current());
+    assert.equal(live.edit(refused), false);
+    const sameSession = PS.capture(host), otherTab = PS.command(host, {document: false});
+    s.project = {...s.project};
+    assert.equal(otherTab.edit(refused), false);
+    assert.ok(!sameSession());
+    const sameObject = PS.capture(host);
+    folder = {};
+    assert.ok(!sameObject());
+  }
+
+  // A switch can install a different draft in the same objects. Neither a
+  // fixed result nor an editor that follows Undo may write to the new draft.
+  {
+    const s = PS.create({revision: {id: "a", letter: "A"}}, "sheet"), sheet = {id: s.current};
+    const host = {project: () => s.project, activeProjectId: () => s.id, session: () => s,
+      doc: () => sheet, defs: () => ({}), edit: () => { throw Error("unexpected edit"); }};
+    const manage = PS.capture(host, {draft: false}), held = PS.holdDraft(host);
+    const commands = [{}, {live:true}, {document:false}].map(options => PS.command(host, options));
+    s.project.revision.letter = "AA";
+    assert.ok(commands.every(c => c.isCurrent()));
+    s.project.revision = {id:"b", letter:"AA"};
+    assert.equal(held(), null);
+    assert.ok(manage(), "the revisions manager follows its project");
+    for (const c of commands) assert.equal(c.edit(), false);
   }
 
   // 6. A command that waits on the person holds its project (WaffleProjectSession.hold): the session while it holds

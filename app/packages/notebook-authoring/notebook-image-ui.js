@@ -7,8 +7,9 @@ globalThis.WaffleNotebookImageUI = (() => {
   const fromName=name=>({heic:"image/heic",heif:"image/heic",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",svg:"image/svg+xml",pdf:"application/pdf"})[name?.split(".").pop().toLowerCase()];
   const element=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
   const nameOf=s=>String(s||"Image").split(/[\\/]/).pop().replace(/[\x00-\x1f]/g,"").slice(0,255)||"Image";
-  function current(host,doc,session) {
-    if(!session || session.readOnly || session.canEdit?.(doc.id)===false || host.folderProject()!==session || host.doc()!==doc || doc.kind!=="schematic")
+  // held: the WaffleProjectSession capture taken with doc, so a draft opened in the project's place is not doc's.
+  function current(host,doc,session,held) {
+    if(!session || session.readOnly || session.canEdit?.(doc.id)===false || host.folderProject()!==session || host.doc()!==doc || !held() || doc.kind!=="schematic")
       throw Error("Choose an editable schematic in a folder project.");
   }
   // A number field with its unit inside (docs/ui-library.md › Property rows); returns the input, its box as .box.
@@ -170,9 +171,9 @@ globalThis.WaffleNotebookImageUI = (() => {
     return result;
   }
   async function pickCellImage(host,signal,place) {
-    const doc=host.doc(),session=host.folderProject?.();
+    const doc=host.doc(),session=host.folderProject?.(),held=G.WaffleProjectSession.capture(host,{document:true});
     let staged,placed=false;
-    const check=()=>{if(signal?.aborted)throw new DOMException("Cancelled","AbortError");current(host,doc,session);};
+    const check=()=>{if(signal?.aborted)throw new DOMException("Cancelled","AbortError");current(host,doc,session,held);};
     try {
       check();staged=await chooseAsset(doc,session,null,"image",null,check);
       if(!staged)return false;
@@ -184,14 +185,14 @@ globalThis.WaffleNotebookImageUI = (() => {
     } finally {if(staged&&!placed)await session.releaseAsset?.({assetToken:staged.assetToken});}
   }
   async function insertIntoSheet({host=G.WaffleNavHost,point,file,camera=false,source,dropToken,signal,approved,beforeCommit,clipSelection}={}) {
-    const doc=host.doc(),session=host.folderProject?.(),temps=[],operation=new AbortController();
+    const doc=host.doc(),session=host.folderProject?.(),held=G.WaffleProjectSession.capture(host,{document:true}),temps=[],operation=new AbortController();
     const cancel=()=>operation.abort(),originalSignal=signal;
     const watch=()=>{if(host.doc()!==doc||host.folderProject?.()!==session)cancel();};
     const stopDoc=host.on?.("document",watch),stopProject=host.on?.("replace",cancel);
     originalSignal?.addEventListener("abort",cancel,{once:true});
     if(originalSignal?.aborted)cancel();
     signal=operation.signal;
-    function check(){if(signal.aborted)throw new DOMException("Cancelled","AbortError");current(host,doc,session);}
+    function check(){if(signal.aborted)throw new DOMException("Cancelled","AbortError");current(host,doc,session,held);}
     try {
       check();const picked=await chooseAsset(doc,session,file,source||(camera?"camera":"all"),dropToken,check,approved);
       if(!picked)return false;
@@ -227,15 +228,19 @@ globalThis.WaffleNotebookImageUI = (() => {
       temps.length=0;host.select?.([row.id],row.id);
       if(G.WaffleLabs?.butterEnabled("visualHistory") && (source==="clipboard" || source==="paste")){
         const provided=new Map([[picked.assetRef.sha256,read.bytes]]);
-        G.WaffleLazy?.need("WaffleClipHistory").then(history=>history.recordImage(row,doc,provided),()=>{});
+        G.WaffleLazy?.need("WaffleClipHistory").then(history=>{
+          if(host.folderProject()===session)history.recordImage(row,doc,provided);
+        },()=>{});
       }
       if(meta.omitted)host.info?.("Placed the supported SVG graphics. Unsupported elements were omitted.");
       return row;
     } finally {stopDoc?.();stopProject?.();originalSignal?.removeEventListener("abort",cancel);for(const t of temps)await Promise.resolve(session.releaseAsset?.({assetToken:t.assetToken})).catch(()=>{});}
   }
   async function editOnSheet(row,host=G.WaffleNavHost) {
-    const doc=host.doc(),session=host.folderProject?.();current(host,doc,session);
+    const doc=host.doc(),session=host.folderProject?.(),held=G.WaffleProjectSession.capture(host,{document:true});current(host,doc,session,held);
     const K=await G.WaffleLazy.need("WaffleUIKit");
+    current(host,doc,session,held);
+    if(!doc.items.includes(row))return false;
     const original=Images.marksFor(doc,row.id),marks=JSON.parse(JSON.stringify(original));
     const caption=K.field({value:row.caption??"",label:"Caption"}),alt=K.field({value:row.alt??"",label:"Alt text"}),angle=number(K,"Rotation",row.angle||0,"°");
     angle.step="any";caption.maxLength=alt.maxLength=4096;
@@ -252,8 +257,12 @@ globalThis.WaffleNotebookImageUI = (() => {
     const source=row.clip&&{label:"Open source page "+row.clip.page,role:"utility",run:async()=>{
       try {
         const src=await session.readAsset({ownerId:doc.id,assetRef:row.clip.source,purpose:"source-page"});
+        if(!f.d.open)return false;
+        current(host,doc,session,held);
         if(G.WafflePrefs?.get("butter.datasheets")===true){
           const reader=await G.WaffleLazy.need("WaffleDatasheetReader");
+          if(!f.d.open)return false;
+          current(host,doc,session,held);
           f.d.close();
           await reader.openSourceClip({source:{...row.clip.source},name:row.clip.name,page:row.clip.page,region:row.clip.region?.slice(),bytes:new Uint8Array(src.bytes)});
           return;
@@ -265,7 +274,7 @@ globalThis.WaffleNotebookImageUI = (() => {
     }};
     const f=open(K,{title:"Edit image",body,actions:[...(source?[source]:[]),{label:"Cancel",role:"dismiss"},{label:"Save image",role:"primary",run:()=>{
       try {
-        current(host,doc,session);
+        current(host,doc,session,held);
         if(!doc.items.includes(row))throw Error("This image has changed.");
         const crop=region.region(),rotation=Number(angle.value);if(!Images.regionOK(crop)||!Number.isFinite(rotation))throw Error("Enter a rotation and a nonempty crop.");
         host.edit(()=>{

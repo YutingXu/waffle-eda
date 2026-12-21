@@ -2,6 +2,7 @@
 
 // Opening a design is explicit. Its parser, project-file resolver and progress control
 // load on that request, before the editor checkpoints or adopts the result.
+if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 globalThis.WaffleDesignReader = (() => {
   function progress(options = {}, bar) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -171,8 +172,10 @@ globalThis.WaffleDesignReader = (() => {
   }
 
   async function planOpen(files, options, work, host, context) {
-    const current = host.project(), revision = host.revision(), designOpen = opensDesign(files);
-    const unchanged = () => current === host.project() && revision === host.revision();
+    const current = host.project(), designOpen = opensDesign(files);
+    const unchanged = WaffleProjectSession.capture(host, {revision:true});
+    // The file type (and whether it targets a board) may only be known after translation.
+    const documentCurrent = options.documentCurrent || WaffleProjectSession.capture(host, {document:true, revision:true});
     const inspected = new Set();
     await verifySelection(files,work,inspected);
     if (!host.isStarter() && designOpen && !globalThis.WaffleHost && !options.into) {
@@ -186,25 +189,26 @@ globalThis.WaffleDesignReader = (() => {
       const portable = input.specialized === "waffle-library";
       const service = await WaffleLazy.need(portable ? "WaffleLibrary" : "WaffleNetlist");
       work.check();
-      if (!unchanged()) throw Error("The project changed. Open the file again.");
+      if (portable ? !unchanged() : !documentCurrent()) throw Error("The project changed. Open the file again.");
       return {handled: !!(await (portable ? service.openPortableFiles(input.input) : service.importFiles(input.input)))};
     }
     const id = input.report.translator;
     if (input.provenance.mechanical || id === "dxf") {
+      const service = await WaffleLazy.need(id === "dxf" ? ["WaffleBoardShapeUI","WaffleDXF","WaffleMessages"] : "WaffleMCADPanel");
+      work.check();
+      if (!documentCurrent()) throw Error("The project or document changed. Open the mechanical file again.");
       if (id === "dxf") {
-        await WaffleLazy.need(["WaffleBoardShapeUI","WaffleDXF","WaffleMessages"]);
-        if (!unchanged()) throw Error("The project changed. Open the outline again.");
-        const board = Waffle.preferredDocument(current, "pcb", host.currentId());
+        const board = Waffle.currentBoard(current, host.currentId());
         if (!board) throw Error("Open a PCB document to import the board outline.");
         if (host.currentId() !== board.id) host.selectDocument(board.id);
-        return {handled: !!(await WaffleBoardShapeUI.open(context(), {tab:"import", dxfTranslation:input}))};
+        return {handled: !!(await WaffleBoardShapeUI.open(context("import-dxf", true), {tab:"import", dxfTranslation:input}))};
       }
-      const mcad = await WaffleLazy.need("WaffleMCADPanel");
-      if (!unchanged()) throw Error("The project changed. Open the mechanical file again.");
-      return {handled: !!(await mcad.adoptTranslation(input, input.files))};
+      return {handled: !!(await service.adoptTranslation(input, input.files))};
     }
+    const additive = options.into || !input.model.documents.length;
+    if (additive && !documentCurrent()) throw Error("The project changed. Open the files again.");
     const folder = host.folderProject?.();
-    if (folder && (options.into || !input.model.documents.length)) {
+    if (folder && additive) {
       await host.requireProjectClosure({purpose:options.into ? "import" : "library-import",signal:work.signal});
       if (options.into && input.model.documents.length) await folder.ensureImportReports?.();
       work.check();

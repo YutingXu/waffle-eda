@@ -1,0 +1,135 @@
+"use strict";
+// Exercise the real panel and STEP dialog handlers with delayed translation, saves and animation.
+const assert = require("node:assert/strict");
+const {open} = require("../support/declared-edits.cjs");
+
+async function ownership(browser) {
+  const page = await open(browser);
+  try {
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleMCADPanel", "WaffleUIKit"]);
+      const left = structuredClone(WaffleNavHost.project()), right = structuredClone(left);
+      const board = p => p.documents[1], actions = {}, events = {}, files = [], messages = [];
+      let active = left, revision = 0, index = 1, translate, save, finish, dialog, reports = 0;
+      const host = {project: () => active, doc: () => active.documents[index], revision: () => revision,
+        activeProjectId: () => active === left ? "a" : "b", currentId: () => active.documents[index].id,
+        selectDocument: id => { index = active.documents.findIndex(d => d.id === id); },
+        showImportReport: () => reports++,
+        edit: fn => { fn(); revision++; }, info: text => messages.push(text),
+        exportFile: async name => { files.push(name); return save ? save() : true; },
+        registerAction: (id, fn) => actions[id] = fn, on: (id, fn) => events[id] = fn};
+      WaffleMCADPanel.attach(host);
+      const lazy = WaffleLazy;
+      globalThis.WaffleLazy = {...lazy, need: async name => name === "WaffleTranslatorClient" ?
+        {export: (...args) => translate(...args), import: (...args) => translate(...args)} : lazy.need(name)};
+      const check = (ok, label) => { if (!ok) throw Error(label); };
+      const result = {files: [{name:"board.emn", text:"A"}, {name:"board.emp", text:"B"}],
+        details: {stats:{parts:1, holes:1, keepouts:0, changed:1}, notes:[], problems:[], baseline:{seq:2, objects:{}}}};
+      const proposal = {id:"p1", status:"pending", kind:"place", key:"br", label:"Move R1", source:"idx",
+        after:{x:11,y:10,side:"Top",angle:0}};
+      for (const project of [left, right]) WaffleMCAD.store(board(project)).inbox =
+        [structuredClone(proposal), {id:"p2", ident:{number:"2"}, status:"accepted"}];
+      const baseline = WaffleMCAD.store(board(left)).baseline = {seq:1, objects:{}};
+
+      // Both boards have proposal p1. Complete the animation only after switching.
+      globalThis.WaffleMotion = {enabled: () => true, duration: () => 100, animate: o => { finish = o.done; }};
+      WaffleMCADPanel.toggle(true);
+      const click = label => [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === label).click();
+      click("Accept");
+      active = right;
+      finish();
+      click("Reject All");
+      check(WaffleMCAD.pending(board(right)).length === 1 && revision === 0, "stale row changed the second board");
+      active = left;
+      click("Accept"); finish();
+      check(board(left).items.find(i => i.id === "br").x === 11 && revision === 1, "fresh row was not applied");
+      index = 0; events.document();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      check(index === 0, "delayed paint switched back to a layout");
+      index = 1;
+      globalThis.WaffleShell = {dialog: spec => { dialog = spec; }};
+
+      const deferred = () => { let release; const wait = new Promise(resolve => { release = resolve; }); return {wait, release}; };
+      async function duringTranslation(run, change, response = result) {
+        const started = deferred(), gate = deferred();
+        translate = () => { started.release(); return gate.wait; };
+        const pending = Promise.resolve(run());
+        await Promise.race([started.wait, pending.then(() => { throw Error("Action completed without translation"); })]);
+        change();
+        gate.release(response);
+        await pending;
+      }
+      for (const id of ["export-idx-baseline","export-idx-changes","export-idx-response","export-idf"]) {
+        await duringTranslation(actions[id], () => { active = right; });
+        active = left;
+      }
+      const original = board(left);
+      await duringTranslation(actions["export-idx-baseline"], () => { left.documents[1] = structuredClone(original); });
+      left.documents[1] = original;
+      check(!files.length && revision === 1, "stale translation was saved");
+      // The no-baseline notice offers another command. Its button belongs to the original board.
+      active = right;
+      await actions["export-idx-changes"]();
+      active = left;
+      let translated = false;
+      translate = () => { translated = true; return result; };
+      dialog.actions.find(a => a.role === "primary").run({close() {}});
+      await Promise.resolve();
+      check(!translated, "old notice started another board's baseline");
+      translate = () => result;
+      save = () => { baseline.objects.br = "concurrent"; revision++; return true; };
+      await actions["export-idx-changes"]();
+      check(board(left).mcad.baseline === baseline && revision === 2, "save overwrote an in-place baseline edit");
+      save = null;
+      await actions["export-idx-baseline"]();
+      check(board(left).mcad.baseline.seq === 2 && revision === 3, "fresh baseline was not recorded");
+      messages.length = files.length = 0;
+      save = () => { active = right; return true; };
+      await actions["export-idf"]();
+      check(files.join() === "board.emn,board.emp" && !messages.length, "IDF pair split or message leaked");
+      save = null;
+      active = left;
+
+      const file = {name:"from.idx", size:1, text: async () => "x"};
+      globalThis.WaffleIO = {...WaffleIO, pickFile: async () => file};
+      const imported = {report:{translator:"idx"}, provenance:{files:[file], mechanical:{design:{source:"idx", kind:"changes", parts:[]}}}};
+      for (const id of ["import-idx","import-step-outline","import-enclosure"]) {
+        await duringTranslation(actions[id], () => { active = right; active = left; revision++; }, imported);
+        check(!reports && !board(left).mcad.received, "late import changed the returned board");
+      }
+      translate = () => imported;
+      await actions["import-idx"]();
+      check(reports === 1 && board(left).mcad.received.length === 1, "fresh import failed");
+      host.lastInfo = () => "locked";
+      host.edit = () => false;
+      await actions["import-idx"]();
+      check(reports === 1 && messages.at(-1) === "locked", "rejected import published a report");
+
+      let authored = 0;
+      async function step(authoredRevision) {
+        await WaffleSTEP.open({project:active, doc:host.doc(), revision:host.revision, authoredRevision,
+          exportFile:host.exportFile, info:host.info, isCurrent:WaffleProjectSession.capture(host,{document:true})});
+        return dialog.actions.find(a => a.role === "primary").run({update() {}}, new AbortController().signal);
+      }
+      files.length = 0;
+      left.variants = [{id:"lean",name:"Lean",parts:{}}]; left.activeVariant = "lean";
+      await duringTranslation(step, () => { active = right; });
+      await duringTranslation(step, () => { revision++; });
+      const editorStep = () => step(() => authored);
+      await duringTranslation(editorStep, () => { revision++; authored++; });
+      check(!files.length, "stale STEP export");
+      await duringTranslation(editorStep, () => { revision++; });
+      check(files.length === 1, "background repour cancelled STEP export");
+      files.length = 0;
+      let options;
+      translate = (id,p,o) => { options = o; return result; };
+      await step();
+      check(files.length === 1 && options.variant == null, "STEP carried a variant to a different project");
+    });
+    assert.deepEqual(page.declaredErrors, []);
+    console.log("PASS MCAD ownership across repeated board IDs, edits and delayed callbacks");
+  } finally { await page.close(); }
+}
+if (require.main === module)
+  require("../support/standalone-chromium.cjs")(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}, ownership, error => { console.error(error); process.exitCode = 1; });
+module.exports = ownership;

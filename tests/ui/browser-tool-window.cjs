@@ -29,7 +29,7 @@ async function testToolWindow(browser) {
       window.__toolClicks = 0;
       window.__toolSelectValues = [];
       const K = await WaffleLazy.need("WaffleUIKit");
-      const handle = await WaffleShell.openTool({
+      const handle = await WaffleShell.openTool({isCurrent: () => true,
         id: "tearoff-test-tool",
         title: "Tearoff Test",
         scope: "pcb",
@@ -241,7 +241,7 @@ async function testToolWindow(browser) {
       window.__openFeatures = [];
       const open = window.open;
       window.open = (...a) => { window.__openFeatures.push(a[2]); return open.apply(window, a); };
-      await WaffleShell.openTool({id: "geom-tool", title: "Geometry", scope: "pcb", defaultSize: {w: 520, h: 400}, minSize: {w: 300, h: 240},
+      await WaffleShell.openTool({isCurrent: () => true, id: "geom-tool", title: "Geometry", scope: "pcb", defaultSize: {w: 520, h: 400}, minSize: {w: 300, h: 240},
         build(ctx) { const d = ctx.doc().createElement("div"); d.textContent = "Geometry"; return d; }});
     });
     await frames(page, 3);
@@ -316,7 +316,7 @@ async function testToolWindow(browser) {
     await page.evaluate(async () => {
       await WaffleI18n.setLocale("en-XA");
       const K = await WaffleLazy.need("WaffleUIKit");
-      await WaffleShell.openTool({id: "locale-tool", title: "Locale", scope: "pcb",
+      await WaffleShell.openTool({isCurrent: () => true, id: "locale-tool", title: "Locale", scope: "pcb",
         build(ctx) { const d = ctx.doc().createElement("div"); d.append(K.button("Apply", {variant: "primary", doc: ctx.doc()})); return d; }});
     });
     const localeRoot = page.locator('[data-tool-surface="locale-tool"]');

@@ -267,7 +267,7 @@ globalThis.WaffleExtensions = (() => {
   const changed = new Set();  // repaint scheduling for the manager
   function record(manifest, origin, enabled) {
     return {id: manifest.id, manifest, origin, enabled, status: enabled ? "inactive" : "disabled", errors: [], logs: [], strikes: 0,
-      activation: null, core: null, statusItems: new Map(), panels: new Map(), menuItems: [], keymap: [], subs: new Set(), storage: null,
+      activation: null, core: null, statusItems: new Map(), panels: new Map(), menuItems: [], keymap: [], storage: null,
       perms: {}, modal: false, dialogs: new Set(), dismissals: [], rate: {at: 0, calls: 0, logs: 0}};
   }
   function recordOf(manifest, origin, enabled) { const e = record(manifest, origin, enabled); syncPerms(e); return e; }
@@ -557,7 +557,7 @@ globalThis.WaffleExtensions = (() => {
     for (const n of p.nets.values()) { try { n.ctrl?.abort(); } catch {} }
     p.nets.clear();
     for (const id of p.members) { const e = exts.get(id); if (e) { deactivateLocal(e); if (e.status === "active" || e.status === "activating") e.status = "inactive"; touch(e); } }
-    for (const set of p.subs.values()) set.off?.();
+    for (const off of p.subs.values()) off();
     p.members.clear(); p.subs.clear(); p.paused = 0; p.cpu = [];
     clearTimeout(p.idle); clearTimeout(p.watch);
     if (p.key.startsWith("script:")) pools.delete(p.key);
@@ -637,7 +637,7 @@ globalThis.WaffleExtensions = (() => {
     for (const p of live) {
       const e = exts.get(p.owner);
       if (!e || e.status !== "active" || p.requests.size || p.nets.size || Date.now() - p.lastUse < IDLE_STOP) continue;
-      if ([...p.subs].some(([name, set]) => !PANEL_EVENTS.has(name) && set.size) || e.statusItems.size || decorations.has(e.id) || externalRuns.has(e.id) || [...e.panels.values()].some(x => x.open)) continue;
+      if ([...p.subs.keys()].some(name => !PANEL_EVENTS.has(name)) || e.statusItems.size || decorations.has(e.id) || externalRuns.has(e.id) || [...e.panels.values()].some(x => x.open)) continue;
       log(e, "info", "Stopped after " + IDLE_STOP / 60000 + " idle minutes; it starts again when needed.");
       deactivate(e.id);
     }
@@ -838,7 +838,7 @@ globalThis.WaffleExtensions = (() => {
       storage: e ? storageOf(e) : extra.storage,
       settings: () => (e ? settingsOf(e) : {}),
       dispatch: (cmd, args) => {
-        const target = registry?.commands.get(String(cmd)), owner = target ? target.owner : [...exts.values()].find(x => (x.manifest.activationEvents || []).includes("onCommand:" + cmd))?.id;
+        const owner = registry?.commands.get(String(cmd))?.owner ?? activationOwner(cmd)?.id;
         if (typeof cmd === "string" && !cmd.startsWith("waffle.") && !cmd.startsWith("atrium.") && owner !== id) throw Error("Extensions can only run their own commands (" + cmd + " belongs to " + (owner || "no extension") + ").");
         return execute(cmd, ...args);
       },
@@ -847,6 +847,7 @@ globalThis.WaffleExtensions = (() => {
       assets: e ? path => readAsset(e, path) : undefined,
       external: e ? externalFor(e) : undefined,
       alive: () => contexts.get(id)?.core === core && (!e || e.enabled && exts.get(id) === e) && !safeMode(),
+      commandCurrent: extra.current,
       target: writeTarget, editEpoch: () => e?.editEpoch || 0,
       group: extra.group, deadline: extra.deadline, trusted: extra.trusted,
       log: (level, a) => onLog(id, level, a.join(" "))
@@ -962,33 +963,67 @@ globalThis.WaffleExtensions = (() => {
   const PANEL_EVENTS = new Set(["panelShown", "panelHidden"]);
   const OWN_EVENTS = [...PANEL_EVENTS, "settingsChanged"];
   const panelEvent = (e, name, id) => registry.emit(name, {id, owner:e.id});
-  function eventAllowed(id, name, payload) {
-    const c = contexts.get(id);
-    if (!c) return false;
+  function eventAllowed(c, name, payload) {
+    const id = c.pool.owner;
     if (PANEL_EVENTS.has(name)) return payload?.owner === id;
     if (name === "settingsChanged") return payload?.extension === id;
     return c.perms?.["read:project"] === true;
   }
+  // A listener can be the first use of an extension in another draft.
+  function deliver(c, name, payload) {
+    const {pool, record} = c, id = pool.owner;
+    if (!pool.subs.has(name) || !eventAllowed(c, name, payload)) return;
+    // Events expose design data just like API reads. Scripts can finish
+    // after a switch, but their next edit must still see that switch.
+    if (c.core.commandCurrent?.() !== false || !record) {
+      pool.post({t: "event", name, payload:PANEL_EVENTS.has(name) ? {id:payload.id} : payload, exts:[id]});
+      return;
+    }
+    if (!c.pending) {
+      c.pending = new Map();
+      Promise.resolve(record.activation).then(() => {
+        if (contexts.get(id) === c && record.status === "active") return activate(id, "onEvent:" + name);
+      }).catch(() => {}); // silent: cancelled (activation failure is logged by activate)
+    }
+    queueEvent(c, name, payload);
+  }
+  function queueEvent(c, name, payload) {
+    c.pending.set(name, {payload, current:projectGuard(), epoch:c.record.editEpoch});
+  }
   function subscribe(id, name) {
     const c = contexts.get(id);
-    if (!c) return;
-    const p = c.pool;
-    let set = p.subs.get(name);
-    if (!set) {
-      p.subs.set(name, set = new Set());
-      set.off = registry.on(name, payload => {
-        if (!p.worker || p.subs.get(name) !== set) return;
-        const to = [...set].filter(x => eventAllowed(x, name, payload));
-        if (to.length) p.post({t: "event", name, payload:PANEL_EVENTS.has(name) ? {id:payload.id} : payload, exts: to});
-      });
-    }
-    set.add(id);
+    if (!c || c.pool.subs.has(name)) return;
+    const off = registry.on(name, payload => {
+      if (c.pool.subs.get(name) === off) deliver(c, name, payload);
+      else if (c.pending) {
+        if (c.pool.subs.has(name)) c.pending.delete(name);
+        else if (eventAllowed(c, name, payload)) queueEvent(c, name, payload);
+      }
+    });
+    c.pool.subs.set(name, off);
+  }
+  // During a restart keep just the latest event per former subscription. The
+  // replacement must subscribe for itself before it can receive anything.
+  function restartBindings(prior) {
+    const {pool, record} = prior, listeners = pool.subs;
+    // Remember runtime command ownership only until the new worker registers.
+    record.restartingCommands = new Set();
+    prior.pending ??= new Map();
+    pool.subs = new Map();
+    return () => {
+      delete record.restartingCommands;
+      for (const off of listeners.values()) off();
+      const c = contexts.get(record.id);
+      if (c?.record !== record || record.status !== "active") return;
+      for (const [name, event] of prior.pending) {
+        if (event.current() && event.epoch === record.editEpoch) deliver(c, name, event.payload);
+      }
+    };
   }
   function unsubscribe(id, names) {
-    for (const p of pools.values()) for (const [name, set] of p.subs) {
+    for (const p of pools.values()) if (p.owner === id) for (const [name, off] of p.subs) {
       if (names && !names(name)) continue;
-      set.delete(id);
-      if (!set.size) { set.off?.(); p.subs.delete(name); }
+      off(); p.subs.delete(name);
     }
   }
 
@@ -1260,10 +1295,19 @@ globalThis.WaffleExtensions = (() => {
         if (!notebookRuntime?.isReady(e)) throw Error("Notebook extension unavailable.");
         return activate(id,reason);
       });
-    if (e.status === "active") return Promise.resolve();
     if (e.activation) return e.activation;
+    let resume;
+    if (e.status === "active") {
+      const prior = contexts.get(id);
+      if (prior?.core.commandCurrent?.() !== false) return Promise.resolve();
+      resume = restartBindings(prior);
+      stop(prior.pool, "The working project changed.", "cancelled");
+    }
     e.status = "activating"; touch(e);
     const epoch = activationEpoch;
+    // All commands, timers and subscriptions in a worker share one API. An
+    // edit can arrive after the command that scheduled it has returned.
+    const current = e.manifest.permissions?.some(p => p === "write:edits" || p === "propose:edits") ? projectGuard() : null;
     const canStart = () => epoch === activationEpoch && e.enabled && exts.get(id) === e && !safeMode();
     const checkEnabled = () => {
       if (!canStart()) throw Error(e.manifest.name + " was stopped before it could start.");
@@ -1278,7 +1322,8 @@ globalThis.WaffleExtensions = (() => {
       p = poolFor(e);
       await start(p);
       checkEnabled();
-      contexts.set(e.id, {record: e, core: makeCore(e.id, e.perms), pool: p, rate: e.rate, perms: e.perms});
+      const core = makeCore(e.id, e.perms, {current});
+      contexts.set(e.id, {record: e, core, pool: p, rate: e.rate, perms: e.perms});
       p.members.add(e.id); clearTimeout(p.idle); sweep();
       const main = norm(e.manifest.main);
       await request(p, {t: "activate", ext: {id: e.id}, source: files[main], main,
@@ -1290,12 +1335,15 @@ globalThis.WaffleExtensions = (() => {
       log(e, "error", "Activation failed: " + err.message);
       contexts.delete(e.id); if (p) { p.members.delete(e.id); scheduleIdle(p); }
       throw err;
-    }).finally(() => { e.activation = null; });
+    }).finally(() => { e.activation = null; resume?.(); });
     return e.activation;
   }
   function deactivateLocal(e) {
     contexts.delete(e.id);
-    for (const [cmd, c] of [...registry.commands]) if (c.owner === e.id && !c.contributed) registry.commands.delete(cmd);
+    for (const [cmd, c] of [...registry.commands]) if (c.owner === e.id && !c.contributed) {
+      e.restartingCommands?.add(cmd);
+      registry.commands.delete(cmd);
+    }
     unsubscribe(e.id);
     clearDecorations(e.id); cancelExternal(e.id);
     for (const d of [...e.dialogs]) { try { d.close(); } catch {} }
@@ -1340,17 +1388,35 @@ globalThis.WaffleExtensions = (() => {
     if (!expr) return true;
     return String(expr).split("&&").every(term => { const t = term.trim(), neg = t.startsWith("!"), k = t.replace(/^!/, "").trim(); return !!ctx[k] !== neg; });
   }
+  // The project, its draft and (from the editor's own capture) its session. A host that cannot say more is captured
+  // by the kernel from what it does say.
+  function projectGuard() {
+    return host.capture?.() ?? globalThis.WaffleProjectSession.capture(host);
+  }
+  function activationOwner(id) {
+    let declared;
+    for (const e of exts.values()) if (e.enabled) {
+      if (e.restartingCommands?.has(id)) return e;
+      if (!declared && e.manifest.activationEvents?.includes("onCommand:" + id)) declared = e;
+    }
+    return declared;
+  }
   async function execute(id, ...args) {
     if (typeof id !== "string") throw Error("Command id expected.");
     // Commands reachable from extension-described UI: only built-in view commands.
     if (id.startsWith("waffle.") || id.startsWith("atrium.")) return makeCore("waffle", {"ui:command": true}).call("commands.execute", [id, args], false);
+    const current = projectGuard(), documentId = host.documentId();
+    const check = () => {
+      if (!current() || host.documentId() !== documentId) throw Error("The project or document changed while opening the command.");
+    };
     let c = registry?.commands.get(id);
     if (!c) {
-      const owner = [...exts.values()].find(e => e.enabled && (e.manifest.activationEvents || []).includes("onCommand:" + id));
+      const owner = activationOwner(id);
       if (!owner) throw Error("Unknown command " + id + ".");
       await activate(owner.id, "onCommand:" + id);
+      check();
       c = registry.commands.get(id);
-      if (!c) throw Error(owner.manifest.name + " did not register " + id + ".");
+      if (c?.owner !== owner.id) throw Error(owner.manifest.name + " did not register " + id + ".");
     }
     if (c.when && !when(c.when)) { host?.info?.(c.title + " is not available here."); return undefined; }
     // Old scripts and the extension manager use the same editor view as Tools and Panels.
@@ -1361,11 +1427,14 @@ globalThis.WaffleExtensions = (() => {
     const e = exts.get(c.owner);
     if (e && notebookCommand(e.manifest.contributes,id)) {
       await admitNotebook(e);
+      check();
       if (!notebookRuntime?.isReady(e)) throw Error("Notebook extension unavailable.");
     }
     if (c.handler) return c.handler(...args);
     if (!e) throw Error("Unknown command " + id + ".");
-    if (e.status !== "active") await activate(e.id, "onCommand:" + id);
+    if (e.activation) { await e.activation; check(); }
+    await activate(e.id, "onCommand:" + id);
+    check();
     const ctx = contexts.get(e.id);
     try { return await request(ctx.pool, {t: "invoke", ext: e.id, command: id, args}, timeoutOf(e), e.id); }
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
@@ -1785,6 +1854,7 @@ globalThis.WaffleExtensions = (() => {
   // A reopen waits for the close before it (one tool id), and a close that belongs to an older tool changes nothing.
   function openPanelTool(e, panel) {
     const tool = panel.tool = Promise.resolve(panel.closing).then(() => globalThis.WaffleShell?.openTool({id: "ext:" + e.id + ":" + panel.id, title: panel.title,
+      isCurrent: globalThis.WaffleProjectSession.command(globalThis.WaffleNavHost, {live: true}).isCurrent,
       defaultHost: "float", preferredDockArea: "right", defaultSize: {w: 560, h: 300}, build: () => panel.body,
       onClose: () => { if (panel.tool !== tool) return; panel.tool = null; if (panel.open) ui.show(e, panel.id, false); }}));
     tool.then(() => { if (panel.wantFocus) focusPanel(panel); }, err => host?.info?.(err.message));
@@ -2482,10 +2552,15 @@ globalThis.WaffleExtensions = (() => {
     if (![...exts.values()].some(x => x.status === "blocked")) ui.status(scriptRecord("waffle.project-trust"), "trust", null);
   }
   async function addToProject(id) {
-    const e = exts.get(id), files = e && await code.get(id);
+    const current = projectGuard(), e = exts.get(id), files = e && await code.get(id);
+    if (!current()) throw Error("The project changed while loading the extension.");
+    if (exts.get(id) !== e) throw Error("The installed extension changed. Try again.");
     if (!files) throw Error("Install the extension first.");
     const bundle = {manifest: e.manifest, files: Object.fromEntries(Object.entries(files).filter(([k]) => k !== "waffle-extension.json"))};
-    host.edit(() => { const p = host.project(); p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]); }, undefined, [{fields: ["extensions"]}]);
+    Waffle.editOrThrow(host, () => {
+      const p = host.project();
+      p.extensions = (p.extensions || []).filter(x => x?.manifest?.id !== id).concat([bundle]);
+    }, undefined, [{fields: ["extensions"]}]);
     const set = trustSet(); set.add(id + "@" + bundleDigest(bundle.manifest, bundle.files)); ls.set(TRUST, [...set]);
     host.info?.(e.manifest.name + " is now saved with the project.");
   }
@@ -2519,13 +2594,15 @@ globalThis.WaffleExtensions = (() => {
       });
     }
     if (!registry.has(name)) return;
-    // Coalesce bursts (a drag can change selection many times in one task).
-    if (queued.has(name)) { queued.set(name, payload); return; }
-    queued.set(name, payload);
+    // Coalesce drag events without reading the selection until delivery.
+    // A supplied payload already belongs to the draft that produced it.
+    const pending = queued.has(name);
+    queued.set(name, payload === undefined ? undefined : {payload, current:projectGuard()});
+    if (pending) return;
     Promise.resolve().then(() => {
-      let p = queued.get(name); queued.delete(name);
-      if (p === undefined) p = defaultPayload(name);
-      registry.emit(name, p);
+      const event = queued.get(name); queued.delete(name);
+      if (!event) registry.emit(name, defaultPayload(name));
+      else if (event.current()) registry.emit(name, event.payload);
     });
   }
   // Menu entries with a `when` clause are disabled, Active Bar buttons hidden, when it is false.

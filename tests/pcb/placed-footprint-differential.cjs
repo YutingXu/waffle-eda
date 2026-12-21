@@ -14,7 +14,7 @@ const af = require("../support/app-source-paths.cjs").appFile;
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance",
   "zip", "vectorize", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "viastack",
   "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "variants", "zipjs-deflate", "odb-eda", "erc", "export-easyeda-pro",
-  "export-easyeda-standard", "connectivity", "bom", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "altium-export", "export-eagle", "export-easyeda", "sexpr", "import-eagle", "import-easyeda",
+  "export-easyeda-standard", "connectivity", "bom", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "altium-export", "export-eagle", "export-easyeda", "sexpr", "import-eagle", "import-easyeda-log", "import-easyeda",
   "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad", "arrange",
   "router", "bus-route", "route-suggest", "dfa", "design-query-geometry", "diagnostics", "drc-pours"]) require(af(f + ".js"));
 

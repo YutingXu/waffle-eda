@@ -165,7 +165,7 @@ globalThis.WaffleStress = (() => {
         for (const p of nets.get(e.pins.get(String(pin.number))) || []) if (p.part === e && p.number === String(pin.number)) p.name = pin.name;
       }
     } else {
-      const board = (project.documents || []).find(d => d.kind === "pcb");
+      const board = A.boardSelection(project, {}).board;
       if (board) {
         notes.push("No schematic: nets come from the board's pad nets.");
         for (const i of board.items) if (i.kind === "part") { const e = entryOf(i, board); for (const [num, net] of Object.entries(i.pinNets || {})) if (net) { e.pins.set(num, net); addPin(net, e, num, ""); } }

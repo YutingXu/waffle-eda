@@ -1,6 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");
+require("../../app/kernel/runtime/project-session.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/bom/bom-ui.js");
 const A=Waffle,B=WaffleBOM;
 
 // The displayed view must give the same answers before, during and after idle indexing.
@@ -128,6 +129,25 @@ p2.documents[1].items.find(i=>i.ref==="J1").def="fp-alt";
 p2.documents[1].items.push({...A.clone(p2.documents[1].items.find(i=>i.ref==="C1")),id:"b-C9",ref:"C9",link:"link-C9"});
 assert.deepEqual(B.collect(p2).mismatches.map(m=>[m.ref,m.kind,m.schematic,m.board]),
   [["C9","board-only","","10 nF"],["J1","footprint","PinHeader_1×03_2.54mm","Conn_Alt"],["R2","comment","220 Ω","100 Ω"]]);
+// Omission takes the kernel's first board, empty or not (Waffle.boardSelection). Explicit selectors never redirect to it.
+{
+  const q = WaffleParts.example(), [sheet, populated] = q.documents, empty = A.sheet("pcb", populated.id);
+  q.documents.unshift(empty);
+  const collect = board => B.collect(q, {source:"pcb", board});
+  assert.equal(collect().board.id, empty.id);
+  assert.equal(collect(populated.id).board.id, populated.id, "an ID beats a matching name");
+  assert.equal(collect(empty.id).parts.length, 0);
+  assert.throws(() => collect("removed"), /has no board/);
+  empty.name = sheet.id;
+  assert.throws(() => collect(sheet.id), /has no board/, "wrong-kind IDs are not names");
+  empty.name = "Control";
+  assert.equal(collect("CONTROL").board.id, empty.id);
+  populated.name = "control";
+  assert.equal(collect("control").board.id, populated.id, "exact spelling wins");
+  assert.throws(() => collect("CONTROL"), /ambiguous/i);
+  populated.name = empty.name;
+  assert.throws(() => collect("Control"), /ambiguous/i);
+}
 // A second board implementing its own sheet: each board is compared with the sheets it implements
 // (board.sync.scope, Waffle.boardSheets), so neither lists the other's parts as schematic-only.
 {
@@ -386,6 +406,36 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   declared(q,()=>B.saveView(q,{name:"Purchasing",columns:["designator"]}),{hint:VIEWS,label:"save over a BOM view"});
   declared(q,()=>B.deleteView(q,"Purchasing"),{hint:VIEWS,label:"delete a BOM view"});
 }
+// Saved views hold IDs. A removed ID refuses, as an output pinned to it does, even when it matches a variant's name.
+{
+  require("../../app/packages/editor-tools/variants.js");
+  require("../../mcp/headless.js");
+  const q = WaffleParts.example(), u1 = q.documents[0].items.find(i => i.ref === "U1");
+  q.variants = [{id:"one", name:"Lite", parts:{[u1.link]:{fitted:false}}}, {id:"two", name:"Pro"}];
+  q.activeVariant = "two";
+  B.saveView(q, {name:"Removed", variant:"Lite"});
+  B.saveView(q, {name:"Pinned", variant:"one"});
+  B.saveView(q, {name:"Base", variant:""});
+  const call = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body).split("\n", 1)[0]);
+  function check(project) {
+    const before = JSON.stringify(project);
+    assert.equal(call("load", {}, before).name, project.name);
+    const message = "There is no assembly variant called Lite. Variants: Lite, Pro.";
+    assert.throws(() => B.report(project, {view:"Removed"}), {message});
+    assert.throws(() => call("bom", {view:"Removed"}), {message});
+    for (const [args, variant, count] of [
+      [{view:"Pinned"}, "Lite", 6], [{view:"Base"}, null, 7],
+      [{view:"Removed", variant:"Lite"}, "Lite", 6], [{view:"Pinned", variant:null}, null, 7]
+    ]) {
+      const report = B.report(project, args), head = call("bom", args);
+      assert.deepEqual([report.variant ?? null, report.totalParts], [variant, count]);
+      assert.deepEqual([head.variant, head.total_parts], [variant, count]);
+    }
+    assert.equal(JSON.stringify(project), before);
+  }
+  check(q);
+  check(require("../support/native-cad.cjs").nativeRoundTrip(q));
+}
 // Regressions (#4 live() after project rename/replace, #5 ResizeObserver + RAF cleanup on close). The dialog's frame,
 // tabs and keys are the builder's (WaffleShell.dialog), stubbed here.
 require("../support/async-suite.cjs")(async () => {
@@ -450,7 +500,7 @@ require("../support/async-suite.cjs")(async () => {
       return d;
     }};
     // The kit's builders: a node of their own, a checkbox row holding its box.
-    globalThis.WaffleUIKit = new Proxy({checkbox(label, {onChange} = {}) {
+    globalThis.WaffleUIKit = new Proxy({toolbarField: (_, field) => field, checkbox(label, {onChange} = {}) {
       const row = mkNode("label", label, "ui-checkbox-row"), box = mkNode("input", "", "ui-checkbox");
       box.onchange = () => onChange?.(box.checked);
       row.append(box);
@@ -471,7 +521,7 @@ require("../support/async-suite.cjs")(async () => {
       loadSettings: () => ({providers: {}, quantity: 1}), providers: new Map()
     };
     let exportedName = "";
-    const d = B.open({
+    const d = WaffleBOMUI.open({
       project: liveProj, currentProject: () => liveProj, doc: liveProj.documents[0],
       exportFile: async name => { exportedName = name; return true; }
     });
@@ -493,6 +543,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(title.textContent, "Bill of materials · Renamed Board", "the title reads live() project name");
     assert.equal(await exporter.run(), false, "Export keeps the dialog open");
     assert.ok(exportedName.startsWith("Renamed Board"), "export filename reads live() project name");
+
+    // A saved ID can disappear while the grid is open. Refreshing must not treat it as a name.
+    liveProj.variants = [{id:"one", name:"Lite"}, {id:"two", name:"Pro"}];
+    liveProj.activeVariant = "two";
+    B.saveView(liveProj, {name:"Pinned", variant:"one"});
+    const view = allNodes.find(n => n.attrs?.["aria-label"] === "BOM view");
+    const variant = allNodes.find(n => n.attrs?.["aria-label"] === "Assembly variant");
+    view.value = "Pinned"; view.onchange();
+    assert.equal(variant.value, "one");
+    liveProj.variants[0] = {id:"other", name:"one"};
+    variant.onchange();
+    assert.equal(variant.value, "two");
 
     // #5: closing the dialog disconnects ResizeObserver and cancels both measureFrame and scrollFrame.
     const rafsBeforeScroll = scheduledRafs.length;

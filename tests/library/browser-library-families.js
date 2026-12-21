@@ -225,6 +225,7 @@ module.exports = async function libraryFamilies(browser) {
       const twice = WaffleNavHost.replaceProject(other, {force: true, dirty: false});
       editor.change(() => { editor.meta.description = "Edited after Discard"; });
       r.twice = await twice;
+      r.keptEdit = editor.dialog.unsaved() && editor.meta.description;
       answers([false]);
       r.again = await WaffleNavHost.replaceProject(other, {force: true, dirty: false});
       Object.assign(r, {same: WaffleNavHost.project() === project, open: V.isOpen(tab), shown: V.isShown(tab), clean: V.isOpen(clean)});
@@ -237,6 +238,7 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(kept.forced, false, "a forced switch still asks the editor tabs");
     assert.equal(kept.plain, false);
     assert.equal(kept.twice, false, "a draft changed after Discard asks again");
+    assert.equal(kept.keptEdit, "Edited after Discard", "cancelling the second question keeps the newer draft");
     assert.equal(kept.again, false);
     assert.deepEqual(kept.asked, Array(5).fill(symbolAsk), "only the edited symbol tab asks, never the STEP footprint");
     assert.ok(kept.same && kept.open && kept.shown && kept.clean, "the project and both tabs stay; the asking tab is shown");

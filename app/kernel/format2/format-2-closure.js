@@ -41,6 +41,9 @@ globalThis.WaffleFormat2Closure = (() => {
     modelProofs.set(checked,{length:value.length,sha256:F.checkDigest(value.sha256)});
     return checked;
   }
+  function nativeDigest(file, physicalSha256) {
+    return file.transport === "lf" ? physicalSha256 : F.sha256(F.serialize(file));
+  }
   function provenanceDigest(raw, physicalSha256) {
     if (!raw.includes(13)) return physicalSha256;
     const text = new TextDecoder("utf-8", {fatal: true}).decode(raw);
@@ -180,7 +183,7 @@ globalThis.WaffleFormat2Closure = (() => {
         if (archived || ref.kind === "snapshot") identity(ref, length, physicalSha256);
         else {
           F.checkMemberVersion(manifest, file);
-          if (file.transport !== "lf") sha256 = F.sha256(F.serialize(file));
+          sha256 = nativeDigest(file, physicalSha256);
           registerLiveIds(file, used, legacyAliases);
         }
         if (ref.kind === "snapshot") archives.push(M.snapshot(file));
@@ -195,9 +198,7 @@ globalThis.WaffleFormat2Closure = (() => {
     }
     for (const index of archives) validateArchive(index, available);
     members.sort((a, b) => F.compare(a.path, b.path));
-    // An optional member (named by a revision only) is outside the version: the manifest names it by digest, and whether
-    // it was read, is missing or is damaged leaves the version as it is.
-    return {sha256: F.projectDigest(manifest, members.filter(member => !member.optional)), members, unreadable};
+    return {sha256: M.projectVersion(manifest, members), members, unreadable};
   }
   async function verify(manifest, read, {signal, verifyModel, loadModels, onNative, onBinding, nativeCache, readBatch, proveModels, accelerateDigests} = {}) {
     const cursor = steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead:readBatch ? 8 : 0});
@@ -247,5 +248,5 @@ globalThis.WaffleFormat2Closure = (() => {
     return state.value;
   }
 
-  return Object.freeze({verify, steps});
+  return Object.freeze({verify, steps, nativeDigest});
 })();

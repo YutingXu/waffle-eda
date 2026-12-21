@@ -1,0 +1,43 @@
+{
+  "name": "Demo",
+  "format": "folder",
+  "boards": [],
+  "profile": {
+    "boards": {
+      "b1": {
+        "uuid": "b1",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "sch1": {
+        "uuid": "sch1",
+        "name": "Main",
+        "board": "b1"
+      }
+    },
+    "sheets": {
+      "page1": {
+        "uuid": "page1",
+        "title": "Input",
+        "schematic_uuid": "sch1",
+        "zIndex": 1
+      },
+      "page2": {
+        "uuid": "page2",
+        "title": "Amplifier",
+        "schematic_uuid": "sch1",
+        "zIndex": 2
+      }
+    },
+    "pcbs": {
+      "pcb1": {
+        "uuid": "pcb1",
+        "title": "Main board",
+        "board": "b1"
+      }
+    },
+    "panels": {}
+  }
+}

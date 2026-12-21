@@ -17,13 +17,16 @@ globalThis.WaffleWindowsUI = (() => {
       status: () => client().status(),
       layouts: () => client().layouts(),
       async run(command, args = {}) {
-        const editor = await L.need("WaffleButterEditor"), receipt = await editor.apply("butter.windows." + command, args);
+        const current = G.WaffleProjectSession.capture(host());
+        const editor = await L.need("WaffleButterEditor");
+        if (!current()) throw Error("The project changed while opening this command.");
+        const receipt = await editor.apply("butter.windows." + command, args);
         const failure = G.WaffleButter.failure?.(receipt?.result);
         if (failure) throw Object.assign(Error(failure.message), {code:failure.code});
         return receipt?.result;
       },
       returnTabs: args => client().returnTabs(args),
-      discardPending: () => client().discardPending(),
+      discardPending: recovery => client().discardPending(recovery),
       doc: id => host()?.docById(id) ?? null,
       on(listener) {
         G.addEventListener("atrium-window-workspace-status", listener);
@@ -57,7 +60,7 @@ globalThis.WaffleWindowsUI = (() => {
     const writer = status.writerWindow ? status.window : layout.windows[0]?.id;
     const busy = state.busy, loading = new Set(status.loading);
     const act = (label, work) => async () => {
-      if (state.busy) return;
+      if (state.busy || !state.current()) return;
       state.busy = true; say(label + "…", {busy:true}); paint();
       try { const note = await work(); say(typeof note === "string" ? note : ""); }
       catch (error) { say(error.message, {tone:"danger"}); }
@@ -178,7 +181,7 @@ globalThis.WaffleWindowsUI = (() => {
     const body = [K.propRow("Edit", r.label || "Edit in another window"), K.propRow("Reason", r.message || "The project changed after this edit was made.")];
     // Keeping it pending is the safe answer, so Enter and Escape both keep it.
     return G.WaffleShell.dialog({title:"Keep the pending edit?", labelWidth:120, body, actions:[
-      {label:"Discard edit", run:async () => { await source.discardPending(); await refresh(state); }},
+      {label:"Discard edit", run:async () => { if (state.current()) await source.discardPending(r); await refresh(state); }},
       {label:"Keep pending", role:"primary dismiss"}]}).done;
   }
 
@@ -213,23 +216,31 @@ globalThis.WaffleWindowsUI = (() => {
       state.data ??= {layout:{windows:[]}, missing:[], status:source.status(), layouts:[]};
       state.say(error.message, {tone:"danger"});
     }
-    if (state.dialog.open) render(state);
+    if (!state.current()) state.dialog.close();
+    else if (state.dialog.open) render(state);
   }
 
   async function show({source = liveSource()} = {}) {
-    if (open?.dialog.open) { await refresh(open); open.dialog.focus(); return open.dialog; }
+    if (open?.dialog.open) {
+      const state = open;
+      await refresh(state);
+      if (state.dialog.open) state.dialog.focus();
+      return state.dialog;
+    }
+    const current = G.WaffleProjectSession.capture(G.WaffleNavHost);
     const K = await L.need("WaffleUIKit");
+    if (!current()) return null;
     const body = document.createElement("div");
     body.className = "win-body";
     const dialog = G.WaffleShell.dialog({title:"Windows", className:"win-dialog", body:[body],
       actions:[{label:"Close", role:"dismiss"}], onClose:() => { off?.(); if (open?.dialog === dialog) open = null; }});
     const say = (text, {tone, busy} = {}) => dialog.update({status:text ? K.statusLine(text, {tone, busy}) : null});
-    const state = open = {K, source, body, dialog, say, busy:false, expanded:new Set(), all:new Set(), draft:null, data:null};
+    const state = open = {K, current, source, body, dialog, say, busy:false, expanded:new Set(), all:new Set(), draft:null, data:null};
     const off = source.on?.(() => { if (dialog.open && !state.busy) refresh(state); });
     await refresh(state);
+    if (!dialog.open || open !== state) return dialog;
     const first = state.data?.layout.windows.find(w => w.id === state.data.layout.focused);
     if (first && state.data.layout.windows.length <= 3) { state.expanded.add(first.id); render(state); }
-    if (!dialog.open) dialog.showModal();
     return dialog;
   }
 
@@ -241,18 +252,19 @@ globalThis.WaffleWindowsUI = (() => {
     if (tabsInstalled) return;
     tabsInstalled = true;
     const enabled = () => G.WafflePrefs?.get("butter.windows") === true;
-    let local = null, outside = false;
+    let local = null, outside = false, current;
     document.addEventListener("dragstart", event => {
       local = event.target.closest?.("#document-tabs .document-tab[data-tab]")?.dataset.tab ?? null;
+      current = local && G.WaffleProjectSession.capture(G.WaffleNavHost);
       outside = false;
     }, true);
     // WebKit and Chromium often leave relatedTarget null between elements, so the window edge decides.
     document.addEventListener("dragleave", event => { if (local) outside = leftWindow(event); }, true);
     document.addEventListener("dragover", () => { outside = false; }, true);
     document.addEventListener("dragend", event => {
-      const tab = local;
-      local = null;
-      if (!tab || !enabled() || !outside || event.dataTransfer?.dropEffect !== "none") return;
+      const tab = local, valid = current;
+      local = current = null;
+      if (!tab || !valid() || !enabled() || !outside || event.dataTransfer?.dropEffect !== "none") return;
       outside = false;
       source.run("move-tab-to-new-window", {tab}).catch(error => G.WaffleNavHost?.info(error.message));
     }, true);

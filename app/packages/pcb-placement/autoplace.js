@@ -988,7 +988,7 @@ globalThis.WaffleAutoplace = (() => {
   function boardOf(h) {
     const d = h.doc();
     if (d?.kind === "pcb") return d;
-    const b = h.project().documents.find(x => x.kind === "pcb");
+    const b = A().currentBoard(h.project());
     if (!b) throw Error("Open a board layout first.");
     h.selectDocument?.(b.id);
     return b;
@@ -1003,9 +1003,11 @@ globalThis.WaffleAutoplace = (() => {
   const userNote = n => n.replace(/ kept in place \(constraints\.rip_up moves them; their copper is not moved\)\./, " stay in place; their copper is not moved.");
   const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
+  // Both dialogs apply to the board they were opened on, in its project and draft, or not at all (cmd).
   async function openPlacement(h) {
-    const doc = boardOf(h), defs = h.defs(), sel = new Set(h.selection?.() || []);
+    const doc = boardOf(h), defs = h.defs(), sel = new Set(h.selection?.() || []), cmd = WaffleProjectSession.command(h);
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (!cmd.isCurrent()) return null;
     const selectedParts = doc.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
     const scope = K.select([["auto", "Unplaced footprints (else all unlocked)"], ["selected", "Selected footprints (" + selectedParts.length + ")"], ["all", "All unlocked footprints"]]);
     if (selectedParts.length) scope.value = "selected"; else scope.options[1].disabled = true;
@@ -1024,7 +1026,7 @@ globalThis.WaffleAutoplace = (() => {
       if (!ids.length) { d.update({status: "Choose at least one footprint."}); return false; }
       const picked = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, picked);
       if (gone.length) { d.update({status: "The board changed since this proposal was computed. Compute again."}); return false; }
-      h.edit(() => applyMoves(doc, defs, picked), undefined, [{doc, items: picked.map(m => m.id)}]);
+      if (cmd.edit(() => applyMoves(doc, defs, picked), undefined, [{doc, items: picked.map(m => m.id)}]) === false) return false;
       h.info?.("Auto place · " + picked.length + " footprint" + (picked.length === 1 ? "" : "s") + " moved");
     }};
     function show() {
@@ -1051,7 +1053,7 @@ globalThis.WaffleAutoplace = (() => {
       try {
         const o = {scope: scope.value === "auto" ? undefined : scope.value, strategy: strategy.value, seed: Math.max(1, Math.round(+seed.value || 1)), constraints: {rotate: rotate.checked}};
         if (scope.value === "selected") o.components = selectedParts;
-        result = propose(h.project(), doc, defs, o); chosen = 0;
+        result = propose(cmd.project, doc, defs, o); chosen = 0;
         alts.replaceChildren(...result.alternatives.map((a, n) => {
           const s = a.score;
           return K.row({title: a.label, checked: n === 0, run: () => { chosen = n; show(); },
@@ -1061,7 +1063,7 @@ globalThis.WaffleAutoplace = (() => {
       } catch (e) { d.update({status: e.message}); }
       return false;
     };
-    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope,
+    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope, scope: "project",
       toolbar: [K.toolbarField("Place", scope), K.toolbarField("Strategy", strategy), K.toolbarField("Seed", seed), rotation],
       actions: [{label: "Compute", run: compute}, {label: "Cancel", role: "dismiss"}, apply], onClose: () => preview.clear()});
     compute();
@@ -1070,12 +1072,12 @@ globalThis.WaffleAutoplace = (() => {
 
   const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
   async function openPlanes(h) {
-    const doc = boardOf(h), defs = h.defs();
+    const doc = boardOf(h), defs = h.defs(), cmd = WaffleProjectSession.command(h);
     const PL = globalThis.WafflePlanePlanner;
     if (!PL) { h.info?.("Plane planning is unavailable in this build."); return null; }
     const K = await WaffleLazy.need("WaffleUIKit");
     let planned;
-    try { await PL.ready(); planned = PL.plan(doc, defs, {project: h.project()}); } catch (e) { h.info?.(e.message); return null; }
+    try { await PL.ready(); if (!cmd.isCurrent()) return null; planned = PL.plan(doc, defs, {project: cmd.project}); } catch (e) { h.info?.(e.message); return null; }
     const layers = [...new Set(planned.assignments.map(a => a.layer))], color = l => LAYER_COLORS[Math.max(0, layers.indexOf(l)) % LAYER_COLORS.length];
     const rows = planned.assignments.map(a => {
       const swatch = K.dot(); swatch.style.setProperty("--swatch", color(a.layer));
@@ -1096,11 +1098,11 @@ globalThis.WaffleAutoplace = (() => {
       if (!pick.length) { d.update({status: "Choose at least one pour."}); return false; }
       let made = null;
       // The undo journal is told the pours made and the board's poured copper.
-      try { h.edit(() => { made = PL.apply(doc, defs, planned, {select: pick}); }, undefined, () => [{doc, items: made?.polygons || [], fields: ["pcbDrawing", "sourcePourSignature"]}]); }
+      try { if (cmd.edit(() => { made = PL.apply(doc, defs, planned, {select: pick}); }, undefined, () => [{doc, items: made?.polygons || [], fields: ["pcbDrawing", "sourcePourSignature"]}]) === false) return false; }
       catch (e) { d.update({status: e.message}); return false; }
       h.info?.("Power planes · " + (made?.polygons.length || 0) + " pour" + ((made?.polygons.length || 0) === 1 ? "" : "s") + " created");
     };
-    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary,
+    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary, scope: "project",
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Create pours", role: "primary", default: false, run: create}], onClose: () => preview.clear()});
     return d;
   }

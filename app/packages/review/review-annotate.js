@@ -603,6 +603,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     c.close.title = "Close " + c.title.textContent; c.close.setAttribute("aria-label", c.close.title);
     c.post.disabled = !RC().clean(c.text.value).trim();
     c.say("");
+    c.cmd = WaffleProjectSession.command(host, {live: true});
     c.root.hidden = false;
     S.placed.fill(NaN);
     place(true);
@@ -656,12 +657,13 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (!c || !target) return;
     const text = c.text.value;
     if (!RC().clean(text).trim()) { c.say("Write a comment first."); c.text.focus(); return; }
+    // The comment joins the project and draft the composer opened on (c.cmd), or none; another sheet closes it.
     const doc = host.doc();
     let made = null;
     try {
       const anchor = anchorFor(target, S.world || [(cur[0] + cur[2]) / 2, (cur[1] + cur[3]) / 2]);
       // A comment is kept with the project: no document changes.
-      host.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RC().author?.() || "Reviewer")}); }, undefined, [{fields: true}]);
+      if (c.cmd.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RC().author?.() || "Reviewer")}); }, undefined, [{fields: true}]) === false) return;
     } catch (err) { c.say(err.message); return; }
     c.text.value = "";
     closeComposer();
@@ -756,7 +758,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     host.on?.("panes", () => { if (on) follow(); });
     host.on?.("replace", d => { if (on) { if (d?.sameProject) follow(); else exit(); } });
     host.on?.("tool", t => { if (on && t !== "select") exit(); });
-    host.on?.("change", () => { if (on && !S.locked) { S.key = ""; S.near = null; } });
+    host.on?.("change", () => { if (on && !S.locked) { S.key = ""; S.near = null; } if (on && composer && !composer.root.hidden && !composer.cmd.isCurrent()) exit(); });
   }
   NC()?.ready?.(attach);
   return Object.freeze({...api, attach, enter, exit, toggle, commentOn, isOn: () => on,

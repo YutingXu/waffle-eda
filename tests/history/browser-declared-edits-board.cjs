@@ -114,6 +114,34 @@ const sections = {
     await escape(page);
   },
 
+  // Drafts share the board ID, but each open tool owns the draft it can edit.
+  async draftTools(page) {
+    await page.evaluate(async () => {
+      const [R] = await WaffleLazy.need(["WaffleRevisionsUI", "WaffleLibrary", "WaffleUIKit", "WaffleDocViews"]);
+      await R.newFrom({}, null);
+      await R.newFrom({}, null);
+      await R.switchDraft({}, "A");
+      await R.switchDraft({}, "B");
+    });
+    await act(page, "eco");
+    await page.locator(".eco-dialog").waitFor();
+    await act(page, "via-fence");
+    await page.locator(".via-fence-panel").waitFor();
+    await act(page, "board-wizard");
+    const tool = page.locator(".bsh-dialog"), create = tool.getByRole("button", {name:"Create board"});
+    await create.waitFor();
+    const active = () => page.evaluate(() => ["board-shape", "via-fence", "eco"].filter(id => WaffleToolSurface.get(id)));
+    await page.evaluate(() => { WaffleNavHost.selectDocument("sheet"); WaffleNavHost.selectDocument("board"); });
+    assert.deepEqual(await active(), ["board-shape", "via-fence", "eco"], "ordinary navigation keeps the tools");
+    assert.equal(await page.evaluate(async () => (await WaffleRevisionsUI.switchDraft({}, "A"))?.letter), "A");
+    assert.deepEqual(await active(), [], "the old tools close on a draft switch");
+    await act(page, "board-wizard");
+    await create.waitFor();
+    await tool.locator("input[type=checkbox]").check();
+    const made = await step(page, "create board after switching drafts", () => create.click());
+    assert.ok(JSON.parse(made.after.json).documents[1].items.length > JSON.parse(made.before.json).documents[1].items.length);
+  },
+
   // The Board Shape tool: cutouts (add, resize, round, delete), the wizard and Define from selection.
   async boardShapeTool(page) {
     const tool = page.locator(".bsh-dialog"), field = async (label, value) => { const f = tool.getByLabel(label); await f.fill(value); await f.press("Enter"); };

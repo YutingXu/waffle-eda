@@ -115,11 +115,18 @@ module.exports = async function libraryDialogs(browser) {
     await page.keyboard.press("Enter");
     await closed(target);
     assert.match(await boardDef(), /@0402$/, "Enter on a row uses that footprint (was " + was + ")");
-    await page.evaluate(async () => { const h = WaffleNavHost; await h.selectDocument(h.documentRefs().find(d => d.kind === "schematic").id); });
     console.log("PASS Replace: select then Replace, Enter in the filter takes the first match, Cancel replaces nothing");
 
     // Add alternate footprint to Resistor: the chosen footprint joins the component, as its default when ticked.
-    await page.evaluate(ctx => { const p = WaffleNavHost.project(); WaffleLibrary.addAlternateFootprintDialog(eval(ctx), p.library.find(d => d.name === "Resistor")); }, ctx);
+    // Start the next dialog immediately, before the dock has had a chance to repaint.
+    const current = await page.evaluate(async () => {
+      const h = WaffleNavHost, panel = WaffleLibrary.mountPanel(), board = panel.ctx;
+      await h.selectDocument(h.documentRefs().find(d => d.kind === "schematic").id);
+      const sheet = panel.ctx;
+      WaffleLibrary.addAlternateFootprintDialog(sheet, h.project().library.find(d => d.name === "Resistor"));
+      return [board.isCurrent(), sheet.isCurrent(), sheet.doc === h.doc()];
+    });
+    assert.deepEqual(current, [false, true, true], "only the new action has the active document's edit context");
     target = dialog("Add alternate footprint to Resistor");
     assert.deepEqual(await footer(target), ["Cancel", "Add footprint*"]);
     const choice = await target.getByRole("combobox", {name: "Footprint"}).evaluate(s => [...s.options].find(o => /^C_0603/.test(o.textContent)).value);
@@ -157,6 +164,23 @@ module.exports = async function libraryDialogs(browser) {
     await closed(target);
     await panel.locator('.lib-row[aria-selected="true"]').filter({hasText: other}).first().waitFor();
     console.log("PASS Check library: rows, counts, Close focused, the book reveals the component");
+
+    // A read-only or stale command declines the edit without running its callback.
+    const refused = await page.evaluate(async () => {
+      const project = {...WaffleNavHost.project(), blobs: {unused: {stepText: "unused"}}};
+      let attempts = 0;
+      const messages = [], ctx = {project, edit() { attempts++; return false; }, info: message => messages.push(message)};
+      const actions = WaffleLibraryDockUI.createActions({getCtx: () => ctx, project: () => project, render() {}});
+      const marked = actions.setLifecycle(project.library[0], "obsolete");
+      const d = WaffleLibrary.checkLibrary(ctx, null);
+      const before = d.textContent;
+      [...d.querySelectorAll("button")].find(b => b.textContent.trim() === "Store 3D models once").click();
+      await Promise.resolve();
+      const unchanged = d.open && d.textContent === before;
+      d.close();
+      return {marked, attempts, unchanged, messages};
+    });
+    assert.deepEqual(refused, {marked: false, attempts: 2, unchanged: true, messages: []}, "no success or missing result after a refused library edit");
 
     // Library sources: New empty library adds a row and keeps the focus in the list; Remove takes it out again.
     const sources = () => page.evaluate(() => WaffleLibrary.sourceStore.list().map(l => l.name));

@@ -345,7 +345,7 @@ globalThis.WaffleSchPatch = (() => {
 
       // Detect 2-point pin leads and emit RECORD=2 pins across display modes for the active gate
       const inGate=x=>!(sym.parts>1)||!(x.part>0)||x.part===gate;
-      const gatePins=(sym.pins||[]).filter(inGate);
+      const gatePins=(sym.pins||[]).filter(inGate),pinText=Waffle.pinTextShown(def,gatePins);
       const shapes=(sym.shapes||[]).filter(inGate),used=new Set();
       const leadsAt=R.pinLeads(shapes);
       let pinSeq=0;
@@ -374,7 +374,7 @@ globalThis.WaffleSchPatch = (() => {
           }
           const wb=world(body),wh=world(hot),d=[wh[0]-wb[0],wh[1]-wb[1]];
           const rot=len?(Math.abs(d[0])>=Math.abs(d[1])?(d[0]>0?0:2):(d[1]<0?1:3)):0;
-          const flags=rot|(pin.hidden?4:0)|(pin.showName===false?0:8)|(pin.showDesignator===false?0:16);
+          const flags=rot|(pin.hidden?4:0)|(pinText.get(pin).name?8:0)|(pinText.get(pin).number?16:0);
           pushRec([
             ["RECORD",2],["OwnerIndex",ownerIdx],["OwnerPartId",gate],["OwnerPartDisplayMode",pinMode],
             ["FormalType",1],["Electrical",R.pinElectricalCode(pin.electrical)],["PinConglomerate",flags],
@@ -431,7 +431,7 @@ globalThis.WaffleSchPatch = (() => {
           }
         }else if(s.kind==="circle"){
           owned(ownerIdx,gate,mode,[["RECORD",8],...at("Location",world([s.x,s.y])),...R.dxp("Radius",s.r),...R.dxp("SecondaryRadius",s.r),["LineWidth",lw],["Color",ink],["AreaColor",fillCol],["IsSolid",R.T(!!s.fill)],uid]);
-        }else if(s.kind==="text"&&s.text&&!s.schPaint?.pinNameFallback){
+        }else if(s.kind==="text"&&s.text&&!Waffle.isPinText(s)){
           const tp=s.schPaint;
           const j=justCode(tp,mirror),o=textOrient(tp,q*90);
           owned(ownerIdx,gate,mode,[["RECORD",4],...at("Location",world([s.x,s.y])),["Color",R.colorRef(tp?.ink,8388608)],["FontID",fontIdFor(tp)],...(j?[["Justification",j]]:[]),...(o?[["Orientation",o]]:[]),["Text",s.text],uid]);

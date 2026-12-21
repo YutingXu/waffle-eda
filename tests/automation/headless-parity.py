@@ -231,7 +231,7 @@ class Inventory(unittest.TestCase):
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})
         self.assertEqual(worker["unknown"], [None, None])
         self.assertEqual(worker["inspections"], ["read", "read", "read"])
-        exceptions = {"new_revision", "release_revision", "set_revision_status", "set_variant"}
+        exceptions = {"new_revision", "switch_revision", "delete_revision", "release_revision", "set_revision_status", "set_variant"}
         self.assertEqual(set(worker["revision"]), exceptions)
         self.assertEqual({name for name in C.COMMANDS if C.allows_locked_revision(name)}, exceptions)
         # The paper sizes sheet_setup and add_document offer are the ones the sheet appearance owns.
@@ -369,8 +369,9 @@ class Smoke(unittest.TestCase):
             ("list_revisions", {}, None, True), ("variant_bom", {"variant": None}, None, True),
             ("compare_revisions", {"before": "A"}, None, False),  # the sample has no frozen revision
             ("new_revision", {}, "plan", True), ("set_revision_status", {"revision": "A", "status": "obsolete"}, "plan", False),
-            # A folder project cannot save a frozen revision yet (issue 577): the plan is refused as the write is.
-            ("release_revision", {"notes": "smoke", "overrides": [{"check": c, "reason": "smoke test"} for c in ("drc", "erc", "bom", "variants", "outputs")]}, "plan", False),
+            # This sample has no parked draft to open or delete.
+            ("switch_revision", {"revision": "A"}, "plan", False), ("delete_revision", {"revision": "A"}, "plan", False),
+            ("release_revision", {"notes": "smoke", "overrides": [{"check": c, "reason": "smoke test"} for c in ("drc", "erc", "bom", "variants", "outputs")]}, "plan", True),
             ("variant_edit", {"op": "create", "name": "Lite"}, "plan", True),
             ("board_rule_sets", {"document_id": P, "op": "create", "name": "Fab"}, "plan", True),  # parity-coming-soon
             ("related_components", {"op": "hardware", "document_id": P}, None, True),

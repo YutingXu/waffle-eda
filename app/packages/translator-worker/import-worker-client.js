@@ -169,8 +169,8 @@ globalThis.WaffleImport = (() => {
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
   // Release keeps each authored snapshot and its retained source stable for the
   // life of a job. Both ends use that lifetime to avoid re-cloning the board.
-  function exportSession() {
-    const scope = {id:++nextExportSession, nextSnapshot:0, snapshots:new WeakMap(),
+  function exportSession(project) {
+    const scope = {id:++nextExportSession, project, nextSnapshot:0, snapshots:new WeakMap(),
       retained:new WeakMap(), reduced:new Map(), worker:null, closed:false};
     return {
       export:(id,model,options)=>translateExport(id,model,options,scope),
@@ -179,6 +179,7 @@ globalThis.WaffleImport = (() => {
         scope.closed = true;
         scope.worker?.notify({operation:"close-export-session",session:scope.id});
         scope.worker = null;
+        scope.project = null;
         scope.snapshots = new WeakMap();
         scope.retained = new WeakMap();
         scope.reduced.clear();
@@ -214,7 +215,16 @@ globalThis.WaffleImport = (() => {
       options = {...options, odbEnabled:true};
     }
     const host = globalThis.WaffleNavHost;
-    const folder = host?.project?.() === model ? host.folderProject?.() : null;
+    // An applied assembly is a private model. Its retained records still
+    // belong to the authored project captured by the manufacturing job.
+    const owner = job?.project ?? model;
+    const folder = host?.project?.() === owner ? host.folderProject?.() : null;
+    // The notebook projection and retained source records are both keyed by document ID.
+    const ref = options.documentId ?? options.document_id;
+    if (ref != null && model.documents) {
+      const doc = Waffle.findDocument(model, ref, manufacturing.has(id) ? "pcb" : undefined);
+      options = {...options, documentId:doc?.id ?? ref};
+    }
     const scope = options.scope || (options.documentId ? "document" : "project");
     const isLibExport = (id === "altium" && ["schlib", "pcblib", "libraries"].includes(scope)) ||
       (id === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(scope));
@@ -231,12 +241,12 @@ globalThis.WaffleImport = (() => {
     }
     const film = id === "gerber" || id === "fabrication" || id === "odb" || id === "ipc356";
     if (film || ["altium","altium-source-copy","kicad","eagle","easyeda"].includes(id)) {
-      if(folder && host.project()===model){
+      if(folder && host.project()===owner){
         let retained = sourceJob?.retained.get(folder);
         if (!retained) {
           await folder.ensureImportReports?.();
           options.signal?.throwIfAborted();
-          if(folder!==host.folderProject())throw Error("The project changed during export.");
+          if(folder!==host.folderProject() || host.project()!==owner)throw Error("The project changed during export.");
           retained = globalThis.WaffleImportReports?.provenance() || [];
           sourceJob?.retained.set(folder,retained);
         }
@@ -259,7 +269,12 @@ globalThis.WaffleImport = (() => {
       }
     }
     const snapshot = options.panelId && exportSource(options.provenance) ? null : job;
-    return translatedRequest("export", worker => [exportPayload(worker,snapshot,id,model,options),[]],options);
+    return translatedRequest("export", worker => {
+      // Retained records and the snapshot cache both depend on original object identity.
+      const payload = exportPayload(worker,snapshot,id,model,options);
+      if (payload.model && manufacturing.has(id)) payload.model = WaffleRevisionRecord.withoutSnapshotData(model);
+      return [payload,[]];
+    },options);
   }
 
   // Source verification and the Altium folder chooser need individual records before a

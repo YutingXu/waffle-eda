@@ -219,10 +219,16 @@ globalThis.WaffleReviewNotes=(()=>{
     }
     btn(s,armed?"Finish sketch":"Start sketch",()=>{if(armed){host.setTool("select");release();refresh();}else arm();});
   }
+  function editChecklist(i) {
+    const h=host,current=G.WaffleProjectSession.capture(h,{document:true});
+    G.WaffleLazy.need("WaffleSheetWidgetEditor").then(ui=>{
+      if(current() && h.doc().items.includes(i))return ui.open(i.id,h);
+    }).catch(e=>{if(current())h.info(e.message);});
+  }
   function editRich(i) {
-    const h=host,id=i.id,d=host.doc();
+    const h=host,id=i.id,d=host.doc(),held=G.WaffleProjectSession.capture(h,{document:true});
     G.WaffleLazy.need("WaffleRichText").then(async r=>{
-      if(h.doc()!==d)return;
+      if(!held())return;
       const live=d.items.find(v=>v.id===id);
       if(live)await r.edit(live,h);
     }).catch(e=>h.info(e.message));
@@ -237,7 +243,7 @@ globalThis.WaffleReviewNotes=(()=>{
         if(done===null)s.append(el("span","Review thread missing"));
         if(row.threadId&&done!==null)btn(s,"Open in Comments",()=>R.focus(row.threadId,true));
       }
-      btn(s,"Edit checklist",()=>G.WaffleLazy.need("WaffleSheetWidgetEditor").then(ui=>ui.open(i.id)));return;
+      btn(s,"Edit checklist",()=>editChecklist(i));return;
     }
     if(k==="inkStroke"){s.append(el("span",pretty(i.ink.brush)+" · "+i.ink.width+" mm"));return;}
     btn(s,"Edit note text",()=>editRich(i));
@@ -279,7 +285,7 @@ globalThis.WaffleReviewNotes=(()=>{
   function inspect(parent,i,h) {
     if(!M.kind(i))return false;
     const s=h.ui.section(parent,names[M.kind(i)]);btn(s,"Edit in Review Notes",()=>{open();contents.querySelector("textarea, input, select")?.focus();});
-    if(M.kind(i)==="reviewChecklist")btn(s,"Edit checklist",()=>G.WaffleLazy.need("WaffleSheetWidgetEditor").then(ui=>ui.open(i.id)));
+    if(M.kind(i)==="reviewChecklist")btn(s,"Edit checklist",()=>editChecklist(i));
     return true;
   }
   function links(parent,{project,doc,item,row,input,edit,closeDialog,refresh:render}) {

@@ -100,6 +100,57 @@ require("../support/async-suite.cjs")(async () => {
   }
   const initialPower = WafflePower.state();
   WafflePower.host({occluded:true});
+  await WaffleLazy.need("WaffleEditorFiles");
+  {
+    const lazy = WaffleLazy, files = [{name:"board.gbr",arrayBuffer:async()=>new ArrayBuffer(0)}];
+    let stale = false, views = 0;
+    try {
+      for (const cancel of [true,false]) {
+        stale = false;
+        globalThis.WaffleLazy = {...lazy,async need(name) {
+          assert.equal(name,"WaffleGerberViewer");
+          stale = cancel;
+          return {open(){views++;}};
+        }};
+        const current = () => { if (stale) throw Object.assign(Error("drop cancelled"),{code:"cancelled"}); };
+        assert.equal(await WaffleEditorFiles.open(files,{current},{host:H,info(){}}),!cancel);
+      }
+      assert.equal(views,1);
+    } finally { globalThis.WaffleLazy = lazy; }
+  }
+  {
+    const bytes = paths.get(sheet.path), file = {name:sheet.path,size:bytes.length,arrayBuffer:async()=>bytes.slice().buffer};
+    const before = H.project().documents.length, messages = [];
+    const added = await WaffleEditorFiles.open([file],{into:true,documentCurrent:()=>false},{host:H,info:m=>messages.push(m)});
+    assert.equal(added,false);
+    assert.match(messages.join(" "),/project changed/i);
+    assert.equal(H.project().documents.length,before);
+    document.querySelector("dialog[open]")?.close();
+  }
+  {
+    const ui = await WaffleLazy.need("WaffleNativeMemberUI");
+    const component = {id:"lib",name:"Loose component",prefix:"R"};
+    const file = new File([C.serialize(M.createLibrary(component))],"Loose.wlib");
+    let folder, loads = 0;
+    const host = {fileSession:()=>folder,folderProject:()=>folder,project:H.project,info(){}};
+    for (const change of ["open","load","none"]) {
+      const opened = await ui.open(file,{host,async openFolder({standalone}) {
+        const other = {standalone:{...standalone},ensureDocument:()=>assert.fail("read the replacement folder")};
+        folder = change === "open" ? other : {standalone,async ensureDocument(id) {
+          assert.equal(id,component.id);
+          loads++;
+          if (change === "load") folder = other;
+          return component;
+        }};
+        return true;
+      }});
+      assert.equal(opened,change === "none");
+      const dialog = [...document.querySelectorAll("dialog[open]")].find(d=>d.textContent.includes(component.name));
+      assert.equal(!!dialog,opened);
+      dialog?.close();
+    }
+    assert.equal(loads,2);
+  }
   document.querySelector('[data-action="open"]').click();
   await until(()=>acknowledgements.length,"normal File Open acknowledged folder adoption");
   assert.deepEqual(acknowledgements,[true]);
@@ -464,10 +515,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!more(),"the last page is reachable");
     assert.deepEqual(rows(),[sheet.id,...dormant.toReversed().map(ref => ref.id)]);
     assert.deepEqual(reads.slice(before),[large.manifest,sheet.path],"paging reads only manifest metadata");
+    const beforeNavigation = readGroups.length;
     tree.querySelector('[data-doc="'+target.id+'"]').click();
     await until(() => H.currentId() === target.id,"opening the last Explorer row reaches its real owner");
     assert.equal(H.doc().items[0].text,"Opened by Explorer");
-    assert.deepEqual(reads.slice(before),[large.manifest,sheet.path,target.path]);
+    assert.deepEqual(readGroups.slice(beforeNavigation).map(group => group.paths),[[large.manifest,target.path]],"one navigation read pins the manifest alongside the selected sheet");
     for (const [name,ref,error] of [
       ["Duplicate",{...dormant[1],name:"dOrmanT 0",path:"dormant/dOrmanT 0.wsch"},/Duplicate manifest member path/],
       ["Private",{...target,path:".WAFFLE/private/"+target.name+".wsch"},/Private paths/],
@@ -613,6 +665,161 @@ print(json.dumps(str(installed)))
     }
     await H.folderProject().close();
   } finally {fs.rmSync(scratch,{recursive:true,force:true});}
+  {
+    const [browser,sidecars,reports] = await WaffleLazy.need(["WaffleBrowserProject","WaffleImportSidecars","WaffleImportReports"]);
+    const model = Waffle.project("Records",[]), doc = model.documents[0].id;
+    const origin = name => ({name,bytes:te.encode(name),sha256:hash(te.encode(name)),documents:[doc],library:[]});
+    const report = name => ({report:{translator:"kicad",version:1,kinds:[]},provenance:{version:1,files:[origin(name)]}});
+    const prior = await sidecars.prepare([{...report("prior.sch"),scopeId:"prior",adopted:true,names:["prior.sch"],documents:[doc]}]);
+    const stored = M.fromEditor(model,{importIndexes:prior.refs});
+    const files = new Map(stored.files.map(row=>[row.path,C.serialize(row.file)]));
+    let committed;
+    const folder = browser.create(stored.manifestPath,new Map([...files,...prior.files]),{temporary:false,
+      commit(_old,next){committed=next;}});
+    // Pause the initial import-index check at its read lease, then park this folder.
+    const host = folder.host;
+    let resume, held, checked = 0, released = false;
+    folder.host = {...host,folderReadLease(options) {
+      const reader = host.folderReadLease(options);
+      if (held || H.folderProject()?.grant !== folder.grant) return reader;
+      held = reader.lease;
+      return new Promise(resolve=>{resume=()=>resolve(reader);});
+    },folderRead(options) {
+      if (options.lease === held) checked++;
+      return host.folderRead(options);
+    },folderRelease(options) {
+      if (options.lease === held) released = true;
+      return host.folderRelease(options);
+    }};
+    assert.ok(await H.openFiles([{name:stored.manifestPath,folderProject:folder}]));
+    await until(()=>resume,"the initial diagnostic requests its lease");
+    const parked = H.folderProject();
+    reports.remember(H.fileSession(),report("parked.sch"),[doc],["parked.sch"]);
+    await H.openProject(Waffle.clone(model),{forceNewSlot:true,dirty:false});
+    reports.remember(H.fileSession(),report("active.sch"),[doc],["active.sch"]);
+    resume();
+    await until(()=>released,"the parked folder releases the initial diagnostic lease");
+    assert.equal(checked,0,"the diagnostic cannot read the parked index as the active project");
+    assert.ok((await parked.save({all:true})).saved);
+    const hasSource = name => committed.has(sidecars.logical(hash(te.encode(name))));
+    assert.ok(hasSource("prior.sch") && hasSource("parked.sch"));
+    assert.ok(!hasSource("active.sch"),"a parked folder saves its own retained originals");
+    assert.deepEqual(reports.retained().flatMap(e=>e.names),["active.sch"]);
+    await parked.close();
+  }
+  {
+    const previous = WaffleFolderProject;
+    await H.openProject(Waffle.project("Reopen",[]),{forceNewSlot:true,dirty:true});
+    const original = H.project();
+    const browser = await WaffleLazy.need("WaffleBrowserProject");
+    const rename = name => H.edit(()=>{H.doc().name=name;},"Rename",[{doc:H.doc(),fields:["name"],items:[]}]);
+    let closed = false;
+    native.chooseProjectFolder = async ({name}) => browser.create(name,new Map(),{
+      commit:async()=>rename("During commit"),close:()=>{closed=true;}
+    });
+    assert.equal(await H.saveProject(),false,"closing the temporary snapshot leaves no saved copy");
+    assert.ok(closed && H.isDirty());
+    assert.match(document.getElementById("status").textContent,/Save again/);
+    let switchOnCommit = false;
+    native.chooseProjectFolder = async ({name}) => browser.create(name,new Map(),{async commit(){
+      if (switchOnCommit) await H.openProject(Waffle.project("Other",[]),{forceNewSlot:true,dirty:false});
+    }});
+    try {
+      globalThis.WaffleFolderProject = {...previous,async open(...args) {
+        const saved = await previous.open(...args);
+        rename("Later edit");
+        return saved;
+      }};
+      assert.equal(await H.saveProject({download:false}),false);
+      assert.equal(H.project(),original);
+      assert.equal(H.doc().name,"Later edit");
+      assert.ok(H.isDirty());
+    } finally { globalThis.WaffleFolderProject = previous; }
+    H.act("undo");
+    assert.equal(H.doc().name,"During commit","stale first saves preserve the two rename steps");
+    H.act("redo");
+    assert.equal(H.doc().name,"Later edit");
+    assert.ok(H.isDirty());
+    const io = WaffleIO, downloads = [];
+    let deliver = false;
+    try {
+      globalThis.WaffleIO = {...io,async exportFile(name,bytes){
+        assert.equal(name,"Reopen.zip");
+        assert.ok(bytes.length>0);
+        downloads.push(name);
+        if (deliver === "fail") throw Error("Download failed");
+        return deliver;
+      }};
+      assert.equal(await H.saveProject(),false,"cancelled first ZIP");
+      assert.equal(H.doc().name,"Later edit");
+      const reopened = H.folderProject(), owner = H.activeProjectId();
+      assert.ok(H.isDirty() && reopened.dirty);
+      deliver = true;
+      assert.equal(await H.saveProject(),true);
+      assert.ok(!H.isDirty() && !reopened.dirty);
+      const shell = WaffleShell;
+      let choice = "Save all and zip";
+      try {
+        globalThis.WaffleShell = {...shell,dialog({actions}){
+          const save = actions.find(action=>action.label===choice);
+          assert.ok(save);
+          return {done:Promise.resolve(save.value)};
+        }};
+        rename("Archive edit");
+        for (deliver of [false,true]) {
+          assert.equal(await WaffleProjectArchiveUI.save({host:H}),deliver);
+          assert.equal(H.isDirty(),!deliver);
+          assert.equal(reopened.dirty,!deliver);
+        }
+        choice = "Save all";
+        rename("Smart PDF");
+        const snapshot = await WaffleProjectArchiveUI.chooseSavedExportSnapshot({host:H,project:H.project()});
+        try { assert.ok((await snapshot.projectArchive()).bytes.length>0); }
+        finally { await snapshot.release(); }
+        assert.equal(downloads.length,4,"a PDF attachment must not trigger a second ZIP");
+        assert.ok(H.isDirty() && reopened.dirty,"the PDF snapshot is only in memory");
+        choice = "Zip last saved";
+        assert.equal(await WaffleProjectArchiveUI.save({host:H}),true);
+        assert.ok(!H.isDirty() && !reopened.dirty);
+      } finally { globalThis.WaffleShell = shell; }
+      for (const previous of [true,false,"fail"]) {
+        let finish;
+        deliver = new Promise((resolve,reject)=>{
+          finish = () => previous==="fail" ? reject(Error("Earlier download failed")) : resolve(previous);
+        });
+        const count = downloads.length;
+        rename("Older snapshot "+previous);
+        const older = H.saveProject();
+        await until(()=>downloads.length>count,"older ZIP is awaiting delivery");
+        rename("Newer snapshot "+previous);
+        deliver = previous !== true;
+        assert.equal(await H.saveProject(),deliver);
+        const status = H.lastInfo();
+        finish();
+        assert.equal(await older,previous===true);
+        assert.equal(H.lastInfo(),status,"the newer save owns the status");
+        assert.equal(H.isDirty(),!deliver);
+      }
+      switchOnCommit = true;
+      for (const outcome of ["fail",true]) {
+        deliver = outcome;
+        rename("Save "+outcome);
+        assert.equal(await H.saveProject(),outcome===true);
+        assert.equal(H.project().name,"Other");
+        assert.equal(H.isDirty(),false);
+        assert.equal(reopened.dirty,outcome!==true);
+        await H.activateProject(owner);
+        assert.equal(H.isDirty(),outcome!==true);
+        if (outcome !== true) {
+          deliver = true;
+          assert.equal(await H.saveProject(),true,"retry the parked project's saved ZIP");
+          assert.equal(H.isDirty(),false);
+        }
+      }
+      assert.equal(downloads.length,14);
+      await reopened.close();
+    } finally { globalThis.WaffleIO = io; }
+  }
   console.log("PASS folder editor Open, 1,000 dormant documents, invalid manifest isolation, Save, Undo, reload, additive 2.1 and explicit first Save of an imported design");
   void window;
 }, {exit: true});

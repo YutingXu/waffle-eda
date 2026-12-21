@@ -18,6 +18,50 @@ const base = WaffleParts.example();
 base.parameters = {CompanyName: "Waffle Labs", DocumentNumber: "PRJ-7"};
 const board = base.documents.find(d => d.kind === "pcb");
 
+// Drawing and view selectors use exact IDs before names, including PDF output.
+{
+  const p = clone(base), first = p.documents.find(d => d.kind === "pcb");
+  const second = {...clone(first), id:"target-board", name:"Second board"};
+  first.name = second.id;
+  p.documents.push(second);
+  const d = DR.create(p, {board:second.id, preset:"empty", name:"Target"});
+  assert.equal(d.drawing.board, second.id);
+  const shadow = DR.create(p, {board:first.id, preset:"empty", name:d.id});
+  p.documents.push(shadow, d);
+  DR.apply(p, "TARGET", [{op:"set_board", board:first.id}, {op:"add_view", type:"board", board:"SECOND BOARD", x:10, y:10}]);
+  const ctx = DR.contextFor(p,d), view = d.drawing.views[0];
+  assert.equal(ctx.boardDoc(), first);
+  assert.equal(ctx.geometry(view).board, second);
+  assert.equal(ctx.geometry({parent:view.id}).board, second);
+  assert.equal(DR.build(p, {documents:[d.id],date}).pages[0].doc, d.id);
+  assert.throws(() => DR.build(p, {documents:[""]}), /no drawing/);
+  shadow.name = d.name;
+  assert.throws(() => DR.build(p, {documents:[d.name]}), /ambiguous/i);
+  first.name = second.name;
+  assert.throws(() => DR.apply(p,d,[{op:"set_board",board:second.name}]), /ambiguous/i);
+}
+
+// Stored links survive a round trip as IDs, even if another board takes that name.
+for (const override of [false, true]) {
+  const p = clone(base), first = p.documents.find(d => d.kind === "pcb");
+  const target = {...clone(first), id:"deleted", name:"Target"};
+  p.documents.push(target);
+  const d = DR.create(p, {board:override ? first.id : target.id, preset:"empty"});
+  DR.apply(p,d,[{op:"add_view",type:"board",x:10,y:10,board:override ? target.name : undefined}]);
+  assert.equal(DR.referencesBoard(p,d,target),true);
+  p.documents.pop();
+  first.name = "Deleted";
+  p.documents.push(d);
+  const reopened = clone(p), doc = reopened.documents.at(-1), ctx = DR.contextFor(reopened,doc);
+  assert.equal(DR.referencesBoard(reopened,doc,reopened.documents.find(x => x.id === first.id)),override);
+  assert.throws(() => ctx.geometry({parent:doc.drawing.views[0].id}), /no board/);
+  const summary = DR.summary(reopened,d.id);
+  assert.equal(summary.board,override ? first.id : null);
+  assert.equal(summary.sheets[0].views[0].box,null);
+  assert.match(summary.problems.join(" "),/deleted/);
+  assert.throws(() => DR.build(reopened,{documents:[d.id],date}),/deleted/);
+}
+
 // Native projections can omit empty collections. Views remain usable and a
 // blank document's displayed sheet ID survives the first edit.
 {
@@ -371,12 +415,12 @@ if (owner) {
   assert.equal(f.variant, "Lite");
   f = DV.titleFields(DR.contextFor(p, d, {date, variant: null}), 0);
   assert.equal(f.variant, "Base design");
-  if (globalThis.WaffleRevisions?.fields) {
-    const p2 = clone(project), d2 = DR.drawingOf(p2, "Sensor drawing");
-    d2.drawing.revisions = []; p2.revision = {letter: "C", status: "draft"};
-    const f2 = DV.titleFields(DR.contextFor(p2, d2, {date}), 0);
-    assert.equal(f2.revision, "C"); assert.equal(f2.revisionStatus, "Draft");
-  }
+  assert.equal(globalThis.WaffleRevisions, undefined);
+  p.revision = {letter: "C", status: "draft", date: "2026-12-02"};
+  assert.equal(DV.titleFields(DR.contextFor(p, d, {date}), 0).revision, "A");
+  d.drawing.revisions = [];
+  f = DV.titleFields(DR.contextFor(p, d, {date}), 0);
+  assert.deepEqual([f.revision, f.revisionStatus, f.date], ["C", "Draft", p.revision.date]);
 }
 
 // ---- printing: drawing sheets tile at 1:1 over the chosen paper, as export does ----

@@ -71,6 +71,7 @@ namespace Waffle.Windows
         }
         static string Version(FolderStorage store,ICollection<string> paths) {
             var required=new Dictionary<string,(string kind,string id)>(StringComparer.Ordinal);
+            var revisionAssets=new HashSet<string>(StringComparer.Ordinal);
             var pending=new Queue<string>();
             void Add(string path,string kind,string id) {
                 if(path==null||!paths.Contains(path))throw Invalid("missing member "+path);
@@ -103,19 +104,24 @@ namespace Waffle.Windows
                                 var kind=tag=="document"?Text(row,"docKind"):tag=="library"?"library":tag=="layoutBlock"?"block":tag=="importIndex"?"importBindings":null;
                                 if(kind!=null)Add(Text(row,"path"),kind,Text(row,"id"));
                             }
-                            Visit(row,Add);
+                            if(tag=="projectSetting"&&Text(row,"key")?.StartsWith("boardRevision.",StringComparison.Ordinal)==true)
+                                Visit(FolderFormat.Get(row,"value"),(asset,kind,id)=>revisionAssets.Add(asset));
+                            else Visit(row,Add);
                         }
                     }
                 }
             }
-            if(paths.Count!=required.Count+1||!paths.Contains(Ignore))throw Invalid("member set");
+            // Verify present revision-only members but frame only the live closure.
+            revisionAssets.ExceptWith(required.Keys);
+            revisionAssets.IntersectWith(paths);
+            if(paths.Count!=required.Count+revisionAssets.Count+1||!paths.Contains(Ignore))throw Invalid("member set");
             var manifest=Logical(store.Read(store.Manifest));
             using(var frame=new MemoryStream()){
                 void Bytes(byte[] b)=>frame.Write(b,0,b.Length);
                 Bytes(Encoding.ASCII.GetBytes("WAFFLE-PROJECT-V1\0"));Frame(frame,manifest.Length,8);Bytes(manifest);
                 Frame(frame,required.Count-1,8);
                 // UTF-8 bytes order by Unicode scalar value. An ordinal UTF-16 sort differs for supplementary characters.
-                foreach(var p in required.Keys.Where(x=>x!=store.Manifest).OrderBy(x=>BitConverter.ToString(FolderFormat.Utf8.GetBytes(x)),StringComparer.Ordinal)) {
+                foreach(var p in required.Keys.Concat(revisionAssets).Where(x=>x!=store.Manifest).OrderBy(x=>BitConverter.ToString(FolderFormat.Utf8.GetBytes(x)),StringComparer.Ordinal)) {
                     var raw=store.Read(p);var code=FolderFormat.Utf8.GetBytes(p);
                     if(p.StartsWith("models/",StringComparison.Ordinal)){
                         using(var zipped=new MemoryStream(raw))
@@ -132,6 +138,7 @@ namespace Waffle.Windows
                     }else if(p.StartsWith("assets/",StringComparison.Ordinal)||p.EndsWith("/source",StringComparison.Ordinal)){
                         var hash=FolderFormat.Sha(raw);if(p!="assets/"+hash&&p!=Source(hash))throw Invalid("stored content digest");
                     }else raw=Logical(raw);
+                    if(revisionAssets.Contains(p))continue;
                     Frame(frame,code.Length,4);Bytes(code);Bytes(Digest.Of(raw));
                 }
                 return FolderFormat.Sha(frame.ToArray());

@@ -377,7 +377,7 @@ globalThis.WaffleSchAppearance = (() => {
     const sheet=doc?.kind==="schematic"&&(isInfinite(doc)||!doc.schDrawing&&!doc.schRestored)?sheetOf(doc):null;
     const file=doc?(doc.sourceName||doc.name+".SchDoc"):"";
     const total=sheets.length&&at>=0?String(sheets.length):undefined;
-    const vName=project?.variants?.find?.(v=>v.id===project.activeVariant)?.name||"Base";
+    const vName=project?.variantApplied?.name||A.variants.current(project)?.name||"Base";
     const builtin={title:doc?.name,sheetname:doc?.name,documentname:file,documentfullpathandname:file,projectname:project?.name,
       projectfilename:project?.name?project.name+".PrjPcb":undefined,
       company:project?.company,companyname:project?.company,
@@ -385,9 +385,7 @@ globalThis.WaffleSchAppearance = (() => {
       currentdate:clock.date,currenttime:clock.time,date:clock.date,
       time:clock.time,sheetsize:sheet?.label,scale:sheet?"NONE":undefined,
       variantname:vName,activevariant:vName,variant:vName};
-    // Board revisions (revisions.js): =Revision, =RevisionStatus, =RevisionDate, =RevisionNotes from project.revision win over project parameters.
-    const rv=plain(project?.revision)&&typeof project.revision.letter==="string"?project.revision:null;
-    const revTable=paramTable(rv?{Revision:rv.letter,RevisionStatus:{draft:"Draft",released:"Released",obsolete:"Obsolete"}[rv.status]||"Draft",RevisionDate:rv.date||"",RevisionNotes:rv.notes||""}:null);
+    const revTable=paramTable(G.WaffleRevisionRecord.fields(project));
     const tables=[paramTable(sheetParams&&plain(doc?.sheet)?doc.sheet.params:null),paramTable(doc?.parameters),revTable,paramTable(projectParameters ?? project?.parameters)];
     const env={project,rev,sec:clock.sec,sheetParams,builtin,tables};
     if(cacheKey)specialEnvCache.set(cacheKey,env);

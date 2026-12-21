@@ -11,6 +11,7 @@
 //     =Date, =Sheet, =BoardThickness, =LayerCount, etc.)
 //   - Vector PDF and Vector SVG export of fabrication sheets
 const assert = require("node:assert/strict");
+require("../../app/kernel/runtime/project-session.js");
 for (const m of [
   "model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours",
   "stackup", "viastack", "impedance", "sch-appearance", "vectorize", "pcb-text-rich",
@@ -848,6 +849,20 @@ function makeFabProject() {
         importBtn.click();
         await new Promise(r => setTimeout(r, 0));
         assert.equal(project.drawingTemplates.length, 2, "Import JSON routed through host.pickFile");
+        // An import read can outlive the template picker.
+        host.pickFile = async () => ({text: async () => {
+          tdlg.close();
+          return JSON.stringify({name: "Late template", size: "A4", orientation: "portrait"});
+        }});
+        importBtn.click();
+        await new Promise(r => setTimeout(r, 0));
+        assert.equal(project.drawingTemplates.length, 2, "a dismissed import makes no change");
+        const opening = TBUI.openTemplatesDialog(host);
+        const copy = structuredClone(project);
+        host.project = () => copy;
+        assert.equal(await opening, null, "a same-ID replacement cannot inherit the dialog");
+        host.project = () => project;
+        tdlg = await TBUI.openTemplatesDialog(host);
         // Select ISO A4 Portrait via click & apply
         const isoRow = tdlg.findAll(n => n.tagName === "DIV" && n.textContent === "ISO A4 portrait")[0];
         isoRow.click();

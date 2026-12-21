@@ -155,6 +155,21 @@ module.exports = async function showInMessages(browser) {
     });
     assert.ok(fixes.some(r => r.fixable), "the board has a fixable violation");
     assert.deepEqual(fixes.filter(r => r.button !== r.fixable), [], "a Problems row has a Fix button exactly when its own violation has a fix");
+    const printed = await page.evaluate(async () => {
+      const lazy = WaffleLazy, printer = globalThis.WafflePrintReport, ctx = WaffleNavHost.messageContext();
+      let resume, title;
+      WaffleMessages.show(ctx, {title:"First check", group:"First", messages:[]});
+      globalThis.WafflePrintReport = undefined;
+      globalThis.WaffleLazy = {...lazy, need:(name,opts) => name === "WafflePrintReport"
+        ? new Promise(resolve => {resume = resolve;}) : lazy.need(name,opts)};
+      try { document.querySelector(".msg-panel").dispatchEvent(new CustomEvent("atrium-print")); }
+      finally { globalThis.WaffleLazy = lazy; globalThis.WafflePrintReport = printer; }
+      WaffleMessages.show(ctx, {title:"Second check", group:"Second", messages:[]});
+      resume({open:(_, options) => { title = options.report.title; }});
+      await Promise.resolve();
+      return title;
+    });
+    assert.equal(printed, "First check", "a delayed print keeps the title of the requested messages");
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
   console.log("PASS Show in Messages: hover card, context menu and reveal() select, scroll to, focus and unhide the exact message on its tab");

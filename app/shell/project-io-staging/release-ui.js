@@ -18,7 +18,7 @@ globalThis.WaffleReleaseUI = (() => {
   const loadInspW = () => { try { const v = Number(globalThis.localStorage?.getItem(INSP_KEY)); return Number.isFinite(v) && v >= INSP_MIN && v <= INSP_MAX ? v : INSP_DEFAULT; } catch { return INSP_DEFAULT; } };
   const saveInspW = w => { try { globalThis.localStorage?.setItem(INSP_KEY, String(Math.round(w))); } catch {} };
   // Kept for the session: the draft being edited, the preview cache and design snapshots per release.
-  const memory = {draft: null, tab: "outputs", cache: null, snapshots: new Map(), overrides: [], notes: ""};
+  const sessions = new WeakMap();
   // The ODB++ card's progress, problem, fidelity and receipt lines (butter.odb, release-odb.js).
   globalThis.WaffleLazy?.register("WaffleODBCard", {scripts: ["packages/fab-outputs/release-odb.js"], css: ["packages/fab-outputs/release-odb.css"]});
   const odbCard = run => globalThis.WaffleLazy.need("WaffleODBCard").then(run, () => {});
@@ -55,15 +55,24 @@ globalThis.WaffleReleaseUI = (() => {
   // What the dialog's edits change, for the undo journal: the project's job sets, or its release records.
   const JOBS = [{fields: ["outputJobs"]}], RELEASES = [{fields: ["releases"]}];
   function open(ctx, options = {}) {
+    const K = globalThis.WaffleUIKit, host = globalThis.WaffleNavHost;
+    const project = ctx.project || ctx.currentProject?.(), owner = host && WaffleProjectSession.capture(host);
+    const ownsProject = () => (!ctx.currentProject || ctx.currentProject() === project) && (!host || owner() && host.project() === project);
+    if (!ownsProject()) return null;
     document.querySelectorAll("dialog.rel-dialog").forEach(x => { x.close(); x.waffleTeardown?.(); });
-    const K = globalThis.WaffleUIKit, live = () => ctx.currentProject?.() || ctx.project;
-    memory.cache ||= R().createCache(400);
+    const active = () => !torn && d.open && ownsProject();
+    const working = WaffleProjectSession.workingId(project);
+    let memory = sessions.get(project);
+    if (!memory || memory.working !== working) {
+      memory = {working, draft: null, tab: "outputs", cache: R().createCache(400), snapshots: new WeakMap(), notes: ""};
+      sessions.set(project, memory);
+    }
     const pool = R().workerPool();
     let tab = options.tab || memory.tab || "outputs", current = null, run = null, lastRun = null, pre = null, released = null, busy = false, pickA = null, pickB = null, compareOut = null;
     let selectedId = null, inspEntry = null, inspW = loadInspW(), d = null;
     // Teardown runs once, on the close or before a jump elsewhere (Fix), whichever comes first.
-    let torn = false;
-    const teardown = () => { if (torn) return; torn = true; clearTimeout(timer); stopRun(); pool.close(); P().revokeAll(); memory.tab = tab; if (current) memory.draft = current; };
+    let torn = false, unsubscribe;
+    const teardown = () => { if (torn) return; torn = true; unsubscribe?.(); clearTimeout(timer); stopRun(); pool.close(); P().revokeAll(); memory.tab = tab; if (current) memory.draft = current; };
 
     // ------------------------------------------------------------ job set state
     function firstInGroupOrder(list) {
@@ -73,8 +82,9 @@ globalThis.WaffleReleaseUI = (() => {
       }
       return list[0] || null;
     }
+    const jobDraft = (set, preset) => ({set: clone(set), preset: !!preset, original: set.name, dirty: false});
     function pick(set, preset) {
-      current = {set: clone(set), preset: !!preset, original: set.name, dirty: false};
+      current = jobDraft(set, preset);
       selectedId = firstInGroupOrder(current.set.outputs)?.id || null;
       pre = null; released = null; lastRun = null; paint(); refresh();
     }
@@ -83,28 +93,40 @@ globalThis.WaffleReleaseUI = (() => {
       if (repaint) paint(); else { paintHead(); paintBar(); paintActions(); }
       schedule();
     }
-    const uniqueName = base => { let n = base, i = 2; while (J().find(live(), n)) n = base + " " + i++; return n; };
+    const uniqueName = base => { let n = base, i = 2; while (J().find(project, n)) n = base + " " + i++; return n; };
     function saveSet(asNew) {
       try {
+        if (!active()) return;
         const s = clone(current.set);
         if (current.preset || asNew) { s.from = current.preset ? current.set.name : current.set.from; s.name = uniqueName(current.preset ? current.set.name + " (custom)" : s.name + " copy"); }
-        const v = J().normalise(s), write = () => { const p = live(); if (!current.preset && !asNew && current.original && current.original.toLowerCase() !== v.name.toLowerCase()) J().remove(p, current.original); J().save(p, v); };
+        let v = J().normalise(s);
+        const write = () => {
+          if (!current.preset && !asNew && current.original && current.original.toLowerCase() !== v.name.toLowerCase()) J().remove(project, current.original);
+          v = J().save(project, v);
+        };
         Waffle.editOrThrow(ctx, write, undefined, JOBS);
-        current = {set: clone(v), preset: false, original: v.name, dirty: false};
+        current = jobDraft(v);
         say("Saved " + v.name + " in the project.");
         paint();
       } catch (e) { say(e.message, true); }
     }
+    async function removeAfterConfirmation(message, title, confirmLabel, write, fields) {
+      const unchanged = host && WaffleProjectSession.capture(host, {revision:true});
+      if (!await WaffleShell.confirm(message, {title, confirmLabel, danger: true})) return false;
+      if (!active() || unchanged && !unchanged()) return false;
+      if (typeof ctx.edit !== "function") write();
+      else if (ctx.edit(write, undefined, fields) === false) { say(host.lastInfo(), true); return false; }
+      return true;
+    }
     async function deleteSet() {
       const name = current.original;
-      if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Delete the job set " + name + "? Releases made with it stay in the history.", {title: "Delete job set", confirmLabel: "Delete", danger: true})) return;
-      const write = () => J().remove(live(), name);
-      if (typeof ctx.edit !== "function") write(); else if (ctx.edit(write, undefined, JOBS) === false) { say(globalThis.WaffleNavHost.lastInfo(), true); return; }
+      if (!await removeAfterConfirmation("Delete the job set " + name + "? Releases made with it stay in the history.",
+        "Delete job set", "Delete", () => J().remove(project, name), JOBS)) return;
       say("Deleted " + name + ".");
       pick(J().presets()[0], true);
     }
     // The footer's status line: progress, results and what went wrong.
-    const say = (t, bad) => d?.update({status: globalThis.WaffleUI.statusLine(t, {tone: bad ? "danger" : undefined})});
+    const say = (t, bad) => active() && d.update({status: globalThis.WaffleUI.statusLine(t, {tone: bad ? "danger" : undefined})});
 
     // ------------------------------------------------------------ head: the job set (head actions)
     // The nodes stay for the dialog's life; paintHead fills them. On the Releases tab they keep their place but are
@@ -118,17 +140,18 @@ globalThis.WaffleReleaseUI = (() => {
     jobName.oninput = () => { current.set.name = jobName.value; current.dirty = true; paintActions(); };
     jobName.onchange = () => paintHead();
     jobs.onchange = async () => {
-      const mine = J().list(live()), back = () => { jobs.value = jobValue(); };
+      const mine = J().list(project), back = () => { jobs.value = jobValue(); };
       if (current.dirty && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Discard the changes to " + current.set.name + "?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) { back(); return; }
+      if (!active()) return;
       const [k, i] = jobs.value.split(":");
       if (k === "p") pick(J().presets()[+i], true); else pick(J().normalise(mine[+i]), false);
     };
-    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.original) : "j:" + J().list(live()).findIndex(x => x.name === current.original);
+    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.original) : "j:" + J().list(project).findIndex(x => x.name === current.original);
     function paintHead() {
       if (d) d.dataset.tab = tab;
       syncTabs();
       if (!current) return;
-      const s = current.set, mine = J().list(live());
+      const s = current.set, mine = J().list(project);
       const og1 = el("optgroup", null, null, {label: "Presets"}), og2 = el("optgroup", null, null, {label: "This project"});
       J().presets().forEach((x, i) => og1.append(new Option(x.name, "p:" + i)));
       mine.forEach((x, i) => og2.append(new Option(x.name, "j:" + i)));
@@ -154,7 +177,7 @@ globalThis.WaffleReleaseUI = (() => {
       const strip = d?.querySelector?.(".ui-tabs[data-strip]");
       if (!strip) return;
       const enabled = current ? current.set.outputs.filter(o => o.enabled).length : 0;
-      const fails = pre ? R().blocking(pre.checks, memory.overrides).length : 0, made = R().list(live()).length;
+      const fails = pre ? R().blocking(pre.checks, pre.overrides).length : 0, made = R().list(project).length;
       for (const [value, n, tone] of [["outputs", enabled], ["preflight", fails, "danger"], ["releases", made]]) {
         const b = strip.querySelector('[role=tab][value="' + value + '"]');
         if (!b) continue;
@@ -176,9 +199,16 @@ globalThis.WaffleReleaseUI = (() => {
     for (const x of J().VENDORS) vendor.add(new Option(x, x));
     vendor.onchange = () => { current.set.package.vendor = vendor.value; touch(true); };
     const variant = el("select", null, "ui-field rel-variant-select", {"aria-label": "Variant", id: "rel-variant"});
-    variant.onchange = () => { const s = current.set; if (variant.value === "active") delete s.variants; else if (variant.value.startsWith("v:")) s.variants = [variant.value.slice(2)]; else s.variants = variant.value; touch(false); };
+    variant.onchange = () => {
+      const s = current.set;
+      delete s.variantIds;
+      if (variant.value === "active") delete s.variants;
+      else if (variant.value.startsWith("v:")) { s.variants = [variant.value.slice(2)]; s.variantIds = true; }
+      else s.variants = variant.value;
+      touch(false);
+    };
     const rev = el("input", null, "ui-field", {id: "rel-rev", "aria-label": "Revision", maxlength: "40", "data-short": ""});
-    rev.oninput = () => { const s = current.set; if (rev.value.trim()) s.revision = rev.value.trim(); else delete s.revision; current.dirty = true; paintName(); paintActions(); };
+    rev.oninput = () => { const s = current.set; if (rev.value.trim()) s.revision = rev.value.trim(); else delete s.revision; current.dirty = true; pre = null; paintTarget(); paintActions(); };
     rev.onchange = () => schedule();
     const outName = el("output", null, "rel-pkgname", {"aria-live": "polite"});
     const toolbar = [K.toolbarField("Package", seg), vendor, K.toolbarField("Variant", variant), K.toolbarField("Rev", rev), "->", outName];
@@ -186,29 +216,36 @@ globalThis.WaffleReleaseUI = (() => {
       const band = seg.closest?.(".ui-sheet-toolbar");
       if (band) band.hidden = tab === "releases";
       if (!current) return;
-      const s = current.set, p = live(), mode = s.package?.mode || "folder";
+      const s = current.set, mode = s.package?.mode || "folder";
       for (const b of seg.children) { const on = b.value === mode; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
       vendor.hidden = mode !== "vendor";
       if (mode === "vendor") vendor.value = s.package.vendor;
-      const variants = globalThis.WaffleVariants?.list(p) || [], active = variants.find(v => v.id === p.activeVariant);
+      const variants = Waffle.variants.list(project), active = Waffle.variants.current(project);
       variant.replaceChildren(new Option(variants.length ? "Active (" + (active?.name || "base design") + ")" : "Base design", "active"));
-      if (variants.length) { variant.add(new Option("Base design", "base")); for (const v of variants) variant.add(new Option(v.name, "v:" + v.name)); variant.add(new Option("All variants (" + (variants.length + 1) + ")", "all")); }
-      variant.value = s.variants === "base" || s.variants === "all" ? s.variants : Array.isArray(s.variants) && s.variants.length === 1 ? "v:" + s.variants[0] : "active";
+      if (variants.length) { variant.add(new Option("Base design", "base")); for (const v of variants) variant.add(new Option(v.name, "v:" + v.id)); variant.add(new Option("All variants (" + (variants.length + 1) + ")", "all")); }
       variant.disabled = !variants.length;
-      rev.placeholder = R().revisionOf(p, {...s, revision: undefined});
       if (document.activeElement !== rev) rev.value = s.revision || "";
       outName.title = s.description || "Release package path";
-      paintName();
+      paintTarget();
     }
-    function packageLabel() {
-      const p = live(), s = current.set;
-      let t;
-      try { t = R().targets(p, s); } catch (e) { return e.message; }
-      const named = (globalThis.WaffleVariants?.list(p) || []).length > 0, ext = s.package?.mode === "zip" ? ".zip" : "/";
-      const one = v => R().packageName(p, s, {variant: named ? v : ""}) + ext;
-      return t.length > 1 ? one("{variant}") + "  ×" + t.length : one(t[0].name);
+    function paintTarget() {
+      const s = current.set;
+      try {
+        // Resolve saved names the same way as the release, without rewriting a job just by opening it.
+        const single = Array.isArray(s.variants) && s.variants.length === 1;
+        variant.value = single ? "" : s.variants === "base" || s.variants === "all" ? s.variants : "active";
+        const targets = R().targets(project, s);
+        if (single) variant.value = targets[0].ref == null ? "base" : "v:" + targets[0].ref;
+        rev.placeholder = R().revisionOf(project, {...s, revision: undefined});
+        const revision = s.revision ?? rev.placeholder;
+        const named = Waffle.variants.list(project).length > 0, ext = s.package?.mode === "zip" ? ".zip" : "/";
+        const one = v => R().packageName(project, s, {revision, variant: named ? v : ""}) + ext;
+        outName.textContent = targets.length > 1 ? one("{variant}") + "  ×" + targets.length : one(targets[0].name);
+      } catch (e) {
+        rev.placeholder = "";
+        outName.textContent = e.message;
+      }
     }
-    function paintName() { outName.textContent = packageLabel(); }
 
     // ------------------------------------------------------------ outputs tab (list and inspector)
     const rows = new Map(); // output id -> {node, title, sub, file, chip}
@@ -434,7 +471,7 @@ globalThis.WaffleReleaseUI = (() => {
     }
 
     function fillInspector(entry, out, row, files) {
-      entry.thumb.replaceChildren(P().thumb(out.kind, files, row, {project: live(), out}));
+      entry.thumb.replaceChildren(P().thumb(out.kind, files, row, {project, out}));
       const isCamJob = out.kind === "gerber" || out.kind === "gerbers" || out.kind === "drill" || out.kind === "fabrication";
       const camFiles = camPayload(files, isCamJob);
       // The CAM tools act on the whole file list: quiet buttons on its head.
@@ -442,11 +479,14 @@ globalThis.WaffleReleaseUI = (() => {
       if (!acts) { acts = el("div", null, "ui-section-actions"); entry.filesHead.append(acts); }
       if (camFiles.length) {
         const launch = async (modName, fn) => {
-          const proj = live();
-          const board = proj?.documents?.find(doc => doc.kind === "pcb") || null;
-          d.close();
-          const mod = await globalThis.WaffleLazy?.need?.(modName);
-          fn(mod, proj, board);
+          const unchanged = host && WaffleProjectSession.capture(host, {revision:true});
+          try {
+            const {board} = J().selection(project, current.set);
+            const mod = await globalThis.WaffleLazy?.need?.(modName);
+            if (!active() || inspEntry !== entry || host && !unchanged()) return;
+            d.close();
+            fn(mod, project, board);
+          } catch (e) { if (ownsProject()) ctx.info(e.message); }
         };
         const tool = (text, fn, title) => button(text, fn, null, title, {variant: "quiet", size: "sm"});
         acts.replaceChildren(
@@ -468,9 +508,9 @@ globalThis.WaffleReleaseUI = (() => {
       applyStateBadge(entry.chip, label, cls);
       entry.node.classList.remove("is-busy");
       if (out.kind === "odb") odbCard(C => {
-        if (inspEntry !== entry) return;
-        C.fill(entry, row, {project: live(), retry: schedule,
-          act: action => { d.close(); globalThis.WaffleNavHost?.act(action); }});
+        if (!active() || inspEntry !== entry) return;
+        C.fill(entry, row, {project, retry: schedule,
+          act: action => { if (active()) { d.close(); host?.act(action); } }});
       });
     }
     function fill(out, row, files) {
@@ -521,7 +561,7 @@ globalThis.WaffleReleaseUI = (() => {
       let tileScaleRow, bottomConvRow, bottomConvSelect;
       for (const [key, label, type, values, hint, attributes] of kind?.fields || []) {
         const v = out.options[key], set = x => { if (x === "" || x === undefined) delete out.options[key]; else out.options[key] = x; }, notes = [];
-        if (out.kind === "pdf" && key.startsWith("infinite") && !live().documents.some(d => d.sheet?.infinite === true)) continue;
+        if (out.kind === "pdf" && key.startsWith("infinite") && !project.documents.some(d => d.sheet?.infinite === true)) continue;
         let c;
         if (type === "ratio") c = input(v ?? "", x => { if (x === "" || +x === 1) set(undefined); else if (+x > 0) set(+x); },
           {type: "number", min: "0.000001", step: "any", "aria-label": label, placeholder: String(values)});
@@ -539,7 +579,7 @@ globalThis.WaffleReleaseUI = (() => {
         }, label);
         else if (type === "number") c = input(v ?? "", x => set(x === "" ? undefined : Number(x)), {type: "number", step: "0.01", "aria-label": label, placeholder: String(values), ...attributes});
         else if (type === "count") c = input(v == null ? "" : String(v), x => { if (x === "") out.options[key] = null; else if (Number.isInteger(+x) && +x >= 0) out.options[key] = +x; }, {type: "number", min: "0", step: "1", "aria-label": label});
-        else if (type === "view") { const views = globalThis.WaffleBOM?.views(live()) || []; c = choose([["", "Default columns"], ...views.map(w => [w.name, w.name])], v || "", x => set(x || undefined), label); }
+        else if (type === "view") { const views = globalThis.WaffleBOM?.views(project) || []; c = choose([["", "Default columns"], ...views.map(w => [w.name, w.name])], v || "", x => set(x || undefined), label); }
         else {
           const textVal = key === "rotationOverrides" && Array.isArray(v) && globalThis.WafflePickAndPlace?.formatOverrides
             ? globalThis.WafflePickAndPlace.formatOverrides(v, notes) : (v ?? "");
@@ -569,13 +609,14 @@ globalThis.WaffleReleaseUI = (() => {
       }
     }
     async function refresh() {
-      if (!current || !d?.isConnected) return;
+      if (!current || !active()) return;
       stopRun();
       const ac = new AbortController(), me = {abort: () => ac.abort()};
+      const pending = () => run === me && active();
       run = me; paintActions();
       const set = clone(current.set);
       await needModules(set);
-      if (run !== me) return;
+      if (!pending()) return;
       for (const [id, r] of rows) {
         const o = set.outputs.find(x => x.id === id);
         if (o?.enabled) { r.node.classList.add("is-busy"); applyStateBadge(r.chip, "Queued", "muted"); }
@@ -587,21 +628,20 @@ globalThis.WaffleReleaseUI = (() => {
       const byId = new Map();
       say("Making previews…");
       try {
-        const variant = Array.isArray(set.variants) && set.variants.length ? set.variants[0] : set.variants === "base" || set.variants === "all" ? null : undefined;
-        const res = await R().generate(live(), set, {cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(), variant, progress: e => {
-          if (run !== me) return;
+        const res = await R().generate(project, set, {cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(), progress: e => {
+          if (!pending()) return;
           if (e.phase === "pours") { say(poursText(e)); return; }
           const r = rows.get(e.id), out = set.outputs.find(x => x.id === e.id);
           if (e.phase === "start") {
             if (r) applyStateBadge(r.chip, "Making…", "muted");
             if (inspEntry?.id === e.id) {
               applyStateBadge(inspEntry.chip, "Making…", "muted");
-              if (out?.kind === "odb") odbCard(C => { if (run === me && inspEntry?.id === e.id) C.busy(inspEntry); });
+              if (out?.kind === "odb") odbCard(C => { if (pending() && inspEntry?.id === e.id) C.busy(inspEntry); });
             }
           }
           if (e.phase === "done") { byId.set(e.id, {row: e.row, files: e.files}); if (out?.enabled) fill(out, e.row, e.files); }
         }});
-        if (run !== me) return;
+        if (!pending()) return;
         for (const r of res.report.outputs) {
           const x = byId.get(r.id); if (x) x.row = r;
           const out = set.outputs.find(o => o.id === r.id);
@@ -610,8 +650,8 @@ globalThis.WaffleReleaseUI = (() => {
         lastRun = {byId, report: res.report, stats: res.stats};
         const s = res.stats, made = s.page + s.worker;
         say("Previews ready: " + plural(res.report.outputs.filter(o => o.status !== "skipped").length, "output") + (s.cached ? ", " + s.cached + " unchanged" : "") + (made ? ", " + made + " made" + (s.worker ? " (" + s.worker + " in the background)" : "") : "") + ".");
-      } catch (e) { if (run === me) say(e.message, true); }
-      finally { if (run === me) run = null; paintActions(); }
+      } catch (e) { if (pending()) say(e.message, true); }
+      finally { if (run === me) { run = null; if (active()) paintActions(); } }
     }
     // PDF and drawing outputs draw with print.js / drawing.js, which load on demand.
     async function needModules(set) {
@@ -625,21 +665,26 @@ globalThis.WaffleReleaseUI = (() => {
 
     // ------------------------------------------------------------ pre-flight tab
     async function check() {
-      if (!current) return;
+      if (!current || !active()) return;
       pre = null;
-      const project = live();
+      const job = current, set = clone(job.set);
       say("Running pre-flight checks…");
       busy = true; paintActions();
       await new Promise(r => setTimeout(r, 0));
       try {
-        const git = await gitState(project), unsaved = !!(globalThis.WaffleNavHost?.isDirty?.());
-        const checked = await R().preflightAsync(project, current.set, {git, unsaved});
-        if (project !== live()) throw Error("The active project changed. Run the release checks again.");
-        pre = {...checked, git, unsaved};
-        const b = R().blocking(pre.checks, memory.overrides);
-        say(b.length ? plural(b.length, "check") + " to fix or override before release." : "Pre-flight passed. Ready to release.");
+        if (!active()) return;
+        const git = await gitState(project);
+        if (!active()) return;
+        const unsaved = !!host?.isDirty?.();
+        const checked = await R().preflightAsync(project, set, {git, unsaved});
+        if (!active()) return;
+        if (current !== job || JSON.stringify(set) !== JSON.stringify(job.set))
+          throw Error("The design or job changed. Run the release checks again.");
+        pre = {...checked, git, unsaved, overrides: []};
+        const b = R().blocking(pre.checks, pre.overrides);
+        say(b.length ? R().blockingMessage(b) : "Pre-flight passed. Ready to release.");
       } catch (e) { say(e.message, true); }
-      finally { busy = false; paint(); }
+      finally { busy = false; if (active()) paint(); }
     }
     // A check's state as a tone dot: passed, warnings, failed, overridden, not applicable.
     const TONE = {pass: "success", warn: "warning", fail: "danger", skip: null};
@@ -649,10 +694,10 @@ globalThis.WaffleReleaseUI = (() => {
       // Each check is a row; its items close under it, on the text edge.
       const checks = el("div", null, null, {"aria-label": "Pre-flight checks"});
       for (const c of pre.checks) {
-        const ov = memory.overrides.find(o => o.check === c.id), overridden = ov && c.status === "fail";
+        const ov = c.overridable !== false && pre.overrides.find(o => o.check === c.id), overridden = ov && c.status === "fail";
         const acts = [];
         if (c.fix && c.status !== "pass" && c.status !== "skip") acts.push(button(c.fix.label || "Fix", () => fix(c, null), null, c.fix.label + " for " + c.label, {size: "sm"}));
-        if (c.status === "fail") acts.push(ov ? button("Undo override", () => { memory.overrides = memory.overrides.filter(o => o.check !== c.id); paint(); }, null, null, {size: "sm"})
+        if (c.status === "fail" && c.overridable !== false) acts.push(ov ? button("Undo override", () => { pre.overrides = pre.overrides.filter(o => o.check !== c.id); paint(); }, null, null, {size: "sm"})
           : button("Override…", () => overrideBox(row, c), null, null, {size: "sm"}));
         // The tone dot leads the row; it waits on K.row's leading slot to keep its own size on the text edge.
         const row = K.row({icon: K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}), title: c.label,
@@ -684,17 +729,18 @@ globalThis.WaffleReleaseUI = (() => {
       if (row.parentElement.nextElementSibling?.matches?.(".rel-override")) return;
       const why = el("input", null, "ui-field", {"aria-label": "Reason for overriding " + c.label, placeholder: "Reason (recorded in the release)", maxlength: "500"});
       const box = el("div", null, "rel-override");
-      const ok = button("Override", () => { if (!why.value.trim()) { why.focus(); return; } memory.overrides = [...memory.overrides.filter(o => o.check !== c.id), {check: c.id, reason: why.value.trim()}]; paint(); }, null, null, {size: "sm"});
+      const ok = button("Override", () => { if (!why.value.trim()) { why.focus(); return; } pre.overrides = [...pre.overrides.filter(o => o.check !== c.id), {check: c.id, reason: why.value.trim()}]; paint(); }, null, null, {size: "sm"});
       why.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ok.click(); } };
       box.append(K.fieldWith(why, ok), button("Cancel", () => box.remove(), null, null, {variant: "quiet", size: "sm"}));
       row.parentElement.after(box); why.focus();
     }
     function fix(c, item) {
+      if (!active()) return;
       const t = item?.target;
       if (c.fix?.action === "save" && !t?.id) {
         globalThis.dispatchEvent?.(new CustomEvent("atrium-command", {detail: "save"}));
         let n = 0;
-        const wait = () => { if (!d.open) return; if (!globalThis.WaffleNavHost?.isDirty?.() || ++n > 60) { check(); return; } setTimeout(wait, 300); };
+        const wait = () => { if (!active()) return; if (!host?.isDirty?.() || ++n > 60) { check(); return; } setTimeout(wait, 300); };
         setTimeout(wait, 300);
         return;
       }
@@ -708,28 +754,32 @@ globalThis.WaffleReleaseUI = (() => {
 
     // ------------------------------------------------------------ release
     async function doRelease() {
-      if (busy || !current) return;
+      if (busy || !current || !active()) return;
       if (!pre) { await check(); }
-      if (!pre) return;
-      const b = R().blocking(pre.checks, memory.overrides);
-      if (b.length) { tab = "preflight"; paint(); say(plural(b.length, "check") + " to fix or override first: " + b.map(c => c.label).join(", ") + ".", true); return; }
+      if (!pre || !active()) return;
+      const b = R().blocking(pre.checks, pre.overrides);
+      if (b.length) { tab = "preflight"; paint(); say(R().blockingMessage(b), true); return; }
       stopRun(); busy = true; paintActions();
       const ac = new AbortController(); run = {abort: () => ac.abort()};
-      const set = clone(current.set);
+      const set = clone(current.set), checked = pre;
       await needModules(set);
       try {
-        const res = await R().release(live(), set, {preflight: pre, overrides: memory.overrides, notes: memory.notes, git: pre.git, unsaved: pre.unsaved, cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(),
-          progress: e => { if (e.phase === "pours") say(poursText(e)); if (e.phase === "start") say("Releasing: " + (e.variant ? e.variant + ", " : "") + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
-        const snap = clone(live());
-        delete snap.releases;
-        memory.snapshots.set(res.record.id, snap);
-        const write = () => R().add(live(), res.record);
-        Waffle.editOrThrow(ctx, write, undefined, RELEASES);
+        if (!active() || ac.signal.aborted) return;
+        if (checked !== pre) throw Error("The design or job changed. Run the checks again.");
+        const res = await R().release(project, set, {preflight: checked, overrides: checked.overrides, notes: memory.notes, git: checked.git, unsaved: checked.unsaved, cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(),
+          progress: e => { if (!active() || ac.signal.aborted) return; if (e.phase === "pours") say(poursText(e)); if (e.phase === "start") say("Releasing: " + (e.variant ? e.variant + ", " : "") + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
+        if (!active() || checked !== pre || ac.signal.aborted) return;
+        Waffle.editOrThrow(ctx, () => R().add(project, res.record), undefined, RELEASES);
+        // The stored copy owns its snapshot, so evicting a record also releases its design.
+        const record = R().list(project).find(r => r.id === res.record.id);
+        if (!record) throw Error("The release record was not saved.");
+        const {releases, ...design} = project;
+        memory.snapshots.set(record, clone(design));
         released = res;
         say("Released " + res.name + (res.ok ? "." : " with failed outputs (see Outputs).") + " Save the package below.", !res.ok);
         tab = "preflight";
-      } catch (e) { say(e.message, true); }
-      finally { busy = false; run = null; paint(); }
+      } catch (e) { pre = null; say(e.message, true); }
+      finally { busy = false; run = null; if (active()) paint(); }
     }
     // The release made: one row per package with its Save, and its single files for upload forms.
     function resultPanel() {
@@ -737,10 +787,10 @@ globalThis.WaffleReleaseUI = (() => {
       for (const pkg of released.packages) {
         const files = released.files.filter(f => f.name === pkg.name + ".zip" || f.name.startsWith(pkg.name + "/"));
         list.append(K.row({title: pkg.name, detail: plural(pkg.manifest.files.length + 1, "file") + (pkg.ok ? "" : " · some outputs failed"), role: "listitem", reveal: false,
-          actions: [button(files.length === 1 ? "Save " + files[0].name : "Save package (.zip)", () => savePackage(pkg, files), null, null, {variant: "primary", size: "sm"})]}));
+          actions: [button(files.length === 1 ? "Save " + files[0].name : "Save package (.zip)", () => saveFiles(files, pkg), null, null, {variant: "primary", size: "sm"})]}));
         if (files.length > 1) {
           const singles = K.list(files.map(f => K.row({title: f.name.slice(pkg.name.length + 1), role: "listitem",
-            actions: [button("Save", () => saveOne(f), null, "Save " + f.name, {size: "sm"})]})), {label: "Single files", role: "list"});
+            actions: [button("Save", () => saveFiles([f]), null, "Save " + f.name, {size: "sm"})]})), {label: "Single files", role: "list"});
           list.append(K.section("Save single files (for upload forms)", {collapsible: true, open: false, level: 4}, singles));
         }
       }
@@ -748,39 +798,43 @@ globalThis.WaffleReleaseUI = (() => {
       box.setAttribute("aria-label", "Released packages");
       return box;
     }
-    async function savePackage(pkg, files) {
+    async function saveFiles(files, pkg) {
+      if (!active()) return;
       try {
-        const data = files.length === 1 ? files[0].data : WaffleZip.create(files.map(f => ({name: f.name, data: f.data})), {date: new Date(pkg.manifest.date)});
-        const name = files.length === 1 ? files[0].name : pkg.name + ".zip";
-        if (await ctx.exportFile(name, data, {manufacturing:true})) ctx.info?.("Saved " + name);
+        const file = files.length === 1 ? files[0] : null;
+        const name = file ? (pkg ? file.name : file.name.split("/").pop()) : pkg.name + ".zip";
+        const data = file ? file.data : WaffleZip.create(files.map(f => ({name: f.name, data: f.data})), {date: new Date(pkg.manifest.date)});
+        if (await ctx.exportFile(name, data, {manufacturing:true}) && active()) ctx.info?.("Saved " + name);
       } catch (e) { say(e.message, true); }
     }
-    async function saveOne(f) { try { const name = f.name.split("/").pop(); if (await ctx.exportFile(name, f.data, {manufacturing:true})) ctx.info?.("Saved " + name); } catch (e) { say(e.message, true); } }
 
     // ------------------------------------------------------------ releases tab
     function paintReleases() {
-      const wrap = el("div", null, "rel-history"), recs = R().list(live()).slice().reverse();
+      const wrap = el("div", null, "rel-history"), recs = R().list(project).slice().reverse();
       if (!recs.length) { wrap.append(K.empty({title: "No releases yet", text: "Releases you make are listed here with their files, checks and overrides, and you can compare any two."})); return wrap; }
       const t = el("table", null, "ui-table"), th = el("thead"), tb = el("tbody"), hr = el("tr");
       for (const h of ["A", "B", "Release", "Date", "Rev", "Job set", "Checks", "Files"]) hr.append(el("th", h, h === "Files" ? "is-number" : null, {scope: "col"}));
       th.append(hr);
       for (const r of recs) {
         const tr = el("tr", null, null, r.id === pickA || r.id === pickB ? {"aria-selected": "true"} : null);
-        const radio = (which) => { const i = el("input", null, "ui-radio", {type: "radio", name: "rel-" + which, "aria-label": "Compare " + (which === "a" ? "from" : "to") + " " + r.name}); i.checked = (which === "a" ? pickA : pickB) === r.id; i.onchange = () => { if (which === "a") pickA = r.id; else pickB = r.id; compareOut = null; paint(); }; const td = el("td"); td.append(i); return td; };
+        const target = r.panel || r.board;
+        const label = target ? r.name + " · " + (project.documents.find(doc => doc.id === target)?.name || target) : r.name;
+        const radio = (which) => { const i = el("input", null, "ui-radio", {type: "radio", name: "rel-" + which, "aria-label": "Compare " + (which === "a" ? "from" : "to") + " " + label}); i.checked = (which === "a" ? pickA : pickB) === r.id; i.onchange = () => { if (which === "a") pickA = r.id; else pickB = r.id; compareOut = null; paint(); }; const td = el("td"); td.append(i); return td; };
         const overrides = (r.overrides || []).length, fails = (r.gates || []).filter(g => g.status === "fail").length;
         const gates = el("td"); gates.append(badge(fails ? (overrides ? plural(overrides, "override") : plural(fails, "failure")) : "All passed", fails ? overrides ? "warning" : "danger" : "success"));
         if (overrides) gates.title = r.overrides.map(o => o.check + ": " + o.reason).join("\n");
-        tr.append(radio("a"), radio("b"), el("td", r.name + (r.packages.length > 1 ? " (" + r.packages.length + " variants)" : "")), el("td", r.date.slice(0, 16).replace("T", " ")), el("td", r.revision), el("td", r.job), gates,
+        tr.append(radio("a"), radio("b"), el("td", label + (r.packages.length > 1 ? " (" + r.packages.length + " variants)" : "")), el("td", r.date.slice(0, 16).replace("T", " ")), el("td", r.revision), el("td", r.job), gates,
           el("td", String(r.packages.reduce((n, p) => n + p.files.length, 0)), "is-number"));
         tb.append(tr);
       }
       t.append(th, tb);
       const cmp = button("Compare A → B", compareNow, null, null, {size: "sm"}); cmp.disabled = !pickA || !pickB || pickA === pickB;
       const del = button("Remove record", async () => {
-        const id = pickB || pickA; if (!id) return;
-        if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Remove this release from the history? Its files are not touched.", {title: "Remove release record", confirmLabel: "Remove", danger: true})) return;
-        const write = () => R().remove(live(), id);
-        if (typeof ctx.edit === "function") ctx.edit(write, undefined, RELEASES); else write();
+        const id = pickB || pickA, record = recs.find(r => r.id === id);
+        if (!record) return;
+        if (!await removeAfterConfirmation("Remove this release from the history? Its files are not touched.",
+          "Remove release record", "Remove", () => R().remove(project, id), RELEASES)) return;
+        memory.snapshots.delete(record);
         if (pickA === id) pickA = null; if (pickB === id) pickB = null; compareOut = null; paint();
       }, null, "Remove the B release (or A) from the history", {size: "sm"});
       del.disabled = !pickA && !pickB;
@@ -792,24 +846,26 @@ globalThis.WaffleReleaseUI = (() => {
       return wrap;
     }
     async function designOf(rec) {
-      if (memory.snapshots.has(rec.id)) return memory.snapshots.get(rec.id);
-      const p = live();
-      if (rec.designHash && rec.designHash === R().designHash(p)) return p;
+      if (memory.snapshots.has(rec)) return memory.snapshots.get(rec);
+      if (rec.designHash && rec.designHash === R().designHash(project)) return project;
       if (rec.git?.commit && !rec.git.dirty && typeof ctx.gitRevision === "function") {
         try { const item = await ctx.gitRevision(rec.git.commit); if (item && typeof item.text === "string") return JSON.parse(item.text); } catch { /* no design diff */ }
       }
       return null;
     }
     async function compareNow() {
-      const recs = R().list(live()), a = recs.find(r => r.id === pickA), b = recs.find(r => r.id === pickB);
+      const recs = R().list(project), a = recs.find(r => r.id === pickA), b = recs.find(r => r.id === pickB);
       if (!a || !b) return;
+      const unchanged = host && WaffleProjectSession.capture(host, {revision:true});
+      const currentPair = () => active() && (!unchanged || unchanged()) && pickA === a.id && pickB === b.id;
       say("Comparing…");
       try {
         const [before, after] = await Promise.all([designOf(a), designOf(b)]);
         if (before && after && !globalThis.WaffleDiff && globalThis.WaffleLazy) { try { await WaffleLazy.need("WaffleDiff"); } catch { /* file-level only */ } }
+        if (!currentPair()) return;
         compareOut = R().compare(a, b, {before, after});
         say("Compared " + a.name + " with " + b.name + ".");
-      } catch (e) { say(e.message, true); }
+      } catch (e) { if (!currentPair()) return; say(e.message, true); }
       paint();
     }
     function compareView(c) {
@@ -826,10 +882,12 @@ globalThis.WaffleReleaseUI = (() => {
       list("Removed files", c.files.removed, f => f.path);
       if (c.bom.available) {
         box.append(el("h4", "Bill of materials"));
-        if (!c.bom.added.length && !c.bom.removed.length && !c.bom.changed.length) box.append(el("p", "No BOM changes.", "rel-hint"));
-        list("Parts changed", c.bom.changed, r => r.ref + ": " + r.fields.map(f => f + " " + (r.before[f] || "—") + " → " + (r.after[f] || "—")).join(", "));
-        list("Parts added", c.bom.added, r => r.ref + " " + r.comment + (r.mpn ? " (" + r.mpn + ")" : ""));
-        list("Parts removed", c.bom.removed, r => r.ref + " " + r.comment + (r.mpn ? " (" + r.mpn + ")" : ""));
+        if (!c.bom.incomplete && !c.bom.added.length && !c.bom.removed.length && !c.bom.changed.length) box.append(el("p", "No BOM changes.", "rel-hint"));
+        const ref = r => r.variant ? r.variant + " · " + r.ref : r.ref;
+        const part = r => ref(r) + " " + r.comment + (r.mpn ? " (" + r.mpn + ")" : "");
+        list("Parts changed", c.bom.changed, r => ref(r) + ": " + r.fields.map(f => f + " " + (r.before[f] || "—") + " → " + (r.after[f] || "—")).join(", "));
+        list("Parts added", c.bom.added, part);
+        list("Parts removed", c.bom.removed, part);
       }
       if (c.design) {
         box.append(el("h4", "Design"));
@@ -855,7 +913,7 @@ globalThis.WaffleReleaseUI = (() => {
       d.update({actions: list});
       if (tab === "releases") return;
       let n = 1;
-      try { n = R().targets(live(), current?.set || {}).length; } catch { n = 1; }
+      try { n = R().targets(project, current?.set || {}).length; } catch { n = 1; }
       again.button.disabled = checks.button.disabled = busy;
       release.button.textContent = busy ? "Working…" : n > 1 ? "Release " + n + " packages" : "Release";
       release.button.disabled = busy || !current || !current.set.outputs.some(o => o.enabled);
@@ -867,20 +925,42 @@ globalThis.WaffleReleaseUI = (() => {
       d.update({body: [pane]});
       paintActions();
     }
-    // Start: the remembered draft, else the first saved job set, else the first preset.
-    const mine = J().list(live());
-    if (options.job) { try { const s = J().resolve(live(), options.job); current = {set: clone(s), preset: !!s.preset, original: s.name, dirty: false}; } catch { /* below */ } }
-    if (!current && memory.draft && (memory.draft.preset || J().find(live(), memory.draft.original))) current = memory.draft;
-    if (!current) { if (mine.length) current = {set: J().normalise(mine[0]), preset: false, original: mine[0].name, dirty: false}; else { const p = J().presets()[0]; current = {set: clone(p), preset: true, original: p.name, dirty: false}; } }
+    // Keep unsaved edits in this draft. A saved job may have changed while closed.
+    const remembered = memory.draft;
+    if (options.job) {
+      try { const set = J().resolve(project, options.job); current = jobDraft(set, set.preset); } catch { /* fall back to the remembered job */ }
+    }
+    if (!current) {
+      const saved = remembered && !remembered.preset && J().find(project, remembered.original);
+      if (remembered?.preset || saved && remembered.dirty) current = remembered;
+      else {
+        const set = saved || J().list(project)[0];
+        current = set ? jobDraft(J().normalise(set)) : jobDraft(J().presets()[0], true);
+      }
+    }
     selectedId = firstInGroupOrder(current.set.outputs)?.id || null;
     // One frame and one size for the three tabs and for the result of a release (workspace, banded).
-    const name = live()?.name;
+    const name = project?.name;
     d = globalThis.WaffleShell.dialog({title: "Release" + (name ? " · " + name : ""), size: "workspace", className: "rel-dialog", labelWidth: 120,
       headActions: [jobs, tagBadge, jobName, duplicate, del, saveJob], toolbar,
       tabs: {items: [["outputs", "Outputs"], ["preflight", "Pre-flight"], ["releases", "Releases"]], value: tab,
         onChange: id => { tab = id; paint(); if (id === "preflight" && !pre) check(); }},
       body: [], actions: [close], onClose: teardown, initialFocus: jobs});
     d.waffleTeardown = teardown;
+    // Keep selections across a temporary tab switch. First save reopens the
+    // design from its folder in the same session, replacing the checked object.
+    const held = host?.session && WaffleProjectSession.holdDraft(host);
+    const offChange = host?.on?.("change", () => {
+      if (WaffleProjectSession.workingId(project) !== working) { d.close(); teardown(); }
+    });
+    const offReplace = host?.on?.("replace", () => {
+      if (active()) return paintActions();
+      const session = held?.();
+      if (session?.project === project && session.id !== host.activeProjectId()) {
+        clearTimeout(timer); stopRun();
+      } else { d.close(); teardown(); }
+    });
+    unsubscribe = () => { offChange?.(); offReplace?.(); };
     paint();
     if (tab === "preflight") check(); else refresh();
     return d;

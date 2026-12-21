@@ -39,6 +39,27 @@ module.exports = async function savedViewsUI(browser) {
     assert.deepEqual(await pane.locator(".ui-row .ui-row-title").allTextContents(), ["Copper probe", "Schematic signal"]);
     assert.match(await pane.locator(".ui-status-line").textContent(), /2 views/);
 
+    // Capture current view loads the panel before it starts the write.
+    const captured = await page.evaluate(async () => {
+      const h = WaffleNavHost, panel = WaffleViewsPanel, calls = [];
+      const run = WaffleKeymap.commands().find(c => c.id === "butter.savedViews.capture-current").run;
+      try {
+        for (const switchTab of [true,false]) {
+          let resume;
+          const opened = new Promise(ready => {
+            globalThis.WaffleViewsPanel = {...panel, open:() => new Promise(resolve => { resume = resolve; ready(); }),
+              captureView:() => calls.push(switchTab)};
+          });
+          run();
+          await opened;
+          if (switchTab) await h.selectDocument(h.project().documents.find(d => d !== h.doc()).id);
+          resume(true);
+          await Promise.resolve();
+        }
+      } finally { globalThis.WaffleViewsPanel = panel; }
+      return calls;
+    });
+    assert.deepEqual(captured, [false], "only an uninterrupted command can capture the active view");
     // Apply: the row becomes current and the board camera moves.
     await pane.locator(".ui-row").first().click();
     await page.waitForFunction(() => WaffleNavHost.currentId() === "board");

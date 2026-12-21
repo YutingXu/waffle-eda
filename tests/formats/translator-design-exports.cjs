@@ -4,7 +4,7 @@
 // files must survive the registry/worker boundary without re-serializing them.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const name of ["model","parts","sch-objects","hierarchy","board-shape","board-shape-sources","stackup","net-intent","signals","altium-rules",
+for (const name of ["model","project-session","parts","sch-objects","hierarchy","board-shape","board-shape-sources","stackup","net-intent","signals","altium-rules",
   "query","component-classes","rules","pcb-pours","pcb-appearance","pcb-text-rich","pcb-text","pcb-draw","designator-place",
   "altium-ids","source-file","sch-import","pcb-import","sch-patch","pcb-patch","source-copy","sexpr","import-kicad","import-link","io",
   "zip","altium-export","kicad-export","kicad-schematic","component-families","library-store","library-panel","netlist",
@@ -134,6 +134,42 @@ for (const format of ["kicad","protel","csv"]) {
   const already = run(id,"import",[f],{project:imported.model});
   assert.equal(already.provenance.netlist.components,0);
   assert.ok(!already.provenance.fields.some(r => imported.model.library.some(def => def.id === r.id)));
+}
+{
+  // An earlier board's name must not shadow the requested board ID.
+  const q = A.clone(project), mixed = q.documents.find(d => d.kind === "pcb");
+  mixed.name = "card";
+  const bare = {...A.sheet("pcb","Bare"),id:"card"};
+  q.documents.push(bare);
+  const pad = {kind:"pad",id:"test-point",number:"TP1",x:0,y:0,w:1,h:1,shape:"round",layer:"Top",net:"SENSE"};
+  bare.items.push(pad,{...pad,id:"floating",x:2,net:""});
+  const extracted = WaffleNetlist.extract(q,{source:"pcb",board:"card"});
+  assert.equal(extracted.document,bare.id);
+  assert.deepEqual(extracted.components,[]);
+  assert.deepEqual(extracted.nets,[]);
+  assert.equal(extracted.issues.length,1);
+  assert.match(extracted.issues[0],/TP1.*test-point.*SENSE/);
+  const valid = WaffleNetlist.extract(q,{source:"pcb"});
+  assert.ok(valid.nets.length);
+  const shared = {...pad,id:"shared",net:valid.nets[0].name};
+  mixed.items.push(shared);
+  for (const format of ["kicad","protel","csv"]) {
+    const id = "netlist-" + format;
+    for (const [board,item,expected] of [[bare,pad,extracted],[mixed,shared,valid]]) {
+      const out = run(id,"export",q,{source:"pcb",documentId:board.id});
+      assert.equal(out.details.document_id,board.id);
+      assert.equal(out.files[0].text,WaffleNetlist[format](expected));
+      const drops = out.rows.filter(r => r.kind === "Pin connection" && r.status === "dropped");
+      assert.deepEqual(drops.map(r => r.source.object),[board.id + "/" + item.id]);
+      assert.ok(drops[0].reason.includes(item.net));
+      assert.deepEqual(out.details.diagnostics,[drops[0].reason]);
+    }
+    assert.throws(() => run(id,"export",q,{source:"pcb",board:"absent"}),/No board/);
+  }
+  const parsed = WaffleNetlist.parse(WaffleNetlist.csv(valid));
+  assert.equal(WaffleNetlist.importInto(A.clone(q),parsed,{board:"card"}).board_id,bare.id);
+  mixed.name = bare.name;
+  assert.throws(() => run("netlist-csv","export",q,{documentId:"Bare"}),/ambiguous/i);
 }
 const one = run("netlist-csv","import",[file("One.csv","Net,Designator,Pin,Pin Name\nsolo,R1,1,In\n")]);
 assert.ok(one.rows.some(r => r.kind === "Pin connection" && r.status === "dropped" && r.source.object === "solo/R1/1"));
@@ -400,6 +436,31 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   }
 }
 {
+  const q = A.clone(project), child = q.documents[0], top = A.sheet("schematic","Top");
+  q.documents.unshift(top);
+  for (const id of ["netlist-csv","netlist-kicad","netlist-protel"]) {
+    const empty = run(id,"export",q,{documentId:top.id});
+    assert.equal(empty.details.document_id,top.id);
+    assert.deepEqual(empty.details.scope,[top.id]);
+    assert.deepEqual(empty.details.sheets,[top.id]);
+    assert.deepEqual(empty.details.counts,{components:0,nets:0,connections:0});
+    assert.deepEqual(empty.rows,[]);
+    if (id === "netlist-csv") assert.equal(empty.files[0].text,"Net,Designator,Pin,Pin Name\r\n");
+    assert.throws(() => run(id,"export",q,{scope:"document"}),/Choose an existing/);
+  }
+  // Compile all instances to preserve channel names, then list only the selected sheet's parts.
+  top.items.push(WaffleSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,2)",sheet:child.id}),
+    {...child.items.find(i => i.kind === "part" && i.ref === "R1"),id:"top-part",ref:"R99",link:"top-link"});
+  const all = run("netlist-kicad","export",q,{source:"schematic"});
+  const selected = run("netlist-kicad","export",q,{source:"auto",documentId:child.name});
+  const refs = result => WaffleNetlist.parse(result.files[0].text).components.map(c => c.ref);
+  const allRefs = refs(all), selectedRefs = refs(selected);
+  assert.ok(allRefs.includes("R99"));
+  assert.deepEqual(selectedRefs,allRefs.filter(ref => ref !== "R99"));
+  assert.ok(selectedRefs.includes("R1_CH2"));
+  assert.equal(selected.details.document_id,child.id);
+}
+{
   // Source pcb with a sheet names the boards there are, or says the project has none.
   const q = A.project("Sheets only"), sheet = q.documents.find(d => d.kind === "schematic");
   const pcbNetlist = () => run("netlist-kicad", "export", q, {documentId: sheet.id, source: "pcb"});
@@ -407,4 +468,40 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   q.documents = q.documents.filter(d => d.kind !== "pcb");
   assert.throws(pcbNetlist, e => /the project has no board layout/.test(e.message) && !/\(\)/.test(e.message), "no empty board list");
 }
-console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, attributed portable library, and compile masks in every schematic writer.");
+// Switching boards does not revise the project. Check the actual menu action at each async boundary.
+async function importOnBoard(change) {
+  const q = A.project("Import"), [sheet,a] = q.documents, b = A.sheet("pcb","Other");
+  q.documents.push(b);
+  const actions = {}, imports = [], eco = [], messages = [];
+  let doc = change === "none" ? sheet : a, revision = 0, reports = 0;
+  WaffleNetlist.attach({
+    project:()=>q, doc:()=>doc, revision:()=>revision, info:m=>messages.push(m),
+    registerAction:(id,fn)=>{ actions[id] = fn; },
+    edit(fn) { if (change === "refused") return false; fn(); revision++; },
+    selectDocument(id) { doc = q.documents.find(d => d.id === id); if (change === "select") revision++; },
+    showImportReport() { reports++; if (change === "report") doc = b; },
+    act(id) { eco.push([id,doc.id]); }
+  });
+  globalThis.WaffleIO = {pickFile:async () => file("One.csv","Net,Designator,Pin\nsolo,R1,1\n")};
+  globalThis.WaffleTranslatorClient = {async import(files,options) {
+    imports.push(options.documentId);
+    const result = run("netlist-csv","import",files,options);
+    if (change === "translator") doc = b;
+    return result;
+  }};
+  const pending = actions["import-netlist"]();
+  if (change === "chooser") doc = b;
+  await pending;
+  if (change === "timer") doc = b;
+  await new Promise(resolve => setTimeout(resolve,0));
+  assert.deepEqual(imports,change === "chooser" ? [] : [change === "none" ? undefined : a.id]);
+  const stale = change === "chooser" || change === "translator";
+  assert.equal(revision,stale || change === "refused" ? 0 : change === "select" ? 2 : 1);
+  assert.equal(reports,["report","timer","none"].includes(change) ? 1 : 0);
+  if (stale) assert.match(messages[0],/document changed/i);
+  assert.deepEqual(eco,change === "none" ? [["eco",a.id]] : []);
+}
+require("../support/async-suite.cjs")(async () => {
+  for (const change of ["chooser","translator","refused","select","report","timer","none"]) await importOnBoard(change);
+  console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, attributed portable library, and compile masks in every schematic writer.");
+});

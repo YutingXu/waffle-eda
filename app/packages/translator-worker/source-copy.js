@@ -865,8 +865,8 @@ globalThis.WaffleSourceCopy = (() => {
           aPartGroup !== bPartGroup || aPartSeq !== bPartSeq ||
           Math.abs(a.x - b.x) > tol || Math.abs(a.y - b.y) > tol) return false;
     }
-    const expShapes = (expGate.shapes || []).filter(s => !s.schPaint?.pinNameFallback);
-    const obsShapes = (obsGate.shapes || []).filter(s => !s.schPaint?.pinNameFallback);
+    const expShapes = (expGate.shapes || []).filter(s => !Waffle.isPinText(s));
+    const obsShapes = (obsGate.shapes || []).filter(s => !Waffle.isPinText(s));
     if (expShapes.length && !obsShapes.length) return false;
     if (expShapes.length) {
       const eb = Waffle.bounds(Waffle.symbolPoints({...expGate, shapes: expShapes}));

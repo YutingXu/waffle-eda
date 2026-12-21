@@ -150,6 +150,54 @@ module.exports = async function libraryEditors(browser) {
       assert.deepEqual(done.map(c => c.reopened ? "reopened" : "saved"), dirty ? ["saved", "reopened"] : ["reopened"], `Re-open in IPC wizard… ${dirty ? "after Save" : "clean"}`);
       await page.evaluate(() => document.querySelector("dialog.fw-dialog[open]")?.close());
     }
+    // A clean handoff uses the latest symbol metadata. Batch creates independent
+    // components in one Undo step and leaves the original wizard usable.
+    await page.evaluate(def => {
+      const h = WaffleNavHost, ctx = {currentProject: h.project, edit: h.edit, info: h.info};
+      WaffleLibrary.commitDef(ctx, def);
+      window.ed = WaffleLibrary.openFootprintEditor(ctx, def);
+      WaffleLibrary.commitDef(ctx, {...def, description: "Edited on the symbol tab"});
+    }, wizardDef);
+    const reopen = () => page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "Re-open in IPC wizard…", exact: true}).click();
+    await reopen();
+    const ipc = page.getByRole("dialog", {name: "IPC-7351B footprint wizard"});
+    await ipc.getByRole("button", {name: "Batch…"}).click();
+    const batch = page.getByRole("dialog", {name: "Batch footprints"});
+    await batch.getByRole("textbox", {name: "Footprint specs (CSV)"}).fill("family,preset,id\nchip,0805," + wizardDef.id + "\ngullwing,SOIC-8," + wizardDef.id);
+    await batch.getByRole("button", {name: "Generate", exact: true}).click();
+    const libraryState = () => page.evaluate(id => {
+      const h = WaffleNavHost, lib = h.project().library;
+      return {count: lib.length, ids: new Set(lib.map(d => d.id)).size, steps: h.undoSteps().history.length,
+        description: lib.find(d => d.id === id).description};
+    }, wizardDef.id);
+    const before = await libraryState();
+    await batch.getByRole("button", {name: "Add all to library"}).click();
+    await batch.waitFor({state: "detached"});
+    assert.deepEqual(await libraryState(), {...before, count: before.count + 2, ids: before.ids + 2, steps: before.steps + 1});
+    await ipc.getByRole("button", {name: "Add to library", exact: true}).click();
+    await ipc.waitFor({state: "detached"});
+    const after = await libraryState();
+    assert.equal(after.description, "Edited on the symbol tab");
+    for (let i = before.steps; i < after.steps; i++) await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.deepEqual(await libraryState(), before);
+    for (let i = before.steps; i < after.steps; i++) await page.evaluate(() => WaffleNavHost.act("redo"));
+    assert.deepEqual(await libraryState(), after);
+
+    // A conflict on Save during the handoff must leave the local draft open.
+    await page.evaluate(id => {
+      const h = WaffleNavHost, ctx = {currentProject: h.project, edit: h.edit, info: h.info};
+      const def = h.project().library.find(d => d.id === id);
+      window.ed = WaffleLibrary.openFootprintEditor(ctx, def);
+      ed.change(() => { ed.draft.description = "Local edit"; });
+      WaffleLibrary.commitDef(ctx, {...def, description: "Other edit"});
+    }, wizardDef.id);
+    await reopen();
+    await answer("Save");
+    assert.equal(await ipc.count(), 0);
+    assert.equal(await page.evaluate(() => ed.dialog.open && ed.dialog.unsaved() && ed.draft.description), "Local edit");
+    assert.equal((await libraryState()).description, "Other edit");
+    await page.evaluate(() => ed.dialog.close());
+
     // Save Footprint first. Resolving a conflict must keep both tabs' independent changes.
     await page.evaluate(() => {
       const h = WaffleNavHost, ctx = {currentProject: h.project, edit: h.edit, info: h.info};
@@ -176,6 +224,139 @@ module.exports = async function libraryEditors(browser) {
     assert.deepEqual(await page.evaluate(() => [ed.dialog.open, savedPart().value, savedPart().description, savedPart().footprint.name]),
       [false, "Saved value", "Symbol edit", "Footprint edit"]);
     assert.equal(await page.evaluate(() => WaffleLibraryStore.stepTextOf(WaffleNavHost.project(), savedPart().footprint.model3d) === step), true);
+
+    // Delay lazy tools and numeric validation while activating a second copy with identical IDs.
+    const outcomes = await page.evaluate(async () => {
+      const H = WaffleNavHost, lazy = WaffleLazy, fields = globalThis.WaffleNumericFields, spice = globalThis.WaffleSpiceImportUI;
+      await lazy.need("WafflePartInspector");
+      const p = H.project(), owner = H.activeProjectId(), sheet = p.documents.find(d => d.kind === "schematic");
+      await H.openProject(Waffle.clone(p), {forceNewSlot: true, dirty: false});
+      const other = H.activeProjectId(), results = [];
+      if (owner === other) throw Error("Expected two sessions");
+      const click = (node, text) => [...node.querySelectorAll("button")].find(b => b.textContent === text).click();
+      try {
+        for (const switched of [false, true]) {
+          await H.activateProject(owner);
+          await H.selectDocument(sheet.id);
+          let resume, edited = 0, opened = 0;
+          const delay = () => new Promise(resolve => { resume = resolve; });
+          const ctx = {currentProject: H.project, edit: fn => { edited++; fn(); }};
+          const {dialog} = WaffleLibrary.panelApi().openWizard(ctx);
+          globalThis.WaffleNumericFields = {...fields, pending: () => true, flush: delay};
+          click(dialog, "Add to library");
+          globalThis.WaffleNumericFields = fields;
+          if (switched) await H.activateProject(other);
+          resume(true);
+          await new Promise(requestAnimationFrame);
+          dialog.close();
+          await H.activateProject(owner);
+          const section = document.body.appendChild(document.createElement("div"));
+          const part = sheet.items.find(i => i.ref === "R1");
+          WafflePartInspector.extend(section, part, H.defs().get(part.def), ctx);
+          globalThis.WaffleSpiceImportUI = undefined;
+          globalThis.WaffleLazy = {...lazy, need: name => name === "WaffleSpiceImportUI" ? delay() : lazy.need(name)};
+          click(section, "Import SPICE model…");
+          if (switched) await H.activateProject(other);
+          globalThis.WaffleSpiceImportUI = {open() { opened++; }};
+          resume();
+          await new Promise(requestAnimationFrame);
+          section.remove();
+          const symbol = WaffleSymbolEditor.open({library: p.library});
+          symbol.change(() => { symbol.simModels.spice = {kind: "subckt", name: "A", pinMap: {}}; });
+          symbol.setTab("models");
+          globalThis.WaffleSpiceImportUI = undefined;
+          click(symbol.dialog, "Visual mapper…");
+          if (switched) symbol.dialog.close();
+          globalThis.WaffleSpiceImportUI = {open() { opened++; }};
+          resume();
+          await new Promise(requestAnimationFrame);
+          symbol.dialog.close();
+          results.push([edited, opened]);
+        }
+        return results;
+      } finally {
+        globalThis.WaffleNumericFields = fields;
+        globalThis.WaffleLazy = lazy;
+        globalThis.WaffleSpiceImportUI = spice;
+      }
+    });
+    assert.deepEqual(outcomes, [[1, 2], [0, 0]]);
+
+    // Saving a second project for Quit parks the first project's tabs. An
+    // earlier Save answer must not apply a detached draft to the second copy.
+    for (const kind of ["Symbol", "Footprint"]) {
+      await page.evaluate(kind => {
+        const h = WaffleNavHost, def = h.project().library.find(d => d.symbol && d.footprint);
+        const tab = WaffleLibrary["open" + kind + "Editor"]({currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
+        tab.change(() => { (tab.meta || tab.draft).value = "Parked " + kind; });
+        window.pending = {owner:h.activeSession(), tab, def, closing:tab.dialog.requestClose()};
+      }, kind);
+      await question.waitFor();
+      await page.evaluate(async () => {
+        const h = WaffleNavHost;
+        pending.resume = WaffleDocViews.parkForClose();
+        if (!await h.activateProject(h.sessions().find(s => s !== pending.owner).id)) throw Error("Could not activate the copy");
+      });
+      await answer("Save");
+      assert.deepEqual(await page.evaluate(async () => {
+        const h = WaffleNavHost, {owner, tab, def, closing, resume} = pending;
+        await closing;
+        const untouched = h.project().library.find(d => d.id === def.id).value === def.value;
+        await h.activateProject(owner.id);
+        resume();
+        const kept = tab.dialog.open && tab.dialog.isConnected && tab.dialog.unsaved();
+        tab.dialog.close();
+        return [untouched, kept];
+      }), [true, true], kind + " draft survives a stale Save answer");
+    }
+    // Board drafts share the project and component IDs. Hidden edits belong
+    // to the working revision, even when Undo would restore the other one.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleRevisionsUI");
+      await WaffleRevisionsUI.newFrom({}, null);
+      await WaffleRevisionsUI.newFrom({}, null);
+      await WaffleRevisionsUI.switchDraft({}, "A");
+      await WaffleRevisionsUI.switchDraft({}, "B");
+    });
+    for (const kind of ["Symbol", "Footprint"]) {
+      assert.deepEqual(await page.evaluate(async kind => {
+        const h = WaffleNavHost, R = WaffleRevisionsUI, V = WaffleDocViews;
+        const def = h.project().library.find(d => d.symbol && d.footprint);
+        const tab = WaffleLibrary["open" + kind + "Editor"]({currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
+        tab.change(() => { (tab.meta || tab.draft).value = "Only B"; });
+        V.showCanvas();
+        h.act("undo");
+        await new Promise(requestAnimationFrame);
+        const afterUndo = h.project().revision.letter;
+        const switched = await R.switchDraft({}, "A");
+        const started = await R.newFrom({}, null);
+        const kept = tab.dialog.open && tab.dialog.unsaved();
+        tab.dialog.close();
+        return [afterUndo, switched, started, kept, h.project().revision.letter];
+      }, kind), ["B", null, null, true, "B"], kind + " keeps its dirty draft through attempted transitions");
+      await page.waitForFunction(() => !document.querySelector(".doc-view > dialog:not([open])"));
+    }
+    assert.deepEqual(await page.evaluate(async () => {
+      const h = WaffleNavHost, def = h.project().library.find(d => d.symbol && d.footprint);
+      const tabs = ["Symbol", "Footprint"].map(kind => WaffleLibrary["open" + kind + "Editor"](
+        {currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true}));
+      WaffleDocViews.showCanvas();
+      await WaffleRevisionsUI.switchDraft({}, "A");
+      return [h.project().revision.letter, ...tabs.map(t => t.dialog.open)];
+    }), ["A", false, false], "clean editors retire with their draft");
+
+    // Simulate a draft adopted outside the revisions dialog. Even an editor
+    // already holding a dirty copy cannot write it into the new draft.
+    await page.evaluate(() => {
+      const h = WaffleNavHost, p = h.project();
+      window.ed = WaffleLibrary.openSymbolEditor({currentProject:h.project, edit:h.edit, info:h.info}, savedPart(), {asTab:true});
+      ed.change(() => { ed.meta.value = "Only A"; });
+      h.edit(() => WaffleRevisions.switchTo(p, "B"), "Adopt B", h.touchedAll);
+    });
+    await save(".se-dialog");
+    assert.match(await page.locator(".se-dialog .fe-hint.bad").textContent(), /original project and board revision/);
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().revision.letter, savedPart().value, ed.dialog.unsaved()]),
+      ["B", "Saved value", true]);
     assert.deepEqual(errors, []);
     console.log("PASS library editors: commits, unsaved marks, close prompts and concurrent edits to one component");
   } finally { await page.close(); }

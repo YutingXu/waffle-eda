@@ -276,8 +276,9 @@ globalThis.WaffleParameterManager = (() => {
   const ACTION_META = {add: ["Add", "success"], modify: ["Modify", "info"], remove: ["Remove", "danger"], visibility: ["Visibility", "warning"]};
 
   async function open(host, opts = {}) {
-    const project = host?.project?.();
-    if (!project) return null;
+    if (!host?.project?.()) return null;
+    // The staged changes apply to the project, draft and sheet the manager opened on, or not at all.
+    const cmd = WaffleProjectSession.command(host), project = cmd.project;
     const K = WaffleUIKit;
     let scope = opts.scope || "parts", view = "edit", filterText = "";
     const makeSession = () => createSession(project, {scope, defs: host.defs?.(), docId: host.doc?.()?.id, selectedIds: host.selection?.()});
@@ -348,7 +349,7 @@ globalThis.WaffleParameterManager = (() => {
     const applyChanges = {label: "Apply changes", role: "primary", run: () => {
       if (!session.preview().summary.accepted) return;
       let res = null;
-      if (host.edit(() => { res = session.apply({acceptedOnly: true}); }, "Parameter manager", () => res?.touchedScopes || []) === false) {
+      if (cmd.edit(() => { res = session.apply({acceptedOnly: true}); }, "Parameter manager", () => res?.touchedScopes || []) === false) {
         dlg.update({status: K.statusLine(host.lastInfo(), {tone: "danger"})});
         return false;   // the staged changes stay
       }
@@ -462,7 +463,7 @@ globalThis.WaffleParameterManager = (() => {
     }
     const render = () => { syncSummary(); if (view === "edit") renderEdit(); else renderPreview(); };
 
-    dlg = WaffleShell.dialog({title: "Parameter manager", size: "large", height: 470, className: "pm-dialog",
+    dlg = WaffleShell.dialog({title: "Parameter manager", size: "large", height: 470, className: "pm-dialog", scope: "project",
       tabs: {items: [["edit", "Parameters"], ["preview", "Change preview", 0]], value: "edit", onChange: setTab},
       toolbar: [K.toolbarField("Scope", scopeSel), searchWrap, "|", addColInput, K.button("Add column", {size: "sm", run: runAddColumn}), "->",
         fillColSel, fillVal, K.button("Fill", {size: "sm", run: runFill}), revertBtn],

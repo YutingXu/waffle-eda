@@ -17,12 +17,13 @@ _NATIVE_DIR = str(Path(__file__).resolve().parents[1] / "native")
 if _NATIVE_DIR not in sys.path:
     sys.path.insert(0, _NATIVE_DIR)
 from source_manifests import (
+    parse_eprj3_documents,
     parse_kicad_pro_sheets,
     parse_kicad_sch_children,
     parse_prjpcb_refs,
 )
 
-PROJECT_MANIFEST_EXTENSIONS = frozenset({".prjpcb", ".kicad_pro"})
+PROJECT_MANIFEST_EXTENSIONS = frozenset({".prjpcb", ".kicad_pro", ".eprj3"})
 MAX_COMPANIONS = 200
 MAX_MANIFEST_BYTES = 8 << 20
 MAX_SHEET_SCAN_BYTES = 64 << 20
@@ -112,7 +113,7 @@ def _read_confined(root, rel_posix, cap):
 
 
 def discover_companions(project_path, explicit=(), *, lightweight=False):
-    """Discover referenced companions for a .PrjPcb or .kicad_pro manifest inside its directory.
+    """Discover referenced companions for a .PrjPcb, .kicad_pro or .eprj3 manifest inside its directory.
 
     Returns `(inputs, discovered, missing)` where every entry is a POSIX path relative to
     `project_path.parent`. Standalone files (such as `.kicad_pcb` or `.PcbDoc`) return only
@@ -177,6 +178,13 @@ def discover_companions(project_path, explicit=(), *, lightweight=False):
             if len(seen_refs) >= MAX_EVAL_REFS:
                 break
             try_ref(ref, required=required)
+    elif suffix == ".eprj3":
+        try:
+            raw = _read_confined(root, project_path.name, MAX_MANIFEST_BYTES)
+        except (ValueError, OSError):
+            raw = b""
+        for ref in parse_eprj3_documents(raw):
+            try_ref(ref)
     elif suffix == ".kicad_pro":
         stem = project_path.stem
         try_ref(stem + ".kicad_pcb", required=False)
@@ -387,7 +395,7 @@ def list_workspace_projects(roots, max_depth=4, max_items=200, max_entries=25000
                     return
             return
 
-        # Foreign manifests (.PrjPcb, .kicad_pro) take priority over standalone files in the same folder.
+        # Foreign manifests (.PrjPcb, .kicad_pro, .eprj3) take priority over standalone files in the same folder.
         manifests = [f for f in files if f.suffix.lower() in PROJECT_MANIFEST_EXTENSIONS]
         covered = set()
         for m in manifests:

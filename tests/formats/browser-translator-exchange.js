@@ -122,6 +122,42 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     assert.equal(await layerGraphics(), before + 1);
     assert.equal(await page.evaluate(id => WaffleImportReports.recent(id).report.kinds.find(k => k.kind === "DXF LINE")?.kept, boardId), 1);
     assert.equal(await page.evaluate(() => window.exchangeRequests.filter(([op, id]) => op === "translate-import" && id === "dxf").length), 2);
+    // Return an actual worker result after the user leaves Import. Then close the
+    // tool while Export is loading, before it can read another board.
+    await page.evaluate(() => {
+      const lazy = WaffleLazy;
+      globalThis.WaffleLazy = {...lazy, need: async (...args) => {
+        const client = await lazy.need(...args);
+        if (args[0] !== "WaffleTranslatorClient") return client;
+        if (window.delayExport) return new Promise(resolve => {
+          window.resumeExport = () => resolve({export() { window.exported = true; }});
+        });
+        return {async import(...params) {
+          const result = await client.import(...params);
+          if (params[0][0].name === "Latest.dxf" && !params[1].mode) return result;
+          return new Promise(resolve => { window.resumeImport = () => { delete window.resumeImport; resolve(result); }; });
+        }};
+      }};
+    });
+    // Finish the first of two preview requests last.
+    for (const name of ["Earlier.dxf", "Latest.dxf"]) {
+      const [picker] = await Promise.all([page.waitForEvent("filechooser"), shape.getByRole("button", {name: "Open file…"}).click()]);
+      await picker.setFiles({name, mimeType: "application/dxf", buffer: Buffer.from(line)});
+      if (name === "Earlier.dxf") await page.waitForFunction(() => window.resumeImport);
+    }
+    await shape.getByText(/Latest\.dxf/).waitFor();
+    await page.evaluate(() => window.resumeImport());
+    assert.equal(await shape.getByText(/Latest\.dxf/).count(), 1);
+    await shape.getByRole("button", {name: "Import", exact: true}).click();
+    await page.waitForFunction(() => window.resumeImport);
+    await shape.getByRole("tab", {name: "Export DXF"}).click();
+    await page.evaluate(() => { window.resumeImport(); window.delayExport = true; });
+    assert.equal(await layerGraphics(), before + 1);
+    await shape.getByRole("button", {name: "Export DXF…"}).click();
+    await page.waitForFunction(() => window.resumeExport);
+    await closeTab(page, "board-shape");
+    await page.evaluate(() => window.resumeExport());
+    assert.equal(await page.evaluate(() => !!window.exported), false);
     assert.deepEqual(errors,[]);
     console.log("PASS browser translator exchange: DXF graphic on the selected board layer, menu netlist, attributed portable library, isolated imports and ECO sheet.");
   } finally { await context.close(); }

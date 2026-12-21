@@ -2,11 +2,12 @@
 // Netlists: export and import (File › Import › Netlist…, File › Export › … Netlist…, MCP export_netlist / import_netlist).
 // Lazy: app/lazy.js loads this file on the first use of one of its actions.
 //
-//   WaffleNetlist.extract(project, {source, board})  -> {source, document, scope, sheets, components, nets, issues}
+//   WaffleNetlist.extract(project, {source, board, sheet})  -> {source, document, scope, sheets, components, nets, issues}
 //       source "schematic" (compiled sheets, hierarchy-aware), "pcb" (pad nets of a board) or "auto". A schematic
 //       netlist for a board lists the parts of the sheets the board implements: scope is its stored scope
 //       (Waffle.boardScope: "*" for none) and sheets the IDs of the sheets it implements (Waffle.boardSheets);
-//       without a board, scope "*" and sheets null (every sheet). A board's pad nets have neither.
+//       a selected sheet lists its own instances after hierarchy compilation; otherwise scope "*" and
+//       sheets null mean every sheet. A board's pad nets have neither.
 //   WaffleNetlist.kicad(netlist, {name, date})       -> KiCad netlist text (.net, s-expression, version "E")
 //   WaffleNetlist.protel(netlist)                    -> Protel-style netlist text ([ component ] and ( net ) blocks)
 //   WaffleNetlist.csv(netlist)                       -> "Net,Designator,Pin,Pin Name" CSV
@@ -42,24 +43,31 @@ globalThis.WaffleNetlist = (() => {
     return type === 7 && p?.kicadElectrical === "power_out" ? "power_out" : TYPES[type] || "passive";
   };
   const footprintName = (d, fp = d?.footprint) => String(fp?.name || d?.footprintName || "").trim();
+  function boardOf(p, ref) {
+    if (ref == null) return A.boardSelection(p, {}).board;
+    return A.findDocument(p, ref, "pcb") || fail("No board is called " + ref + ".");
+  }
   function extract(p, o = {}) {
     const defs = o.defs || new Map(p.library.map(d => [d.id, d])), issues = [];
     const sheets = p.documents.filter(d => d.kind === "schematic");
-    const boards = p.documents.filter(d => d.kind === "pcb");
     let source = o.source || "auto";
-    if (source === "auto") source = sheets.some(s => s.items.some(i => i.kind === "part")) ? "schematic" : "pcb";
+    if (o.sheet != null && (o.board != null || source === "pcb")) fail("Choose either a schematic sheet or a board for the netlist.");
+    if (source === "auto") source = o.sheet != null || sheets.some(s => s.items.some(i => i.kind === "part")) ? "schematic" : "pcb";
     const comps = new Map();
     const comp = (ref, init) => { let c = comps.get(up(ref)); if (!c) comps.set(up(ref), c = {ref: String(ref).trim(), pins: new Map(), ...init}); return c; };
-    const boardOf = () => {
-      const board = o.board != null ? boards.find(b => b.id === o.board || up(b.name) === up(o.board)) : boards[0];
-      return board || fail(o.board != null ? "No board is called " + o.board + "." : "The project has no board layout.");
-    };
     let document = null, scope = null, own = null;
     if (source === "schematic") {
       if (!sheets.length) fail("The project has no schematic sheet.");
-      const board = o.board != null ? boardOf() : null;
-      scope = board ? A.boardScope(p, board) : "*";
-      if (board) own = A.boardSheets(p, board);
+      if (o.sheet != null) {
+        const sheet = A.findDocument(p, o.sheet, "schematic") || fail("No schematic sheet is called " + o.sheet + ".");
+        document = sheet.id;
+        scope = [document];
+        own = new Set(scope);
+      } else if (o.board != null) {
+        const board = boardOf(p, o.board);
+        scope = A.boardScope(p, board);
+        own = A.boardSheets(p, board);
+      } else scope = "*";
       let hier = o.hierarchy || null;
       if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
@@ -86,9 +94,15 @@ globalThis.WaffleNetlist = (() => {
         }
       }
     } else {
-      const board = boardOf();
+      const board = boardOf(p, o.board) || fail("The project has no board layout.");
       document = board.id;
       for (const i of board.items) {
+        if (i.kind === "pad" && String(i.net ?? "").trim()) {
+          const pad = i.number ? i.number + " (" + i.id + ")" : i.id;
+          const reason = "Standalone pad " + pad + " on net " + i.net + " is omitted because it has no component designator.";
+          issues.push(reason);
+          o.onDroppedPad?.(board, i, reason);
+        }
         if (i.kind !== "part" || !annotated(i.ref)) continue;
         const d = defs.get(i.def), fp = Waffle.placedFootprint(defs, i, board);
         if (comps.has(up(i.ref))) { issues.push("Duplicate board designator " + i.ref + "; only the first is listed."); continue; }
@@ -429,8 +443,7 @@ globalThis.WaffleNetlist = (() => {
     const issues = [...(parsed.issues || [])], extra = Array.isArray(o.starter) ? o.starter : [];
     const used = new Map();
     for (const d of p.documents) if (d.kind === "schematic") for (const i of d.items) if (i.kind === "part" && annotated(i.ref)) used.set(up(i.ref), d.name);
-    let board = p.documents.find(d => d.kind === "pcb" && (o.board == null || d.id === o.board || up(d.name) === up(o.board)));
-    if (!board && o.board != null) fail("No board is called " + o.board + ".");
+    let board = boardOf(p, o.board);
     let boardAdded = false;
     if (!board) { board = A.sheet("pcb", "Board layout"); p.documents.push(board); boardAdded = true; }
     const lent = new Map();  // designator -> its one board part's parameters (none when two parts share it)
@@ -482,18 +495,21 @@ globalThis.WaffleNetlist = (() => {
 
   // ---------------------------------------------------------------- editor (File menu)
   let host = null;
+  const captureTarget = () => WaffleProjectSession.capture(host, {document:true, revision:true});
   async function client() {
     return globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
   }
   async function exportAction(format) {
     if (!host) return;
     try {
-      const p = host.project(), d = host.doc?.(), revision = host.revision?.();
-      const r = await (await client()).export("netlist-" + format,p,{source:d?.kind === "pcb" ? "pcb" : "schematic",
-        documentId:d?.id,date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
-      if (host.project() !== p || revision !== host.revision?.()) throw Error("The project changed. Export the netlist again.");
+      const p = host.project(), d = host.doc?.(), current = captureTarget();
+      // The File menu lists the whole compiled schematic or the active board's pad nets.
+      const target = d?.kind === "pcb" ? {source:"pcb",documentId:d.id} : {source:"schematic"};
+      const r = await (await client()).export("netlist-" + format,p,{...target,
+        date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
+      if (!current()) throw Error("The project or document changed. Export the netlist again.");
       const {components,nets} = r.details.counts;
-      if (!components) { host.info("There are no annotated components to list. Annotate the schematics first."); return; }
+      if (!components) { host.info(r.details.diagnostics[0] || "There are no annotated components to list. Annotate the schematics first."); return; }
       const file = r.files[0];
       if (await host.exportFile(file.name,file.text) === false) return;
       const issues = r.details.diagnostics;
@@ -502,40 +518,48 @@ globalThis.WaffleNetlist = (() => {
       return r;
     } catch (e) { host.info(e.message); }
   }
+  function checkImportTarget(current) {
+    if (!current()) throw Error("The project or document changed. Import the netlist again.");
+  }
   async function importFiles(files, options = {}) {
     if (!host) throw Error("Open a project to import a netlist.");
-    const p = host.project(), revision = host.revision?.(), d = host.doc?.();
+    const p = host.project(), d = host.doc?.(), current = captureTarget();
     if (!globalThis.WaffleStarterLibrary && globalThis.WaffleLazy) {
       try { await WaffleLazy.need("WaffleStarterLibrary"); } catch { /* Generic symbols remain available. */ }
     }
     const c = await client(), starter = globalThis.WaffleStarterLibrary?.defs() || [];
+    checkImportTarget(current);
     const r = await c.import(files,{...options,project:p,documentId:d?.kind === "pcb" ? d.id : undefined,starter,
       provenance:globalThis.WaffleImportReports?.provenance()});
-    if (host.project() !== p || revision !== host.revision?.()) throw Error("The project changed. Import the netlist again.");
+    checkImportTarget(current);
     const summary = r.provenance.netlist;
     if (!summary) throw Error("Select a KiCad, Protel or CSV netlist.");
     const entry = r.provenance.files[0], docs = new Set(entry.documents), lib = new Set(entry.library);
     // New library entries and new documents: what is there already is not touched.
     const added = r.model.documents.filter(doc => docs.has(doc.id)), defs = r.model.library.filter(def => lib.has(def.id));
-    host.edit(() => {
+    A.editOrThrow(host, () => {
       p.library.push(...defs);
       p.documents.push(...added);
     }, undefined, [{library: defs}, ...added.map(doc => ({doc, items: [], fields: true}))]);
+    if (host.project() !== p) return r;
     host.info("Imported " + summary.components + " components and " + summary.nets + " nets into sheet " + summary.sheet_name +
       (summary.issues.length ? " · " + summary.issues[0] : "") + ". Review the change order to add them to the board.");
-    host.selectDocument?.(summary.board_id);
+    const imported = WaffleProjectSession.capture(host, {revision:true});
+    await host.selectDocument?.(summary.board_id);
+    if (!imported() || host.doc?.()?.id !== summary.board_id) return r;
+    const onBoard = captureTarget();
     await host.showImportReport?.(r,entry.documents,files.map(f => f.name));
-    if (host.project() === p) setTimeout(() => { if (host.project() === p) host.act?.("eco"); },0);
+    setTimeout(() => { if (onBoard()) host.act?.("eco"); },0);
     return r;
   }
   async function importAction() {
     if (!host) return;
     try {
-      const owner = host.project(), revision = host.revision?.();
+      const current = captureTarget();
       const f = await WaffleIO.pickFile([".net",".NET",".csv",".txt",".frp"]);
       if (!f) return;
       const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
-      if (host.project() !== owner || revision !== host.revision?.()) throw Error("The project changed. Import the netlist again.");
+      checkImportTarget(current);
       return await importFiles([{name:f.name,bytes}]);
     } catch (e) { host.info(e.message); }
   }

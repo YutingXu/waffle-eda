@@ -177,10 +177,11 @@ globalThis.WaffleMultiRoute = (() => {
     const ids = host.selection?.() || [];
     const nets = new Set(d.items.filter(i => ids.includes(i.id) && i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net));
     if (nets.size < 2) { host.info("Interactive Multi-Routing: select tracks or vias on two or more nets first, then run it again."); return; }
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const to = await host.pickPoint?.("Multi-route " + nets.size + " nets: click where the bus should end. Escape cancels.");
     if (!to) return;
     // The board may have changed (or been replaced by undo) while the point was picked.
-    if (host.doc?.() !== d) { host.info("The board changed while the end point was picked. Run Interactive Multi-Routing again."); return; }
+    if (!current()) { host.info("The board changed while the end point was picked. Run Interactive Multi-Routing again."); return; }
     try {
       const starts = startsFrom(d, ids, to), layer = host.activeLayer?.();
       const r = plan(d, host.defs(), {starts, to, layer: R6Layer(layer, starts), project: host.project()});

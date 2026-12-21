@@ -1043,14 +1043,15 @@ globalThis.WaffleERC = (() => {
   function button(text, fn, cls) {const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b;}
   // Compile the project and show the result in the Messages panel.
   function compile(ctx, calculationSnapshot) {
+    if (ctx.isCurrent?.() === false) return;
     const project = ctx.currentProject?.() || ctx.project;
+    const host = globalThis.WaffleNavHost, live = host?.project?.() === project ? host : null;
     // The settings live in the rule book (project-rules.js, with the rules engine): load it first.
     const L = globalThis.WaffleLazy;
     if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => compile(ctx,calculationSnapshot), e => ctx.info?.(e.message));
     if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(project.rules,"schematic"))
       return L.need("WaffleDesignQuery").then(()=>compile(ctx,calculationSnapshot),e=>ctx.info?.(e.message));
     if (calculationSnapshot === undefined && hasCalculations(project)) {
-      const host = globalThis.WaffleNavHost, live = host?.project?.() === project ? host : null;
       const revision = live?.revision?.();
       return prepareCalculations(project, {host:live, revision}).then(snapshot => {
         if (!snapshot) throw Error("The calculation engine is unavailable.");
@@ -1067,8 +1068,18 @@ globalThis.WaffleERC = (() => {
     // A clean compile is confirmed with a toast, not only the status bar (PARITY §3.2 #17).
     const bad = result.counts.Fatal + result.counts.Error, warn = result.counts.Warning;
     globalThis.WaffleToast?.show(bad ? "Compile: " + bad + " error" + (bad === 1 ? "" : "s") + ", " + warn + " warning" + (warn === 1 ? "" : "s") : "Compile succeeded · 0 errors, " + warn + " warning" + (warn === 1 ? "" : "s"), {kind:bad ? "warn" : warn ? "info" : "ok"});
-    if (globalThis.WaffleMessages) WaffleMessages.show(ctx, {title:"Compile " + (project.name || "project"), group:"Compiler", messages:result.messages,
-      rerun:() => compile(ctx), options:() => options(ctx)});
+    // Messages can outlive the compiling document, and batch checks have no
+    // edit capability. Start each click as a new command in the owning session.
+    if (globalThis.WaffleMessages) {
+      const owner = live?.act && WaffleProjectSession.hold(live);
+      const command = (id, run) => () => {
+        if (owner) {
+          if (owner()?.id === live.activeProjectId()) return live.act(id);
+        } else if ((ctx.currentProject?.() || ctx.project) === project) return run(ctx);
+      };
+      WaffleMessages.show(ctx, {title:"Compile " + (project.name || "project"), group:"Compiler", messages:result.messages,
+        rerun:command("compile", compile), options:command("erc", options)});
+    }
     return result;
   }
   const levelTone = v => v === "No Report" ? "none" : v.toLowerCase();
@@ -1120,6 +1131,7 @@ globalThis.WaffleERC = (() => {
   const navIcon = name => globalThis.WaffleNavCommon?.icon ? WaffleNavCommon.icon(name) : el("span");
   // Project Options → Error Reporting, Connection Matrix, Net Scope Options and Calculations.
   function options(ctx) {
+    if (ctx.isCurrent?.() === false) return;
     const project = ctx.currentProject?.() || ctx.project, L = globalThis.WaffleLazy;
     if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => options(ctx), e => ctx.info?.(e.message));
     if (!globalThis.WaffleUIKit && L) return L.need("WaffleUIKit").then(() => options(ctx), e => ctx.info?.(e.message));
@@ -1497,6 +1509,7 @@ globalThis.WaffleERC = (() => {
     });
 
     function apply(then) {
+      if (ctx.isCurrent?.() === false || (ctx.currentProject?.() || ctx.project) !== project) return;
       const before = JSON.stringify(stored(settings(project))), after = JSON.stringify(stored(work));
       const calcChanged = JSON.stringify([calcRules, calcDefaults]) !== JSON.stringify([authored, baseDefaults]);
       const run = () => {
@@ -1504,7 +1517,11 @@ globalThis.WaffleERC = (() => {
         if (calcChanged) P.edit(project, b => P.setCalculationOptions(b, calcRules, authored, calcDefaults, baseDefaults));
       };
       // The options are rules of the project book: storing them writes what a rule edit writes.
-      if (before !== after || calcChanged) ctx.edit ? ctx.edit(run, undefined, P.touched(project)) : run();
+      if (before !== after || calcChanged) {
+        if (ctx.edit) {
+          if (ctx.edit(run, undefined, P.touched(project)) === false) return;
+        } else run();
+      }
       d.close();
       if (then) compile(ctx);
     }

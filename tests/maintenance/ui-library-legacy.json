@@ -5,7 +5,7 @@
   "dialog | app/index.html |  | hand-built <dialog>": 1,
   "dialog | app/packages/annotate/pcb-annotate.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/calculations/calculation-sheet.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/drc/rules.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/drc/rules-editor.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/editor-tools/paste-special.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/library/library-panel.js |  | Library ui.dialog": 1,
   "dialog | app/packages/library/library-panel.js |  | hand-built <dialog>": 1,

@@ -3,7 +3,7 @@
 // Every document here is a small synthetic reproduction of a pattern seen in those designs, written
 // for this test; no third-party design content is copied.
 const assert = require("node:assert/strict");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-kicad", "import-eagle", "import-easyeda", "net-intent", "signals", "rules", "import-link"])
+for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "net-intent", "signals", "rules", "import-link"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;

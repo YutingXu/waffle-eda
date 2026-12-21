@@ -29,24 +29,29 @@ globalThis.WaffleSchObjectTools = (() => {
     ctx.draw();
   }
   async function editNotebookObject(owner, item) {
-    const doc = owner.doc(), project = owner.project(), lazy = globalThis.WaffleLazy;
+    const doc = owner.doc(), current = WaffleProjectSession.capture(owner, {document:true});
     /** @type {[string, (ui: any, live: any) => any]} */
     const tasks = item.kind==="image" && item.asset ? ["WaffleNotebookImageUI",(ui,live)=>ui.edit(live)] :
       item.widget ? ["WaffleSheetWidgetEditor",(ui,live)=>ui.open(live.id)] :
       item.calculation ? ["WaffleCalculationSheet",(ui,live)=>ui.compose(globalThis.WaffleNavHost,live)] :
       item.richText ? ["WaffleRichText",(ui,live)=>ui.edit(live)] :
       ["WaffleMathEditor",(ui,live)=>ui.open({context:{host:owner,docId:doc.id},itemId:live.id})];
-    const [module,open] = tasks, ui = await lazy.need(module);
-    if (owner.doc() !== doc || owner.project() !== project) return;
+    const [module,open] = tasks, ui = await WaffleLazy.need(module);
+    if (!current()) return;
     const live = doc.items.find(row=>row.id===item.id);
     if (live) return open(ui,live);
   }
   async function command(a, c, target) {
     if (a === "edit-notebook-object") return editNotebookObject(c,target);
-    ++formRequest; ctx = c;
+    const request = ++formRequest; ctx = c;
     const doc = c.doc(), project = c.project();
     if (doc.kind !== "schematic" && a !== "sch-hierarchy-up") {c.info("Open a schematic sheet first."); return;}
-    if (/^sch-(?:harness-|signal-harness)/.test(a) && !globalThis.WaffleSchHarness && globalThis.WaffleLazy) await WaffleLazy.need("WaffleSchHarness");
+    const targetCurrent = WaffleProjectSession.capture(c, {document:true});
+    const current = () => request === formRequest && targetCurrent();
+    if (/^sch-(?:harness-|signal-harness)/.test(a) && !globalThis.WaffleSchHarness && globalThis.WaffleLazy) {
+      await WaffleLazy.need("WaffleSchHarness");
+      if (!current()) return;
+    }
     switch (a) {
       // Repeat placement (sch-place.js): no dialog. The tool stays armed after each click;
       // Tab on the cursor edits the net, name and style (with power presets).
@@ -99,8 +104,9 @@ globalThis.WaffleSchObjectTools = (() => {
           } finally {scope.close();}
         }
         const file = await c.pickFile?.([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]);
-        if (!file) return;
+        if (!file || !current()) return;
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!current()) return;
         if (bytes.length > 4e6) {c.info("Images larger than 4 MB are not embedded."); return;}
         let bin = ""; for (let n = 0; n < bytes.length; n += 32768) bin += String.fromCharCode(...bytes.subarray(n, n + 32768));
         const ext = (/\.(\w+)$/.exec(file.name)?.[1] || "png").toLowerCase(), type = {jpg:"jpeg", jpeg:"jpeg", svg:"svg+xml", gif:"gif", webp:"webp"}[ext] || "png";
@@ -131,7 +137,7 @@ globalThis.WaffleSchObjectTools = (() => {
         const s = c.selected?.();
         if (typeof document !== "undefined" && (globalThis.WaffleSheetSync || globalThis.WaffleLazy)) {
           const ui = globalThis.WaffleSheetSync || await globalThis.WaffleLazy.need("WaffleSheetSync");
-          ui.open(c, s?.kind === "sheetsymbol" ? {symbol: s} : {});
+          if (current()) ui.open(c, s?.kind === "sheetsymbol" ? {symbol: s} : {});
           return;
         }
         const child = s?.kind === "sheetsymbol" && A.childSheet(project, doc, s);

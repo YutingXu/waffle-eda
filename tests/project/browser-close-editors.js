@@ -20,7 +20,7 @@ module.exports = async function closeEditors(browser) {
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
       await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
       await page.evaluate(async transport => {
-        await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleDocViews", "WaffleDocTabs", "WaffleRules"]);
+        await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleDocViews", "WaffleDocTabs", "WaffleRulesEditor"]);
         const postMessage = text => {
           const packet = JSON.parse(text);
           if (packet.action === "dirty") window.lastDirty = packet;
@@ -67,7 +67,7 @@ module.exports = async function closeEditors(browser) {
           const h = WaffleNavHost;
           window.allowCommit = false;
           if (kind === "Rules") {
-            window.tab = await WaffleRules.open({project:h.project(), doc:h.doc(), defs:h.defs(), info:h.info,
+            window.tab = await WaffleRulesEditor.open({project:h.project(), doc:h.doc(), defs:h.defs(), info:h.info,
               edit:(...args) => allowCommit && h.edit(...args), section:"checks"});
             tab.querySelector(".rules-checks-table input:not([disabled])").click();
           } else {

@@ -390,12 +390,15 @@ globalThis.WaffleAutosave = (() => {
         if (!urgent) { again = true; state.pendingSeq++; return saving; }
         // Close, Save As and other urgent callers need the checkpoint for the newly requested
         // state. A previously accepted write can still belong to the preceding file.
+        const wantedState = state, base = urgentFollowup || saving;
+        const retry = () => state === wantedState ? save(reason, true, extra) : null;
+        // Each labelled checkpoint needs its own metadata and ID. A stale caller may remove its snapshot.
+        if (extra) return base.then(retry, retry);
         if (!urgentFollowup || urgentFollowupState !== state) {
-          const wantedState = state, base = urgentFollowup || saving;
           urgentFollowupState = wantedState;
           const flush = () => {
             if (urgentFollowupState === wantedState) { urgentFollowup = null; urgentFollowupState = null; }
-            return state === wantedState ? save(reason, true, extra) : null;
+            return retry();
           };
           urgentFollowup = base.then(flush, flush);
         }
@@ -585,13 +588,17 @@ globalThis.WaffleAutosave = (() => {
       const timing = G.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
       try {
+        // Recovery replaces the editor that requested it. Open Recent adds a separate project.
+        const owner = !add && G.WaffleProjectSession.capture(host);
+        const ready = () => (!owner || owner()) && (!current || current()) &&
+          (!atLaunch || !G.__waffleOpeningProject && host.isStarter?.() !== false);
         const {meta, json} = await readData(id), p = await projectFrom(json);
         if (copy) p.name = String(p.name || "Untitled") + " (recovered)";
         const open = add && host?.openProject ? host.openProject : host?.replaceProject;
         if (!open) throw Error("This editor build can't restore projects.");
         const slotTaken = !copy && (add ? openSlots(false).has(meta.slot) : openSlots(true).has(meta.slot));
-        if (atLaunch && (G.__waffleOpeningProject || host.isStarter?.() === false) ||
-            !await open(p, {copy: copy || slotTaken, force, dirty: copy || meta.dirty, current})) {
+        if (!ready() || !await open(p, {copy: copy || slotTaken, force, dirty: copy || meta.dirty, current: ready}) ||
+            host.project() !== p) {
           outcome = "cancelled";
           return false;
         }

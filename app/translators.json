@@ -35,7 +35,8 @@
   {
     "id": "easyeda", "label": "EasyEDA Standard and Pro", "import": true, "export": true,
     "adapter": {"import": "design", "export": "exchange"},
-    "extensions": [".json", ".epro", ".esch", ".epcb", ".eprj"], "group": "design",
+    "extensions": [".json", ".epro", ".esch", ".epcb", ".epro2", ".eprj3", ".esch2", ".epcb2", ".eprj", ".eprj2"], "group": "design",
+    "projectExtensions": [".eprj3"],
     "modules": {"import": ["import-formats"], "export": ["export-easyeda"]}
   },
   {

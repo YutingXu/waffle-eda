@@ -28,7 +28,7 @@ globalThis.WaffleQueryFieldUI=(()=>{
   }
   function editor(node,field,{project,host=G.WaffleNavHost,changed,edit}={}) {
     activeClose?.(false);
-    const d=node.ownerDocument,owner=typeof project==="function"?project():project;
+    const d=node.ownerDocument,owner=typeof project==="function"?project():project,current=host&&G.WaffleProjectSession.capture(host);
     const panel=d.createElement("div"),row=d.createElement("label"),caption=d.createElement("span"),
       input=d.createElement("input"),status=d.createElement("div"),actions=d.createElement("div");
     panel.className="ui-popover query-field-declaration";
@@ -53,7 +53,8 @@ globalThis.WaffleQueryFieldUI=(()=>{
     activeClose=close;
     const save=uiButton(d,"Save unit",{variant:"primary",size:"sm",run:()=>{
       try {
-        if(typeof project==="function" && project()!==owner || host?.project && host.project()!==owner)throw Error("This project has changed.");
+        // The unit belongs to the editor's project, as it was when the editor opened: same session, same draft.
+        if(typeof project==="function" && project()!==owner || current && (host.project()!==owner || !current()))throw Error("This project has changed.");
         if(owner?.readOnly || owner?.atriumCompat?.readOnly)throw Error("This parameter is read-only.");
         const unit=input.value.trim();
         if(!unit || !G.WaffleCalculationCore.units(unit==="m"?"metre":unit))throw Error("Enter a recognized unit.");
