@@ -707,7 +707,7 @@ globalThis.WaffleFootprintWizard = (() => {
 
   // ctx: {commit(def, andPlace, edit), commitBatch(defs), info?, spec?}.
   function open(ctx = {}) {
-    const L = globalThis.WaffleLibrary, ui = L.ui, el = ui.el, K = globalThis.WaffleUIKit;
+    const L = globalThis.WaffleLibrary, ui = globalThis.WaffleLibraryPanelUI.ui, el = ui.el, K = globalThis.WaffleUIKit;
     globalThis.WaffleI18n?.scope?.(".fw-dialog", ["fpwizard"]);
     let spec = ctx.spec ? JSON.parse(JSON.stringify(ctx.spec)) : defaults("gullwing", "SOIC-8");
     if (!FAMILIES.some(f => f.id === spec.family)) spec = defaults("gullwing", "SOIC-8");
@@ -957,7 +957,7 @@ globalThis.WaffleFootprintWizard = (() => {
   // Batch dialog: CSV or TSV specs, a result per row, then add every good footprint to the library.
   const BATCH_EXAMPLE = "family,preset,density,pins,pitch\nsop,SOIC-16,B\nqfn,QFN-20 4×4 0.5,B\nchip,0805,C\ndip,DIP-16,B\ngullwing,,B,24,0.65\n";
   function openBatch(ctx, added) {
-    const K = globalThis.WaffleUIKit, el = globalThis.WaffleLibrary.ui.el;
+    const K = globalThis.WaffleUIKit, el = globalThis.WaffleLibraryPanelUI.ui.el;
     const help = el("p", "One footprint per line. Columns: family, preset, density, then any dimension (L, W, T, pins, pitch, EP.D…). Ranges: 5.8..6.2 or 6±0.2.");
     const ta = el("textarea", null, "ui-field fw-specs"); ta.rows = 9; ta.spellcheck = false; ta.value = BATCH_EXAMPLE; ta.setAttribute("aria-label", "Footprint specs (CSV)");
     const results = el("div");

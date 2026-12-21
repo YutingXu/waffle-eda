@@ -66,7 +66,7 @@ async function libraryDrag(browser) {
     const fileDef = await page.evaluate(id => {
       const def = Waffle.clone(WaffleNavHost.defs().get(id)); def.id = "drag-file-part"; def.name = "Drag file part";
       WaffleLibrary.sourceStore.save([{id:"drag-file", name:"Drag file", path:"drag.atrlib", defs:[def]}]);
-      WaffleLibrary.mountPanel().render();
+      WaffleLibraryPanelUI.mountPanel().render();
       return def.id;
     }, id);
     await panel.getByLabel("Library source", {exact:true}).selectOption("drag-file");
@@ -106,7 +106,7 @@ async function libraryDrag(browser) {
       const lib = WaffleLibrary.sourceStore.list().find(l => l.id === "drag-file");
       lib.defs.push({...lib.defs[0], id:"drag-stub-part", name:"Drag stub part", stub:{kind:"test"}});
       WaffleLibrary.sourceStore.save([lib]);
-      WaffleLibrary.mountPanel().render();
+      WaffleLibraryPanelUI.mountPanel().render();
     });
     const stubRow = panel.locator('.lib-row[data-def="drag-stub-part"]');
     await stubRow.waitFor();

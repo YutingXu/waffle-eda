@@ -16,20 +16,20 @@ globalThis.WaffleCamera = {stopWheel() {}};
 for (const m of [
   "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text",
   "board-shape", "board-shape-editing", "connectivity", "rules", "router", "autorouter",
-  "nav-common", "keymap", "shortcut", "dialog", "kit", "leave-project", "library-store", "library-panel", "footprint-wizard", "footprint-editor",
+  "nav-common", "keymap", "shortcut", "dialog", "kit", "leave-project", "library-store", "library-panel", "library-panel-ui", "footprint-wizard", "footprint-editor",
   "pcb-edit", "pcb-selection-inspector", "pcb-draw"
 ]) require(appFile(m));
 
 const A = globalThis.Waffle;
 const F = globalThis.WaffleFootprintEditor;
-const L = globalThis.WaffleLibrary;
+const L = globalThis.WaffleLibrary, ui = globalThis.WaffleLibraryPanelUI.ui;
 
 // Stub stage & palette launcher so Footprint Editor runs headlessly without a browser canvas.
-L.ui.stage = (canvas, opts) => ({
+ui.stage = (canvas, opts) => ({
   render() {}, fit() {}, zoom() {}, pan() {}, observe() {},
   scale: () => 20, toLocal: p => p, toScreen: p => p, view: {}
 });
-L.ui.paletteSurface = () => {};
+ui.paletteSurface = () => {};
 // The builder's workspace dialog, as far as the editor uses it: a <dialog> its body mounts into, a button per action.
 globalThis.WaffleShell = {dialog: ({title, actions}) => {
   const d = doc.createElement("dialog"), h = doc.createElement("h2");

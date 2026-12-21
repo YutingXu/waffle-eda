@@ -27,7 +27,7 @@ globalThis.WaffleLibraryView = (() => {
   }
 
   function mount(box, initial = {}) {
-    const k = K(), el = k.el, host = G.WaffleNavHost, api = G.WaffleLibrary.panelApi();
+    const k = K(), el = k.el, host = G.WaffleNavHost, api = G.WaffleLibraryPanelUI.panelApi();
     const ctx = makeContext(host);
     const S = {
       source: initial.source || "project",

@@ -698,7 +698,7 @@ globalThis.WaffleSymbolWizard = (() => {
   const footprintChoices = library => globalThis.WaffleSymbolEditor?.footprintChoices?.(library, {uniquePads: true}) || [];
 
   function open(ctx = {}) {
-    const L = Lib(), ui = L.ui, el = ui.el, K = globalThis.WaffleUIKit;
+    const L = Lib(), P = globalThis.WaffleLibraryPanelUI, ui = P.ui, el = ui.el, K = globalThis.WaffleUIKit;
     if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(e => globalThis.WaffleNavHost?.info?.(e.message));
     const project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
     const library = () => ctx.library || project()?.library || [];
@@ -1108,8 +1108,8 @@ globalThis.WaffleSymbolWizard = (() => {
       const v = L.validateDef(def, {footprintWarnings: false});
       if (!v.ok) { error = v.errors[0]; renderIssues(); return false; }
       d.close();
-      if (edit) { if (L.openSymbolEditor) L.openSymbolEditor(ctx, def); else globalThis.WaffleSymbolEditor?.open({def, library: library(), info: ctx.info, commit: d => L.commitDef(ctx, d)}); }
-      else L.commitDef(ctx, def);
+      if (edit) { if (P.openSymbolEditor) P.openSymbolEditor(ctx, def); else globalThis.WaffleSymbolEditor?.open({def, library: library(), info: ctx.info, commit: d => P.commitDef(ctx, d)}); }
+      else P.commitDef(ctx, def);
     }
     d.addEventListener("keydown", e => { if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); finish(true); } });
     renderLayout();

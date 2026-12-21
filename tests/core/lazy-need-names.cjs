@@ -146,8 +146,8 @@ const SAFE = {
   "packages/collab-ui/collab-presence.js|WaffleCollabPair": "registered by this file at load",
   // modules() first awaits WaffleOutputJobs, whose output-jobs.js registers WaffleReleaseUI.
   "packages/history-diff-merge/revisions-ui.js|WaffleReleaseUI": "registered by output-jobs.js, awaited first",
-  // The palette's Library tab action first awaits WaffleLibrary, whose library-panel.js registers WaffleLibraryView.
-  "shell/palette-search/palette.js|WaffleLibraryView": "registered by library-panel.js, awaited first",
+  // The palette's Library tab action first awaits WaffleLibrary, whose library-panel-ui.js registers WaffleLibraryView.
+  "shell/palette-search/palette.js|WaffleLibraryView": "registered by library-panel-ui.js, awaited first",
   // "Move to New Window" is listed only once WaffleProjectWindowClient exists, and its file registers WaffleWindowsUI.
   "shell/workbench/context-menu.js|WaffleWindowsUI": "registered by project-window-client.js, which the menu requires",
   // prefs.js registers WaffleVSCode; index.html requests WafflePrefs at DOMContentLoaded, before the

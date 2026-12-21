@@ -414,7 +414,7 @@ globalThis.WafflePaletteActions = (() => {
     });
     if (rec?.library || defs.has(def.id)) include("library", "Show in library", async () => {
       await G.WaffleLazy.need(["WaffleLibrary", "WaffleEditorWorkflows"]); if (!current()) return;
-      h.act("library"); G.WaffleLibrary.reveal(def, rec?.library);
+      h.act("library"); G.WaffleLibraryPanelUI.reveal(def, rec?.library);
     });
     const X = G.WaffleCrossProbe, target = item && X?.targetAt(doc, defs, item);
     if (target && X.resolve(project, defs, doc.id, target)) include("crossprobe", doc.kind === "pcb" ? "Show in schematic" : "Show on board", () => X.probe(target));

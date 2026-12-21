@@ -131,11 +131,12 @@ ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverCl
 ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
 LIBRARY_PANEL = "app/packages/library/library-panel.js"
+LIBRARY_PANEL_UI = "app/packages/library/library-panel-ui.js"
 RELEASE = "app/shell/project-io-staging/release.js"
 PORTABLE_PROJECTION = r"\b(?:inflate|portableModels|portableSource)\s*\(|\bmirrorSig\b"
 ADAPTER_SCOPES = {
     ("PF02", RELEASE): ("generate", "release"),
-    ("LA02", LIBRARY_PANEL): ("openLibraryFile", "reloadLibraryFile"),
+    ("LA02", LIBRARY_PANEL_UI): ("openLibraryFile", "reloadLibraryFile"),
     ("LA03", LIBRARY_PANEL): ("libraryFile", "saveToLibrary"),
     ("LA03", "app/packages/library/library-sources.js"): ("saveReviewed",),
     ("LA03", "app/packages/group-library/group-library.js"): ("propose",),
@@ -350,7 +351,7 @@ ADAPTERS.update({
     "XF06": adapter_sites("completedDocument(", r"""countWritten\([^\n]*["'](?:KiCad|Altium)["']\)""",
         "app/packages/translator-worker/translator-exports.js"),
     "LA02": adapter_sites("projectOpenedRegistry(", r'\bif\s*\(read\.(?:componentFamilies|tombstones)\)|\.showImportReport\?\.\(',
-        "app/packages/library/library-panel.js"),
+        "app/packages/library/library-panel-ui.js"),
     "LA10": adapter_sites("WaffleElectricalMaterial.deratedPower(", r'\b(?:ambient|v\.ambient)\s*<=\s*(?:v\.)?knee',
         "app/packages/calculators/calculators.js app/packages/stress/stress.js"),
     "BR05": adapter_sites("S.headlessStart(", r'\bjobs\s*=\s*new Map\(',"mcp/headless.js"),

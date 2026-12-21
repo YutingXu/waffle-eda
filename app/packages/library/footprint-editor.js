@@ -1390,7 +1390,7 @@ globalThis.WaffleFootprintEditor = (() => {
   }
 
   function open(ctx = {}) {
-    const L = WaffleLibrary, ui = L.ui, el = ui.el;
+    const L = WaffleLibrary, ui = WaffleLibraryPanelUI.ui, el = ui.el;
     const draft = draftFrom(ctx.def, ctx.library);
     const tabId = "footprint-editor:" + draft.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
     if (openTab) return openTab;

@@ -154,9 +154,9 @@ module.exports = async function libraryEditors(browser) {
     // components in one Undo step and leaves the original wizard usable.
     await page.evaluate(def => {
       const h = WaffleNavHost, ctx = {currentProject: h.project, edit: h.edit, info: h.info};
-      WaffleLibrary.commitDef(ctx, def);
-      window.ed = WaffleLibrary.openFootprintEditor(ctx, def);
-      WaffleLibrary.commitDef(ctx, {...def, description: "Edited on the symbol tab"});
+      WaffleLibraryPanelUI.commitDef(ctx, def);
+      window.ed = WaffleLibraryPanelUI.openFootprintEditor(ctx, def);
+      WaffleLibraryPanelUI.commitDef(ctx, {...def, description: "Edited on the symbol tab"});
     }, wizardDef);
     const reopen = () => page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "Re-open in IPC wizard…", exact: true}).click();
     await reopen();
@@ -187,9 +187,9 @@ module.exports = async function libraryEditors(browser) {
     await page.evaluate(id => {
       const h = WaffleNavHost, ctx = {currentProject: h.project, edit: h.edit, info: h.info};
       const def = h.project().library.find(d => d.id === id);
-      window.ed = WaffleLibrary.openFootprintEditor(ctx, def);
+      window.ed = WaffleLibraryPanelUI.openFootprintEditor(ctx, def);
       ed.change(() => { ed.draft.description = "Local edit"; });
-      WaffleLibrary.commitDef(ctx, {...def, description: "Other edit"});
+      WaffleLibraryPanelUI.commitDef(ctx, {...def, description: "Other edit"});
     }, wizardDef.id);
     await reopen();
     await answer("Save");
@@ -204,10 +204,10 @@ module.exports = async function libraryEditors(browser) {
       const def = Waffle.clone(h.project().library.find(d => d.symbol && d.footprint));
       window.step = "ISO-10303-21;\nHEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;\n";
       def.footprint.model3d = {file: "r.step", stepText: step};
-      WaffleLibrary.commitDef(ctx, def);
+      WaffleLibraryPanelUI.commitDef(ctx, def);
       window.savedPart = () => h.project().library.find(d => d.id === def.id);
-      window.ed = WaffleLibrary.openSymbolEditor(ctx, def, {asTab: true});
-      window.fe = WaffleLibrary.openFootprintEditor(ctx, def, {asTab: true});
+      window.ed = WaffleLibraryPanelUI.openSymbolEditor(ctx, def, {asTab: true});
+      window.fe = WaffleLibraryPanelUI.openFootprintEditor(ctx, def, {asTab: true});
       ed.change(() => { ed.meta.value = "First draft"; ed.meta.description = "Symbol edit"; });
       fe.change(() => { fe.draft.value = "Saved value"; fe.draft.footprint.name = "Footprint edit"; });
     });
@@ -241,7 +241,7 @@ module.exports = async function libraryEditors(browser) {
           let resume, edited = 0, opened = 0;
           const delay = () => new Promise(resolve => { resume = resolve; });
           const ctx = {currentProject: H.project, edit: fn => { edited++; fn(); }};
-          const {dialog} = WaffleLibrary.panelApi().openWizard(ctx);
+          const {dialog} = WaffleLibraryPanelUI.panelApi().openWizard(ctx);
           globalThis.WaffleNumericFields = {...fields, pending: () => true, flush: delay};
           click(dialog, "Add to library");
           globalThis.WaffleNumericFields = fields;
@@ -287,7 +287,7 @@ module.exports = async function libraryEditors(browser) {
     for (const kind of ["Symbol", "Footprint"]) {
       await page.evaluate(kind => {
         const h = WaffleNavHost, def = h.project().library.find(d => d.symbol && d.footprint);
-        const tab = WaffleLibrary["open" + kind + "Editor"]({currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
+        const tab = WaffleLibraryPanelUI["open" + kind + "Editor"]({currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
         tab.change(() => { (tab.meta || tab.draft).value = "Parked " + kind; });
         window.pending = {owner:h.activeSession(), tab, def, closing:tab.dialog.requestClose()};
       }, kind);
@@ -322,7 +322,7 @@ module.exports = async function libraryEditors(browser) {
       assert.deepEqual(await page.evaluate(async kind => {
         const h = WaffleNavHost, R = WaffleRevisionsUI, V = WaffleDocViews;
         const def = h.project().library.find(d => d.symbol && d.footprint);
-        const tab = WaffleLibrary["open" + kind + "Editor"]({currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
+        const tab = WaffleLibraryPanelUI["open" + kind + "Editor"]({currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
         tab.change(() => { (tab.meta || tab.draft).value = "Only B"; });
         V.showCanvas();
         h.act("undo");
@@ -338,7 +338,7 @@ module.exports = async function libraryEditors(browser) {
     }
     assert.deepEqual(await page.evaluate(async () => {
       const h = WaffleNavHost, def = h.project().library.find(d => d.symbol && d.footprint);
-      const tabs = ["Symbol", "Footprint"].map(kind => WaffleLibrary["open" + kind + "Editor"](
+      const tabs = ["Symbol", "Footprint"].map(kind => WaffleLibraryPanelUI["open" + kind + "Editor"](
         {currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true}));
       WaffleDocViews.showCanvas();
       await WaffleRevisionsUI.switchDraft({}, "A");
@@ -349,7 +349,7 @@ module.exports = async function libraryEditors(browser) {
     // already holding a dirty copy cannot write it into the new draft.
     await page.evaluate(() => {
       const h = WaffleNavHost, p = h.project();
-      window.ed = WaffleLibrary.openSymbolEditor({currentProject:h.project, edit:h.edit, info:h.info}, savedPart(), {asTab:true});
+      window.ed = WaffleLibraryPanelUI.openSymbolEditor({currentProject:h.project, edit:h.edit, info:h.info}, savedPart(), {asTab:true});
       ed.change(() => { ed.meta.value = "Only A"; });
       h.edit(() => WaffleRevisions.switchTo(p, "B"), "Adopt B", h.touchedAll);
     });

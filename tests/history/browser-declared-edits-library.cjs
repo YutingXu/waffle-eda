@@ -374,12 +374,12 @@ async function saves(page) {
   await step(page, "save a symbol whose pin moved", () => page.evaluate(() => {
     const h = WaffleNavHost, def = JSON.parse(JSON.stringify(h.project().library.find(d => d.id === "std-r")));
     const pin = def.symbol.pins[0]; pin.y += 2.54;
-    if (!WaffleLibrary.commitDef({currentProject: () => h.project(), edit: h.edit, info: h.info}, def)) throw Error("The definition was not saved.");
+    if (!WaffleLibraryPanelUI.commitDef({currentProject: () => h.project(), edit: h.edit, info: h.info}, def)) throw Error("The definition was not saved.");
   }));
   await step(page, "save a new definition", () => page.evaluate(() => {
     const h = WaffleNavHost, def = JSON.parse(JSON.stringify(h.project().library.find(d => d.id === "std-c")));
     def.id = "saved-new"; def.name = "Saved new";
-    if (!WaffleLibrary.commitDef({currentProject: () => h.project(), edit: h.edit, info: h.info}, def)) throw Error("The definition was not saved.");
+    if (!WaffleLibraryPanelUI.commitDef({currentProject: () => h.project(), edit: h.edit, info: h.info}, def)) throw Error("The definition was not saved.");
   }));
 }
 

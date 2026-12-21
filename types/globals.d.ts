@@ -629,6 +629,7 @@ declare var WaffleLibraryDockUI: WaffleGen<"WaffleLibraryDockUI">; // app/packag
 declare var WaffleLibraryFacetsUI: WaffleGen<"WaffleLibraryFacetsUI">; // app/packages/library/library-ui.js
 declare var WaffleLibraryInspector: WaffleGen<"WaffleLibraryInspector">; // app/packages/library/library-ui.js
 declare var WaffleLibraryPairing: WaffleGen<"WaffleLibraryPairing">; // app/packages/library/library-pairing.js
+declare var WaffleLibraryPanelUI: WaffleGen<"WaffleLibraryPanelUI">; // app/packages/library/library-panel-ui.js
 declare var WaffleLibraryRows: WaffleGen<"WaffleLibraryRows">; // app/packages/library/library-ui.js
 declare var WaffleLibraryView: WaffleGen<"WaffleLibraryView">; // app/packages/library/library-workspace.js
 declare var WaffleLinkRecord: WaffleGen<"WaffleLinkRecord">; // app/link-record.js

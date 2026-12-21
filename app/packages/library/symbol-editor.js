@@ -334,7 +334,7 @@ globalThis.WaffleSymbolEditor = (() => {
   }
 
   function open(ctx = {}) {
-    const L = WaffleLibrary, ui = L.ui, el = ui.el, S = store(), FE = WaffleFootprintEditor, SH = FE._shared;
+    const L = WaffleLibrary, ui = WaffleLibraryPanelUI.ui, el = ui.el, S = store(), FE = WaffleFootprintEditor, SH = FE._shared;
     if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(e => globalThis.WaffleNavHost.info(e.message));
     const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components", state: "draft"};
     const tabId = "symbol-editor:" + source.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
