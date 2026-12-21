@@ -98,7 +98,7 @@ async function pin(page, made) {
   for (let y = cy - 4; y <= cy + 4; y++) for (let x = tipX - 3; x <= tipX + 3; x++) if (!near(at(data, w, x, y), accent, 120)) ink++;
   assert.ok(ink >= 4, "the number sits in the head centre (" + ink + " ink pixels)");
   // The hit target is the head.
-  assert.ok(await page.evaluate(({x, y}) => { const h = WaffleNavHost, p = h.panes().find(q => q.active); return !!WaffleReviewComments.pinAt(p, x, y); }, {x: geo.x, y: cy + clip.y}));
+  assert.ok(await page.evaluate(({x, y}) => { const h = WaffleNavHost, p = h.panes().find(q => q.active); return !!WaffleReviewCommentsUI.pinAt(p, x, y); }, {x: geo.x, y: cy + clip.y}));
 }
 
 async function noteHover(page) {

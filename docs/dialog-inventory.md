@@ -156,7 +156,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
 | app/packages/history-diff-merge/merge-ui.js | shell | 2 | Resolve merge conflicts, merge conflict guidance and exact saved versions |
 | app/packages/history-diff-merge/revisions-ui.js | shell | 2 | Board revisions and the revision pickers |
-| app/packages/review/review-comments.js | shell | 1 | Add comment to a review |
+| app/packages/review/review-comments-ui.js | shell | 1 | Add comment to a review |
 | app/packages/import-export-altium/altium-project-export.js | shell | 1 | Export Altium project (ASCII) |
 | app/packages/fab-outputs/fab-outputs.js | shell | 1 | Fabrication outputs |
 | app/packages/fab-outputs/fab-presets.js | shell | 1 | Apply fab profile |

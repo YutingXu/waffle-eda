@@ -495,17 +495,18 @@ globalThis.WaffleLazy = (() => {
   register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WafflePCBDraw"]});
   register("WaffleAltiumProjectExport", {scripts: ["packages/import-export-altium/altium-project-export.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput"]}, ["export-altium", "export-schlib", "export-pcblib"]);
   register("WaffleKiCadLibraryUI", {scripts: ["packages/import-export-kicad/kicad-library-ui.js"], deps: ["WaffleTranslatorClient", "WaffleZip"]}, ["export-kicad-sym", "export-kicad-mod"]);
-  // Design review comments (review-comments.js).
+  // Design review comments (review-comments.js, and its panel and composer review-comments-ui.js).
   register("WaffleSchNoteInk", {scripts:["packages/notebook-authoring/sch-note-ink.js"]});
   register("WaffleSchNoteLeader", {scripts:["packages/notebook-authoring/sch-note-leader.js"]});
   register("WaffleSchNoteLayer", {scripts:["packages/notebook-authoring/sch-note-layer.js"]});
   register("WaffleSchNoteMarkup", {scripts:["packages/notebook-authoring/sch-note-markup.js"], deps:["WaffleSchNoteInk","WaffleSchNoteLayer"]});
   register("WaffleMarkup", {scripts:["packages/review/review-notes-model.js"], deps:["WaffleRichText","WaffleReviewComments","WaffleSheetWidgets","WaffleSchNoteInk","WaffleSchNoteLeader","WaffleSchNoteLayer"]});
   register("WaffleSketchShapes", {scripts:["packages/notebook-authoring/sketch-shapes.js"]});
-  register("WaffleReviewNotes", {scripts:["packages/review/review-notes.js"], css:["packages/review/review-notes.css"], deps:["WaffleMarkup","WaffleCanvasInput","WaffleSheetWidgetRuntime"]}, ["review-notes"]);
-  register("WaffleReviewComments", {scripts: ["packages/review/review-comments.js"], css: ["shell/ui/history-panels.css", "packages/review/review.css"], deps: ["WaffleMentions", "WaffleUIKit"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
+  register("WaffleReviewNotes", {scripts:["packages/review/review-notes.js"], css:["packages/review/review-notes.css"], deps:["WaffleMarkup","WaffleCanvasInput","WaffleSheetWidgetRuntime","WaffleReviewCommentsUI"]}, ["review-notes"]);
+  register("WaffleReviewComments", {scripts: ["packages/review/review-comments.js"]});
+  register("WaffleReviewCommentsUI", {scripts: ["packages/review/review-comments-ui.js"], css: ["shell/ui/history-panels.css", "packages/review/review.css"], deps: ["WaffleReviewComments", "WaffleMentions", "WaffleUIKit"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
   // Annotate mode (review-annotate.js): click or drag to comment; C M, right-click › Add comment.
-  register("WaffleReviewAnnotate", {scripts: ["packages/review/review-annotate.js"], css: ["packages/review/review.css"], deps: ["WaffleReviewComments", "WaffleCrossProbe", "WaffleMentions"]}, ["comment-mode"]);
+  register("WaffleReviewAnnotate", {scripts: ["packages/review/review-annotate.js"], css: ["packages/review/review.css"], deps: ["WaffleReviewCommentsUI", "WaffleCrossProbe", "WaffleMentions"]}, ["comment-mode"]);
   // The design-diff engine (diff.js; diff-worker.js runs it off the UI thread).
   register("WaffleDiff", {scripts: ["packages/history-diff-merge/diff.js"], deps: ["WaffleWorkerPool", "WaffleBase64", "WaffleWaivers", "WaffleSignals", "WaffleComponentMatch", "WafflePourMarker"]}); // worker-pool.js starts diff-worker.js
   /* diff-ui */// Visual diff: diff-model.js reads WaffleDiff (diff.js); diff-view.js is the UI,

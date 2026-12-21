@@ -1096,6 +1096,7 @@ declare var WaffleReleaseWorkerModules: readonly (readonly [name: string, file: 
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js
+declare var WaffleReviewCommentsUI: WaffleGen<"WaffleReviewCommentsUI">; // app/packages/review/review-comments-ui.js
 declare var WaffleReviewNotes: WaffleGen<"WaffleReviewNotes">; // app/review-notes.js
 declare var WaffleRevisionGeometry: WaffleGen<"WaffleRevisionGeometry">; // app/revision-geometry.js
 declare var WaffleRevisionPanel: WaffleGen<"WaffleRevisionPanel">; // app/revision-panel.js

@@ -50,9 +50,9 @@ async function find({page,type,repeat}) {
 async function comments({page,type,repeat,workload}) {
   workload.localThreads=300;
   await page.evaluate(async count=>{
-    const R=await WaffleLazy.need("WaffleReviewComments"),h=WaffleNavHost;
+    const UI=await WaffleLazy.need("WaffleReviewCommentsUI"),R=WaffleReviewComments,h=WaffleNavHost;
     for(let i=0;i<count;i++) R.add(h.project(),{doc:h.currentId(),text:"Check local thread "+String(i).padStart(4,"0"),anchor:{kind:"point",at:[0,0]}});
-    R.toggle(true);
+    UI.toggle(true);
   },workload.localThreads);
   const box=page.getByRole("searchbox",{name:"Search comments"});
   for(let i=0;i<repeat;i++) {

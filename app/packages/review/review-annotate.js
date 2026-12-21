@@ -29,7 +29,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //
 // The target model (levels, labels, anchors) is DOM-free and tested in tests/review-annotate.cjs.
 globalThis.WaffleReviewAnnotate = (() => {
-  const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, XP = () => globalThis.WaffleCrossProbe;
+  const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, RCUI = () => globalThis.WaffleReviewCommentsUI, XP = () => globalThis.WaffleCrossProbe;
   // Motion tokens (WaffleMotion): the box eases in --motion-fast, the pulse takes --motion-slow.
   const ms = n => Math.max(1, globalThis.WaffleMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
   const DRAG_PX = 4, NEAR_PX = 56, MAX_NEAR = 12;
@@ -277,7 +277,7 @@ globalThis.WaffleReviewAnnotate = (() => {
       if (b) R.drawTarget(ctx, b[0], b[1], b[2], b[3], px, P.accent, .85, {pad: 2, width: 1.2, fill: .1, halo: P.halo});
     }
     if (S.locked && S.cand) R.drawTarget(ctx, S.cand[0], S.cand[1], S.cand[2], S.cand[3], px, P.accent, .55, {pad: 3, width: 1, fill: .05});
-    if (S.a > .004 && !(R.hotPin?.() && !S.locked)) {
+    if (S.a > .004 && !(RCUI().hotPin?.() && !S.locked)) {
       const area = S.locked && S.locked.kind === "area";
       const dot = cur[2] - cur[0] < 1e-9 && cur[3] - cur[1] < 1e-9;
       R.drawTarget(ctx, cur[0], cur[1], cur[2], cur[3], px, P.accent, S.a, {pad: area ? 0 : (dot ? 8 : 3) + S.grow * (1 - e) * 6, radius: area ? 2 : dot ? 10 : 4,
@@ -300,7 +300,7 @@ globalThis.WaffleReviewAnnotate = (() => {
       if (motion) anim = true;
     }
     ctx.restore();
-    if (S.a > .25 && S.label && !(R.hotPin?.() && !S.locked) || d?.moved) drawLabel(ctx, info);
+    if (S.a > .25 && S.label && !(RCUI().hotPin?.() && !S.locked) || d?.moved) drawLabel(ctx, info);
     if (S.locked && composer && !composer.root.hidden) follow(info);
     if (anim) again();
   }
@@ -398,7 +398,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (S.drag) return;
     let item = hit?.item || null;
     if (item && host.selectable && !host.selectable(item)) item = null;
-    if (RC().hotPin?.()) { setCursor(pane.canvas, "pointer"); hint(false); return; }
+    if (RCUI().hotPin?.()) { setCursor(pane.canvas, "pointer"); hint(false); return; }
     setCursor(pane.canvas, item ? "pointer" : "crosshair");
     if (!item) {
       if (S.locked) { if (S.levels.length || S.cand) { S.levels = []; S.key = ""; S.cand = null; again(); } hint(false); }
@@ -476,8 +476,8 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (!on || e.button !== 0) return;
     const pane = activePane(e.target);
     if (!pane) return;
-    // A comment pin under the pointer opens its thread (review-comments.js handles the click).
-    if (RC().pinAt?.(pane, e.clientX, e.clientY)) return;
+    // A comment pin under the pointer opens its thread (review-comments-ui.js handles the click).
+    if (RCUI().pinAt?.(pane, e.clientX, e.clientY)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     pane.canvas.focus?.({preventScroll: true});
     try { pane.canvas.setPointerCapture?.(e.pointerId); } catch {}
@@ -663,12 +663,12 @@ globalThis.WaffleReviewAnnotate = (() => {
     try {
       const anchor = anchorFor(target, S.world || [(cur[0] + cur[2]) / 2, (cur[1] + cur[3]) / 2]);
       // A comment is kept with the project: no document changes.
-      if (c.cmd.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RC().author?.() || "Reviewer")}); }, undefined, [{fields: true}]) === false) return;
+      if (c.cmd.edit(() => { made = RC().add(host.project(), {doc: doc.id, anchor, text, author: (RCUI().author?.() || "Reviewer")}); }, undefined, [{fields: true}]) === false) return;
     } catch (err) { c.say(err.message); return; }
     c.text.value = "";
     closeComposer();
     const n = made ? RC().threads(host.project(), {doc: doc.id, status: "all"}).find(t => t.id === made.id)?.number : null;
-    if (made) RC().dropIn?.(made.id);
+    if (made) RCUI().dropIn?.(made.id);
     unlock();
     host.invalidate?.();
     const msg = n ? T("review.annotate.added_n", {number: n, target: target.label}) : T("review.annotate.added", {target: target.label});
