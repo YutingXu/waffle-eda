@@ -451,12 +451,10 @@ globalThis.WaffleRevisionsUI = (() => {
         // native files, reusing the saved bytes of unchanged documents.
         await host?.requireRevisions?.();
         check();
-        const saved = await snapshotReady(p, check);
-        check();
-        const files = await host?.designFiles?.() || undefined;
+        const snapshot = await snapshotReady(p, check);
         check();
         const entry = c.edit(q => {
-          const e = R.freeze(q, {date, letter, checks, overrides, outputs: outputs ? folder + "/" : undefined, release: res?.record?.id, saved, files});
+          const e = R.freeze(q, {date, letter, checks, overrides, outputs: outputs ? folder + "/" : undefined, release: res?.record?.id, ...snapshot});
           if (res?.record) Release.add(q, res.record);
           return e;
         }, "Release revision " + letter, [{fields: ["revision", "revisions", "releases"]}]);
@@ -494,7 +492,10 @@ globalThis.WaffleRevisionsUI = (() => {
   async function snapshotReady(p, check) {
     if ((p?.documents || []).some(d => d.pcbDrawing?.pourSignatures || d.pcbDrawing?.sourceFill === true)) await G.WaffleLazy.need("WafflePolygonPour");
     check();
-    return await host?.savedDocuments?.() || null;
+    const files = await host?.designFiles?.();
+    if (files) return {files}; // A complete file plan already contains the saved owners.
+    check();
+    return {saved: await host?.savedDocuments?.()};
   }
   // The open draft's files as a save would leave them, and the edit that parks it, with no edit landing in between: the
   // files are planned again if the design changed while they were (an edit then would be missing from the parked draft
@@ -517,12 +518,10 @@ globalThis.WaffleRevisionsUI = (() => {
     for (let attempt = 0; attempt < 3; attempt++) {
       check();
       const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
-      const saved = parks ? await snapshotReady(c.live(), check) : null;
-      check();
-      const files = parks ? await host.designFiles?.() || undefined : undefined;
+      const snapshot = parks ? await snapshotReady(c.live(), check) : {};
       check();
       if (!unchanged()) continue;
-      return make({saved, files});
+      return make(snapshot);
     }
     throw Object.assign(Error(T("revisions.busy")), {quiet: true});
   }

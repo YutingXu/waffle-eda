@@ -33,6 +33,7 @@ globalThis.WaffleDocTabs = (() => {
   globalThis.WaffleI18n?.define?.({"tabs.closed": "Closed {name}", "tabs.closed_n": "Closed {count} documents",
     "tabs.kept": "{name} has no saved copy to go back to: its changes stay in the project, unsaved.",
     "tabs.confirm_one": "Save changes to “{name}” before closing?", "tabs.confirm_n": "Save changes to {count} documents before closing?",
+    "tabs.other_revision": "The saved copy belongs to another revision. Your edits are still open.",
     "tabs.lost_one": "Your changes to “{name}” are lost if you close it without saving.",
     "tabs.lost_n": "These documents have unsaved changes. Untick a document to close it without saving.",
     "tabs.one_file": "Saving writes the project file, with the changes in every document.", "tabs.none_saved": "Every open document has unsaved changes."});
@@ -87,7 +88,7 @@ globalThis.WaffleDocTabs = (() => {
     // (the journal records the open project; one it does not record yet starts with this state)
     const r = J.root?.();
     const mark = (allowImport || r == null || r === p) ? J.savedMark(p) : null;
-    base = mark ? {mark} : null; baseFor = base ? p : null;
+    base = mark ? {mark, workingId: WaffleProjectSession.workingId(p)} : null; baseFor = base ? p : null;
     if (base) bases.set(p, base);
   }
   function captureImport(h = host) {
@@ -181,6 +182,7 @@ globalThis.WaffleDocTabs = (() => {
   // the edit names only the items that differ (those it brings back and those it takes out).
   // -> ids without a saved copy, or null when the batch must stop
   async function revert(ids, current, edit) {
+    const refuse = () => { host.info(t("tabs.other_revision")); return null; };
     const folder = host.folderProject?.();
     if (folder) {
       // The folder reads each saved owner before calling edit. Do not continue a
@@ -190,11 +192,13 @@ globalThis.WaffleDocTabs = (() => {
         let attempted = false;
         const target = {docById:host.docById, edit(...args) { attempted = true; return edit(...args); }};
         const restored = await globalThis.WaffleFolderProjectUI.revertOwner(folder, id, target);
+        if (restored === null && current()) return refuse();
         if (!current() || !restored && attempted) return null;
         if (!restored) kept.push(id); // A new document has no saved owner to apply.
       }
       return kept;
     }
+    if (base && baseFor === host.project() && base.workingId !== WaffleProjectSession.workingId(baseFor)) return refuse();
     const view = savedView(), saved = new Map(), none = [];
     for (const id of ids) { const s = host.docById(id) && view?.doc(id); if (s) saved.set(id, s); else none.push(id); }
     if (saved.size) {

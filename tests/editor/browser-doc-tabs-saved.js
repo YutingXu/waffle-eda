@@ -107,6 +107,18 @@ module.exports = async function test(browser) {
     });
     await page.keyboard.press("Enter");
     assert.deepEqual(await page.evaluate(() => __t.finish()), {focused: "Cancel", asked: [], closed: false, modified: true}, "Enter on the save question keeps the tab and its change");
+    // A journal mark from before the first draft cannot supply its documents.
+    const switched = await page.evaluate(async () => {
+      const {h, T, board, json} = __t, before = json(board);
+      const store = await WaffleLazy.need("WaffleRevisionStore");
+      h.edit(() => store.start(h.project()), "Start draft", [{fields:["revision"]}]);
+      const closed = T.run(h, "close", {id:board.id});
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
+      const result = [await closed, json(board) === before, T.modified(board.id)];
+      h.act("undo");
+      return result;
+    });
+    assert.deepEqual(switched, [false,true,true], "Don't Save keeps the edited draft open");
     // A confirmation belongs to the reviewed changes, including when an identical copy is active.
     const stale = await page.evaluate(async () => {
       const {h, T, board} = __t;

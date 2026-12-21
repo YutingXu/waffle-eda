@@ -149,7 +149,18 @@ require("../support/async-suite.cjs")(async () => {
       // Undo replaying an edit on the board that left changes nothing that could be saved.
       p.record([{id:"doc-1",kind:"pcb",put:[{id:"part-doc-1",kind:"part",def:"layout-library",x:3,y:0}]}]);
       assert.equal(p.modified("doc-1"),false);
-      assert.equal(await p.discardRemoved(["doc-3"]),1);
+      const [replaced,notice] = told[0].edited, doc = p.project.documents.find(d => d.id === notice.id);
+      const replacement = {...p.project.documents.find(d => d.id === replaced.id)};
+      p.record([{id:replaced.id,kind:replacement.kind,owner:replacement}]);
+      assert.equal(p.reviewRemoved(replaced),null,"a replacement cannot inherit an old removal prompt");
+      const pending = p.discardRemoved([notice]);
+      p.record([{id:doc.id,kind:doc.kind,put:[{...doc.items[0],x:8}]}]);
+      assert.equal(await pending,null);
+      assert.ok(p.modified("doc-3"));
+      const reviewed = p.reviewRemoved(notice);
+      assert.ok(reviewed && reviewed !== notice);
+      assert.equal(await p.discardRemoved([reviewed],() => false),null,"a switched session refuses the discard");
+      assert.equal(await p.discardRemoved([reviewed]),1);
       assert.deepEqual(p.project.documents.map(doc => doc.id),["doc-2"],"a discarded board leaves the project");
       await p.save({all:true});
       assert.equal(codec.parse(removed.paths.get(removed.doc(2))).get("part-doc-2").x,7,"the kept board is written back with its edit");

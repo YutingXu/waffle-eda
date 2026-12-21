@@ -180,6 +180,32 @@ async function removedOutside(browser) {
     await removal.getByText(/S4 ADC was removed/).waitFor();
     await removal.getByRole("button",{name:"Discard Document",exact:true}).click();
     await page.waitForFunction(()=>!WaffleNavHost.project().documents.some(doc=>doc.id==="s4"));
+
+    // A removal confirmation only covers the edit shown. A later change needs its own answer.
+    const rename=(id,name)=>page.evaluate(([id,name])=>{
+      const h=WaffleNavHost, doc=h.docById(id);
+      return h.edit(()=>{doc.name=name;}, "Rename", [{doc,items:[],fields:["name"]}]);
+    },[id,name]);
+    const unlist=async n=>{
+      const manifest=benchFiles(id=>+id.slice(1)>n).find(f=>f.path==="Bench supply.waffle");
+      await page.evaluate(([file,root])=>outside([root.path,file],root),[missing[n-4],manifest]);
+    };
+    const removedDialog=page.getByRole("dialog",{name:"Document removed",exact:true});
+    const discard=removedDialog.getByRole("button",{name:"Discard Document",exact:true});
+    assert.ok(await rename("s5","First edit"));
+    await unlist(5);
+    await removedDialog.waitFor();
+    assert.ok(await rename("s5","Later edit"));
+    await discard.click();
+    await removedDialog.getByText(/Later edit/).waitFor();
+    await removedDialog.getByRole("button",{name:"Keep in Project"}).click();
+    assert.deepEqual(await page.evaluate(()=>[WaffleNavHost.docById("s5").name,WaffleNavHost.folderProject().modified("s5")]),["Later edit",true]);
+    assert.ok(await rename("s6","Fresh edit"));
+    await unlist(6);
+    await discard.click();
+    await page.waitForFunction(()=>!WaffleNavHost.docById("s6"));
+    assert.ok((await settled()).documents.includes("s5"));
+    console.log("PASS late edits need fresh removal approval and Keep in Project preserves them");
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }

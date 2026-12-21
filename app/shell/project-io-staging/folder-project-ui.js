@@ -583,14 +583,19 @@ globalThis.WaffleFolderProjectUI = (() => {
   const named = names => names.length === 1 ? names[0] : names.slice(0,-1).join(", ") + " and " + names.at(-1);
   // Removed from the project outside Waffle with unsaved edits here: kept (written back on the next save) or discarded.
   async function askRemoved(session, ctx, rows) {
+    const current = () => ctx.session() === session;
+    rows = rows.map(session.reviewRemoved).filter(Boolean);
+    if (!rows.length) return;
     const one = rows.length === 1, names = named(rows.map(row => row.name));
     const message = names + (one ? " was removed from the project outside Waffle and has unsaved changes here. Keep it in the project to write it back on the next save, or discard it." :
       " were removed from the project outside Waffle and have unsaved changes here. Keep them in the project to write them back on the next save, or discard them.");
     const choice = await confirm(message, one ? "Document removed" : "Documents removed", [
       {label:"Keep in Project", value:"keep", primary:true, focus:true},
       {label:one ? "Discard Document" : "Discard Documents", value:"discard", variant:"danger", default:false}], {cancel:false});
-    if (choice !== "discard" || ctx.session() !== session) return;
-    const discarded = await session.discardRemoved(rows.map(row => row.id));
+    if (choice !== "discard" || !current()) return;
+    const discarded = await session.discardRemoved(rows,current);
+    if (!current()) return;
+    if (discarded === null) return askRemoved(session,ctx,rows);
     if (discarded) ctx.info(discarded === 1 ? "Discarded 1 document." : "Discarded " + discarded + " documents.");
   }
   // Still listed, file gone: one prompt for all of them. Restore writes back each saved copy; Locate takes a

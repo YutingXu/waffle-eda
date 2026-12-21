@@ -439,6 +439,108 @@ async function scenarios() {
     assert.ok((await onDisk(storage)).tags.has("tag-2-1"));
     await two.session.close();
   }
+  // A delayed removal prompt for A must not remove a document with the same ID from B.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session} = two, p = session.project, notices = [];
+    const sheet = p.documents.find(d => d.kind === "schematic");
+    session.on((event,detail) => { if (event === "outside") notices.push(...detail.edited); });
+    edit(two,() => { sheet.name = "Local A"; });
+    edit(one,q => { q.documents = q.documents.filter(d => d.id !== sheet.id); });
+    await save(one); await OPS.deliver(two);
+    assert.equal(notices.length,1);
+    assert.equal(session.reviewRemoved(notices[0]),notices[0]);
+    await OPS.newDraft(two);
+    edit(two,q => { q.documents.find(d => d.id === sheet.id).name = "Local B"; });
+    const history = two.undo.length;
+    assert.equal(await session.discardRemoved(notices),null);
+    assert.equal(session.reviewRemoved(notices[0]),null);
+    assert.equal(two.undo.length,history);
+    assert.ok(session.modified(sheet.id));
+    assert.equal(p.documents.find(d => d.id === sheet.id).name,"Local B");
+    await save(two);
+    const reopened = await window_(storage,"3");
+    assert.equal(reopened.session.project.documents.find(d => d.id === sheet.id).name,"Local B");
+    await session.close();
+  }
+  // A worker reply can still belong to the right draft but predate an edit to one document.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session, before} = two, p = session.project;
+    const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
+    before.set("savedOwners", () => OPS.edit(two,0,{tags:0,origin:new Map(),step:0}));
+    const saved = await session.savedOwners();
+    assert.ok(saved.has(sheet.id) && !saved.has(board.id) && session.modified(board.id));
+    const frozen = RV.freeze(p,{saved});
+    assert.deepEqual([...tagsOf(RV.designOf(p,frozen.id))],["tag-2-1"]);
+    await two.session.close();
+  }
+  // A saved document belongs to its draft, even if switching leaves its ID and bytes unchanged.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session, before} = two, p = session.project;
+    const board = p.documents.find(d => d.kind === "pcb");
+    assert.ok((await session.savedOwners()).has(board.id));
+    before.set("savedOwners",() => OPS.newDraft(two));
+    assert.equal((await session.savedOwners()).size,0);
+    assert.equal(p.revision.letter,"B");
+    assert.ok(restore(two,two.undo,two.redo));
+    await OPS.edit(two,0,{tags:0,origin:new Map(),step:0});
+    before.set("savedOwner",() => OPS.newDraft(two));
+    const discard = () => session.discardDocument(board.id,() => assert.fail("discard crossed drafts"));
+    assert.equal(await discard(),null);
+    assert.equal(await discard(),null);
+    assert.ok(session.modified(board.id) && tagsOf(p).has("tag-2-1"));
+    assert.ok(restore(two,two.undo,two.redo));
+    assert.equal(p.revision.letter,"A");
+    assert.ok(await session.discardDocument(board.id,owner => Object.assign(board,owner)));
+    assert.ok(!session.modified(board.id) && !tagsOf(p).size);
+    await one.session.close();
+  }
+  // Even a window opened before the first draft must follow it before reading its board.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const run = {tags:0,origin:new Map(),step:0}, p = two.session.project;
+    await OPS.edit(two,0,run);
+    await OPS.newDraft(one); await OPS.edit(one,0,run); await save(one);
+    const board = p.documents.find(d => d.kind === "pcb");
+    await two.session.synchronize([two.session.getDocumentRef(board.id).path]);
+    assert.equal(p.revision.letter,"A");
+    assert.deepEqual([...tagsOf(p)],["tag-1-2"]);
+    assert.ok(drafts(p).some(r => tagsOf(RV.designOf(p,r.id)).has("tag-2-1")));
+    await one.session.close();
+  }
+  // A changed panel can point at a new board that needs a new library definition.
+  // Both dependencies must be ready on the first paint, and neither may leak on failure.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    edit(one,p => p.documents.push({kind:"panel",id:"panel",name:"Panel",items:[],
+      panel:{board:p.documents.find(d => d.kind === "pcb").id}}));
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), p = two.session.project;
+    await OPS.newDraft(one);
+    const lib = {id:"def",name:"Test land",footprint:{name:"Test land",shapes:[],
+      pads:[{kind:"pad",number:"1",shape:"round",x:0,y:0,w:1,h:1,layer:"Top"}]}};
+    one.session.project.library.push(lib);
+    one.session.record([{id:lib.id,kind:"library",owner:lib,name:lib.name}]);
+    edit(one,p => {
+      const part = {kind:"part",id:"board-part",ref:"TP1",def:lib.id,x:5,y:2,angle:90,layer:"Bottom",
+        designator:{x:0,y:-2,angle:0,height:.8}};
+      p.documents.push({...clone(p.documents.find(d => d.kind === "pcb")),id:"new-board",name:"New board",items:[part]});
+      p.documents.find(d => d.id === "panel").panel.board = "new-board";
+    });
+    await save(one);
+    two.before.set("revisionPacks", () => { throw Error("Interrupted pack read"); });
+    await assert.rejects(OPS.deliver(two),/Interrupted pack read/);
+    assert.ok(!p.documents.some(d => d.id === "new-board") && !p.library.some(d => d.id === lib.id));
+    await OPS.deliver(two);
+    assert.equal(p.documents.find(d => d.id === "new-board").items[0].def,lib.id);
+    assert.ok(p.library.some(d => d.id === lib.id));
+    await one.session.close();
+  }
   // Each callback runs inside a worker wait, before the staged design is installed.
   // The incoming board differs too, so the last pack read follows an owner read.
   for (const change of ["release","newDraft"]) {
@@ -710,7 +812,7 @@ async function scenarios() {
       const start = two.session.metrics().reads.length;
       reading = two.session.ensureDocument(sheet);
       await started;
-      assert.deepEqual(two.session.metrics().reads.slice(start).map(row => row.path),[storage.manifest,two.session.getDocumentRef(sheet).path]);
+      assert.deepEqual(two.session.metrics().reads.slice(start).map(row => row.path),[two.session.getDocumentRef(sheet).path]);
     }
     await OPS.newDraft(one);
     edit(one,p => p.documents.find(d => d.id === sheet).items.push({kind:"wire",id:"tag-B-only",points:[[0,0],[5,0]]}));
