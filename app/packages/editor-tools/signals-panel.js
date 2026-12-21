@@ -20,7 +20,7 @@ globalThis.WaffleSignalsPanel = (() => {
   const lower = s => String(s).toLowerCase();
   const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
   const KIND = {single: "Single-ended", diff: "Differential", bus: "Bus"};
-  const boardOf = (project, doc) => doc?.kind === "pcb" ? doc : project?.documents?.find(d => d.kind === "pcb") || null;
+  const boardOf = (project, doc) => G.Waffle.currentBoard(project, doc);
   const uid = () => G.Waffle.id();
 
   // ------------------------------------------------------------------ view model (DOM-free)

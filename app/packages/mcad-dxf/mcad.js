@@ -611,7 +611,7 @@ globalThis.WaffleMCAD = (() => {
       board: {parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length, thickness: snap.board.thickness}};
   }
   const pcbOf = (project, id) => {
-    const d = id == null ? project.documents.find(x => x.kind === "pcb") : A().findDocument(project, id, "pcb");
+    const d = id == null ? A().boardSelection(project, {}).board : A().findDocument(project, id, "pcb");
     if (!d) throw Error("Choose a PCB layout.");
     return d;
   };

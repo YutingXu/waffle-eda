@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {load, defsOf, altiumRec} = require("./support/helpers.cjs");
 load(["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "multichannel", "messages", "erc", "net-ties", "bom", "board-shape", "board-shape-sources", "stackup", "polygon-pour",
-  "sexpr", "import-kicad", "import-eagle", "import-easyeda", "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity"], {cfb: true});
+  "sexpr", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity"], {cfb: true});
 const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 const add = (doc, item) => (doc.items.push(item), item);

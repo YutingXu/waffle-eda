@@ -988,7 +988,7 @@ globalThis.WaffleAutoplace = (() => {
   function boardOf(h) {
     const d = h.doc();
     if (d?.kind === "pcb") return d;
-    const b = h.project().documents.find(x => x.kind === "pcb");
+    const b = A().currentBoard(h.project());
     if (!b) throw Error("Open a board layout first.");
     h.selectDocument?.(b.id);
     return b;

@@ -16,7 +16,7 @@ if (mode === "wasm") assert.ok(engine.available, "Rust/WebAssembly kernels: " + 
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
   "component-classes", "query", "net-ties", "connectivity", "altium-rules", "rules", "signals", "import-link", "source-file", "sch-import", "pcb-import", "io",
-  "sexpr", "import-kicad", "import-eagle", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "sexpr", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("./dense-board.js");
 const PP = WafflePolygonPour, enc = new TextEncoder();
 

@@ -6,7 +6,7 @@ Waffle EDA ships an MCP server named `waffle-eda` (`mcp/server.py`) that runs th
 
 - Python 3.9 or later. The server uses only the standard library.
 - A JavaScript engine: the system JavaScriptCore on macOS, JavaScriptCoreGTK on Linux, or Node.js 18+ when neither is available.
-- A **saved** Waffle project (Format 2.0 folder or `.waffle` manifest), a supported foreign EDA design (`.PrjPcb`, `.PcbDoc`, `.SchDoc`, `.kicad_pro`, `.kicad_pcb`, `.brd`, `.epro`), or a `--workspace-root` folder in which to browse, open and create projects on demand. The server reads the saved snapshot from disk. Use the desktop application's packaged server to get its native folder runtime.
+- A **saved** Waffle project (Format 2.0 folder or `.waffle` manifest), a supported foreign EDA design (`.PrjPcb`, `.PcbDoc`, `.SchDoc`, `.kicad_pro`, `.kicad_pcb`, `.brd`, `.epro`, `.epro2`, `.eprj3`), or a `--workspace-root` folder in which to browse, open and create projects on demand. The server reads the saved snapshot from disk. Use the desktop application's packaged server to get its native folder runtime.
 
 ## Connect an AI client
 
@@ -100,7 +100,7 @@ Generated files are written under `<name>-outputs/` next to the project (for `bo
 
 `list_translators` shows the formats and supported directions in this build. Set `direction` to `"import"` or `"export"` to list the formats available for that operation.
 
-You can bind an Altium (`.PrjPcb`, `.PcbDoc`, `.SchDoc`), KiCad (`.kicad_pro`, `.kicad_pcb`, `.kicad_sch`), Eagle (`.brd`), or EasyEDA (`.epro`) design directly with `--project` or open it inside a `--workspace-root` via `open_project`:
+You can bind an Altium (`.PrjPcb`, `.PcbDoc`, `.SchDoc`), KiCad (`.kicad_pro`, `.kicad_pcb`, `.kicad_sch`), Eagle (`.brd`), or EasyEDA (`.epro`, `.epro2`, `.eprj3`) design directly with `--project` or open it inside a `--workspace-root` via `open_project`:
 
 - **Direct read-only analysis without Save As:** Foreign-source sessions translate the design in memory and immediately expose `project_summary`, `list_documents`, `list_sheets`, `query`, `inspect_board`, `list_items`, `inspect_item`, `inspect_library_def`, `list_components`, `inspect_component`, `list_nets`, `list_library`, `board_connectivity`, `list_source_rules`, `check_board_rules`, `check`, `run_drc`, `run_erc`, `dfm_check`, `list_insights`, `list_rules`, `get_rule`, `net_lengths`, `matched_length_report`, `stackup_get`, `impedance_plan`, `via_stub_report`, `si_analysis`, `pdn_analyze`, `thermal_map`, `current_capacity_check`, `stress_check`, `diff_designs`, `round_trip_report`, `extract_layout_block`, `render`, and fabrication/BOM/netlist outputs (when outputs are allowed). Direct in-place edits remain disabled on foreign sources so native vendor files are never silently overwritten; convert to a native Format 2.0 folder with `import_design` (`target_format: "2.0"`) or review `round_trip_report` before exporting back.
 - **Automatic companion discovery:** Binding a `.PrjPcb` or `.kicad_pro` automatically discovers the project's companion schematics, boards, and libraries within the project directory (while still refusing paths that escape the directory). You can still pass explicit `--source-file` arguments when needed.

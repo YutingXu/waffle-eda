@@ -18,7 +18,7 @@ globalThis.WaffleConstraintsView = (() => {
     const project = () => host?.project?.() || ctx.project;
     // The manager re-reads the design on every use and stays with the project and draft it opened on.
     const owner = host && WaffleProjectSession.command(host, {live: true});
-    const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb") || null;
+    const board0 = Waffle.currentBoard(project(), ctx.doc);
     if (!board0 && !project().documents.some(d => d.kind === "schematic")) { ctx.info?.("Open a schematic or board layout first."); return null; }
     const boardId = board0?.id || null;
     const board = () => project().documents.find(d => d.kind === "pcb" && (!boardId || d.id === boardId)) || null;

@@ -379,7 +379,7 @@ globalThis.WaffleEditorFiles = (() => {
   // carries the label. Determinate once the reader reports file counts. Display only.
   function openProgress(selection, info) {
     const status = globalThis.document?.getElementById?.("status");
-    const named = selection.find(f => /\.(prjpcb|kicad_pro|waffle)$/i.test(f?.name || "")) || selection[0];
+    const named = selection.find(f => /\.(prjpcb|kicad_pro|eprj3|waffle)$/i.test(f?.name || "")) || selection[0];
     const name = String(named?.folderProject?.name || named?.name || "").replace(/\.[^./]+$/,"") || "files";
     let node = null;
     if (status?.parentNode) {

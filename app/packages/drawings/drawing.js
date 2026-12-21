@@ -251,7 +251,7 @@ globalThis.WaffleDrawing = (() => {
     // Section and detail views show their parent's board.
     if (view?.parent && !view.board) { const up = (drawing.views || []).find(v => v.id === view.parent); if (up && up !== view) view = up; }
     const want = view?.board || drawing.board;
-    return project.documents.find(d => d.kind === "pcb" && (!want || d.id === want)) || null;
+    return (want ? project.documents.find(d => d.kind === "pcb" && d.id === want) : A().boardSelection(project, {}).board) || null;
   }
   // Report stale IDs even on sheets where no view requests geometry (e.g. notes).
   function missingBoards(project, drawing) {
@@ -1538,7 +1538,7 @@ globalThis.WaffleDrawing = (() => {
     const tpls = DT?.listTemplates ? DT.listTemplates(p) : [];
     void modal("Add drawing", K => {
       const name = K.field({value: uniqueName(p, "Drawing")}); name.required = true;
-      const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], boards[0]?.id || "", "Board");
+      const board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board yet"]], A().currentBoard(p, host.doc?.())?.id || "", "Board");
       const presetOpts = [
         ["full", "Fabrication and assembly sheets"],
         ["fabrication-full", "Fabrication drawing (drill, stackup legend, impedance)"],

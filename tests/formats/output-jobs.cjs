@@ -312,8 +312,10 @@ async function checkVariantJobs() {
   assert.equal(R.releaseSync(p, saved.name, {date}).record.packages[0].variantId, lite.id);
   V.remove(p, lite.id);
   V.create(p, {name:lite.id});
-  assert.equal(WaffleBOM.viewSettings(p, {view:"Test"}).variant, "", "a stale BOM view follows the active selection");
-  assert.match(csv(J.run(p, view.name, {date})), /,R1,/);
+  // A stale BOM view pin refuses, as an output pinned to it does, even beside a variant named like its ID.
+  const stale = J.run(p, view.name, {date}).report.outputs[0];
+  assert.deepEqual([stale.status, stale.message], ["error", "There is no assembly variant called " + lite.id + ". Variants: " + V.list(p).map(v => v.name).join(", ") + "."]);
+  // A release names each package's variant, which wins over the view.
   assert.match(csv(R.releaseSync(p, view.name, {date})), /,R1,/);
   assert.throws(() => R.releaseSync(p, saved.name, {date, force:true}), /no assembly variant/i);
   assert.throws(() => R.releaseSync(p, pinned.name, {date, force:true}), /no assembly variant/i);

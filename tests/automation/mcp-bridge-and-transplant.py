@@ -369,6 +369,16 @@ class McpBridgeAndTransplantTests(unittest.TestCase):
         self.assertIn("import_fidelity", krt)
         self.assertIsInstance(krt.get("export_summary"), dict)
 
+        # An EasyEDA Pro .eprj3 index lists sheets and boards kept in folders beside it.
+        shutil.copytree(ksrc / "eprj3", self.ws / "easyeda-demo")
+        opened = client.tool("open_project", {"path": "easyeda-demo/Demo.eprj3"})
+        self.assertEqual(opened["format"], "foreign:easyeda")
+        self.assertEqual(sorted(opened["source_bridge"]["source_files"]),
+                         ["Demo.eprj3", "pcb/Main board.epcb2", "sch/Main/Amplifier.esch2", "sch/Main/Input.esch2"])
+        (self.ws / "easyeda-demo/sch/Main/Amplifier.esch2").unlink()
+        opened = client.tool("open_project", {"path": "easyeda-demo/Demo.eprj3"})
+        self.assertIn("sch/Main/Amplifier.esch2", json.dumps(opened["source_bridge"]))
+
     def test_workspace_multi_project_switching_and_confinement(self):
         """One MCP server switches cleanly between a native target board and foreign eval kits while enforcing root confinement."""
         target_dir = self.ws / "my-board"
