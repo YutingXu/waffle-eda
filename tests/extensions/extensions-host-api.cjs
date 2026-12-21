@@ -8,8 +8,8 @@
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
-require("../../app/packages/history-diff-merge/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/kernel/runtime/project-session.js");require("../../app/shell/extension-host/extensions.js");
-require("../../app/extensions/manifests.js");require("../../app/shell/project-io-staging/external-tools.js");
+require("../../app/packages/history-diff-merge/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");
+require("../../app/extensions/manifests.js");require("../../app/shell/project-io-staging/external-tools.js");require("../../app/kernel/runtime/project-session.js");
 const {realmWorker}=require("./extension-realm.js");
 const X=WaffleExtensions;
 const pkg=(manifest,main)=>({"waffle-extension.json":JSON.stringify({version:"1.0.0",apiVersion:1,main:"main.js",name:manifest.id,...manifest}),"main.js":main});
@@ -49,11 +49,12 @@ const done=(async()=>{
     }};
     let session = folder;
     const permissions = {"read:project": true, "write:edits": true};
-    const core = WaffleAPI.create({
-      project: () => live, folderProject: () => session, documentId: () => active, revision: () => rev,
-      capture() { const start = epoch; return () => epoch === start; },
+    const binding = {
+      project: () => live, folderProject: () => session, documentId: () => active, revision: () => rev, projectEpoch: () => epoch,
+      capture: o => WaffleProjectSession.capture(binding, o),
       edit: () => assert.fail("stale work reached the editor")
-    }, {
+    };
+    const core = WaffleAPI.create(binding, {
       extension: {id: "test.binding", permissions}, approve: delayed
     });
     const {api} = core;

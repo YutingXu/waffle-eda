@@ -101,6 +101,8 @@ globalThis.WaffleFolderProject = (() => {
     // The chunks are read when a revision is first read or frozen, or a save needs them (revisionStore).
     let revisionPacks = [], revisionPacksOf = {}, packIndex = null, revisionLoad = null, savedRevisions = [];
     const savedSequences = new Map(), acknowledgedHashes = new Map();
+    // The edit sequence each owner's unsaved edits were last discarded at (discardEdits).
+    const discardedSequences = new Map();
     const changedPaths = new Set();
     const notify = (kind, detail) => {
       if (kind === "diagnostic" && !listeners.size) initialDiagnostic ||= detail.message;
@@ -825,20 +827,34 @@ globalThis.WaffleFolderProject = (() => {
       };
       return {row,conflict,current,check};
     }
-    async function discardDocument(id,apply) {
-      const {conflict,current,check} = documentReview(id);
-      await writeQueue;
-      if (!current()) return null;
-      if (!dirty.has(id)) return true;
-      check();
-      if (conflict?.disk) return resolveConflict(id,"disk");
-      const result = await worker.run("savedOwner",{id});
-      if (!current()) return null;
-      check();
-      if (!result || !apply(result.owner)) return false;
+    // A discard takes its place in the write queue, as a save does. A save queued before it writes the edits first, and
+    // the discard then refuses (the document changed during review). A save started while it waits picked its rows
+    // before the discard and is queued after it: it writes none of the discarded edits (save, discardedSequences).
+    function discardEdits(id) {
       dirty.delete(id);
-      notify("dirty");
-      return true;
+      discardedSequences.set(id,++editSeq);
+    }
+    async function discardDocument(id,apply) {
+      const {row,conflict,current,check} = documentReview(id);
+      let useDisk = false;
+      const discarding = writeQueue.then(async () => {
+        if (!current()) return null;
+        // (Nothing left to discard, unless a save queued first wrote these edits: check refuses then.)
+        if (!dirty.has(id) && !(savedSequences.get(id) >= row?.seq)) return true;
+        check();
+        if (conflict?.disk) { useDisk = true; return; }
+        const result = await worker.run("savedOwner",{id});
+        if (!current()) return null;
+        check();
+        if (!result || !apply(result.owner)) return false;
+        discardEdits(id);
+        notify("dirty");
+        return true;
+      });
+      writeQueue = Promise.allSettled([discarding]);
+      const discarded = await discarding;
+      // (The disk version comes through the outside-change review, which queues its own read.)
+      return useDisk ? resolveConflict(id,"disk") : discarded;
     }
     let indexedMembership, retainedIndexes = [];
     function retainedImportIndexes() {
@@ -992,7 +1008,7 @@ globalThis.WaffleFolderProject = (() => {
       const settings = sharedEdit && {seq:sharedEdit.seq,value:chunks ? {...sharedEdit.value,revisionStore:chunks} : sharedEdit.value,baseHash:manifestHash};
       const attachments = [...staged.values()], base = manifestHash;
       const identity = draftIdentity();
-      return {...identity,rows,settings,attachments,covered:(id,seq) => savedSequences.get(id) >= seq,
+      return {...identity,rows,settings,attachments,covered:(id,seq) => savedSequences.get(id) >= seq || discardedSequences.get(id) >= seq,
         current:() => !closed && draftMatches(identity,project) && base === manifestHash && rows.every(r => hashOf(r.id) === r.baseHash)};
     }
     async function draftSnapshot(changes,capture,existing) {
@@ -1265,7 +1281,6 @@ globalThis.WaffleFolderProject = (() => {
       if (!use.length && !projectEdit && !sidecarEdit && !activeUpgrade) return Promise.resolve({saved:true,clean:true});
       let timing = diagnostics?.queue("save","save");
       const copper = captureSavedCopper(use);
-      const capture = compact => use.map(row => ({...captureChange(row,compact),...copper.get(row.id)?.change}));
       cancelBackground();
       pendingSave++; notify("saving");
       editorMs += stamp() - selecting;
@@ -1278,6 +1293,10 @@ globalThis.WaffleFolderProject = (() => {
       const write = writeQueue.then(async () => {
         await Promise.all(readers);
         check(readAbort.signal);
+        // Edits a discard queued before this write took back are not written (discardEdits), nor are their owners saved.
+        const rows = use.filter(row => !(discardedSequences.get(row.id) >= row.seq));
+        const written = new Set(rows.map(row => row.id));
+        if (activeUpgrade) written.add(activeUpgrade);
         // The project as this window read it: if another window saved the manifest since (its revisions, its open
         // draft, a release), or a document while a change of the open revision made here is unsaved (a release, a draft
         // opened or started, of the design this window read), this window reads the folder first (and follows it, as
@@ -1294,7 +1313,7 @@ globalThis.WaffleFolderProject = (() => {
         const locks = globalThis.WaffleCollabLock;
         // The worker can prepare a plan while the host refreshes ownership. The plan is
         // still private, and a refusal must discard its token before the next queued write.
-        const ownership = locks?.active() ? locks.beforeSave(api,selected).catch(error => ({error})) : null;
+        const ownership = locks?.active() ? locks.beforeSave(api,written).catch(error => ({error})) : null;
         const sidecars = sidecarEdit ? await takeSidecars(readAbort.signal) : null;
         const revisions = await revisionPlan(projectEdit?.value,{duringWrite:true});
         let slice = stamp();
@@ -1304,6 +1323,7 @@ globalThis.WaffleFolderProject = (() => {
         // shows it (revision-store.js: a released revision keeps its assets from the moment of release).
         const named = new Set((project.revisions || []).flatMap(r => (r.assets || []).map(a => a.sha256)));
         const revisionAttachments = revisions || projectEdit ? [...staged.values()].filter(a => named.has(a.assetRef.sha256)) : [];
+        const capture = compact => rows.map(row => ({...captureChange(row,compact),...copper.get(row.id)?.change}));
         const changes = capture(true), message={changes,attachments,upgradeOwnerId:activeUpgrade,
           manifest:projectEdit?.value,importIndexes:sidecars?.refs,revisions,revisionAssets,revisionAttachments};
         const preparing = worker.run("plan",message);
@@ -1351,7 +1371,7 @@ globalThis.WaffleFolderProject = (() => {
           timing?.end(plan.length && reply.saved === true && !folder.temporary &&
             (!folder.standalone || folder.standalone.nativeGrant) ? "durable" : "completed");
           timing = null;
-          for (const {doc,stamp} of copper.values()) savedCopper.set(doc,stamp);
+          for (const {doc,stamp} of rows.map(row => copper.get(row.id)).filter(Boolean)) savedCopper.set(doc,stamp);
           manifestHash = reply.hashes?.[manifestPath] || manifestHash;
           if (revisionAssets) for (const {path} of revisionAssets) delete project.revisionAssets?.[path];
           if (project.revisionAssets && !Object.keys(project.revisionAssets).length) delete project.revisionAssets;
@@ -1373,7 +1393,7 @@ globalThis.WaffleFolderProject = (() => {
             membership.set(row.id, {...row, kind: row.docKind || row.kind});
           }
           for (const id of pending.dropped) { membership.delete(id); positions.delete(id); owners.delete(id); saved.delete(id); }
-          for (const row of use) {
+          for (const row of rows) {
             savedSequences.set(row.id,row.seq);
             const newer = dirty.get(row.id);
             if (!newer || newer.seq === row.seq) dirty.delete(row.id);
@@ -1398,7 +1418,7 @@ globalThis.WaffleFolderProject = (() => {
           }
           for (const added of [...attachments,...revisionAttachments])
             if (pending.plan.some(p => p.assetToken === added.assetToken)) staged.delete(added.ownerId + "/" + added.assetRef.sha256);
-          for (const id of selected) {
+          for (const id of written) {
             const next = membership.get(id), record = saved.get(id);
             if (!next) acknowledgedHashes.delete(id);
             else if (reply.hashes?.[next.path]) {
@@ -1407,7 +1427,7 @@ globalThis.WaffleFolderProject = (() => {
             }
           }
           lastSave = {started,planReady,posted,acknowledged,...pending.metrics,transaction:reply.transaction,paths:plan.map(p => p.path),
-            ownerIds: [...selected], splices: pending.plan.reduce((n, p) => n + (p.splice?.edits.length || 0), 0)};
+            ownerIds: [...written], splices: pending.plan.reduce((n, p) => n + (p.splice?.edits.length || 0), 0)};
           const timings = lastSave;
           const accepting = worker.run("accepted", {token: pending.token, hashes: reply.hashes || {}});
           if (folder.temporary) pendingDownload = true;
@@ -1491,7 +1511,7 @@ globalThis.WaffleFolderProject = (() => {
         checkPacks(R,project,store,read,revisionPacksOf);
         packIndex = read.packs;
         if (refs.length || project.revisionStore || heldChunks) project.revisionStore = store;
-        heldChunks = null;
+        heldChunks = heldUnsaved = null;
         return {store:project.revisionStore,R};
       })();
       if (independent) return load;
@@ -1511,14 +1531,12 @@ globalThis.WaffleFolderProject = (() => {
       if (!store) return null;
       return R.packPlan({revisions:settings.revisions,revisionStore:store,revisionsUnavailable:project.revisionsUnavailable},packIndex);
     }
-    // The chunks a private draft keeps: those no saved pack holds.
+    // The chunks a private draft keeps: those no saved pack holds, including those held since another window's save
+    // changed the pack list (heldUnsaved).
     function unsavedChunks() {
-      const store = project.revisionStore;
-      if (!store) return null;
-      const saved = new Set(packIndex?.flatMap(pack => pack.hashes)), out = {};
-      let any = false;
-      for (const h in store) if (!saved.has(h)) { out[h] = store[h]; any = true; }
-      return any ? out : null;
+      const store = project.revisionStore, saved = new Set(packIndex?.flatMap(pack => pack.hashes)), out = {...heldUnsaved};
+      for (const h in store) if (!saved.has(h)) out[h] = store[h];
+      return Object.keys(out).length ? out : null;
     }
     function metrics() {
       return {reads:readTrace.slice(),active:activeDoc,loaded:[...owners.keys()],firstPresented,pendingSave:pendingSave>0,lastSave,
@@ -1557,8 +1575,9 @@ globalThis.WaffleFolderProject = (() => {
     // user may discard it (discardRemoved). A library member in use stays live, marked missing, as its parts
     // still draw (decision 103); edits to it are written back on the next save unless discarded. Either way the
     // saved cursor forgets the member, so a save writes it as new and a manifest that lists it again reads it.
+    // An edited library member's saved owner is read first, for a discard to put back.
     async function unlist(leaving, refs, outcome) {
-      const gone = [], forget = [];
+      const gone = [], forget = [], savedCopies = [];
       for (const prior of leaving) {
         const {id} = prior, row = dirty.get(id), design = docs.has(prior.kind);
         if (row?.deleted) { gone.push(id); continue; }
@@ -1568,19 +1587,22 @@ globalThis.WaffleFolderProject = (() => {
           refs.set(id,{...prior, missing:true, unlisted:true});
           if (prior.unlisted) continue;
         }
+        const savedCopy = row && !design ? worker.run("savedOwner",{id}) : undefined;
+        if (savedCopy) savedCopies.push(savedCopy);
         conflicts.delete(id); saved.delete(id); acknowledgedHashes.delete(id); forget.push(id);
         if (!row) { outcome.removed.push(prior.name); continue; }
         if (design) dirty.set(id,{...row, owner:JSON.parse(JSON.stringify(owners.get(id))), name:owners.get(id).name, tableCells:new Map()});
-        outcome.edited.push(removalNotice(id,prior.name));
+        outcome.edited.push(removalNotice(id,prior.name,savedCopy));
       }
-      await Promise.all([forget.length && worker.run("forget",{ids:forget}), gone.length && drop(gone)]);
+      await Promise.all([forget.length && worker.run("forget",{ids:forget}), gone.length && drop(gone), ...savedCopies]);
     }
     // Keep the displayed notice tied to this session, draft and edit. A newer
     // edit to the same owner needs a fresh question, a replacement gets none.
+    // savedCopy: a library member's saved owner (unlist), which a discard puts back.
     const removals = new WeakMap();
-    function removalNotice(id,name) {
+    function removalNotice(id,name,savedCopy) {
       const notice = Object.freeze({id,name});
-      removals.set(notice,{current:savedReview(),row:dirty.get(id)});
+      removals.set(notice,{current:savedReview(),row:dirty.get(id),savedCopy});
       return notice;
     }
     function reviewRemoved(notice) {
@@ -1588,20 +1610,34 @@ globalThis.WaffleFolderProject = (() => {
       if (!review?.current()) return null;
       const {id} = notice, row = dirty.get(id), ref = member(id);
       if (!row?.owner || row.deleted || row.owner !== review.row.owner || ref && !ref.unlisted) return null;
-      return row === review.row ? notice : removalNotice(id,row.name || notice.name);
+      return row === review.row ? notice : removalNotice(id,row.name || notice.name,review.savedCopy);
     }
+    // A discarded design document leaves the project. A discarded library member goes back to its saved owner and stays
+    // unlisted with no saved cursor, as one removed outside Waffle with no edits here does: no save writes it back until
+    // it is edited again.
     async function discardRemoved(notices, current) {
-      await writeQueue;
-      if (current && !current() || notices.some(n => reviewRemoved(n) !== n)) return null;
-      const removed = notices.map(n => n.id);
-      const design = removed.filter(id => !member(id));
-      for (const id of removed) dirty.delete(id);
-      if (design.length) {
-        await drop(design);
-        notify("loaded",{kind:"project",purpose:"disk"});
-      }
-      notify("dirty");
-      return removed.length;
+      const reviewed = () => (!current || current()) && notices.every(n => reviewRemoved(n) === n);
+      const discarding = writeQueue.then(async () => {
+        if (!reviewed()) return null;
+        const definitions = await Promise.all(notices.map(n => removals.get(n).savedCopy));
+        if (!reviewed()) return null;
+        const removed = notices.map(n => n.id);
+        const design = removed.filter(id => !member(id));
+        for (const id of removed) discardEdits(id);
+        for (const definition of definitions) if (definition) {
+          install(definition,true);
+          saved.delete(definition.id);
+          notify("loaded",{id:definition.id,kind:definition.kind,purpose:"disk"});
+        }
+        if (design.length) {
+          await drop(design);
+          notify("loaded",{kind:"project",purpose:"disk"});
+        }
+        notify("dirty");
+        return removed.length;
+      });
+      writeQueue = Promise.allSettled([discarding]);
+      return discarding;
     }
     // Seal the old journal in the same turn that publishes a revisioned read.
     // Waiting for the worker or the lease would expose old Undo steps on the
@@ -1643,7 +1679,7 @@ globalThis.WaffleFolderProject = (() => {
     // saved, Undo stops there, and one message says what happened and where each piece of its work went. A window that
     // cannot plan its unsaved edits (a document not read yet) keeps its state and will not save over the folder's
     // (switchedAway): Save a copy keeps the edits.
-    let switchedAway = null, savedWorking = null, heldChunks = null, saveAgain = false, followAnyway = false;
+    let switchedAway = null, savedWorking = null, heldChunks = null, heldUnsaved = null, saveAgain = false, followAnyway = false;
     const nameOf = path => [...membership.values()].find(ref => ref.path === path)?.name ?? path;
     // (Key order aside: records read back from a manifest and made here list their fields in different orders.)
     const stable = v => JSON.stringify(v ?? null, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
@@ -1885,8 +1921,9 @@ globalThis.WaffleFolderProject = (() => {
           // Packs saved by someone else: the chunks read from the old list are read again from the new one.
           // (Chunks made here and not saved are held, and join the store when it is read again.)
           if (JSON.stringify(next.revisionPacks) !== JSON.stringify(revisionPacks)) {
+            // (The chunks no old pack holds are told apart first, while the old pack index still says which.)
+            if (project.revisionStore) { heldUnsaved = unsavedChunks(); heldChunks = {...heldChunks,...project.revisionStore}; }
             revisionPacks = next.revisionPacks || []; revisionPacksOf = next.revisionPacksOf || {}; packIndex = null;
-            if (project.revisionStore) heldChunks = {...heldChunks,...project.revisionStore};
             delete project.revisionStore;
           }
           // A draft of this window that another window's save made take another label: said once, with its new label.
@@ -1912,7 +1949,7 @@ globalThis.WaffleFolderProject = (() => {
               else delete project[key];
             }
             packIndex = packs;
-            heldChunks = null;
+            heldChunks = heldUnsaved = null;
             for (const result of incoming.values()) if (membership.has(result.id)) install(result,true);
             outcome.followed = true;
           } else {
