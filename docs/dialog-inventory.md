@@ -29,7 +29,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
-| app/packages/drc/rules.js | modal | 1 | Rules and Constraints Editor |
+| app/packages/drc/rules-editor.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |

@@ -310,6 +310,7 @@
     "app/packages/pcb-routing/route-planner.js",
     "app/packages/pcb-routing/router.js",
     "app/packages/drc/rule-sets.js",
+    "app/packages/drc/rules-editor.js",
     "app/packages/drc/rules.js",
     "app/packages/schematic-authoring/sch-appearance.js",
     "app/packages/schematic-authoring/sch-author.js",
@@ -363,8 +364,12 @@
     "app/packages/drc/rule-sets.js": {
       "TS2554": 1
     },
+    "app/packages/drc/rules-editor.js": {
+      "TS2339": 2,
+      "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
+    },
     "app/packages/drc/rules.js": {
-      "TS2339": 6,
+      "TS2339": 4,
       "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
     },
     "app/shared/geometry-graphics/path-record.js": {

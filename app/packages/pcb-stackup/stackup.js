@@ -264,7 +264,7 @@ globalThis.WaffleStackup = (() => {
     return {id:str(raw.id, 64) || "substack-" + (n + 1), name, flex:!!raw.flex, layers};
   }
   const PROFILE_TYPES = ["single", "diff", "cpw", "cpw-diff"];
-  const SOLVER_QUALITIES = ["fast", "normal", "fine"];
+  const SOLVER_QUALITIES = Object.freeze(["fast", "normal", "fine"]);
   const FIELD_STEPS = ["fixed", "gap", "pin-width", "legacy"];
   function cleanField(raw) {
     if (!obj(raw) || typeof raw.sig !== "string" || !raw.sig || raw.sig.length > 512) return null;
@@ -1297,7 +1297,7 @@ globalThis.WaffleStackup = (() => {
     substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
-    MAX_COPPER, DIELECTRICS, INSULATING, SOLVER_QUALITIES, hasDkType, hasDfType, round, sum, total, copperOf, r4,
+    MAX_COPPER, DIELECTRICS, INSULATING:Object.freeze({has:type => INSULATING.has(type)}), SOLVER_QUALITIES, hasDkType, hasDfType, round, sum, total, copperOf, r4,
     policyLimits, profileGeom, profileGeomOpts, compareKey,
     regions, splitRegion, assignStack, regionsResolved, setPlanning, planning, isPlanning:planning});
 })();

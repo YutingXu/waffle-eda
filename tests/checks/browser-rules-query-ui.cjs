@@ -218,7 +218,7 @@ module.exports = async function run(browser) {
       const draft = JSON.parse(JSON.stringify(base));
       draft.netClasses = {...(draft.netClasses || {}), DraftPowerRail: ["GND"]};
       const fakeFile = {name: "draft.waffle-rules", text: async () => JSON.stringify(draft)};
-      WaffleRules.open({
+      WaffleRulesEditor.open({
         project, doc, defs: h.defs(),
         revision: () => h.revision(),
         edit: (fn, label) => h.edit(fn, label),

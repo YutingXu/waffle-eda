@@ -1,6 +1,6 @@
 "use strict";
 // The Bill of materials dialog (Reports › Bill of materials…). The collector, grid model, views and
-// exports live in bom.js (WaffleBOM); this module is the UI and loads with it (app/lazy.js).
+// exports live in bom.js (WaffleBOM); this module is the UI: app/lazy.js loads it on demand after WaffleBOM.
 //   WaffleBOMUI.open(ctx) -> the dialog
 globalThis.WaffleBOMUI = (() => {
   const {clean, upper} = globalThis.Waffle.partParameters;

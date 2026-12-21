@@ -1,6 +1,6 @@
 "use strict";
 // Design › Update PCB / Update schematics from PCB (a tool surface) and Design › Sync settings… (a dialog).
-// The comparison, the change list and its execution are the engine, eco.js (WaffleECO); this module is the UI and loads with it.
+// The comparison, the change list and its execution are the engine, eco.js (WaffleECO); this module is the UI: it loads on demand and needs WaffleECO (app/lazy.js).
 //   open(ctx, {reverse, direction, settings})   the tool, or with settings the Sync settings page in a dialog
 //   workflows                                     the "eco-reverse" editor workflow
 globalThis.WaffleECOView = (() => {

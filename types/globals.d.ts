@@ -1111,6 +1111,7 @@ declare var WaffleRoutingPrefs: WaffleGen<"WaffleRoutingPrefs">; // app/prefs-ro
 declare var WaffleRuleGroups: WaffleGen<"WaffleRuleGroups">; // app/rule-groups.js
 declare var WaffleRuleLint: WaffleGen<"WaffleRuleLint">;
 declare var WaffleRules: WaffleGen<"WaffleRules">; // app/rules.js
+declare var WaffleRulesEditor: WaffleGen<"WaffleRulesEditor">; // app/packages/drc/rules-editor.js
 declare var WaffleRuleSets: WaffleGen<"WaffleRuleSets">; // app/rule-sets.js
 declare var WaffleSaveCache: WaffleGen<"WaffleSaveCache">; // app/save-cache.js
 declare var WaffleSCH: WaffleGen<"WaffleSCH">; // app/sch-import.js
