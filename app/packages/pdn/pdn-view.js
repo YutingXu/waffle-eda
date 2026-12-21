@@ -8,9 +8,10 @@ globalThis.WafflePDNView = (() => {
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   let H = null, isOpen = false, ui = null, setup = null, cur = 0, docId = null, job = null;
-  // The setup belongs to the project and draft the analyser opened on (owner, a WaffleProjectSession command). It is
-  // written back only when it differs from what it was when last read from or written to the board (synced). The
-  // board's own setup when last seen (stored): when Undo, Redo or another window changes it, the analyser reads it again.
+  // The setup belongs to the project and draft the analyser opened on (owner, a WaffleProjectSession command). Analyse
+  // stores the setup shown, a guessed one included. Closing or moving to another board writes it back only when it
+  // differs from what it was when last read from or written to the board (synced). The board's own setup when last
+  // seen (stored): when Undo, Redo or another window changes it, the analyser reads it again.
   let owner = null, synced = null, stored = null, saving = false;
   // Results per net-setup id: {report, supply, ret, docId, revision, stamp}
   const results = new Map();
@@ -44,11 +45,11 @@ globalThis.WafflePDNView = (() => {
     cur = Math.min(cur, setup.nets.length - 1);
     synced = JSON.stringify(P().normalize(setup));
   }
-  function save() {
+  function save(analysing = false) {
     const doc = board();
     if (!doc || doc.id !== docId || !setup || !owner.isCurrent()) return;
     const next = P().normalize(setup), text = JSON.stringify(next);
-    if (text === synced || text === JSON.stringify(P().read(doc)) && doc.pdn) return;
+    if (!analysing && text === synced || text === JSON.stringify(P().read(doc)) && doc.pdn) return;
     saving = true;
     try { if (owner.edit(() => { P().write(doc, next); }, undefined, [{doc, items: [], fields: ["pdn"]}]) === false) return; }
     catch (e) { H.info?.(e.message); return; }
@@ -462,7 +463,7 @@ globalThis.WafflePDNView = (() => {
     const doc = board(), N = netSetup();
     if (!doc || !N) return;
     if (job) { job.cancel(); job = null; }
-    save();
+    save(true);
     const S = P().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp, runOpts = {project: H.project()};
     let sj, rj = null;
     try { sj = P().job(doc, defs, N, S, "supply", runOpts); } catch (e) { say(e.message, "error"); return; }
@@ -493,7 +494,7 @@ globalThis.WafflePDNView = (() => {
     const doc = board();
     if (!doc || !setup) return;
     if (job) { job.cancel(); job = null; }
-    save();
+    save(true);
     const S = P().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
     const opts = {includeAC: true, autoUpstream: true, project: H.project()};
     let plan;
