@@ -407,8 +407,11 @@ module.exports = async function gerberTools(browser) {
     if (await previewBtn.count()) await previewBtn.first().click();
     const inspect = relDlg.locator(".rel-insp-files button", {hasText: "Inspect in viewer…"});
     await inspect.waitFor({timeout: 8000});
-    const launched = await inspect.evaluate(async button => {
-      const lazy = WaffleLazy, dialog = button.closest("dialog");
+    // Preview replaces the inspector buttons as files arrive. Pick the live button
+    // and change selection in the same task, before the viewer module resolves.
+    const launched = await relDlg.evaluate(async dialog => {
+      const lazy = WaffleLazy, button = [...dialog.querySelectorAll(".rel-insp-files button")]
+        .find(node => node.textContent.includes("Inspect in viewer…"));
       let opened = false;
       try {
         globalThis.WaffleLazy = {...lazy, need:name => name === "WaffleGerberViewer"
