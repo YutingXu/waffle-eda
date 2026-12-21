@@ -113,7 +113,7 @@ globalThis.WaffleVSKeys = (() => {
   // Close Document goes through the tab closer (doc-tabs.js): unsaved changes ask first, a split closes the
   // active pane's tab, and the last tab opens the Start Page.
   function closeDocument() {
-    return globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, "close", {id: host.currentId()}), e => info(e.message));
+    return globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, "close", {id: host.currentId()})).catch(e => info(e.message));
   }
   // The document strip's tabs hide (closed, most recent first) and show again; the documents stay in the project.
   function hide(ids) {
