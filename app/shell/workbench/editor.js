@@ -2578,7 +2578,7 @@
     case "polygon-pour":case "repour":
       boardCommand(a,"WafflePolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
-      settle();boardCommand(a,"WaffleViaFence",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
+      settle();boardCommand(a,"WaffleViaFenceUI",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
     case "about":globalThis.WaffleAbout?.about();break;case "licenses":globalThis.WaffleAbout?.licenses();break;
     case "add-schematic":addDocument("schematic");break;case "add-pcb":addDocument("pcb");break;
     case "rename-document":fileDialog("renameDocument",[navHost]);break;

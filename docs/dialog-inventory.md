@@ -58,7 +58,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
 | app/packages/pcb-editing/component-classes.js | tool | 1 | Component classes |
 | app/packages/pcb-editing/pin-swap.js | tool | 1 | Automatic net/pin optimiser |
-| app/packages/pcb-editing/via-fence.js | tool | 1 | Via fencing |
+| app/packages/pcb-editing/via-fence-ui.js | tool | 1 | Via fencing |
 | app/packages/pdn/pdn-view.js | tool | 1 | PDN analyser |
 | app/packages/si/si.js | tool | 1 | Signal integrity |
 | app/packages/thermal/thermal-view.js | tool | 1 | Thermal analysis |
