@@ -1,12 +1,12 @@
 "use strict";
-// The edit lock on a released revision (WaffleRevisionRecord: locked, blocked, allow, commit) and the proposal commit
+// The edit lock on a released revision (WaffleRevisionRecord: locked, blocked, allow, commit, refused) and the proposal commit
 // that answers to it whichever host applies the edit (WaffleProposal.applyChecked, prepare). The headless API, MCP and
 // command hosts are held to it in tests/project/variants-revisions.cjs, the editor in tests/project/browser-drafts-switch.cjs.
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "parts", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal"]) require(appFile(name + ".js"));
-const A = Waffle, R = WaffleRevisionRecord, S = WaffleRevisionStore, P = WaffleProposal;
+for (const name of ["model", "parts", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal", "atrium-api"]) require(appFile(name + ".js"));
+const A = Waffle, R = WaffleRevisionRecord, S = WaffleRevisionStore, P = WaffleProposal, {WaffleAPI} = globalThis;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
@@ -64,6 +64,26 @@ test("commit refuses an edit that releases the revision outside allow and keeps 
   const r = draft();
   R.allow(() => R.commit(r, () => S.freeze(r, {date})), r);
   assert.equal(R.locked(r), true);
+  // Released and the next draft opened: it ends on a draft, but the history seals at the release all the same.
+  const n = draft();
+  assert.throws(() => R.commit(n, () => { S.freeze(n, {date}); S.newFrom(n, null, {date}); }), READ_ONLY);
+  const m = draft();
+  R.allow(() => R.commit(m, () => { S.freeze(m, {date}); S.newFrom(m, null, {date}); }), m);
+  assert.deepEqual([R.locked(m), S.list(m).map(e => e.letter + ":" + e.status)], [false, ["A:released"]]);
+});
+
+test("a host tells the lock's refusal from any other error and answers it as its own refusal", () => {
+  let error;
+  try { R.commit(released(), () => {}); } catch (e) { error = e; }
+  assert.equal(R.refused(error), true);
+  assert.equal(R.refused(Object.assign(Error(error.message), {quiet: true})), false, "the same words from elsewhere are not the lock's");
+  // The headless host gives the shape an edit to a released design gets, with the notice once.
+  for (const project of [released(), draft()]) {
+    const notices = [], h = WaffleAPI.headless(A.clone(project), {info: m => notices.push(m)});
+    const proposal = R.locked(project) ? widen(project) : build(project, q => { S.freeze(q, {date}); S.newFrom(q, null, {date}); });
+    const count = P.applyChecked(h.project, proposal, {validate: A.validate, edit: fn => h.host.edit(fn)});
+    assert.deepEqual([count, notices, h.steps, h.project.revisions ?? []], [0, [READ_ONLY.message], [], project.revisions ?? []]);
+  }
 });
 
 test("applyChecked refuses a design edit to a released revision with no host and through any host", () => {

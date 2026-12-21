@@ -73,12 +73,23 @@ globalThis.WaffleRevisionRecord = (() => {
     const action = next ? "Project › Start a new revision… starts Rev " + next + "." : "Start a new revision to edit it.";
     return "Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + " and read-only. " + action;
   }
-  // The lock where an edit is committed: refused while the working revision is read-only, and when the edit made it
-  // read-only (a release) outside allow. When fn has run, the caller puts the project back.
+  // The lock where an edit is committed: refused while the working revision is read-only, and when the edit released a
+  // revision outside allow, whether it ends on that revision or on a draft after it (the history seals at either).
+  // When fn has run, the caller puts the project back. A host answers refused(error) as it answers its own refusal.
+  const refusals = new WeakSet();
+  function refuse(p) {
+    const error = Object.assign(Error(message(p)), {quiet: true});
+    refusals.add(error);
+    throw error;
+  }
+  const refused = error => refusals.has(error);
   function commit(p, fn) {
-    if (blocked(p)) fail(message(p));
-    const result = fn();
-    if (blocked(p)) fail(message(p));
+    if (blocked(p)) refuse(p);
+    const before = releasedIds(p.revisions), result = fn();
+    if (p === permitted) return result;
+    if (locked(p)) refuse(p);
+    const [added] = newReleases(before, p.revisions);
+    if (added) refuse({revision: added});
     return result;
   }
   // Where a draft came from, for its row and heading: "Rev A" while that revision exists; a record that names the
@@ -143,5 +154,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

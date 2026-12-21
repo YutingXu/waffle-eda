@@ -296,7 +296,9 @@ require("../support/async-suite.cjs")(async () => {
     P.inspect(release, toApprove);
     const prepared = P.prepare(toApprove, release, Waffle.validate);
     assert.deepEqual(prepared.project, p, directory + ": preparation preserves the saved projection");
-    WaffleRevisionRecord.allow(() => prepared.apply(change => change()), toApprove); // approved: the release may lock it
+    // Applied as reviewed, so the release may lock it. prepare has checked the projection above (members a first save
+    // cannot rewrite, which the editor's full validation would normalize), so this applies it as prepare's apply does.
+    P.applyReviewed(toApprove, release, {edit: fn => fn()});
     assert.deepEqual(toApprove, p, directory + ": approval preserves all native snapshot chunks");
     RV.checkWorkingRelease(toApprove);
     RV.setStatus(toApprove, entry.id, "obsolete");

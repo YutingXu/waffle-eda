@@ -650,15 +650,15 @@ require("../support/async-suite.cjs")(async () => {
       reviewed(draft, proposal);
       assert.deepEqual(draft.revision, RV.designOf(draft, "A").revision);
       // History and the open release change status together, even without a legacy working ID. A proposal to a
-      // released design is refused by the lock first; these hold the revision checks behind it, as a revision operation
-      // (allow) reaches them.
+      // released design is refused by the lock first, and no caller lifts it for one (revision operations edit the
+      // project directly): these lift it by hand to hold the revision checks behind it as unit coverage.
       for (const legacy of [false, true]) {
-        const open = A.clone(draft), revisionOperation = fn => WaffleRevisionRecord.allow(fn, open);
+        const open = A.clone(draft), unlocked = fn => WaffleRevisionRecord.allow(fn, open);
         if (legacy) delete open.revision.id;
         for (const field of ["date","notes","from","fromId"]) {
           const changed = A.clone(open);
           changed.revision[field] = field === "date" ? "2026-12-01" : "Changed";
-          assert.throws(() => revisionOperation(() => P.applyChecked(open, P.build(open,changed).proposal, {validate:A.validate})), /frozen copy/);
+          assert.throws(() => unlocked(() => P.applyChecked(open, P.build(open,changed).proposal, {validate:A.validate})), /frozen copy/);
           assert.equal(open.revision[field],draft.revision[field]);
         }
         const obsolete = A.clone(open);
@@ -667,11 +667,11 @@ require("../support/async-suite.cjs")(async () => {
         assert.throws(() => P.applyChecked(open, change, {validate:A.validate}), /Rev A is released and read-only/);
         for (const field of ["revision", "revisions"]) {
           const select = change.ops.flatMap((op, i) => op.path[0] === field ? [i] : []);
-          assert.throws(() => revisionOperation(() => P.applyChecked(open, change, {select, validate:A.validate})), /frozen copy/);
+          assert.throws(() => unlocked(() => P.applyChecked(open, change, {select, validate:A.validate})), /frozen copy/);
           assert.equal(open.revision.status, "released");
           assert.equal(open.revisions[0].status, "released");
         }
-        revisionOperation(() => P.applyChecked(open, change, {validate:A.validate}));
+        unlocked(() => P.applyChecked(open, change, {validate:A.validate}));
         assert.deepEqual(open, obsolete);
       }
     }
@@ -747,10 +747,14 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(reviewed(complete, mixed, {select:plan.ops.map((_, i) => i)}), plan.ops.length,
         "the release preview never forks deselected stale owners");
       assert.equal(chip(complete).x, chip(RV.designOf(complete, complete.revision)).x);
-      // A proposal can release one revision and start the next draft.
+      // A reviewed proposal can release one revision and start the next draft; unreviewed, it is refused as the release
+      // alone is (the history seals at the release either way).
       const next = A.clone(released), other = A.clone(draft);
       RV.newFrom(next, null, {date});
-      P.applyChecked(other, P.build(other, next).proposal, {validate: A.validate});
+      const releaseAndNext = P.build(other, next).proposal, unreviewed = A.clone(draft);
+      assert.throws(() => P.applyChecked(unreviewed, releaseAndNext, {validate: A.validate, edit: fn => fn()}),
+        {message: "Rev " + released.revision.letter + " is released and read-only. Start a new revision to edit it."});
+      reviewed(other, releaseAndNext);
       assert.deepEqual(other.revision, next.revision);
       assert.ok(same(RV.designOf(other, released.revision.letter), released));
       reviewed(draft, proposal);
@@ -771,8 +775,9 @@ require("../support/async-suite.cjs")(async () => {
         RV.find(changed, parked.id)[field] = "Z";
         assert.throws(() => P.applyChecked(base, P.build(base, changed).proposal, {validate:A.validate}), /does not match its frozen copy/);
       }
-      const q = A.clone(base);
-      P.applyChecked(q, P.build(base, whole).proposal, {validate: A.validate});
+      const q = A.clone(base), parkedRelease = P.build(base, whole).proposal;
+      assert.throws(() => P.applyChecked(A.clone(base), parkedRelease, {validate: A.validate}), /is released and read-only/, "unreviewed");
+      reviewed(q, parkedRelease);
       assert.equal(RV.find(q, parked.id).status, "released");
       assert.equal(RV.designOf(q, parked.id).revision.status, "released", "its frozen copy says released");
     }
@@ -1082,10 +1087,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(blocked.transactions, 0);
     assert.deepEqual(blocked.project.documents, s.documents);
     // Every host applies proposals through WaffleProposal.applyChecked, which answers to the lock. A script or extension
-    // that submits a release as a proposal is refused alike in every host (tests/project/browser-drafts-switch.cjs: the
-    // editor); MCP apply_proposal with write applies a reviewed proposal (automation.py asks for its review's hash) as AI
-    // review and Git merge do, so a release it holds may lock the design, but an edit to a released design is refused.
-    // The revision checks behind the lock refuse a partial or a mismatched release in every host.
+    // that submits a release as a proposal is refused in every host as an edit to a released design is: {applied:0,
+    // blocked:true} and the read-only notice once (tests/project/browser-drafts-switch.cjs: the editor). MCP apply_proposal
+    // with write applies the proposal file its own plan returned (automation.py asks for that hash) through applyReviewed,
+    // as AI review and Git merge do, so a release it holds may lock the design, but an edit to a released design is
+    // refused. The revision checks behind the lock refuse a partial or a mismatched release in every host.
     {
       for (const m of ["headless", "folder-save"]) require("../../mcp/" + m + ".js");
       const READ_ONLY = "Rev A is released and read-only. Start a new revision to edit it.";
@@ -1104,8 +1110,13 @@ require("../support/async-suite.cjs")(async () => {
       const frozen = changed(t, p => RV.freeze(p, {date})), release = proposalFor(t, frozen);
       const submit = "return api.proposals.submit(args, \"Release Rev A\");", script = args => WaffleScripting.runHeadless(t, submit, {args});
       const headless = await script(release);
-      assert.deepEqual([headless.ok, headless.error?.message, headless.steps], [false, READ_ONLY, []]);
+      assert.deepEqual([headless.ok, headless.result, headless.steps], [true, {applied: 0, blocked: true}, []]);
+      assert.deepEqual(headless.log.filter(l => l.level === "status").map(l => l.text), [READ_ONLY], "the notice, once");
       assert.equal(WaffleRevisionRecord.locked(headless.project), false);
+      // Released and the next draft opened in one proposal: the history seals at the release all the same.
+      const andNext = proposalFor(t, changed(frozen, p => RV.newFrom(p, null, {date})));
+      const next = await script(andNext);
+      assert.deepEqual([next.result, next.steps, next.project.revisions ?? []], [{applied: 0, blocked: true}, [], []]);
       // Partial: the status without its frozen copy. Mismatched: a frozen copy of another design.
       const partial = {...release, ops: release.ops.filter(o => o.path?.join(".") === "revision.status")};
       const mismatched = proposalFor(t, changed(frozen, p => { track(p).width += 0.1; }));
