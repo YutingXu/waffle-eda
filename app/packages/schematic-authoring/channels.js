@@ -2484,9 +2484,9 @@ globalThis.WaffleSchChannels = (() => {
         if (next === liveGroup.channels.length) return;
         const curIdx = Math.max(0, liveGroup.channels.findIndex(c => c.id === liveCh.id));
         let res = null;
-        cmd.edit(() => {
+        if (cmd.edit(() => {
           res = setChannelCount(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, next);
-        }, "Set channel count to " + next);
+        }, "Set channel count to " + next) === false) { input.value = String(liveGroup.channels.length); return; }
         // The engine refuses to drop a channel that has its own changes; the card says why and keeps the real
         // count. Nets that the new channels would join come first; each note is a line of its own.
         const nets = (res?.netConflicts || []).map(c => c?.name).filter(Boolean);
@@ -2520,10 +2520,10 @@ globalThis.WaffleSchChannels = (() => {
       onChange: v => {
         if ((liveGroup.layout || "row") === v && !liveGroup.collapsed) return;
         const wasCollapsed = !!liveGroup.collapsed;
-        cmd.edit(() => {
+        if (cmd.edit(() => {
           relayoutGroup(HOST.doc(), liveGroup.id, {layout: v, defs: HOST.defs()});
           if (wasCollapsed) setGroupCollapsed(HOST.doc(), liveGroup.id, false);
-        }, "Change channel layout");
+        }, "Change channel layout") === false) return;
         HOST.invalidate?.();
         if (wasCollapsed) {
           const animPlan = buildChannelAnimPlan(HOST.doc(), HOST.defs(), liveGroup, "explode");
@@ -2549,13 +2549,13 @@ globalThis.WaffleSchChannels = (() => {
           closeGroupPopover(true);
         }}),
         K.button("Unlink", {variant: "quiet", size: "sm", title: "Unlink " + liveCh.label, run: () => {
-          cmd.edit(() => unlinkChannel(HOST.doc(), liveGroup.id, liveCh.id), "Unlink " + liveCh.label);
+          if (cmd.edit(() => unlinkChannel(HOST.doc(), liveGroup.id, liveCh.id), "Unlink " + liveCh.label) === false) return;
           HOST.info(liveCh.label + " unlinked. Changes in " + liveCh.label + " stay in " + liveCh.label + ".");
           reopen();
         }}));
     } else if (liveCh.role === "unlinked") {
       actions.push(K.button("Relink", {variant: "quiet", size: "sm", title: "Relink " + liveCh.label + " to " + masterLabel, run: () => {
-        cmd.edit(() => relinkChannel(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, liveCh.id), "Relink " + liveCh.label);
+        if (cmd.edit(() => relinkChannel(HOST.project(), HOST.doc(), HOST.defs(), liveGroup.id, liveCh.id), "Relink " + liveCh.label) === false) return;
         HOST.info(liveCh.label + " relinked to " + masterLabel + ".");
         reopen();
       }}));
@@ -2580,11 +2580,11 @@ globalThis.WaffleSchChannels = (() => {
           reveal: false,
           actions: [
             G.WaffleUI.nativeButton("Reset", () => {
-              cmd.edit(() => resetOverride(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Reset override");
+              if (cmd.edit(() => resetOverride(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Reset override") === false) return;
               reopen();
             }, null, names.reset, {variant: "quiet", size: "sm", ariaLabel: names.reset}),
             G.WaffleUI.nativeButton("Push", () => {
-              cmd.edit(() => pushOverrideToAll(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Push override to all channels");
+              if (cmd.edit(() => pushOverrideToAll(HOST.project(), HOST.doc(), HOST.defs(), d.item.id, d.field), "Push override to all channels") === false) return;
               reopen();
             }, null, names.push, {variant: "quiet", size: "sm", ariaLabel: names.push})
           ]

@@ -173,15 +173,15 @@ globalThis.WafflePalettePersonal = (() => {
       if(!held())throw Error(t("personal.targetChanged"));
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids, wired = [];
-      h.edit(() => { ids = plan.commit(point); wired = G.WafflePastePlan?.finish(doc, h, ids) || []; }, undefined, () => G.WafflePastePlan?.touched(doc, ids, plan, wired));
-      if (ids) {h.select(ids); h.canvas()?.focus();}
+      if (h.edit(() => { ids = plan.commit(point); wired = G.WafflePastePlan?.finish(doc, h, ids) || []; }, undefined, () => G.WafflePastePlan?.touched(doc, ids, plan, wired)) === false) return;
+      h.select(ids); h.canvas()?.focus();
     }
     const pending=selection.demand(clip);
     return pending ? pending.then(place) : place();
   }
   function placeBlock(block, context) {
     const {h,doc,point} = editor(context,"pcb"), plan = G.WaffleBlocks.prepare(h.project(),block,point);
-    h.edit(() => {h.project().library.push(...plan.library); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items}, {library: plan.library}]);
+    if (h.edit(() => {h.project().library.push(...plan.library); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items}, {library: plan.library}]) === false) return;
     h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
   }
   const saved = clip => clip.pinned && clip.custom;
