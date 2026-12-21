@@ -394,7 +394,7 @@ globalThis.WaffleMultichannel = (() => {
     return made;
   }
   function boardFor(project, boardId) {
-    const board = boardId ? project.documents.find(d => d.id === boardId && d.kind === "pcb") : project.documents.find(d => d.kind === "pcb");
+    const board = boardId ? project.documents.find(d => d.id === boardId && d.kind === "pcb") : A().boardSelection(project, {}).board;
     if (!board) throw Error("Choose a board layout from this project.");
     return board;
   }

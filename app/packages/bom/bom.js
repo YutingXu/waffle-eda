@@ -120,13 +120,15 @@ globalThis.WaffleBOM = (() => {
     };
   }
   const sameText = (a, b) => upper(a) === upper(b);
+  // A report groups every schematic sheet, unless options.forBoard limits it to the sheets the board
+  // implements, as an output package for that board does.
   function pick(project, options = {}) {
-    const docs = project.documents || [];
-    const sheets = docs.filter(d => d.kind === "schematic"), boards = docs.filter(d => d.kind === "pcb");
     const hasParts = d => d.items.some(i => i.kind === "part");
-    const board = options.board == null ? boards.find(hasParts) || boards[0] || null :
+    const board = options.board == null ? Waffle.boardSelection(project, {}).board || null :
       Waffle.findDocument(project, options.board, "pcb");
     if (options.board != null && !board) throw Error("The project has no board " + options.board + ".");
+    const own = options.forBoard && board ? Waffle.boardSheets(project, board) : null;
+    const sheets = project.documents.filter(d => d.kind === "schematic" && (!own || own.has(d.id)));
     let source = options.source === "pcb" || options.source === "schematic" ? options.source : null;
     if (!source) source = sheets.some(hasParts) || !board ? "schematic" : "pcb";
     if (source === "pcb" && !board) source = "schematic";
@@ -715,20 +717,21 @@ globalThis.WaffleBOM = (() => {
     if (Array.isArray(project.bomViews) && !project.bomViews.length) delete project.bomViews;
     return before !== views(project).length;
   }
-  // Views pin IDs only. A removed pin follows the active selection, while "" keeps the base design.
+  // The grid's variant list shows variants that exist: a removed ID shows the active selection, while "" keeps the base design.
   function viewVariant(project, id) {
     if (id === "") return "";
     const V = globalThis.Waffle.variants;
     return (V.find(project, {id}) || V.current(project))?.id ?? "";
   }
   // Settings for a report: the named view (settings.view), then explicit settings.
+  // Views pin variant IDs only ("" is the base design). A pin to a removed variant refuses, as an output's pin does.
   function viewSettings(project, settings = {}) {
     const name = settings.view;
     if (name == null || name === "") return settings;
     const v = typeof name === "object" ? normaliseView(name) : findView(project, name);
     if (!v) throw Error("There is no BOM view called " + name + ". Views: " + (views(project).map(x => x.name).join(", ") || "none") + ".");
     const out = {...v};
-    if (typeof v.variant === "string") out.variant = viewVariant(project, v.variant);
+    if (typeof v.variant === "string") out.variant = v.variant && {id: v.variant};
     for (const [k, x] of Object.entries(settings)) if (x !== undefined && k !== "view") out[k] = x;
     return out;
   }

@@ -277,7 +277,7 @@ globalThis.WaffleDrawingViews = (() => {
       if (!B?.report) { out.note = "The BOM module is not loaded."; }
       else {
         let r = null;
-        try { r = B.report(ctx.project, {columns: ["line", "quantity", "designator", "comment", "footprint"], ...(ctx.date ? {now: ctx.date.toISOString()} : {})}); } catch (e) { out.note = e.message; }
+        try { r = B.report(ctx.project, {board: ctx.boardDoc?.()?.id, forBoard: true, columns: ["line", "quantity", "designator", "comment", "footprint"], ...(ctx.date ? {now: ctx.date.toISOString()} : {})}); } catch (e) { out.note = e.message; }
         if (r) {
           const max = Math.max(1, Math.min(200, view.options?.rows || 40));
           out.head = r.columns.map(c => c.label);

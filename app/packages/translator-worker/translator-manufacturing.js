@@ -32,7 +32,8 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   }
   function documentFor(project, opt, kind = "pcb") {
     const id = kind === "panel" ? opt.panelId : opt.documentId;
-    const doc = id == null ? project.documents.find(d => d.kind === kind) : G.Waffle.findDocument(project, id, kind);
+    const doc = id != null ? G.Waffle.findDocument(project, id, kind) :
+      kind === "pcb" ? G.Waffle.boardSelection(project, {}).board : project.documents.find(d => d.kind === kind);
     const what = kind === "panel" ? "PCB panel" : "PCB layout";
     if (!doc) throw Error(id == null ? "Choose a " + what + " to export." : "The project has no " + what + " " + id + ". list_documents lists the documents with their IDs and kinds.");
     return doc;

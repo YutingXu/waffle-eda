@@ -417,7 +417,8 @@ globalThis.WaffleOutputJobs = (() => {
   function bomInput(ctx, opt) {
     const style = opt.style === "jlc" || opt.style === "pcbway" ? opt.style : "default";
     // Explicit base still overrides a view when forOutput reused the original project.
-    const settings = {board: ctx.board?.id, variant: opt.variant};
+    // The package is for one board, so its BOM lists that board's parts, as its pick and place does.
+    const settings = {board: ctx.board?.id, forBoard: true, variant: opt.variant};
     if (opt.view) settings.view = opt.view;
     if (opt.source) settings.source = opt.source;
     else if (style !== "default") settings.source = "pcb";
@@ -741,7 +742,7 @@ globalThis.WaffleOutputJobs = (() => {
   const priceOf = p => { for (const k of PRICE_KEYS) { const v = parseFloat(String(p.params?.[k] ?? "").replace(/[^\d.eE+-]/g, "")); if (Number.isFinite(v) && v >= 0) return v; } return null; };
   GEN.bomcost = (ctx, opt) => {
     const B = need("WaffleBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
-    const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id}), rows = B.build(collected, {}).filter(r => !r.dnp);
+    const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id, forBoard: true}), rows = B.build(collected, {}).filter(r => !r.dnp);
     const cur = str(opt.currency) ? opt.currency.trim().slice(0, 8) : "", money = v => v == null ? "" : (Math.round(v * 10000) / 10000).toFixed(v < 1 ? 4 : 2);
     let total = 0, priced = 0;
     const lines = rows.map(r => {

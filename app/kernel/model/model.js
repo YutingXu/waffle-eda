@@ -558,7 +558,7 @@ globalThis.Waffle = (() => {
     return Object.keys(d).every(k=>known.has(k));
   }
   // Explicit selectors only. IDs are project-wide, so a wrong-kind ID can never become a name.
-  // Callers own their defaults for omitted selectors and their diagnostics for missing documents.
+  // Callers own their diagnostics for missing documents. An omitted board is boardSelection's.
   function findDocument(project, ref, kind) {
     // An object holds a particular open document. A copy can have the same ID.
     if (ref && typeof ref === "object") return (!kind || ref.kind === kind) && project.documents.includes(ref) ? ref : null;
@@ -575,6 +575,8 @@ globalThis.Waffle = (() => {
   // Stored board and panel links are IDs. Only an explicit panel selector can match a name.
   // Panel layout owns cell membership and order. This model only needs its
   // distinct active documents, without loading a layout engine at startup.
+  // With no board named, every consumer uses the first board, or the panel's first source:
+  // a default that does not move when parts are added to another board.
   function boardSelection(project, {board: boardId, panel: panelId}, panelSources, options) {
     const panelRef = options?.panel;
     if (!Array.isArray(project?.documents)) throw Error("Open a project first.");
@@ -584,6 +586,7 @@ globalThis.Waffle = (() => {
     if (!panel && (panelRef ?? panelId) != null) throw Error("The project has no panel " + (panelRef ?? panelId) + ".");
     if (panel && !panelSources) throw Error("Load the panel engine to resolve the boards in " + panel.name + ".");
     const sources = panel && panelSources(project, panel);
+    if (sources && !sources.length) throw Error("The panel has no boards.");
     const board = boardId ? boards.find(d => d.id === boardId) : (sources || boards)[0];
     if (boardId && !board) throw Error("The board " + boardId + " is not in the project.");
     if (panel && !sources.includes(board)) throw Error("The panel " + panel.name + " does not include board " + board.name + ".");

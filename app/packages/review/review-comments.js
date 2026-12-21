@@ -422,7 +422,7 @@ globalThis.WaffleReviewComments = (() => {
     const p = mutable();
     if (a.op === "add") {
       if (a.reply_to) { const r = reply(p, a.reply_to, {text: a.text, author: a.author || "AI assistant (MCP)", now: a.now}); touched(); return {comment_id: r.id, thread_id: r.thread, type: "reply"}; }
-      const d = docOf(p, a.document_id) || p.documents.find(x => x.kind === "pcb") || p.documents[0], defs = defsOf(p);
+      const d = docOf(p, a.document_id) || A().boardSelection(p, {}).board || p.documents[0], defs = defsOf(p);
       let anchor;
       if (a.component) {
         const part = d.items.find(i => i.kind === "part" && (i.ref === a.component || i.id === a.component)) || fail("The document has no component " + String(a.component).slice(0, 64) + ".");

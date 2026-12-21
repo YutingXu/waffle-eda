@@ -251,7 +251,7 @@ globalThis.WaffleDrawing = (() => {
     // Section and detail views show their parent's board.
     if (view?.parent && !view.board) { const up = (drawing.views || []).find(v => v.id === view.parent); if (up && up !== view) view = up; }
     const want = view?.board || drawing.board;
-    return project.documents.find(d => d.kind === "pcb" && (!want || d.id === want)) || null;
+    return (want ? project.documents.find(d => d.kind === "pcb" && d.id === want) : A().boardSelection(project, {}).board) || null;
   }
   // Report stale IDs even on sheets where no view requests geometry (e.g. notes).
   function missingBoards(project, drawing) {

@@ -970,7 +970,7 @@ globalThis.WaffleConstraints = (() => {
     const p = a.action === "list" ? H.project() : H.mutable(), defs = H.defsOf(p);
     const target = a.document_id != null
       ? H.documentFor(p, a.document_id, null) // by ID or name (mcp/headless.js)
-      : (p.documents.find(d => d.kind === "pcb") || p.documents.find(d => d.kind === "schematic") || fail("Open a schematic or PCB layout to manage constraints."));
+      : (Waffle.boardSelection(p, {}).board || p.documents.find(d => d.kind === "schematic") || fail("Open a schematic or PCB layout to manage constraints."));
     if (target.kind !== "pcb" && target.kind !== "schematic") fail("Choose a schematic or PCB document ID.");
     const doc = target.kind === "pcb" ? target : null, docId = target.id;
     const tab = a.tab || "nets";
