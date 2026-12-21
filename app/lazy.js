@@ -214,13 +214,15 @@ globalThis.WaffleLazy = (() => {
     WaffleAltiumKeys: {scripts: ["packages/onboarding-compat/altium-keys.js"], deps: ["WaffleCrossProbe"]},
     WafflePinSwap: {scripts: ["packages/pcb-editing/pin-swap.js"], css: ["packages/pcb-editing/pin-swap.css"], deps: ["WaffleLayer","WaffleECO","WaffleConnectivity","WaffleComponentMatch"]},
     // Board core (lazy pass 2): the stack-up, via stacks, polygon pours and the rule engine are
-    // large engines (via stacks and pours still carry their dialogs). Eager code only reaches them through optional lookups, and they
+    // large engines (pours still carry their dialog). Eager code only reaches them through optional lookups, and they
     // are prefetched once a board layout is open (see BOARD below), so editing a board has them
     // a moment after first paint. Rules pulls the other three.
     WaffleStackup: {scripts: ["packages/pcb-stackup/stackup.js"], deps: ["WaffleStackupMaterials", "WaffleImpedance"]},
     // The Layer Stack Manager dialog (stackup-ui.js) on the stack-up model.
     WaffleStackupUI: {scripts: ["packages/pcb-stackup/stackup-ui.js"], css: ["packages/pcb-stackup/stackup.css"], deps: ["WaffleStackup"]},
-    WaffleViaStack: {scripts: ["packages/pcb-stackup/viastack.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleStackup"]},
+    WaffleViaStack: {scripts: ["packages/pcb-stackup/viastack.js"], deps: ["WaffleStackup"]},
+    // The Via stack and Via templates dialogs (viastack-ui.js) on the via stack engine.
+    WaffleViaStackUI: {scripts: ["packages/pcb-stackup/viastack-ui.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleViaStack"]},
     WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], css: ["packages/pcb-pours/polygon-pour.css"], deps: ["WaffleGeometryCurves", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours", "WafflePourMarker"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
     WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"]},
@@ -659,7 +661,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleRulesEditor", "WaffleImpedance", "WaffleQuery"], "rules", "import-rules");
   on(["WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "stackup");
   on(["WaffleAltiumStackup", "WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "import-stackup");
-  on(["WaffleViaStack"], "viaStack", "viaTemplates");
+  on(["WaffleViaStackUI"], "viaStack", "viaTemplates");
   on(["WaffleComponentClasses"], "component-classes");
   on(["WaffleQuery"], "query-panel", "query-clear");
   on(["WaffleNavigatorPanel"], "navigator-panel");

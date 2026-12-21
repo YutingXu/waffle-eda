@@ -1237,6 +1237,7 @@ declare var WaffleVectorize: WaffleGen<"WaffleVectorize">; // app/vectorize.js
 declare var WaffleViaFence: WaffleGen<"WaffleViaFence">; // app/via-fence.js
 declare var WaffleViaFenceUI: WaffleGen<"WaffleViaFenceUI">; // app/via-fence-ui.js
 declare var WaffleViaStack: WaffleGen<"WaffleViaStack">; // app/viastack.js
+declare var WaffleViaStackUI: WaffleGen<"WaffleViaStackUI">; // app/packages/pcb-stackup/viastack-ui.js
 declare var WaffleViaStubs: WaffleGen<"WaffleViaStubs">; // app/via-stubs.js
 declare var WaffleViewConfig: WaffleGen<"WaffleViewConfig">; // app/view-config.js
 declare var WaffleVSCode: WaffleGen<"WaffleVSCode">; // app/vscode-theme.js

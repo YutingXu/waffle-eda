@@ -488,7 +488,7 @@ globalThis.WaffleFabProfiles = (() => {
     }});
     const write = K.iconButton("save", "Export…", {size:"sm", run:async () => {
       const p = get(current);
-      try {await (ctx.exportFile || globalThis.WaffleViaStack?.ui.saveText.bind(null, ctx))?.((p.short || p.name).replace(/[\\/:*?"<>|]/g, "-") + ".waffle-fab", exportText([p]));}
+      try {await (ctx.exportFile || (await WaffleLazy.need("WaffleViaStackUI")).ui.saveText.bind(null, ctx))((p.short || p.name).replace(/[\\/:*?"<>|]/g, "-") + ".waffle-fab", exportText([p]));}
       catch (e) {fail(e);}
     }});
     // Delete selects the next profile, else the one before it; the focus follows to its row.

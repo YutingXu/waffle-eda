@@ -91,7 +91,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-stackup/hdi.js | shell | 1 | HDI via setup |
 | app/packages/pcb-stackup/stackup-ui.js | shell | 1 | Layer stack manager |
 | app/packages/pcb-stackup/via-stubs.js | shell | 1 | Via stub report |
-| app/packages/pcb-stackup/viastack.js | shell | 2 | Via stack and Via templates |
+| app/packages/pcb-stackup/viastack-ui.js | shell | 2 | Via stack and Via templates |
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
 | app/packages/ai-assistant/ai.js | shell | 1 | AI integration and proposed edit review |
 | app/shell/commands-keymap/editor-key-dialogs.js | shell | 1 | PCB and schematic snap grid |
