@@ -237,6 +237,7 @@
     "app/shell/prefs-theme-i18n/i18n.js",
     "app/kernel/runtime/idle.js",
     "app/packages/import-export-eagle-easyeda/import-eagle.js",
+    "app/packages/import-export-eagle-easyeda/import-easyeda-log.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda.js",
     "app/packages/import-export-kicad/import-kicad.js",
     "app/packages/translator-worker/import-link.js",

@@ -11,6 +11,8 @@
 // Professional edition: .esch/.epcb documents are one JSON array per line
 // (["DOCTYPE","PCB",...], ["LINE",...]); an .epro project is a ZIP of them with
 // SYMBOL/*.esym and FOOTPRINT/*.efoo libraries. Pro boards use mil with Y up.
+// The V3 and V4 editors write a record log instead (.epro2, .esch2, .epcb2), which
+// import-easyeda-log.js turns into the same rows.
 // Pro support covers the record types listed in readPro and is less complete.
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 globalThis.WaffleEasyEDAImport = (() => {
@@ -215,6 +217,22 @@ globalThis.WaffleEasyEDAImport = (() => {
   // EasyEDA pin types: 0 Undefined, 1 Input, 2 Output, 3 I/O, 4 Power. Undefined (and a missing or
   // unknown type) maps to Waffle passive (4), so only a real Power pin becomes Waffle power (7).
   const ELECTRIC = {0: 4, 1: 0, 2: 2, 3: 1, 4: 7};
+  // Adds a pin to a symbol with the line it draws, from the connection point to `inner` at the body, and the
+  // name and number the sheet shows for it (def.schDrawing.pins, placed by sch-appearance.js pinText).
+  // turn: the way a pin with no line points, away from the body.
+  function addPin({pins, shapes, text}, pin, inner, turn, name, number) {
+    const d = [pin.x - inner[0], pin.y - inner[1]], length = Math.hypot(...d), dir = length ? d.map(v => v / length) : turn;
+    const side = Object.keys(A.PIN_DIR).find(k => A.same(A.PIN_DIR[k], dir));
+    if (side) Object.assign(pin, {length: r4(length), orientation: side});
+    if (pin.name && !name) pin.hideName = true;
+    if (pin.number && !number) pin.hideNumber = true;
+    pins.push(pin);
+    if (length) shapes.push(...(side ? A.pinArt(pin, A.PIN_DIR[side], pin.length) : [{kind: "path", style: "body", points: [[pin.x, pin.y], inner], closed: false, fill: false, width: 0}]));
+    if (pin.hidden || !(name && pin.name) && !(number && pin.number)) return;
+    text.push({start: inner, end: [pin.x, pin.y], direction: Math.abs(dir[0]) >= Math.abs(dir[1]) ? [Math.sign(dir[0]) || 1, 0] : [0, Math.sign(dir[1])],
+      name: name ? pin.name : "", number: number ? pin.number : ""});
+  }
+  const drawing = text => text.length ? {schDrawing: {pins: text}} : {};
   function stdSheet(name, data, title, notes, defs, evidence, scope) {
     const doc = A.sheet("schematic", title);
     doc.sourceName = name; doc.sourceEncoding = "easyeda-standard"; doc.grid = 2.54;
@@ -274,7 +292,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     // Children are in sheet coordinates, so a malformed rotation still leaves every pin in place.
     const minor = minorNum(notes), origin = [num(f[1]), num(f[2])], angle = r4(norm(minor(f[4]))), p = para(f[3]);
     const local = q => A.rotate([(q[0] - origin[0]) * U, (q[1] - origin[1]) * U], -angle).map(r4);
-    const shapes = [], pins = [];
+    const shapes = [], pins = [], text = [];
     let ref = "", value = "", refAt = null, valueAt = null, showRef, showValue;
     for (let i = 0; i < subs.length; i++) F().guard(notes, () => {
       const s = subs[i], g = s.split("~"), t = g[0], firstShape = shapes.length, firstPin = pins.length;
@@ -285,16 +303,16 @@ globalThis.WaffleEasyEDAImport = (() => {
         // equals it, but some files keep a stale header (both pins of a resistor at one point).
         const dot = (seg[1] || "").split("~"), useDot = Number.isFinite(parseFloat(dot[0])) && Number.isFinite(parseFloat(dot[1]));
         const at = local(useDot ? [num(dot[0]), num(dot[1])] : [num(h[4]), num(h[5])]);
-        // The connection point is required; the name label and the pin graphic are minor.
-        const label = name[0] === "1" && name[4] ? minorPart(notes, () => local([num(name[1]), num(name[2])]), null) : null;
-        const graphic = minorPart(notes, () => svgPath((seg[2] || "").split("~")[0]), []);
-        // Name and number visibility are the first field of their segments; a writer reads them (Waffle.pinTextShown).
-        pins.push({x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 4),
-          ...name[4] && name[0] !== "1" && {hideName: true}, ...(numb[4] || h[3]) && numb[0] !== "1" && {hideNumber: true}});
+        // The connection point is required; the pin graphic is minor.
+        const graphic = minorPart(notes, () => svgPath((seg[2] || "").split("~")[0]), []).map(line => line.map(local));
+        // The pin line runs from the connection point to the body. A pin without one (Waffle writes "M x y h 0")
+        // points where its rotation says.
+        const lead = graphic.find(line => line.length === 2 && A.same(line[0], at) && !A.same(line[1], at)), turn = lead ? 0 : minor(h[6]) * Math.PI / 180;
+        addPin({pins, shapes, text}, {x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 4)},
+          lead?.[1] || at, A.rotate([Math.cos(turn), -Math.sin(turn)], -angle), name[0] === "1", numb[0] === "1");
         // A pin line of no length ("M x y h 0", as Waffle writes a pin drawn by the symbol's body) draws nothing.
-        for (const line of graphic) if (line.some(q => q[0] !== line[0][0] || q[1] !== line[0][1]))
-          shapes.push({kind: "path", style: "body", points: line.map(local), closed: false, fill: false, width: 0});
-        if (label) shapes.push({kind: "text", x: label[0], y: label[1], text: name[4], size: 1.27, style: "body", pinNameText: true});
+        for (const line of graphic) if (line !== lead && line.some(q => q[0] !== line[0][0] || q[1] !== line[0][1]))
+          shapes.push({kind: "path", style: "body", points: line, closed: false, fill: false, width: 0});
       } else if (t === "T") {
         const q = local([num(g[2]), num(g[3])]);
         if (g[1] === "P") { ref = g[12] || ""; refAt = q; showRef=g[13]!=="0"; }
@@ -316,7 +334,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     // author (Contributor), which describes the symbol rather than the part.
     const params = {};
     for (const [k, v] of Object.entries(p)) if (k && v && !STANDARD_FIELDS.has(k)) params[k] = v;
-    return {p, ref, value, refAt, valueAt, showRef, showValue, shapes, pins, at: mm(origin), angle, params, source, record};
+    return {p, ref, value, refAt, valueAt, showRef, showValue, shapes, pins, text, at: mm(origin), angle, params, source, record};
   }
   // Placed symbols -> definitions. Sub-parts of one package ("U1.1", "U1.2", from a
   // prefix such as "U?.1") become the gates of one definition.
@@ -331,15 +349,16 @@ globalThis.WaffleEasyEDAImport = (() => {
     for (const list of groups.values()) {
       const parts = Math.max(...list.map(r => r.unit));
       if (parts < 2 || parts > 64) continue;
-      const symbol = {shapes: [], pins: [], parts}, seen = new Set();
+      const symbol = {shapes: [], pins: [], parts}, seen = new Set(), text = [];
       for (const r of list.sort((a, b) => a.unit - b.unit)) {
         if (seen.has(r.unit)) continue;
         seen.add(r.unit);
         for (const sh of r.shapes) symbol.shapes.push(Object.assign(sh, {part: r.unit}));
         for (const pin of r.pins) symbol.pins.push(Object.assign(pin, {part: r.unit}));
+        for (const t of r.text) text.push(Object.assign(t, {part: r.unit}));
       }
       const r0 = list[0], def = defs.add({id: A.id(), name: r0.p.spiceSymbolName || r0.p.name || r0.p.package || "Symbol", category: "EasyEDA symbols",
-        prefix: String(r0.p.pre || r0.base).replace(/[?\d.]+$/, "") || "U", value: r0.value, symbol, footprintName: r0.p.package || "", parameters: {}, sourceName: r0.source});
+        prefix: String(r0.p.pre || r0.base).replace(/[?\d.]+$/, "") || "U", value: r0.value, symbol, ...drawing(text), footprintName: r0.p.package || "", parameters: {}, sourceName: r0.source});
       for (const r of list) gated.set(r, def);
     }
     for (const r of records) {
@@ -348,7 +367,7 @@ globalThis.WaffleEasyEDAImport = (() => {
       else {
         const prefix = String(r.p.pre || r.ref || "U").replace(/[?\d]+$/, "") || "U";
         def = defs.add({id: A.id(), name: r.p.spiceSymbolName || r.p.name || r.p.package || "Symbol", category: "EasyEDA symbols", prefix, value: r.value,
-          symbol: {shapes: r.shapes, pins: r.pins}, footprintName: r.p.package || "", parameters: {}, sourceName: r.source});
+          symbol: {shapes: r.shapes, pins: r.pins}, ...drawing(r.text), footprintName: r.p.package || "", parameters: {}, sourceName: r.source});
         ref ||= prefix + "?";
       }
       const item = {id: A.id(), kind: "part", def: def.id, ref, value: r.value, link: "easyeda-" + (ref || A.id()), pinNets: {}, x: r.at[0], y: r.at[1], angle: r.angle};
@@ -612,7 +631,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     for (const r of rows) if (r[0] === "LAYER") {
       const id = +r[1], s = String(r[2] || r[3] || "").toUpperCase();
       const m = /INNER[_ ]?(\d+)/.exec(s);
-      const l = s === "TOP" ? "Top" : s === "BOTTOM" ? "Bottom" : m ? "Inner " + m[1] : /TOP_?SILK/.test(s) ? "Silk" : /BOT\w*_?SILK/.test(s) ? "Bottom silk" : /OUTLINE/.test(s) ? "Outline" : null;
+      const l = s === "TOP" ? "Top" : s === "BOTTOM" ? "Bottom" : m ? "Inner " + m[1] : /TOP_?SILK/.test(s) ? "Silk" : /BOT\w*_?SILK/.test(s) ? "Bottom silk" : /^(BOARD_?)?OUTLINE/.test(s) ? "Outline" : null;
       if (l) { names.set(id, l); used(r.fidelity, null, "Layer identity mapped to a native layer; source styling omitted."); }
     }
     const layerOf = id => proLayer(id, names);
@@ -661,7 +680,7 @@ globalThis.WaffleEasyEDAImport = (() => {
       } else if (t === "ATTR") attrs.push(r);
       // Like ATTR, pad nets name their component by id: read them once every component is known.
       else if (t === "PADNET" || t === "PAD_NET") padNets.push(r);
-      if (doc.items.length === first+1 && ["LINE","ARC","VIA","PAD","POLY","FILL","POUR","STRING"].includes(t)) doc.items[first].sourceRecord = "easyeda/line/" + r.line;
+      if (doc.items.length === first+1 && ["LINE","ARC","VIA","PAD","POLY","FILL","POUR","STRING"].includes(t) && r.line != null) doc.items[first].sourceRecord = "easyeda/line/" + r.line;
       if (r.fidelity && doc.items[first]) {
         const reason = t === "ARC" ? "Curved track sampled into segments." : t === "POUR" ? "First pour boundary imported; native fill is regenerated." :
           t === "POLY" || t === "FILL" ? "Path geometry converted to native graphics." : t === "PAD" ? proPadApprox(r) :
@@ -768,6 +787,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     doc.sourceName = name; doc.sourceEncoding = "easyeda-pro"; doc.grid = 2.54;
     const mm = p => [r4(p[0] * U), r4(-p[1] * U)], comps = new Map(), wires = new Map(), attrs = [], minor = minorNum(notes);
     const styles = new Map(rows.filter(r=>r[0]==="FONTSTYLE" || r[0]==="LINESTYLE").map(r=>[r[1],r]));
+    const styleOf = v => Array.isArray(v) ? v : styles.get(v);
     for (const r of rows) F().guard(notes, () => {
       if (r[0] === "WIRE" || r[0] === "BUS") {
         // Read every segment before adding any, so a malformed segment skips the whole record
@@ -780,21 +800,22 @@ globalThis.WaffleEasyEDAImport = (() => {
           used(r.fidelity, ids[0], ids.length > 1 ? "Wire split into separate native segments." : undefined);
           r.fidelity.produced(doc, doc.items.length - ids.length);
         }
-      } else if (r[0] === "TEXT" || r[0] === "POLY" || r[0] === "RECT" || r[0] === "CIRCLE") {
+      } else if (r[0] === "TEXT" || r[0] === "POLY" || r[0] === "RECT" || r[0] === "CIRCLE" || r[0] === "ARC") {
         let item;
         if (r[0]==="TEXT") {
           const p=mm([num(r[2]),num(r[3])]);
-          item={kind:"label",x:p[0],y:p[1],angle:r4(norm(-minor(r[4]))),text:String(r[5] ?? ""),size:r4(soft(styles.get(r[6])?.[5],7)*U)};
+          item={kind:"label",x:p[0],y:p[1],angle:r4(norm(-minor(r[4]))),text:String(r[5] ?? ""),size:r4(soft(styleOf(r[6])?.[5],7)*U)};
         } else {
           let points, closed=true;
           if (r[0]==="POLY") {
             points=[];for(let i=0;i+1<(r[2]?.length || 0);i+=2)points.push(mm([num(r[2][i]),num(r[2][i+1])]));
             closed=!!r[3];
           } else if (r[0]==="RECT") { const [x1,y1,x2,y2]=[r[2],r[3],r[4],r[5]].map(v=>num(v)); points=[[x1,y1],[x2,y1],[x2,y2],[x1,y2]].map(mm); }
+          else if (r[0]==="ARC") { points=proArc(r).map(mm); closed=false; }
           else points=G().circlePoints([num(r[2]),num(r[3])],num(r[4]),chordIn(U)).map(mm);
-          if(points.length>=2) {const style=styles.get(r[r[0]==="POLY"?4:r[0]==="RECT"?9:5]);item={kind:"graphic",points,closed,fill:!!style?.[4],width:r4(soft(style?.[5],1)*U)};}
+          if(points.length>=2) {const style=styleOf(r[{POLY:4,CIRCLE:5,ARC:8,RECT:9}[r[0]]]);item={kind:"graphic",points,closed,fill:!!style?.[4],width:r4(soft(style?.[5],1)*U)};}
         }
-        if(item){item.id=A.id();doc.items.push(item);used(r.fidelity,item,r[0]==="CIRCLE"?"Circle converted to editable vertices.":undefined);r.fidelity?.produced(doc,doc.items.length-1);}
+        if(item){item.id=A.id();doc.items.push(item);used(r.fidelity,item,r[0]==="CIRCLE"?"Circle converted to editable vertices.":r[0]==="ARC"?"Arc sampled into segments.":undefined);r.fidelity?.produced(doc,doc.items.length-1);}
       } else if (r[0] === "COMPONENT") comps.set(String(r[1]), {r, attrs: Object.create(null), pos: mm([num(r[3]), num(r[4])]), turn: num(r[5])});
       else if (r[0] === "ATTR") attrs.push(r);
     });
@@ -837,10 +858,19 @@ globalThis.WaffleEasyEDAImport = (() => {
         continue;
       }
       if (!sym) { if (r.fidelity) r.fidelity.omission = "Referenced library symbol is missing."; notes.add("Components whose symbol is not in the project file omitted"); continue; }
-      const geo = proSymbol(sym, notes);
+      const {geo, text} = proSymbol(sym, notes);
+      if (sym.type === "short") {
+        const points = geo.pins.map(q => A.world([q.x, q.y], {x: p[0], y: p[1], angle, mirror}).map(r4));
+        if (points.length < 2) continue;
+        doc.items.push({id: A.id(), kind: "wire", points});
+        r.fidelity?.produced(doc, doc.items.length - 1);
+        used(sym.meta, doc.items.at(-1), "Symbol type mapped to a wire.");
+        used(r.fidelity, doc.items.at(-1), "Short symbol redrawn as a wire that joins its nets.");
+        continue;
+      }
       const ref = String(at.Designator || "U?").replace(/\.\d+$/, ""), value = proText(at.Value ?? at.Name ?? device?.attributes?.Value ?? device?.attributes?.Name ?? device?.title ?? "", at, device);
-      const fpName = String(at["Footprint Name"] || library.footprints.get(String(device?.attributes?.Footprint || ""))?.title || "");
-      const def = defs.add({id: A.id(), name: sym.title || symKey, category: "EasyEDA symbols", prefix: ref.replace(/[?\d]+$/, "") || "U", value, symbol: geo,
+      const fpName = String(at["Footprint Name"] || library.footprints.get(String(at.Footprint || device?.attributes?.Footprint || ""))?.title || "");
+      const def = defs.add({id: A.id(), name: sym.title || symKey, category: "EasyEDA symbols", prefix: ref.replace(/[?\d]+$/, "") || "U", value, symbol: geo, ...drawing(text),
         footprintName: fpName, parameters: {}, sourceName: name}, JSON.stringify([symKey, fpName]));
       const item = {id: A.id(), kind: "part", def: def.id, ref, value, link: "easyeda-" + ref, pinNets: {}, x: p[0], y: p[1], angle};
       if (mirror) item.mirror = true;
@@ -852,8 +882,8 @@ globalThis.WaffleEasyEDAImport = (() => {
           item[ref?"refAt":"valueAt"]=[r4(mirror?-local[0]:local[0]),r4(local[1])];
         }
       }
-      for (const [key,value] of Object.entries(at)) if (!["Device","Symbol","Designator","Value","Name","Footprint","Footprint Name"].includes(key) && (typeof value==="string" || typeof value==="number")) F().put(item.parameters ||= {},key,String(value));
-      if (geo.parts > 1) item.unit = Math.max(1, Math.min(geo.parts, +(/(?:^|\.)(\d+)$/.exec(String(r[2] || ""))?.[1] || 1)));
+      for (const [key,value] of Object.entries(at)) if (!["Device","Symbol","Designator","Value","Name","Footprint","Footprint Name"].includes(key) && (typeof value==="string" || typeof value==="number")) { F().put(item.parameters ||= {},key,String(value)); used(attrRows?.get(key), item); }
+      if (geo.parts > 1) item.unit = Math.max(1, Math.min(geo.parts, sym.units?.get(String(r[2])) || +(/(?:^|\.)(\d+)$/.exec(String(r[2] || ""))?.[1] || 1)));
       doc.items.push(item);
       if (r.fidelity) {
         r.fidelity.produced(doc, doc.items.length - 1);
@@ -872,14 +902,18 @@ globalThis.WaffleEasyEDAImport = (() => {
     notes.add("EasyEDA Pro schematics are read from the published line format; check symbols and net labels");
     return doc;
   }
+  // ["ARC", id, start, a point on the arc, end, style] on a sheet or symbol.
+  const proArc = r => G().arc3([num(r[2]), num(r[3])], [num(r[4]), num(r[5])], [num(r[6]), num(r[7])], chordIn(U));
+  // A pin's type is its "Pin Type" attribute; older files number it in the PIN row.
+  const PIN_TYPE = {IN: 0, BI: 1, OUT: 2, PASSIVE: 4, UNDEFINED: 4, POWER: 7};
+  const pinType = (at, code) => pick(PIN_TYPE, String(at["Pin Type"] || "").toUpperCase(), null) ?? pick(ELECTRIC, code, null);
   // A Pro symbol; ["PART", "<name>.<n>", ...] rows start gate n of a multi-part symbol.
   function proSymbol(sym, notes) {
-    const map = p => [r4(p[0] * U), r4(-p[1] * U)], shapes = [], pins = [], pinAttrs = new Map(), minor = minorNum(notes);
+    const map = p => [r4(p[0] * U), r4(-p[1] * U)], shapes = [], pins = [], text = [], pinAttrs = new Map(), minor = minorNum(notes);
     const partOf = v => { const m = /\.(\d+)$/.exec(String(v || "")); return m ? Math.min(64, +m[1]) : 0; };
     const parts = Math.max(1, ...sym.rows.filter(r => r[0] === "PART").map(r => partOf(r[1])));
     let part = 0;
-    const attrSources = sym.reported ? new Map() : null;
-    const visible = new Set();
+    const attrSources = sym.reported ? new Map() : null, visible = new Set();
     for (const r of sym.rows) if (r[0] === "ATTR" && r[2]) { if (!pinAttrs.has(String(r[2]))) pinAttrs.set(String(r[2]), Object.create(null)); pinAttrs.get(String(r[2]))[String(r[3])] = r[4];
       if (r[6]) visible.add(String(r[2]) + "\u001f" + r[3]);
       if (attrSources && r.fidelity) attrSources.set(String(r[2]) + "\u001f" + r[3], r.fidelity);
@@ -887,15 +921,14 @@ globalThis.WaffleEasyEDAImport = (() => {
     const tag = () => parts > 1 && part > 0 ? {part} : {};
     for (const r of sym.rows) F().guard(notes, () => {
       if (r[0] === "PART") { part = partOf(r[1]); if (part) used(r.fidelity); return; }
-      const n0 = shapes.length, p0 = pins.length;
+      const n0 = shapes.length, p0 = pins.length, t0 = text.length;
       if (r[0] === "PIN") {
         // The connection point is required; the length and angle only draw the pin line.
         const c = [num(r[4]), num(r[5])], len = minor(r[6]), a = minor(r[7]) * Math.PI / 180, inner = [c[0] + len * Math.cos(a), c[1] + len * Math.sin(a)];
         const at = pinAttrs.get(String(r[1])) || {}, hot = map(c);
-        // valueVisible (r[6]) on a pin's name and number attributes: whether EasyEDA shows them.
-        const shows = (...keys) => keys.some(key => visible.has(String(r[1]) + "\u001f" + key)), pin = {x: hot[0], y: hot[1], number: String(at["Pin Number"] ?? at.NUMBER ?? ""), name: String(at["Pin Name"] ?? at.NAME ?? ""), hidden: r[2]===0, electrical: pick(ELECTRIC,r[3],4)};
-        pins.push({...pin, ...pin.name && !shows("Pin Name", "NAME") && {hideName: true}, ...pin.number && !shows("Pin Number", "NUMBER") && {hideNumber: true}});
-        if (len) shapes.push({kind: "path", style: "body", points: [hot, map(inner)], closed: false, fill: false, width: 0});
+        const shows = (...keys) => keys.some(key => visible.has(String(r[1]) + "\u001f" + key));
+        addPin({pins, shapes, text}, {x: hot[0], y: hot[1], number: String(at["Pin Number"] ?? at.NUMBER ?? ""), name: String(at["Pin Name"] ?? at.NAME ?? ""), hidden: r[2]===0, electrical: pinType(at, r[3]) ?? 4},
+          map(inner), [-Math.cos(a), Math.sin(a)], shows("Pin Name", "NAME"), shows("Pin Number", "NUMBER"));
       } else if (r[0] === "RECT") {
         const x1 = num(r[2]), y1 = num(r[3]), x2 = num(r[4]), y2 = num(r[5]);
         shapes.push({kind: "path", style: "body", points: [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]].map(map), closed: true, fill: false, width: .254});
@@ -904,15 +937,17 @@ globalThis.WaffleEasyEDAImport = (() => {
         for (let i = 0; i + 1 < a.length; i += 2) p.push(map([num(a[i]), num(a[i + 1])]));
         if (p.length >= 2) shapes.push({kind: "path", style: "body", points: p, closed: !!r[3], fill: false, width: .254});
       } else if (r[0] === "CIRCLE") { const c = map([num(r[2]), num(r[3])]); shapes.push({kind: "circle", style: "body", x: c[0], y: c[1], r: r4(num(r[4]) * U), width: .254}); }
+      else if (r[0] === "ARC") shapes.push({kind: "path", style: "body", points: proArc(r).map(map), closed: false, fill: false, width: .254});
       if (r.fidelity) {
         const target = pins[p0] || shapes[n0];
-        if (target) used(r.fidelity, target, r[0] === "PIN" && (r[3]==null || !Object.hasOwn(ELECTRIC,r[3])) ? "Unspecified electrical pin type." : undefined);
-        if (pins[p0] && attrSources) for (const key of ["Pin Number", "NUMBER", "Pin Name", "NAME"]) used(attrSources.get(String(r[1]) + "\u001f" + key), pins[p0]);
+        if (target) used(r.fidelity, target, r[0] === "PIN" && pinType(pinAttrs.get(String(r[1])) || {}, r[3]) == null ? "Unspecified electrical pin type." : r[0] === "ARC" ? "Arc sampled into segments." : undefined);
+        if (pins[p0] && attrSources) for (const key of ["Pin Number", "NUMBER", "Pin Name", "NAME", "Pin Type"]) used(attrSources.get(String(r[1]) + "\u001f" + key), pins[p0]);
       }
       for (let i = n0; i < shapes.length; i++) Object.assign(shapes[i], tag());
       for (let i = p0; i < pins.length; i++) Object.assign(pins[i], tag());
+      for (let i = t0; i < text.length; i++) Object.assign(text[i], tag());
     });
-    return parts > 1 ? {shapes, pins, parts} : {shapes, pins};
+    return {geo: parts > 1 ? {shapes, pins, parts} : {shapes, pins}, text};
   }
   function proLibrary(files, io, evidence) {
     const symbols = new Map(), footprints = new Map();
@@ -943,14 +978,17 @@ globalThis.WaffleEasyEDAImport = (() => {
     if (meta.devices && typeof meta.devices === "object") for (const [k, v] of Object.entries(meta.devices)) if (v && typeof v === "object") devices.set(k, v);
     return {symbols, footprints, devices, deviceRecords: metaRecords?.devices, pcbs:meta.pcbs, schematics:meta.schematics};
   }
-  // Pro 2.x symbol types are numbers: 2 component, 18 net flag (power/ground), 20 drawing frame.
-  const proType = t => { const v = String(t ?? "").toLowerCase(); return v === "18" ? "netflag" : v === "20" ? "frame" : v; };
+  // Pro symbol types are numbers since 2.x: 2 component, 18 net flag (power/ground), 19 net port, 20 drawing frame,
+  // 22 short symbol (joins the nets on its pins).
+  const PRO_TYPE = {18: "netflag", 19: "netport", 20: "frame", 22: "short"};
+  const proType = t => { const v = String(t ?? "").toLowerCase(); return pick(PRO_TYPE, v, v); };
   const proDevice = (library, id) => id != null && library.devices?.get(String(id)) || null;
   // Pro attribute values may be references to another attribute: "={Manufacturer Part}".
   function proText(v, at, device) {
     const m = /^=\{([^{}]+)\}$/.exec(String(v ?? "").trim());
     if (!m) return String(v ?? "");
-    const ref = at?.[m[1]] ?? device?.attributes?.[m[1]];
+    // The Device attribute holds the device's id; its text is the device's name.
+    const ref = m[1] === "Device" && device?.title || (at?.[m[1]] ?? device?.attributes?.[m[1]]);
     return ref == null || /^=\{/.test(String(ref)) ? "" : String(ref);
   }
 
@@ -1013,11 +1051,30 @@ globalThis.WaffleEasyEDAImport = (() => {
     io.fidelity?.note?.("EasyEDA counts shapes and their nested records, project metadata entries, and Pro records by their original member and line. Format headers and individual style values have no separate rows.");
     return result;
   }
+  // The sheets and boards of a V3 or V4 record log. An .eprj3 folder names a sheet or board by its file.
+  function readLog(name, members, evidence, notes, defs, documents) {
+    const log = WaffleEasyEDALog.documents(members, evidence), of = type => log.documents.filter(d => d.type === type);
+    const entries = type => new Map(of(type).map(d => [d.uuid, {rows: d.rows, title: String(d.meta.title || d.uuid), type: proType(d.meta.docType),
+      units: d.units, reported: !!evidence, meta: d.record}]));
+    const library = {symbols: entries("SYMBOL"), footprints: entries("FOOTPRINT"), devices: new Map(of("DEVICE").map(d => [d.uuid, d.meta])),
+      deviceRecords: new Map(of("DEVICE").map(d => [d.uuid, d.record]))};
+    const titled = d => !/\.(esch2|epcb2)$/i.test(name) && d.meta.title || F().stem(name);
+    for (const d of of("PCB")) documents.push(Object.assign(proBoard(name, d.rows, library, notes, defs, evidence), {name: String(titled(d))}));
+    for (const d of of("SCH_PAGE").sort((a, b) => soft(a.meta.zIndex) - soft(b.meta.zIndex))) documents.push(proSheet(name, d.rows, library, notes, defs, String(titled(d))));
+    if (!documents.length) notes.add("EasyEDA simulation pages, panels and libraries are not imported");
+    if (log.unreadable) notes.add("Damaged EasyEDA records were skipped");
+  }
   function readDocument(name, bytes, io, evidence, member, parsed) {
     const notes = F().notebook(), defs = F().definitions(), documents = [];
     const done = () => { const list = notes.list(); for (const d of documents) d.notes = list.slice(); return {documents, library: defs.list, notes: list}; };
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-      const files = io.unzip(bytes), library = proLibrary(files, io, evidence);
+      const files = io.unzip(bytes), logs = [...files.keys()].filter(k => /\.epru$/i.test(k)).sort();
+      if (logs.length) {
+        readLog(name, logs.map(k => ({text: io.utf8(files.get(k)), member: k})), evidence, notes, defs, documents);
+        if (evidence) for (const path of files.keys()) if (!logs.includes(path)) evidence.row("archive member", path);
+        return done();
+      }
+      const library = proLibrary(files, io, evidence);
       const docs = [...files.keys()].filter(k => /\.(esch|epcb)$/i.test(k)).sort();
       for (const k of docs) {
         const rows = lines(io.utf8(files.get(k)), evidence, k);
@@ -1054,6 +1111,10 @@ globalThis.WaffleEasyEDAImport = (() => {
       return done();
     }
     const rawText = parsed ? "" : io.utf8(bytes), text = rawText.trim();
+    if (WaffleEasyEDALog.handles(text)) {
+      readLog(name, [{text: rawText, member}], evidence, notes, defs, documents);
+      return done();
+    }
     if (text.startsWith("[")) {
       const rows = lines(rawText, evidence, member), type = String(rows.find(r => r[0] === "DOCTYPE")?.[1] || "").toUpperCase();
       if (!rows.length) throw Error("This is not an EasyEDA Pro document.");
@@ -1063,6 +1124,8 @@ globalThis.WaffleEasyEDAImport = (() => {
     }
     let data;
     try { data = parsed || JSON.parse(text); } catch { throw Error("This is not an EasyEDA file (invalid JSON)."); }
+    // The index of an .eprj3 folder lists its sheets and boards, which are files of their own.
+    if (/\.eprj3$/i.test(name)) return {documents, library: [], notes: [], easyedaProject: true};
     const base = member ? member + "#$" : "$";
     function standard(data, scope, sheet, title) {
       const doc = sheet ? stdSheet(name, data, title, notes, defs, evidence, scope) : stdBoard(name, data, notes, defs, evidence, scope);

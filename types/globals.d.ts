@@ -812,6 +812,7 @@ declare var WaffleDynamicSymbol: WaffleGen<"WaffleDynamicSymbol">; // app/dynami
 declare var WaffleEagleExport: WaffleGen<"WaffleEagleExport">; // app/export-eagle.js
 declare var WaffleEagleImport: WaffleGen<"WaffleEagleImport">; // app/import-eagle.js
 declare var WaffleEasyEDAExport: WaffleGen<"WaffleEasyEDAExport">; // app/export-easyeda.js
+declare var WaffleEasyEDALog: WaffleGen<"WaffleEasyEDALog">; // app/import-easyeda-log.js
 declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import-easyeda.js
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js

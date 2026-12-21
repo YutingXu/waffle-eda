@@ -579,7 +579,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 
 // ------------------------------------------------------------------ 4. hostile input (all formats)
 {
-  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
   const quick = (what, fn) => { const t0 = Date.now(); const r = fn(); assert.ok(Date.now() - t0 < 3000, what + " took too long"); return r; };
   const clean = () => assert.equal(({}).polluted, undefined, "Object.prototype polluted");
   // S-expressions: nesting, truncation, prototype keys, non-finite numbers.
@@ -895,7 +895,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 // Repros from the review live in tests/fixtures/import/review (small ones verbatim, large ones
 // are regenerated here at the size that triggered the finding).
 {
-  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda-log.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
   for (const f of ["io", "altium-rules", "pcb-pours", "sch-import", "pcb-import", "rooms", "multichannel"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* optional */ } }
   try { const cfb = require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); globalThis.CFB ??= cfb?.read ? cfb : globalThis.CFB; } catch { /* optional */ }
   const rv = n => path.join(__dirname, "../fixtures/import/review", n);
@@ -1019,6 +1019,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 
   // 12 (Low) SQLite .eprj files say what to do.
   assert.throws(() => I.read("easyeda-pro-sqlite.eprj", bin("easyeda-pro-sqlite.eprj")), /SQLite.*not supported.*\.epro/);
+  assert.throws(() => I.read("easyeda-pro-sqlite.eprj2", bin("easyeda-pro-sqlite.eprj")), /SQLite.*not supported.*\.epro2/);
   status.push(12);
 
   // 13 (Low) newer KiCad formats are flagged.

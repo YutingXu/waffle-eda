@@ -1,0 +1,49 @@
+{"type":"DOCHEAD"}||{"docType":"FOOTPRINT","client":"b2","uuid":"fpres"}|
+{"type":"META","ticket":2,"id":"META"}||{"title":"R0603"}|
+{"type":"PAD","ticket":3,"id":"e1"}||{"groupId":0,"netName":"","layerId":1,"num":"1","centerX":-30,"centerY":0,"padAngle":0,"hole":{"holeType":"ROUND","width":0,"height":0},"defaultPad":{"padType":"RECT","width":30,"height":40,"radius":0},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null,"topPasteExpansion":null,"bottomPasteExpansion":null}|
+{"type":"PAD","ticket":4,"id":"e2"}||{"groupId":0,"netName":"","layerId":1,"num":"2","centerX":30,"centerY":0,"padAngle":0,"hole":{"holeType":"ROUND","width":0,"height":0},"defaultPad":{"padType":"RECT","width":30,"height":40,"radius":0},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null,"topPasteExpansion":null,"bottomPasteExpansion":null}|
+{"type":"POLY","ticket":5,"id":"e3"}||{"netName":"","layerId":3,"width":6,"path":[-10,20,"L",10,20]}|
+{"type":"DOCHEAD"}||{"docType":"FOOTPRINT","client":"b2","uuid":"fpamp"}|
+{"type":"META","ticket":7,"id":"META"}||{"title":"DIP-4"}|
+{"type":"PAD","ticket":8,"id":"e0"}||{"groupId":0,"netName":"","layerId":12,"num":"1","centerX":-100,"centerY":50,"padAngle":0,"hole":{"holeType":"ROUND","width":32,"height":32},"defaultPad":{"padType":"ELLIPSE","width":60,"height":60},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null,"topPasteExpansion":null,"bottomPasteExpansion":null}|
+{"type":"PAD","ticket":9,"id":"e1"}||{"groupId":0,"netName":"","layerId":12,"num":"2","centerX":-100,"centerY":-50,"padAngle":0,"hole":{"holeType":"ROUND","width":32,"height":32},"defaultPad":{"padType":"ELLIPSE","width":60,"height":60},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null,"topPasteExpansion":null,"bottomPasteExpansion":null}|
+{"type":"PAD","ticket":10,"id":"e2"}||{"groupId":0,"netName":"","layerId":12,"num":"4","centerX":100,"centerY":-50,"padAngle":0,"hole":{"holeType":"ROUND","width":32,"height":32},"defaultPad":{"padType":"ELLIPSE","width":60,"height":60},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null,"topPasteExpansion":null,"bottomPasteExpansion":null}|
+{"type":"PAD","ticket":11,"id":"e3"}||{"groupId":0,"netName":"","layerId":12,"num":"5","centerX":100,"centerY":50,"padAngle":0,"hole":{"holeType":"ROUND","width":32,"height":32},"defaultPad":{"padType":"ELLIPSE","width":60,"height":60},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":true,"padType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null,"topPasteExpansion":null,"bottomPasteExpansion":null}|
+{"type":"PAD","ticket":12,"id":"e9"}||{"groupId":0,"netName":"","layerId":12,"num":"","centerX":0,"centerY":0,"padAngle":0,"hole":{"holeType":"SLOT","width":40,"height":80},"defaultPad":{"padType":"OVAL","width":40,"height":80},"specialPad":[],"padOffsetX":0,"padOffsetY":0,"relativeAngle":0,"plated":false,"padType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null,"topPasteExpansion":null,"bottomPasteExpansion":null}|
+{"type":"DOCHEAD"}||{"docType":"DEVICE","client":"b2","uuid":"devres"}|
+{"type":"META","ticket":14,"id":"META"}||{"title":"RC0603","attributes":{"Symbol":"symres","Footprint":"fpres","Name":"={Device}"}}|
+{"type":"DOCHEAD"}||{"docType":"DEVICE","client":"b2","uuid":"devamp"}|
+{"type":"META","ticket":16,"id":"META"}||{"title":"DUAL","attributes":{"Symbol":"symamp","Footprint":"fpamp","Value":"LM358"}}|
+{"type":"DOCHEAD"}||{"docType":"PCB","client":"b2","uuid":"pcb1"}|
+{"type":"META","ticket":18,"id":"META"}||{"title":"Main board","board":"b1"}|
+{"type":"LAYER","ticket":19,"id":"[\"LAYER\",1]"}||{"layerType":"TOP","layerName":"Top Layer","use":true}|
+{"type":"LAYER","ticket":20,"id":"[\"LAYER\",2]"}||{"layerType":"BOTTOM","layerName":"Bottom Layer","use":true}|
+{"type":"LAYER","ticket":21,"id":"[\"LAYER\",3]"}||{"layerType":"TOP_SILK","layerName":"Top Silkscreen Layer","use":true}|
+{"type":"LAYER","ticket":22,"id":"[\"LAYER\",11]"}||{"layerType":"OUTLINE","layerName":"Board Outline Layer","use":true}|
+{"type":"LAYER","ticket":23,"id":"[\"LAYER\",12]"}||{"layerType":"MULTI","layerName":"Multi-Layer","use":true}|
+{"type":"LAYER","ticket":24,"id":"[\"LAYER\",15]"}||{"layerType":"SIGNAL","layerName":"Inner1","use":true}|
+{"type":"LAYER","ticket":25,"id":"[\"LAYER\",53]"}||{"layerType":"3D_SHELL_OUTLINE","layerName":"3D Shell Outline","use":true}|
+{"type":"POLY","ticket":26,"id":"o1"}||{"netName":"","layerId":11,"width":10,"path":["R",0,1000,2000,1000,0,0]}|
+{"type":"POLY","ticket":27,"id":"o2"}||{"netName":"","layerId":53,"width":10,"path":["R",-50,1050,2100,1100,0,0]}|
+{"type":"COMPONENT","ticket":28,"id":"c1"}||{"layerId":1,"x":500,"y":500,"angle":0,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":29,"id":"c1Des"}||{"parentId":"c1","layerId":3,"x":null,"y":null,"key":"Designator","value":"R1"}|
+{"type":"ATTR","ticket":30,"id":"c1Dev"}||{"parentId":"c1","layerId":3,"x":null,"y":null,"key":"Device","value":"devres"}|
+{"type":"PAD_NET","ticket":31,"id":"[\"PAD_NET\",\"c1\",\"1\",\"e1\"]"}||{"padNet":"GND"}|
+{"type":"PAD_NET","ticket":32,"id":"[\"PAD_NET\",\"c1\",\"2\",\"e2\"]"}||{"padNet":"SIG"}|
+{"type":"COMPONENT","ticket":33,"id":"c2"}||{"layerId":2,"x":500,"y":200,"angle":90,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":34,"id":"c2Des"}||{"parentId":"c2","layerId":3,"x":null,"y":null,"key":"Designator","value":"R2"}|
+{"type":"ATTR","ticket":35,"id":"c2Dev"}||{"parentId":"c2","layerId":3,"x":null,"y":null,"key":"Device","value":"devres"}|
+{"type":"PAD_NET","ticket":36,"id":"[\"PAD_NET\",\"c2\",\"1\",\"e1\"]"}||{"padNet":"SIG"}|
+{"type":"PAD_NET","ticket":37,"id":"[\"PAD_NET\",\"c2\",\"2\",\"e2\"]"}||{"padNet":"OUT"}|
+{"type":"COMPONENT","ticket":38,"id":"c3"}||{"layerId":1,"x":1500,"y":500,"angle":0,"attrs":{},"zIndex":1}|
+{"type":"ATTR","ticket":39,"id":"c3Des"}||{"parentId":"c3","layerId":3,"x":null,"y":null,"key":"Designator","value":"U1"}|
+{"type":"ATTR","ticket":40,"id":"c3Dev"}||{"parentId":"c3","layerId":3,"x":null,"y":null,"key":"Device","value":"devamp"}|
+{"type":"PAD_NET","ticket":41,"id":"[\"PAD_NET\",\"c3\",\"1\",\"e0\"]"}||{"padNet":"OUT"}|
+{"type":"PAD_NET","ticket":42,"id":"[\"PAD_NET\",\"c3\",\"2\",\"e1\"]"}||{"padNet":"MID"}|
+{"type":"PAD_NET","ticket":43,"id":"[\"PAD_NET\",\"c3\",\"4\",\"e2\"]"}||{"padNet":"MID"}|
+{"type":"PAD_NET","ticket":44,"id":"[\"PAD_NET\",\"c3\",\"5\",\"e3\"]"}||{"padNet":""}|
+{"type":"LINE","ticket":45,"id":"t1"}||{"netName":"SIG","layerId":1,"startX":530,"startY":500,"endX":800,"endY":500,"width":10}|
+{"type":"CARC","ticket":46,"id":"t2"}||{"netName":"SIG","layerId":15,"startX":800,"startY":500,"endX":900,"endY":600,"angle":90,"width":10}|
+{"type":"VIA","ticket":47,"id":"v1"}||{"netName":"SIG","ruleName":"","centerX":800,"centerY":500,"holeDiameter":12,"viaDiameter":24,"viaType":"NORMAL","topSolderExpansion":null,"bottomSolderExpansion":null}|
+{"type":"POUR","ticket":48,"id":"z1"}||{"netName":"GND","layerId":2,"width":10,"name":"GND","order":1,"path":[[20,20,"L",1980,20,1980,980,20,980,20,20]],"pourType":"SOLID","keepIsland":false}|
+{"type":"STRING","ticket":49,"id":"s1"}||{"layerId":3,"x":100,"y":900,"text":"Waffle","fontFamily":"default","fontSize":45,"strokeWidth":6,"origin":7,"angle":0,"mirror":false}|

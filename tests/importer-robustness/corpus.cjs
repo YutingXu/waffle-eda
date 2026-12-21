@@ -7,7 +7,7 @@ const pidp = altium + "PiDP11IOExpander.";
 const formats = [
   "altium-schdoc", "altium-pcbdoc", "altium-schlib", "altium-pcblib", "altium-project",
   "kicad-board", "kicad-sheet", "kicad-project", "kicad-symbol", "kicad-footprint",
-  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch",
+  "eagle-board", "eagle-sheet", "easyeda-board", "easyeda-sheet", "easyeda-pro", "easyeda-epcb", "easyeda-esch", "easyeda-log-board", "easyeda-log-sheet",
   "ipc2581", "gerber", "excellon", "step", "step-reference", "odb"
 ];
 const modes = ["original", "variation", "truncated", "missing"];
@@ -100,6 +100,8 @@ const singles = {
   "kicad-sheet": ["import/root.kicad_sch", '"10k"', '"@@k"'],
   "kicad-symbol": ["kicad/Lab_Amp.kicad_sym", "Hand-made dual op-amp for tests", "Bench amplifier @@"],
   "kicad-footprint": ["kicad/Lab_Package.pretty/R_0603_Test.kicad_mod", "(offset (xyz 0 0 0))", "(offset (xyz @@ 0 0))"],
+  "easyeda-log-board": ["import/eprj3/pcb/Main board.epcb2", '"SIG"', '"SIG@@"'],
+  "easyeda-log-sheet": ["import/eprj3/sch/Main/Input.esch2", '"4k7"', '"@@k"'],
   "eagle-board": ["import/demo-eagle.brd", 'name="SIG"', 'name="Signal @@"'],
   "eagle-sheet": ["import/demo-eagle.sch", 'value="10k"', 'value="@@k"']
 };
