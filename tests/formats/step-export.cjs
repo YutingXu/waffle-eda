@@ -42,6 +42,14 @@ const byType=(E,t)=>[...E.values()].filter(e=>e.type===t);
 
 // ---- Sample board --------------------------------------------------------------
 const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb");
+{
+  const first={...pcb,id:"first",name:pcb.id};
+  const multiple={...project,documents:[first,pcb]};
+  assert.equal(S.model(multiple).name,first.name);
+  assert.equal(S.model(multiple,pcb.id).name,pcb.name);
+  assert.equal(S.model(multiple,pcb.name.toUpperCase()).name,pcb.name);
+  assert.throws(()=>S.model(multiple,"missing"),/Choose a PCB/);
+}
 
 // Overlapping explicit holes, a pinched boundary, and line-cut islands in
 // surface artwork must keep the same filled area in the mesh and STEP.
@@ -304,7 +312,7 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
     const hole=holeSameWinding?sq(4,4,6,6):sq(4,4,6,6).reverse();
     const pours=[WafflePCBPours.region([sq(0,0,10,10),hole],"Top","GND")];
     const doc={...pcb,items:[],pcbDrawing:{pours}};
-    const m=S.model(project,doc,{copper:true,components:false,fab:{pourFill:"stored"}});
+    const m=S.model({...project,documents:[doc]},doc,{copper:true,components:false,fab:{pourFill:"stored"}});
     const top=m.layers.find(l=>l.name==="Top copper");
     assert.ok(top,"top copper layer");
     assert.equal(top.prisms.length,1,"one solid for the region (hole same winding: "+holeSameWinding+")");

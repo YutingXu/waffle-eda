@@ -9,7 +9,7 @@ const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
 require("../../app/packages/history-diff-merge/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");
-require("../../app/extensions/manifests.js");require("../../app/shell/project-io-staging/external-tools.js");
+require("../../app/extensions/manifests.js");require("../../app/shell/project-io-staging/external-tools.js");require("../../app/kernel/runtime/project-session.js");
 const {realmWorker}=require("./extension-realm.js");
 const X=WaffleExtensions;
 const pkg=(manifest,main)=>({"waffle-extension.json":JSON.stringify({version:"1.0.0",apiVersion:1,main:"main.js",name:manifest.id,...manifest}),"main.js":main});
@@ -36,6 +36,111 @@ const sheet=()=>project.documents.find(d=>d.id===current);
 const parts=()=>sheet().items.filter(i=>i.kind==="part");
 
 const done=(async()=>{
+  // Keep v1 requests tied to the project that started them, even when every ID matches.
+  {
+    const a = WaffleParts.example(), b = Waffle.clone(a), board = a.documents.find(d => d.kind === "pcb");
+    assert.equal(WaffleAPI.headless(a).api.documents.active().id, board.id);
+    assert.throws(() => WaffleAPI.headless(a, {documentId: board.name}), /Unknown document/);
+    let live = a, active = board.id, rev = 0, epoch = 1, resume, complete = false;
+    const delayed = () => new Promise(resolve => { resume = resolve; });
+    const folder = {completeFor: () => complete, requireClosure({purpose}) {
+      assert.equal(purpose, "extension");
+      return delayed();
+    }};
+    let session = folder;
+    const permissions = {"read:project": true, "write:edits": true};
+    const binding = {
+      project: () => live, folderProject: () => session, documentId: () => active, revision: () => rev, projectEpoch: () => epoch,
+      capture: o => WaffleProjectSession.capture(binding, o),
+      edit: () => assert.fail("stale work reached the editor")
+    };
+    const core = WaffleAPI.create(binding, {
+      extension: {id: "test.binding", permissions}, approve: delayed
+    });
+    const {api} = core;
+    let pending = api.project.info();
+    resume();
+    assert.equal((await pending).name, a.name);
+    pending = api.project.info();
+    permissions["read:project"] = false;
+    resume();
+    await assert.rejects(pending, /read:project/);
+    permissions["read:project"] = true;
+    for (const change of [
+      () => { live = b; }, () => { session = {...folder}; },
+      () => { active = a.documents.find(d => d !== board).id; }, () => rev++, () => epoch++
+    ]) {
+      pending = core.call("project.info", [], false);
+      change();
+      resume();
+      await assert.rejects(pending, /changed|stale/);
+      live = a; session = folder; active = board.id;
+    }
+    pending = core.call("project.info", [], false);
+    resume();
+    await Promise.resolve(); // The handler ran. Its result is still queued for delivery.
+    live = b;
+    await assert.rejects(pending, /changed/);
+    live = a;
+    const rename = () => api.transaction("Rename", tx => tx.setDocument(board.id, {name:"New board"}));
+    pending = rename();
+    live = b;
+    resume();
+    assert.equal((await pending).stale, true);
+    live = a;
+    complete = true;
+    pending = api.transaction("Async rename", async tx => {
+      tx.setDocument(board.id, {name:"Stale"});
+      await delayed();
+    });
+    live = b;
+    resume();
+    assert.equal((await pending).stale, true, "replacement while the transaction callback awaited");
+    live = a;
+    assert.throws(() => api.transaction(() => { throw Error("abort"); }), /abort/);
+    await assert.rejects(api.transaction(async () => { throw Error("abort"); }), /abort/);
+    pending = rename();
+    epoch++;
+    resume(true);
+    assert.equal((await pending).stale, true, "the active session changed while reviewing");
+    const otherDoc = a.documents.find(d => d !== board).id;
+    pending = api.transaction("Switched document", tx => {
+      active = otherDoc;
+      const {name} = api.documents.active();
+      active = board.id;
+      tx.setDocument(board.id, {name});
+    });
+    assert.equal(pending.stale, true);
+
+    const h = WaffleAPI.headless(Waffle.clone(a), {approve: delayed});
+    pending = h.api.transaction("Rename and select", tx => {
+      tx.setDocument(board.id, {name:"New board"});
+      tx.select([board.items[0].id]);
+    });
+    h.api.documents.activate(otherDoc);
+    resume(true);
+    assert.equal((await pending).applied, 1);
+    assert.deepEqual(h.api.selection.get(), [], "approval kept the other document's selection");
+    const lazy = globalThis.WaffleLazy, router = globalThis.WaffleAutorouter;
+    try {
+      globalThis.WaffleAutorouter = undefined;
+      globalThis.WaffleLazy = {need: delayed};
+      pending = api.route();
+      rev++;
+      globalThis.WaffleAutorouter = {routeBoard() { assert.fail("routed a new revision"); }};
+      resume();
+      assert.equal((await pending).stale, true);
+      globalThis.WaffleAutorouter = {routeBoard: () => ({}), apply(d) { d.name = "Routed board"; }};
+      pending = api.route();
+      rev++;
+      resume(true);
+      assert.equal((await pending).stale, true, "routing also expires during review");
+    } finally {
+      globalThis.WaffleLazy = lazy;
+      globalThis.WaffleAutorouter = router;
+    }
+  }
+
   // ------------------------------------------------------------ manifests
   const ok={id:"a.b",name:"N",version:"1.0.0",apiVersion:1,main:"main.js"};
   assert.ok(X.validateManifest({...ok,permissions:["ui:decorations","propose:edits"]},{"main.js":""}));
@@ -51,6 +156,31 @@ const done=(async()=>{
   assert.match(X.describePermission("run:external"),/choose/);
 
   X.attach(host,{createWorker:realmWorker,consent,heartbeatMs:100,cpu:{window:10,budgetMs:2000,silenceMs:8000}});
+  // A worker callback can await another host call before sending its operations.
+  await X.install(pkg({id:"test.binding",activationEvents:["onCommand:binding.rename"],permissions:["ui:command","write:edits","read:project"]},
+    `exports.activate = api => api.commands.register("binding.rename", back => api.transaction("Async rename", async tx => {
+      await api.selection.set([]);
+      const name = back ? (await api.project.info()).name : "Stale";
+      if (back) await api.selection.set([]);
+      tx.setDocument(${JSON.stringify(current)}, {name});
+    }));`));
+  const original = project, select = host.select;
+  const other = Waffle.clone(original);
+  host.select = () => { project = project === original ? other : original; };
+  try {
+    assert.equal((await X.execute("binding.rename")).stale, true);
+    assert.notEqual(project, original);
+    assert.deepEqual(project, original);
+    project = original;
+    other.name = "Other project";
+    assert.equal((await X.execute("binding.rename", true)).stale, true, "switching back cannot commit another project's data");
+    assert.equal(project, original);
+    assert.notEqual(sheet().name, other.name);
+  } finally {
+    project = original;
+    host.select = select;
+    await X.uninstall("test.binding");
+  }
   const R1=parts()[0],D1=R1.def;
 
   // ------------------------------------------------- pin.fn in the netlist

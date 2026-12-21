@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-for (const m of ["model","calculators","review-comments","collab-crdt","widget-catalogue","sheet-widgets","extension-widgets"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for (const m of ["model","project-session","calculators","review-comments","collab-crdt","widget-catalogue","sheet-widgets","extension-widgets"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const W=WaffleSheetWidgets,A=Waffle,C=WaffleCollabCRDT,copy=x=>JSON.parse(JSON.stringify(x));
 const d=A.sheet("schematic","Notes"),p=A.project();p.documents=[d];p.library=[];
 const make=(type,o)=>{const i=W.make(type,[2,4],o);d.items.push(i);return i;};
@@ -120,3 +120,23 @@ for (const type of ["todo", "link", "bode"]) {
   assert(shortDarkM.texts.some(t => t.text === "To-do list" && t.fill === "#e8ecf1"), "3-digit dark hex paper uses light ink");
 }
 console.log("sheet-widgets: built-ins, circuit isolation, stable list and property merges, snapshot rejoin, personal undo and deletion passed");
+
+// A cold flyout loads the widget runtime before it can invoke the insert command.
+require("../support/async-suite.cjs")(async()=>{
+  let provider, project=A.project("Notes");
+  const host={project:()=>project,doc:()=>project.documents[0],edit:fn=>fn(),setTool(){},select(){},canvas:()=>null};
+  const context={host,kind:"schematic",docId:host.doc().id,point:[2,4],selection:[]};
+  globalThis.WafflePalette={registerProvider:(_,entries)=>{provider=entries;}};
+  WaffleWidgetCatalogue.attach();
+  globalThis.WaffleLazy={need:async()=>{require("../../app/packages/widgets/sheet-widget-runtime.js");return WaffleSheetWidgetRuntime;}};
+  const insert=()=>provider(context).find(e=>e.key==="widget:todo").run({context});
+  for (const phase of ["runtime loading","insertion pending"]) {
+    const first=project, pending=insert();
+    project=copy(first);
+    await assert.rejects(pending,/sheet changed/,phase);
+    assert.equal(first.documents[0].items.length,0);
+    assert.equal(host.doc().items.length,0);
+  }
+  await insert();
+  assert.equal(host.doc().items[0].widget.type,"todo");
+});

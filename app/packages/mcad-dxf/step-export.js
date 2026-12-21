@@ -299,6 +299,14 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return mm > 0 && mm < 1000 ? mm : null;
   }
   const HEIGHT_KEYS = ["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"];
+  // The placed model (including its height) belongs to the original package.
+  // Keep variant values and parameters when switching to an alternate body.
+  function modelPart(project, doc, item, defs, variant) {
+    const variants = globalThis.WaffleVariants;
+    const altDef = variants?.modelDef(project, item, defs, variant);
+    const display = variants?.displayItem(project, doc, item, defs, variant) || item;
+    return {altDef, item: altDef && item.model3d ? Object.create(display, {model3d: {value: null}}) : display};
+  }
   function paramHeight(item, def) {
     const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
     for (const v of [item.height, item.model3d?.height, def?.height, fp?.height]) { const h = parseLength(v); if (h) return h; }
@@ -532,8 +540,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16) / 255) : null;
   }
   function boardFor(project, requested) {
-    const doc = requested && typeof requested === "object" ? requested : (project.documents || []).find(d => d.id === requested) || (requested == null ? (project.documents || []).find(d => d.kind === "pcb") : null);
-    if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to export.");
+    const doc = requested == null ? Waffle.boardSelection(project, {}).board : Waffle.findDocument(project, requested, "pcb");
+    if (!doc) throw Error("Choose a PCB layout to export.");
     return doc;
   }
   function checkedView(doc, view) {
@@ -696,7 +704,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     // Assembly variants: o.variant (id or name; null or "" for the base design; default the active
     // variant) decides which parts are fitted, unless the caller passes its own include hook.
-    if (typeof o.include !== "function" && globalThis.WaffleVariants) o.include = WaffleVariants.includer(project, o.variant);
+    if (typeof o.include !== "function" && globalThis.WaffleVariants) o.include = WaffleVariants.includer(project, o.variant, defs);
     if (o.components !== false) {
       if (doc.bodies3d?.length) importedBodies(doc.bodies3d, null, {id: doc.id, ref: "Board body", name: "Board body", def: doc.id});
       const rules=globalThis.WaffleRules;
@@ -707,10 +715,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         if (!fp) { note("Components without a footprint were omitted."); continue; }
         if (typeof o.include === "function" && !o.include(i, def)) continue;
         const side = i.layer === "Bottom" ? "Bottom" : "Top", theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];
-        const altDef = globalThis.WaffleVariants?.modelDef?.(project, i, defs, o.variant) || null;
+        const {altDef, item: dispItem} = modelPart(project, doc, i, defs, o.variant);
         const mDef = altDef || def;
         const altFp = altDef ? (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(altDef, i) : altDef.footprint) : null;
-        const dispItem = globalThis.WaffleVariants?.displayItem ? WaffleVariants.displayItem(project, doc, i, defs, o.variant) : i;
         const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?"), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side};
         const bodies = altDef ? altFp?.bodies3d : (i.bodies3d?.length ? i.bodies3d : fp.bodies3d);
         if (bodies?.length) {
@@ -719,8 +726,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           continue;
         }
         const defM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : (def.model3d || fp.model3d);
-        const ownM3 = altDef ? null : i.model3d;
-        const m3 = globalThis.Waffle.pcbMirror.modelOn(altDef ? null : i, def, defM3, defs);
+        const ownM3 = dispItem.model3d;
+        const m3 = globalThis.Waffle.pcbMirror.modelOn(dispItem, def, defM3, defs);
         let text = null, asset = null, decoded = null;
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
@@ -1612,9 +1619,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   const remembered = {};
   async function open(ctx) {
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");
-    let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
+    let doc = ctx.doc?.kind === "pcb" ? ctx.doc : Waffle.boardSelection(project, {}).board;
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     const o = {components: true, generated: true, copper: false, silk: false, vias: true, boardColor: "#0d5426", ...remembered};
     const rows = [], form = document.createElement("div"), title = () => "Export 3D model · " + doc.name;
     const check = (key, label, help) => {
@@ -1632,8 +1640,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     rows.push(K.propRow("Format", fmt, {help: "STEP for MCAD; glTF for viewers and renderers."}));
     const variantList = globalThis.WaffleVariants?.list(project) || [];
     if (variantList.length) {
-      const act = WaffleVariants.find(project, project.activeVariant);
-      o.variant = act ? act.id : "";
+      o.variant = WaffleVariants.current(project)?.id ?? "";
       rows.push(K.propRow("Variant", K.select([["", "Base design"], ...variantList.map(v => [v.id, v.name])], {value: o.variant, label: "Assembly variant", onChange: v => { o.variant = v; }}),
         {help: "Not-fitted parts are left out."}));
     }
@@ -1659,21 +1666,28 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     sync();
     // Export… makes the model in the worker; the dialog closes once the file is saved.
     async function exportModel(d, signal) {
+      const {variant, ...settings} = o, selected = doc;
+      const revision = WaffleProjectSession.authoredRevision(ctx);
+      const current = () => !signal.aborted && ctx.isCurrent?.() !== false && WaffleProjectSession.authoredRevision(ctx) === revision &&
+        selected === doc && project.documents.includes(selected);
+      if (!current()) return;
       d.update({status: "Generating…"});
       try {
-        Object.assign(remembered, o);
+        Object.assign(remembered, settings);
         const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
-        const {files, details} = await client.export(o.format === "glb" ? "glb" : "step", project,
-          {...o, documentId:doc.id, signal, provenance:globalThis.WaffleImportReports?.provenance()});
-        if (signal.aborted) return false;
+        if (!current()) return;
+        const {files, details} = await client.export(settings.format === "glb" ? "glb" : "step", project,
+          {...settings, variant, documentId:selected.id, signal, provenance:globalThis.WaffleImportReports?.provenance()});
+        if (!current()) return;
         const r = {...details, name:files[0].name, data:files[0].text ?? files[0].bytes};
         d.update({status: r.notes.length ? r.notes.join(" ") : ""});
         if (await ctx.exportFile(r.name, r.data)) {
+          if (!current()) return;
           ctx.info?.("Exported " + r.name + " · " + r.stats.parts + " component" + (r.stats.parts === 1 ? "" : "s") + " · " + (r.data.length / 1048576).toFixed(1) + " MB" +
             (r.notes.length ? " · " + r.notes.length + " note" + (r.notes.length === 1 ? "" : "s") + ": " + r.notes[0] : ""));
           return;
         }
-      } catch (e) { if (!signal.aborted) d.update({status: K.statusLine(e.message, {tone: "danger"})}); }
+      } catch (e) { if (!current()) return; d.update({status: K.statusLine(e.message, {tone: "danger"})}); }
       return false;
     }
     form.append(...rows);
@@ -1682,5 +1696,5 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
 
   return Object.freeze({VERSION, DEFAULTS, COLORS, model, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, buildAsync, resolveBodyGeometry, open, parse, parseBody, readModel, extentOf, triangulate,
-    loopArea, circleLoop, flattenLoop, packageHeight, paramHeight, parseLength, eulerPlacement});
+    loopArea, circleLoop, flattenLoop, modelPart, packageHeight, paramHeight, parseLength, eulerPlacement});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D);

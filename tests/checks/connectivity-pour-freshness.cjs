@@ -422,4 +422,85 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
   console.log("ok - the pours' contacts read again when their state comes to current with nothing edited; " + served + " answers equal a full sweep (" + kept + " the published result)");
 }
 
+// Kept islands on a board whose pours join copper: the contact-only islands are kept (the base) and the pours'
+// contacts laid over them while the pours are current. Seeded edits (moves of vias and tracks, which leave the
+// pours stale: the stale -> current -> stale alternation of every edit), refills, pour reshapes, net changes,
+// removal and addition, Repour All, undo, redo, the board's objects replaced whole, a rule module coming and going,
+// passes cut short. After every step each answer of three readers equals a full sweep, the base of the shared cache
+// equals a contact-only full sweep (the overlay never reaches it), and most passes are answered from kept islands
+// in both states.
+{
+  const L = WaffleConnectivityLive, DQ = globalThis.WaffleDesignQuery, lazy = globalThis.WaffleLazy, host0 = globalThis.WaffleNavHost, real = globalThis.WafflePolygonPour;
+  globalThis.WaffleLazy = {need: () => new Promise(() => {})};
+  const loaded = on => { if (on) globalThis.WaffleDesignQuery = DQ; else delete globalThis.WaffleDesignQuery; };
+  // (a full sweep without the pours' contacts: what the kept base must be)
+  const contactOnly = (doc, defs, options) => { globalThis.WafflePolygonPour = new Proxy({}, {get: (_, k) => k === "contactRegions" ? () => [] : real[k]}); try { return C.inspectFull(doc, defs, options); } finally { globalThis.WafflePolygonPour = real; } };
+  const steps = +(process.env.STEPS || 40), seeds = 3 + +(process.env.SEEDS || 0);
+  let answered = 0, overlaid = 0, states = {current: 0, other: 0};
+  const passes = {whole: 0, kept: 0, same: 0};
+  for (let seed = 1; seed <= seeds; seed++) {
+    let t = seed * 7919; const r = () => { t = t + 0x6D2B79F5 | 0; let x = Math.imul(t ^ t >>> 15, 1 | t); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }, pick = l => l[Math.floor(r() * l.length)];
+    const project = A.project("Kept pours " + seed), defs = new Map(), history = [], future = [];
+    let board = project.documents.find(d => d.kind === "pcb"), revision = 0;
+    U.reset(); P.live.reset(); P.live.setMode("manual");
+    const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, derive(f) { f(); }};
+    globalThis.WaffleNavHost = host;
+    board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
+    board.items = [P.make([[1, 1], [30, 1], [30, 30], [1, 30]], {id: "fill", net: "GND", layer: "Top", removeDeadCopper: false}),
+      P.make([[32, 1], [58, 1], [58, 38], [32, 38]], {id: "fill2", net: "VCC", layer: "Bottom", removeDeadCopper: r() < .5}),
+      P.make([[2, 32], [28, 32], [28, 38], [2, 38]], {id: "fill3", net: "GND", layer: "Bottom", removeDeadCopper: false})];
+    const NETS = ["GND", "GND", "GND", "VCC", "VCC", "SIG", ""];
+    board.items.push(via("ga", 7, 7, "GND"), via("gb", 12, 7, "GND"), via("gc", 20, 20, "GND"), via("va", 40, 10, "VCC"), via("vb", 50, 30, "VCC"), via("gd", 10, 35, "GND"));
+    for (let k = 0; k < 18; k++) board.items.push(via("v" + k, 2 + r() * 56, 2 + r() * 36, pick(NETS)));
+    for (let k = 0; k < 8; k++) { const x = 2 + r() * 50, y = 2 + r() * 34; board.items.push({id: "t" + k, kind: "track", net: pick(NETS), layer: pick(["Top", "Bottom"]), width: .3, points: [[x, y], [x + 2 + r() * 8, y + (r() - .5) * 5]]}); }
+    R.edit(project, book => { const base = clearance(book); base.priority = 2; book.list.push({...base, id: "tag", name: "Tagged", priority: 1, gap: .3, scope: Q.selector("tag", "Wide"), scope2: Q.selector("all")}); });
+    S.edit(project, store => { store.tags.push({name: "Wide"}); store.signals.push({id: "w", name: "W", kind: "single", tags: ["Wide"], legs: [{nets: ["OTHER"]}]}); });
+    P.live.attach(host);
+    loaded(true); P.apply(board, defs, {project}); U.record(project);
+    assert.ok(board.pcbDrawing.pours.some(x => x.links?.length > 1), "a pour joins copper");
+    const edit = change => { const before = U.mark(project); U.duringEdit(change); U.checkpoint(history, future, before, "edit"); U.record(project); revision++; };
+    const refill = () => { const was = !!globalThis.WaffleDesignQuery; loaded(true); const stale = P.inspectCopper(board, defs, {project}).stale.slice(); if (stale.length) edit(() => P.apply(board, defs, {project, only: stale, derived: true})); loaded(was); };
+    const pours = () => board.items.filter(i => i.kind === "polygon");
+    const ops = [
+      ["move via", () => { const v = pick(board.items.filter(i => i.kind === "via")); edit(() => { v.x = Math.min(58, Math.max(2, v.x + (r() - .5) * 8)); v.y = Math.min(38, Math.max(2, v.y + (r() - .5) * 6)); }); }],
+      ["move track", () => { const x = pick(board.items.filter(i => i.kind === "track")); const dx = (r() - .5) * 6; edit(() => { x.points = x.points.map(q => [q[0] + dx, q[1]]); }); }],
+      ["via net", () => { const v = pick(board.items.filter(i => i.kind === "via")); edit(() => { v.net = pick(NETS); }); }],
+      ["refill", refill], ["refill", refill], ["refill", refill],
+      ["pour reshape", () => { const p = pick(pours()); const x0 = 1 + r() * 20, y0 = 1 + r() * 20; edit(() => { p.points = [[x0, y0], [x0 + 10 + r() * 30, y0], [x0 + 10 + r() * 30, y0 + 8 + r() * 15], [x0, y0 + 8 + r() * 15]]; }); if (r() < .7) refill(); }],
+      ["pour net", () => { const p = pick(pours()); edit(() => { p.net = pick(["GND", "VCC", "SIG"]); }); if (r() < .7) refill(); }],
+      ["pour removed", () => { const p = pours().length > 1 ? pick(pours()) : null; if (!p) return; edit(() => { board.items.splice(board.items.indexOf(p), 1); }); if (r() < .7) refill(); }],
+      ["pour added", () => { const x0 = 2 + r() * 40, y0 = 2 + r() * 25; const p = P.make([[x0, y0], [x0 + 6 + r() * 12, y0], [x0 + 6 + r() * 12, y0 + 5 + r() * 8], [x0, y0 + 5 + r() * 8]], {id: "p" + Math.floor(r() * 1e9), net: pick(["GND", "VCC"]), layer: pick(["Top", "Bottom"]), removeDeadCopper: false}); edit(() => { board.items.push(p); }); if (r() < .7) refill(); }],
+      ["repour all", () => { const was = !!globalThis.WaffleDesignQuery; loaded(true); edit(() => P.apply(board, defs, {project})); loaded(was); }],
+      ["undo", () => { if (U.jump(history, future, U.mark(project), -1)) { U.touch(project); revision++; board = project.documents.find(d => d.kind === "pcb"); } }],
+      ["redo", () => { if (U.jump(history, future, U.mark(project), 1)) { U.touch(project); revision++; board = project.documents.find(d => d.kind === "pcb"); } }],
+      ["objects replaced whole", () => { board.items = board.items.map(i => i.kind === "via" && r() < .3 ? {...i, x: Math.min(58, i.x + .5)} : i); }],
+      ["module", () => loaded(!globalThis.WaffleDesignQuery)],
+      ["cut short", () => { const w = L.stages(board, defs, U, undefined, {project}); for (let k = Math.floor(r() * 4); k > 0; k--) if (w.next().done) break; w.return(); }]
+    ];
+    const own = new WeakMap();
+    try {
+      for (let step = 0; step < steps; step++) {
+        const [name, op] = pick(ops);
+        op();
+        const where = "seed " + seed + " step " + step + " (" + name + ")", full = C.inspectFull(board, defs, {project});
+        for (const cache of [undefined, undefined, own]) {
+          const w = L.stages(board, defs, U, cache, {project}); let s = w.next(); while (!s.done) s = w.next();
+          assert.deepEqual(semantic(s.value), semantic(full), where + ": the answer equals a full sweep");
+          answered++;
+        }
+        const k = L.kept(board);
+        if (k?.base) assert.deepEqual(semantic(k.base), semantic(contactOnly(board, defs, {project})), where + ": the kept base equals a contact-only full sweep");
+        if (k?.base && k.result !== k.base) overlaid++;
+        states[P.inspectCopper(board, defs, {project}).state === "current" ? "current" : "other"]++;
+      }
+      for (const cache of [board, null]) { const k = cache && L.kept(board); if (k) for (const x of Object.keys(passes)) passes[x] += k.passes[x] || 0; }
+    } finally { P.live.reset(); U.reset(); }
+  }
+  globalThis.WaffleLazy = lazy; globalThis.WaffleNavHost = host0; loaded(true);
+  assert.ok(states.current > 10 && states.other > 10, "both pour states: " + JSON.stringify(states));
+  assert.ok(passes.kept + passes.same > passes.whole, "passes answered from kept islands: " + JSON.stringify(passes));
+  assert.ok(overlaid > 10, "results with the pours' contacts laid over the kept islands: " + overlaid);
+  console.log("ok - kept islands under the pours' contacts: " + answered + " answers equal a full sweep, the base a contact-only sweep (" + JSON.stringify(states) + " steps, " + overlaid + " overlaid, passes " + JSON.stringify(passes) + ")");
+}
+
 console.log("PASS pour connectivity through rule, signal, room membership and hierarchy edits, undo and redo");

@@ -1,9 +1,9 @@
 "use strict";
 // EasyEDA import (app/packages/import-export-eagle-easyeda/import-easyeda.js): Standard JSON schematics and boards, and the
-// Professional line format inside an .epro ZIP. Fixtures in tests/fixtures/import are
+// Professional line format inside an .epro ZIP, and the V3 record log. Fixtures in tests/fixtures/import are
 // synthetic documents written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-easyeda", "net-intent", "signals", "rules", "import-link"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-easyeda-log", "import-easyeda", "net-intent", "signals", "rules", "import-link", "hierarchy", "zip"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const bytes = n => new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/import", n)));
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
@@ -132,6 +132,68 @@ const pinAt = (doc, defs, ref, n, kind) => {
   assert.deepEqual([c.byPin.get(id + "/1"), c.byPin.get(id + "/2")], ["SIG", "GND"]);
   console.log("PASS EasyEDA Pro archive: ZIP, board outline, footprints from the project library, pads, nets, pours, symbols and wires");
 }
+// ------------------------------------------------------------------ Pro V3 and V4: .eprj3 folders and .epro2 archives
+{
+  const names = ["sch/Main/Amplifier.esch2", "sch/Main/Input.esch2", "pcb/Main board.epcb2"];
+  const folder = names.map(n => ({name: path.basename(n), bytes: bytes("eprj3/" + n)}));
+  const archive = (...extra) => WaffleZip.create([{name: "project2.json", data: enc.encode("{}")},
+    {name: "Demo.epru", data: enc.encode(folder.map(f => I.utf8(f.bytes)).join("") + extra.join(""))}], {date: new Date(2000, 0, 1)});
+  const read = files => {
+    const rs = I.readSet(files), documents = rs.flatMap(r => r.documents), library = rs.flatMap(r => r.library || []);
+    valid({documents, library});
+    const defs = new Map(library.map(d => [d.id, d])), p = A.project("EasyEDA"); p.documents = documents; p.library = library;
+    return {documents, defs, nets: WaffleHierarchy.compile(p).nets, doc: name => documents.find(d => d.name === name)};
+  };
+  const index = {name: "Demo.eprj3", bytes: bytes("eprj3/Demo.eprj3")};
+  for (const [label, files] of [["folder", [index, ...folder]], ["archive", [{name: "Demo.epro2", bytes: archive()}]]]) {
+    const {documents, defs, nets, doc} = read(files), input = doc("Input"), amplifier = doc("Amplifier"), board = documents.find(d => d.kind === "pcb");
+    assert.equal(documents.length, 3, label + ": a deleted sheet stays out");
+    if (label === "archive") assert.deepEqual(documents.map(d => d.name), ["Main board", "Input", "Amplifier"], "sheets follow the project's order");
+    // The last edit of a record wins, by ticket and then client; a deleted record is gone.
+    assert.deepEqual(input.items.filter(i => i.kind === "label").map(i => [i.text, i.x, i.y]), [["Input stage", 25.4, 25.4]]);
+    // Sheet Y points down, or up where the record says so.
+    assert.ok(nearP(pinAt(input, defs, "R1", "1", "schematic").at, [20.32, 50.8]) && nearP(pinAt(input, defs, "R1", "2", "schematic").at, [30.48, 50.8]));
+    assert.ok(nearP(pinAt(input, defs, "R2", "2", "schematic").at, [50.8, 71.12]), "a rotated part whose record points up");
+    // A value that names the device shows its name, not its id.
+    assert.deepEqual(input.items.filter(i => i.kind === "part").map(i => [i.ref, i.value]), [["R1", "RC0603"], ["R2", "4k7"]]);
+    assert.ok(input.items.some(i => i.kind === "offsheet" && i.text === "OUT") && input.items.some(i => i.kind === "power" && i.text === "GND"));
+    // Parts of one symbol are named by opaque ids; a pin type is the "Pin Type" attribute.
+    assert.deepEqual(amplifier.items.filter(i => i.kind === "part").map(i => [i.ref, i.unit]), [["U1", 1], ["U1", 2]]);
+    const amp = defs.get(amplifier.items.find(i => i.kind === "part").def).symbol;
+    assert.deepEqual(amp.pins.map(q => [q.number, q.part, q.electrical]), [["1", 1, 0], ["2", 1, 2], ["4", 2, 0], ["5", 2, 2]]);
+    assert.deepEqual(defs.get(amplifier.items.find(i => i.kind === "part").def).schDrawing.pins.map(t => [t.part, t.number, t.name]),
+      [[1, "1", "IN1"], [1, "2", "OUT1"], [2, "4", "IN2"], [2, "5", "OUT2"]], "each part shows its own pin text");
+    const resistor = defs.get(input.items.find(i => i.ref === "R1").def);
+    assert.deepEqual(resistor.schDrawing.pins.map(t => [t.number, t.name]), [["1", ""], ["2", ""]], "a name EasyEDA hides stays hidden");
+    assert.deepEqual(resistor.symbol.pins.map(q => [q.name, q.hideName, q.orientation, q.length]), [["A", true, "left", 2.54], ["B", true, "right", 2.54]]);
+    assert.ok(amp.shapes.some(s => s.kind === "circle" && s.part === 1 && near(s.r, .381)), "a round ellipse (a pin-1 dot) is a circle");
+    assert.ok(amp.shapes.some(s => s.part === 1 && s.points?.length > 3 && s.points.some(q => nearP(q, [1.27, 1.27], .01))), "a symbol arc passes through its middle point");
+    // The short symbol joins SIG and OUT, which the port carries to the other sheet.
+    const net = pin => nets.find(n => n.pins.some(q => q.ref + "." + q.pin.number === pin))?.pins.map(q => q.ref + "." + q.pin.number).sort();
+    assert.deepEqual(net("U1.1"), ["R1.2", "R2.2", "U1.1"]);
+    assert.deepEqual(net("U1.2"), ["U1.2", "U1.4"]);
+    // The board: outline (the 3D shell is not one), layers, a bottom part, plated and unplated holes, pad nets.
+    const box = A.bounds(board.outline);
+    assert.ok(nearP(box.slice(0, 2), [0, -25.4]) && nearP(box.slice(2), [50.8, 0]));
+    const part = ref => board.items.find(i => i.ref === ref);
+    assert.deepEqual([part("R1").pinNets, part("R2").pinNets, part("R2").layer], [{1: "GND", 2: "SIG"}, {1: "SIG", 2: "OUT"}, "Bottom"]);
+    assert.ok(nearP(pinAt(board, defs, "R1", "2", "pcb").at, [13.462, -12.7]));
+    assert.deepEqual(defs.get(part("U1").def).footprint.pads.map(q => [q.number, !!q.drill, q.plated !== false]), [["1", true, true], ["2", true, true], ["4", true, true], ["5", true, true], ["", true, false]]);
+    assert.deepEqual(defs.get(part("R1").def).footprint.pads.map(q => q.drill), [0, 0], "a zero-size hole is no hole");
+    const tracks = board.items.filter(i => i.kind === "track");
+    assert.deepEqual(tracks.map(i => i.layer), ["Top", "Inner 1"]);
+    assert.ok(nearP(tracks[1].points.at(-1), [22.86, -15.24]), "the centre arc ends where the record says");
+    assert.ok(board.items.some(i => i.kind === "polygon" && i.layer === "Bottom" && i.net === "GND"));
+  }
+  // The names and content that say what to do, damage, and a log with nothing to place.
+  assert.throws(() => I.readSet([index]), /\.eprj3 together with the \.esch2 and \.epcb2/);
+  const damaged = I.readSet([{name: "Demo.epro2", bytes: archive('{"type":"LINE","id":"x"}||{"broken\n', "no record\n", '{"type":"constructor","id":"y"}||{}|\n')}])[0];
+  assert.equal(damaged.documents.length, 3);
+  assert.ok(damaged.notes.some(n => /Damaged EasyEDA records/.test(n)));
+  const panel = '{"type":"DOCHEAD"}||{"docType":"PANEL","client":"a","uuid":"p"}|\n{"type":"META","id":"META","ticket":1}||{"title":"Panel"}|\n';
+  assert.throws(() => I.readSet([{name: "Panel.epro2", bytes: WaffleZip.create([{name: "Panel.epru", data: enc.encode(panel)}], {date: new Date(2000, 0, 1)})}]), /No supported documents/);
+  console.log("PASS EasyEDA Pro V3 and V4: .eprj3 folder and .epro2 archive, edit replay, axes, parts, ports, short symbols, pads and layers");
+}
 // A malformed track must not shift the coordinate pairing of the remaining tokens.
 {
   const input = {head: {docType: "3"}, shape: [
@@ -235,13 +297,14 @@ const pinAt = (doc, defs, ref, n, kind) => {
   const pad = pro("pad.epcb", [["DOCTYPE", "PCB", "1.1"], ["PAD", "p1", 0, "SIG", 1, "1", 0, 0, "bad", null, ["RECT", 20, 20]]]);
   assert.deepEqual(pad.documents[0].items.filter(i => i.kind === "pad").map(p => [p.net, p.angle, p.w]), [["SIG", 0, .508]]);
   assert.ok(minorNote(pad) && !skippedNote(pad));
-  // A Standard symbol pin whose name label has a malformed position keeps its connection point.
+  // A Standard symbol pin whose name label has a malformed position keeps its connection point and its text.
   const pin = (n, label) => "P~show~0~" + n + "~" + (370 + 10 * n) + "~300~180~g" + n + "~0^^" + (370 + 10 * n) + "~300^^M " + (370 + 10 * n) + " 300 h 10~#880000^^" + label + "~300~0~P" + n + "~start~~~#0000FF^^1~380~300~0~" + n + "~end~~~#0000FF";
   const sheet = std("sym.json", {head: {docType: "1"}, shape: ["LIB~400~300~package`R0603`pre`R?`~bad~0~gge1~0#@$T~P~395~285~0~#000080~Arial~~~~~comment~R1~1~start~gge2~0#@$" + pin(1, "1~bad") + "#@$" + pin(2, "1~395")]});
   const sym = sheet.documents[0].items.find(i => i.kind === "part");
-  const symbol = sheet.library.find(d => d.id === sym.def).symbol;
+  const {symbol, schDrawing} = sheet.library.find(d => d.id === sym.def);
   assert.deepEqual(symbol.pins.map(p => [p.number, p.x, p.y]), [["1", -5.08, 0], ["2", -2.54, 0]]);
-  assert.deepEqual(symbol.shapes.filter(s => s.kind === "text").map(s => s.text), ["P2"]);
+  assert.deepEqual(schDrawing.pins.map(t => [t.number, t.name]), [["1", "P1"], ["2", "P2"]]);
+  assert.ok(!symbol.shapes.some(s => s.kind === "text"), "pin text is stored once, as pin text");
   assert.ok(minorNote(sheet) && !skippedNote(sheet));
   // A slotted pad with malformed slot points keeps its slotLength and reports a minor note instead of dropping.
   const badSlot = std("slot.json", {head: {docType: "3"}, shape: [

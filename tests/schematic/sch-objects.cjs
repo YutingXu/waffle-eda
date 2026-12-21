@@ -5,7 +5,7 @@
 // (model.js connectivity and validation hooks).
 const assert = require("node:assert/strict");
 const {load, defsOf: defsFor} = require("./support/helpers.cjs");
-load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic", "sch-place"]);
+load(["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 function blank(name = "SCH") {const p = A.project(name, WaffleParts.catalogue); return {p, sch:p.documents[0], pcb:p.documents[1]};}

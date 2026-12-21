@@ -1022,7 +1022,7 @@ globalThis.WafflePrint = (() => {
       // projections. The first sorted board retains the standard attachment names.
       boards.forEach((board,index)=>{
         const suffix=index ? "-"+(index+1)+"-"+fileName(project.documents.find(d=>d.id===board)).slice(0,-4) : "";
-        const bom=B.report(project,{titleBlock:false,variant:o.variant,board});
+        const bom=B.report(project,{titleBlock:false,variant:o.variant,board,forBoard:o.forBoard===true});
         pdf.attach({name:"bom"+suffix+".csv",mime:"text/csv",bytes:encode(B.csv(bom))});
         pdf.attach({name:"netlist"+suffix+".txt",mime:"text/plain",bytes:encode(N.compile(project,{board}).text)});
       });
@@ -1063,6 +1063,12 @@ globalThis.WafflePrint = (() => {
     const only = printReads(folder, o);
     if (only ? only.every(id => folder.ownerReady(id)) : folder.completeFor("print")) return;
     await folder.requireClosure({purpose:"print", signal:o.signal, ...(only && {only})});
+  }
+  // The shared schematic renderer must not keep export parameters during
+  // asynchronous encoding, or reinstall a detached copy after a tab switch.
+  function restoreSchematic(fallback) {
+    const host = globalThis.WaffleNavHost;
+    SCH()?.setProject?.(host?.project ? host.project() : fallback);
   }
   async function withPreparedDocument(project, options, providers, run) {
     const o = settle(options), original = project;
@@ -1167,7 +1173,7 @@ globalThis.WafflePrint = (() => {
       }
       checkCancel();
       try { return await run(project, o); }
-      finally { SCH()?.setProject?.(globalThis.WaffleNavHost?.project?.() || original); }
+      finally { restoreSchematic(original); }
     } finally { try { await assets?.release?.(); } finally { await lease?.release?.(); } }
   }
   const prepareDocument=(project, options, providers, consume)=>
@@ -1199,13 +1205,10 @@ globalThis.WafflePrint = (() => {
     return null;
   }
 
-  async function renderSlideCanvas(project, job, o, options) {
+  function paintSlide(project, job, o, options, target) {
     const doc = project.documents.find(d => d.id === job.documentId);
     if (!doc) throw Error("A presentation document is no longer available.");
     if (!globalThis.WaffleCanvas) throw Error("Rendering slides needs the editor renderer (canvas.js).");
-    const docEl = globalThis.document;
-    const target = docEl?.createElement?.("canvas");
-    if (!target || typeof target.toBlob !== "function") throw Error("Rendering slides requires a browser canvas.");
     const aspect43 = job.aspect === "4:3";
     const clampDim = v => Math.max(64, Math.min(3840, Math.round(v)));
     const W = Number.isFinite(options.width) && options.width > 0 ? clampDim(options.width) : 1920;
@@ -1224,9 +1227,9 @@ globalThis.WafflePrint = (() => {
     const calculations = globalThis.WaffleCalculationRecords?.forOutput(project, o.snapshotId ?? o.revision, o.calculationRecords);
     const ctx = {project, doc, defs, o, models: new Map(), geometry: new Map(), calculations, note};
     const S = SCH();
-    const sub = docEl.createElement("canvas");
-    sub.width = rw; sub.height = rh;
+    const sub = globalThis.document.createElement("canvas");
     try {
+      sub.width = rw; sub.height = rh;
       S?.setProject?.({...project, parameters: parametersFor(project, o.parameters, o.date)});
       const ratio = Math.min(4, Math.max(1, globalThis.devicePixelRatio || 1));
       const surface = {
@@ -1320,13 +1323,21 @@ globalThis.WafflePrint = (() => {
           if (extracted) tables.push(extracted);
         }
       }
+      return {width: W, height: H, warnings, recordLinks, tables};
+    } finally {
+      sub.width = sub.height = 1;
+      restoreSchematic(project);
+    }
+  }
+  async function renderSlideCanvas(project, job, o, options) {
+    const target = globalThis.document?.createElement?.("canvas");
+    if (!target || typeof target.toBlob !== "function") throw Error("Rendering slides requires a browser canvas.");
+    try {
+      const slide = paintSlide(project, job, o, options, target);
       const blob = await new Promise((resolve, reject) =>
         target.toBlob(b => b ? resolve(b) : reject(Error("The slide image could not be encoded.")), "image/png"));
-      const png = new Uint8Array(await blob.arrayBuffer());
-      return {width: W, height: H, png, warnings, recordLinks, tables};
+      return {...slide, png: new Uint8Array(await blob.arrayBuffer())};
     } finally {
-      S?.setProject?.(project);
-      sub.width = sub.height = 1;
       target.width = target.height = 1;
     }
   }
@@ -1382,7 +1393,7 @@ globalThis.WafflePrint = (() => {
           pages.push(page);
         }
       }
-    } finally { S?.setProject?.(project); }
+    } finally { restoreSchematic(project); }
     if (!pages.length) throw Error(notes[0] || "Nothing to print.");
     const destination = (k,m) => ({page:k,x:Math.max(0,m.at[0]-72),y:Math.max(0,m.at[1]-72)});
     const endpointKey = (doc,id,entry) => JSON.stringify([doc,id,entry ?? null]);
@@ -1486,6 +1497,7 @@ globalThis.WafflePrint = (() => {
   function unmount() { document.getElementById("atrium-print-root")?.remove(); }
   async function print(project, options, name, providers={}) {
     const result=await prepareDocument(project,{...options,attachments:false,includeProject:false,projectArchive:undefined},providers,r=>r);
+    if (options?.signal?.aborted || options?.isCurrent?.() === false) return false;
     return output(result, name || fileName(project));
   }
   // The one print path: every print (documents here, reports in print-report.js) ends in it.
@@ -1572,10 +1584,11 @@ globalThis.WafflePrint = (() => {
     const loaded = id => project.documents.find(doc => doc.id === id);
     if (!docs.length) { ctx.info?.("This project has no sheets or boards to print."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     const variants = globalThis.WaffleVariants?.list?.(project) || [];
     const initialVariant = how.variant !== undefined
       ? (how.variant ? globalThis.WaffleVariants?.find?.(project, how.variant)?.id ?? "" : "")
-      : (globalThis.WaffleVariants?.find?.(project, project.activeVariant)?.id ?? "");
+      : (globalThis.WaffleVariants?.current(project)?.id ?? "");
     const {variant: _savedVariant, ...saved} = remembered || {};
     void _savedVariant;
     const o = {...DEFAULTS, attachments:true, ...saved, properties: remembered?.properties ?? (remembered?.links ?? DEFAULTS.links), includeProject:false, documents: docs.map(d => d.id), parameters: {...(saved.parameters || {})}};
@@ -1629,6 +1642,7 @@ globalThis.WafflePrint = (() => {
         (globalThis.WaffleProjectArchiveUI || globalThis.WaffleLazy?.modules?.().includes("WaffleProjectArchiveUI"))) {
       providers.acquireSavedExportSnapshot=async args=>{
         const archive=globalThis.WaffleProjectArchiveUI || await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
+        if (args.signal?.aborted || ctx.isCurrent?.() === false) return null;
         return (archive.chooseSavedExportSnapshot || archive.acquireSavedExportSnapshot)({...args,host});
       };
     }
@@ -1655,9 +1669,10 @@ globalThis.WafflePrint = (() => {
       try { const {documents, variant, ...keep} = options(); void documents; void variant; localStorage.setItem("atrium.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
     }
     async function refresh() {
-      const ticket=++revision, selected=options();
+      if (!d.open || ctx.isCurrent?.() === false) return;
+      const ticket=revision, selected=options();
       preview=new AbortController();
-      const opened=preview;
+      const opened=preview, current=()=>!opened.signal.aborted && ticket===revision && d.open && ctx.isCurrent?.() !== false;
       let result, pages;
       const record=output=>{
         result=output;
@@ -1667,7 +1682,7 @@ globalThis.WafflePrint = (() => {
         if (folder) {
           d.update({status: "Reading the chosen documents…"});
           await readFor(folder,{...selected,attachments:false,signal:opened.signal});
-          if (opened.signal.aborted || !d.open) return;
+          if (!current()) return;
           showInfinite();
         }
         const media=docs.some(doc=>chosen.has(doc.id) && loaded(doc.id)?.items.some(item=>item.kind==="image" && item.asset || item.widget?.fallback?.assetRef));
@@ -1675,25 +1690,32 @@ globalThis.WafflePrint = (() => {
           pages=await prepareDocument(project,{...selected,includeProject:false,attachments:false,signal:opened.signal},providers,record);
         } else {
           await prepareNotebook(project,selected.documents,providers.resolveAsset);
-          if (opened.signal.aborted || !d.open) return;
+          if (!current()) return;
           pages=record(build(project,selected));
         }
       } catch (e) {
-        if (ticket===revision && d.open) { clearPages(); d.update({status: e.message || String(e)}); }
+        if (current()) { clearPages(); d.update({status: e.message || String(e)}); }
         return;
       }
-      if (ticket!==revision || !d.open) return;
+      if (!current()) return;
       paintPages(pages, p => p.svg, (p, n) => n + ". " + p.title);
       d.update({status: result.pages.length + " page" + (result.pages.length === 1 ? "" : "s") + " · " + result.links + " cross-reference links" +
         (result.notes.length ? " · " + result.notes.join(" ") : "")});
     }
     const actions = outputActions(how.mode, async (which, signal) => {
+      const ticket = revision;
+      const unchanged = host?.project?.() === project && WaffleProjectSession.capture(host, {revision:true});
+      const isCurrent = () => !signal.aborted && ticket === revision && ctx.isCurrent?.() !== false && (!unchanged || unchanged());
+      if (!isCurrent()) return "";
       if (which === "print") {
-        const done = await print(project,{...options(),signal},undefined,providers);
+        const done = await print(project,{...options(),signal,isCurrent},undefined,providers);
         return done === false ? "Printing cancelled." : "Sent to the printer.";
       }
       const bytes = await preparePDF(project, {...options(),signal},providers), name = fileName(project);
-      if (signal.aborted || !await ctx.exportFile(name, bytes)) return "";
+      if (!isCurrent()) return "";
+      const saved = await ctx.exportFile(name, bytes);
+      if (!isCurrent()) return "";
+      if (!saved) return "Export cancelled.";
       ctx.info?.("Exported " + name);
       return "Exported " + name + " · " + Math.round(bytes.length / 1024) + " KB";
     });

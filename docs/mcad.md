@@ -26,6 +26,10 @@ Everything lives in **File › Import**, **File › Export** and the **MCAD pane
 4. **File › Export › IDX response…** sends the answer back: each change marked accepted or rejected, with the reason you typed.
 5. Later Waffle edits go out with **File › Export › IDX changes…**. This exports only what changed since the baseline or the last change set (added, changed and deleted objects, each a new version of its IDX item).
 
+If you accept an IDX proposal for an object with unsent local edits, Waffle sends that object once more on the next changes export. Waffle tracks changes per object, so even overlapping moves can trigger a resend. This keeps a placement decision from hiding a local package or height change.
+
+Waffle compares the fitted package geometry as well as its name and height. Older baselines without this information can resend unchanged components once, on the first changes export.
+
 **Identity.** Waffle keeps IDX identifiers stable across round trips:
 
 - Waffle objects are numbered with their own ids (SystemScope `ATRIUM`).

@@ -182,9 +182,9 @@ annulus.drill = 1;
 
 const panel = WafflePanel.create(project, {rows:1, cols:2, alternate:"cols"});
 project.documents.push(panel);
-const {doc: flat, layout} = WafflePanel.flatten(project, panel);
+const flat = WafflePanel.stepInput(project, panel), layout = WafflePanel.layout(project, panel);
 assert.equal(layout.instances.length, 2);
-const repeatedMesh = S.mesh(sceneOf(project, flat)), copies = layout.instances.map(occurrence => occurrence.T([3,4]));
+const repeatedMesh = S.mesh(sceneOf(flat.project, flat.doc)), copies = layout.instances.map(occurrence => occurrence.T([3,4]));
 assert.notDeepEqual(copies[0], copies[1]);
 for (const center of copies) for (const side of ["Top", "Bottom"])
   assert.equal(covered(repeatedMesh.parts, side, center), false, "a rotated panel copy preserves each exterior bore");

@@ -126,6 +126,7 @@ globalThis.WaffleHDI = (() => {
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to set up HDI vias."); return null;}
     if (!VS()?.hdi) {ctx.info?.("The via stack module is not loaded."); return null;}
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     const defs = ctx.defs, keys = VS().keysOf(doc, null, defs), n = keys.length;
     let state = {...(H().cleanConfig(doc.hdi) || {version:1, top:0, bottom:0})};
     let writePairs = true, writeRules = true, d = null;
@@ -245,7 +246,7 @@ globalThis.WaffleHDI = (() => {
 
   // Design › HDI via setup… (registered with the editor host; lazy.js loads this file).
   function attach(host) {
-    host.registerAction("hdi-setup", () => open({project:host.project(), doc:host.doc(), defs:host.defs(), edit:host.edit, info:host.info, refresh:() => host.invalidate?.()}));
+    host.registerAction("hdi-setup", () => open({...WaffleProjectSession.command(host), refresh:() => host.invalidate?.()}));
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({open, apply, addRules, attach, PRESETS});

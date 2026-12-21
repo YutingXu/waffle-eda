@@ -171,7 +171,7 @@ globalThis.WaffleDRCView = (() => {
   // The board worker evaluates the rules, so the editor thread no longer loads drc-fixes.js to check.
   // Its other half offers the fixes (the Fix button of a Messages row, the hover card), so it is loaded
   // here, without holding up the check, once there is a finding to fix.
-  function offerFixes(list) {
+  function offerFixes(list = EMPTY) {
     const L = globalThis.WaffleLazy;
     if (!list.length || globalThis.WaffleDRCFixes || !hosted() || !L?.modules?.().includes("WaffleDRCFixes")) return;
     L.need("WaffleDRCFixes").catch(() => {});
@@ -306,20 +306,12 @@ globalThis.WaffleDRCView = (() => {
     const run = async () => {
       const modules = ["WaffleLivePourClient","WaffleRules",
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
-      if (modules.length) await WaffleLazy.need(modules);
+      if (modules.length) {
+        await WaffleLazy.need(modules);
+        if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
+      }
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
       const liveEnc = (operation === "batch" || operation === "report") && !d.mcad?.enclosure?.text ? globalThis.WaffleMCADStep?.current?.(d) : null;
-      if (liveEnc?.raw?.length && d.mcad?.enclosure) {
-        const stored = d.mcad.enclosure;
-        if (!stored.digest || !liveEnc.digest || stored.digest === liveEnc.digest) {
-          const off = Array.isArray(stored.offset) ? stored.offset.map(v => +v || 0) : [0, 0, 0];
-          const rz = Number.isFinite(+stored.rz) ? +stored.rz : 0;
-          const lOff = liveEnc.offset || [0, 0, 0], lRz = liveEnc.rz || 0;
-          if (lOff[0] !== off[0] || lOff[1] !== off[1] || lOff[2] !== off[2] || lRz !== rz) {
-            globalThis.WaffleMCADStep.place(liveEnc, {offset: off, rz});
-          }
-        }
-      }
       const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
         {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
@@ -507,12 +499,12 @@ globalThis.WaffleDRCView = (() => {
     const project = owner.project();
     let d = owner.doc();
     if (d.kind !== "pcb") {
-      const board = A()?.preferredDocument(project, "pcb", owner.currentId());
+      const board = A().currentBoard(project);
       if (!board) {owner.info("Open a PCB layout to run the design rule check."); return null;}
       owner.selectDocument(board.id); d = owner.doc();
     }
-    const revision = owner.authoredRevision || owner.revision, authored = revision?.();
-    const stays = () => host === owner && owner.project() === project && owner.doc() === d && revision?.() === authored;
+    const currentTarget = WaffleProjectSession.capture(owner, {document:true, revision:true});
+    const stays = () => host === owner && currentTarget();
     manual?.cancel?.();
     stopJob(d);
     const request = manual = {doc:d, stays};
@@ -761,7 +753,7 @@ globalThis.WaffleDRCView = (() => {
         if (globalThis.WaffleConnectivityLive) return true;
         const L = globalThis.WaffleLazy;
         if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))
-          shortsLoad = L.need("WaffleConnectivityLive").then(() => {shortsLoad = null; S()?.plan?.("drc-shorts", {now:true});}, error => {shortsLoad = null; unavailable(d, error);});
+          shortsLoad = L.need("WaffleConnectivityLive").then(() => {shortsLoad = null; S()?.plan?.("drc-shorts", {now:true});}, error => {shortsLoad = null; if (visibleBoards().includes(d)) unavailable(d, error);});
         return false;
       },
       *start(d) {
@@ -1260,17 +1252,23 @@ globalThis.WaffleDRCView = (() => {
     const nets = [...new Set((typeof target === "string" ? [target] : Array.isArray(target) || target instanceof Set ? [...target] : selectedNets(d)).filter(Boolean))];
     if (!nets.length) { host.info?.("Select an object on a net or highlight a net to run DRC."); return null; }
     const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex, key = stamp(d);
+    const current = () => host.project() === project && checks.get(d) === state && key === stamp(d) &&
+      (opts.doc ? project.documents.includes(d) : host.doc() === d);
     let result, checkedNets, compiled = opts.compiled || null;
     if (hosted()) {
       // Overtaken by an edit, another check or Clear DRC markers: there is nothing to show.
       const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly}).catch(e => { if (!e.cancelled) throw e; });
-      if (!checked) return null;
+      if (!checked || !current()) return null;
       result = checked.result; checkedNets = result?.checkedNets || checked.checkedNets || nets;
       if (!compiled && R()?.compiled) compiled = R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});
     } else {
-      if (!R() && globalThis.WaffleLazy?.need) await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
+      if (!R() && globalThis.WaffleLazy?.need) {
+        await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
+        if (!current()) return null;
+      }
       const rules = opts.rules || rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api?.prepare?.(rules, d);
       if (prepared) await prepared;
+      if (!current()) return null;
       compiled ||= R().compiled(d, {rules, defs, project});
       const nwOpts = {project, types: opts.types, netWideOnly: opts.netWideOnly, compiled, ...(state.netIndexAt === key && state.netIndex ? {netIndex: state.netIndex} : null)};
       result = (state.engine?.checkNets || api.checkNets)(d, defs, rules, nets, nwOpts);
@@ -1537,7 +1535,11 @@ globalThis.WaffleDRCView = (() => {
     host.registerAction("drc-check-net", net => checkNet(net));
     host.registerAction("drc-clear", () => { clearAllMarkers(false, "clear"); host.invalidate(); globalThis.WaffleMessages?.clear?.("DRC"); });
     host.registerAction("drc-waivers", async () => {
-      if (!globalThis.WaffleDRCWaivers) { try { await globalThis.WaffleLazy?.need?.("WaffleDRCWaivers"); } catch (e) { host.info(e.message); return; } }
+      if (!globalThis.WaffleDRCWaivers) {
+        const current = WaffleProjectSession.capture(host, {document:true});
+        try { await globalThis.WaffleLazy?.need?.("WaffleDRCWaivers"); } catch (e) { if (current()) host.info(e.message); return; }
+        if (!current()) return;
+      }
       globalThis.WaffleDRCWaivers?.manage(host, refresh);
     });
     host.addRenderer(d => {

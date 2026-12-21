@@ -11,11 +11,21 @@ globalThis.WaffleProjectSession = (() => {
   // The name a new project has until the user names it (the starter, New Project, Close Project), in the
   // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
   // English default or the active language's.
-  const t = G.WaffleI18n?.define?.({"project.untitled": "Untitled"}) || (() => "Untitled");
-  const untitledName = () => t("project.untitled");
+  let translate;
+  function untitledName() {
+    if (typeof document === "undefined") return "Untitled";
+    translate ||= G.WaffleI18n.define({"project.untitled": "Untitled"});
+    return translate("project.untitled");
+  }
   function untitled(name) {
     const text = String(name ?? "").trim();
     return !text || text === "Untitled" || text === untitledName();
+  }
+
+  // A broken finalizer must not prevent the remaining resources from closing.
+  function cleanup(fn, detail) {
+    try { fn(detail); }
+    catch (e) { G.console?.error?.(e); } // silent: best-effort-cleanup
   }
 
   // Abortable lifetime scope: register disposers or observe AbortSignal;
@@ -29,20 +39,18 @@ globalThis.WaffleProjectSession = (() => {
       get signal() { return controller ? controller.signal : {aborted: disposed}; },
       add(fn) {
         if (typeof fn !== "function") return () => {};
-        if (disposed) { try { fn(); } catch (e) { G.console?.error?.(e); } return () => {}; }
+        if (disposed) { cleanup(fn); return () => {}; }
         disposers.add(fn);
         return () => disposers.delete(fn);
       },
       dispose(detail) {
         if (disposed) return;
         disposed = true;
-        if (controller && !controller.signal.aborted) {
-          try { controller.abort(); } catch (e) { G.console?.error?.(e); }
-        }
+        if (controller && !controller.signal.aborted) cleanup(() => controller.abort());
         const list = [...disposers];
         disposers.clear();
         for (let i = list.length - 1; i >= 0; i--) {
-          try { list[i](detail); } catch (e) { G.console?.error?.(e); }
+          cleanup(list[i], detail);
         }
       }
     };
@@ -101,6 +109,70 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
+  // A draft switch can reuse both the project and its document objects.
+  // The working ID survives a rename or a save, unlike a label or a snapshot root.
+  const workingId = project => project?.revision?.id;
+  function holdDraft(host, id = host.activeProjectId()) {
+    const held = hold(host, id), expected = workingId(held()?.project);
+    return () => {
+      const owner = held();
+      return owner && workingId(owner.project) === expected ? owner : null;
+    };
+  }
+
+  // A copied project can be open in several sessions. Only the window's
+  // session ID or the exact object can disambiguate those copies.
+  function find(sessions, target) {
+    if (!target) return null;
+    let match = null, ambiguous = false;
+    for (const entry of sessions) {
+      if (entry === target || entry.id === target || entry.project === target) return entry;
+      if (entry.project?.id === target) {
+        if (match) ambiguous = true;
+        match = entry;
+      }
+    }
+    return ambiguous ? null : match;
+  }
+
+  // A derived copper pour advances the render revision without changing the design.
+  // Standalone hosts with a single revision counter use it for both.
+  const authoredRevision = host => host.authoredRevision?.() ?? host.revision?.();
+
+  // Unlike hold(), a result computed from an object cannot be applied to its
+  // replacement, even if undo restored the same project or edit counter.
+  function capture(host, {revision = false, document = false, draft = true} = {}) {
+    const id = host.activeProjectId?.(), project = host.project(), folder = host.folderProject?.();
+    const working = workingId(project);
+    const epoch = () => host.projectEpoch ? host.projectEpoch() : host.session?.(id)?.projectEpoch;
+    const generation = epoch(), stamp = revision && authoredRevision(host);
+    const docId = document && host.currentId?.(), doc = document && host.doc?.();
+    return () => host.activeProjectId?.() === id && epoch() === generation &&
+      host.project() === project && host.folderProject?.() === folder && (!draft || workingId(project) === working) &&
+      (!revision || authoredRevision(host) === stamp) && (!document || (host.currentId?.() === docId && host.doc?.() === doc));
+  }
+
+  // Commands keep their exact document across lazy loads and edits. A tab that
+  // checks its own target can follow navigation within the same project object.
+  // Live tools that re-read targets after undo can instead hold the session.
+  // whileCurrent(fn, refused) is fn while the command is current; afterwards it changes nothing, says why and returns
+  // `refused`. edit is guarded so: a refused edit returns false, as a locked or read-only one does.
+  function command(host, {live = false, document = true, edit = host.edit} = {}) {
+    const session = live && holdDraft(host);
+    const isCurrent = live ? () => {
+      const owner = session();
+      return !!owner && owner.id === host.activeProjectId();
+    } : capture(host, {document});
+    const whileCurrent = (fn, refused) => (...args) => {
+      if (isCurrent()) return fn(...args);
+      host.info?.("The project or document changed.");
+      return refused;
+    };
+    return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, isCurrent, whileCurrent,
+      authoredRevision: () => authoredRevision(host),
+      edit: whileCurrent((...args) => edit.apply(host, args), false)};
+  }
+
   function create(project, currentId, o = {}) {
     // The open project's key in this window (explorer rows, activateProject); not saved and not shared.
     const id = o.id || G.WaffleUUID.next();
@@ -149,7 +221,7 @@ globalThis.WaffleProjectSession = (() => {
       },
       onDispose(fn) {
         if (typeof fn !== "function") return () => {};
-        if (this.disposed) { try { fn(this); } catch (e) { G.console?.error?.(e); } return () => {}; }
+        if (this.disposed) { cleanup(fn, this); return () => {}; }
         finalizers.add(fn);
         return () => finalizers.delete(fn);
       },
@@ -177,7 +249,7 @@ globalThis.WaffleProjectSession = (() => {
         this.disposed = true;
         const list = [...finalizers];
         finalizers.clear();
-        for (const fn of list) { try { fn(this); } catch (e) { G.console?.error?.(e); } }
+        for (const fn of list) cleanup(fn, this);
         this.scope.dispose();
         this.fileSession?.imported?.operation?.controller?.abort?.();
         this.undo?.dispose?.();
@@ -200,5 +272,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, hold, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, workingId, capture, command, authoredRevision, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
 })();

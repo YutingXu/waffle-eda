@@ -169,6 +169,7 @@ globalThis.WaffleCommandBar = (() => {
     if (typeof document === "undefined") return null;
     const K = await G.WaffleLazy.need("WaffleUIKit");
     const handle = await G.WaffleShell.openTool({id: "coordinate-entry", title: "Coordinate entry", scope: "any", defaultHost: "float",
+      isCurrent: G.WaffleProjectSession.command(host(), {live: true}).isCurrent,
       defaultSize: {w: 560, h: 140}, minSize: {w: 320, h: 140}, labelWidth: 120, build: ctx => build(K, ctx), onReuse: focusField, onClose: () => teardown?.()});
     focusField();
     return handle;

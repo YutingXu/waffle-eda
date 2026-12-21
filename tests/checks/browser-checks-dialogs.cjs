@@ -99,6 +99,13 @@ async function fixes(browser) {
   const page = await openDemo(browser);
   try {
     await narrowTrack(page);
+    // A delayed fix click from the old inspector cannot target a copy with the same object IDs.
+    await page.evaluate(async () => {
+      const h = WaffleNavHost, panel = WaffleDRCFixes.panel(h, window.__v);
+      await h.replaceProject(Waffle.clone(h.project()), {force:true, dirty:false});
+      panel.querySelector(".drc-fix-button").click();
+    });
+    assert.equal(await width(page), .025, "a stale inspector preview cannot repair a replacement board");
     const pop = page.getByRole("dialog", {name: "Suggested fixes"});
     const offer = () => page.evaluate(() => WaffleDRCFixes.offer(WaffleNavHost, window.__v, {x: 400, y: 300}));
     // Escape closes the popover and applies nothing.
@@ -136,6 +143,12 @@ async function waiving(browser) {
   const page = await openDemo(browser);
   try {
     await narrowTrack(page);
+    assert.equal(await page.evaluate(async () => {
+      const h = WaffleNavHost, old = h.doc(), pending = WaffleDRCWaivers.waiveDialog(h, window.__v);
+      h.edit(() => {old.items.find(i => i.id === "qa-width").width = .026;}, "Change the violation");
+      return !!await pending;
+    }), false, "a changed violation cannot open a waiver dialog from a stale measurement");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     const waive = page.getByRole("dialog", {name: "Waive violation"});
     const open = async () => { await page.evaluate(() => { WaffleDRCWaivers.waiveDialog(WaffleNavHost, window.__v); }); await waive.waitFor(); };
     await open();
@@ -194,18 +207,85 @@ async function waiving(browser) {
     await manage();
     const longNote = list.locator(".ui-row-detail").filter({hasText: "qa-w2"});
     assert.ok(await longNote.evaluate(n => getComputedStyle(n).whiteSpace !== "nowrap" && n.scrollWidth <= n.clientWidth + 1), "a long note wraps, read in full");
+    const removeAll = list.getByRole("button", {name: "Remove all", exact: true});
+    const confirm = page.getByRole("dialog", {name: "Remove all DRC waivers?"}).getByRole("button", {name: "Remove all"});
+    // The same board can change while the confirmation is open.
+    await removeAll.click();
+    await confirm.waitFor();
+    await page.evaluate(() => {
+      const h = WaffleNavHost, doc = h.doc();
+      h.edit(() => {doc.items.find(i => i.id === "qa-width").width = .027;}, "Change a waived track");
+    });
+    await confirm.click();
+    await list.waitFor({state: "detached"});
+    assert.equal((await waivers(page)).length, three, "an outdated confirmation cannot remove waivers");
+    await manage();
     // An edit refused by the released revision must leave the rows and the refusal in view.
     await page.evaluate(async () => {
       await WaffleLazy.need("WaffleRevisions");
       WaffleNavHost.project().revision = {letter: "A", status: "released"};
     });
-    await list.getByRole("button", {name: "Remove all", exact: true}).click();
-    await page.getByRole("dialog", {name: "Remove all DRC waivers?"}).getByRole("button", {name: "Remove all"}).click();
+    await removeAll.click();
+    await confirm.click();
     assert.match(await list.locator(".ui-dialog-status").textContent(), /read-only/);
     assert.equal((await waivers(page)).length, three);
     await page.keyboard.press("Escape");
     assert.deepEqual(page.errors, []);
     console.log("PASS waivers: Waive and Cancel, Remove, Remove all, key walks, a long note wraps");
+  } finally { await page.close(); }
+}
+
+async function inspector(browser) {
+  const page = await openDemo(browser);
+  try {
+    const result = await page.evaluate(async () => {
+      const h = WaffleNavHost, lazy = WaffleLazy;
+      const [inspector, kit, waivers] = await lazy.need(["WaffleDRCInspector", "WaffleUIKit", "WaffleDRCWaivers"]);
+      const sheet = h.project().documents.find(d => d.kind === "schematic");
+      const finding = WaffleChecks.fromERC({class:"Warning", check:"unconnectedPins", text:"Unconnected pin",
+        documentId:sheet.id, objectId:sheet.items.find(i => i.kind === "part").id});
+      const click = text => [...document.querySelectorAll(".drc-insp-action")].find(b => b.textContent === text).click();
+      const open = () => { h.selectDocument(sheet.id); inspector.open(h, finding); };
+      window.waiveProblem = () => { open(); click("Waive…"); };
+      const messages = globalThis.WaffleMessages;
+      let reveals = 0, release;
+      const gate = new Promise(resolve => {release = resolve;});
+      const loaded = gate.then(() => [kit, waivers]);
+      // Hold both inspector actions while the UI kit and Messages load.
+      globalThis.WaffleLazy = {...lazy, need: name => name === "WaffleMessages" ? gate :
+        Array.isArray(name) && name.includes("WaffleDRCWaivers") ? loaded : lazy.need(name)};
+      const launch = () => {
+        open();
+        globalThis.WaffleMessages = null;
+        click("Show in Messages");
+        globalThis.WaffleMessages = {...messages, revealProblem:v => { if (v === finding) reveals++; return true; }};
+        click("Waive…");
+      };
+      launch();
+      await h.replaceProject(Waffle.clone(h.project()), {force:true, dirty:false});
+      release();
+      await loaded;
+      const stale = {reveals, prompt:!!document.querySelector(".drc-waive-dialog[open]")};
+      launch();
+      await loaded;
+      globalThis.WaffleMessages = messages;
+      globalThis.WaffleLazy = lazy;
+      return {stale, reveals};
+    });
+    assert.deepEqual(result, {stale:{reveals:0, prompt:false}, reveals:1});
+    const prompt = page.getByRole("dialog", {name:"Waive problem"});
+    await prompt.getByRole("textbox", {name:"Note"}).fill("old");
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.clone(WaffleNavHost.project()), {force:true, dirty:false}));
+    await prompt.getByRole("button", {name:"Waive", exact:true}).click();
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().waivers?.list.length || 0), 0);
+    await prompt.getByRole("button", {name:"Cancel"}).click();
+    await prompt.waitFor({state:"detached"});
+    await page.evaluate(() => window.waiveProblem());
+    await prompt.getByRole("textbox", {name:"Note"}).fill("current");
+    await prompt.getByRole("button", {name:"Waive", exact:true}).click();
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().waivers.list.map(w => w.note)), ["current"]);
+    assert.deepEqual(page.errors, []);
+    console.log("PASS inspector: delayed waiver and Messages, replaced project during note entry, current waiver");
   } finally { await page.close(); }
 }
 
@@ -357,12 +437,41 @@ async function rulesEditor(browser) {
     await ask.getByRole("button", {name: "Don’t save", exact: true}).click();
     await rules.waitFor({state: "detached"});
     assert.equal(await stored(), applied, "Don't save drops the unsaved change");
-    // Save stores and closes.
+    // A Rules tab still owns its original board after visiting another document.
     await open();
     await untick();
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      WaffleDocViews.showCanvas();
+      h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+      WaffleDocViews.show("rules");
+    });
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind), "schematic");
+    await page.evaluate(() => WaffleDocViews.showCanvas());
+    await open();
+    assert.ok(await rules.evaluate(d => d.unsaved()), "opening Rules again reveals the existing draft");
     await rules.getByRole("button", {name: "Save", exact: true}).click();
     await rules.waitFor({state: "detached"});
     assert.notEqual(await stored(), applied, "Save stores the rules");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind), "schematic", "Save keeps the user's active sheet");
+
+    await open();
+    await rules.getByRole("button", {name: "Save and run DRC"}).click();
+    await rules.waitFor({state: "detached"});
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind), "pcb", "DRC returns to the Rules board");
+
+    // Equal IDs do not let a replacement board inherit a pending edit.
+    await open();
+    await untick();
+    const before = await stored();
+    await page.evaluate(() => {
+      const h = WaffleNavHost, docs = h.project().documents, i = docs.findIndex(d => d.kind === "pcb");
+      h.edit(() => { docs[i] = Waffle.clone(docs[i]); }, "Replace the board");
+    });
+    await rules.getByRole("button", {name: "Save", exact: true}).click();
+    await rules.getByText(/Reopen the Rules editor/).waitFor();
+    assert.equal(await stored(), before);
+    assert.ok(await rules.evaluate(d => d.unsaved()), "the stale draft remains available");
     assert.deepEqual(page.errors, []);
     console.log("PASS rules and constraints: Apply, the tab's question (Cancel, Don't save), Save");
   } finally { await page.close(); }
@@ -478,7 +587,7 @@ async function constraintManager(browser) {
 }
 
 const run = async browser => {
-  for (const suite of [fixes, waiving, testpoints, ruleSets, projectOptions, rulesEditor, orderAndUnits, constraintManager, calculation]) await suite(browser);
+  for (const suite of [fixes, waiving, inspector, testpoints, ruleSets, projectOptions, rulesEditor, orderAndUnits, constraintManager, calculation]) await suite(browser);
 };
 module.exports = run;
 if (require.main === module) {

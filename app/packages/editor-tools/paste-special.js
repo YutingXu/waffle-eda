@@ -76,8 +76,8 @@ globalThis.WafflePasteSpecial = (() => {
   }
   // The plans need the paste planner (and the notebook for rich text), which a plain Paste loads: the first
   // Paste Special, Paste Array or rubber stamp of a session loads them here, on the sheet it started on.
-  async function start(o, stamp = false) {
-    const h = H(), clip = clipboard();
+  async function start(o, stamp = false, clip = clipboard()) {
+    const h = H();
     if (!clip) return;
     const make = () => build(h.project(), h.doc(), clip, h.defs(), o);
     try {
@@ -134,7 +134,9 @@ globalThis.WafflePasteSpecial = (() => {
   async function dialog(array) {
     const h = H(), clip = clipboard();
     if (!clip) return;
+    const current = WaffleProjectSession.capture(h, {document:true});
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (!current()) return;
     const unit = h.units?.() || "mm", U = Waffle.units, grid = h.doc().grid || 1, pcb = h.doc().kind === "pcb";
     const text = value => K.field({value}), measure = value => K.field({value, unit}), input = node => node.querySelector?.("input") || node;
     const des = K.select([["reannotate", "Re-annotate (next free)"], ["keep", "Keep original"], ["increment", "Increment by step"]], {value:last.designators});
@@ -155,7 +157,7 @@ globalThis.WafflePasteSpecial = (() => {
         if (!Number.isFinite(o.dx) || !Number.isFinite(o.dy)) return refuse("Enter the spacing as a length, such as 10mm or 400mil.");
       }
       last = {...last, ...o};
-      queueMicrotask(() => start(o));
+      queueMicrotask(() => current() && start(o, false, clip));
     };
     const d = WaffleShell.dialog({title:array ? "Paste array" : "Paste special", size:"small", labelWidth:120, form:true, body, initialFocus:des,
       actions:[{label:"Cancel", role:"dismiss"}, {label:array ? "Place array" : "Paste", role:"primary", run:place}]});
@@ -241,6 +243,7 @@ globalThis.WafflePasteSpecial = (() => {
     if (h?.doc?.()?.kind !== "schematic") {h?.info?.("Smart Paste works on a schematic sheet."); return;}
     const clip = h.clipboard?.(), entries = extractEntries(clip);
     if (!entries.length) {h.info("Copy ports, net labels, off-sheet connectors, or a sheet symbol first."); return;}
+    const current = WaffleProjectSession.capture(h, {document:true, revision:true});
     const selSym = h.doc().items.find(i => i.kind === "sheetsymbol" && h.selection?.().includes(i.id));
     openModal("Smart Paste", "Paste", ({d, form, select, note}) => {
       const defTarget = {netlabel: "port", sheetsymbol: "port"}[clip?.items?.[0]?.kind] || "netlabel";
@@ -261,6 +264,7 @@ globalThis.WafflePasteSpecial = (() => {
       return {
         initialFocus: sel,
         onSubmit() {
+          if (!current()) { d.close(); return; }
           try {
             const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !wires.disabled && wires.checked, symbol: selSym, selectedIds: h.selection?.()});
             d.close();

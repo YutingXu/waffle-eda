@@ -1923,7 +1923,9 @@ globalThis.WaffleBusRoute = (() => {
   }
 
   // ---------------------------------------------------------------- editor
-  let host = null, lastNets = null, tunePreview = null, tuneBanner = null, tuneDoc = null, offTuneKey = null, offRenderer = null, hintShown = false;
+  const lastNets = new WeakMap();
+  const captureBoard = () => WaffleProjectSession.capture(host, {document:true, revision:true});
+  let host = null, tunePreview = null, tuneBanner = null, tuneDoc = null, offTuneKey = null, offRenderer = null, hintShown = false;
   function uiBtn(text, onClick, opts = {}) {
     if (globalThis.WaffleUI?.nativeButton) {
       return globalThis.WaffleUI.nativeButton(text, onClick, opts.cls, opts.title, {
@@ -2070,9 +2072,9 @@ globalThis.WaffleBusRoute = (() => {
       begun = true;
       return current = busSession(host.doc(), members, {layer, ...o.opts});
     });
-    lastNets = members.map(m => m.net);
     ensureRenderer();
     if (host.startRoute(s) === false) return;
+    lastNets.set(host.doc(), members.map(m => m.net));
     if (o.at) host.redraw?.();
     coach(); panelSync();
   }
@@ -2274,7 +2276,11 @@ globalThis.WaffleBusRoute = (() => {
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + Waffle.locks.kept(out.locked) + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
-  let offered = "";
+  let moveOffer = null;
+  function clearOffer() {
+    moveOffer?.remove();
+    moveOffer = null;
+  }
   function watchMoves() {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
@@ -2301,21 +2307,28 @@ globalThis.WaffleBusRoute = (() => {
       const sig = padSig(d, rec, partMap);
       // The first look after the commit (whose pin swaps change pad nets) sets the reference.
       if (rec.sig == null) { rec.sig = sig; continue; }
-      const offerKey = rec.name + "|" + sig;
-      if (sig === rec.sig || offered === offerKey) continue;
-      offered = offerKey;
+      if (sig === rec.sig) continue;
       const anchor = document.getElementById("status"); if (!anchor) return;
       const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
-      const b = (t, fn, variant) => uiBtn(t, e => { e.stopPropagation(); box.remove(); fn(); }, {size: "sm", variant});
-      box.append(document.createTextNode("Parts of bus " + rec.name + " moved. "), b("Re-route bus", () => { offered = ""; reroute(rec.ids[0]); }, "primary"), b("Keep", () => { rec.sig = sig; offered = ""; watchMoves(); }));
-      anchor.after(box); setTimeout(() => { box.remove(); if (offered === offerKey) offered = ""; }, 30000);
+      const valid = captureBoard();
+      const b = (t, fn, variant) => uiBtn(t, e => {
+        e.stopPropagation();
+        if (moveOffer !== box) return;
+        clearOffer();
+        if (valid()) fn();
+      }, {size: "sm", variant});
+      box.append(document.createTextNode("Parts of bus " + rec.name + " moved. "), b("Re-route bus", () => reroute(rec.ids[0]), "primary"), b("Keep", () => { rec.sig = sig; watchMoves(); }));
+      moveOffer = box; anchor.after(box);
+      setTimeout(() => { if (moveOffer === box) clearOffer(); }, 30000);
       return;
     }
   }
   // Route › Interactive bus routing: from selected tracks/vias, else a bus picked from a group or query.
   async function interactive() {
     if (!host) return;
+    const valid = captureBoard();
     await globalThis.WaffleLazy?.need?.(["WaffleLength", "WafflePinSwap", "WaffleQuery"]).catch(() => null);
+    if (!valid()) return;
     const d = host.doc?.();
     if (d?.kind !== "pcb") { host.info("Open a board layout to route a bus."); return; }
     const ids = host.selection?.() || [];
@@ -2331,11 +2344,10 @@ globalThis.WaffleBusRoute = (() => {
       // Older editor without startRoute: Interactive Multi-Routing's click-to-end flow.
       return globalThis.WaffleMultiRoute?.legacy?.();
     }
-    const pick = await chooseBus(d);
-    if (!pick) return;
+    const pick = await chooseBus(d, valid);
+    if (!pick || !valid()) return;
     const at = await host.pickPoint?.("Bus " + pick.nets.length + " nets: click near the source end (the pads or fanout to start from). Escape cancels.");
-    if (!at) return;
-    if (host.doc?.() !== d) { host.info("The board changed. Run interactive bus routing again."); return; }
+    if (!at || !valid()) return;
     const members = membersNear(d, host.defs(), pick.nets, at, {...options, layer:copperActive()});
     if (members.length < 2) { host.info("Fewer than two of these nets have copper near there."); return; }
     try { startSession(members, {at, opts: {order: pick.order}}); } catch (e) { host.info(e.message); }
@@ -2352,9 +2364,10 @@ globalThis.WaffleBusRoute = (() => {
     return next;
   }
   // Picker: groups, a query, and the member order as a reorderable list.
-  async function chooseBus(d) {
+  async function chooseBus(d, valid) {
     if (typeof document === "undefined") return null;
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (!valid()) return null;
     const defs = host.defs(), list = groups(d, defs, host.project());
     const sel = K.select(list.map(g => [g.kind + ":" + g.name, g.name + " (" + g.nets.length + " nets, " + (g.kind === "class" ? "net class" : g.kind === "xsignal" ? "xSignal class" : "length group") + ")"]), {label: "Group"});
     const q = K.field({label: "Query", placeholder: "Optional"});
@@ -2399,9 +2412,10 @@ globalThis.WaffleBusRoute = (() => {
   }
   // A click with the bus tool and no session: start the last bus again from its copper nearest the click.
   function restart(p) {
-    if (!host || !lastNets) { host?.info?.("Run Route › Interactive bus routing to pick a bus."); return; }
+    const nets = lastNets.get(host?.doc?.());
+    if (!nets) { host?.info?.("Run Route › Interactive bus routing to pick a bus."); return; }
     const d = host.doc?.(); if (d?.kind !== "pcb") return;
-    const members = membersNear(d, host.defs(), lastNets, p, {project:host.project(), revision:host.revision?.(), layer:copperActive()});
+    const members = membersNear(d, host.defs(), nets, p, {project:host.project(), revision:host.revision?.(), layer:copperActive()});
     if (members.length < 2) { host.info("No copper of the last bus near there."); return; }
     try { startSession(members, {at: p}); } catch (e) { host.info(e.message); }
   }
@@ -2409,12 +2423,14 @@ globalThis.WaffleBusRoute = (() => {
   function netsToTune(items) {
     const own = items.map(i => recordOf(host.doc(), i.id)).find(Boolean);
     const nets = own ? own.nets.slice() : [...new Set(items.filter(i => i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net))];
-    return nets.length > 1 ? nets : lastNets || [];
+    return nets.length > 1 ? nets : lastNets.get(host?.doc?.()) || [];
   }
   // Route › Tune bus group: the selected tracks' nets, or the last bus; previewed, then accepted as one undo step.
   async function tuneInteractive() {
     if (!host) return;
+    const valid = captureBoard();
     await globalThis.WaffleLazy?.need?.(["WaffleLength"]).catch(() => null);
+    if (!valid()) return;
     const d = host.doc?.();
     if (d?.kind !== "pcb") { host.info("Open a board layout first."); return; }
     const nets = netsToTune(host.selectedItems());
@@ -2429,7 +2445,13 @@ globalThis.WaffleBusRoute = (() => {
     tuneDoc = d;
     ensureRenderer(); host.redraw?.();
     const summary = "Tune bus: " + r.report;
-    const accept = () => { clearTunePreview(); const touched = []; host.edit(() => RT().apply(d, r.plan, touched), undefined, () => RT().planHint(d, r.plan, touched)); RT().invalidate?.(d); host.info(summary + ". Accepted."); };
+    const accept = () => {
+      clearTunePreview();
+      if (!valid()) return;
+      const touched = [];
+      host.edit(() => RT().apply(d, r.plan, touched), undefined, () => RT().planHint(d, r.plan, touched));
+      RT().invalidate?.(d); host.info(summary + ". Accepted.");
+    };
     const discard = () => { clearTunePreview(); host.info("Tuning discarded."); };
     if (typeof document === "undefined" || !document.getElementById("status")) { accept(); return; }
     const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
@@ -2452,8 +2474,10 @@ globalThis.WaffleBusRoute = (() => {
     for (const [action, , , param] of KEYS) h.registerAction(action, () => busKey(param));
     const reAction = "bus-reroute";
     h.registerAction(reAction, () => reroute((h.selection?.() || [])[0]));
-    h.on?.("change", () => { if (tunePreview) clearTunePreview(); try { watchMoves(); } catch { /* never block an edit */ } });
-    h.on?.("doc", () => { if (tunePreview) clearTunePreview(); });
+    const clearOffers = () => { clearTunePreview(); clearOffer(); };
+    h.on?.("change", () => { clearOffers(); try { watchMoves(); } catch { /* never block an edit */ } });
+    h.on?.("document", clearOffers);
+    h.on?.("replace", clearOffers);
     globalThis.WaffleKeymap?.onChange(() => { if (panelShown) panelSync(true); });
   }
   // Keys inside a bus session (editor action bus-key).

@@ -30,6 +30,13 @@ const dr = T.export("excellon", p, opts);
 assert.ok(dr.files.length);
 assert.ok(dr.files.every(f => GC.parseExcellon(f.text).hits.length > 0));
 assert.deepEqual(dr.files.map(f => f.name), fab.details.files.filter(f => f.kind === "drill").map(f => f.name));
+{
+  const wrong = p.documents.find(d => d.kind !== "pcb");
+  const collision = {...p,documents:[wrong,{...doc,name:wrong.id}]};
+  assert.throws(()=>T.export("gerber",collision,{documentId:wrong.id}),/no PCB layout/);
+  const duplicate = {...p,documents:[doc,{...doc,id:"second"}]};
+  assert.throws(()=>T.export("step",duplicate,{documentId:doc.name}),/ambiguous/i);
+}
 const ipc = T.export("ipc2581", p, opts), checked = WaffleIPC2581.check(ipc.files[0].text);
 assert.ok(checked.ok);
 assert.equal(checked.counts.byLayer.TOP.pads, topFilm.flashes.length);
@@ -149,6 +156,13 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
   const variant = V.create(project,{name:"Unfitted panel assembly"});
   const fitted = V.create(project,{name:"Fitted panel assembly"});
   V.setParts(project,variant.id,[V.keyOf(part)],{fitted:false});
+  for (const ref of [board, board.id, board.name.toUpperCase()]) {
+    const applied = WaffleFabOutputs.analyse(project,ref,{variant:variant.id});
+    assert.notEqual(applied.doc,board);
+    assert.equal(applied.doc,applied.project.documents.find(d=>d.id===board.id));
+    const artwork = WaffleFabOutputs.stepArtwork(project,ref,{variant:variant.id});
+    assert.equal(artwork.view.revision.rootId,board.id);
+  }
   const records = ["components6/data#100","components6/data#101"];
   board.pcbDrawing = {...board.pcbDrawing,annotations:{...board.pcbDrawing?.annotations,
     ...Object.fromEntries(records.map((id,i)=>[id,[{field:"ref",at:[i*2,0],angle:0,size:1,layer:"Silk"}]]))}};
@@ -360,6 +374,34 @@ assert.ok(connectorBlock?.includes("(at 91.44 91.44 0)"), "The KiCad job preserv
 const panelProject = structuredClone(p), panel = WafflePanel.create(panelProject, {board:doc.id});
 panel.panel = WafflePanel.normalize({...panel.panel, rows:1, cols:2});
 panelProject.documents.push(panel);
+{
+  const incomplete = structuredClone(panelProject);
+  incomplete.documents.at(-1).panel.cells["0,1"] = {board:"missing"};
+  for (const format of ["step","glb"])
+    assert.throws(() => T.export(format, incomplete, {panelId:panel.id, date}), /Cell 1,2.*missing/);
+}
+{
+  const project = structuredClone(panelProject), V = WaffleVariants;
+  const board = project.documents.find(d=>d.id===doc.id);
+  const part = board.items.find(i=>i.kind==="part");
+  delete part.link;
+  const omitted = V.create(project,{name:"Omit board-only part"});
+  V.setParts(project,omitted.id,[part.id],{fitted:false});
+  const alt = {...project.library.find(d=>d.id===part.def),id:"alternate-body"};
+  project.library.push(alt);
+  const swap = V.create(project,{name:"Swap board-only part"});
+  V.setParts(project,swap.id,[part.id],{alternate:{def:alt.id}});
+  const settings = {panelId:panel.id,date};
+  for (const format of ["step","glb"]) {
+    const count = variant => T.export(format,project,{...settings,variant}).details.stats.parts;
+    assert.equal(count(null)-count(omitted.id),2);
+  }
+  const directCount = variant => WafflePanel.step(project,panel.id,{variant,format:"step"}).stats.parts;
+  assert.equal(directCount(null)-directCount(omitted.id),2);
+  const input = WafflePanel.stepInput(V.forOutput(project,swap.id),panel);
+  const scene = WaffleSTEP.model(input.project,input.doc,{variant:swap.id});
+  assert.deepEqual(scene.parts.filter(i=>i.def===alt.id).map(i=>i.id),["P1:"+part.id,"P2:"+part.id]);
+}
 const panelRun = compareJob(panelProject, {...jobs, name:"Two-board panel", panel:panel.id, outputs:[
   {kind:"gerber", options:{profileOnly:true}}, {kind:"step", options:{components:false}}, {kind:"ipc2581"}, {kind:"pnp"}
 ]});
@@ -389,6 +431,20 @@ boardForChanges.items.find(i => i.kind === "part").x += 1;
 const changes = T.export("idx", placed, {date, captureBaseline:true, mode:"changes"});
 assert.deepEqual([changes.details.stats.changed,changes.details.baseline.seq,WaffleMCAD.peek(boardForChanges).baseline.seq],[1,2,1]);
 
+// The panel stores the captured baseline after saving the translated file.
+{
+  const project = mcadBoard(), board = project.documents[0];
+  project.variants = [{id:"lite", name:"Lean", parts:{pJ1:{fitted:false}}}];
+  project.activeVariant = "lite";
+  const first = T.export("idx", project, {date, captureBaseline:true});
+  assert.equal(first.details.baseline.variant, "lite");
+  WaffleMCAD.store(board).baseline = first.details.baseline;
+  delete project.activeVariant;
+  const delta = T.export("idx", project, {date, captureBaseline:true, mode:"changes"});
+  assert.equal(delta.details.stats.added, 0);
+  assert.equal(delta.details.baseline.variant, "lite");
+}
+
 // This exercises the same static HTTP worker and self-contained desktop worker as the live client.
 // The established worker harness gives the guest JS a browser worker global with no CommonJS access.
 async function workerBindings() {
@@ -415,6 +471,14 @@ async function workerBindings() {
         });
       }
       const client = {export:(translator, model, options) => request({operation:"translate-export", translator, model, options})};
+      // Each exchange format runs first in one fresh worker, before fabrication can load variants.
+      const lean = mcadBoard();
+      lean.variants = [{id:"lean",name:"Lean",parts:{pJ1:{fitted:false}}}];
+      lean.activeVariant = "lean";
+      const format = source ? "idf" : "idx";
+      const exchange = await client.export(format, lean, {date});
+      const design = T.import(exchange.files.map(f => file(f.name, f.text)), {translator:format}).provenance.mechanical.design;
+      assert.deepEqual(design.parts.map(part => part.ref).sort(), ["R1","U1"]);
       const got = await client.export("fabrication", p, opts);
       assert.deepEqual(got.files, fab.files);
       const gotGLB = await client.export("glb", p, {date});
@@ -425,16 +489,22 @@ async function workerBindings() {
       // Exercise the desktop Release page's actual interceptor and cache using the worker above.
       globalThis.document = {};
       globalThis.WaffleLazy = {need: async name => { assert.equal(name,"WaffleTranslatorClient"); return client; }};
-      const cache = WaffleRelease.createCache(), group = {files:[]};
-      const release = await WaffleRelease.generate(p, jobs, {date, cache, provenance:[group]});
+      const cache = WaffleRelease.createCache();
+      const release = await WaffleRelease.generate(p, jobs, {date, cache});
       assert.ok(release.report.ok, JSON.stringify(release.report.outputs.map(r => [r.kind,r.message])));
       assert.deepEqual(hashes(release), hashes(boardRun.old));
       assert.equal(release.stats.worker, jobs.outputs.length);
       assert.ok(release.report.outputs.every(r => r.translationReports.length));
-      const onceMore = await WaffleRelease.generate(p, jobs, {date, cache, provenance:[group]});
+      const onceMore = await WaffleRelease.generate(p, jobs, {date, cache});
       assert.equal(onceMore.stats.cached, jobs.outputs.length);
-      const otherImport = await WaffleRelease.generate(p, jobs, {date, cache, provenance:[{files:[]}]});
-      assert.equal(otherImport.stats.cached, 0);
+      // Import records can change in place, even when the project and source object are unchanged.
+      const provenance = [{files:[]}];
+      for (let run = 0; run < 2; run++) {
+        const imported = await WaffleRelease.generate(p, jobs, {date, cache, provenance});
+        assert.equal(imported.stats.cached, 0);
+        assert.equal(imported.stats.worker, jobs.outputs.length);
+        assert.deepEqual(hashes(imported), hashes(boardRun.old));
+      }
       console.log((source ? "Embedded" : "Static") + " isolated worker matches all 14 fabrication files, mesh and " + jobs.outputs.length + " desktop release rows.");
     } finally {
       delete globalThis.document; delete globalThis.WaffleLazy;

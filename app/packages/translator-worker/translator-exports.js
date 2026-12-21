@@ -17,9 +17,7 @@ globalThis.WaffleTranslatorExports = (() => {
   function select(p, options) {
     const scope = options.scope || (options.documentId ? "document" : "project");
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown design export scope.");
-    // By ID or name (the rule of the MCP document resolver).
-    const id = options.documentId, low = String(id).toLowerCase();
-    const doc = id == null ? null : p.documents.find(d => d.id === id) || p.documents.find(d => d.name === id) || p.documents.find(d => String(d.name).toLowerCase() === low);
+    const id = options.documentId, doc = id == null ? null : Waffle.findDocument(p,id);
     if ((id != null || scope === "document") && (!doc || !isDesign(doc))) throw Error(id == null ? "Choose an existing schematic or PCB document." :
       "The project has no schematic sheet or PCB layout " + id + ". list_documents lists the documents with their IDs and kinds.");
     return {scope,doc};
@@ -481,7 +479,8 @@ globalThis.WaffleTranslatorExports = (() => {
       },
       export(model, options, fidelity) {
         const p = P().toLegacy(model,options.provenance);
-        const d = options.documentId == null ? null : select(p,options).doc;
+        const {doc:d,scope} = select(p,options);
+        if (scope === "documents") throw Error("Choose one document or the project for netlist export.");
         const source = options.source || (d ? d.kind : "auto");
         // A board with source schematic is the board's schematic netlist (scoped below). A sheet has no pads,
         // so source pcb with a sheet would read the first board instead: refused, naming the boards there are.
@@ -492,13 +491,16 @@ globalThis.WaffleTranslatorExports = (() => {
         }
         if (!["auto","pcb","schematic"].includes(source)) throw Error("Choose schematic, PCB or automatic netlist extraction.");
         const refSources = new Map(), represented = new Set();
-        const n = WaffleNetlist.extract(p,{source,board:d?.kind === "pcb" ? d.id : options.board,onPart(ref,doc,item) {
+        const sheet = d?.kind === "schematic" ? d.id : undefined, board = d?.kind === "pcb" ? d.id : options.board;
+        const n = WaffleNetlist.extract(p,{source,sheet,board,onPart(ref,doc,item) {
           refSources.set(ref,sourceOf(doc,item)); represented.add(item);
+        },onDroppedPad(doc,item,reason) {
+          fidelity.add("Pin connection","dropped",sourceOf(doc,item),reason);
         }});
         const name = safe(p.name) + (format === "protel" ? "-protel.net" : format === "csv" ? (options.nameStyle === "command" ? "-netlist.csv" : ".csv") : ".net");
         const text = WaffleNetlist[format](n,{name:p.name,date:options.date});
         const sourceName = d?.sourceName || d?.name || p.name || "Waffle";
-        // A board's schematic netlist leaves out the sheets the board does not implement.
+        // Only report fidelity for sheets included in the compiled netlist.
         const subjects = p.documents.filter(doc => n.source === "schematic" ? doc.kind === "schematic" && (!n.sheets || n.sheets.includes(doc.id)) : doc.id === n.document);
         const defs = new Map(p.library.map(def => [def.id,def]));
         for (const subject of subjects) {

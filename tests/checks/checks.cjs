@@ -733,4 +733,59 @@ test("shadows of hints are kept between publications and equal a fresh reading",
   K.clear();
 });
 
-console.log(passed + " checks tests passed");
+// The batch changes the visible board while running DRC. Interrupt after the
+// first board, including with a copy that uses all the same document IDs.
+require("../support/async-suite.cjs")(async () => {
+  require(require("../support/app-source-paths.cjs").appFile("project-session.js"));
+  const p = WaffleParts.example(), [sheet, board] = p.documents;
+  const other = {...A.clone(board), id: A.id()};
+  p.documents.push(other);
+  const view = WaffleDRCView, messages = WaffleMessages;
+  try {
+    const inspector = globalThis.WaffleDRCInspector, markers = globalThis.WaffleDRCMarkers;
+    try {
+      const seen = [];
+      let project = p;
+      const host = {project:() => project, currentId:() => board.id, doc:() => project.documents[1]};
+      globalThis.WaffleDRCInspector = {open:() => seen.push("inspect")};
+      globalThis.WaffleDRCMarkers = {zoom:() => seen.push("zoom")};
+      globalThis.WaffleDRCView = {};
+      const issue = {source:"drc", doc:board.id, raw:{at:[0,0]}};
+      K.focus(host, issue);
+      project = A.clone(p);
+      await Promise.resolve();
+      assert.deepEqual(seen, [], "pending zoom and inspector do not follow an identical copy");
+      K.focus(host, issue);
+      await Promise.resolve();
+      assert.deepEqual(seen, ["zoom", "inspect"]);
+    } finally {
+      globalThis.WaffleDRCInspector = inspector;
+      globalThis.WaffleDRCMarkers = markers;
+    }
+    for (const interrupt of ["load", "project", "document", "revision", "none"]) {
+      let project = p, id = sheet.id, revision = 0;
+      const events = [], host = {
+        project: () => project, currentId: () => id, authoredRevision: () => revision,
+        doc: () => project.documents.find(d => d.id === id),
+        selectDocument(next) { id = next; events.push("select " + id); }
+      };
+      globalThis.WaffleMessages = {...messages, open() { events.push("problems"); }};
+      globalThis.WaffleDRCView = {...view, async run() {
+        events.push("check " + id);
+        if (interrupt === "project") project = A.clone(p);
+        if (interrupt === "document") id = sheet.id;
+        if (interrupt === "revision") revision++;
+      }};
+      const run = K.checkDesign(host, {domains: ["layout"]});
+      if (interrupt === "load") project = A.clone(p);
+      await run;
+      const expected = interrupt === "load" ? [] : ["select " + board.id, "check " + board.id];
+      if (interrupt === "none") expected.push("select " + other.id, "check " + other.id, "select " + sheet.id, "problems");
+      assert.deepEqual(events, expected, interrupt);
+    }
+  } finally {
+    globalThis.WaffleDRCView = view;
+    globalThis.WaffleMessages = messages;
+  }
+  console.log(passed + " checks tests and batch ownership passed");
+});

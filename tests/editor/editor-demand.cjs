@@ -1,6 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
+require("../../app/kernel/runtime/project-session.js");
 require("../../app/packages/schematic-authoring/sch-objects.js");
 require("../../app/shell/workbench/editor-demand.js");
 
@@ -64,6 +65,12 @@ delete globalThis.WaffleSchObjectTools;
 // Efficiency and keyboard-only invocation still load and actually arm the first explicit tool.
 efficient = true;
 let tool = "select", requests = 0;
+let resume;
+globalThis.WaffleLazy = {need:() => ({then(fn) {resume = fn;}})};
+WaffleSchObjects.command("sch-bus", host);
+view = board;
+resume({command() {assert.fail("a pending command cannot start on another document");}});
+view = sheet;
 globalThis.WaffleLazy = {need(name) {
   assert.equal(name, "WaffleSchObjectTools"); requests++;
   require("../../app/packages/schematic-authoring/sch-object-tools.js");

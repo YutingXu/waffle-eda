@@ -287,12 +287,17 @@ globalThis.WaffleDynamicSymbol = (() => {
   async function pinsDialog(host) {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
+    const current = WaffleProjectSession.capture(host, {document: true});
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (!current()) return null;
     const def = () => host.project().library.find(x => x.id === part.def);
     let d = null, message = "";
     // An error takes the footer status until the next edit.
     const report = text => { message = text; paint(); };
-    const safe = fn => (...a) => { try { message = ""; fn(...a); } catch (e) { report(e.message); } };
+    const safe = fn => (...a) => {
+      if (!current()) { d?.close(); return; }
+      try { message = ""; fn(...a); } catch (e) { report(e.message); }
+    };
     const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr"), body = el("tbody"), thead = el("thead");
     for (const [t, cls] of [["Pin", "is-number"], ["Name"], ["Side"], [""]]) head.append(el("th", t, cls));
     head.children[1].style.inlineSize = "100%"; // the Name column takes the room the others leave
@@ -325,11 +330,12 @@ globalThis.WaffleDynamicSymbol = (() => {
       const status = message ? K.statusLine(message, {tone: "danger"}) : pins.length + " pin" + (pins.length === 1 ? "" : "s");
       d?.update({status});
     }
-    const close = (then) => () => { queueMicrotask(then); };
+    const close = then => () => { queueMicrotask(() => current() && then()); };
     const actions = [];
     if (host.act) actions.push({label: "Add part on another sheet…", role: "utility", run: close(() => host.act("dynamic-connector-add-part"))},
       {label: "Finalise…", role: "utility", run: close(() => host.act("dynamic-connector-finalise"))});
     else actions.push({label: "Freeze as library symbol", role: "utility", run: () => {
+      if (!current()) return;
       let frozen = null;
       const touched = [];
       try { host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched); }

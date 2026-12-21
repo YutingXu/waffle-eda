@@ -257,14 +257,15 @@ globalThis.WaffleAltiumKeys = (() => {
   async function unrouteCommand(scope) {
     const d = host.doc();
     if (d.kind !== "pcb") {host.info("Un-Route works on a board layout."); return;}
-    if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (host.doc() !== d) return;}
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
+    if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (!current()) return;}
     let ids = sel(), point = null;
     const need = {connection:() => d.items.some(i => ids.includes(i.id) && routed(i)), component:() => d.items.some(i => ids.includes(i.id) && i.kind === "part"),
       room:() => !globalThis.WaffleRooms || WaffleRooms.roomFor(d, {selection:ids})}[scope];
     if (need && !need()) {
       const p = await host.pickPoint({connection:"Un-Route Connection: click a track or via of the connection.", component:"Un-Route Component: click a component.",
         room:"Un-Route Room: click inside the room."}[scope] + " Escape cancels.");
-      if (!p) return;
+      if (!p || !current()) return;
       if (scope === "room") point = raw(p);
       else {const hit = host.hitAt(raw(p)); ids = hit ? [hit.id] : [];}
     }

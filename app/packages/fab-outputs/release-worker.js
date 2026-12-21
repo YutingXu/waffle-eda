@@ -27,7 +27,7 @@ globalThis.WaffleReleaseWorker = (() => {
   async function run(msg) {
     const J = globalThis.WaffleOutputJobs;
     if (!J || !project) throw Error("The output worker is not ready.");
-    const set = msg.set, key = JSON.stringify([set.board, set.panel, set.fabProfile, set.folder, set.revision, set.package, msg.opts?.date, msg.opts?.revision]);
+    const set = msg.set, key = JSON.stringify([set.name, set.board, set.panel, set.fabProfile, set.folder, set.revision, set.package, msg.opts?.date, msg.opts?.revision]);
     let s = sessions.get(key);
     if (!s) { s = J.session(project, {...set, outputs: []}, {date: msg.opts?.date, revision: msg.opts?.revision}); sessions.set(key, s); }
     const r = await s.generate(msg.out);

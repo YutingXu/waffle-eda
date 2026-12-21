@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const mod of ["model", "board-shape","board-shape-sources", "sexpr", "import-eagle", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+for (const mod of ["model", "board-shape","board-shape-sources", "sexpr", "import-eagle", "import-easyeda-log", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 const source = name => new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures/import", name)));
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
 const io = WaffleImportFormats;
@@ -27,7 +27,7 @@ function run(name, bytes, reader) {
   return {records, outputs, actual};
 }
 const E = WaffleEagleImport, Q = WaffleEasyEDAImport;
-for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json", "demo-easyeda-sch.json", "demo-easyeda.epro"]) {
+for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json", "demo-easyeda-sch.json", "demo-easyeda.epro", "eprj3/sch/Main/Input.esch2", "eprj3/pcb/Main board.epcb2"]) {
   const {records, outputs} = run(name, source(name), name.startsWith("demo-eagle") ? E : Q);
   assert.ok(records.length && outputs.length);
   const total = status => records.filter(r => r.status === status).length;

@@ -140,8 +140,9 @@ globalThis.WaffleBrowserImportExport = (() => {
     const hash = await digest(data), stream = await handle.createWritable({mode:"exclusive"});
     try {
       await stream.write(data);
+      const actual = await fileDigest(handle);
       signal?.throwIfAborted();
-      if (!current() || await fileDigest(handle) !== expected) throw stale(t("import_export.duringExport"));
+      if (!current() || actual !== expected) throw stale(t("import_export.duringExport"));
       await stream.close();
     } catch (error) { await stream.abort().catch(()=>{}); throw error; }
     if (await fileDigest(handle) !== hash) throw stale(t("import_export.verifyFailed"));

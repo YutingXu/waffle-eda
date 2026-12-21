@@ -8,13 +8,13 @@ module.exports=async function componentMatch(browser){
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
     await page.evaluate(async()=>{
-      await WaffleLazy.need(["WaffleECO","WaffleComponentMatch","WafflePrefs"]);
+      await WaffleLazy.need(["WaffleECOView","WaffleComponentMatch","WafflePrefs"]);
       WafflePrefs.set("schematic.afterUpdatePcb","stay");
       const p=Waffle.project("Review fixture",WaffleParts.catalogue),[sch,pcb]=p.documents;
       const part=(id,ref,x)=>({id,ref,x,y:10,kind:"part",value:"10k",def:"std-r",link:"copied",angle:0,pinNets:{1:"P",2:"GND"}});
       sch.items=[part("s1","R1",20),part("s2","R2",40)];pcb.items=[part("p1","R1",60),part("p2","R2",80)];
       sch.items[0].value="47k";
-      globalThis.matchFixture={p,sch,pcb,reopen(doc){return WaffleECO.open({project:p,doc,info(){},edit:f=>f()});}};
+      globalThis.matchFixture={p,sch,pcb,reopen(doc){return WaffleECOView.open({project:p,doc,info(){},edit:f=>f()});}};
       matchFixture.reopen(sch);
     });
     const dlg=page.locator('[data-tool-surface="eco"]'),rows=dlg.locator(".eco-matches tbody tr");

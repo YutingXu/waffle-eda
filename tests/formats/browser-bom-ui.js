@@ -38,6 +38,46 @@ async function closeBom(page) {
 }
 const lineCount = page => page.evaluate(() => Number(/(\d+) lines?/.exec(document.querySelector("dialog.bom-dialog .ui-dialog-status").textContent)?.[1]));
 
+async function delayedReports(page) {
+  const result = await page.evaluate(async () => {
+    const p = WaffleNavHost.project(), O = WaffleBOMOptimiser, R = globalThis.WafflePrintReport, lazy = WaffleLazy;
+    let resume;
+    const supplier = {id:"test", network:true, configured:() => true};
+    globalThis.WaffleBOMOptimiser = {...O, providers:new Map([["test", supplier]]), provider:() => supplier,
+      loadSettings:() => ({providers:{test:{enabled:true}}}), price:() => new Promise(resolve => { resume = resolve; })};
+    globalThis.WafflePrintReport = null;
+    try {
+      const run = async change => {
+        let live = structuredClone(p), exports = 0, prints = 0, revision = 0, authored = 0;
+        globalThis.WaffleLazy = {...lazy, need:async name => name === "WafflePrintReport" ? {open:() => { prints++; }} : lazy.need(name)};
+        const d = WaffleBOMUI.open({project:live, currentProject:() => live, revision:() => revision, authoredRevision:() => authored,
+          edit(fn) { fn(); revision++; authored++; }, exportFile:async () => { exports++; return true; }});
+        const click = label => [...d.querySelectorAll("button")].find(b => b.textContent === label).click();
+        click("Find offers");
+        click("Print…");
+        click("Export…");
+        if (change === "switch") live = structuredClone(live);
+        if (change === "edit") {
+          for (const doc of live.documents) doc.items = [];
+          authored++;
+        }
+        if (change !== "switch") revision++;
+        resume({lines:new Map([["x", {offers:[{supplier:"test", sku:"TEST", stock:999, lifecycle:"unknown", priceBreaks:[]}]}]])});
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const offers = d.querySelectorAll(".bom-offers li").length;
+        d.querySelector('input[aria-label="View name"]').value = "Test";
+        click("Save view");
+        click("Export…");
+        await new Promise(resolve => setTimeout(resolve, 0));
+        d.close();
+        return [exports, prints, offers];
+      };
+      return [await run("repour"), await run("switch"), await run("edit")];
+    } finally { globalThis.WaffleBOMOptimiser = O; globalThis.WafflePrintReport = R; globalThis.WaffleLazy = lazy; }
+  });
+  assert.deepEqual(result, [[2, 1, 1], [0, 0, 0], [0, 0, 0]], "a repour keeps the BOM current, but Save view cannot revive stale lines");
+}
+
 async function dnp(page) {
   const dialog = await openBom(page);
   const toggle = dialog.getByRole("checkbox", {name: "Show DNP parts"});
@@ -383,6 +423,7 @@ module.exports = async function bomUI(browser) {
     await page.evaluate(() => { try { localStorage.removeItem("atrium-bom-v1"); } catch {} });
     await bomProject(page, 200);
     await dnp(page);
+    await delayedReports(page);
     await columnsPanel(page);
     await differenceOrder(page);
     await groupedEdits(page);

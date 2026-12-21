@@ -35,6 +35,67 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
   assert.equal(P.create(p,{board:boardOf(p).id}).name,"Sensor board panel 2","names stay unique");
 }
 
+// A legacy cell name cannot satisfy a missing primary ID, even when cached first.
+for(const name of ["main","Main"]){
+  const {p,b,d}=withPanel({rows:1,cols:2});
+  d.panel.board="main";
+  d.panel.cells={"0,0":{board:"main"}};
+  b.name=name;
+  assert.deepEqual(P.sourceBoards(p,d,{allowIncomplete:true}),[b]);
+  assert.throws(()=>P.build(p,d),/Panel board.*main/);
+  const outputs=[{kind:"gerber"},{kind:"bom"},{kind:"pnp"}];
+  assert.throws(()=>J.run(p,{name:"Order",panel:d.id,outputs},{date}),/Panel board.*main/);
+}
+
+// Mixed panels keep board-specific placement settings and original designators.
+{
+  const {p,b,d}=withPanel({rows:1,cols:2});
+  b.pickAndPlace={centroidMode:"pad-area"};
+  const other={...b,id:"secondary",name:"Other board",items:b.items.map(item=>item.ref==="R1"?{...item,ref:"R_A1"}:item),
+    pickAndPlace:{centroidMode:"origin",overrides:[{match:"ref",pattern:"R_A1",offset:35}]}};
+  p.documents.push(other);
+  d.panel.cells={"0,1":{board:other.id}};
+  const model=P.analyse(p,d), rows=(m,options)=>WafflePickAndPlace.computePlacements(m,options).placements;
+  const panel=rows(model), part=ref=>panel.find(row=>row.ref===ref);
+  assert.ok(part("J1_1").centroidShifted);
+  assert.deepEqual(part("J1_2").centroidDelta,rows(F.analyse(p,other.id)).find(row=>row.ref==="J1").centroidDelta);
+  assert.equal(part("R_A1_2").rotationOffset,35);
+  const csv=P.build(p,d,{date,pnpStyle:"jlc",pnpProvenance:true}).files.find(f=>f.kind==="pnp").content;
+  assert.match(csv,/^"J1_2",.*,"origin","0.0000","0.0000",/m);
+  const explicit=rows(model,{pnpCentroid:"origin",pnpRotationOverrides:[{match:"ref",pattern:"R_A1_2",offset:90}]});
+  assert.ok(explicit.every(row=>!row.centroidShifted));
+  assert.equal(explicit.find(row=>row.ref==="R_A1_2").rotationOffset,90);
+}
+
+// Layout and fabrication resolve exactly the same active cells, in row order.
+{
+  const {p,b,d}=withPanel({rows:1,cols:4});
+  const other={...b,id:"secondary",name:"Other board"};
+  b.name=other.id;
+  p.documents.push(other);
+  d.panel.board="unused";
+  d.panel.cells={"0,0":{board:other.id},"0,1":{board:b.id},"0,2":{board:"OTHER BOARD"},"0,3":{skip:true,board:"missing"}};
+  assert.deepEqual(P.sourceBoards(p,d),[other,b]);
+  assert.deepEqual(P.prepare(p,d.name.toUpperCase()).layout.instances.map(i=>i.board),[other,b,other]);
+  assert.match(P.orderNotes(p,d,{board:b.id}).text,/^Order notes: secondary/);
+  d.panel.cells["0,3"].skip=false;
+  assert.throws(()=>P.sourceBoards(p,d),/Cell 1,4.*missing/);
+  assert.throws(()=>P.build(p,d),/Cell 1,4.*missing/);
+  assert.ok(P.check(p,d).items.some(i=>i.level==="error"&&i.code==="board"));
+  assert.equal(P.flatten(p,d,null,{canvas:true}).layout.instances.length,3);
+  assert.throws(()=>P.step(p,d),/Cell 1,4.*missing/);
+  delete d.panel.cells["0,3"].board;
+  assert.throws(()=>P.build(p,d),/Panel board.*unused/);
+  assert.match(P.report(p,d).blocked,/Panel board.*unused/);
+  other.name=b.name;
+  d.panel.cells["0,3"].skip=true;
+  d.panel.cells["0,2"].board=b.name.toUpperCase();
+  assert.throws(()=>P.build(p,d),/ambiguous/i);
+  for(const cell of Object.values(d.panel.cells))cell.skip=true;
+  assert.throws(()=>P.sourceBoards(p,d),/no boards/);
+  assert.throws(()=>P.build(p,d),/no boards/);
+}
+
 // ---- rectangle-union profile ---------------------------------------------------------
 {
   const t=P.trace([[0,0,10,10],[2,2,4,4]]);assert.equal(t.outer.length,1);assert.equal(t.holes.length,0);assert.equal(t.outer[0].length,4);
@@ -211,6 +272,12 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
 {
   const {p,b,d}=withPanel({rows:2,cols:3});
   const n=P.orderNotes(p,b.id,{date,vendor:"JLCPCB"});
+  const q=A.clone(p), foreign=q.documents.find(doc=>doc.id===b.id);
+  foreign.name="Other project";
+  assert.throws(()=>P.orderNotes(p,foreign),/document/);
+  assert.throws(()=>P.orderNotes(p,q.documents.find(doc=>doc.id===d.id)),/document/);
+  assert.match(P.orderNotes(q,foreign).text,/^Order notes: Other project/);
+  assert.equal(P.orderNotes(p,b,{date,vendor:"JLCPCB"}).text,n.text);
   assert.equal(n.facts.layers,2);assert.deepEqual(n.facts.size,[36,22]);assert.equal(n.facts.minTrack,.32);
   assert.ok(n.facts.minSpace>0&&n.facts.minSpace<5);assert.equal(n.facts.minHole,.4);assert.equal(n.facts.castellated,0);assert.equal(n.facts.impedance,false);
   assert.match(n.text,/^Order notes: Sensor board \(JLCPCB\)/);assert.match(n.text,/Castellated holes: +no/);assert.match(n.text,/Impedance control: +no/);

@@ -367,8 +367,8 @@ globalThis.WaffleQueryUI = (() => {
       if (code === "language" || code === "version") meta.append(K.badge("Newer language", "warning"));
       else if (code) meta.append(K.badge("Needs repair", "danger"));
       if (r.columns?.length) meta.append(K.badge(r.columns.length + " columns"));
-      const actions = [K.button("Run", {variant:"quiet", size:"sm", run:() => openSaved(r)})];
-      if (!readOnly) actions.push(U.more("More actions for " + r.name, [{label:"Rename…", run:() => saveDialog(r)}, {label:"Delete…", run:() => deleteSaved(r)}]));
+      const actions = [K.button("Run", {variant:"quiet", size:"sm", run:() => current() && openSaved(r)})];
+      if (!readOnly) actions.push(U.more("More actions for " + r.name, [{label:"Rename…", run:() => current() && saveDialog(r)}, {label:"Delete…", run:() => current() && deleteSaved(r)}]));
       const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, state:code ? "broken" : undefined, role:"listitem"});
       if (code) row.title = r.diagnostic.message;
       rowsOut.push(row);
@@ -382,6 +382,7 @@ globalThis.WaffleQueryUI = (() => {
   // Save a query, or rename a saved group. Renaming asks for one name: the title names the field, which has no caption.
   async function saveDialog(existing) {
     const h = host(), name = K.field({value:existing?.name ?? "", label:"Name", placeholder:"Low-value resistors"});
+    const current = G.WaffleProjectSession.capture(h, {document:!existing, revision:true}), source = input.value.trim();
     const where = K.segmented([["project", "Project"], ["document", h.doc().name]], {value:existing ? (existing.scope.documentId ? "document" : "project") : scope, label:"Scope"});
     const message = existing ? K.statusLine("", {tone:"danger"}) : K.el("span", "ui-prop-error");
     message.setAttribute("role", "alert");
@@ -399,15 +400,16 @@ globalThis.WaffleQueryUI = (() => {
       name.removeAttribute("aria-invalid");
       message.hidden = true;
     });
-    const body = [nameRow, ...(existing ? [] : [K.propRow("Scope", where), K.propRow("Query", input.value.trim(), {code:true})])];
+    const body = [nameRow, ...(existing ? [] : [K.propRow("Scope", where), K.propRow("Query", source, {code:true})])];
     const d = G.WaffleShell.dialog({title:existing ? "Rename saved group" : "Save query", size:"small", labelWidth:120, body, actions:[{label:"Cancel", role:"dismiss"},
       {label:existing ? "Rename" : "Save", role:"primary", run:async () => {
+        if (!current()) return d.close();
         const value = name.value.trim();
         if (!value) { showError("Enter a name."); return false; }
         const chosenScope = where.querySelector("[aria-checked=true]")?.value === "document" ? {documentId:h.currentId()} : {};
         try {
           const receipt = await G.WaffleButterEditor.apply("butter.query.save-query", existing ? {id:existing.id, name:value} :
-            {name:value, source:input.value.trim(), scope:chosenScope});
+            {name:value, source, scope:chosenScope});
           if (receipt.result.complete === false) throw Error(receipt.result.diagnostic?.message ?? "Not saved.");
         } catch (error) { showError(error.message); return false; }
       }}]});
@@ -416,9 +418,11 @@ globalThis.WaffleQueryUI = (() => {
     if (done === "Save" || done === "Rename") { h.info(existing ? "Renamed" : "Saved to this project · Undo reverts it"); if (tab === "saved") render(); }
   }
   async function deleteSaved(record) {
+    const current = G.WaffleProjectSession.capture(host(), {revision:true});
     const d = G.WaffleShell.dialog({title:"Delete " + record.name + "?", body:[K.el("p", null,
       "Views, tables and macros that use this group keep their reference and show it as missing. Undo restores it.")],
     actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", variant:"danger", run:async () => {
+      if (!current()) return;
       await G.WaffleButterEditor.apply("butter.query.delete-saved", {id:record.id});
     }}]});
     if (await d.done === "Delete") render();
@@ -611,7 +615,7 @@ globalThis.WaffleQueryUI = (() => {
     actions.append(scopeControl, builderButton, selectButton, saveButton);
     const h = host();
     subscriptions = [
-      h.on("change", refreshSearch),
+      h.on("change", () => tab === "saved" ? render() : refreshSearch()),
       h.on("document", () => { if (builderCtrl && builderOpen) builderCtrl.refresh(); if (scope === "document") refreshSearch(); if (tab === "rules") render(); }),
       h.on("folder-owner", () => {
         completeFolder = undefined;

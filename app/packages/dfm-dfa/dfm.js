@@ -273,10 +273,11 @@ globalThis.WaffleDFM = (() => {
       return [M.DEFAULTS];
     }
     for (const set of J.list(project)) {
-      if (set.board && set.board !== doc.id || !Array.isArray(set.outputs)) continue;
+      if (!Array.isArray(set.outputs)) continue;
       try {
+        if (!set.panel && set.board && set.board !== doc.id) continue;
         const artwork = J.gerberMaskContext(project, set);
-        if (artwork?.board === doc) return artwork.settle();
+        if (artwork?.sourceBoards.includes(doc)) return artwork.settle();
       } catch (e) { report("Mask openings pass over the output job set “" + set.name + "”: " + (e?.message || e)); }
     }
     return [M.DEFAULTS];
@@ -360,7 +361,7 @@ globalThis.WaffleDFM = (() => {
     }
     if (want.has("slot")) slots(cutouts, L, add);
     if (thermal) thermals(doc, defs, L, add, notes, o);
-    if (want.has("panel")) panels(doc, F, L, add, o.project, notes);
+    if (want.has("panel")) panels(doc, F, L, add, o, notes);
     if (!outline) notes.push("The board has no outline: edge, mask sliver and panel checks were skipped.");
     const order = Object.fromEntries(CHECKS.map((c, i) => [c.id, i]));
     issues.sort((a, b) => (a.level === b.level ? 0 : a.level === "error" ? -1 : 1) || order[a.check] - order[b.check]);
@@ -587,8 +588,11 @@ globalThis.WaffleDFM = (() => {
     }
   }
   // Copper near the panel's V-score lines or mouse-bite tabs (panels that place this board).
-  function panels(doc, F, L, add, project, notes) {
-    const panelsOf = (project?.documents || []).filter(d => d.kind === "panel" && (d.panel?.board === doc.id || Object.values(d.panel?.cells || {}).some(c => c?.board === doc.id)));
+  function panels(doc, F, L, add, {project, releasePanels}, notes) {
+    const P = globalThis.WafflePanel;
+    const panelsOf = releasePanels ?? (project?.documents || []).filter(d => d.kind === "panel" && (P
+      ? P.sourceBoards(project, d, {allowIncomplete: true}).some(board => board.id === doc.id)
+      : d.panel?.board === doc.id || Object.values(d.panel?.cells || {}).some(c => c?.board === doc.id)));
     if (!panelsOf.length) return;
     const ol = Array.isArray(doc.outline) && doc.outline.length >= 3 ? doc.outline : null;
     if (!ol) return;
@@ -596,7 +600,7 @@ globalThis.WaffleDFM = (() => {
     const lines = [[[b[0], b[1]], [b[2], b[1]]], [[b[2], b[1]], [b[2], b[3]]], [[b[2], b[3]], [b[0], b[3]]], [[b[0], b[3]], [b[0], b[1]]]].map(c => feat({edge: true}, c, 0));
     for (const pd of panelsOf) {
       // Each edge by the gap it faces: the panel engine's answer when single gaps differ (cuts), else the panel's separation.
-      const name = pd.name || pd.id, P = globalThis.WafflePanel, one = [pd.panel.separation === "vscore" ? "vscore" : "mousebite"];
+      const name = pd.name || pd.id, one = [pd.panel.separation === "vscore" ? "vscore" : "mousebite"];
       const kinds = pd.panel.cuts && Object.keys(pd.panel.cuts).length && P?.boardEdges ? P.boardEdges(project, pd, doc.id) : null;
       if (pd.panel.cuts && !kinds) notes.push("Panel " + name + " separates some gaps differently; its edges were judged by its separation because the panel engine is not loaded.");
       const needOf = kind => kind === "vscore" ? L.vScoreClearance : (L.mouseBiteClearance || 0) + ((pd.panel.tabs?.hole || .5) / 2);
@@ -638,29 +642,31 @@ globalThis.WaffleDFM = (() => {
   const caches = new Map();
   const cacheFor = doc => { let c = caches.get(doc.id); if (!c) { c = createCache(); caches.set(doc.id, c); if (caches.size > 16) caches.delete(caches.keys().next().value); } return c; };
   function releaseGate(project, set, check) {
-    if (set?.gates?.dfm === false) return null;
-    const artwork = set?.outputs && globalThis.WaffleOutputJobs?.gerberMaskContext(project, set);
-    const boards = (project.documents || []).filter(d => d.kind === "pcb");
-    const doc = artwork?.board || (set?.board ? boards.find(d => d.id === set.board) : boards[0]);
-    if (!doc) return null;
-    const L = limitsFor(project, doc, set);
-    if (!L) return null;
-    const policies = artwork?.settle();
-    const sources = artwork?.panel && policies?.length ?
-      new Set(WafflePanel.layout(project, artwork.panel).instances.map(inst => inst.board)) : new Set([doc]);
-    const counts = {error: 0, warning: 0}, items = [];
-    function inspect(board, checks) {
-      const r = run(board, null, L, {project, checks, cache: cacheFor(board), maskPolicies: sources.has(board) ? policies : []});
+    set ??= {};
+    if (set.gates?.dfm === false) return null;
+    // Only a standalone check takes a panel name. A job set stores its panel ID.
+    const opts = set.name ? {} : {panel: set.panel};
+    const artwork = set.outputs && globalThis.WaffleOutputJobs?.gerberMaskContext(project, set, opts);
+    const {sourceBoards, panel} = artwork || Waffle.boardSelection(project, set, globalThis.WafflePanel?.sourceBoards, opts);
+    const releasePanels = panel ? [panel] : [];
+    const counts = {error: 0, warning: 0}, items = [], names = new Set();
+    let policies;
+    for (const board of sourceBoards) {
+      const L = limitsFor(project, board, set);
+      if (!L) continue;
+      names.add(L.name);
+      policies ??= artwork?.settle();
+      const r = run(board, null, L, {project, cache: cacheFor(board), releasePanels, maskPolicies: policies});
       counts.error += r.counts.error;
       counts.warning += r.counts.warning;
       for (const message of r.skippedTraces) { counts.error++; items.push({text:message,level:"fail",target:{doc:board.id}}); }
       for (const i of r.issues) items.push({text: i.title + ": " + i.text + (artwork?.multiple && i.outputs?.size ? " Gerber outputs: " + [...i.outputs].join(", ") + "." : ""),
         level: i.level === "error" ? "fail" : "warn", target: {doc: board.id, id: i.id, at: i.at}});
     }
-    inspect(doc);
-    for (const board of sources) if (board !== doc) inspect(board, MASK_CHECKS);
-    const summary = counts.error ? counts.error + " DFM error" + (counts.error === 1 ? "" : "s") + (counts.warning ? ", " + counts.warning + " warning" + (counts.warning === 1 ? "" : "s") : "") + " against " + L.name + "."
-      : counts.warning ? counts.warning + " DFM warning" + (counts.warning === 1 ? "" : "s") + ", no errors (" + L.name + ")." : "No DFM problems against " + L.name + ".";
+    if (!names.size) return null;
+    const presets = [...names].join(", ");
+    const summary = counts.error ? counts.error + " DFM error" + (counts.error === 1 ? "" : "s") + (counts.warning ? ", " + counts.warning + " warning" + (counts.warning === 1 ? "" : "s") : "") + " against " + presets + "."
+      : counts.warning ? counts.warning + " DFM warning" + (counts.warning === 1 ? "" : "s") + ", no errors (" + presets + ")." : "No DFM problems against " + presets + ".";
     return check("dfm", "Manufacturability (DFM)", counts.error ? "fail" : counts.warning ? "warn" : "pass", summary, items, {action: "dfm-check", label: "Open DFM Check"});
   }
   function attach(host) {
@@ -686,7 +692,7 @@ globalThis.WaffleDFM = (() => {
   globalThis.WaffleNavCommon?.ready?.(attach);
   // MCP dfm_check: {document_id, preset?, checks?, limit?}.
   function headless(a, env) {
-    const p = env.project(), doc = (p.documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id));
+    const p = env.project(), doc = a.document_id == null ? A().boardSelection(p, {}).board : A().findDocument(p, a.document_id, "pcb");
     if (!doc) throw Error("No board layout " + (a.document_id || "") + ".");
     const FP = globalThis.WaffleFabPresets;
     const L = a.preset ? FP?.limits(a.preset) : limitsFor(p, doc, null) || (FP && FP.limits(FP.list().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id));

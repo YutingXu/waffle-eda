@@ -783,10 +783,10 @@ globalThis.WaffleGerberViewer = (() => {
         return [];
       }
       const gen = opts.gen ?? ++state.loadGen;
-      const isStale = () => state.disposed || gen !== state.loadGen;
+      const isStale = () => state.disposed || gen !== state.loadGen || opts.current?.() === false;
       if (isStale()) return [];
       const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, isStale });
-      if (out.stale) return [];
+      if (out.stale || isStale()) return [];
       state.lastLoadedCount = out.parsed.length;
       if (out.parsed.length) setEntries(out.parsed, { source: opts.source || (out.parsed.length + " files"), append: !!opts.append });
       U().reportLoadOutcome(out, !!opts.filterNonCam);
@@ -807,8 +807,9 @@ globalThis.WaffleGerberViewer = (() => {
 
     async function loadFromPCB(opts = {}) {
       const gen = ++state.loadGen;
+      const current = U().captureTarget();
       const fab = G.WaffleFabOutputs || await G.WaffleLazy?.need?.("WaffleFabOutputs");
-      if (state.disposed || gen !== state.loadGen) return [];
+      if (state.disposed || gen !== state.loadGen || !current()) return [];
       const host = G.WaffleNavHost;
       if (!opts.project && !opts.doc && host?.isStarter?.()) {
         host?.info?.("Open a PCB document first to inspect generated fabrication outputs.");
@@ -827,12 +828,14 @@ globalThis.WaffleGerberViewer = (() => {
       state.pcbDoc = doc;
       const pkg = fab.build(project, doc, opts.fabOptions);
       const camFiles = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
-      return loadRawFiles(camFiles.map(f => ({ name: f.name, data: f.content })), { source: doc.name + " (PCB Outputs)", gen });
+      return loadRawFiles(camFiles.map(f => ({ name: f.name, data: f.content })), { source: doc.name + " (PCB Outputs)", gen, current });
     }
 
     async function sendToOverlay() {
       if (!hasOpenPcb(state.project, state.pcbDoc)) return;
+      const current = U().captureTarget(), layers = state.layers;
       const ov = await G.WaffleLazy?.need?.("WaffleGerberOverlay");
+      if (state.disposed || layers !== state.layers || !current()) return;
       ov?.open?.({
         entries: state.layers.map(l => ({ name: l.name, entry: l.entry, color: l.color, opacity: l.opacity, visible: l.visible })),
         project: state.project,
@@ -842,7 +845,9 @@ globalThis.WaffleGerberViewer = (() => {
     }
 
     async function openInDiff() {
+      const current = U().captureTarget(!state.standalone), layers = state.layers;
       const diff = await G.WaffleLazy?.need?.("WaffleGerberDiff");
+      if (state.disposed || layers !== state.layers || !current()) return;
       const pcbAvailable = hasOpenPcb(state.project, state.pcbDoc);
       if (state.standalone || !pcbAvailable) {
         await diff?.open?.({
@@ -1073,9 +1078,10 @@ globalThis.WaffleGerberViewer = (() => {
   }
 
   async function open(options = {}) {
+    const current = U()?.captureTarget(!!(options.fromPcb || options.doc));
     await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleUIKit"]);
+    if (current && !current()) return null;
     G.WaffleStartPage?.close?.();
-    let promise;
     G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Viewer",
       tip: "Inspect Gerber & Excellon CAM layers",
@@ -1097,13 +1103,12 @@ globalThis.WaffleGerberViewer = (() => {
         if (shouldReturn) U().scheduleStandaloneReturn("gerber-diff", () => !!instance);
       }
     });
-    if (instance) {
-      syncStandaloneChrome();
-      instance.focus();
-      promise = instance.apply(options);
-    }
-    await promise;
-    return instance;
+    const opened = instance;
+    if (!opened) return null;
+    syncStandaloneChrome();
+    opened.focus();
+    await opened.apply(options);
+    return instance === opened ? opened : null;
   }
 
   function close(opts = {}) {

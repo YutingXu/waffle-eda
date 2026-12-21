@@ -187,6 +187,25 @@ module.exports = async function prefsSearch(browser) {
     s = await state();
     assert.equal(s.nav, "Keyboard", "rows a module loaded after the first keystroke are found");
     assert.ok(s.rows.some(text => text.includes("reusable")), "and shown: " + s.rows);
+    await search.fill("add starter library");
+    const added = await page.evaluate(async () => {
+      const h = WaffleNavHost, lazy = WaffleLazy, library = await lazy.need("WaffleStarterLibrary");
+      const add = () => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add starter library").click();
+      let resume;
+      globalThis.WaffleStarterLibrary = undefined;
+      globalThis.WaffleLazy = {...lazy, need:(name,opts) => name === "WaffleStarterLibrary" ?
+        new Promise(resolve => {resume = resolve;}) : lazy.need(name,opts)};
+      try { add(); } finally { globalThis.WaffleLazy = lazy; globalThis.WaffleStarterLibrary = library; }
+      await h.openProject(Waffle.clone(h.project()), {forceNewSlot:true, dirty:false});
+      const count = () => h.project().library.length;
+      const initial = count();
+      resume(library);
+      await Promise.resolve();
+      const untouched = count() === initial && !h.isDirty();
+      add();
+      return [untouched, count() > initial];
+    });
+    assert.deepEqual(added, [true,true], "Add starter library only changes its requesting project");
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 };

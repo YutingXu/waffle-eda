@@ -15,7 +15,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
   const lineStyle=["LINESTYLE","st1",null,0,"",1];
   // Line type 1 is dashed (ESCH_PrimitiveLineType).
   const dashStyle=["LINESTYLE","st3",null,1,"",1];
-  const attr=(id,parent,name,value,p=null,show=false)=>["ATTR",id,parent,name,String(value ?? ""),0,+show,p?.[0]??null,p?.[1]??null,0,"st2",0];
+  const attr=(id,parent,name,value,p=null,show=false,angle=0,style="st2")=>["ATTR",id,parent,name,String(value ?? ""),0,+show,p?.[0]??null,p?.[1]??null,angle,style,0];
+  // Pin text: names run from the body end inwards, numbers sit centred on the pin line.
+  const pinFonts=[["name-left",1,0],["name-right",1,2],["number",2,1]].map(([k,v,h])=>["FONTSTYLE",k,null,null,null,7,null,null,null,null,v,h]);
   function packageFiles(c,docs,stem) {
     const files=[], meta={schematics:{},pcbs:{},panels:{},symbols:{},footprints:{},devices:{},boards:{},config:{title:stem,cbbProject:false}};
     const fpIds=new Map(),symbolIds=new Map(),schematicParents=new Map(),pcbKeys=[],owners=new Map(),sheetIds=new Set();
@@ -77,9 +79,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const geo=flag?null:def?.symbol;if(!geo && !flag)return null;
       const name=flag ? "Net flag" : def.name || def.id, key=flag?"easyeda-netflag":def.id;
       if(symbolIds.has(key))return symbolIds.get(key);
-      const sid=uuid("symbol/"+(flag?key:content([name,terminals(geo,"pins")]))),kind=flag?18:2;
+      const sid=uuid("symbol/"+(flag?key:content([name,terminals(geo,"pins"),...Waffle.shownPinText(def)]))),kind=flag?18:2;
       symbolIds.set(key,sid);if(meta.symbols[sid])return sid;meta.symbols[sid]={title:name,type:kind,desc:""};
-      const rows=[...header("SYMBOL","1.1",{symbolType:kind,originX:0,originY:0,version:"2"}),lineStyle,font];
+      const rows=[...header("SYMBOL","1.1",{symbolType:kind,originX:0,originY:0,version:"2"}),lineStyle,font,...(flag?[]:pinFonts)];
       const total=Math.max(1, Waffle.unitCount(def) || 1);
       for(let unit=1;unit<=total;unit++){
         rows.push(["PART",flag?"":name+"."+unit,{}]);
@@ -89,7 +91,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
           continue;
         }
         const part=Waffle.gate(geo,{unit},def);
+        const drawing=c.pinDrawing(part,def);
         for(const sh of part.shapes || []){
+          if(drawing.lines.has(sh))continue;
           const k=id();let rec;
           if(sh.kind==="path" && sh.points?.length>=2)rec=["POLY",k,sh.points.flatMap(sp),+!!sh.closed,"st1",0];
           else if(sh.kind==="circle")rec=["CIRCLE",k,...sp(loc(sh)),c.round(sh.r/U),"st1",0];
@@ -98,7 +102,11 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         }
         for(const pin of part.pins || []){
           const k=id(),xy=sp(loc(pin)),v=types[pin.electrical]??0;
-          rows.push(["PIN",k,pin.hidden?0:1,v,...xy,0,-(pin.angle || 0),null,0,0],attr(id(),k,"NUMBER",pin.number),attr(id(),k,"NAME",pin.name));
+          const {inner,text,out}=drawing.of.get(pin);
+          rows.push(["PIN",k,pin.hidden?0:1,v,...xy,inner?c.round(Math.hypot(...out)/U):0,out?c.round(Math.atan2(out[1],-out[0])*180/Math.PI):-(pin.angle || 0),null,0,0]);
+          const [dx,dy]=text?.direction || [],turn=dy?90:0;
+          rows.push(attr(id(),k,"NUMBER",pin.number,text && sp([(text.start[0]+text.end[0])/2,(text.start[1]+text.end[1])/2]),!!text?.number,turn,text?"number":"st2"),
+            attr(id(),k,"NAME",pin.name,text && sp([text.start[0]-dx*.6,text.start[1]-dy*.6]),!!text?.name,turn,!text?"st2":dx>0 || dy<0?"name-right":"name-left"));
           add("Symbol pin",pin.electrical!=null && types[pin.electrical]==null?"approximated":"kept",pin.electrical!=null && types[pin.electrical]==null?"Electrical type mapped to unspecified.":undefined);
         }
       }

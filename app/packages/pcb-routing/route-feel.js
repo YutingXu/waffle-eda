@@ -777,13 +777,15 @@ globalThis.WaffleRouteFeel = (() => {
   }
   async function declarePair(p) {
     const h = host(); if (!h || !p) return;
+    const current = WaffleProjectSession.capture(h, {document: true, revision: true});
     const L = globalThis.WaffleLazy;
     try { if (!globalThis.WaffleSignalsPanel && L?.modules?.().includes("WaffleSignalsPanel")) await L.need("WaffleSignalsPanel"); } catch { /* reported below */ }
+    if (host() !== h || !current()) return;
     const P = globalThis.WaffleSignalsPanel;
     if (!P?.actions?.accept) { h.info?.("Signals are unavailable in this build."); return; }
     let msg = "";
     // Declaring the pair writes the Signals store and nothing else.
-    try { h.edit(() => { msg = P.actions.accept(h.project(), h.doc(), {suggestion: p}); }, undefined, [{fields: ["signals"]}]); } catch (e) { h.info?.(e.message); return; }
+    try { if (h.edit(() => { msg = P.actions.accept(h.project(), h.doc(), {suggestion: p}); }, undefined, [{fields: ["signals"]}]) === false) return; } catch (e) { h.info?.(e.message); return; }
     pairDeclCache = null;
     const el = doc()?.getElementById?.("route-pair-offer"); if (el) el.hidden = true;
     if (msg) h.info?.(msg);
@@ -1070,7 +1072,12 @@ globalThis.WaffleRouteFeel = (() => {
     }
     if (single) {singleTracks(action, host, ui, doc, selected); return;}
     if (retracing) {
-      ui.promptValue("Retrace gap: min, max, preferred, current, or a gap such as 0.12mm", "preferred", text => retraceTracks(host, ui, text));
+      const current = WaffleProjectSession.capture(host, {document: true, revision: true});
+      ui.promptValue("Retrace gap: min, max, preferred, current, or a gap such as 0.12mm", "preferred", text => {
+        if (!current()) return;
+        const ids = host.selection();
+        if (ids.length === selected.size && ids.every(id => selected.has(id))) retraceTracks(host, ui, text);
+      });
       return;
     }
     try {

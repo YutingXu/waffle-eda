@@ -53,6 +53,76 @@ for (const p of FP.list()) ST.normalize({version: 1, layers: p.stackup.layers});
 const sample = () => WaffleParts.example();
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+// Even matching IDs cannot transfer a board or a prepared edit between projects.
+{
+  const p = sample(), q = Waffle.clone(p), board = boardOf(p), foreign = boardOf(q);
+  const id = "jlcpcb-2l", options = {stackup:false}, before = JSON.stringify([p, q]);
+  const plan = FP.plan(p, board, id, options);
+  assert.throws(() => FP.plan(p, foreign, id, options), /board layout/);
+  assert.throws(() => FP.apply(p, foreign, id, options), /board layout/);
+  assert.throws(() => FP.apply(p, foreign, plan), /plan|board layout/);
+  assert.throws(() => FP.apply(q, foreign, plan), /plan/);
+  assert.throws(() => FP.apply(p, board, {...plan}), /plan/);
+  const F = WaffleFabProfiles, preview = F.applyProfile(board, id, {project:p});
+  assert.throws(() => F.install(foreign, preview, p), /plan/);
+  assert.throws(() => F.install(foreign, preview, q), /plan/);
+  assert.throws(() => WaffleProjectRules.store(p, foreign, preview.rules), /board layout/);
+  assert.equal(JSON.stringify([p, q]), before);
+
+  const replacement = Waffle.clone(board);
+  p.documents[p.documents.indexOf(board)] = replacement;
+  assert.throws(() => FP.apply(p, board, plan), /plan|board layout/);
+  assert.throws(() => FP.apply(p, replacement, plan), /plan/);
+  assert.equal(JSON.stringify([p, q]), before);
+  const stale = FP.plan(p, replacement, id, options);
+  FP.apply(p, replacement, "jlcpcb-4l", options);
+  const changed = JSON.stringify(p);
+  assert.throws(() => FP.apply(p, replacement, stale), /plan/);
+  assert.equal(JSON.stringify(p), changed);
+  assert.ok(FP.apply(p, replacement, FP.plan(p, replacement, id, options)).changed);
+  assert.equal(replacement.fabPreset.id, id);
+  assert.equal(foreign.fabPreset, undefined);
+  const valid = F.applyProfile(foreign, id, {project:q});
+  assert.equal(F.install(foreign, valid, q), foreign);
+  assert.equal(foreign.fabProfile.id, id);
+  const stackPlan = FP.plan(q, foreign, id);
+  foreign.stackup = ST.normalize(ST.preset(4));
+  assert.throws(() => FP.apply(q, foreign, stackPlan), /plan/);
+}
+// A board-only profile preview must capture the rules it read, or stay read-only.
+{
+  const p = sample(), doc = boardOf(p), F = WaffleFabProfiles, id = "jlcpcb-2l";
+  WaffleSignals.attach(p);
+  const preview = F.applyProfile(doc, id);
+  const rules = WaffleRules.migrate(WaffleRules.stored(doc, p));
+  WaffleRules.store(doc, p, {...rules, list:[...rules.list, {...rules.list[0], id:Waffle.id(), name:"Custom"}]});
+  const before = JSON.stringify(p);
+  assert.throws(() => F.install(doc, preview, p), /plan/);
+  assert.equal(JSON.stringify(p), before);
+  assert.equal(F.install(doc, F.applyProfile(doc, id)), doc);
+  const q = Waffle.clone(p), detached = boardOf(q), unbound = F.applyProfile(detached, id);
+  assert.ok(unbound.rules);
+  assert.throws(() => F.install(detached, unbound, q), /plan/);
+}
+// A stack edit must still be legal at commit, even if the stack itself did not change.
+for (const source of ["track", "footprint"]) {
+  const p = sample(), doc = boardOf(p), id = "jlcpcb-2l";
+  doc.stackup = ST.normalize(ST.preset(4));
+  const plan = FP.plan(p, doc, id), defs = defsOf(Waffle.clone(p));
+  assert.ok(plan.stack.ok);
+  if (source === "track") doc.items.find(i => i.kind === "track").layer = "Inner 1";
+  else {
+    const part = doc.items.find(i => i.kind === "part");
+    defsOf(p).get(part.def).footprint.pads[0].layer = "Inner 1";
+  }
+  const before = JSON.stringify(p), touched = [];
+  assert.equal(FP.plan(p, doc, id).stack.ok, false);
+  assert.throws(() => FP.apply(p, doc, plan, {defs, touched}), /plan/);
+  assert.equal(JSON.stringify(p), before, "no rules, record or layer changes on stale preview");
+  assert.deepEqual(touched, []);
+  FP.apply(p, doc, id, {defs:new Map()});
+  assert.equal(ST.copperLayers(doc, defsOf(p)).length, 4, "foreign definitions cannot authorize removing occupied layers");
+}
 {
   const p = sample(), doc = boardOf(p), defs = defsOf(p), before = JSON.stringify(p);
   const pl = FP.plan(p, doc, "jlcpcb-2l", {defs});
@@ -202,6 +272,28 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   assert.throws(() => FP.headless("fab_preset_apply", {preset: "nope"}, env), /Unknown fab preset/);
   const dfm = WaffleDFM.headless({}, env);
   assert.equal(dfm.preset, "jlcpcb-4l"); assert.ok(Array.isArray(dfm.issues));
+}
+
+// An earlier PCB name must never intercept a write to another board's ID.
+{
+  const project = sample(), board = project.documents.find(d => d.kind === "pcb");
+  const first = {...Waffle.clone(board), id: "first", name: board.id};
+  project.documents.unshift(first);
+  const env = {project: () => project, mutable: () => project};
+  const args = {document_id: board.id, preset: "jlcpcb-4l"};
+  const before = JSON.stringify(first);
+  assert.equal(FP.headless("fab_preset_apply", args, env).document_id, board.id);
+  assert.equal(JSON.stringify(first), before);
+  assert.equal(board.fabPreset.id, args.preset);
+  assert.equal(FP.headless("fab_presets_list", args, env).board_preset.id, args.preset);
+  assert.equal(WaffleDFM.headless(args, env).document_id, board.id);
+  first.name = board.name.toUpperCase();
+  const saved = JSON.stringify(project);
+  for (const run of [a => FP.headless("fab_preset_apply", a, env), a => FP.headless("fab_presets_list", a, env), a => WaffleDFM.headless(a, env)]) {
+    assert.throws(() => run({...args, document_id: board.name.toLowerCase()}), /ambiguous/i);
+    assert.throws(() => run({...args, document_id: "missing"}), /No board layout/);
+  }
+  assert.equal(JSON.stringify(project), saved);
 }
 
 // ---- controlled impedance: the stack-ups give JLCPCB's widths

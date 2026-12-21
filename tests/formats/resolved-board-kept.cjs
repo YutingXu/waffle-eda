@@ -11,10 +11,25 @@ const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",
   "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "design-query-record",
-  "query", "net-intent", "signals", "rules", "viastack", "undo-store", "edit-summary", "polygon-pour"]) require(appFile(name + ".js"));
+  "panel", "net-intent", "signals", "rules", "viastack", "undo-store", "edit-summary", "polygon-pour"]) require(appFile(name + ".js"));
 require("../support/3d-geometry.cjs");
 const {board} = require("../support/stitched-ground.cjs");
 const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, G = WaffleResolvedGeometry, quick = process.argv.includes("--quick");
+
+// Before query support loads, editor geometry must request it for exactly the boards in use.
+{
+  const source = Waffle.sheet("pcb", "Logic"), plain = Waffle.sheet("pcb", "Plain"), panel = Waffle.sheet("panel", "Array");
+  const rule = {id: "width", type: "width", enabled: true, boards: [source.id], scope: {languageVersion: 1, source: 'object where component.designator = "J1"'}};
+  const project = {documents: [source, plain, panel], rules: {version: 3, list: [rule]}};
+  panel.panel = {rows: 1, cols: 2, board: source.id, cells: {"0,0": {board: plain.id}, "0,1": {board: "missing"}}};
+  assert.equal(WaffleGeometryReceipts.requiresRuleQuery(project, panel), false, "the unused default has no effect");
+  panel.panel.board = plain.id;
+  panel.panel.cells["0,0"].board = "logic";
+  assert.equal(WaffleGeometryReceipts.requiresRuleQuery(project, panel), true, "resolve board names even in an incomplete panel");
+  assert.throws(() => WafflePanel.sourceBoards(project, panel), /missing/, "output still requires all cells");
+}
+require(appFile("query.js"));
+
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 // Each item owner's resolved features and bores as text, with its layers.

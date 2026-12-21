@@ -24,7 +24,7 @@ module.exports = async function run(browser) {
       const project = Waffle.project("Marks", []), d = project.documents.find(x => x.kind === "pcb");
       d.grid = 1;
       d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
-      WaffleNavHost.openProject(project);
+      await WaffleNavHost.openProject(project);
       await WaffleNavHost.selectDocument(d.id);
       const v = WaffleNavHost.view();
       v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 12});

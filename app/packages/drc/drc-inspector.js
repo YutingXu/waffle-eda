@@ -128,14 +128,20 @@ globalThis.WaffleDRCInspector = (() => {
     body.push(acts, el("small", "Escape or a click on the sheet closes this" + (hint("drc-next") ? " · " + hint("drc-next") + " next, " + hint("drc-prev") + " previous" : ""), "drc-insp-foot"));
     root.replaceChildren(...body);
   }
+  const captureFinding = v => {
+    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
+    return () => current() && state?.v === v;
+  };
   // Waive… a schematic problem: a note, then one undoable edit (project.waivers).
   async function waiveProblem(v) {
-    const L = globalThis.WaffleLazy;
+    const current = captureFinding(v), L = globalThis.WaffleLazy;
     if (!globalThis.WaffleWaivers && L?.modules?.().includes("WaffleWaivers")) { try { await L.need("WaffleWaivers"); } catch (e) { host.info?.(e.message); return; } }
+    if (!current()) return;
     const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell), N = L?.need?.(["WaffleUIKit", "WaffleDRCWaivers"]);
     if (!W) { host.info?.("Waivers are unavailable in this build."); return; }
     const commit = note => {
-      try { host.edit(() => W.waive(host.project(), v, {note}), undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
+      if (!current()) return false;
+      try { Waffle.editOrThrow(host, () => W.waive(host.project(), v, {note}), undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
       host.invalidate?.(); after();
       host.info?.("Waived: " + (K()?.title?.(v.check) || v.check) + ". Saved with the project; it is listed for review if its objects change.");
       return true;
@@ -143,7 +149,9 @@ globalThis.WaffleDRCInspector = (() => {
     if (!S?.dialog || !N || typeof document === "undefined") { commit(""); return; }
     // The twin of Waive violation (drc-waivers.js): its note row and, as waived problems are listed under Waived in
     // Messages too (messages.js), its sentence word for word (OWNER-DECISIONS 3c).
-    const [UI, DW] = await N, {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose.");
+    const [UI, DW] = await N;
+    if (!current()) return;
+    const {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose.");
     S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", (K()?.title?.(v.check) || v.check) + " · " + v.text),
       el("p", DW.WAIVED_FACTS), row],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Waive", role: "primary", run: () => commit(note.value.trim())}]});
@@ -231,9 +239,9 @@ globalThis.WaffleDRCInspector = (() => {
     if (b) host.zoomTo?.(C().grow(b, Math.max(1, .3 * Math.max(b[2] - b[0], b[3] - b[1]))));
   }
   async function waive(v) {
-    const L = globalThis.WaffleLazy;
+    const current = captureFinding(v), L = globalThis.WaffleLazy;
     if (!globalThis.WaffleDRCWaivers && L?.modules?.().includes("WaffleDRCWaivers")) { try { await L.need("WaffleDRCWaivers"); } catch (e) { host.info?.(e.message); return; } }
-    globalThis.WaffleDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); });
+    if (current()) globalThis.WaffleDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); });
   }
   function unwaive(v) {
     const W = globalThis.WaffleDRCWaivers, d = host.doc();
@@ -244,8 +252,9 @@ globalThis.WaffleDRCInspector = (() => {
     after();
   }
   function showInMessages(v) {
-    const ctx = host.messageContext?.(), L = globalThis.WaffleLazy;
+    const current = captureFinding(v), ctx = host.messageContext?.(), L = globalThis.WaffleLazy;
     const go = () => {
+      if (!current()) return;
       const Ms = globalThis.WaffleMessages;
       if (Ms?.revealProblem?.(v, ctx)) return;
       if (unified(v)) Ms?.open?.(ctx, {view: "problems"}); else host.act(Ms ? "drc" : "messages");

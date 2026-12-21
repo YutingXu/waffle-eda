@@ -163,7 +163,7 @@ def _(p):
 def _(p):
     b = docs(p)["pcb"]
     b["outline"] = [[x + (4 if x > 18 else 0), y] for x, y in b["outline"]]
-    p["variants"] = [{"id": "v-lite", "name": "Lite", "parts": {"link-C2": {"dnp": True}}}]
+    p["variants"] = [{"id": "v-lite", "name": "Lite", "parts": {"link-C2": {"fitted": False}}}]
     return p
 
 

@@ -4,10 +4,29 @@
 // height) is proposed, accepted, and then the board matches; arcs and circles; caps.
 const assert = require("node:assert/strict");
 const {pointSeg} = require("../support/segment-distance.cjs");
-for (const m of ["model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "fab-outputs", "step-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+require("../support/app-source-paths.cjs").need("WaffleMCAD", "WafflePCBEdit");
 require("./mcad-board.js");
 const MC = WaffleMCAD, F = WaffleIDF;
 const DATE = "2026-11-19T12:00:00Z";
+{
+  const p = mcadBoard(), d = p.documents[0];
+  p.variants = [{id: "v", name: "Test", parts: {pJ1: {fitted: false}, pR1: {alternate: {def: "qfn", value: "Alt"}}}}];
+  p.activeVariant = "v";
+  d.items[0].model3d = {height: 10};
+  for (const variant of [undefined, null, "Test"]) {
+    const w = F.write(p, d, {variant, pinHoles: true});
+    const idf = F.read(w.emn.text, w.emp.text), step = WaffleSTEP.model(p, d, {variant});
+    assert.deepEqual(idf.parts.map(q => q.ref), step.parts.map(q => q.ref));
+    const height = variant === null ? 10 : 0.9;
+    assert.equal(step.parts.find(q => q.id === "pR1").body.z1, height);
+    assert.equal(MC.snapshot(p, d, {variant}).parts.find(q => q.id === "pR1").height, height);
+    assert.equal(w.stats.holes, 5, "the unpopulated connector keeps all three holes");
+    if (variant !== null) {
+      assert.match(w.emn.text, /"QFN16" "qfn_0\.9" "R1"/);
+      assert.doesNotMatch(w.emn.text, /"J1"/);
+    }
+  }
+}
 {
   const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE});
   assert.equal(w.emn.name, "Board.emn"); assert.equal(w.emp.name, "Board.emp");
@@ -19,7 +38,8 @@ const DATE = "2026-11-19T12:00:00Z";
   assert.match(w.emn.text, /"JST-2" "conn_6" "J1"\n45 -32 0 180 TOP ECAD/, "a locked part is ECAD-owned");
   assert.match(w.emn.text, /\.PLACE_KEEPOUT ECAD\nBOTH 2\.5\n/); assert.match(w.emn.text, /\.ROUTE_KEEPOUT ECAD\nTOP\n/);
   assert.match(w.emp.text, /\.ELECTRICAL\n"QFN16" "qfn_0\.9" MM 0\.9\n0 /);
-  assert.deepEqual(F.write(mcadBoard(), mcadBoard().documents[0], {date: DATE}).emn.text, w.emn.text, "deterministic");
+  const copy = mcadBoard();
+  assert.deepEqual(F.write(copy, copy.documents[0], {date: DATE}).emn.text, w.emn.text, "deterministic");
   // Round trip: nothing to propose.
   const des = F.read(w.emn.text, w.emp.text);
   assert.equal(des.parts.length, 3); assert.equal(des.board.cutouts.length, 1); assert.ok(Math.abs(des.board.thickness - 1.6) < 0.01);

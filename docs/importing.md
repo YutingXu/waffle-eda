@@ -100,7 +100,9 @@ The same native PCB check preserved PiDP-11’s two polygons, five stored copper
 ## EasyEDA
 
 - EasyEDA Standard `.json` documents and EasyEDA Pro `.epro` projects (best-effort; check layers, footprints and labels).
-- EasyEDA Pro `.eprj` files are SQLite databases and are not read. In EasyEDA Pro, use File → Save As (or Export) to write an `.epro` project.
+- EasyEDA Pro V3 and V4 projects: an `.epro2` archive, or an `.eprj3` project folder. For a folder, select the `.eprj3` together with the `.esch2` files in `sch` and the `.epcb2` files in `pcb`. The MCP server finds those files itself. A single `.esch2` or `.epcb2` also opens on its own.
+- Panels, simulation pages, design rules, keep-out regions and pictures are not imported from EasyEDA Pro. The import report lists what was left out.
+- EasyEDA Pro `.eprj` and `.eprj2` files are SQLite databases and are not read. In EasyEDA Pro, use File → Save As (or Export) to write an `.epro` or `.epro2` project.
 
 ## Mechanical and other data
 

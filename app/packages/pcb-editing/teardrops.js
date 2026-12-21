@@ -348,8 +348,9 @@ globalThis.WaffleTeardrops = (() => {
   let prefs = {...DEFAULTS};
   async function open(ctx) {
     if (ctx.doc.kind !== "pcb") { ctx.info?.("Open a PCB layout to add teardrops."); return; }
-    document.querySelectorAll("dialog.teardrop-dialog").forEach(d => d.close());
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return null;
+    document.querySelectorAll("dialog.teardrop-dialog").forEach(d => d.close());
     const percent = (label, v) => {
       const box = K.field({type: "number", value: v, unit: "% of pad size", label}), n = box.querySelector("input");
       n.dataset.numericUnit = "%"; n.min = "10"; n.max = "300"; n.step = "5";
@@ -362,11 +363,22 @@ globalThis.WaffleTeardrops = (() => {
     const on = row => row.querySelector("input").checked, value = box => +box.querySelector("input").value;
     const note = K.el("p", null, "Teardrops that would break clearance to other nets are skipped.");
     const opts = () => ({scope: scope.value, selection: ctx.selection, style: style.value, length: value(length) || 100, width: value(width) || 90, pads: on(pads), vias: on(vias), tjunctions: on(tj), project: ctx.project});
-    const remove = () => { const p = removePlan(ctx.doc, opts()); if (p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p)); ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : "")); };
+    const commit = remove => {
+      try {
+        const p = remove ? removePlan(ctx.doc, opts()) : plan(ctx.doc, ctx.defs, opts());
+        if (p.add.length || p.remove.length) Waffle.editOrThrow(ctx, () => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p));
+        return p;
+      } catch (e) { note.textContent = e.message; return null; }
+    };
+    const remove = () => {
+      const p = commit(true);
+      if (!p) return false;
+      ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : ""));
+    };
     const add = () => {
       prefs = {...prefs, ...opts()}; delete prefs.selection; delete prefs.project;
-      let p; try { p = plan(ctx.doc, ctx.defs, opts()); } catch (e) { note.textContent = e.message; return false; }
-      if (p.add.length || p.remove.length) ctx.edit(() => apply(ctx.doc, p), undefined, touchedBy(ctx.doc, p));
+      const p = commit(false);
+      if (!p) return false;
       const n = r => p.skipped.filter(s => s.reason === r).length, clr = n("clearance"), lk = n("locked");
       ctx.info(p.add.length + " teardrops added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms.");
     };

@@ -128,6 +128,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   const cold = coldWorker("packages/history-diff-merge/diff-worker.js");
   const clear = nativeCAD("design-diff");
+  clear.revision = {letter: "A", status: "draft"};
   clear.rules = Waffle.clone(WaffleProjectRules.book(clear));
   const clearance = clear.rules.list.find(rule => rule.type === "clearance");
   clearance.scope = WaffleDesignQueryRecord.selector("net", "VIN");
@@ -139,11 +140,16 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(expectedViolations.length, "the imported clearance rule reports violations in the editor");
   let coldReply;
   cold.postMessage = reply => { if (!reply.progress) coldReply = reply; };
-  for (const opts of [{drc: true, validate: false}, {drc: true}]) {
+  for (const opts of [{drc: true}, {drc: true, validate: false}]) {
     await cold.onmessage({data: {before: clear, after: near, opts}});
     assert.ok(coldReply?.result, coldReply?.error || "the cold worker must return a comparison");
     assert.deepEqual(newViolations(coldReply.result), expectedViolations, "the cold worker reports the same new DRC violations");
   }
+  await cold.onmessage({data: {before: clear, after: {...near, revision: {letter: "A", status: "invalid"}}}});
+  assert.match(coldReply.error, /Board revisions:.*status/);
+  const variants = [{id: "v", name: "Lean", parts: {R1: {fitted: "no"}}}];
+  await cold.onmessage({data: {before: clear, after: {...near, variants}}});
+  assert.match(coldReply.error, /Assembly variants:.*fitted/);
 
   const route = coldWorker("packages/pcb-routing/route-suggest-worker.js");
   let routeReply;
@@ -154,7 +160,7 @@ require("../support/async-suite.cjs")(async () => {
   const release = coldWorker("packages/fab-outputs/release-worker.js");
   let releaseReply;
   release.postMessage = reply => { releaseReply = reply; };
-  const core = ["WaffleUUID", "Waffle"];
+  const core = ["WaffleUUID", "WaffleRevisionRecord", "Waffle"];
   await release.onmessage({data: {type: "init", globals: [...core, "WaffleDesignQueryContext", "WaffleDesignQueryIndex"]}});
   assert.ok(releaseReply.globals.includes("WaffleDesignQueryIndex"), "Release can load the query index used by the editor");
 
