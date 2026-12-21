@@ -83,14 +83,19 @@ globalThis.WaffleWidgetCatalogue=(()=>{
     installed=G.WafflePalette;
     installed.registerProvider("sheet-widgets",ctx=>{
       if (ctx?.kind!=="schematic" || ctx.surface) return [];
+      const current=G.WaffleProjectSession.capture(ctx.host,{document:true});
       const list=[...Object.entries(types).map(([type,title])=>({type,title})),...(G.WaffleExtensionWidgetDeclarations?.entries() || [])];
       return list.map(({type,title})=>{
-        const entry=async()=>{const mod=G.WaffleSheetWidgetRuntime || await G.WaffleLazy.need("WaffleSheetWidgetRuntime");
+        const invoke=async(action,request)=>{
+          const mod=G.WaffleSheetWidgetRuntime || await G.WaffleLazy.need("WaffleSheetWidgetRuntime");
+          if(!current())throw Error("The sheet changed. Open the palette again.");
           const result=mod.entries(ctx).find(e=>e.key==="widget:"+type);
-          if (!result) throw Error("Widget unavailable.");return result;};
+          if (!result) throw Error("Widget unavailable.");
+          return result[action](request);
+        };
         const info=meta[type] || {icon:"widgets",detail:"Extension widget"};
         return {key:"widget:"+type,kind:"insert",label:title,detail:info.detail,icon:info.icon,group:"Widgets",keywords:"notebook widget "+type,
-          ...(type==="todo"?{inline:todoAliases}:{}),preview:async r=>(await entry()).preview(r),run:async r=>(await entry()).run(r)};
+          ...(type==="todo"?{inline:todoAliases}:{}),preview:r=>invoke("preview",r),run:r=>invoke("run",r)};
       });
     });
   }

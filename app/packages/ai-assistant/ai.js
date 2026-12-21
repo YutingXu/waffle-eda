@@ -36,10 +36,7 @@ globalThis.WaffleAI=(()=>{
     const version=await session.verifySavedVersion({purpose:"proposal"});
     if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
     await session.requireClosure({purpose:"proposal",assets:false});
-    if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit)){
-      await globalThis.WaffleLazy.need("WaffleRevisions");
-      await session.revisionStore();
-    }
+    if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
   }
   function requireWholeProposal(proposal,select){
@@ -68,7 +65,8 @@ globalThis.WaffleAI=(()=>{
       requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
-    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(Waffle.locks.declared("checked",fn),label,touched,scope),
+    return P().applyReviewed(ctx.project,proposal,{select,validate:Waffle.validate,currentProject:ctx.currentProject,
+      edit:(...args)=>ctx.edit(...args),
       transform:(d,poses)=>WafflePCBEdit.placeAll(d,ctx.project,poses,ctx.defs)});
   }
   // One-click MCP setup: the configuration each MCP client expects, where it lives, and how
@@ -89,7 +87,7 @@ globalThis.WaffleAI=(()=>{
     else if(access==="full")args.push("--trust","full");
     return args;
   };
-  const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro|epcb|esch|eprj)$/i;
+  const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro2?|epcb2?|esch2?|eprj[23]?)$/i;
   function verificationSummary(proposal){
     const s=proposal?.summary;
     if(!s||typeof s!=="object"||!s.verification||typeof s.verification!=="object")return null;

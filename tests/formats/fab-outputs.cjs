@@ -68,12 +68,31 @@ function readDrill(text){
 
 // ---- Sample board -----------------------------------------------------------
 const project=WaffleParts.example(),doc=project.documents[1],defs=new Map(project.library.map(d=>[d.id,d]));
+// Direct fabrication reads both linked markers and board parameters without loading the BOM.
+{
+  assert.equal(globalThis.WaffleBOM,undefined);
+  const p=A.clone(project),[sheet,board]=p.documents;
+  sheet.items.find(i=>i.ref==="J1").dnp=true;
+  board.items.find(i=>i.ref==="R1").parameters={ASSEMBLY:"DNP"};
+  const model=F.analyse(p,board),csv=F.pickPlace(model,F.settle({date})).content;
+  assert.deepEqual([...model.dnp].map(i=>i.ref).sort(),["J1","R1"]);
+  assert.doesNotMatch(csv,/"(J1|R1)"/);
+  assert.match(csv,/"J2"/);
+}
 const frozen=JSON.stringify(project),result=F.build(project,doc,{date});
 assert.equal(JSON.stringify(project),frozen,"outputs never modify the design");
 assert.deepEqual(result.files.map(f=>f.name),["Sensor board.GTL","Sensor board.GBL","Sensor board.GTO","Sensor board.GTS","Sensor board.GBS","Sensor board.GTP","Sensor board.GM1",
   "Sensor board-Plated.TXT","Sensor board-NonPlated.TXT","Sensor board.GD1","Sensor board-DrillReport.txt","Pick Place for Sensor board.csv","Sensor board-Assembly-Top.svg","Sensor board-Fabrication-Readme.txt"]);
 assert.deepEqual(result.warnings,[]);
 assert.equal(F.build(project,doc.id,{date}).files.map(f=>f.content).join(),result.files.map(f=>f.content).join(),"deterministic for a fixed date");
+
+{
+  const other={...doc,id:"second",name:doc.name.toUpperCase()};
+  const multiple={...project,documents:[other,doc]};
+  assert.equal(F.analyse(multiple,doc.name).doc.id,doc.id);
+  assert.throws(()=>F.analyse(multiple,doc.name.toLowerCase()),/ambiguous/i);
+  assert.throws(()=>F.analyse(project),/Choose a PCB/);
+}
 
 // Job-owned data can serve both placement styles and every NC output. A print
 // unit change must rebuild the tools, while origin and format only affect writing.

@@ -9,7 +9,7 @@ for (const name of ["model", "source-file", "sexpr", "zip", "format-2-models", "
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, E = WaffleFolderProjectEngine;
 const b64 = bytes => Buffer.from(bytes).toString("base64");
 
-(async () => {
+require("./async-suite.cjs")(async () => {
   const p = Waffle.project("Sensor", []);
   p.id = "p1";
   const pcb = p.documents.find(d => d.kind === "pcb");
@@ -76,4 +76,4 @@ const b64 = bytes => Buffer.from(bytes).toString("base64");
     plan: planned.plan.map(entry => entry.remove ? {path: entry.path, expected: entry.expected, remove: true} :
       {...entry, expected: before[entry.path] ? F.sha256(before[entry.path]) : null})};
   process.stdout.write(JSON.stringify({before: encode(before), after: encode(after), order, request}));
-})().catch(error => { console.error(error); process.exit(1); });
+});

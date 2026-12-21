@@ -16,7 +16,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "f14414d6c67edb123b0ae8c005a032549179fede7b0dd5174d19b7828ad0fbc0",
+  "contract": "e490745c24307c3fb7cd61f8b10a49570650ae0ce3fdca4092349de5764c00fa",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -234,6 +234,11 @@
    "contract": "f14414d6c67edb12",
    "version": "2.0",
    "why": "Several drafts at once (#586): a parked draft is a boardRevision setting of status draft; an entry names the revision it started from by id (fromId) and the working revision may carry fromId and the label mark issued, in the folder record schema; projectOfFiles reports each member it reads (code only); new immutable fixture format-2/drafts"
+  },
+  {
+   "contract": "e490745c24307c3f",
+   "version": "2.0",
+   "why": "Read existing revision limits and statuses from the kernel and validate retained asset references as binary members. Format 2 records and fixture bytes are unchanged."
   }
  ],
  "history": [

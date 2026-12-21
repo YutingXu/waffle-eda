@@ -35,6 +35,12 @@ globalThis.WaffleGroupLibraryUI = (() => {
   const K = () => G.WaffleUIKit, el = (tag, cls, text) => K().el(tag, cls, text);
   let sharing, view, member;
   const project = ctx => ctx.currentProject ? ctx.currentProject() : ctx.project;
+  function captureProject(ctx) {
+    const owner = project(ctx), host = G.WaffleNavHost;
+    if (host?.project && host.project() === owner) return G.WaffleProjectSession.capture(host, {revision: true});
+    const revision = ctx.revision?.();
+    return () => project(ctx) === owner && ctx.revision?.() === revision;
+  }
   function displayName(name) {
     if (member === undefined) {
       try { member = JSON.parse(localStorage.getItem("atrium.group-member.v1"))?.name; } catch { /* first use */ }
@@ -162,7 +168,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
     });
   }
   function proposalDialog(ctx, info, author, done) {
-    const group = Local.current(info.id), p = project(ctx);
+    const group = Local.current(info.id), p = project(ctx), current = captureProject(ctx);
     const defs = p.library.filter(d => !d.mirrorOf);
     const part = K().select([], {label: "Project component"}), stage = K().select([], {label: "Lifecycle after approval"});
     const noteInput = makeInput("Change summary", 240, {rows: 3});
@@ -187,11 +193,13 @@ globalThis.WaffleGroupLibraryUI = (() => {
       try {
         const def = sources.get(part.value), removing = part.value.startsWith("remove:");
         if (!def) throw Error("Choose a project component.");
-        const live = project(ctx);
-        if (!removing && (live !== p || !live.library.includes(def))) throw Error("The project component changed. Open the proposal again.");
         const basis = removing ? {component: def.id, key: group.heads.get(def.id)} : group.baseFor(def, author.id);
-        await Local.edit(info, g => g.propose(removing ? null : def, {component: basis.component, project: p, state: stage.value,
-          parents: basis.key ? [basis.key] : [], author, note: noteInput.value.trim() || (removing ? "Remove " : "Propose ") + def.name}));
+        const options = {component: basis.component, project: p, state: stage.value, parents: basis.key ? [basis.key] : [],
+          author, note: noteInput.value.trim() || (removing ? "Remove " : "Propose ") + def.name};
+        await Local.edit(info, g => {
+          if (!removing && (!current() || !p.library.includes(def))) throw Error("The project component changed. Open the proposal again.");
+          return g.propose(removing ? null : def, options);
+        });
         done();
       } catch (e) { return fail(d, e); }
     };
@@ -355,7 +363,10 @@ globalThis.WaffleGroupLibraryUI = (() => {
       try { report(""); await fn(); await refresh(); }
       catch (e) { if (e.name !== "AbortError") report(e.message, "danger"); }
     }
-    const propose = open => run(async () => open(ctx, Local.current(chosen).info, await who(), refresh));
+    const propose = open => run(async () => {
+      const info = Local.current(chosen).info, current = captureProject(ctx), author = await who();
+      if (d.open && chosen === info.id && current()) open(ctx, info, author, refresh);
+    });
     async function add(group) {
       await Local.edit(group.info, copy => copy.receive([...group.events.values()])); chosen = group.info.id;
     }
@@ -390,12 +401,17 @@ globalThis.WaffleGroupLibraryUI = (() => {
         if (g && sync?.selected() !== g.info.id) buttons.push(click("Share this group in session", () => session().select(g.info.id)));
         if (sync?.selected()) buttons.push(click("Stop sharing", stopSharing));
       } else if (!sharing?.room) buttons.push(click("Project live session…", async () => {
+        const current = captureProject(ctx);
         if (!G.WaffleCollabLive) await G.WaffleLazy.need("WaffleCollabPresence");
-        G.WaffleCollabLive.dialog();
+        if (d.open && current()) G.WaffleCollabLive.dialog();
       }));
       if (sync && !sharing?.room) for (const [id, info] of new Map([...sync.offers.values()].map(i => [i.id, i]))) {
         if (id === sync.selected()) continue;
-        offers.push(click("Join " + info.name, async () => { await Local.edit(info, () => {}); chosen = id; session().select(id); }));
+        offers.push(click("Join " + info.name, async () => {
+          await Local.edit(info, () => {});
+          if (!d.open || sharing?.sync !== sync) return;
+          chosen = id; sync.select(id);
+        }));
       }
       exchange.push(quiet("Import bundle…", async () => {
         const f = await ctx.pickFile([".atrgroup"]); if (f) await add(await Core.readArchiveFile(f));

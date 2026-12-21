@@ -4,8 +4,8 @@
 // authoritative editor has the capability that can write project members.
 globalThis.WaffleProjectWindowClient = (() => {
   const G = globalThis, localKey = "projectWindows", W = G.WaffleWindowWorkspace;
-  let identity, ownerSession, record, viewedTab, viewedRevision, applying = false, snapshotQueue = Promise.resolve(), isWatching = false;
-  let writerEpoch, viewedEpoch, refreshing = false, refreshRequests = 0, installed = false;
+  let identity, ownerSession, record, viewed, applying = false, snapshotQueue = Promise.resolve(), isWatching = false;
+  let writerEpoch, requestedView, refreshing = false, refreshRequests = 0, installed = false;
   const auxiliaries = new Map();
   const pendingEdits = new Set();
   let auxiliarySnapshot;
@@ -109,8 +109,19 @@ globalThis.WaffleProjectWindowClient = (() => {
     return layout;
   }
 
+  // The queue can outlive the workspace that submitted a local command.
+  function inWorkspace(action, current) {
+    const session = host().folderProject();
+    return serial(async () => {
+      checkWriter(session);
+      await describe();
+      checkWriter(session);
+      if (current?.() === false) throw Error("The project or selection changed.");
+      return action();
+    });
+  }
+
   async function layoutCommand(command, args, mode, from) {
-    await describe();
     if (isMirror()) return forward("layout", {command, args, mode});
     const editor = host(), model = G.WaffleWorkspaceCommands;
     if (!model) throw Error("The window command catalogue is unavailable.");
@@ -122,6 +133,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       const members = editor.documentRefs().map(row=>row.id);
       let {layout} = W.restore(current?.current, identity.project, members, identity.window, editor.currentId(), {preserveWriter:true});
       const description = await native({operation:"describe"});
+      checkWriter(ownerSession);
       const frames = new Map((description.frames || []).map(({id,bounds})=>[id,bounds]));
       for (const row of layout.windows) layout = W.plan(layout, "window-view", {window:row.id, tab:row.active,
         bounds:frames.get(row.id), split:row.id === identity.window ? editor.captureWorkspaceSplit() : undefined});
@@ -137,24 +149,29 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   function show(tab) {
-    if (tab !== viewedTab) viewedEpoch = viewedRevision = undefined;
-    viewedTab = tab;
+    // While the editor checks whether it can replace the view, edits still belong to the last accepted snapshot.
+    const request = requestedView = {tab};
+    const current = () => requestedView === request;
     const result = snapshotQueue.catch(() => {}).then(async () => {
-      if (viewedTab !== tab) return false;
+      if (!current()) return false;
       const packet = await native({operation:"snapshot", value:{document:tab}});
-      if (viewedTab !== tab || packet.project.id !== identity?.project || packet.document !== tab) return false;
+      if (!current() || packet.project.id !== identity?.project || packet.document !== tab) return false;
       const editor = host(), view = editor.currentId() === tab ? editor.captureViewState?.() : null;
       const presence = view && {selection:editor.selection(), netHighlight:editor.highlight()};
       applying = true;
       try {
-        await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, document:tab});
-        if (view) editor.applyViewState?.({...view, ...presence});
-        viewedRevision = packet.revision;
-        viewedEpoch = packet.epoch;
+        const accepted = await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, document:tab, current});
+        if (accepted === false || !current()) return false;
+        viewed = Object.assign(request, {revision:packet.revision, epoch:packet.epoch});
         if (packet.auxiliary) auxiliarySnapshot = packet.auxiliary;
+        if (view) editor.applyViewState?.({...view, ...presence});
+        if (status.recovery?.state === "reattaching") setStatus({writer:"ready", recovery:{state:"reattached"}});
         G.WaffleStartPage?.close?.();
         return true;
       } finally { applying = false; }
+    }).finally(() => {
+      // A failed switch leaves subsequent change events targeting the displayed tab.
+      if (current()) requestedView = viewed;
     });
     snapshotQueue = result;
     return result;
@@ -168,7 +185,8 @@ globalThis.WaffleProjectWindowClient = (() => {
       let requested;
       do {
         requested = refreshRequests;
-        try { await show(viewedTab); }
+        if (!requestedView) return;
+        try { await show(requestedView.tab); }
         catch (error) { if (requested === refreshRequests) throw error; }
       } while (requested !== refreshRequests);
     } finally { refreshing = false; }
@@ -198,7 +216,6 @@ globalThis.WaffleProjectWindowClient = (() => {
         const delegate = await native({operation:"describe"});
         if (delegate.writer) return;
         identity = delegate;
-        if (status.recovery) setStatus({writer:"ready", recovery:{state:"reattached"}});
         if (!isWatching) {
           isWatching = true;
           for (const type of ["selection", "highlight"]) host().on(type, () => publish(type));
@@ -206,14 +223,15 @@ globalThis.WaffleProjectWindowClient = (() => {
         await show(event.tab ?? delegate.tab);
       } else if (event.type === "view") {
         if (isMirror()) await show(event.tab);
-        if (isMirror() && status.recovery?.state === "reattaching") setStatus({writer:"ready", recovery:{state:"reattached"}});
       } else if (event.type === "change") {
-        if (isMirror() && viewedTab) await refreshView();
+        if (isMirror() && requestedView) await refreshView();
       } else if (event.type === "selection" && isMirror()) await shareSelection(event.presence, false);
       else if (event.type === "auxiliary" && isMirror() && event.window === identity.window) auxiliarySnapshot = event.value;
-      else if (event.type === "probe" && isMirror() && viewedTab === event.value?.docId) {
+      else if (event.type === "probe" && isMirror() && viewed && viewed.tab === event.value?.docId) {
+        const source = viewed, probe = await G.WaffleLazy.need("WaffleCrossProbe");
+        if (!isMirror() || viewed !== source || applying || host().currentId() !== source.tab) return;
         applying = true;
-        try { (await G.WaffleLazy.need("WaffleCrossProbe")).go(event.value, event.keyboard); }
+        try { probe.go(event.value, event.keyboard); }
         finally { applying = false; }
       }
       else if (event.type === "closed" && identity?.writer && auxiliaries.has(event.window)) auxiliaries.delete(event.window);
@@ -229,7 +247,8 @@ globalThis.WaffleProjectWindowClient = (() => {
           }
         });
       } else if (event.type === "writer-unavailable") {
-        viewedEpoch = viewedRevision = undefined;
+        requestedView = undefined;
+        if (viewed) viewed = {tab:viewed.tab};
         setStatus({writer:"unavailable", recovery:{state:"reattaching"}});
         host()?.info("Reopen the project to recover its shared writer.");
       }
@@ -242,11 +261,11 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   function forward(kind, data = {}) {
     if (kind === "edit") {
-      const request = {...data, epoch:data.epoch ?? viewedEpoch};
+      const request = {...data, epoch:data.epoch ?? viewed?.epoch};
       return submitEdit(() => send(kind, request));
     }
     if (kind === "save" || kind === "undo" || kind === "redo") {
-      const request = {...data, document:viewedTab};
+      const request = {...data, document:viewed?.tab};
       const edits = kind === "save" ? [...pendingEdits] : [];
       return serial(async () => { await Promise.all(edits); return send(kind, request); });
     }
@@ -254,8 +273,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   function openAuxiliary({kind, documentId, deckId}) {
-    return serial(async () => {
-      await describe();
+    return inWorkspace(async () => {
       const editor = host(), members = editor.documentRefs().map(row=>row.id);
       if (!identity.writer || kind !== "presenter" || !members.includes(documentId) || typeof deckId !== "string" || !deckId)
         throw Error("The presenter needs a deck from the active project.");
@@ -281,7 +299,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   function submit(before, after, label) {
-    const revision = viewedRevision, document = viewedTab, epoch = viewedEpoch, original = copy(before);
+    const revision = viewed?.revision, document = viewed?.tab, epoch = viewed?.epoch, original = copy(before);
     return submitEdit(async () => {
       const P = await G.WaffleLazy.need("WaffleProposal"), ops = P.diff(original, after);
       if (!ops.length) return false;
@@ -291,12 +309,12 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   function probeHere(target, keyboard) {
     if (!isMirror()) return false;
-    forward("probe", {target, keyboard, document:viewedTab}).catch(diagnostic);
+    forward("probe", {target, keyboard, document:viewed?.tab}).catch(diagnostic);
     return true;
   }
 
   function routeProbe(value, keyboard) {
-    if (!identity?.writer || applying || !record?.current?.windows.some(row => row.id !== identity.window && row.active === value.docId)) return false;
+    if (!identity?.writer || ownerSession !== host().folderProject() || applying || !record?.current?.windows.some(row => row.id !== identity.window && row.active === value.docId)) return false;
     native({operation:"broadcast", value:{type:"probe", value, keyboard}}).catch(diagnostic);
     return true;
   }
@@ -420,7 +438,9 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (kind === "edit") return guardedEdit(session, data, packet.from);
       if (kind === "probe") {
         const C = await G.WaffleLazy.need("WaffleCrossProbe");
+        checkWriter(session);
         await session.requireClosure({purpose:"project"});
+        checkWriter(session);
         // A pin or net reads the design worker's compiled project, never a compile on this thread.
         return C.withHierarchy("probe", data.document, hierarchy => {
           const result = C.resolve(editor.project(), editor.defs(), data.document, data.target, hierarchy);
@@ -448,16 +468,21 @@ globalThis.WaffleProjectWindowClient = (() => {
           throw Error("Invalid tool action.");
         }
         await session.requireClosure({purpose: "project"});
+        checkWriter(session);
         await applyNative(record.current, identity.window);
+        checkWriter(session);
         G.window?.focus?.();
         const opts = data.args && typeof data.args === "object" ? {...data.args} : {};
-        if (data.action === "panelize") {
-          const P = await G.WaffleLazy?.need?.("WafflePanel");
-          await P?.open?.(editor, opts);
+        const panelize = data.action === "panelize";
+        const tool = await G.WaffleLazy?.need?.(panelize ? "WafflePanel" : "WaffleECOView");
+        checkWriter(session);
+        if (panelize) {
+          await tool?.open?.(editor, opts);
         } else {
-          await G.WaffleLazy?.need?.("WaffleECO");
           if (opts.docId && record.current.windows.find(row => row.id === identity.window)?.tabs?.includes(opts.docId)) {
-            await editor.selectDocument?.(opts.docId);
+            await editor.selectDocument(opts.docId);
+            checkWriter(session);
+            if (editor.currentId() !== opts.docId) throw Error("The selected project tab is unavailable.");
           }
           await editor.act?.(data.action);
         }
@@ -468,7 +493,11 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   function visibleTabs(tabs) {
-    if (isMirror()) return tabs.filter(row => row.id === viewedTab);
+    if (isMirror()) {
+      // replaceProject renders the tab strip before its promise settles.
+      const tab = applying ? host().currentId() : viewed?.tab;
+      return tabs.filter(row => row.id === tab);
+    }
     if (!enabled() || identity?.writer !== true || host().folderProject() !== ownerSession) return tabs;
     const detached = new Set(record?.current?.windows.filter(row => row.id !== identity.window).flatMap(row => row.tabs));
     return tabs.filter(row => !detached.has(row.id));
@@ -478,12 +507,19 @@ globalThis.WaffleProjectWindowClient = (() => {
     const owner = host()?.folderProject();
     if (!enabled() || !owner?.workspaceRecoveryReady || !owner.localState?.[localKey]) return;
     await G.WaffleLazy.need("WaffleButterEditor");
+    if (host().folderProject() !== owner) return;
     await describe();
-    const pending = ownerSession.localState.workspacePending;
+    if (ownerSession !== owner || host().folderProject() !== owner) return;
+    const pending = owner.localState.workspacePending;
     if (pending) {
       setStatus({recovery:{state:"replaying", label:pending.label}});
-      try { await finishEdit(ownerSession, pending, true); }
-      catch (error) { setStatus({recovery:{state:"conflict", label:pending.label, message:error.message}}); throw error; }
+      try { await finishEdit(owner, pending, true); }
+      catch (error) {
+        if (host().folderProject() !== owner) return setStatus({recovery:null});
+        setStatus({recovery:{state:"conflict", label:pending.label, message:error.message}});
+        throw error;
+      }
+      if (host().folderProject() !== owner) return setStatus({recovery:null});
       setStatus({recovery:{state:"reattached", label:pending.label}});
     }
     const current = W.restore(record.current, identity.project, host().documentRefs().map(row=>row.id), identity.window, host().currentId(), {preserveWriter:true}).layout;
@@ -502,8 +538,7 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   // Dropping a detached tab back on the main window's strip, or Return in the Windows list.
   function returnTabs(args) {
-    return serial(async () => {
-      await describe();
+    return inWorkspace(async () => {
       return isMirror() ? forward("layout", {command:"return-tabs", args, mode:"write"}) : returnNow(args);
     });
   }
@@ -521,10 +556,10 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   // Pending edit review (Windows list): the writer keeps a conflicting edit until someone discards it.
-  function discardPending() {
-    return serial(async () => {
-      await describe();
+  function discardPending(recovery = status.recovery) {
+    return inWorkspace(async () => {
       if (isMirror()) throw Error("Review the pending edit in the main window.");
+      if (recovery !== status.recovery) throw Error("The pending edit changed. Review it again.");
       await ownerSession.setView({workspacePending:null}, {strict:true});
       setStatus({recovery:null});
     });
@@ -541,11 +576,15 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (button) buttons.push(button);
       host().registerAction(action, async () => {
         if (!enabled()) return;
+        const current = G.WaffleProjectSession.capture(host(), {document:command === "move-tab-to-new-window"});
         try {
           const B = await G.WaffleLazy.need("WaffleButterEditor");
-          if (command === "list-windows") (await G.WaffleLazy.need("WaffleWindowsUI")).open();
-          else await B.apply(action, {});
-        } catch (error) { diagnostic(error); }
+          if (!current()) return;
+          if (command === "list-windows") {
+            const ui = await G.WaffleLazy.need("WaffleWindowsUI");
+            if (current()) await ui.open();
+          } else await B.apply(action, {});
+        } catch (error) { if (current()) diagnostic(error); }
       });
     }
     G.WafflePrefs.on("butter.windows", () => {
@@ -559,5 +598,5 @@ globalThis.WaffleProjectWindowClient = (() => {
   return Object.freeze({receive, serve, isMirror, visibleTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,
     openAuxiliary, presenter:()=>auxiliarySnapshot && copy(auxiliarySnapshot), layouts, returnTabs, discardPending,
     status:() => ({...status, loading:[...status.loading], window:identity?.window ?? null, writerWindow:identity?.writer === true}),
-    run:(command, args, context) => serial(() => layoutCommand(command, args, context.mode))});
+    run:(command, args, context) => inWorkspace(() => layoutCommand(command, args, context.mode), context.isCurrent)});
 })();

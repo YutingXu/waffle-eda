@@ -151,6 +151,8 @@ interface WaffleBoardTransform {
   angle(degrees?: number): number;
   inner: number;
 }
+type AssemblyVariant = NonNullable<Project["variants"]>[number];
+type VariantRef = string | {id: string} | null;
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -231,6 +233,12 @@ interface WaffleModelAPI {
   pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
   /** The pin names and numbers a definition shows on the sheet (its stored pin text), or none. */
   shownPinText(def: any): any[];
+  /** The stored pin text of one pin, each text used once. */
+  pinTextFor(pin: any, text: any[], used: Set<any>, byTip?: Map<string, any[]>): any;
+  /** Whether an exporter writes each pin's name and number as shown. */
+  pinTextShown(def: any, pins: any[]): Map<any, {name: boolean, number: boolean}>;
+  /** A symbol text shape that draws a pin's name or number, written on the pin instead. */
+  isPinText(shape: any): boolean;
   padNumericSpec(field: string): {unit: string; storageUnit?: string; min?: number; max?: number; period?: number; nanometres?: boolean; positiveWrap?: boolean; omitZero?: boolean} | undefined;
   padDimensions<T extends {w: number; h: number; drill?: number; layer?: string}>(pad: T, field: "w" | "h" | "drill", value: number): T;
   /** Point identity at 0.1 µm. */
@@ -323,6 +331,22 @@ interface WaffleModelAPI {
   sameDocumentMetadata(documents: readonly DocumentMetadata[], previous?: readonly DocumentMetadata[] | null): boolean;
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
+  findDocument<D extends DocumentMetadata>(project: {documents: readonly D[]}, ref: D | string | null | undefined, kind?: DocumentKind): D | null;
+  boardSelection(project: Project, set: {board?: string; panel?: string},
+    panelSources?: (project: Project, panel: PanelDocument) => PcbDocument[],
+    options?: {panel?: PanelDocument | string | null}):
+    {board: PcbDocument | undefined; boards: PcbDocument[]; panel: PanelDocument | null; sourceBoards: PcbDocument[]};
+  currentBoard(project: Project, active?: DocumentMetadata | string | null | undefined): PcbDocument | null;
+  readonly variants: {
+    readonly LIMIT: Readonly<Record<"variants" | "name" | "description" | "parts" | "params" | "key" | "text", number>>;
+    sameName(a: string, b: string): boolean;
+    checkEntry(entry: unknown, where: string, lenient?: boolean): void;
+    validate(list: unknown): AssemblyVariant[];
+    list(project: Project): AssemblyVariant[];
+    byName(project: Project, name: string): AssemblyVariant | null;
+    find(project: Project, ref: VariantRef): AssemblyVariant | null;
+    current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+  };
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
   /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */
   findPart(doc: {name: string; items: Item[]}, key: string, arg?: string): PartItem;
@@ -567,9 +591,11 @@ declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/
 declare var WaffleAutoWire: WaffleGen<"WaffleAutoWire">; // app/packages/schematic-authoring/auto-wire.js
 declare var WaffleBars: WaffleGen<"WaffleBars">; // app/shell/workbench/bars.js
 declare var WaffleBoardMarks: WaffleGen<"WaffleBoardMarks">; // app/packages/editor-tools/board-marks.js
+declare var WaffleBOMUI: WaffleGen<"WaffleBOMUI">; // app/packages/bom/bom-ui.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
 declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/schematic-authoring/channel-tabs.js
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
+declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/packages/drc/constraints-view.js
 declare var WaffleDatasheetReader: WaffleGen<"WaffleDatasheetReader">; // app/packages/datasheets/datasheet-reader.js
 declare var WaffleDatasheetRecord: WaffleGen<"WaffleDatasheetRecord">; // app/datasheet-record.js
 declare var WaffleDatasheets: WaffleGen<"WaffleDatasheets">; // app/datasheets.js
@@ -628,7 +654,8 @@ declare var WafflePartChoices: WaffleGen<"WafflePartChoices">; // app/packages/b
 declare var WafflePCBAnnotate: WaffleGen<"WafflePCBAnnotate">; // app/packages/annotate/pcb-annotate.js
 declare var WafflePickAndPlace: WaffleGen<"WafflePickAndPlace">; // app/packages/fab-outputs/pick-and-place.js
 declare var WafflePointerDrag: WaffleGen<"WafflePointerDrag">; // app/shell/ui/pointer-drag.js
-declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/shell/workbench/project-session.js
+declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/project-selection.js
+declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/kernel/runtime/project-session.js
 declare var WaffleProjectWindowClient: WaffleGen<"WaffleProjectWindowClient">; // app/project-window-client.js
 declare var WaffleQueryBuilder: WaffleGen<"WaffleQueryBuilder">; // app/packages/query/query-builder.js
 declare var WaffleQueryPresentation: WaffleGen<"WaffleQueryPresentation">; // app/packages/query/query-presentation.js
@@ -645,6 +672,7 @@ declare var WaffleSchTemplates: WaffleGen<"WaffleSchTemplates">; // app/packages
 declare var WaffleSheetSync: WaffleGen<"WaffleSheetSync">; // app/packages/schematic-authoring/sheet-sync.js
 declare var WaffleSlides: WaffleGen<"WaffleSlides">; // app/slides.js
 declare var WaffleSpiceImportUI: WaffleGen<"WaffleSpiceImportUI">; // app/packages/spice/spice-import-ui.js
+declare var WaffleStackupUI: WaffleGen<"WaffleStackupUI">; // app/packages/pcb-stackup/stackup-ui.js
 declare var WaffleTabOverflow: WaffleGen<"WaffleTabOverflow">; // app/shell/ui/tab-overflow.js
 declare var WaffleTestpointManager: WaffleGen<"WaffleTestpointManager">; // app/packages/drc/testpoint-manager.js
 declare var WaffleToolbarsPage: WaffleGen<"WaffleToolbarsPage">; // app/shell/workbench/toolbars-page.js
@@ -788,10 +816,12 @@ declare var WaffleDynamicSymbol: WaffleGen<"WaffleDynamicSymbol">; // app/dynami
 declare var WaffleEagleExport: WaffleGen<"WaffleEagleExport">; // app/export-eagle.js
 declare var WaffleEagleImport: WaffleGen<"WaffleEagleImport">; // app/import-eagle.js
 declare var WaffleEasyEDAExport: WaffleGen<"WaffleEasyEDAExport">; // app/export-easyeda.js
+declare var WaffleEasyEDALog: WaffleGen<"WaffleEasyEDALog">; // app/import-easyeda-log.js
 declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import-easyeda.js
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js
 declare var WaffleECO: WaffleGen<"WaffleECO">; // app/eco.js
+declare var WaffleECOView: WaffleGen<"WaffleECOView">; // app/packages/eco-netlist/eco-view.js
 declare var WaffleECOFindings: WaffleGen<"WaffleECOFindings">; // app/packages/eco-netlist/eco-findings.js
 declare var WaffleECOWorker: WaffleGen<"WaffleECOWorker">; // app/packages/eco-netlist/eco-worker.js
 declare var WaffleEditorDemand: WaffleGen<"WaffleEditorDemand">; // app/editor-demand.js
@@ -1073,6 +1103,8 @@ declare var WaffleRevisionGeometry: WaffleGen<"WaffleRevisionGeometry">; // app/
 declare var WaffleRevisionPanel: WaffleGen<"WaffleRevisionPanel">; // app/revision-panel.js
 declare var WaffleRevisionPresent: WaffleGen<"WaffleRevisionPresent">; // app/revision-present.js
 declare var WaffleRevisionReview: WaffleGen<"WaffleRevisionReview">; // app/revision-review.js
+declare var WaffleRevisionRecord: WaffleGen<"WaffleRevisionRecord">; // app/kernel/records/revision-record.js
+declare var WaffleRevisionStore: WaffleGen<"WaffleRevisionStore">; // app/kernel/model/revision-store.js
 declare var WaffleRevisions: WaffleGen<"WaffleRevisions">; // app/revisions.js
 declare var WaffleRevisionsUI: WaffleGen<"WaffleRevisionsUI">; // app/revisions-ui.js
 declare var WaffleRichText: WaffleGen<"WaffleRichText">; // app/rich-text.js
@@ -1091,6 +1123,7 @@ declare var WaffleRoutingPrefs: WaffleGen<"WaffleRoutingPrefs">; // app/prefs-ro
 declare var WaffleRuleGroups: WaffleGen<"WaffleRuleGroups">; // app/rule-groups.js
 declare var WaffleRuleLint: WaffleGen<"WaffleRuleLint">;
 declare var WaffleRules: WaffleGen<"WaffleRules">; // app/rules.js
+declare var WaffleRulesEditor: WaffleGen<"WaffleRulesEditor">; // app/packages/drc/rules-editor.js
 declare var WaffleRuleSets: WaffleGen<"WaffleRuleSets">; // app/rule-sets.js
 declare var WaffleSaveCache: WaffleGen<"WaffleSaveCache">; // app/save-cache.js
 declare var WaffleSCH: WaffleGen<"WaffleSCH">; // app/sch-import.js
@@ -1205,6 +1238,7 @@ declare var WaffleUpdate: WaffleGen<"WaffleUpdate">; // app/update-check.js
 declare var WaffleVariants: WaffleGen<"WaffleVariants">; // app/variants.js
 declare var WaffleVectorize: WaffleGen<"WaffleVectorize">; // app/vectorize.js
 declare var WaffleViaFence: WaffleGen<"WaffleViaFence">; // app/via-fence.js
+declare var WaffleViaFenceUI: WaffleGen<"WaffleViaFenceUI">; // app/via-fence-ui.js
 declare var WaffleViaStack: WaffleGen<"WaffleViaStack">; // app/viastack.js
 declare var WaffleViaStubs: WaffleGen<"WaffleViaStubs">; // app/via-stubs.js
 declare var WaffleViewConfig: WaffleGen<"WaffleViewConfig">; // app/view-config.js

@@ -43,7 +43,7 @@ globalThis.WaffleDropEditor = (() => {
       failure = error;
       throw error;
     } finally {
-      ui()?.settle(outcome,failure);
+      if (pending === cancel) ui()?.settle(outcome,failure);
       document.removeEventListener("keydown",key,true);
       signal?.removeEventListener("abort",cancel);
       offProject?.();
@@ -94,8 +94,9 @@ globalThis.WaffleDropEditor = (() => {
     const current = () => host.project() === packet.project && host.doc() === doc && host.revision() === packet.revision;
     if (!current()) return false;
     const args = {documentId:doc.id,...target.args};
-    const command = (route, options) => ({apply:async ({commit})=>{
+    const command = (route, options) => ({apply:async ({check,commit})=>{
       const editor = await L.need("WaffleButterEditor");
+      check(); // State commands can act without a proposal or beforeCommit hook.
       return editor.apply(route,options,{beforeCommit:commit});
     }});
     const source = packet.source;
@@ -116,8 +117,9 @@ globalThis.WaffleDropEditor = (() => {
         const found = result.result?.target;
         if (result.result?.status !== "found" || !found?.documentId) return false;
         commit();
+        const sameDesign = G.WaffleProjectSession.capture(host,{revision:true});
         await host.selectDocument(found.documentId);
-        if (host.project() !== packet.project || host.doc()?.id !== found.documentId) return false;
+        if (!sameDesign() || host.doc()?.id !== found.documentId) return false;
         const selected = host.doc().items.find(item=>item.id===(found.presentedId ?? found.objectId));
         if (!selected) return false;
         host.select([selected.id]);
@@ -243,10 +245,11 @@ globalThis.WaffleDropEditor = (() => {
     const openDatasheet = async args => {
       const service = await L.need("WaffleDatasheets"), {bytes,name} = args.inputs[0];
       return {apply:async({signal,commit})=>{
+        const sameTarget = G.WaffleProjectSession.capture(host,{document:true});
         const ref = await service.referenceBytes({host,bytes:new Uint8Array(bytes),name,signal,current:live,beforeCommit:commit});
-        if (ref?.id) {
+        if (ref?.id && sameTarget()) {
           const reader = await L.need("WaffleDatasheetReader");
-          await reader.show(ref.id, 1);
+          if (sameTarget()) await reader.show(ref.id, 1);
         }
         return ref;
       }};

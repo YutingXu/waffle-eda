@@ -9,7 +9,7 @@ for (const m of [
   "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "rules", "viastack",
   "board-shape", "board-shape-editing", "rigid-flex", "polygon-pour", "bom",
   "fab-outputs", "mcad-xml", "ipc2581", "format-2-codec", "format-2-units",
-  "format-2-values", "impedance", "field-solver", "stackup-materials", "stackup", "altium-stackup"
+  "format-2-values", "impedance", "field-solver", "stackup-materials", "stackup", "stackup-ui", "altium-stackup"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -392,7 +392,7 @@ async function stackupUI() {
     M.applyToLayer(finLayer, "ENIG");
     doc.stackup.layers.unshift(finLayer);
     doc.stackup.materials = [{id:"cust-huray-norq", category:"foil", name:"NoRq Huray", model:"huray", hurayRadius:0.25, sr:1.8}];
-    const dlg = await S.open({doc, project: proj, defs: new Map(), edit: fn => fn(), info() {}});
+    const dlg = await WaffleStackupUI.open({doc, project: proj, defs: new Map(), edit: fn => fn(), info() {}});
     const byAria = label => dlg.findAll(n => n.getAttribute("aria-label") === label)[0];
 
     // Select Top Finish row via cross-section band click and check ENIG -> Custom or manual clearing.
@@ -414,7 +414,7 @@ async function stackupUI() {
 
     // Re-open on copper layer: custom foil without rq has no "undefined", Huray SR sits in its own .ui-prop-row,
     // custom roughness shows "Custom or manual".
-    const dlg2 = await S.open({doc, project: proj, defs: new Map(), edit: fn => fn(), info() {}});
+    const dlg2 = await WaffleStackupUI.open({doc, project: proj, defs: new Map(), edit: fn => fn(), info() {}});
     const foilSel = dlg2.findAll(n => n.getAttribute("aria-label") === "Copper foil grade")[0];
     const noRqOpt = foilSel.children.find(o => o.value === "cust-huray-norq");
     assert.ok(noRqOpt && !/undefined/.test(noRqOpt.textContent), "Huray foil without rq omits Rq undefined");

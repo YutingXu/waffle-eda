@@ -42,7 +42,9 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       const sub=[row("LIB",...pt(loc(item)),params.map(clean).join("`")+"`",item.angle || 0,0,id(),0),
         sheetText("P",abs(item.refAt || [-2.54,-2.54]),item.angle || 0,refs,1.27,item.showRef!==false),
         sheetText("N",abs(item.valueAt || [-2.54,2.54]),item.angle || 0,item.value ?? def.value ?? "",1.27,item.showValue!==false)];
+      const drawing=c.pinDrawing(geo,def);
       for(const sh of geo.shapes || []) {
+        if(drawing.lines.has(sh))continue;
         if(sh.kind==="path" && sh.points?.length>1)sub.push(poly(sh.points.map(abs),sh.closed,sh.fill,sh.width));
         else if(sh.kind==="circle")sub.push(row("E",...pt(abs(loc(sh))),n(sh.r),n(sh.r),"#880000",n(sh.width || .254),0,sh.fill?"#FFFFFF":"none",id(),0));
         else if(sh.kind==="text")sub.push(sheetText("L",abs(loc(sh)),(sh.angle||0)+(item.angle||0),sh.text,sh.size));
@@ -52,9 +54,19 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       for(const pin of geo.pins || []) {
         const hot=pt(abs(loc(pin))),number=clean(pin.number),name=clean(pin.name);
         const type=electric[pin.electrical] ?? 0;
-        const angle=c.round((item.angle || 0)+(pin.angle || 0));
-        sub.push([row("P",pin.hidden?"0":"show",type,number,...hot,angle,id(),0),row(...hot),row("M "+hot.join(" ")+" h 0","#880000"),
-          row(0,...hot,angle,name,"start","","7pt"),row(0,...hot,angle,number,"end","","7pt"),row(0,...hot),row(0,"")].join("^^"));
+        const {inner,text,out}=drawing.of.get(pin),world=d=>Waffle.rotate(item.mirror?[-d[0],d[1]]:d,item.angle || 0);
+        const [rx,ry]=out?world(out):[],angle=out?c.round((Math.atan2(-ry,rx)*180/Math.PI+360)%360):c.round((item.angle || 0)+(pin.angle || 0));
+        const lead=inner?path([abs(loc(pin)),abs(inner)]):"M "+hot.join(" ")+" h 0";
+        let nameText=row(0,...hot,angle,name,"start","","7pt"),numberText=row(0,...hot,angle,number,"end","","7pt");
+        if(text) {
+          // Standard writes placed symbols, so text reads upright: rightwards, or upwards on a vertical pin.
+          const start=abs(text.start),end=abs(text.end),d=world(text.direction);
+          const vertical=Math.abs(d[1])>.5,turn=vertical?270:0;
+          nameText=row(+!!text.name,...pt([start[0]-d[0]*.6,start[1]-d[1]*.6]),turn,name,(vertical?d[1]<0:d[0]>0)?"end":"start","","7pt");
+          numberText=row(+!!text.number,...pt([(start[0]+end[0])/2,(start[1]+end[1])/2]),turn,number,"middle","","7pt");
+        }
+        sub.push([row("P",pin.hidden?"0":"show",type,number,...hot,angle,id(),0),row(...hot),row(lead,"#880000"),
+          nameText,numberText,row(0,...hot),row(0,"")].join("^^"));
         add("Symbol pin",pin.electrical!=null && electric[pin.electrical]==null?"approximated":"kept",pin.electrical!=null && electric[pin.electrical]==null?"Electrical type mapped to unspecified.":undefined);
       }
       if(item.mirror)add("Symbol mirror","approximated","The displayed mirror is baked into the editable symbol geometry.");

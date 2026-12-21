@@ -264,7 +264,8 @@ globalThis.WaffleFabProfiles = (() => {
     if (!p) throw Error("Unknown fab profile " + id + ".");
     const mode = o.mode === "merge" ? "merge" : "replace";
     const Rr = R(), key = Rr.presetRuleKey;
-    const current = Rr.migrate(o.rules ?? Rr.stored(board, o.project));
+    const project = o.project ?? globalThis.WaffleSignals?.projectOf(board);
+    const current = Rr.migrate(o.rules ?? Rr.stored(board, project));
     const records = ruleRecords(p), covered = new Set(records.map(r => r.type)), removed = [], kept = [];
     const ours = r => /^(?:fab|fp)-/.test(r.set ? r.id : key(r)) || r.name.includes(DASH) && r.comment?.startsWith("From fab profile");
     for (const r of current.list) {
@@ -291,11 +292,15 @@ globalThis.WaffleFabProfiles = (() => {
     R().validate(rules);
     const notes = [APPROX, "Board-outline clearance (" + round(p.edgeClearance || 0) + " mm) is checked by the Board Outline Clearance rule in the starter rule sets (Design › Rule sets…) and by compare()."];
     if (p.silkWidth) notes.push("Silkscreen minimum line " + round(p.silkWidth) + " mm and text height " + round(p.silkHeight || 0) + " mm are reported by compare(), not by the rule check.");
-    return {profile:p, mode, rules, templates:o.templates === false ? [] : profileTemplates(p), added:records.map(r => r.type), removed:removed.map(r => r.name), notes};
+    const result = {profile:p, mode, rules, templates:o.templates === false ? [] : profileTemplates(p), added:records.map(r => r.type), removed:removed.map(r => r.name), notes};
+    // Detached boards and rule-set starters can preview, but cannot authorize a project edit.
+    return board && project ? WaffleFabPresets.bindPlan(project, board, result) : result;
   }
   // Stores an applyProfile result on the board: rules, via templates and the
   // profile limits used by the via stack checks (board.fabProfile).
   function install(board, result, project) {
+    project ??= globalThis.WaffleSignals?.projectOf(board);
+    WaffleFabPresets.checkPlan(project, board, result);
     const rules = R();
     rules.store(board, project, rules.materializePresetRules(result.rules, rules.stored(board, project)));
     const VS = globalThis.WaffleViaStack;
@@ -452,6 +457,7 @@ globalThis.WaffleFabProfiles = (() => {
     const doc = ctx.doc, el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to choose a fab profile."); return null;}
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return null;
     const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 2 : 3) : round(mm) + "mm";
     let profiles = list(), current = doc.fabProfile?.id && profiles.some(p => p.id === doc.fabProfile.id) ? doc.fabProfile.id : profiles[0].id;
@@ -465,6 +471,7 @@ globalThis.WaffleFabProfiles = (() => {
       lists.append(row);
       const name = await K.nameRow(row, {value: (doc.name || "Board") + " rules", label: "Profile name"});
       row.remove();
+      if (ctx.isCurrent?.() === false) return;
       if (!name) {save.focus(); return;}
       try {const p = saveUser(fromBoard(doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
       catch (e) {fail(e); save.focus();}
@@ -474,6 +481,7 @@ globalThis.WaffleFabProfiles = (() => {
       try {
         const f = ctx.pickFile ? await ctx.pickFile([".waffle-fab", ".json"]) : null; if (!f) return;
         const got = importText(f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer()));
+        if (ctx.isCurrent?.() === false) return;
         for (const p of got) saveUser(p);
         profiles = list(); pick(got[0]?.id || current); say(got.length + " profile" + (got.length === 1 ? "" : "s") + " imported.");
       } catch (e) {fail(e);}

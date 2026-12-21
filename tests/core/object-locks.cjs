@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const {appFile} = require("../support/app-source-paths.cjs");
+const {appFile, inventoryFrom} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
   "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap"]) require(appFile(name + ".js"));
 const A = Waffle, U = WaffleUndoStore, L = A.locks;
@@ -196,6 +196,19 @@ test("automatic work still reaches locked objects", () => {
   through(poured, p => { p.documents.find(x => x.id === d.id).items[0].copperBasis = {layer: "Top"}; }, p => p.documents.find(x => x.id === d.id).items);
 });
 
+test("a stale dialog cannot dispatch an edit or fall back to a direct write", () => {
+  let calls = 0, writes = 0;
+  const host = {isCurrent: () => false, edit(fn) { calls++; fn(); }};
+  const write = () => writes++;
+  assert.throws(() => A.editOrThrow(host, write), /project or document changed/);
+  assert.throws(() => A.editOrThrow({isCurrent:host.isCurrent}, write), /project or document changed/);
+  assert.deepEqual([calls, writes], [0, 0]);
+  host.isCurrent = () => true;
+  A.editOrThrow(host, write);
+  assert.deepEqual([calls, writes], [1, 1]);
+  assert.throws(() => A.editOrThrow({edit:() => false}, write), /Nothing was changed/);
+});
+
 // A panel that reports its own result must first learn that the edit was refused: an edit() used as a bare statement,
 // followed in the same block by the panel's own line or by closing it, would report success. Editing calls that only use
 // the status bar are safe, because the editor repeats the reason there. Local.edit writes the user's library, not the project.
@@ -213,7 +226,7 @@ test("no panel reports success after an edit it did not ask about", () => {
     return s.length;
   };
   const found = [];
-  for (const name of fs.readdirSync(app, {recursive: true})) {
+  for (const name of inventoryFrom().values()) {
     if (!name.endsWith(".js") || /worker-source|vendor|\.min\./.test(name)) continue;
     const s = fs.readFileSync(path.join(app, name), "utf8");
     for (const call of s.matchAll(/(?<![\w$.#])((?:[\w$]+\??\.)+edit\??\.?)\(/g)) {

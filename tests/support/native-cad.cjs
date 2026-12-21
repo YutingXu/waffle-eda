@@ -49,10 +49,11 @@ function storedRoundTrip(storage,revision,readRetained) {
 }
 function readDesign(root, read, revision) {
   if (!revision) return projectFromRecords(root, read, storedProject(read));
-  const saved = M.manifest(root), frozen = saved.project.revisions?.find(r => r.letter === revision);
-  if (frozen) { // A board revision: its snapshot is chunks in the packs it names (revisions.js).
+  const saved = M.manifest(root);
+  const frozen = saved.project.revisions?.length && require(require("./app-source-paths.cjs").appFile("revision-store.js")).find(saved.project, revision);
+  if (frozen) { // A board revision: its snapshot is chunks in the packs it names (revision-store.js).
     const chunks = saved.revisionPacksOf[frozen.id].map(ref => M.revisionPackChunks(read(M.assetPath(ref)), ref));
-    const {files, manifestPath} = WaffleRevisions.decode(Object.assign({}, ...chunks), frozen.root);
+    const {files, manifestPath} = WaffleRevisionStore.decode(Object.assign({}, ...chunks), frozen.root);
     return projectFromRecords(M.parse(files.get(manifestPath)), file => files.get(file), storedProject(read));
   }
   const release = saved.releases.find(r => r.value.notes === revision || r.value.letter === revision);

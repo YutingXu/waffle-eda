@@ -2,6 +2,8 @@
 // The history dialogs do what their buttons say, through the real dialogs:
 //  - Board revisions: Enter in "Reason to release anyway" releases nothing; the chosen variants reach the checks;
 //    Release freezes Rev A.
+//  - Output jobs: old variant names still resolve, and selecting a variant named Base saves its ID.
+//  - Release history: a missing part in the second package identifies its variant.
 //  - Create Git branch (History view and History panel): Enter with an empty name says so under the field, and the
 //    field keeps the focus and what is typed; a name Git refuses keeps them too.
 //  - Resolve merge conflicts: Take ours and Take theirs put that side's value in the editor.
@@ -35,6 +37,10 @@ async function boardRevisions(page) {
     const h = WaffleNavHost;
     h.edit(() => h.doc().items.push({id: "thin-track", kind: "track", layer: "Top", width: .001, net: "", points: [[0, 0], [5, 0]]}), "Thin track");
   });
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, V = await WaffleLazy.need("WaffleVariants");
+    h.edit(() => V.setActive(h.project(), V.create(h.project(), {name:"Lite"}).id), "Select Lite");
+  });
   await act(page, "revisions");
   const dialog = page.getByRole("dialog", {name: "Board revisions", exact: true});
   await dialog.getByRole("button", {name: "Start Rev A"}).click();
@@ -58,9 +64,157 @@ async function boardRevisions(page) {
   await reasons.first().press("Enter");
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions?.length || 0), 0, "Enter in a reason releases nothing");
+  // An approval belongs to the result that was reviewed. Changing variants hides the checks,
+  // then a design edit adds another failure of the same kind before the next run.
+  await dialog.getByRole("combobox", {name: "Variants"}).selectOption("active");
+  await page.evaluate(() => {
+    const h = WaffleNavHost, doc = h.doc();
+    const track = {id: "second-thin-track", kind: "track", layer: "Top", width: .001, net: "", points: [[0, 1], [5, 1]]};
+    h.edit(() => doc.items.push(track), "Another thin track", [{doc, items: [track]}]);
+  });
+  await dialog.getByRole("button", {name: "Run checks", exact: true}).click();
+  await dialog.getByRole("button", {name: "Run checks again"}).waitFor();
+  assert.equal(await reasons.first().inputValue(), "", "a previous reason cannot approve another result");
+  await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
+  await dialog.getByText(/Fix or give a reason for/).waitFor();
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().revision.status), "draft");
+  for (const why of await reasons.all()) await why.fill("Both tracks reviewed");
+  // Cancel while gathering the design. The reviewed controls must stay fixed until the action finishes.
+  await page.evaluate(() => {
+    const h = WaffleNavHost, read = h.requireProjectClosure;
+    h.requireProjectClosure = () => new Promise(resolve => {
+      window.resumeRelease = () => { h.requireProjectClosure = read; resolve(); };
+    });
+  });
+  await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
+  await page.waitForFunction(() => !!window.resumeRelease);
+  for (const name of ["Output job set", "Variants"]) assert.ok(await dialog.getByRole("combobox", {name}).isDisabled());
+  assert.ok(await dialog.locator("#rev-outputs").isDisabled());
+  assert.ok(await reasons.first().isDisabled());
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  await page.evaluate(() => { window.resumeRelease(); delete window.resumeRelease; });
+  await dialog.waitFor({state:"hidden"});
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions?.length || 0), 0, "a cancelled release cannot freeze the design");
+  await act(page, "revision-release");
+  await dialog.getByRole("button", {name: "Run checks again"}).waitFor();
+  await dialog.locator("#rev-outputs").uncheck();
+  await page.evaluate(() => {
+    const h = WaffleNavHost, read = h.requireRevisions;
+    h.requireRevisions = async () => {
+      h.requireRevisions = read;
+      await read();
+      window.previousLive = window.WaffleCollabLive;
+      window.WaffleCollabLive = {...window.previousLive, active: () => true};
+    };
+  });
+  for (const why of await reasons.all()) await why.fill("Bench board");
+  await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
+  await dialog.getByText(/Leave the live session to release/).waitFor();
+  await page.evaluate(() => {
+    window.WaffleCollabLive = window.previousLive;
+    delete window.previousLive;
+  });
   await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
   await page.waitForFunction(() => WaffleNavHost.project().revisions?.length === 1);
   await page.keyboard.press("Escape");
+
+  // A saved revision and its working design agree even with a local variant.
+  await act(page, "revision-compare");
+  await page.locator("#rev-pick-0").click();
+  const compared = () => page.waitForFunction(() => globalThis.WaffleDiffView?.session()?.model.done);
+  await compared();
+  assert.deepEqual(await page.evaluate(() => {
+    const {a, model} = WaffleDiffView.session();
+    return [!!WaffleNavHost.project().activeVariant, !!a.project.activeVariant, model.changes.length];
+  }), [true, false, 0]);
+  await page.evaluate(() => {
+    const h = WaffleNavHost;
+    WaffleRevisionRecord.allow(() => h.edit(() => { h.project().name = "Updated board"; }, "Rename project", [{fields:["name"]}]), h.project());
+  });
+  await page.getByRole("button", {name:"Refresh comparison"}).click();
+  await compared();
+  assert.deepEqual(await page.evaluate(() => {
+    const {a, model} = WaffleDiffView.session();
+    return [a.project.name, !!a.project.activeVariant, model.changes.length];
+  }), ["Updated board", false, 1]);
+  await page.evaluate(() => WaffleDiffView.close());
+}
+
+async function jobVariants(page) {
+  const ids = await page.evaluate(async () => {
+    const h = WaffleNavHost, p = h.project();
+    await WaffleLazy.need(["WaffleVariants", "WaffleOutputJobs"]);
+    const ids = {};
+    h.edit(() => {
+      for (const name of ["Lite", "Base"]) ids[name] = WaffleVariants.create(p, {name}).id;
+      for (const [name, variants] of [["Legacy", ["Lite"]], ["Assembly", "base"], ["Missing", ["Retired"]]])
+        WaffleOutputJobs.save(p, {name, variants, outputs: [{id: "parts", kind: "bom"}]});
+      const retired = WaffleVariants.create(p, {name:"Retiring"});
+      WaffleOutputJobs.save(p, {name:"Stale", variants:[retired.id], outputs:[{kind:"bom"}]});
+      WaffleVariants.remove(p, retired.id);
+      WaffleVariants.create(p, {name:retired.id});
+    }, "Set up assembly jobs", [{fields: ["variants", "outputJobs"]}]);
+    return ids;
+  });
+  await act(page, "output-jobs");
+  const dialog = page.locator("dialog.rel-dialog[open]"), jobs = dialog.locator("#rel-job"), variants = dialog.locator("#rel-variant");
+  await jobs.selectOption({label: "Stale"});
+  assert.equal(await variants.inputValue(), "");
+  assert.match(await dialog.locator(".rel-pkgname").innerText(), /no assembly variant/i);
+  await jobs.selectOption({label: "Missing"});
+  assert.equal(await variants.inputValue(), "");
+  assert.match(await dialog.locator(".rel-pkgname").innerText(), /Retired/);
+  await jobs.selectOption({label: "Legacy"});
+  assert.equal(await variants.inputValue(), "v:" + ids.Lite);
+  await jobs.selectOption({label: "Assembly"});
+  assert.equal(await variants.inputValue(), "base");
+  await variants.selectOption({label: "Base"});
+  await dialog.getByRole("button", {name: "Save the job set", exact: true}).click();
+  assert.deepEqual(await page.evaluate(() => {
+    const p = WaffleNavHost.project(), job = WaffleOutputJobs.find(p, "Assembly");
+    return [WaffleOutputJobs.find(p, "Legacy").variants, job.variants, WaffleRelease.targets(p, job)[0].ref];
+  }), [["Lite"], [ids.Base], ids.Base]);
+  await jobs.selectOption({label: "Legacy"});
+  await jobs.selectOption({label: "Assembly"});
+  assert.equal(await variants.inputValue(), "v:" + ids.Base);
+  await variants.selectOption("base");
+  await dialog.getByRole("button", {name: "Save the job set", exact: true}).click();
+  assert.deepEqual(await page.evaluate(() => {
+    const p = WaffleNavHost.project(), job = WaffleOutputJobs.find(p, "Assembly");
+    return ["variantIds" in job, WaffleRelease.targets(p, job)[0].ref];
+  }), [false, null]);
+}
+
+async function releaseComparison(page) {
+  // Base is identical. Only the second package of the newer release drops R1.
+  await page.evaluate(async () => {
+    await WaffleLazy.need("WaffleOutputJobs");
+    await WaffleLazy.need("WaffleReleaseUI");
+    const h = WaffleNavHost, resistor = ["R1", "10k", "0603", "R10K", false];
+    h.edit(() => {
+      for (const revision of ["A", "B"]) WaffleRelease.add(h.project(), {
+        id: "release-" + revision, name: "Build " + revision, revision, job: "Assembly", date: "2026-01-01T00:00:00Z",
+        packages: [
+          {name: "Base", variant: "Base", variantId: null, files: [], bom: [resistor]},
+          {name: "Lite", variant: "Lite", variantId: "lite", files: [], bom: revision === "A" ? [resistor] : []}
+        ]
+      });
+    }, "Record assembly releases", [{fields: ["releases"]}]);
+  });
+  await act(page, "output-jobs");
+  const dialog = page.locator("dialog.rel-dialog[open]");
+  await dialog.getByRole("tab", {name: /Releases/}).click();
+  await dialog.getByRole("radio", {name: "Compare from Build A"}).check();
+  await dialog.getByRole("radio", {name: "Compare to Build B"}).check();
+  await dialog.getByRole("button", {name: "Compare A → B"}).click();
+  const result = dialog.getByRole("region", {name: "Comparison"});
+  const removed = result.locator("details").filter({hasText: "Parts removed"}).getByRole("listitem");
+  const text = await removed.innerText();
+  assert.match(text, /\bLite\b/);
+  assert.match(text, /\bR1\b/);
+  assert.doesNotMatch(await result.innerText(), /No BOM changes/);
+  await dialog.getByRole("radio", {name: "Compare to Build A"}).check();
+  assert.equal(await result.isVisible(), false, "changing the selection clears the previous comparison");
 }
 
 async function createBranch(page) {
@@ -119,6 +273,48 @@ async function mergeSides(page) {
   }
 }
 
+async function privateBranchSwitch(page) {
+  await page.evaluate(async () => {
+    const panel = await WaffleLazy.need("WaffleHistoryPanel");
+    let session = {};
+    window.branchActions = [];
+    window.WaffleCollabLive = {session:() => session, leave:() => branchActions.push("leave")};
+    WaffleNavHost.historyGo = () => branchActions.push("jump");
+    panel.openPrivately("tip", "Branch");
+    session = {};
+  });
+  await page.getByRole("button", {name:"Leave and open", exact:true}).click();
+  assert.deepEqual(await page.evaluate(() => branchActions), [], "a pending branch confirmation cannot leave a new live session");
+}
+
+async function mergeSwitch(page) {
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, base = structuredClone(h.project());
+    const merge = await WaffleLazy.need("WaffleMergeUI");
+    await WaffleLazy.need("WaffleRevisionsUI");
+    // Exercise the confirmation without having to create and release a board.
+    window.WaffleRevisions = {...WaffleRevisions, releasesAdded: () => ["B"]};
+    await merge.open(h, {base, ours:base, theirs:{...base, name:"Merged"}});
+  });
+  const dialog = page.getByRole("dialog", {name: /^Merge result · /});
+  await dialog.getByRole("button", {name:"Apply to editor", exact:true}).click();
+  const confirm = page.getByRole("button", {name:"Apply merge", exact:true});
+  await confirm.waitFor();
+  assert.ok(await page.evaluate(async () => {
+    const h = WaffleNavHost;
+    return h.replaceProject({...structuredClone(h.project()), name:"Replacement"}, {force:true});
+  }));
+  await page.evaluate(() => {
+    const h = WaffleNavHost;
+    h.edit(() => { h.project().name = "Unsaved edit"; }, "Rename replacement", [{fields:["name"]}]);
+  });
+  await confirm.click();
+  await dialog.getByText(/working design changed/).waitFor();
+  assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.isDirty()]), ["Unsaved edit", true]);
+  await page.evaluate(() => WaffleNavHost.act("undo"));
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Replacement");
+}
+
 async function comparison(page) {
   await page.evaluate(async () => {
     const view = await WaffleLazy.need("WaffleDiffView"), host = WaffleNavHost;
@@ -162,7 +358,7 @@ async function run(browser) {
   const server = appServer();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
-    for (const test of [boardRevisions, createBranch, mergeSides, comparison]) {
+    for (const test of [boardRevisions, jobVariants, releaseComparison, createBranch, mergeSides, mergeSwitch, privateBranchSwitch, comparison]) {
       const {page, errors} = await page_(browser, "http://127.0.0.1:" + server.address().port);
       try {
         await test(page);
@@ -170,7 +366,7 @@ async function run(browser) {
       } finally { await page.close(); }
     }
   } finally { await new Promise(done => server.close(done)); }
-  console.log("PASS history dialogs: release Enter, variants, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
+  console.log("PASS history dialogs: release Enter, variants, multi-variant release comparison, Create Git branch errors, Take ours and theirs, routing filter, Export explanations");
 }
 module.exports = run;
 if (require.main === module) (async () => {

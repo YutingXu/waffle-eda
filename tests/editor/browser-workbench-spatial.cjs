@@ -172,6 +172,27 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
         assert.ok(reduced.calls.flat().every(frame => !("transform" in frame)));
       }
     }
+    const drops = await page.evaluate(async () => {
+      const h = WaffleNavHost, area = document.getElementById("editor-panes"), bounds = area.getBoundingClientRect();
+      const [a,b] = h.project().documents;
+      const drop = () => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData("application/x-atrium-document", b.id);
+        area.dispatchEvent(new DragEvent("drop", {dataTransfer, bubbles:true, clientX:bounds.left+bounds.width/2, clientY:bounds.top+bounds.height/2}));
+        return new Promise(resolve => setTimeout(resolve, 0));
+      };
+      await h.selectDocument(a.id);
+      const owner = h.activeProjectId();
+      await h.openProject(Waffle.clone(h.project()), {forceNewSlot:true, dirty:false});
+      await h.selectDocument(a.id);
+      const pending = drop();
+      await h.activateProject(owner);
+      await pending;
+      const stayed = h.currentId() === a.id;
+      await drop();
+      return [stayed, h.currentId() === b.id];
+    });
+    assert.deepEqual(drops, [true,true], "a queued tab drop belongs to its original project");
     assert.deepEqual(errors,[]);
     console.log("PASS workbench spatial motion: trusted drag, tab enter/exit, project tree, virtual lists, typing/arrow, and Off/reduced.");
   } finally { await browser.close(); }

@@ -5,6 +5,7 @@ const { appFile } = require("../support/app-source-paths.cjs");
 for (const file of [
   "uuid-v7.js",
   "model.js",
+  "project-session.js",
   "link-record.js",
   "design-query-record.js",
   "calculation-records.js",
@@ -318,6 +319,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(cameras.length, 1, "fallback restores savedView camera");
     assert.deepEqual([cameras[0].cx, cameras[0].cy, cameras[0].scale], [12, 34, 2]);
 
+    const target = {kind:"savedView", objectId:"sv-cold-1", docId:schMain.id};
+    let active = project;
+    const switching = {...host, project:() => active, doc:() => active.documents.find(d => d.id === schMain.id)};
+    const fallback = M.jump(switching, target);
+    active = A.clone(project);
+    assert.equal(await fallback, false);
+    assert.equal(cameras.length, 1, "selectDocument completed after switching to a copy");
+
     // Enabled savedViews: cold-start jump loads real WaffleLinksDesktop and invokes reveal() -> butter.savedViews.apply.
     savedViewsEnabled = true;
     const okEnabled = await M.jump(host, {kind: "savedView", objectId: "sv-cold-1", docId: schMain.id, label: "Power view"});
@@ -325,6 +334,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(typeof globalThis.WaffleLinksDesktop?.reveal, "function", "real WaffleLinksDesktop exports reveal");
     assert.deepEqual(needed, ["WaffleLinksDesktop"]);
     assert.deepEqual(applied, [{command: "butter.savedViews.apply", args: {id: "sv-cold-1"}}]);
+    delete globalThis.WaffleLinksDesktop;
+    const delayed = M.jump(switching, target);
+    active = project;
+    assert.equal(await delayed, false);
+    assert.equal(applied.length, 1, "a delayed reveal cannot dispatch to a different copy");
     assert.equal(cameras.length, 1, "reveal handled the jump without falling back to camera restore");
   } finally {
     if (prevPrefs === undefined) delete globalThis.WafflePrefs; else globalThis.WafflePrefs = prevPrefs;

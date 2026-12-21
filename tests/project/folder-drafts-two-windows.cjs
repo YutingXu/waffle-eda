@@ -17,9 +17,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
-for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "format-2-upgrades", "revisions", "folder-project"])
+for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project"])
   require(paths.appFileFrom(app, name + ".js"));
-const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions;
+const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisionStore;
 const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const META = ["documents", "library", "blobs", "revisionStore", "revisionAssets"];
 const settingsOf = p => { const out = {}; for (const [k, v] of Object.entries(p)) if (!META.includes(k)) out[k] = clone(v); return out; };
@@ -32,13 +32,14 @@ async function folder() {
   const board = p.documents.find(d => d.kind === "pcb");
   board.items.push({id: "base-track", kind: "track", points: [[0, 0], [5, 0]], width: 0.2, layer: "Top", net: ""});
   const m = M.fromEditor(p, {entryDocument: board.id});
-  return WaffleBrowserProject.create(m.manifestPath, new Map(m.files.map(x => [x.path, F.serialize(x.file)])));
+  return WaffleBrowserProject.create(m.manifestPath, new Map(m.files.map(x => [x.path, F.serialize(x.file)])), {temporary:false});
 }
 
 // One window: a folder session and what the editor keeps for it (its Undo and Redo, sealed where the editor seals).
 // lazy: the window reads only the document it shows (the others stay unread, as a large project's do at first).
 async function window_(storage, name, {lazy = false} = {}) {
-  const engine = WaffleFolderProjectEngine.create();
+  const before = new Map();
+  let engine;
   // A change read from disk goes into the document the window shows (by id: a draft operation or Undo may have given
   // it another object), as the editor's install does (folder-project-ui.js install, updateInPlace).
   const install = ({result, old, list, at}) => {
@@ -49,10 +50,21 @@ async function window_(storage, name, {lazy = false} = {}) {
     if (!list.includes(live)) list.splice(at, 0, live);
     return live;
   };
-  const session = await WaffleFolderProject.open(storage, {host: storage.host, install, workerFactory: () => ({
-    run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}
-  })});
-  const w = {name, session, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
+  const session = await WaffleFolderProject.open(storage, {host: storage.host, install, workerFactory: () => {
+    const job = WaffleFolderProjectEngine.create();
+    engine ??= job;
+    return {async run(op, message, read, readBatch) {
+      const once = before.get(op);
+      if (once) { before.delete(op); await once(); }
+      const result = await job.run({op, ...message, read, readBatch});
+      const reply = "reply:" + op;
+      if (before.has(reply)) {
+        const once = before.get(reply); before.delete(reply); await once();
+      }
+      return result;
+    }, close() {}};
+  }});
+  const w = {name, session, engine, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
   session.on((event, detail) => {
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
     // Where the editor seals Undo: a change read from disk in a project with revisions (folder-project-ui.js outside).
@@ -150,7 +162,7 @@ function step(w, from, to, run, redo) {
 // The operations. Each takes the window, the RNG pick (a number in [0,1)) and the run's counter; returns a label.
 const OPS = {
   async edit(w, pick, run) {
-    if (RV.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
+    if (WaffleRevisionRecord.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
     const id = "tag-" + w.name + "-" + (++run.tags);
     const open = RV.working(w.session.project);
     if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
@@ -230,12 +242,25 @@ async function save(w) {
       // The other window saved first and its change has not reached this one yet: the host's change event would
       // bring it, as here, and the changed file is then reviewed.
       if (/changed before Save|changed on disk|saved from another window since/.test(error.message)) { await w.session.synchronize([], true); await w.session.revisionStore(); }
-      const conflicts = [...w.session.conflicts.keys()];
-      if (/changed before Save|saved from another window since/.test(error.message) && !conflicts.length) continue;
-      if (!/changed file|changed on disk|changed before Save|saved from another window since|Resolve/.test(error.message) || !conflicts.length) throw Error("save failed: " + error.message);
-      for (const id of conflicts) {
-        try { await w.session.resolveConflict(id, "merge"); }
-        catch { await w.session.resolveConflict(id, "mine"); }
+      const settings = w.session.project.id, seen = new Set();
+      if (/changed before Save|saved from another window since/.test(error.message) && !w.session.conflicts.size) continue;
+      if (!/changed file|changed on disk|changed before Save|saved from another window since|Resolve/.test(error.message) || !w.session.conflicts.size) throw Error("save failed: " + error.message);
+      // Accepting the manifest can reveal document conflicts. Follow the same
+      // prompt queue as the editor, checking each version only once.
+      while (w.session.conflicts.size) {
+        const pending = w.session.conflicts;
+        const prompt = pending.get(settings) || pending.values().next().value, id = prompt.id;
+        assert.ok(!seen.has(prompt), "the same conflict kept prompting");
+        try { await w.session.resolveConflict(id, id === settings ? "keep" : "merge"); }
+        catch (error) {
+          // A new save replaces the prompt or parks these edits on another
+          // draft. Only a decision about the prompt we saw may be retried.
+          if (/changed during review/.test(error.message) && w.session.conflicts.get(id) !== prompt) continue;
+          if (/settings conflict first/.test(error.message) && w.session.conflicts.has(settings)) continue;
+          if (!/Both versions changed the same records/.test(error.message)) throw error;
+          await w.session.resolveConflict(id, "keep");
+        }
+        seen.add(prompt);
       }
     }
   }
@@ -382,6 +407,558 @@ function lineage(where, held, working, run) {
 
 // Cases a random run does not reach, checked by name.
 async function scenarios() {
+  // Ask the worker for its saved base without overlaying the editor's changes.
+  const savedFiles = w => w.engine.run({op:"designFiles",changes:[],attachments:[]});
+  // The worker has parsed the incoming settings, but the editor has not received the reply.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const original = await savedFiles(two);
+    edit(one, p => p.name = "Disk rename", {fields:true});
+    await save(one);
+    two.before.set("reply:manifest", () => edit(two, p => p.name = "Local rename", {fields:true}));
+    await OPS.deliver(two);
+    assert.equal(two.session.project.name,"Local rename");
+    assert.ok(two.session.dirty && two.undo.length);
+    assert.deepEqual(await savedFiles(two),original);
+    const {manifestPath,files} = await two.session.designFiles();
+    assert.equal(F.parse(files.find(f => f.path === manifestPath).bytes).header.name,"Local rename");
+    await two.session.close();
+  }
+  // A replacement at the same path cannot take this window's edits or its saved cursors.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2");
+    await OPS.edit(two, 0, {tags:0, origin:new Map(), step:0});
+    const before = snapshot(two.session.project), history = clone(two.undo), original = await savedFiles(two);
+    const {host,grant,manifest} = storage, {lease} = host.folderReadLease({grant});
+    const [root] = host.folderRead({grant,lease,paths:[manifest]}).files;
+    host.folderRelease({grant,lease});
+    const text = new TextDecoder().decode(root.bytes);
+    const replace = (expected,text) => host.folderCommit({grant,manifest,plan:[{path:manifest,expected,text}]}).hashes[manifest];
+    const hash = replace(root.sha256,text.replace(before.settings.id,"other-project").replace(before.settings.revision.id,"other-revision"));
+    const board = two.session.project.documents.find(d => d.kind === "pcb");
+    await two.session.synchronize([two.session.getDocumentRef(board.id).path]);
+    await OPS.deliver(two);
+    assert.deepEqual(snapshot(two.session.project),before);
+    assert.deepEqual(two.undo,history);
+    assert.deepEqual(await savedFiles(two),original);
+    assert.ok(two.session.dirty);
+    await assert.rejects(two.session.save({all:true}),/different project/);
+    assert.ok(restore(two,two.undo,two.redo));
+    assert.ok(!tagsOf(two.session.project).has("tag-2-1"));
+    assert.ok(restore(two,two.redo,two.undo));
+    replace(hash,text);
+    await save(two);
+    assert.ok((await onDisk(storage)).tags.has("tag-2-1"));
+    await two.session.close();
+  }
+  // A delayed removal prompt for A must not remove a document with the same ID from B.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session} = two, p = session.project, notices = [];
+    const sheet = p.documents.find(d => d.kind === "schematic");
+    session.on((event,detail) => { if (event === "outside") notices.push(...detail.edited); });
+    edit(two,() => { sheet.name = "Local A"; });
+    edit(one,q => { q.documents = q.documents.filter(d => d.id !== sheet.id); });
+    await save(one); await OPS.deliver(two);
+    assert.equal(notices.length,1);
+    assert.equal(session.reviewRemoved(notices[0]),notices[0]);
+    await OPS.newDraft(two);
+    edit(two,q => { q.documents.find(d => d.id === sheet.id).name = "Local B"; });
+    const history = two.undo.length;
+    assert.equal(await session.discardRemoved(notices),null);
+    assert.equal(session.reviewRemoved(notices[0]),null);
+    assert.equal(two.undo.length,history);
+    assert.ok(session.modified(sheet.id));
+    assert.equal(p.documents.find(d => d.id === sheet.id).name,"Local B");
+    await save(two);
+    const reopened = await window_(storage,"3");
+    assert.equal(reopened.session.project.documents.find(d => d.id === sheet.id).name,"Local B");
+    await session.close();
+  }
+  // A worker reply can still belong to the right draft but predate an edit to one document.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session, before} = two, p = session.project;
+    const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
+    before.set("savedOwners", () => OPS.edit(two,0,{tags:0,origin:new Map(),step:0}));
+    const saved = await session.savedOwners();
+    assert.ok(saved.has(sheet.id) && !saved.has(board.id) && session.modified(board.id));
+    const frozen = RV.freeze(p,{saved});
+    assert.deepEqual([...tagsOf(RV.designOf(p,frozen.id))],["tag-2-1"]);
+    await two.session.close();
+  }
+  // A saved document belongs to its draft, even if switching leaves its ID and bytes unchanged.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session, before} = two, p = session.project;
+    const board = p.documents.find(d => d.kind === "pcb");
+    assert.ok((await session.savedOwners()).has(board.id));
+    before.set("savedOwners",() => OPS.newDraft(two));
+    assert.equal((await session.savedOwners()).size,0);
+    assert.equal(p.revision.letter,"B");
+    assert.ok(restore(two,two.undo,two.redo));
+    await OPS.edit(two,0,{tags:0,origin:new Map(),step:0});
+    before.set("savedOwner",() => OPS.newDraft(two));
+    const discard = () => session.discardDocument(board.id,() => assert.fail("discard crossed drafts"));
+    assert.equal(await discard(),null);
+    assert.equal(await discard(),null);
+    assert.ok(session.modified(board.id) && tagsOf(p).has("tag-2-1"));
+    assert.ok(restore(two,two.undo,two.redo));
+    assert.equal(p.revision.letter,"A");
+    assert.ok(await session.discardDocument(board.id,owner => Object.assign(board,owner)));
+    assert.ok(!session.modified(board.id) && !tagsOf(p).size);
+    await one.session.close();
+  }
+  // Don't Save and Save keep their order. A save started while the discard reads the saved owner writes the other
+  // edits and none of the discarded ones; a discard behind a save of its edits refuses, and the edits stay saved.
+  {
+    const storage = await folder(), w = await window_(storage,"1"), {session, before} = w, p = session.project;
+    const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
+    const run = {tags:0,origin:new Map(),step:0};
+    // (The editor's Don't Save puts the saved owner back with one edit, which the session records.)
+    const putBack = owner => { edit(w,q => Object.assign(q.documents.find(d => d.id === board.id),clone(owner))); return true; };
+    await OPS.edit(w,0,run);
+    edit(w,() => { sheet.name = "Saved sheet"; });
+    let saving;
+    before.set("reply:savedOwner",() => { saving = session.save({all:true}); });
+    assert.equal(await session.discardDocument(board.id,putBack),true);
+    await saving;
+    assert.ok(!session.dirty && !tagsOf(p).size);
+    let disk = (await window_(storage,"2")).session.project;
+    assert.deepEqual([...tagsOf(disk)],[],"the folder holds none of the discarded edits");
+    assert.equal(disk.documents.find(d => d.id === sheet.id).name,"Saved sheet");
+    await OPS.edit(w,0,run);
+    saving = session.save({all:true});
+    await assert.rejects(session.discardDocument(board.id,() => assert.fail("a discard behind a save of its edits")),/changed during review/);
+    await saving;
+    assert.ok(!session.dirty && tagsOf(p).has("tag-1-2"));
+    disk = (await window_(storage,"3")).session.project;
+    assert.deepEqual([...tagsOf(disk)],["tag-1-2"]);
+    await session.close();
+  }
+  // A save started while Don't Save waits asks the editing locks only for the documents it still writes: a lock on the
+  // discarded document does not refuse it.
+  {
+    const storage = await folder(), w = await window_(storage,"1"), {session, before} = w, p = session.project;
+    const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
+    const putBack = owner => { edit(w,q => Object.assign(q.documents.find(d => d.id === board.id),clone(owner))); return true; };
+    const asked = [], locks = globalThis.WaffleCollabLock;
+    globalThis.WaffleCollabLock = {active: () => true, async beforeSave(api, ids) {
+      asked.push([...ids]);
+      if (ids.has(board.id)) throw Error("Someone holds the editing lock for " + board.name + ".");
+    }};
+    try {
+      await OPS.edit(w,0,{tags:0,origin:new Map(),step:0});
+      edit(w,() => { sheet.name = "Saved sheet"; });
+      let saving;
+      before.set("reply:savedOwner",() => { saving = session.save({all:true}); });
+      assert.equal(await session.discardDocument(board.id,putBack),true);
+      await saving;
+      assert.deepEqual(asked,[[sheet.id]]);
+      assert.equal(session.metrics().lastSave.ownerIds.join(),sheet.id);
+      assert.ok(!session.dirty);
+    } finally { globalThis.WaffleCollabLock = locks; }
+    assert.equal((await window_(storage,"2")).session.project.documents.find(d => d.id === sheet.id).name,"Saved sheet");
+    await session.close();
+  }
+  // Discarding a document removed outside Waffle and a Save started at the same time: the save writes none of it back.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const {session} = two, p = session.project, sheet = p.documents.find(d => d.kind === "schematic"), notices = [];
+    session.on((event,detail) => { if (event === "outside") notices.push(...detail.edited); });
+    edit(two,() => { sheet.name = "Discarded name"; });
+    edit(one,q => { q.documents = q.documents.filter(d => d.id !== sheet.id); });
+    await save(one); await OPS.deliver(two);
+    assert.equal(notices.length,1);
+    const discarding = session.discardRemoved(notices), saving = session.save({all:true});
+    assert.equal(await discarding,1);
+    await saving;
+    assert.ok(!session.dirty && !p.documents.some(d => d.id === sheet.id));
+    assert.ok(!(await window_(storage,"3")).session.project.documents.some(d => d.id === sheet.id),"the discarded document stays out of the folder");
+    await session.close();
+  }
+  // A library definition removed outside Waffle with edits here: Discard puts its saved owner back, and it stays out of
+  // the folder. A later edit writes it back with that edit only.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    const lib = {id:"def",name:"Test land",footprint:{name:"Test land",shapes:[],
+      pads:[{kind:"pad",number:"1",shape:"round",x:0,y:0,w:1,h:1,layer:"Top"}]}};
+    one.session.project.library.push(lib);
+    one.session.record([{id:lib.id,kind:"library",owner:lib,name:lib.name}]);
+    await save(one);
+    const two = await window_(storage,"2"), {session} = two, p = session.project, notices = [];
+    session.on((event,detail) => { if (event === "outside") notices.push(...detail.edited); });
+    const pad = () => p.library.find(d => d.id === lib.id).footprint.pads[0];
+    pad().w = 2;
+    session.record([{id:lib.id,kind:"library",owner:p.library.find(d => d.id === lib.id),name:lib.name}]);
+    one.session.project.library.splice(one.session.project.library.indexOf(lib),1);
+    one.session.record([{id:lib.id,kind:"library",deleted:true}]);
+    await save(one); await OPS.deliver(two);
+    assert.equal(notices.length,1);
+    assert.equal(await session.discardRemoved(notices),1);
+    assert.deepEqual([pad().w,session.modified(lib.id),session.dirty],[1,false,false],"the definition is back to its saved owner");
+    assert.ok(session.getDocumentRef(lib.id).unlisted);
+    await save(two);
+    assert.ok(!(await window_(storage,"3")).session.project.library.some(d => d.id === lib.id),"a save does not write it back");
+    pad().h = 3;
+    session.record([{id:lib.id,kind:"library",owner:p.library.find(d => d.id === lib.id),name:lib.name}]);
+    await save(two);
+    const written = (await window_(storage,"4")).session.project.library.find(d => d.id === lib.id).footprint.pads[0];
+    assert.deepEqual([written.w,written.h],[1,3]);
+    await session.close();
+  }
+  // Even a window opened before the first draft must follow it before reading its board.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const run = {tags:0,origin:new Map(),step:0}, p = two.session.project;
+    await OPS.edit(two,0,run);
+    await OPS.newDraft(one); await OPS.edit(one,0,run); await save(one);
+    const board = p.documents.find(d => d.kind === "pcb");
+    await two.session.synchronize([two.session.getDocumentRef(board.id).path]);
+    assert.equal(p.revision.letter,"A");
+    assert.deepEqual([...tagsOf(p)],["tag-1-2"]);
+    assert.ok(drafts(p).some(r => tagsOf(RV.designOf(p,r.id)).has("tag-2-1")));
+    await one.session.close();
+  }
+  // A changed panel can point at a new board that needs a new library definition.
+  // Both dependencies must be ready on the first paint, and neither may leak on failure.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    edit(one,p => p.documents.push({kind:"panel",id:"panel",name:"Panel",items:[],
+      panel:{board:p.documents.find(d => d.kind === "pcb").id}}));
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), p = two.session.project;
+    await OPS.newDraft(one);
+    const lib = {id:"def",name:"Test land",footprint:{name:"Test land",shapes:[],
+      pads:[{kind:"pad",number:"1",shape:"round",x:0,y:0,w:1,h:1,layer:"Top"}]}};
+    one.session.project.library.push(lib);
+    one.session.record([{id:lib.id,kind:"library",owner:lib,name:lib.name}]);
+    edit(one,p => {
+      const part = {kind:"part",id:"board-part",ref:"TP1",def:lib.id,x:5,y:2,angle:90,layer:"Bottom",
+        designator:{x:0,y:-2,angle:0,height:.8}};
+      p.documents.push({...clone(p.documents.find(d => d.kind === "pcb")),id:"new-board",name:"New board",items:[part]});
+      p.documents.find(d => d.id === "panel").panel.board = "new-board";
+    });
+    await save(one);
+    two.before.set("revisionPacks", () => { throw Error("Interrupted pack read"); });
+    await assert.rejects(OPS.deliver(two),/Interrupted pack read/);
+    assert.ok(!p.documents.some(d => d.id === "new-board") && !p.library.some(d => d.id === lib.id));
+    await OPS.deliver(two);
+    assert.equal(p.documents.find(d => d.id === "new-board").items[0].def,lib.id);
+    assert.ok(p.library.some(d => d.id === lib.id));
+    await one.session.close();
+  }
+  // A document-only save still requires restoring the manifest when this window
+  // has started a different draft. Its variants belong only to the parked copy.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2");
+    await OPS.edit(one,0,{tags:0,origin:new Map(),step:0}); await save(one);
+    await OPS.newDraft(two);
+    edit(two,p => { p.variants = [{id:"local",name:"Local"}]; },{fields:true});
+    const path = two.session.getDocumentRef(two.session.project.documents.find(d => d.kind === "pcb").id).path;
+    const start = two.session.metrics().reads.length;
+    await two.session.synchronize([path]);
+    assert.equal(two.session.metrics().reads.slice(start).filter(row => row.path === path).length,1);
+    await save(two);
+    const p = (await window_(storage,"disk")).session.project;
+    assert.equal(p.revision.letter,"A");
+    assert.ok(!p.variants?.length);
+    assert.ok(drafts(p).some(r => RV.designOf(p,r.id).variants?.[0]?.id === "local"));
+    await one.session.close();
+  }
+  // Even without a draft switch, retain changes made while reading the manifest.
+  for (const duringRead of [false,true]) {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2");
+    await OPS.edit(one,0,{tags:0,origin:new Map(),step:0});
+    edit(one,p => { p.name = "Renamed"; RV.relabel(p,"working","G"); },{fields:true});
+    await save(one);
+    const amend = () => edit(two,p => {
+      RV.setNotes(p,"Local note");
+      p.variants = [{id:"local",name:"Local"}];
+    },{fields:true});
+    if (duringRead) two.before.set("manifest",amend);
+    else amend();
+    await OPS.deliver(two);
+    assert.ok(two.session.dirty);
+    assert.equal(two.before.size,0);
+    await save(two);
+    const p = (await window_(storage,"disk")).session.project;
+    assert.equal(p.name,"Renamed");
+    assert.deepEqual([...tagsOf(p)],["tag-1-1"]);
+    assert.equal(p.revision.letter,"G");
+    assert.equal(p.revision.notes,"Local note");
+    assert.equal(p.variants[0].id,"local");
+    await one.session.close();
+  }
+  // A new conflict during discard invalidates it. A later undo on disk also
+  // invalidates any decision about the version that no longer exists.
+  for (const watcher of [true,false]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), session = two.session;
+    const {id} = session.project.documents.find(d => d.kind === "pcb");
+    await OPS.edit(two,0,run); await OPS.edit(one,0,run); await save(one);
+    // (A read requested during the discard waits for it in the write queue: this one was already reading.)
+    let reading, discarding;
+    two.before.set("owner",() => { discarding = session.discardDocument(id,() => assert.fail("stale discard")); });
+    two.before.set("savedOwner",() => reading);
+    reading = session.synchronize([],true);
+    await reading;
+    await assert.rejects(discarding,/changed during review/);
+    assert.ok(session.dirty && session.conflicts.has(id));
+    assert.ok(restore(one,one.undo,one.redo)); await save(one);
+    if (watcher) await OPS.deliver(two);
+    else await assert.rejects(session.resolveConflict(id,"disk"),/changed during review/);
+    assert.ok(!session.conflicts.has(id));
+    assert.deepEqual([...tagsOf(session.project)],["tag-2-1"]);
+    await save(two);
+    assert.deepEqual([...(await onDisk(storage)).tags],["tag-2-1"]);
+    await one.session.close();
+  }
+  // A replacement conflict only becomes visible once its bytes are ready.
+  for (const operation of ["finishRead","reply:finishRead"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session,before} = two;
+    const {id} = session.project.documents.find(d => d.kind === "pcb");
+    await OPS.edit(two,0,run);
+    await OPS.edit(one,0,run); await save(one); await OPS.deliver(two);
+    const prior = session.conflicts.get(id);
+    await OPS.edit(one,0,run); await save(one);
+    before.set(operation,() => { throw Error("worker failed"); });
+    await assert.rejects(OPS.deliver(two),/worker failed/);
+    assert.equal(session.conflicts.get(id),prior);
+    await assert.rejects(session.resolveConflict(id,"disk"),/changed during review/);
+    assert.deepEqual([...tagsOf(session.project)],["tag-2-1"]);
+    assert.ok(session.modified(id) && two.undo.length);
+    await session.resolveConflict(id,"disk");
+    assert.deepEqual([...tagsOf(session.project)],["tag-1-2","tag-1-3"]);
+    assert.deepEqual(await savedFiles(two),await savedFiles(one));
+    await one.session.close();
+  }
+  // Neither a failed worker nor a later edit can accept the disk version.
+  for (const operation of ["acceptExternal","finishRead","reply:finishRead"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session, before} = two;
+    const {id} = session.project.documents.find(d => d.kind === "pcb");
+    await OPS.edit(two,0,run);
+    const base = await savedFiles(two), history = clone(two.undo);
+    await OPS.edit(one,0,run); await save(one); await OPS.deliver(two);
+    const conflict = session.conflicts.get(id);
+    const discard = () => session.discardDocument(id,() => assert.fail("expected a conflict"));
+    before.set(operation,() => { throw Error("worker failed"); });
+    await assert.rejects(discard(),/worker failed/);
+    assert.deepEqual([...tagsOf(session.project)],["tag-2-1"]);
+    assert.ok(session.modified(id) && session.conflicts.get(id) === conflict);
+    assert.deepEqual(two.undo,history);
+    assert.deepEqual(await savedFiles(two),base);
+    before.set(operation,() => OPS.edit(two,0,run));
+    await assert.rejects(discard(),/changed during review/);
+    assert.deepEqual([...tagsOf(session.project)],["tag-2-1","tag-2-3"]);
+    assert.ok(session.modified(id) && session.conflicts.get(id) === conflict);
+    assert.equal(two.undo.length,history.length+1);
+    assert.deepEqual(await savedFiles(two),base);
+    assert.ok(await discard());
+    assert.deepEqual([...tagsOf(session.project)],["tag-1-2"]);
+    assert.ok(!session.modified(id) && !session.conflicts.has(id));
+    assert.equal(two.undo.length,0);
+    assert.deepEqual(await savedFiles(two),await savedFiles(one));
+    await one.session.close();
+  }
+  // A conflict decision applies to just the fields shown, at the versions shown.
+  for (const choice of ["keep","disk"]) {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), session = two.session, id = session.project.id;
+    edit(one,p => { p.name = "Disk"; RV.setNotes(p,"Disk note"); RV.relabel(p,"working","F"); },{fields:true});
+    edit(two,p => { p.name = "Mine"; RV.setNotes(p,"My note"); p.variants = [{id:"local",name:"Local"}]; },{fields:true});
+    await save(one); await OPS.deliver(two);
+    const first = session.conflicts.get(id);
+    assert.match(first.message,/name/); assert.match(first.message,/revision notes/);
+    await assert.rejects(session.save({all:true}),/settings conflict/);
+    await assert.rejects(session.resolveConflict(id,"merge"),/Both windows/);
+    if (choice === "disk") two.before.set("manifest",() => edit(two,p => RV.setNotes(p,"Later note"),{fields:true}));
+    else { edit(one,p => RV.setNotes(p,"Later disk note"),{fields:true}); await save(one); }
+    await assert.rejects(session.resolveConflict(id,choice),/changed during review/);
+    assert.notEqual(session.conflicts.get(id),first);
+    assert.equal(session.project.revision.notes,choice === "disk" ? "Later note" : "My note");
+    await session.resolveConflict(id,choice);
+    assert.equal(session.conflicts.size,0);
+    await save(two);
+    const p = (await window_(storage,"disk")).session.project;
+    assert.equal(p.name,choice === "disk" ? "Disk" : "Mine");
+    assert.equal(p.revision.notes,choice === "disk" ? "Disk note" : "My note");
+    assert.equal(p.revision.letter,"F");
+    assert.equal(p.variants[0].id,"local");
+    await one.session.close();
+  }
+  // Each callback runs inside a worker wait, before the staged design is installed.
+  // The incoming board differs too, so the last pack read follows an owner read.
+  for (const change of ["release","newDraft"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2");
+    await OPS.edit(one,0,run); await OPS[change](one); await save(one);
+    two.before.set("manifest", async () => {
+      edit(two,p => { p.variants = [{id:"late",name:"Late"}]; },{fields:true});
+      await OPS.edit(two,0,run);
+    });
+    two.before.set("owner", () => OPS.edit(two,0,run));
+    two.before.set("revisionPacks", () => OPS.edit(two,0,run));
+    let saving;
+    two.before.set("followDesign", async () => {
+      await OPS.edit(two,0,run);
+      saving = two.session.save({all:true});
+    });
+    await OPS.deliver(two);
+    assert.equal(two.before.size,0);
+    await saving;
+    const p = (await window_(storage,"disk")).session.project;
+    assert.deepEqual([...tagsOf(p)], ["tag-1-1"]);
+    assert.ok(!p.variants?.length);
+    assert.deepEqual([...tagsOf(RV.designOf(p,"A"))], ["tag-1-1"]);
+    assert.ok(drafts(p).some(r => {
+      const design = RV.designOf(p,r.id);
+      return design.variants?.[0]?.id === "late" && [2,3,4,5].every(n => tagsOf(design).has("tag-2-"+n));
+    }),change + " parks every late edit together");
+    await one.session.close();
+  }
+  // A manifest-only edit needs a home just as a board edit does, including after reopening.
+  for (const [field,change,kept] of [
+    ["variant", p => { p.variants = [{id:"var1",name:"v1"}]; }, p => drafts(p).some(r => RV.designOf(p,r.id).variants?.[0]?.id === "var1")],
+    ["name", p => { p.name = "Local rename"; }, p => p.name === "Local rename" || drafts(p).some(r => RV.designOf(p,r.id).name === "Local rename")],
+    ["notes", p => RV.setNotes(p,"Local note"), p => drafts(p).some(r => r.notes === "Local note")]
+  ]) {
+    const storage = await folder(), one = await window_(storage, "1");
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage, "2");
+    edit(two, change, {fields:true});
+    await OPS.newDraft(one); await save(one); await OPS.deliver(two);
+    assert.equal(RV.working(two.session.project).letter, "B");
+    assert.ok(two.session.dirty && kept(two.session.project), field + " survives the follow");
+    await save(two);
+    assert.ok(kept((await window_(storage, "disk")).session.project), field + " survives reopening");
+    await one.session.close();
+  }
+  // A concurrent Save waits for the copy's lease. A cold revision read must
+  // use that lease, or both operations wait for the other to finish.
+  {
+    const storage = await folder(), one = await window_(storage,"1");
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2",{lazy:true}), {session} = two;
+    assert.equal(session.project.revisionStore,undefined);
+    edit(two,p => p.name = "Renamed",{fields:true});
+    let saving, timer;
+    two.before.set("closure", () => { saving = session.save({all:true}); });
+    try {
+      const [copy,saved] = await Promise.race([
+        session.copyTo("Copy.waffle").then(copy => Promise.all([copy,saving])),
+        new Promise((_,reject) => { timer = setTimeout(() => reject(Error("Save and Save As deadlocked")),3000); })
+      ]);
+      assert.ok(saved.saved && copy.plan.some(row => row.path === "Copy.waffle"));
+    } finally { clearTimeout(timer); }
+    await session.close();
+  }
+  // Save As before the watcher arrives cannot graft local edits onto another
+  // window's release, or mix in a separately changed sheet from the folder.
+  for (const change of ["release","sheet","late edit","late refresh"]) {
+    const storage = await folder(), one = await window_(storage,"1"), two = await window_(storage,"2");
+    const {session} = two, run = {tags:0,origin:new Map(),step:0}, original = await savedFiles(two);
+    await OPS.edit(two,0,run);
+    const changeSheet = () => edit(one,p => p.documents.find(d => d.kind === "schematic").items.push({kind:"wire",id:"external",points:[[0,0],[5,0]]}));
+    if (change === "release") {
+      const files = await one.session.designFiles();
+      edit(one,p => RV.freeze(p,{files,checks:[]}),{seal:true});
+    } else if (change === "sheet") changeSheet();
+    else if (change === "late edit") two.before.set("copy", () => OPS.edit(two,0,run));
+    else two.before.set("copy", async () => {
+      changeSheet(); await save(one); await OPS.deliver(two);
+    });
+    await save(one);
+    const manifest = "Copy.waffle";
+    await assert.rejects(session.copyTo(manifest),/changed/i,change);
+    assert.ok(session.dirty && two.undo.length === run.tags);
+    assert.ok(!session.project.revision && tagsOf(session.project).has("tag-2-" + run.tags));
+    if (change !== "late refresh") assert.deepEqual(await savedFiles(two),original);
+    await OPS.deliver(two);
+    const copy = await session.copyTo(manifest);
+    const target = WaffleBrowserProject.create(manifest);
+    target.host.folderCommit({grant:target.grant,manifest,plan:copy.plan});
+    const disk = await onDisk(target);
+    if (change === "release") {
+      assert.equal(disk.working.status,"released");
+      assert.equal(disk.held.get("working").size,0);
+    }
+    assert.ok(disk.tags.has("tag-2-" + run.tags));
+    await session.close();
+  }
+  // Cancel left a missing board open on A. A follow sees the file again even
+  // when B uses exactly the bytes the window had already read on A.
+  for (const changed of [true,false]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session} = two;
+    const {id} = session.project.documents.find(d => d.kind === "pcb"), {path} = session.getDocumentRef(id);
+    const {host,grant,manifest} = storage, {lease} = host.folderReadLease({grant});
+    const [board] = host.folderRead({grant,lease,paths:[path]}).files;
+    host.folderRelease({grant,lease});
+    host.folderCommit({grant,manifest,plan:[{path,expected:board.sha256,remove:true}]});
+    await OPS.deliver(two);
+    const missing = session.conflicts.get(id);
+    assert.ok(missing && session.getDocumentRef(id).missing);
+    host.folderCommit({grant,manifest,plan:[{path,expected:null,text:new TextDecoder().decode(board.bytes)}]});
+    await OPS.newDraft(one);
+    if (changed) await OPS.edit(one,0,run);
+    await save(one);
+    two.before.set("revisionPacks", async () => {
+      await OPS.edit(two,0,run);
+      throw Error("Interrupted after board read");
+    });
+    await assert.rejects(OPS.deliver(two),/Interrupted after board read/);
+    assert.equal(session.conflicts.get(id),missing);
+    assert.ok(session.getDocumentRef(id).missing && session.dirty && two.undo.length);
+    assert.equal(session.project.revision.letter,"A");
+    await OPS.deliver(two);
+    assert.equal(session.project.revision.letter,"B");
+    assert.ok(!session.getDocumentRef(id).missing);
+    assert.ok(!session.conflicts.has(id),"the restored board no longer blocks Save");
+    const parked = "tag-2-" + run.tags;
+    await OPS.edit(two,0,run);
+    await session.save({all:true});
+    const disk = await onDisk(storage);
+    assert.ok(disk.tags.has(parked) && disk.held.get("working").has("tag-2-" + run.tags));
+    await session.close();
+  }
+  // Refuse a partial installation even after the outgoing draft has been captured.
+  {
+    const storage = await folder(), one = await window_(storage, "1"), run = {tags:0, origin:new Map(), step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage, "2");
+    await OPS.edit(two, 0, run);
+    await OPS.newDraft(one); await OPS.edit(one, 0, run); await save(one);
+    const before = snapshot(two.session.project), history = clone(two.undo), original = await savedFiles(two);
+    two.before.set("owner", () => { throw Error("Failed board read"); });
+    await assert.rejects(OPS.deliver(two), /Failed board read/);
+    assert.deepEqual(snapshot(two.session.project),before);
+    assert.deepEqual(two.undo,history);
+    assert.deepEqual(await savedFiles(two),original);
+    assert.ok(two.session.dirty, "the interrupted follow keeps unsaved work");
+    await OPS.deliver(two);
+    assert.ok(tagsOf(two.session.project).has("tag-1-2"));
+    await save(two);
+    assert.ok((await onDisk(storage)).tags.has("tag-2-1"), "the original edit survives a retry and reopen");
+    await one.session.close();
+  }
   // Three windows: windows 2 and 3 both keep their edits as Rev C; window 2 saves first, so window 3's draft takes the
   // next label, says so with that label, and saves without anything to open first.
   {
@@ -402,6 +979,32 @@ async function scenarios() {
     assert.ok(disk.list.some(r => r.letter === "D") && disk.list.some(r => r.letter === "C"), "both kept drafts are in the project");
     await one.session.close();
   }
+  // Selecting A parks B. Neither action alone should restore a deleted A or copy B.
+  for (const change of ["selection", "notes", "board", "rename"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await OPS.newDraft(one); await OPS.edit(one,0,run); await save(one);
+    const two = await window_(storage,"2");
+    if (change === "board") await OPS.edit(two,0,run);
+    await OPS.open(two,0);
+    if (change === "notes") edit(two,p => RV.setNotes(p,"Local note"),{fields:true});
+    if (change === "rename") edit(two,p => { p.name = "Local"; },{fields:true});
+    edit(one,p => RV.remove(p,drafts(p)[0].id),{fields:true});
+    await OPS.edit(one,0,run); await save(one);
+    await OPS.deliver(two);
+    if (change === "selection") {
+      assert.equal(two.session.dirty,false);
+      assert.match(two.messages.at(-1),/deleted Rev A/);
+      assert.doesNotMatch(two.messages.at(-1),/kept/);
+    } else await save(two);
+    const p = (await window_(storage,"disk")).session.project;
+    assert.deepEqual([...tagsOf(p)],["tag-1-1",change === "board" ? "tag-1-3" : "tag-1-2"]);
+    assert.equal(drafts(p).length,change === "selection" ? 0 : 1,change);
+    const [kept] = drafts(p);
+    if (change === "notes") assert.equal(kept.notes,"Local note");
+    if (change === "rename") assert.equal(RV.designOf(p,kept.id).name,"Local");
+    if (change === "board") assert.deepEqual([...tagsOf(RV.designOf(p,kept.id))],["tag-1-1","tag-2-2"]);
+    await one.session.close();
+  }
   // A window that only opened a parked draft keeps nothing when it follows (the folder holds that design), and says
   // nothing about kept edits.
   {
@@ -410,7 +1013,12 @@ async function scenarios() {
     const two = await window_(storage, "2");
     await OPS.open(two, 0); // opens A (C parked), no edit
     await OPS.open(one, 0.5); await save(one); // window 1 opens B
-    await OPS.deliver(two);
+    const following = OPS.deliver(two);
+    two.session.setParked(true);
+    await following;
+    assert.ok(two.undo.length, "a parked read does not seal the active project's Undo");
+    two.session.setParked(false);
+    assert.equal(two.undo.length, 0, "the returning project seals the change read from disk");
     const p = two.session.project;
     assert.equal(RV.working(p).letter, "B");
     assert.deepEqual(RV.list(p).map(r => r.letter).sort(), ["A", "C"], "nothing kept: the folder holds the design window 2 had open");
@@ -423,13 +1031,30 @@ async function scenarios() {
   {
     const storage = await folder(), one = await window_(storage, "1");
     await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A parked, B open
+    const run = {tags: 100, origin: new Map(), step: 0};
     const two = await window_(storage, "2", {lazy: true});
-    await OPS.edit(two, 0, {tags: 100, origin: new Map(), step: 0}); // an edit on B's board; the schematic not read
+    await OPS.edit(two, 0, run); // an edit on B's board; the schematic not read
     await OPS.open(one, 0); await save(one); // window 1 opens A: B parked
-    await OPS.deliver(two);
+    two.before.set("manifest", () => { throw Error("Invalid manifest"); });
+    await assert.rejects(OPS.deliver(two), /Invalid manifest/);
+    assert.ok(two.session.dirty && tagsOf(two.session.project).has("tag-2-101"), "a failed manifest read leaves the original edit in place");
+    two.before.set("designFiles", () => OPS.edit(two, 0, run));
+    two.before.set("savedOwner", () => OPS.edit(two, 0, run));
+    // Window 2 has never opened revision history. Load the store before parking
+    // its edit, including the unread schematic from the other window's saved B.
+    const lazy = globalThis.WaffleLazy;
+    delete globalThis.WaffleRevisionStore;
+    globalThis.WaffleLazy = {async need(name) {
+      assert.equal(name,"WaffleRevisionStore");
+      return globalThis.WaffleRevisionStore = RV;
+    }};
+    try { await two.session.synchronize([], true); }
+    finally { globalThis.WaffleLazy = lazy; globalThis.WaffleRevisionStore = RV; }
     let p = two.session.project;
     assert.equal(RV.working(p).letter, "A", "the folder's copy of B gave the documents window 2 had not read");
-    assert.ok(RV.list(p).some(r => r.status === "draft" && tagsOf(RV.designOf(p, r.id)).has("tag-2-101")), "its edit is kept as a draft");
+    const keptTags = drafts(p).map(r => tagsOf(RV.designOf(p, r.id)));
+    assert.ok(keptTags.some(tags => tags.has("tag-2-101") && tags.has("tag-2-102") && tags.has("tag-2-103")),
+      "the kept draft includes edits during the snapshot and the read of the saved owner");
     // Now the folder deletes the draft window 2 has open, so there is no copy of its unread documents.
     const three = await window_(storage, "3", {lazy: true});
     await OPS.edit(three, 0, {tags: 200, origin: new Map(), step: 0});
@@ -450,6 +1075,62 @@ async function scenarios() {
     assert.match(three.messages.at(-1) || "", /had not opened .*so the kept draft does not include it/);
     await two.session.close();
   }
+  // The watcher can arrive late, fail on the board, or race a read of the
+  // previous schematic. Only the owner actually installed supplies its cursor.
+  for (const mode of ["failed","delayed","cancelled"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2",{lazy:true});
+    const sheet = one.session.project.documents.find(d => d.kind === "schematic").id;
+    let reading, release;
+    const phases = [];
+    if (mode === "cancelled") {
+      const stop = new AbortController();
+      two.before.set("owner",() => stop.abort());
+      await assert.rejects(two.session.ensureDocument(sheet,{signal:stop.signal}),{name:"AbortError"});
+    } else await OPS.edit(two,0,run);
+    if (mode === "delayed") {
+      const gate = new Promise(resolve => { release = resolve; });
+      const started = new Promise(resolve => two.before.set("owner", () => { resolve(); return gate; }));
+      two.before.set("finishRead",() => phases.push("commit"));
+      two.session.on((event,detail) => {
+        if (event === "loaded" && detail.id === sheet && detail.purpose === "navigation") phases.push("refresh");
+      });
+      const start = two.session.metrics().reads.length;
+      reading = two.session.ensureDocument(sheet);
+      await started;
+      assert.deepEqual(two.session.metrics().reads.slice(start).map(row => row.path),[two.session.getDocumentRef(sheet).path]);
+    }
+    await OPS.newDraft(one);
+    edit(one,p => p.documents.find(d => d.id === sheet).items.push({kind:"wire",id:"tag-B-only",points:[[0,0],[5,0]]}));
+    if (mode === "failed") await OPS.edit(one,0,run);
+    await save(one);
+    if (mode === "delayed") {
+      const following = OPS.deliver(two);
+      await new Promise(resolve => setImmediate(resolve));
+      release();
+      await Promise.all([reading,following]);
+      assert.deepEqual(phases,["commit","refresh"],"the editor refreshes after the worker has the new owner");
+    } else if (mode === "failed") {
+      await assert.rejects(two.session.ensureDocument(sheet),/manifest changed/);
+      two.before.set("owner",() => { throw Error("Failed incoming board"); });
+      await assert.rejects(OPS.deliver(two),/Failed incoming board/);
+      await assert.rejects(two.session.ensureDocument(sheet),/manifest changed/);
+      await OPS.deliver(two);
+    } else {
+      // B's schematic is still unread when this B edit is parked. A cancelled
+      // read of A must not substitute A's old bytes for B's saved schematic.
+      await OPS.deliver(two); await OPS.edit(two,0,run);
+      await OPS.newDraft(one); await save(one); await OPS.deliver(two);
+    }
+    await two.session.ensureDocument(sheet);
+    assert.ok(tagsOf(two.session.project).has("tag-B-only"));
+    await save(two);
+    const parked = [...(await onDisk(storage)).held.values()].find(tags => tags.has("tag-2-1"));
+    assert.equal(parked?.has("tag-B-only"),mode === "cancelled",mode + ": the parked board keeps its own schematic");
+    await two.session.close();
+  }
+
 }
 
 function generate(seed, steps) {
@@ -478,6 +1159,10 @@ async function shrink(ops, message) {
 const named = list => list.map(([win, op, pick = 0]) => ({win, op, pick}));
 // The reviewer's three sequences (window 1 is 0, window 2 is 1).
 const FIXED = {
+  "both windows relabel while a board conflict is open": named([[0,"newDraft"],[0,"save"],[1,"deliver"],[0,"edit"],[0,"save"],
+    [1,"edit"],[1,"deliver"],[0,"relabel",0.78],[0,"save"],[1,"relabel",0.39],[1,"save"]]),
+  "a release overtakes an outstanding board conflict": named([[0,"newDraft"],[0,"save"],[1,"deliver"],[0,"edit"],[1,"edit"],
+    [0,"save"],[1,"deliver"],[0,"release"],[0,"save"],[1,"save"]]),
   "a new draft started in another window, then Undo there": named([[0, "newDraft"], [0, "edit"], [0, "newDraft"], [0, "open", 0], [0, "save"],
     [1, "deliver"], [0, "open", 0], [0, "save"], [1, "deliver"], [1, "newDraft"], [1, "edit"], [1, "save"], [0, "deliver"], [0, "undo"], [0, "save"], [1, "deliver"]]),
   "both windows switch at about the same time": named([[0, "newDraft"], [0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"],

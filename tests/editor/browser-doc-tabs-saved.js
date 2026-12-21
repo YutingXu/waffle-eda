@@ -107,6 +107,96 @@ module.exports = async function test(browser) {
     });
     await page.keyboard.press("Enter");
     assert.deepEqual(await page.evaluate(() => __t.finish()), {focused: "Cancel", asked: [], closed: false, modified: true}, "Enter on the save question keeps the tab and its change");
+    // A journal mark from before the first draft cannot supply its documents.
+    const switched = await page.evaluate(async () => {
+      const {h, T, board, json} = __t, before = json(board);
+      const store = await WaffleLazy.need("WaffleRevisionStore");
+      h.edit(() => store.start(h.project()), "Start draft", [{fields:["revision"]}]);
+      const closed = T.run(h, "close", {id:board.id});
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
+      const result = [await closed, json(board) === before, T.modified(board.id)];
+      h.act("undo");
+      return result;
+    });
+    assert.deepEqual(switched, [false,true,true], "Don't Save keeps the edited draft open");
+    // A confirmation belongs to the reviewed changes, including when an identical copy is active.
+    const stale = await page.evaluate(async () => {
+      const {h, T, board} = __t;
+      const close = T.run(h, "close", {id:board.id});
+      await h.openProject(Waffle.clone(h.project()), {forceNewSlot:true, dirty:false});
+      await h.selectDocument(board.id);
+      T.capture();
+      const other = h.doc();
+      h.edit(() => { other.name = "Keep this change"; }, "Rename", [{doc:other, fields:["name"]}]);
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
+      return [await close, other.name, T.modified(other.id), h.currentId() === board.id];
+    });
+    assert.deepEqual(stale, [false, "Keep this change", true, true], "a stale close cannot discard a same-ID copy");
+    const adopted = await page.evaluate(async () => {
+      const {h, T} = __t, id = h.currentId();
+      const closed = T.run(h, "close", {id});
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Save").click();
+      return [await closed, !!h.folderProject(), h.isDirty(), !h.folderProject().localState.openTabs.includes(id)];
+    });
+    assert.deepEqual(adopted, [true,true,false,true], "a successful first save can close its own adopted tab");
+
+    const batch = await page.evaluate(async () => {
+      const {h,T} = __t, folder = h.folderProject(), discard = folder.discardDocument;
+      for (const d of folder.documents()) await h.selectDocument(d.id);
+      const docs = h.project().documents, saved = Waffle.clone(docs), seen = [];
+      const rename = (d,name) => h.edit(() => { d.name = name; }, "Rename", [{doc:d, fields:["name"]}]);
+      for (const d of docs) rename(d, d.name + " (edited)");
+      let other;
+      folder.discardDocument = async (id, apply) => {
+        seen.push(id);
+        await Promise.resolve();
+        if (!other) { other = docs.find(d => d.id !== id); rename(other, "Unreviewed edit"); }
+        return apply(saved.find(d => d.id === id));
+      };
+      try {
+        const closed = T.run(h, "all");
+        await new Promise(requestAnimationFrame);
+        [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
+        return [await closed, seen.length, other.name, T.modified(other.id)];
+      } finally { folder.discardDocument = discard; }
+    });
+    assert.deepEqual(batch, [false,1,"Unreviewed edit",true], "a changed batch stops before reverting the next document");
+    // No saved owner exists for a newly added sheet. Closing its tab keeps the unsaved sheet.
+    await page.evaluate(() => WaffleNavHost.act("add-schematic"));
+    const add = page.getByRole("dialog", {name:"Add schematic sheet", exact:true});
+    await add.locator("input").fill("Unsaved sheet");
+    await add.getByRole("button", {name:"Add", exact:true}).click();
+    await page.waitForFunction(() => WaffleNavHost.doc().name === "Unsaved sheet" &&
+      WaffleDocTabs.modified(WaffleNavHost.currentId()) &&
+      [...document.querySelectorAll("#document-tabs [data-tab]")].some(t => !t.hidden && t.dataset.tab === WaffleNavHost.currentId()));
+    const fresh = await page.evaluate(async () => {
+      const {h,T} = __t, id = h.currentId();
+      const closed = T.run(h, "close", {id});
+      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
+      return [await closed, h.docById(id)?.name, T.modified(id), h.folderProject().localState.openTabs.includes(id)];
+    });
+    assert.deepEqual(fresh, [true,"Unsaved sheet",true,false], "Don’t Save closes only a new sheet’s tab");
+    // Opening a new draft can reuse the same project and document objects.
+    const delayed = await page.evaluate(async () => {
+      const h = WaffleNavHost, p = Waffle.project("Tab owner");
+      await WaffleLazy.need(["WaffleContextMenu", "WaffleRevisions"]);
+      WaffleRevisions.start(p);
+      await h.openProject(p, {forceNewSlot:true, dirty:false});
+      await new Promise(requestAnimationFrame);
+      WaffleDocTabs.capture();
+      const board = h.currentId();
+      const tab = () => [...document.querySelectorAll("#document-tabs [data-tab]")].find(t => t.dataset.tab === board);
+      const close = async switchDraft => {
+        const menu = WaffleContextMenu.explorer(h, tab(), 100, 100);
+        menu.querySelector('[data-menu-action="close-document"]').click();
+        // The action awaits WaffleDocTabs even when its script is cached.
+        if (switchDraft) h.edit(() => WaffleRevisions.newFrom(p, null));
+        await new Promise(requestAnimationFrame);
+        return h.currentId() === board && tab()?.hidden === false;
+      };
+      return [await close(true), p.revision.letter, await close(false)];
+    });
+    assert.deepEqual(delayed, [true, "B", false], "Close from the previous draft is ignored and a fresh Close works");
     assert.deepEqual(errors, []);
     console.log("PASS doc tabs: changed documents from the journal; Don't Save from the log, a redo state and a branch");
   } finally { await page.close(); }

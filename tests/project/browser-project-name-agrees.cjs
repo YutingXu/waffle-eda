@@ -83,6 +83,59 @@ require("../support/async-suite.cjs")(async () => {
         agree("in a fresh window", "USB Bridge", disk, await cold(manifest));
       } finally { await s.close(); }
     });
+    await check("File Open protects edits and Undo across the native folder handoff", async () => {
+      const s = await host.session(), {page} = s;
+      try {
+        host.create(q => made = chooser("Source")(q));
+        const source = await save(page);
+        host.create(q => made = chooser("Working")(q));
+        const working = await save(page, "save-as");
+        host.pick(source);
+        // A late edit during reading still belongs to Working and needs another prompt.
+        await page.evaluate(() => {
+          const h = WaffleNavHost, read = WaffleHost.folderRead;
+          WaffleHost.folderRead = async request => {
+            WaffleHost.folderRead = read;
+            const doc = h.doc();
+            h.edit(() => { doc.name = "Late edit"; }, undefined, [{doc, items: [], fields: ["name"]}]);
+            return read(request);
+          };
+          globalThis.opening = WaffleHost.open().then(files => h.openFiles(files));
+        });
+        await page.getByRole("dialog", {name:/Save changes/}).getByRole("button", {name:"Cancel"}).click();
+        assert.equal(await page.evaluate(() => opening), false);
+        await save(page);
+        assert.ok(stored(working).documents.includes("Late edit"));
+        // Neither a failed nor a successful native handoff can silently discard an accepted edit.
+        for (const success of [false, true]) {
+          const result = await page.evaluate(async success => {
+            const h = WaffleNavHost, old = h.folderProject(), doc = h.doc(), adopt = WaffleHost.folderAdopt;
+            const before = h.undoSteps().history.length;
+            let refused, preserved;
+            WaffleHost.folderAdopt = async request => {
+              await Promise.resolve();
+              refused = h.edit(() => { doc.name = "Lost"; }, undefined, [{doc, items: [], fields: ["name"]}]) === false;
+              h.act("undo");
+              preserved = before > 0 && h.undoSteps().history.length === before && !h.isDirty() && h.doc().name === "Late edit";
+              if (!success) throw Error("Native refusal");
+              return adopt(request);
+            };
+            const opened = await h.openFiles(await WaffleHost.open());
+            WaffleHost.folderAdopt = adopt;
+            const changed = h.folderProject() !== old, target = h.doc();
+            const editable = h.edit(() => { target.name = "After open"; }, undefined, [{doc:target, items:[], fields:["name"]}]);
+            return {opened, changed, refused, preserved, editable};
+          }, success);
+          assert.deepEqual(result, {opened:success, changed:success, refused:true, preserved:true, editable:true});
+          if (!success) {
+            await page.getByRole("button", {name:"Done", exact:true}).click();
+            await page.evaluate(() => WaffleNavHost.act("undo"));
+            await save(page);
+          }
+        }
+        assert.ok(!stored(source).documents.includes("Late edit"));
+      } finally { await s.close(); }
+    });
     await check("New project, first Save, Save As, Rename Document", async () => {
       const s = await host.session();
       try {

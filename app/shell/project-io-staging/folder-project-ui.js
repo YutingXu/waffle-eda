@@ -185,38 +185,41 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (separate) project.name += " (Recovered copy)";
   }
   // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
-  // frozen copy is gone is left out with a note (revisions.js recover).
-  function recoverRevisions(host,project,saved) {
-    const R = globalThis.WaffleRevisions;
-    if (!R || !project.revisions && !saved.length) return;
-    const left = R.recover(project,saved);
+  // frozen copy is gone is left out with a note (revision-store.js recover).
+  function recoverRevisions(R,host,project,saved,copy) {
+    if (!project.revisions && !saved.length) return;
+    const left = R.recover(project,saved,copy);
     if (left.length) host.info?.("Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
       " frozen copy is no longer in the folder or the draft. The other changes are recovered.");
   }
   async function restoreDraft(ctx,{bundle,separate,session,copy}) {
     if (ctx.session() !== session) return false;
     const host = ctx.host();
+    const current = WaffleProjectSession.capture(host,{revision:true});
+    const needsRevisions = (separate ? copy.project : session.project).revisions || bundle.header.settings?.value?.revisions;
+    const R = needsRevisions && (globalThis.WaffleRevisionStore || await WaffleLazy.need("WaffleRevisionStore"));
+    if (ctx.session() !== session) return false;
     if (!separate) {
-      if (session.project.revisions || bundle.header.settings?.value?.revisions) await session.revisionStore();
-      if (ctx.session() !== session) return false;
-      atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
+      if (needsRevisions) await session.revisionStore();
+      if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
+      return atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
-        recoverRevisions(host,session.project,session.savedRevisions?.() ?? []);
-      }),"Restore private draft",host.touchedAll));
-      return true;
+        recoverRevisions(R,host,session.project,session.savedRevisions?.() ?? []);
+      }),"Restore private draft",host.touchedAll)) !== false;
     }
     // The folder remains the source of the saved version. This copy has no file target until its
     // owner selects one. Preserve verified originals for its ordinary Save As path.
     const {project,binary,savedRevisions} = copy;
+    const disk = project.revision;
     installDraft(project,bundle,true);
-    recoverRevisions(host,project,savedRevisions ?? []);
+    recoverRevisions(R,host,project,savedRevisions ?? [],{disk,workingId:bundle.header.workingId});
     for (const doc of project.documents) for (const item of doc.items || []) if (item.kind === "image" && item.asset) {
       const data = binary.get("assets/"+item.asset.sha256);
       if (data) item.src = "data:"+item.asset.mediaType+";base64,"+data;
     }
     recoveryFiles.set(project,binary);
     if (!await host.replaceProject(project,{copy:true,current:() => ctx.session() === session})) return false;
-    host.markUnsaved();
+    if (host.project() === project) host.markUnsaved();
     return null;
   }
   // When a draft was recorded: "today at 9:30 AM", or "on Dec 17, 2026 at 9:30 AM".
@@ -245,7 +248,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
   }
   // A folder open is one leave-project transaction (shell/project-io-staging/leave-project.js): asked first, asked again before the
-  // host adopts the folder and once more before the editor does, committed with the adoption. fromSave: a Save
+  // host and editor adopt the folder together, committed with the adoption. fromSave: a Save
   // reopening its own project from the folder it just wrote, the same project ("save-reopen"), so nobody is asked.
   async function open(folder, ctx, options = {}) {
     const H = folder.host || globalThis.WaffleHost;
@@ -282,7 +285,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
     const U = globalThis.WaffleUndoStore;
-    let session, off, subscribed, outcome = "failed";
+    let session, fileSession, off, subscribed, outcome = "failed";
     function install({result,old,list,at,project,batch}) {
       const owner = old || result.owner, mutate = () => {
         if (old) updateInPlace(old, result.owner); else list.splice(at,0,owner);
@@ -306,6 +309,8 @@ globalThis.WaffleFolderProjectUI = (() => {
         return false;
       }
       session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,prepareOwner,signal,
+        holding:() => ctx.session() === session && globalThis.WaffleLeaveProject.holding(ctx.host(),{reason:"activate",settled:true}),
+        pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),
         installDefinitions(project,apply,ids) {
           if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
@@ -320,7 +325,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           if (next) ctx.host().selectDocument(next.id);
         },
         ignoredStores:async () => (await WaffleLazy.need("WaffleImportSidecars")).ignoreText,
-        prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),...options})});
+        prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),fileSession,...options})});
       if (expectedProjectId && session.project.id !== expectedProjectId) throw Error("The selected project does not match this link.");
       if (session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord) await WaffleLazy.need("WaffleDesignQueryRecord");
       await globalThis.WaffleLazy?.need?.(globalThis.WaffleLazy.validatorsFor(session.project));
@@ -337,17 +342,41 @@ globalThis.WaffleFolderProjectUI = (() => {
         await H.folderClose?.({grant:folder.grant});
         return false;
       }
-      // The native adopt moves the host to the new folder and cannot be undone, so the leave's last prompt is
-      // above it; only a programmatic stop is checked across its round trip.
-      if (!leave.current() || current && !current()) {
+      // macOS and Linux retire the previous grant during folderAdopt. Hold the
+      // approved state only for the handoff, never while reading or prompting.
+      let checkRecovery;
+      const previous = ctx.session();
+      const ready = leave.current() && (!current || current());
+      const release = ready && H === globalThis.WaffleHost ? editor.beginFolderAdoption?.(leave) : undefined;
+      if (!ready || release === null) {
         outcome = "cancelled";
         throw Error(t("import_save.folder.changed_before_open"));
       }
-      if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
-      if (!leave.current() || current && !current()) {
-        outcome = "cancelled";
-        throw Error(t("import_save.folder.changed_before_open"));
+      try {
+        if (release) previous?.setParked?.(true);
+        const unchanged = WaffleProjectSession.capture(editor, {revision:true});
+        if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
+        // After native adoption cancellation cannot restore the previous grant.
+        if (!unchanged() || !leave.current() || !release && current && !current()) {
+          outcome = "cancelled";
+          throw Error(t("import_save.folder.changed_before_open"));
+        }
+        checkRecovery = publish(editor);
+      } finally {
+        release?.();
+        if (release && previous && previous === ctx.session()) previous.setParked?.(false);
       }
+      finishOpening(checkRecovery);
+      outcome = "completed";
+      return true;
+    } catch (error) {
+      if (signal?.aborted || error?.name === "AbortError" || error?.code === "cancelled" || error?.code === "stale_target") outcome = "cancelled";
+      off?.(); subscribed?.();
+      await session?.close();
+      throw error;
+    } finally { timing?.end(outcome); }
+
+    function publish(editor) {
       off = U.onAuthored((records, dir, project, action, restored) => {
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
         const changes = ownerChanges(records, dir, project);
@@ -369,8 +398,6 @@ globalThis.WaffleFolderProjectUI = (() => {
         // The project's fields read from disk may name another working revision: the status chip follows.
         if (event === "loaded" && detail.kind === "project") globalThis.WaffleRevisionsUI?.sync?.(true);
         if (event === "diagnostic") ctx.info(detail.message);
-        // Another window opened another draft and this window followed it (folder-project.js followSwitch): Undo does
-        // not cross into the draft it had open, whose edits, if any, are a parked draft now.
         // Another window's open draft followed here: what happened and where this window's work went.
         if (event === "revision-switched") { globalThis.WaffleRevisionsUI?.sync?.(true); ctx.info(detail.message); }
         // A follow keeps what was typed into a field and not committed yet: the field commits it first.
@@ -409,7 +436,13 @@ globalThis.WaffleFolderProjectUI = (() => {
         checkRecovery();
       };
       ctx.adopt(session, () => { off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
+      if (session.dirty) ctx.dirty(true);
+      fileSession = editor.fileSession();
       leave.commit();
+      return checkRecovery;
+    }
+
+    function finishOpening(checkRecovery) {
       timing?.ready();
       // A folder opened by Finder can be occluded from its first frame. WebKit suppresses rAF
       // there. Its explicit Open still needs a single recovery check before the user edits it.
@@ -421,7 +454,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (ctx.session()!==session || !session.hasImportIndexes() || globalThis.WaffleImportReports?.capture()?.loadedRetained) return Promise.resolve();
         return reports ||= (async () => {
           const refs = session.importIndexes();
-          const host = ctx.host(), fileSession = host.fileSession();
+          const host = ctx.host();
           const archive = await WaffleLazy.need("WaffleProjectArchiveUI");
           const lease = await session.readLease({purpose:"import reports"});
           try { await archive.restoreSidecars({host,session:fileSession,refs,lease}); }
@@ -433,17 +466,10 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (session.hasImportIndexes()) (async () => {
         const archive = await WaffleLazy.need("WaffleProjectArchiveUI");
         const lease = await session.readLease({purpose:"import records"});
-        try { await archive.checkSidecars({host:ctx.host(),refs:session.importIndexes(),lease}); }
+        try { if (ctx.session() === session) await archive.checkSidecars({host:ctx.host(),refs:session.importIndexes(),lease}); }
         finally { await lease.release(); }
       })().catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
-      outcome = "completed";
-      return true;
-    } catch (error) {
-      if (signal?.aborted || error?.name === "AbortError" || error?.code === "cancelled" || error?.code === "stale_target") outcome = "cancelled";
-      off?.(); subscribed?.();
-      await session?.close();
-      throw error;
-    } finally { timing?.end(outcome); }
+    }
   }
   function present(session, id) {
     if (!session || session.activeId !== id || session.hasPresented(id)) return;
@@ -536,7 +562,8 @@ globalThis.WaffleFolderProjectUI = (() => {
       while (ctx.session() === session) {
         let prompt, batch = [];
         if (q.edited.size) {
-          prompt = () => askRemoved(session,ctx,[...q.edited.values()]);
+          const rows = [...q.edited.values()];
+          prompt = () => askRemoved(session,ctx,rows);
           q.edited.clear();
         } else {
           const live = session.conflicts;
@@ -556,14 +583,19 @@ globalThis.WaffleFolderProjectUI = (() => {
   const named = names => names.length === 1 ? names[0] : names.slice(0,-1).join(", ") + " and " + names.at(-1);
   // Removed from the project outside Waffle with unsaved edits here: kept (written back on the next save) or discarded.
   async function askRemoved(session, ctx, rows) {
+    const current = () => ctx.session() === session;
+    rows = rows.map(session.reviewRemoved).filter(Boolean);
+    if (!rows.length) return;
     const one = rows.length === 1, names = named(rows.map(row => row.name));
     const message = names + (one ? " was removed from the project outside Waffle and has unsaved changes here. Keep it in the project to write it back on the next save, or discard it." :
       " were removed from the project outside Waffle and have unsaved changes here. Keep them in the project to write them back on the next save, or discard them.");
     const choice = await confirm(message, one ? "Document removed" : "Documents removed", [
       {label:"Keep in Project", value:"keep", primary:true, focus:true},
       {label:one ? "Discard Document" : "Discard Documents", value:"discard", variant:"danger", default:false}], {cancel:false});
-    if (choice !== "discard" || ctx.session() !== session) return;
-    const discarded = await session.discardRemoved(rows.map(row => row.id));
+    if (choice !== "discard" || !current()) return;
+    const discarded = await session.discardRemoved(rows,current);
+    if (!current()) return;
+    if (discarded === null) return askRemoved(session,ctx,rows);
     if (discarded) ctx.info(discarded === 1 ? "Discarded 1 document." : "Discarded " + discarded + " documents.");
   }
   // Still listed, file gone: one prompt for all of them. Restore writes back each saved copy; Locate takes a
@@ -580,7 +612,9 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (choice === "locate") {
       const [detail] = batch, file = await globalThis.WaffleHost?.pickFile?.([detail.path.match(/\.[^.]+$/)?.[0]]);
       if (!file) return;
-      await session.restoreMissing(detail.id,new Uint8Array(await file.arrayBuffer()));
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (session.conflicts.get(detail.id) !== detail) return;
+      await session.restoreMissing(detail.id,bytes);
       restored = 1;
     } else for (const detail of saved) if (session.conflicts.get(detail.id) === detail) {
       await session.restoreMissing(detail.id);
@@ -589,9 +623,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (restored && session === ctx.session()) ctx.info(restored === 1 ? "Document restored." : restored + " documents restored.");
   }
   async function askChanged(session, ctx, detail) {
-    const choice = await confirm(detail.message, "Document changed on disk", [
-      {label:"Keep my changes", value:"keep"}, {label:"Use disk version", value:"disk"}, {label:"Merge", value:"merge", role:"primary"}]);
-    if (choice && ctx.session() === session) await session.resolveConflict(detail.id, choice);
+    const settings = detail.id === session.project.id;
+    const actions = [{label:"Keep my changes", value:"keep"}, {label:"Use disk version", value:"disk"}];
+    if (!settings) actions.push({label:"Merge", value:"merge", role:"primary"});
+    const choice = await confirm(detail.message, settings ? "Project settings changed on disk" : "Document changed on disk", actions);
+    if (choice && ctx.session() === session && session.conflicts.get(detail.id) === detail) await session.resolveConflict(detail.id, choice);
     if (ctx.session() === session) ctx.dirty(session.dirty);
     else ctx.syncEntryDirty?.(session);
   }
@@ -665,8 +701,7 @@ globalThis.WaffleFolderProjectUI = (() => {
   }
   async function downloadSaved(session,ctx) {
     const archive=await WaffleLazy.need("WaffleProjectArchiveUI");
-    if(ctx.session()!==session)return false;
-    return archive.save({host:ctx.host(),current:true});
+    return archive.save({host:ctx.host(),current:session});
   }
   async function save(session, ctx, {all = false, only, download = true} = {}) {
     if (session.standalone) {
@@ -685,16 +720,23 @@ globalThis.WaffleFolderProjectUI = (() => {
     try {
       let result = await session.save({documentId:ctx.current(), all, only, started, editorMs});
       if (result.needsSaveAll) {
+        if (ctx.session() !== session) return false;
         const go = await confirm("This change depends on edits in other project files.", "Save changes in the other project files?",
           [{label:"Save all", value:true, role:"primary"}]);
+        if (ctx.session() !== session) return false;
         if (!go) { ctx.info("Save cancelled."); return false; }
         result = await session.save({all:true});
       }
-      ctx.info(result.clean ? "No unsaved changes in this document" : session.dirty ? "Saved · other changes remain" : "Saved");
       if (!result.clean) session.noteSaveStatus();
-      if (result.saved && session.temporary && download) return await downloadSaved(session,ctx);
+      if (result.saved && session.temporary) {
+        if (download) return await downloadSaved(session,ctx);
+        if (ctx.session() === session) ctx.info(session.dirty
+          ? "Saved in memory only. Download a ZIP to keep your changes." : "No unsaved changes in this document");
+        return true;
+      }
+      if (ctx.session() === session) ctx.info(result.clean ? "No unsaved changes in this document" : session.dirty ? "Saved · other changes remain" : "Saved");
       return result.saved;
-    } catch (error) { ctx.info(label(error)); return false; }
+    } catch (error) { if (ctx.session() === session) ctx.info(label(error)); return false; }
   }
   // report: the status line, for the wait and for a refusal.
   function workflow(session, action, run, report) {
@@ -761,7 +803,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           if (firstSave && host.revision() !== projection) continue;
           const retained = entries?.map(row => row.scopeId === entry?.scopeId ? {...row,
             report:{...row.report,notes:[...(row.report.notes || []),...(converted.modelDiagnostics || []).map(item => item.message || String(item))]}} : row);
-          const extras = await archive.sidecarPlan({host,entries:retained,read:() => null,signal});
+          const extras = await archive.sidecarPlan({host,fileSession:session,entries:retained,read:() => null,signal});
           prepared = await worker.run("conversionPlan",{importIndexes:extras.refs,extraMembers:extras.members,extras:extras.plan});
           // Keep the latest completed derived copper without treating a background fill as an edit.
           if (!firstSave || host.revision() === projection) break;
@@ -791,7 +833,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           ctx.info(t("import_save.folder.saved_snapshot"));
           return !firstSave;
         }
-        if (!await open(folder,ctx,{current:firstSave ? same : undefined,fromSave:true})) return false;
+        if (!await open(folder,ctx,{current:same,fromSave:true})) return false;
         ctx.info(t("import_save.folder.saved",{name:ctx.project().name}));
         return true;
       }
@@ -802,11 +844,13 @@ globalThis.WaffleFolderProjectUI = (() => {
       timing = null;
       if (!same()) {
         await H.folderClose?.({grant:target.grant});
-        ctx.info(t("import_save.folder.saved_snapshot"));
-        return !firstSave;
+        ctx.info(t(target.temporary ? "import_save.folder.changed_before_save" : "import_save.folder.saved_snapshot"));
+        return !firstSave && !target.temporary;
       }
-      const opened=await open(target,ctx,{current:firstSave ? same : undefined,fromSave:true});
-      return opened && target.temporary && download ? downloadSaved(ctx.session(),ctx) : opened;
+      const opened=await open(target,ctx,{current:same,fromSave:true});
+      if (!opened || !target.temporary || !download) return opened;
+      const saved = ctx.session();
+      return saved?.grant === target.grant && downloadSaved(saved,ctx);
     } catch (error) {
       if (!superseded && !signal?.aborted && error?.name !== "AbortError") outcome = "failed";
       if (target.grant) await H.folderClose?.({grant:target.grant});

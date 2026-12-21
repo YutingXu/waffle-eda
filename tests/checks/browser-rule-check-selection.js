@@ -47,9 +47,9 @@ async function run(browser) {
     const openRules = async (section) => {
       await page.evaluate(async sec => {
         if (sec) {
-          await WaffleLazy.need("WaffleRules");
+          await WaffleLazy.need("WaffleRulesEditor");
           const h = WaffleNavHost;
-          WaffleRules.open({project: h.project(), doc: h.doc(), defs: h.defs(), edit: h.edit, info: h.info, units: h.units?.(), section: sec});
+          WaffleRulesEditor.open({project: h.project(), doc: h.doc(), defs: h.defs(), edit: h.edit, info: h.info, units: h.units?.(), section: sec});
         } else {
           await WaffleNavHost.act("rules");
         }
@@ -160,6 +160,39 @@ async function run(browser) {
     assert.equal(await page.evaluate(() => "ruleCheckSelection" in WaffleNavHost.doc()), false,
       "Enable all deletes doc.ruleCheckSelection");
 
+    // A parallel change to check selection must not be overwritten by the open editor's copy.
+    const stale = await openRules("checks");
+    await stale.getByRole("checkbox", {name:"Width Online DRC", exact:true}).uncheck();
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      h.edit(() => {h.doc().ruleCheckSelection = {batch:["clearance"],online:[]};});
+    });
+    await stale.getByRole("button", {name:"Save", exact:true}).click();
+    await stale.getByText(/Reopen the Rules editor/).waitFor();
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), {batch:["clearance"], online:[]});
+    await stale.evaluate(d => d.close());
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+
+    // Refusing an edit must keep the draft open and retryable. A switch just after the edit
+    // returns must not dispatch the DRC command to the newly active board.
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      let current = true, attempts = 0;
+      WaffleRulesEditor.open({...WaffleProjectSession.command(h), section:"checks", isCurrent:() => current,
+        edit(...args) {
+          if (!attempts++) return false;
+          const ok = h.edit(...args);
+          current = false;
+          return ok;
+        }});
+    });
+    const draft = page.locator("dialog[open].rules-editor");
+    await draft.getByRole("checkbox", {name:"Width Online DRC", exact:true}).uncheck();
+    await draft.getByRole("button", {name:"Save", exact:true}).click();
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), undefined);
+    await draft.getByRole("button", {name:"Save and run DRC"}).click();
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), {batch:[], online:["width"]});
+    assert.equal(await draft.count(), 1, "the superseded command stopped before closing and running DRC");
     assert.deepEqual(errors, [], "no uncaught page errors");
     console.log("PASS browser-rule-check-selection: Check Selection UI, inline type toggles, rule notice, online vs batch DRC, Undo, Enable all");
   } finally {

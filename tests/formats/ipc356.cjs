@@ -777,11 +777,12 @@ function assertStrict80(text) {
     globalThis.WaffleTranslatorClient = undefined;
     globalThis.WaffleLazy = undefined;
     try {
+      let active = project, selected = doc, revision = 1;
       I.attach({
         registerAction(name, fn) { if (name === "export-ipc356") registeredAction = fn; },
-        project: () => project,
-        doc: () => doc,
-        revision: () => 1,
+        project: () => active,
+        doc: () => selected,
+        revision: () => revision,
         exportFile: async (name) => { exportedName = name; return true; },
         info: msg => { infoMsg = msg; }
       });
@@ -789,6 +790,21 @@ function assertStrict80(text) {
       await registeredAction();
       assert.ok(exportedName && exportedName.endsWith(".d356"));
       assert.match(infoMsg, /warning.*clamped to 9999/, "exportAction info message surfaces warnings");
+
+      let finish;
+      globalThis.WaffleTranslatorClient = {export: () => new Promise(resolve => { finish = resolve; })};
+      for (const change of ["none", "document", "revision", "same IDs"]) {
+        active = project;
+        selected = doc;
+        exportedName = null;
+        const pending = registeredAction();
+        if (change === "document") selected = {...doc, id:"second-board"};
+        if (change === "revision") revision++;
+        if (change === "same IDs") { active = A.clone(project); selected = active.documents.find(d => d.id === doc.id); }
+        finish({files:[{name:"first.d356", text:"netlist"}], details:{stats:{records:1, nets:1}}});
+        await pending;
+        assert.equal(exportedName, change === "none" ? "first.d356" : null, change);
+      }
     } finally {
       globalThis.WaffleTranslatorClient = savedClient;
       globalThis.WaffleLazy = savedLazy;

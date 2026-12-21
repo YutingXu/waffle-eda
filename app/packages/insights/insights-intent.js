@@ -390,7 +390,8 @@ globalThis.WaffleInsightsIntent = (() => {
     return {label, command:{type:"declare", groups}, open(host) {
       const run = () => host.edit(() => groups.length === 1 ? X().accept(host.project(), groups[0]) : X().acceptAll(host.project(), groups), label, [{fields: ["signals"]}]);
       if (G.WaffleSignals) return run();
-      return G.WaffleLazy?.need?.("WaffleSignals").then(run, e => host.info?.(e.message));
+      const current = G.WaffleProjectSession.capture(host, {document:true, revision:true});
+      return G.WaffleLazy?.need?.("WaffleSignals").then(() => current() && run(), e => { if (current()) host.info?.(e.message); });
     }};
   }
   function restoreFix({label, command}) {

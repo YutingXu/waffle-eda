@@ -54,18 +54,19 @@ globalThis.WaffleTabDrop={install(E){
     },true);
     host.addEventListener("dragleave",e=>{if(!ours(e))return;const b=rects?.host;if(!b||e.clientX<b.left||e.clientY<b.top||e.clientX>=b.right||e.clientY>=b.bottom)forget();});
     document.addEventListener("dragend",forget,true);
-    async function dropView(id,z){
+    async function dropView(id,z,current){
       const views=globalThis.WaffleDocViews;
       if(!views?.isOpen(id))return;
       if(z.side!=="center"){
         const orientation=z.side==="top"||z.side==="bottom"?"down":"right";
         await openSplit(orientation,panes[1]?null:E.current(),{focus:false});
       }
-      views.move(id,z.k);
+      if(current()&&views.isOpen(id))views.move(id,z.k);
     }
-    function dropTab(id,z,from){
-      if(!docById(id))return;
-      const T=globalThis.WaffleSplitTabs,name=docById(id).name;
+    function dropTab(id,z,from,current){
+      const target=docById(id);
+      if(!target)return;
+      const T=globalThis.WaffleSplitTabs,name=target.name;
       if(z.side==="center"){
         if(panes[1]&&T)T.moveTab(from,z.k,id);else{activatePane(panes[z.k]||E.activePane());selectDocument(id);E.canvas().focus();}
         return;
@@ -83,8 +84,8 @@ globalThis.WaffleTabDrop={install(E){
       if(z.k)return openSplit(orientation,id);
       // Left or top: the dragged document takes the first pane, and the one shown moves to the second.
       const keep=E.current();
-      return Promise.resolve(openSplit(orientation,keep,{focus:false})).then(()=>{if(!panes[1])return;activatePane(panes[0]);return selectDocument(id);})
-        .then(()=>{E.canvas().focus();info("Split "+z.side+" · "+name);},e=>info(e.message));
+      return Promise.resolve(openSplit(orientation,keep,{focus:false})).then(()=>{if(!current()||!panes[1])return;activatePane(panes[0]);return selectDocument(id);})
+        .then(()=>{if(E.current()===id&&docById(id)===target){E.canvas().focus();info("Split "+z.side+" · "+name);}},e=>info(e.message));
     }
     host.addEventListener("drop",e=>{
       if(!ours(e))return;
@@ -93,7 +94,12 @@ globalThis.WaffleTabDrop={install(E){
       e.preventDefault();e.stopPropagation();
       const id=e.dataTransfer.getData(mime),raw=e.dataTransfer.getData(paneMime),from=raw===""?null:+raw;
       const view=e.dataTransfer.getData(viewMime);
-      if(z&&view)setTimeout(()=>dropView(view,z).catch(e=>info(e.message)),0);
-      else if(z&&docById(id))setTimeout(()=>dropTab(id,z,from),0);
+      if(!z||!view&&!docById(id))return;
+      const current=WaffleProjectSession.capture(WaffleNavHost,{document:true});
+      setTimeout(()=>{
+        if(!current())return;
+        if(view)dropView(view,z,current).catch(e=>info(e.message));
+        else dropTab(id,z,from,current);
+      },0);
     },true);
 }};

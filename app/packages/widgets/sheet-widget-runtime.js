@@ -264,18 +264,19 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
         if (T) w=T.upgrade(w);
         return {kind:"widget",title,scene:W.view(ctx.host.project(),ctx.host.doc(),w,{defs:ctx.host.defs(),revision:ctx.host.revision()})};
       },run:async r=>{
-        const c=r.context,h=c.host,d=h.doc(),project=h.project();
+        const c=r.context,h=c.host,d=h.doc(),held=G.WaffleProjectSession.capture(h,{document:true});
         const directTable=type==="table" && G.WafflePrefs?.get("butter.tables")===true;
         const [ext,T]=await Promise.all([
           type.startsWith("ext.")?optional("WaffleExtensionWidgets"):null,
           directTable?optional("WaffleTableData"):null
         ]);
-        if (h.project()!==project || h.doc()!==d || d.id!==c.docId || d.kind!=="schematic" || c.surface || r.signal?.aborted)
+        if (!held() || d.id!==c.docId || d.kind!=="schematic" || c.surface || r.signal?.aborted)
           throw Error("The sheet changed. Open the palette again.");
         const at=h.snapAt?.(c.point) || c.point;
         let i=ext?ext.make(type,at):W.make(type,at,{argument:r.argument || "",part:partIn(c)});
         if (T) i=T.upgrade(i);
-        h.edit(()=>d.items.push(i),"Place "+title,[i]);h.setTool("select");h.select([i.id]);h.canvas()?.focus();return i;
+        if(h.edit(()=>d.items.push(i),"Place "+title,[i]) === false)return null;
+        h.setTool("select");h.select([i.id]);h.canvas()?.focus();return i;
       }};
     });
   }
@@ -325,13 +326,8 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
         }
       }
       const target=picked || first || (r.link?.docId && r.link?.itemId ? {kind:"item",docId:r.link.docId,itemId:r.link.itemId} : null);
-      if (target) {
-        if (M) M.jump(h,target);
-        else if (target.docId && target.itemId) {
-          if (h.currentId?.()!==target.docId) h.selectDocument?.(target.docId);
-          h.select?.([target.itemId]);
-          optional("WaffleMentions").then(m=>m?.jump?.(h,target));
-        }
+      if (target && M) {
+        M.jump(h,target);
         return true;
       }
       return false;
@@ -370,7 +366,13 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
     document.addEventListener("keydown",e=>{
       if (e.key!=="Enter" || e.target.tagName!=="CANVAS" || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
       const h=G.WaffleNavHost,ids=h?.selection?.(),item=ids?.length===1 && h.doc().items.find(i=>i.id===ids[0]);
-      if(W.isWidget(item)) {e.preventDefault();optional("WaffleSheetWidgetEditor").then(ui=>ui?.open(item.id));}
+      if(W.isWidget(item)) {
+        e.preventDefault();
+        const here=G.WaffleProjectSession.capture(h,{document:true});
+        optional("WaffleSheetWidgetEditor").then(ui=>{
+          if(here() && h.doc().items.includes(item))ui?.open(item.id,h);
+        });
+      }
     },true);
   }
   return Object.freeze({prepare,preparedView,interact,sweep,paint,theme,invalidate,entries});

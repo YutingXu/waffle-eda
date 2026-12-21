@@ -1339,19 +1339,6 @@ globalThis.WaffleCollision3D = (() => {
     return null;
   }
 
-  // Keep a session-attached live enclosure synchronized with doc.mcad.enclosure after Undo/Redo.
-  function syncLiveEnclosure(doc, live) {
-    const stored = doc?.mcad?.enclosure;
-    if (!stored || !live?.raw?.length || !globalThis.WaffleMCADStep?.place) return;
-    if (stored.digest && live.digest && stored.digest !== live.digest) return;
-    const off = Array.isArray(stored.offset) ? stored.offset.map(v => +v || 0) : [0, 0, 0];
-    const rz = Number.isFinite(+stored.rz) ? +stored.rz : 0;
-    const lOff = live.offset || [0, 0, 0], lRz = live.rz || 0;
-    if (lOff[0] !== off[0] || lOff[1] !== off[1] || lOff[2] !== off[2] || lRz !== rz) {
-      globalThis.WaffleMCADStep.place(live, {offset: off, rz});
-    }
-  }
-
   // Resolve an enclosure from opts.enclosure, WaffleMCADStep.current(doc), or doc.mcad.enclosure.text.
   function resolveEnclosure(doc, opts = {}) {
     if (opts.enclosure === false) return {enc: null, missing: null};
@@ -1372,7 +1359,6 @@ globalThis.WaffleCollision3D = (() => {
     }
     const live = globalThis.WaffleMCADStep?.current?.(doc);
     if (live?.tris?.length) {
-      syncLiveEnclosure(doc, live);
       enclosureBVH(live);
       return {enc: live, missing: null};
     }

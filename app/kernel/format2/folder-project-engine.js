@@ -78,8 +78,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
   function create(codec = globalThis.WaffleFormat2, model = globalThis.WaffleFormat2Model,
     upgrades = globalThis.WaffleFormat2Upgrades?.current) {
     const saved = new Map(), drafts = new Map(), external = new Map(), grantedAssets = new Map();
-    const tableAssetIndexes = new WeakMap();
-    let manifest, members, project, conversion, seq = 0;
+    const tableAssetIndexes = new WeakMap(), pendingReads = new Map();
+    let manifest, members, follow, conversion, seq = 0;
     const itemAssets = item => item ? (model.ownerDependencies?.(item,{purpose:"save"}) || references(item,members).assets) : [];
     function countTableAsset(index, table, ref, delta) {
       const key=tableAssetKey(table,ref), metadata=assetMetadata(ref);
@@ -125,28 +125,28 @@ globalThis.WaffleFolderProjectEngine = (() => {
       }
       return {before,changes};
     }
-    function applyManifest(record, install = true, item = parsedMember(record, codec, model, {kind: "project"})) {
+    function applyManifest(record, install = true, item = parsedMember(record, codec, model, {kind: "project"}), stage = false) {
       const projection = model.manifest(item.file);
       if (projection.releases?.length) projection.project.releaseDescriptors = model.releaseDescriptors(projection.releases);
       const indexed = projection.members.map(r => r.name ? r : {...r,name:stem(r.path)});
       if (install) {
-        members = new Map();
-        for (const ref of indexed) members.set(ref.id,ref);
-        project = projection.project; manifest = item;
+        const index = new Map(indexed.map(ref => [ref.id,ref]));
+        if (stage) follow = {members:index, manifest:item, saved:new Map()};
+        else { members = index; manifest = item; }
       }
       return {project:projection.project,members:indexed,entry:projection.entryDocument,revisionPacks:projection.revisionPacks,revisionPacksOf:projection.revisionPacksOf,
         newer: !!item.file.newer, readOnly: !!(item.file.readOnly || projection.readOnly),
         unsupportedFeatures:item.file.unsupportedFeatures ?? [], formatDiagnostic:codec.unsupportedMessage?.(item.file),
         manifestPath: item.path, sha256: item.sha256};
     }
-    function projected(ref, item, file = item.upgrade ?? item.file) {
+    function projected(ref, item, file = item.upgrade ?? item.file, index = members) {
       const kind = ref.kind;
       const {owner, dependencies} = kind === "library" ? {owner: model.library(file)} :
         kind === "block" ? {owner: model.block(file)} : model.documentWithDependencies(file, {name:ref.name});
       if (dependencies && file.header.requires?.includes(codec.tableFeature)) tableAssetIndex(file,dependencies.assets);
       // A merged in-memory document can introduce links that were absent in the disk record.
       const deps = dependencies && file === item.file && item.noOwnerLinks ?
-        {definitions: [], documents: [], assets: []} : references(owner, members);
+        {definitions: [], documents: [], assets: []} : references(owner, index);
       if (dependencies) {
         deps.definitions = dependencies.libraries;
         for (const asset of dependencies.assets)
@@ -156,19 +156,29 @@ globalThis.WaffleFolderProjectEngine = (() => {
         readOnly: !!file.readOnly, unsupportedFeatures:file.unsupportedFeatures ?? [],
         formatDiagnostic:codec.unsupportedMessage?.(file), upgradePending:!!item.upgrade};
     }
-    function projectSavedOwner(ref, item) {
+    function projectSavedOwner(ref, item, index) {
       if (isDoc(ref.kind) && !item.file.readOnly && !item.file.retainsSyntax &&
           upgrades?.pending(item.file.header.formatVersion)) {
         const {header, records} = upgrades.project(item.file.header, item.file.records());
         item.upgrade = codec.create(header, records, model.readOptions(ref.kind, ref.id));
       }
-      return projected(ref, item);
+      return projected(ref, item, undefined, index);
     }
-    function readOwner(record, ref, install = true) {
+    // Both a new read and an accepted conflict advance the saved cursor only
+    // when finishRead confirms the editor installed that exact member.
+    function stageRead(token, id, item) {
+      if (!token) throw Error("The folder read is no longer active.");
+      if (!pendingReads.has(token)) pendingReads.set(token, {items:new Map()});
+      pendingReads.get(token).items.set(id, item);
+    }
+    function readOwner(record, ref, {install = true, stage, readToken} = {}) {
       const item = parsedMember(record, codec, model, {kind:ref.kind, id:ref.id});
-      codec.checkMemberVersion(manifest.file, item.file);
-      const result = projectSavedOwner(ref, item);
-      if (install) saved.set(ref.id, item);
+      const target = stage ? follow : null;
+      codec.checkMemberVersion((target?.manifest ?? manifest).file, item.file);
+      const result = projectSavedOwner(ref, item, target?.members);
+      if (target) target.saved.set(ref.id, item);
+      else if (readToken) stageRead(readToken, ref.id, item);
+      else if (install) saved.set(ref.id, item);
       else external.set(ref.id, {ref,item});
       return result;
     }
@@ -188,14 +198,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
         if (choice === "merge" && conflicts.length) return {conflicts};
         file = codec.applyDelta(item.file, patch).file;
       }
-      const result = projected(ref, item, file);
-      return result;
+      return projected(ref, item, file);
     }
-    function acceptExternal(id) {
+    function acceptExternal({id, readToken, sha256}) {
       const next = external.get(id);
-      if (!next) return false;
-      saved.set(id,next.item);
-      return external.delete(id);
+      if (next?.item.sha256 !== sha256) throw Error("Read the changed file again.");
+      stageRead(readToken, id, next.item);
+      return true;
     }
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
@@ -609,12 +618,62 @@ globalThis.WaffleFolderProjectEngine = (() => {
     async function run({op, ...m}) {
       switch (op) {
         case "manifest": {
-          const root = applyManifest(m.record, m.install !== false);
-          // removed: of the fields a reader holds (held), those the manifest stores but no longer carries.
-          return m.held ? {...root, removed: m.held.filter(key => model.manifestField(key) && !Object.hasOwn(root.project, key))} : root;
+          const root = applyManifest(m.record, m.install !== false, undefined, m.stage);
+          if (m.held) root.removed = m.held.filter(key => model.manifestField(key) && !Object.hasOwn(root.project, key));
+          if (m.stage && m.local) root.edits = model.manifestChanges(manifest.file, m.local, root.project);
+          return root;
         }
-        case "owner": return readOwner(m.record, m.ref, m.install !== false);
-        case "owners": return m.records.map((record,i) => readOwner(record,m.refs[i]));
+        // Compare against the saved or incoming design only when every member is available.
+        // Unread members must never make an outgoing snapshot look redundant.
+        case "followDesign": {
+          const source = m.previous ? {manifest,members,saved} : follow;
+          const root = source.manifest, files = [{path:root.path, bytes:codec.serialize(model.designManifest(root.file))}];
+          for (const ref of source.members.values()) {
+            if (!isDoc(ref.kind) && !["library","block","opaque"].includes(ref.kind)) continue;
+            const item = source.saved.get(ref.id) || saved.get(ref.id);
+            if (!item || item.path !== ref.path) return null;
+            files.push({path:ref.path,bytes:physical(item.file)});
+          }
+          return {manifestPath:root.path,files};
+        }
+        case "endFollow":
+          if (m.accept) {
+            ({members, manifest} = follow);
+            for (const [id, item] of follow.saved) saved.set(id, item);
+            if (m.switched) external.clear();
+          }
+          follow = null;
+          return true;
+        case "owner": return readOwner(m.record, m.ref, m);
+        case "owners": return m.records.map((record,i) => readOwner(record,m.refs[i],m));
+        case "finishRead": {
+          const pending = pendingReads.get(m.readToken), ref = m.conflict;
+          // A disk review can go stale while this reply is in flight. Keep
+          // references to the previous cursors until the editor acknowledges it.
+          if (m.review) {
+            const previous = m.installed.map(id => [id,saved.get(id),external.get(id)]);
+            const old = ref && external.get(ref.id);
+            pending.rollback = () => {
+              if (ref && external.get(ref.id)?.item === pending.items.get(ref.id)) {
+                if (old) external.set(ref.id,old); else external.delete(ref.id);
+              }
+              for (const [id,base,prior] of previous) if (saved.get(id) === pending.items.get(id)) {
+                if (base) saved.set(id,base); else saved.delete(id);
+                if (prior) external.set(id,prior);
+              }
+            };
+          }
+          for (const id of m.installed) {
+            saved.set(id,pending.items.get(id));
+            external.delete(id);
+          }
+          if (ref) external.set(ref.id,{ref,item:pending.items.get(ref.id)});
+          return m.review || pendingReads.delete(m.readToken);
+        }
+        case "settleRead": {
+          if (!m.accept) pendingReads.get(m.readToken)?.rollback?.();
+          return pendingReads.delete(m.readToken);
+        }
         case "workspaceReferences": {
           const loaded = new Map(m.documents.map(row => [row.id,row]));
           return references(m.owner, {get:id => loaded.get(id) ?? members.get(id)}).documents;
@@ -632,7 +691,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           return {path:ref.path,expected:null,data:dataOf(bytes)};
         }
         case "resolveExternal": return resolveExternal(m);
-        case "acceptExternal": return acceptExternal(m.id);
+        case "acceptExternal": return acceptExternal(m);
+        case "dropExternal": return external.delete(m.id);
         // Members the manifest no longer lists: their saved cursors go, so a save writes one back as new.
         case "forget": for (const id of m.ids) { saved.delete(id); external.delete(id); } return true;
         case "asset": {
@@ -667,7 +727,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const missing = [...opaque].filter(([, bytes]) => !bytes).map(([path]) => path);
           if (missing.length) return {missing};
           for (const row of planned.membership) paths.set(row.id, row.path);
-          const physical = file => codec.serializePhysical?.(file) ?? codec.serialize(file);
           const files = [{path: manifest.path, bytes: codec.serialize(model.designManifest(draft.updates.get(manifest.file.header.id)?.file ?? manifest.file))}];
           // (A member this window has not read: m.unread {path: bytes} when the session has its bytes from elsewhere, a
           // revision's copy of it, else it says which it needs.)
@@ -706,7 +765,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
             if (grantedAssets.get(ref.sha256) && !sameAsset(grantedAssets.get(ref.sha256),ref)) assetConflict();
             grantedAssets.set(ref.sha256,ref);
           }
-          return {store, packs, failed};
+          return {store, packs, failed, assetPaths:model.revisionAssetPaths(m.revisions)};
         }
         case "readModel": {
           const ref = model.modelRef(m.modelRef);
@@ -768,7 +827,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "archiveSaved": return archiveSaved(m);
         case "copy": return copyPlan(m);
         case "convert": {
-          if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
           if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
           const repairedBefore = codec.textRepairs();
@@ -798,7 +856,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
             ...(m.extras || []).map(({path,expected,text,data}) => ({path,expected,data:data ?? dataOf(utf8.encode(text))})),
             ...rows.map(({path,bytes}) => ({path,expected:null,data:dataOf(bytes)}))
           ];
-          return {plan,projectId:root.header.id,version:codec.projectDigest(root,digests)};
+          return {plan,projectId:root.header.id,version:model.projectVersion(root,digests,conversion.files)};
         }
         default: throw Error("Unknown folder project worker action " + op + ".");
       }

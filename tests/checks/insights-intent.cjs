@@ -4,7 +4,7 @@
 // edit that clears the insight; the checks join the one check registry as schematic.hint.* / layout.hint.*.
 // Run: node tests/checks/insights-intent.cjs   (or scripts/test-jsc.sh insights-intent)
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-intent", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-intent", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, I = WaffleInsights, X = WaffleNetIntentIndex;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -239,3 +239,20 @@ test("cost: 2000 nets on one sheet, all intent checks, under 400 ms cold", () =>
   console.log("intent insights: 2000 nets, " + r.insights.length + " hints, " + ms + " ms");
 });
 console.log("insights-intent: " + passed + " tests passed");
+
+require("../support/async-suite.cjs")(async () => {
+  const signals = WaffleSignals, lazy = globalThis.WaffleLazy;
+  try {
+    for (const swap of [false, true]) {
+      const d = design([{def:"conn", ref:"J1", nets:["USB_DP", "USB_DM", "VBUS", "GND"]}]);
+      const hint = run(d, "nameSuggestion")[0];
+      let p = d.p, edits = 0;
+      globalThis.WaffleSignals = undefined;
+      globalThis.WaffleLazy = {need: async () => { globalThis.WaffleSignals = signals; }};
+      const pending = hint.fix.open({project: () => p, doc: () => p.documents[0], edit(fn) { edits++; fn(); }});
+      if (swap) p = A.clone(p);
+      await pending;
+      assert.equal(edits, swap ? 0 : 1, "only the project showing the original suggestion can declare it");
+    }
+  } finally { globalThis.WaffleSignals = signals; globalThis.WaffleLazy = lazy; }
+});

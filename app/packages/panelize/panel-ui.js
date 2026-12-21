@@ -20,7 +20,7 @@ globalThis.WafflePanelUI = (() => {
   const fmt = v => String(r4(v));
   const SVGNS = "http://www.w3.org/2000/svg";
   let H = null;                      // the navigation host (WaffleNavHost)
-  const state = {hover: null, drag: null, sel: null, tab: null, draft: null, G: null, Gsig: "", check: null, settle: null, raf: 0, inspector: null};
+  const state = {hover: null, drag: null, sel: null, tab: null, draft: null, G: null, layoutKey: null, check: null, settle: null, raf: 0, inspector: null};
 
   function ensureCss() {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="packages/panelize/panel.css"]')) return;
@@ -69,7 +69,7 @@ globalThis.WafflePanelUI = (() => {
 
   // ------------------------------------------------------------------ the live panel document
   const liveDoc = () => { const d = H?.doc?.(); return d?.kind === "panel" ? d : null; };
-  const docById = id => H?.project?.()?.documents.find(x => x.id === id) || null;
+  const docById = (id, host = H) => host.project().documents.find(x => x.id === id);
   function commit(id, fn, message) {
     let ok = true;
     try {
@@ -78,16 +78,20 @@ globalThis.WafflePanelUI = (() => {
         undefined, () => { const t = docById(id); return t ? [{doc: t, items: [], fields: ["panel"]}] : []; });
     } catch (e) { ok = false; H.info?.(e.message); }
     if (ok && message) H.info?.(message);
-    state.Gsig = "";
+    state.layoutKey = null;
     return ok;
   }
   // Layout of the live (or draft) panel, cached on the panel parameters and the project revision.
   function layoutOf(doc, panel) {
-    const p = H.project(), sig = (panel ? JSON.stringify(panel) : JSON.stringify(doc.panel)) + "|" + (H.revision?.() ?? "") + "|" + doc.id;
-    if (!panel && state.G && state.Gsig === sig) return state.G;
+    const project = H.project(), revision = H.revision?.(), key = state.layoutKey;
+    const params = !panel && JSON.stringify(doc.panel);
+    if (!panel && key?.project === project && key.doc === doc && key.revision === revision && key.params === params) return state.G;
     let G = null;
-    try { G = PN().layout(p, panel ? {...doc, panel} : doc, new Map((p.library || []).map(d => [d.id, d]))); } catch { G = null; }
-    if (!panel) { state.G = G; state.Gsig = sig; }
+    try { G = PN().layout(project, panel ? {...doc, panel} : doc); } catch { G = null; }
+    if (!panel) {
+      state.G = G;
+      state.layoutKey = G && revision != null ? {project, doc, revision, params} : null;
+    }
     return G;
   }
   // The panel check, kept for the panel parameters, the project revision (board, library and rule
@@ -371,49 +375,53 @@ globalThis.WafflePanelUI = (() => {
     if (globalThis.WaffleProjectWindowClient?.isMirror?.()) {
       return globalThis.WaffleShell?.openTool?.({
         id: "panelize",
+        isCurrent: WaffleProjectSession.command(host, {live: true}).isCurrent,
         title: "Panelize",
         scope: ["pcb", "panel"],
         requiresWriter: true,
         action: "panelize",
         // The Writer shows its own document: name the board or panel this window is on.
-        args: {...options, docId: host.doc()?.id},
+        args: {...options, docId: options.docId ?? host.doc()?.id},
         build: () => null,
       }) ?? null;
     }
     // The rail is built from the UI kit (lazy): the tool opens once it is there.
-    return WaffleLazy.need("WaffleUIKit").then(() => openPanel(host, options), e => host.info?.(e.message));
+    const current = WaffleProjectSession.capture(host, {document:true});
+    return WaffleLazy.need("WaffleUIKit").then(() => current() ? openPanel(host, options) : null, e => current() && host.info?.(e.message));
   }
   function openPanel(host, options) {
     ensureCss();
     const project = host.project();
-    let doc = host.doc();
-    // A request forwarded from a Mirror window names the board or panel that window shows; it
-    // takes the place of this window's own document.
-    const asked = options.docId ? project.documents.find(x => x.id === options.docId) : null;
-    if (asked?.kind === "panel" && asked.id !== doc.id && !options.create) { host.selectDocument(asked.id); doc = host.doc(); }
-    const from = asked?.kind === "pcb" || asked?.kind === "panel" ? asked : doc;
-    if (doc.kind !== "panel" && !options.create) {
-      const board = from.kind === "pcb" ? from : PN().panelBoards(project)[0];
-      const existing = board && project.documents.find(x => x.kind === "panel" && x.panel?.board === board.id);
-      if (existing) { host.selectDocument(existing.id); doc = host.doc(); }
+    // A detached window names its own document. Never substitute the writer's current tab.
+    const from = options.docId == null ? host.doc() : docById(options.docId, host);
+    if (!from || (options.docId != null && from.kind !== "panel" && from.kind !== "pcb")) {
+      host.info?.("The requested board or panel is unavailable.");
+      return null;
     }
-    if (doc.kind !== "panel" || options.create) {
-      const boards = PN().panelBoards(project);
-      const board = from.kind === "pcb" ? from : from.kind === "panel" ? boards.find(b => b.id === from.panel?.board) || boards[0] : boards[0];
+    let doc = from.kind === "panel" && !options.create ? from : null;
+    if (!doc) {
+      const board = from.kind === "pcb" ? from : from.kind === "panel" ?
+        PN().sourceBoards(project, from, {allowIncomplete:true})[0] : PN().panelBoards(project)[0];
       if (!board) { host.info("Add a board layout first, then panelize it."); return null; }
-      const created = PN().create(project, {board: board.id, preset: "mousebite-5mm-rails"});
-      created.panel = PN().applyPreset(created.panel, "mousebite-5mm-rails");
-      host.edit(() => { project.documents.push(created); }, undefined, [{doc: created, items: [], fields: true}]);
-      host.selectDocument(created.id);
-      doc = host.doc();
-      host.info("Panel " + created.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
+      if (!options.create) doc = project.documents.find(x => x.kind === "panel" &&
+        PN().sourceBoards(project, x, {allowIncomplete:true}).includes(board));
+      if (!doc) {
+        doc = PN().create(project, {board: board.id});
+        doc.panel = PN().applyPreset(doc.panel, "mousebite-5mm-rails");
+        if (host.edit(() => { project.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return null;
+        host.info("Panel " + doc.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
+      }
     }
-
+    if (host.doc() !== doc) host.selectDocument(doc.id);
+    if (host.doc() !== doc) return null;
+    // The tool re-reads its panel by ID and stays open while the boards it panelises are edited in their own tabs.
+    const current = WaffleProjectSession.command(host, {live: true}).isCurrent;
     let pid = doc.id;
     let closed = false, offs = [], reuseFn = null, refreshFn = null, winFn = () => globalThis.window;
 
     return globalThis.WaffleShell.openTool({
       id: "panelize",
+      isCurrent: current,
       title: "Panelize",
       scope: ["pcb", "panel"],
       requiresWriter: true,
@@ -427,6 +435,7 @@ globalThis.WafflePanelUI = (() => {
       className: "ui-split-dialog panel-dialog",
       args: {...options, docId: doc.id},
       build(sctx) {
+        if (!current()) return sctx.close();
         const tDoc = () => sctx.doc(), tWin = () => sctx.win();
         winFn = tWin;
         const K = globalThis.WaffleUIKit;
@@ -563,8 +572,13 @@ globalThis.WafflePanelUI = (() => {
           {label: "Panel drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { statusText.textContent = e.message; } }},
           {label: "Order notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { statusText.textContent = e.message; } }},
           {label: "3D model (STEP)…", run: async () => {
-            try { const L = globalThis.WaffleLazy; if (L && !globalThis.WaffleSTEP) await L.need("WaffleSTEP"); const r = PN().step(host.project(), cur(), {format: "step"}); await save(r.name, r.data); }
-            catch (e) { statusText.textContent = e.message; }
+            const target = cur(), unchanged = WaffleProjectSession.capture(host, {revision:true});
+            try {
+              if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
+              if (closed || !unchanged() || docById(pid) !== target) return;
+              const r = PN().step(host.project(), target, {format:"step"});
+              await save(r.name, r.data);
+            } catch (e) { statusText.textContent = e.message; }
           }}
         ]);
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : pel("div");
@@ -746,7 +760,11 @@ globalThis.WafflePanelUI = (() => {
     if (H && H !== host) return;
     H = host;
     host.addRenderer?.((d, info) => d?.kind === "panel" && info?.active ? {overlay: (c, env) => paint(c, d, env)} : null);
-    const resetPanel = () => { state.sel = null; state.tab = null; clearHover(); cancel(); };
+    const resetPanel = () => {
+      state.G = state.layoutKey = state.check = null;
+      state.sel = state.tab = null;
+      clearHover(); cancel();
+    };
     host.on?.("document", resetPanel);
     host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
     document.addEventListener("pointerdown", onDown, true);

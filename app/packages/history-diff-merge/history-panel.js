@@ -409,8 +409,13 @@ globalThis.WaffleHistoryPanel = (() => {
   function paragraph(text) { const body = el("div"); body.append(el("p", null, text)); return body; }
   // An alternate branch is a private whole-project state: leave the live session first, after asking.
   function openPrivately(tip, label) {
+    const project = host.project(), session = G.WaffleCollabLive?.session();
     return confirmDialog("Leave the live session?", "Opening " + label + " privately leaves the live session in this window. Others keep editing the shared project, and your copy stops receiving their changes.",
-      "Leave and open", () => { G.WaffleCollabLive?.leave(); host.historyGo(0, tip); });
+      "Leave and open", () => {
+        if (host.project() !== project || G.WaffleCollabLive?.session() !== session) return;
+        G.WaffleCollabLive?.leave();
+        host.historyGo(0, tip);
+      });
   }
   // Explicit checkpoints (Timeline, and the host's shared restore). They wait for an autosave in
   // flight, pin "before shared restore" for 14 days, and fail rather than record a different state.
@@ -422,8 +427,8 @@ globalThis.WaffleHistoryPanel = (() => {
     const changed = () => Error("The project changed. Review the current version and try again.");
     if (!ready()) throw changed();
     const meta = await A.save(reason, true, {label: LABELS[reason] || reason, ...(reason === "before-restore" && {keep: Date.now() + PINNED})});
-    if (meta && (!ready() || meta.reason !== reason)) { await A.remove?.([meta.id]); throw changed(); }
-    if (!ready()) throw changed();
+    if (meta && meta.reason !== reason) throw changed();
+    if (!ready()) { if (meta) await A.remove?.([meta.id]); throw changed(); }
     if (!meta) throw Error(/full|quota/i.test(A.stats?.().error || "") ? "Recovery storage is full. Free space in File › Recover… and try again." : A.stats?.().error || "Could not save a recovery checkpoint.");
     return meta;
   }

@@ -1,8 +1,8 @@
 "use strict";
-// Ratchet baselines for the static checks over app/ (tests/core/module-closure.cjs and
-// tests/core/silent-fallbacks.cjs): known cases counted per key in a JSON file {comment, counts}, which
-// may only shrink.
-//   node tests/support/ratchet.cjs [--since-main] [--update] tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
+// Ratchet baselines for the static checks over app/ (tests/core/module-closure.cjs,
+// tests/core/silent-fallbacks.cjs and tests/core/guarded-edits.cjs): known cases counted per key in a JSON file
+// {comment, counts}, which may only shrink.
+//   node tests/support/ratchet.cjs [--since-main] [--update] tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs
 // runs the checks in one process, so app/ is parsed once, and reports every failure. With --since-main
 // (scripts/ci-local.sh static) it first compares each check's baseline with the one where this branch
 // left origin/main. --update lowers the counts that fell; it never raises one, and a new case still fails.
@@ -39,7 +39,7 @@ function grown(file) {
 
 // The failure for counts that fell: one line with the command that writes the smaller baseline, then the keys.
 const lower = fallen => fallen.length + " count(s) fell below the baseline (cases were fixed): run node tests/support/ratchet.cjs --update " +
-  "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs and commit the smaller baseline; --update only lowers counts.\n" + fallen.join("\n");
+  "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs and commit the smaller baseline; --update only lowers counts.\n" + fallen.join("\n");
 
 module.exports = {settle, grown, lower};
 

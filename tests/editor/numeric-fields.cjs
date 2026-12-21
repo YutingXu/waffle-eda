@@ -1,9 +1,18 @@
 "use strict";
 const assert=require("node:assert/strict");
 for (const file of ["model","parts","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","sch-objects","hierarchy","undo-store","signals","pcb-appearance","stackup","viastack","wire-edit","auto-wire","edit-selection","sch-place","pcb-edit","rules","project-rules","note-fields","calculation-intent",
-  "calculation-core","query-fields","calculators","calculation-helpers","calculation-records","calculation-graph","calculation-design","calculations","numeric-fields","command-bar"])
+  "calculation-core","query-fields","calculators","calculation-helpers","calculation-records","calculation-graph","calculation-design","calculation-actions","calculations","numeric-fields","command-bar"])
   require(require("../support/app-source-paths.cjs").appFile(file+".js"));
 const N=WaffleNumericFields, mm={unit:"mm",storageUnit:"mm",nanometres:true};
+{
+  const project=Waffle.project("Revision lock"), doc=project.documents[0];
+  assert.equal(globalThis.WaffleRevisions,undefined);
+  for(const status of ["draft","released","obsolete","future"]) {
+    project.revision={letter:"A",status};
+    assert.equal(WaffleCalculationActions.writable(project,doc),status==="draft");
+    assert.equal(N.writeAllowed(project,doc,doc),status==="draft");
+  }
+}
 const planned=(project,at,value)=>N.validateChanges(project,[{entry:{target:{scope:"item"}},at,value}],(_,why)=>{throw Error(why);})[0].move;
 {
   const A=Waffle;

@@ -13,9 +13,31 @@ async function open(browser, touch) {
   await page.evaluate(async () => {
     const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
     await WaffleLazy.need("WaffleSheetWidgetEditor"); const i = WaffleSheetWidgets.make("table", [12, 20]);
-    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await WafflePrefs.set("butter.tables", true); h.select([i.id], i.id); WaffleSheetWidgetEditor.open(i.id, h);
+    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await WafflePrefs.set("butter.tables", true); h.select([i.id], i.id);
+    await WaffleSheetWidgetEditor.open(i.id, h);
   });
-  await page.getByRole("button", {name:"Upgrade to full table"}).click();
+  const upgrade = page.getByRole("button", {name:"Upgrade to full table"});
+  if (!touch) {
+    // Close the first editor and reopen the same table before the upgrade module arrives.
+    const dispatched = await upgrade.evaluate(async button => {
+      const lazy = WaffleLazy, h = WaffleNavHost, id = h.selection()[0];
+      const editor = await lazy.need("WaffleButterEditor");
+      let resume, calls = 0;
+      const pending = new Promise(resolve => { resume = resolve; });
+      globalThis.WaffleLazy = {...lazy, need:(name, options) => name === "WaffleButterEditor" ? pending : lazy.need(name, options)};
+      try {
+        globalThis.WaffleButterEditor = {apply:() => { calls++; }};
+        button.click();
+        button.closest("dialog").close();
+        await WaffleSheetWidgetEditor.open(id, h);
+        resume(editor);
+        await pending;
+        return calls;
+      } finally { globalThis.WaffleLazy = lazy; globalThis.WaffleButterEditor = editor; }
+    });
+    assert.equal(dispatched, 0, "a closed editor cannot upgrade the reopened table");
+  }
+  if (touch) await upgrade.tap(); else await upgrade.click();
   const dialog = page.getByRole("dialog", {name:"Edit table", exact:true});
   await dialog.getByRole("grid").waitFor();
   return {page, dialog};
@@ -120,14 +142,17 @@ module.exports = async function tablesUI(browser) {
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 
-  // Touch: Edit cell opens the keyboard on the entry; targets are 44 px.
+  // The library paints a 28 px face in a 44 px touch target.
   const touch = await open(browser, true);
   try {
     const edit = touch.dialog.getByRole("button", {name:"Edit cell", exact:true});
-    const height = await edit.evaluate(n => n.getBoundingClientRect().height);
-    assert.ok(height >= 40, "touch buttons reach the touch height (" + height + ")");
-    await edit.click();
-    assert.equal(await touch.page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Cell contents or formula");
+    const box = await edit.boundingBox();
+    assert.equal(box.height, 28);
+    for (const y of [box.y - 7, box.y + box.height + 7]) {
+      await touch.dialog.getByRole("grid").focus();
+      await touch.page.touchscreen.tap(box.x + box.width / 2, y);
+      assert.equal(await touch.page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Cell contents or formula");
+    }
     assert.deepEqual(touch.page.errors, []);
   } finally { await touch.page.close(); }
   console.log("PASS table editor: library faces, grouped options, keyboard entry, formulas, table and text history, touch Edit cell");

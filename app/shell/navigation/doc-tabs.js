@@ -33,6 +33,7 @@ globalThis.WaffleDocTabs = (() => {
   globalThis.WaffleI18n?.define?.({"tabs.closed": "Closed {name}", "tabs.closed_n": "Closed {count} documents",
     "tabs.kept": "{name} has no saved copy to go back to: its changes stay in the project, unsaved.",
     "tabs.confirm_one": "Save changes to “{name}” before closing?", "tabs.confirm_n": "Save changes to {count} documents before closing?",
+    "tabs.other_revision": "The saved copy belongs to another revision. Your edits are still open.",
     "tabs.lost_one": "Your changes to “{name}” are lost if you close it without saving.",
     "tabs.lost_n": "These documents have unsaved changes. Untick a document to close it without saving.",
     "tabs.one_file": "Saving writes the project file, with the changes in every document.", "tabs.none_saved": "Every open document has unsaved changes."});
@@ -87,7 +88,7 @@ globalThis.WaffleDocTabs = (() => {
     // (the journal records the open project; one it does not record yet starts with this state)
     const r = J.root?.();
     const mark = (allowImport || r == null || r === p) ? J.savedMark(p) : null;
-    base = mark ? {mark} : null; baseFor = base ? p : null;
+    base = mark ? {mark, workingId: WaffleProjectSession.workingId(p)} : null; baseFor = base ? p : null;
     if (base) bases.set(p, base);
   }
   function captureImport(h = host) {
@@ -156,13 +157,14 @@ globalThis.WaffleDocTabs = (() => {
   // One document or editor by name (a Library editor tab's ×): the same question.
   const askSave = name => ask(t("tabs.confirm_one", {name}), t("tabs.lost_one", {name}));
   // -> {save: [ids], discard: [ids]} or null (cancelled)
-  async function confirm(ids) {
+  async function confirm(ids, reviewed) {
     const docs = ids.map(id => host.docById(id)).filter(Boolean);
     if (!docs.length) return {save: [], discard: []};
     const one = docs.length === 1, name = docs[0].name || "Untitled", boxes = [], rows = [];
     if (!one) {
       // The documents as option rows on the text edge: the box, the name, and the kind as the row's meta.
       const K = await WaffleLazy.need("WaffleUIKit"), list = D().createElement("div");
+      if (!reviewed()) return null;
       for (const d of docs) {
         const row = K.checkbox(d.name || "Untitled", {checked: true, meta: kindName(d.kind)}), box = row.querySelector("input");
         box.dataset.doc = d.id; list.append(row); boxes.push(box);
@@ -178,14 +180,25 @@ globalThis.WaffleDocTabs = (() => {
   // Don't Save: each document goes back to its saved state, in one undo step. Its fields are put back as
   // the journal reads them at the saved moment; an item that did not change since is the live object, so
   // the edit names only the items that differ (those it brings back and those it takes out).
-  // -> ids without a saved copy
-  async function revert(ids) {
+  // -> ids without a saved copy, or null when the batch must stop
+  async function revert(ids, current, edit) {
+    const refuse = () => { host.info(t("tabs.other_revision")); return null; };
     const folder = host.folderProject?.();
     if (folder) {
-      const keep = [];
-      for (const id of ids) if (!await globalThis.WaffleFolderProjectUI.revertOwner(folder,id,host)) keep.push(id);
-      return keep;
+      // The folder reads each saved owner before calling edit. Do not continue a
+      // batch after a refused restore or absorb a later edit into its approval.
+      const kept = [];
+      for (const id of ids) {
+        let attempted = false;
+        const target = {docById:host.docById, edit(...args) { attempted = true; return edit(...args); }};
+        const restored = await globalThis.WaffleFolderProjectUI.revertOwner(folder, id, target);
+        if (restored === null && current()) return refuse();
+        if (!current() || !restored && attempted) return null;
+        if (!restored) kept.push(id); // A new document has no saved owner to apply.
+      }
+      return kept;
     }
+    if (base && baseFor === host.project() && base.workingId !== WaffleProjectSession.workingId(baseFor)) return refuse();
     const view = savedView(), saved = new Map(), none = [];
     for (const id of ids) { const s = host.docById(id) && view?.doc(id); if (s) saved.set(id, s); else none.push(id); }
     if (saved.size) {
@@ -195,13 +208,13 @@ globalThis.WaffleDocTabs = (() => {
         const live = new Set(was), then = new Set(now);
         told.push({doc: d, items: [...now.filter(x => !live.has(x)), ...was.filter(x => !then.has(x))], fields: true});
       }
-      host.edit(Waffle.locks.declared("restored", () => {
+      if (edit(Waffle.locks.declared("restored", () => {
         for (const [id, s] of saved) {
           const d = host.docById(id), copy = {...s};
           for (const k of Object.keys(d)) delete d[k];
           Object.assign(d, copy);
         }
-      }), "Don’t Save", told);
+      }), "Don’t Save", told) === false) return null;
     }
     return none;
   }
@@ -214,10 +227,11 @@ globalThis.WaffleDocTabs = (() => {
     const next = (K?.order?.() || mainTabs()).find(id => !ids.includes(id));
     if (next) { host.selectDocument(next); return; }
     // The strip is empty: the Start Page, as Altium's Home; the shown document's tab returns when it closes.
-    const back = () => { if (!mainTabs().length) K?.show?.(host.currentId()); };
+    const active = WaffleProjectSession.capture(host);
+    const back = () => { if (active() && !mainTabs().length) K?.show?.(host.currentId()); };
     const L = globalThis.WaffleLazy;
     if (!L?.need) { back(); return; }
-    L.need("WaffleStartPage").then(S => { const d = S.open(); if (d?.addEventListener) d.addEventListener("close", back, {once: true}); else back(); }, back);
+    L.need("WaffleStartPage").then(S => { if (!active()) return; const d = S.open(); if (d?.addEventListener) d.addEventListener("close", back, {once: true}); else back(); }, back);
   }
   function closeIn(pane, ids) {
     const session = host.folderProject?.();
@@ -239,10 +253,31 @@ globalThis.WaffleDocTabs = (() => {
     try {
       const open = stillOpen(ids, pane), ask = ids.filter(x => !open.has(x) && modified(x));
       if (ask.length) {
-        const r = await confirm(ask);
-        if (!r) return false;
-        const kept = r.discard.length ? await revert(r.discard) : [];
-        if (r.save.length && (await host.saveProject?.({only:r.save}) === false || r.save.some(modified))) return false;
+        const session = WaffleProjectSession.capture(host);
+        const stamp = () => WaffleProjectSession.capture(host, {revision:true});
+        let reviewed = stamp();
+        const current = () => session() && reviewed();
+        const r = await confirm(ask, current);
+        if (!r || !current()) return false;
+        const restore = (...args) => {
+          if (!current() || host.edit(...args) === false) return false;
+          reviewed = stamp();
+          return true;
+        };
+        const kept = r.discard.length ? await revert(r.discard, current, restore) : [];
+        if (!kept || !current()) return false;
+        if (r.save.length) {
+          // First Save adopts a folder and new objects in the same session and epoch.
+          const first = !host.folderProject?.() && WaffleProjectSession.hold(host);
+          const saved = await host.saveProject?.({only:r.save});
+          if (saved === false) return false;
+          if (!current()) {
+            const folder = host.folderProject?.();
+            if (!first || saved !== true || first()?.id !== host.activeProjectId() || !folder ||
+                host.isDirty() || !ids.every(id => folder.getDocumentRef(id))) return false;
+          }
+          if (r.save.some(modified)) return false;
+        }
         for (const x of kept) host.info(t("tabs.kept", {name: host.docById(x)?.name || ""}));
       }
       closeIn(pane, ids);

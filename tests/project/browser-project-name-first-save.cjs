@@ -121,6 +121,28 @@ const app=path.resolve(__dirname,"../../app"), sha=bytes=>createHash("sha256").u
     assert.equal((await shown()).name,"Localized","the first Save names a project with the localized default name");
     assert.equal(manifestName(path.join(tmp,"Localized")).name,"Localized");
     console.log("PASS blank and localized default names count as untitled");
+    // A first Save must settle the dirty native folder before adopting another grant.
+    const previous=await page.evaluate(async()=>{
+      await WaffleI18n.setLocale("en");
+      const h=WaffleNavHost, id=h.activeProjectId();
+      h.edit(()=>{h.doc().name="Changed sheet";},"Rename sheet");
+      await h.openProject(Waffle.project("Other project",WaffleParts.catalogue));
+      return id;
+    });
+    folders=["Cancelled","Adopted"];
+    const prompt=page.locator("dialog.close-project-dialog[open]");
+    for(const answer of ["Cancel","Save"]){
+      await page.evaluate(()=>{globalThis.firstSave=WaffleNavHost.saveAll({download:false});});
+      await prompt.getByRole("button",{name:answer,exact:true}).click();
+      const result=await page.evaluate(async id=>{
+        const h=WaffleNavHost, saved=await firstSave;
+        return [saved,h.project().name,h.folderProject()?.manifestPath||null,!!h.session(id)];
+      },previous);
+      assert.deepEqual(result,answer==="Cancel" ? [false,"Other project",null,true] : [true,"Other project","Adopted.waffle",false]);
+    }
+    await opened(path.join(tmp,"Localized","Localized.waffle"),"Localized.waffle");
+    assert.equal(await page.evaluate(()=>WaffleNavHost.doc().name),"Changed sheet","Save persisted the parked folder's edit");
+    console.log("PASS first Save asks before closing a dirty native folder and resumes on the requesting project");
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); server.close(); fs.rmSync(tmp,{recursive:true,force:true}); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

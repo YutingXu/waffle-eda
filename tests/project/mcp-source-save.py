@@ -26,6 +26,7 @@ DESIGNS = [
     ("eagle", "import/demo-eagle.brd", ".brd"),
     ("easyeda", "import/demo-easyeda-pcb.json", ".json"),
     ("easyeda", "import/demo-easyeda.epro", ".epro"),
+    ("easyeda", "import/eprj3/pcb/Main board.epcb2", ".epro"),
 ]
 
 

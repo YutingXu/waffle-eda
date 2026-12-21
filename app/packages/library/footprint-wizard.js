@@ -705,7 +705,7 @@ globalThis.WaffleFootprintWizard = (() => {
   const getPath = (o, k) => k.split(".").reduce((v, p) => v?.[p], o);
   function setPath(o, k, v) { const parts = k.split("."); let t = o; for (const p of parts.slice(0, -1)) { if (t[p] == null || typeof t[p] !== "object") t[p] = {}; t = t[p]; } t[parts.at(-1)] = v; }
 
-  // ctx: {commit(def, andPlace), info?, spec?} — commit adds the def to the project library.
+  // ctx: {commit(def, andPlace, edit), commitBatch(defs), info?, spec?}.
   function open(ctx = {}) {
     const L = globalThis.WaffleLibrary, ui = L.ui, el = ui.el, K = globalThis.WaffleUIKit;
     globalThis.WaffleI18n?.scope?.(".fw-dialog", ["fpwizard"]);
@@ -914,7 +914,8 @@ globalThis.WaffleFootprintWizard = (() => {
     body.append(rail, stagePane);
     const save = async (place, edit) => {
       const fields=globalThis.WaffleNumericFields;
-      if(fields?.pending(d) && !await fields.flush(d))return false;
+      if (fields?.pending(d) && !await fields.flush(d)) return false;
+      if (!d.open) return false;
       let def, error = "";
       try { def = generate(spec); } catch (e) { error = e.message; }
       const v = def && L.validateDef(def, {footprintWarnings: false});
@@ -977,7 +978,11 @@ globalThis.WaffleFootprintWizard = (() => {
       return false;
     };
     const addAll = {label: "Add all to library", role: "primary", disabled: true, run: () => {
-      for (const r of rows) if (r.ok && ctx.commit?.(r.def, false, false) === false) { d.update({status: K.statusLine(r.name, {tone: "danger"})}); return false; }
+      const defs = rows.filter(r => r.ok).map(r => r.def);
+      if (!defs.length || !ctx.commitBatch?.(defs)) {
+        d.update({status: K.statusLine("Could not add the footprints. Check the project and try again.", {tone: "danger"})});
+        return false;
+      }
       added();
     }};
     const d = WaffleShell.dialog({title: "Batch footprints", className: "fw-dialog", size: "large", body: [help, ta, results],

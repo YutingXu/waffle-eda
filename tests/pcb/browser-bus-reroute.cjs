@@ -82,6 +82,10 @@ module.exports = async function busReroute(browser) {
     });
     const hint = page.locator(".bus-route-hint");
     const keep = hint.getByRole("button", {name:"Keep"});
+    await keep.waitFor();
+    await act("undo");
+    await keep.waitFor({state:"detached"});
+    await act("redo");
     await keep.click();
     await act("undo");
     await keep.click();

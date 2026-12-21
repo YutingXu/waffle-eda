@@ -45,7 +45,7 @@ def js(script, *args):
 
 class AltiumFabParityMCP(unittest.TestCase):
     def cli(self, project, tool, args):
-        result = subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(project), "--cli", tool, "--args", json.dumps(args)],
+        result = subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(project), "--allow-write", "--cli", tool, "--args", json.dumps(args)],
                                 capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
@@ -59,7 +59,19 @@ class AltiumFabParityMCP(unittest.TestCase):
             imported = self.cli(seed, "import_design", {"paths": NAMES, "name": "PiDP", "source_rules": "use", "target_format": "2.0"})
             self.assertEqual(imported["format"], "2.0")
             self.assertTrue(imported["source_rules"][0]["applied"], imported.get("source_rules"))
-            fab = self.cli(Path(imported["path"]), "generate_fabrication", {"date": "2026-06-15T12:00:00Z", "include": ["gerber", "drill"], "output_dir": "fab"})
+            docs = self.cli(Path(imported["path"]), "list_documents", {})["documents"]
+            board = next(d for d in docs if d["kind"] == "pcb")
+            self.assertNotEqual(board["name"], board["id"])
+            date = "2026-06-15T12:00:00Z"
+            fab = self.cli(Path(imported["path"]), "generate_fabrication", {
+                "document_id": board["name"], "date": date, "include": ["gerber", "drill"], "output_dir": "fab"})
+            release = self.cli(Path(imported["path"]), "release", {
+                "definition": {"name": "Films", "outputs": [{"kind": "gerber"}]},
+                "package": "folder", "date": date, "mode": "write",
+                "overrides": [{"check": c, "reason": "test fixture"} for c in ("drc", "erc", "bom", "git", "outputs")]})
+            def copper(result):
+                return next(f["sha256"] for f in result["files"] if f["path"].endswith(".GTL"))
+            self.assertEqual(copper(fab), copper(release))
             paths = [Path(f["path"]) for f in fab["files"]]
             self.assertEqual(sorted(p.suffix for p in paths), sorted([".GBL", ".GBO", ".GBS", ".GM1", ".GTL", ".GTO", ".GTP", ".GTS", ".TXT", ".TXT"]))
             result = js(ROOT / "tests/formats/altium-fab-parity.cjs", "--mcp-dir=" + str(paths[0].parent), "--mcp-stem=PiDP")

@@ -357,6 +357,7 @@ globalThis.WaffleAnnotate=(()=>{
     const project=ctx.project,sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.some(s=>s.items.some(i=>i.kind==="part"))){ctx.info("There are no schematic components to annotate.");return;}
     const K=await WaffleLazy.need("WaffleUIKit");
+    if(ctx.isCurrent?.()===false)return;
     const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
     const quiet=(label,run,title)=>{const b=K.button(label,{variant:"quiet",size:"sm",run});if(title)b.title=title;return b;};
     const saved=remember.get();
@@ -431,14 +432,14 @@ globalThis.WaffleAnnotate=(()=>{
     const accept={label:"Annotate",role:"primary",default:false,run:()=>{acceptChanges();return false;}};
     const eco={label:"Review board ECO…",role:"utility",
       title:"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
-      run:()=>{const target=boards.find(b=>b.id===state.board)||boards[0];queueMicrotask(()=>Promise.resolve(WaffleECO.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
-    const actions=[...(globalThis.WaffleECO&&boards.length?[eco]:[]),{label:"Close",role:"dismiss"},accept];
+      run:()=>{const target=boards.find(b=>b.id===state.board)||A.currentBoard(project,ctx.doc);queueMicrotask(()=>Promise.resolve(WaffleECOView.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
+    const actions=[...(globalThis.WaffleECOView&&boards.length?[eco]:[]),{label:"Close",role:"dismiss"},accept];
     const dialog=WaffleShell.dialog({title:"Annotate schematics",size:"large",labelWidth:120,body:[split],actions,initialFocus:order.querySelector("select")});
     const say=text=>dialog.update({status:text});
 
     let result=null,job=null,known=ctx.revision?.(),counts="";
     // Undo or edits elsewhere replace or change the project behind the dialog.
-    const stale=()=>ctx.revision&&ctx.revision()!==known;
+    const stale=()=>ctx.isCurrent?.()===false || ctx.revision&&ctx.revision()!==known;
     function options(action){
       return {order:state.order,matching:state.matching,action,sheets:state.sheets,proposed:state.proposed,locks:state.locks,selected};
     }
@@ -492,7 +493,9 @@ globalThis.WaffleAnnotate=(()=>{
       if(stale()){say("The project changed outside this dialog. Close and reopen Annotate schematics.");accept.button.disabled=true;return;}
       try{
         const fresh=prepare(project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
-        let done=null;const touched=[];ctx.edit(()=>{done=fresh.execute(touched);},undefined,()=>touched);known=ctx.revision?.();
+        let done;const touched=[];
+        Waffle.editOrThrow(ctx,()=>{done=fresh.execute(touched);},undefined,()=>touched);
+        known=ctx.revision?.();
         const parts=[done.schematic+" schematic designator"+(done.schematic===1?"":"s")];
         if(done.board)parts.push(done.board+" board designator"+(done.board===1?"":"s"));
         if(done.locks)parts.push(done.locks+" lock"+(done.locks===1?"":"s"));
