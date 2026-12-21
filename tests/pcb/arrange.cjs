@@ -179,9 +179,9 @@ assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\],
 assert.ok(/on\(\["WaffleArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
 assert.ok(read("index.html").includes('data-action="arrange-board"') && read("index.html").includes('data-action="arrange-rect"'));
 assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"WaffleArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);
-const eco = read("eco.js");
+const eco = read("eco-view.js");
 if (eco.includes("Arrange new components inside the board")) assert.ok(eco.includes("AR.arrange(bd,null,{project:proj(),ids,region:\"board\"})"));
-else console.log("eco.js arrange option not integrated yet");
+else console.log("eco-view.js arrange option not integrated yet");
 {
   require("../../app/packages/pcb-editing/pcb-appearance.js");
   require("../../app/packages/pcb-editing/pcb-edit.js");
