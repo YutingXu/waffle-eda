@@ -173,7 +173,7 @@ globalThis.WaffleAltiumExport = (() => {
         return owned(owner, partId, [["RECORD", 8], ...dxp("LOCATION.X", q[0]), ...dxp("LOCATION.Y", q[1]), ...dxp("RADIUS", s.r), ...dxp("SECONDARYRADIUS", s.r), ["LINEWIDTH", 1], ["COLOR", ink], ["AREACOLOR", 11599871], ["ISSOLID", T(!!s.fill)]], mode);
       }
       if (s.kind === "text" && s.text) {
-        if (s.schPaint?.pinNameFallback) return -1;
+        if (Atr.isPinText(s)) return -1;
         return owned(owner, partId, [["RECORD", 4], ...at("LOCATION", world([s.x, s.y])), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(s.text)]], mode);
       }
       report("Unsupported symbol shapes (" + (s.kind || "unknown") + ") omitted.");
@@ -236,7 +236,7 @@ globalThis.WaffleAltiumExport = (() => {
         // Pins: a two-point lead ending on a shown pin becomes the pin's length (Altium draws the
         // lead); other pins get length 0 at their connection point. A hidden pin draws nothing, so
         // a lead it took would vanish.
-        const used = new Set(), leadsAt = AR.pinLeads(view.shapes);
+        const used = new Set(), leadsAt = AR.pinLeads(view.shapes), pinText = Atr.pinTextShown(def, view.pins || []);
         for (const pin of view.pins || []) {
           const hot = [pin.x, pin.y];
           const cands = pin.hidden ? [] : leadsAt(hot).filter(k => !used.has(k));
@@ -248,7 +248,7 @@ globalThis.WaffleAltiumExport = (() => {
           const wb = world(body), wh = world(hot), d = [wh[0] - wb[0], wh[1] - wb[1]];
           // Rotation 0 right, 1 up, 2 left, 3 down (Waffle screen directions: up is -y).
           const rot = len ? (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 0 : 2) : (d[1] < 0 ? 1 : 3)) : 0;
-          const flags = rot | (pin.hidden ? 4 : 0) | (pin.showName === false ? 0 : 8) | (pin.showDesignator === false ? 0 : 16);
+          const flags = rot | (pin.hidden ? 4 : 0) | (pinText.get(pin).name ? 8 : 0) | (pinText.get(pin).number ? 16 : 0);
           const swap = pin.swapGroup ?? pin.pinGroup;
           const swapId = swap == null ? "" : text(swap).trim();
           const swapPart = AR.formatSwapIdPart(pin.partSwapGroup, pin.partSwapSeq);

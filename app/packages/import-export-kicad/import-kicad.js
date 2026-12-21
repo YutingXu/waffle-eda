@@ -956,7 +956,7 @@ globalThis.WaffleKiCadImport = (() => {
     }
     const map = KR.symPointFromKiCad;
     const shapes = [], pins = [], implicit = [];
-    const namesHidden = flag(one(lib, "pin_names"), "hide"), offset = num(val(one(lib, "pin_names"), "offset"), .508);
+    const namesHidden = flag(one(lib, "pin_names"), "hide"), numbersHidden = flag(one(lib, "pin_numbers"), "hide"), offset = num(val(one(lib, "pin_names"), "offset"), .508);
     const sections = all(lib, "symbol").map(s => { const m = /_(\d+)_(\d+)$/.exec(s[1] || ""); return {s, unit: m ? +m[1] : 0, style: m ? +m[2] : 0}; });
     const parts = Math.max(1, ...sections.map(x => x.unit)), alternate = sections.some(x => x.style === 2);
     if (parts > 64) throw Error("A symbol declares more than 64 units.");
@@ -999,6 +999,7 @@ globalThis.WaffleKiCadImport = (() => {
         const at = one(k, "at"), len = num(val(k, "length"), 2.54), ang = num(at?.[3]) * Math.PI / 180;
         const c = [num(at?.[1]), num(at?.[2])], body = [c[0] + len * Math.cos(ang), c[1] + len * Math.sin(ang)];
         const number = String(val(k, "number") ?? ""), pinName = unescape(val(k, "name") ?? ""), isHidden = flag(k, "hide");
+        const hideName = namesHidden || hidden(one(k, "name")), hideNumber = numbersHidden || hidden(one(k, "number"));
         const [hx, hy] = map(c), inner = map(body);
         // Pins drawn in both De Morgan styles are one electrical pin: keep the normal one.
         if (tag.alt === true && sections.some(x => x.style === 1)) {
@@ -1012,6 +1013,7 @@ globalThis.WaffleKiCadImport = (() => {
           x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical,
           ...(kicadElectrical && KR.PIN_ELECTRICAL_TO_KICAD[electrical] !== kicadElectrical ? {kicadElectrical} : {}),
           ...(kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
+          ...(hideName ? {hideName} : {}), ...(hideNumber ? {hideNumber} : {}),
           ...pinTag
         });
         if (audit) {
@@ -1022,7 +1024,7 @@ globalThis.WaffleKiCadImport = (() => {
         if (isHidden) { if (k[1] === "power_in" && pinName && pinName !== "~") implicit.push({index: pins.length - 1, name: pinName}); continue; }
         if (len > 0) shapes.push({kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...pinTag});
         const dx = Math.sign(r4(inner[0] - hx));
-        if (!namesHidden && pinName && pinName !== "~" && dx) {
+        if (!hideName && pinName && pinName !== "~" && dx) {
           const shown = KR.stripOverbar(pinName), size = textSize(one(k, "name")), w = shown.length * size * .6, gap = offset > 0 ? offset : .4;
           shapes.push({kind: "text", x: r4(dx > 0 ? inner[0] + gap : inner[0] - gap - w), y: r4(inner[1] + size * .35), text: shown, size, style: "body", kicadPinName: true, ...pinTag});
         }

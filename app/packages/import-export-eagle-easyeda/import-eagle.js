@@ -344,7 +344,7 @@ globalThis.WaffleEagleImport = (() => {
   // `inner` of the pin. The exporter matches it to leave it to EAGLE.
   function pinNameText(pin, inner) {
     const dx = Math.sign(r4(inner[0] - pin.x)), size = 1.778 * .8, w = String(pin.name).length * size * .6;
-    return !pin.hideName && pin.name && dx ? {kind: "text", x: r4(dx > 0 ? inner[0] + .6 : inner[0] - .6 - w), y: r4(inner[1] + size * .35), text: pin.name, size, style: "body"} : null;
+    return !pin.hideName && pin.name && dx ? {kind: "text", x: r4(dx > 0 ? inner[0] + .6 : inner[0] - .6 - w), y: r4(inner[1] + size * .35), text: pin.name, size, style: "body", pinNameText: true} : null;
   }
   function symbolGeometry(sym, mirror, pinNumber, notes, morePads = () => [], evidence, always = false) {
     const mx = mirror ? -1 : 1, map = p => [r4(mx * p[0]), r4(-p[1])], shapes = [], pins = [], fields = {};
