@@ -1113,6 +1113,18 @@ globalThis.WaffleFormat2Model = (() => {
   // chunks (revisionStore) in chunk packs those settings reference; revisionsUnavailable lists what this build cannot read.
   const UNSTORED = new Set([...LOCAL, "documents", "library", "layoutBlocks", "revisions", "revisionStore", "revisionsUnavailable", "revisionAssets", "blobs", "sourceDrillPlots", "source"]);
   const manifestField = key => !UNSTORED.has(key);
+  // Compare the editor's full settings record with the actual saved cursor.
+  // Lists are a unit. A change to a variant must not overwrite a concurrent
+  // edit to another variant in the same list. Revision history merges by ID.
+  function manifestChanges(base, local, disk) {
+    const saved = manifest(base).project, keep = [], conflicts = [];
+    for (const key of new Set([...Object.keys(saved), ...Object.keys(local)])) {
+      if (!manifestField(key) || key === "revision" || key === "releaseDescriptors") continue;
+      if (sameNativeValue(local[key], saved[key]) || sameNativeValue(local[key], disk[key])) continue;
+      (sameNativeValue(disk[key], saved[key]) ? keep : conflicts).push(key);
+    }
+    return {keep, conflicts};
+  }
   function queryRecords() {
     if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../../kernel/records/design-query-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
@@ -1944,7 +1956,7 @@ globalThis.WaffleFormat2Model = (() => {
     return F.edit(project, {remove: ids});
   }
 
-  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField,
+  return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
     parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
