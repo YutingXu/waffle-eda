@@ -345,6 +345,16 @@ module.exports = async function outputDialogs(browser) {
     assert.match(await readme(), /centroid origin, assembler profile jlcpcb/);
     console.log("PASS Fabrication ZIP inherits the active draft's pick-and-place settings");
 
+    // A saved BOM filter must work on the first output, before the BOM panel opens.
+    await openDemo();
+    assert.equal(await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleOutputJobs");
+      const p = Waffle.clone(WaffleNavHost.project());
+      WaffleBOM.saveView(p, {name:"One resistor", query:'part where ref = "R1"'});
+      const run = WaffleOutputJobs.run(p, {name:"Filtered", outputs:[{id:"parts", kind:"bom", options:{view:"One resistor"}}]});
+      if (!run.report.ok) throw Error(run.report.outputs[0].message);
+      return run.boms.get("parts").length;
+    }), 1);
     assert.deepEqual(errors, []);
   } finally { await page?.close(); }
 };
