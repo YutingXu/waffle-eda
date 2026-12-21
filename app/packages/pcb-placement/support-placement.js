@@ -615,13 +615,16 @@ globalThis.WaffleSupportPlace = (() => {
     return board.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
   }
   const TITLES = {decoupling: "Place decoupling", terminations: "Place terminations", support: "Place support components"};
+  // The card places on the board it opened on, in its project and draft (cmd), and closes when that is gone.
   async function open(set) {
     const board = H.doc();
     if (!board || board.kind !== "pcb") { H.info("Open a board layout to place support components."); return; }
+    const cmd = WaffleProjectSession.command(H);
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (!cmd.isCurrent()) return;
     const switching = !!card;
     closeCard(true);
-    const ids = scopeIds(board), project = H.project();
+    const ids = scopeIds(board), project = cmd.project;
     let prop;
     try { prop = propose(project, board, {set, ids}); } catch (e) { H.info(e.message); return; }
     const what = set === "decoupling" ? "decoupling capacitors" : set === "terminations" ? "series terminations" : "support components";
@@ -630,10 +633,10 @@ globalThis.WaffleSupportPlace = (() => {
       H.info("No " + what + " to place" + (ids.length ? " for the selection" : " outside the board") + "." + why + (ids.length ? "" : " Select parts to re-place placed ones."));
       return;
     }
-    session = {set, board, proposal: prop, on: new Set(prop.moves.map(m => m.id)), focus: null, vias: !!prop.prefs.vias, ids};
+    session = {set, board, cmd, proposal: prop, on: new Set(prop.moves.map(m => m.id)), focus: null, vias: !!prop.prefs.vias, ids};
     const P = prop.prefs;
     const refresh = patch => {
-      try { H.edit(() => setPrefs(board, patch), undefined, SYNC(board)); } catch (e) { H.info(e.message); }
+      try { if (cmd.edit(() => setPrefs(board, patch), undefined, SYNC(board)) === false) return; } catch (e) { H.info(e.message); }
       const keep = session; open(set).then(() => { if (!session && keep) H.info("Nothing left to place with these settings."); });
     };
     const opts = [];
@@ -668,7 +671,8 @@ globalThis.WaffleSupportPlace = (() => {
     const ok = K.button("Place", {variant: "primary", run: () => {
       const s = session; if (!s) return;
       let r = null;
-      try { H.edit(() => { r = apply(H.project(), s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: r?.library || []}]); } catch (e) { H.info(e.message); return; }
+      try { if (s.cmd.edit(() => { r = apply(s.cmd.project, s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: r?.library || []}]) === false) return; }
+      catch (e) { H.info(e.message); return; }
       closeCard();
       H.info(r.moved + " part" + (r.moved === 1 ? "" : "s") + " placed next to their pins" + (r.vias ? ", " + r.vias + " ground via" + (r.vias === 1 ? "" : "s") + " added" : "") + ". Undo reverts all of them.");
     }});
@@ -862,6 +866,7 @@ globalThis.WaffleSupportPlace = (() => {
     install.done = true;
     host.addRenderer(d => session && d?.id === session.board.id ? {overlay} : null);
     host.on("document", () => { if (session && host.currentId?.() !== session.board.id) closeCard(); });
+    host.on("change", () => { if (session && !session.cmd.isCurrent()) closeCard(); });
     // (The roles are kept by board, in a WeakMap: a replaced project takes its own with it.)
     if (host.onProjectScope) host.onProjectScope(scope => scope.add(closeCard));
     else host.on("replace", () => closeCard());

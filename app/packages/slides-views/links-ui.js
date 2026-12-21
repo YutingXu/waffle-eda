@@ -250,7 +250,7 @@ globalThis.WaffleLinksUI = (() => {
     };
     search.input.addEventListener("keydown", keys); list.addEventListener("keydown", keys);
     const message = K.el("div");
-    const dialog = G.WaffleShell.dialog({title, body:[search, list, message], actions:[{label:"Cancel", role:"dismiss"}, {label:verb, role:"primary", run:async () => {
+    const dialog = G.WaffleShell.dialog({title, scope:"project", body:[search, list, message], actions:[{label:"Cancel", role:"dismiss"}, {label:verb, role:"primary", run:async () => {
       const c = shownRows[active];
       if (!c || c.unavailable || c.duplicate) { message.replaceChildren(K.notice({tone:"warning", text:c?.duplicate ?
         "This identity is not unique, so a link to it would be ambiguous. Choose another target." : "Choose a loaded target."})); return false; }
@@ -266,22 +266,27 @@ globalThis.WaffleLinksUI = (() => {
     disposeQF?.();
     return chosen;
   }
+  // The link is made in the project and draft the picker opened on (cmd), or not at all.
   async function addLink(sourceId) {
+    const cmd = WaffleProjectSession.command(host(), {document:false});
     const target = await pick("Link to", "Link", {exclude:sourceId});
-    if (!target) return;
-    try { await apply("create", {sourceId, url:target.url, label:target.label}); host().info("Linked to " + target.label + " · Undo removes it"); }
+    const made = target && cmd.guard(() => apply("create", {sourceId, url:target.url, label:target.label}), null)();
+    if (!made) return;
+    try { await made; host().info("Linked to " + target.label + " · Undo removes it"); }
     catch (error) { host().info(error.message); }
     refresh();
   }
   async function rebind(record) {
+    const cmd = WaffleProjectSession.command(host(), {document:false});
     const target = await pick("Rebind link to", "Rebind", {exclude:record.source.objectId});
-    if (!target) return;
-    try { await apply("rebind", {recordId:record.id, url:target.url}); host().info("Link now points to " + target.label + " · Undo restores it"); }
+    const made = target && cmd.guard(() => apply("rebind", {recordId:record.id, url:target.url}), null)();
+    if (!made) return;
+    try { await made; host().info("Link now points to " + target.label + " · Undo restores it"); }
     catch (error) { host().info(error.message); }
     refresh();
   }
   async function removeLink(record) {
-    const d = G.WaffleShell.dialog({title:"Remove link?", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
+    const d = G.WaffleShell.dialog({title:"Remove link?", scope:"project", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Remove", role:"primary", variant:"danger", run:async () => { await apply("remove", {recordId:record.id}); }}]});
     if (await d.done === "Remove") refresh();
   }

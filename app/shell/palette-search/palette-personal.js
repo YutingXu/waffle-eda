@@ -168,8 +168,9 @@ globalThis.WafflePalettePersonal = (() => {
   }
   function placeClip(clip, context) {
     const {h,doc,point} = editor(context,clip.kind), project=h.project(), selection=G.WaffleEditSelection;
+    const held=G.WaffleProjectSession.capture(h,{document:true});
     function place() {
-      if(h.doc()!==doc || h.project()!==project)throw Error(t("personal.targetChanged"));
+      if(!held())throw Error(t("personal.targetChanged"));
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids, wired = [];
       h.edit(() => { ids = plan.commit(point); wired = G.WafflePastePlan?.finish(doc, h, ids) || []; }, undefined, () => G.WafflePastePlan?.touched(doc, ids, plan, wired));

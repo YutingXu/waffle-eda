@@ -226,9 +226,9 @@ globalThis.WaffleReviewNotes=(()=>{
     }).catch(e=>{if(current())h.info(e.message);});
   }
   function editRich(i) {
-    const h=host,id=i.id,d=host.doc();
+    const h=host,id=i.id,d=host.doc(),held=G.WaffleProjectSession.capture(h,{document:true});
     G.WaffleLazy.need("WaffleRichText").then(async r=>{
-      if(h.doc()!==d)return;
+      if(!held())return;
       const live=d.items.find(v=>v.id===id);
       if(live)await r.edit(live,h);
     }).catch(e=>h.info(e.message));

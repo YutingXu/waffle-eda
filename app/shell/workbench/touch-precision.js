@@ -137,12 +137,12 @@ globalThis.WaffleTouchPrecision = (() => {
   function duplicate(h, start, turn) {
     const doc = h.doc(), project = h.project(), ids = new Set(h.selection());
     let copy, plan, at, released = false;
-    const current = () => h.doc() === doc && h.project() === project;
+    const current = WaffleProjectSession.capture(h, {document: true});
     const requested = () => current() && (released || h.drag()?.copy === gesture);
     function place() {
       if (!plan || !current()) return;
       let placed, wired = [], turned = [];
-      h.edit(() => { placed = plan.commit(at); turned = turn?.(placed, at) || []; wired = globalThis.WafflePastePlan?.finish(doc, h, placed) || []; }, undefined, () => [...globalThis.WafflePastePlan?.touched(doc, placed, plan, wired) || [], ...turned]);
+      if (h.edit(() => { placed = plan.commit(at); turned = turn?.(placed, at) || []; wired = globalThis.WafflePastePlan?.finish(doc, h, placed) || []; }, undefined, () => [...globalThis.WafflePastePlan?.touched(doc, placed, plan, wired) || [], ...turned]) === false) return;
       h.select(placed);
     }
     const gesture = {
