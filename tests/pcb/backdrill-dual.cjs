@@ -7,7 +7,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
   "geometry", "resolved-geometry-curves", "model", "pcb-appearance", "spatial", "parts",
   "pcb-pours", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "vectorize", "altium-rules", "rules",
-  "impedance", "stackup-materials", "stackup", "viastack", "via-stubs", "rigid-flex",
+  "impedance", "stackup-materials", "stackup", "stackup-ui", "viastack", "via-stubs", "rigid-flex",
   "board-shape-core", "board-shape", "land-contours", "mask-openings", "geometry-material",
   "polygon-pour", "autorouter", "fab-outputs", "odb-eda", "view3d-measure-layers",
   "altium-export", "pcb-import"
@@ -418,7 +418,7 @@ async function backdrillUI() {
     doc.stackup.backdrillPairs = [{side:"top", toLayer:"Inner 1", stubMax:0.15}];
     doc.items.push({id:"v-miss", kind:"via", x:10, y:10, diameter:0.6, drill:0.3, layer:"Multi", net:"S1",
       backdrill:{from:"top", toLayer:"Inner 9", stubMax:0.15}});
-    const dlg = await S.open({doc, project: Waffle.project("BdUI"), defs: new Map(), tab: "vias", edit: fn => fn(), info() {}});
+    const dlg = await WaffleStackupUI.open({doc, project: Waffle.project("BdUI"), defs: new Map(), tab: "vias", edit: fn => fn(), info() {}});
     const bdTable = dlg.findAll(n => n.getAttribute("aria-label") === "Backdrill pairs")[0];
     assert.ok(bdTable.textContent.includes("Inner 9") && bdTable.textContent.includes("Layer missing from the stack"),
       "Backdrill Pairs UI renders orphan warning row for missing stop layer");

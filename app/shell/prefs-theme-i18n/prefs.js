@@ -203,7 +203,7 @@ globalThis.WafflePrefs = (() => {
     "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": [RP], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
     "schematic.grid": [RP], "schematic.visibleGrid": [RP], "schematic.visibleGridStyle": [RP], "schematic.electricalGrid": [RP], "schematic.electricalGridOn": [RP], "schematic.autoJunctions": [RP, "packages/schematic-authoring/wire-edit.js"], "schematic.autoSplitWire": ["packages/schematic-authoring/wire-edit.js"], "schematic.hopOvers": [RP, "shell/workbench/editor.js"], "schematic.convertSpecialStrings": ["packages/schematic-authoring/sch-appearance.js"],
     "schematic.sheetSize": [RP], "schematic.orientation": [RP], "schematic.titleBlock": [RP],
-    "schematic.afterUpdatePcb": ["packages/eco-netlist/eco.js"], "schematic.singleNegation": ["packages/schematic-authoring/sch-appearance.js"],
+    "schematic.afterUpdatePcb": ["packages/eco-netlist/eco-view.js"], "schematic.singleNegation": ["packages/schematic-authoring/sch-appearance.js"],
     "pcb.grid": [RP], "pcb.snapGrid": [RP], "pcb.snapObjects": [RP, "packages/pcb-editing/pcb-edit.js"], "pcb.snapRadius": [RP],
     "pcb.rerouteOnDrag": ["shell/workbench/editor.js"], "pcb.smartGuides": ["shell/workbench/editor.js"], "pcb.hud": ["shell/workbench/editor.js"], "pcb.showRatsnest": ["shell/workbench/editor.js"], "pcb.designatorsFollow": ["shell/workbench/editor.js"],
     "pcb.trackWidth": ["packages/pcb-routing/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["packages/pcb-routing/router.js"], "pcb.viaDrill": ["packages/pcb-routing/router.js"], "pcb.importRules": ["packages/translator-worker/import-rules.js"],

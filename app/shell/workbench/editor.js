@@ -2172,9 +2172,9 @@
         if(!board){info("Open a PCB document to import "+file.name+".");return false;}
         if(board.id!==current)selectDocument(board.id);
         const action=isStackup?"import-stackup":"import-rules",owner=PS.capture(navHost,{document:true});
-        const wf=globalThis.WaffleEditorWorkflows&&(isStackup?globalThis.WaffleAltiumStackup&&globalThis.WaffleStackup&&globalThis.WaffleImpedance&&globalThis.WaffleRigidFlex:globalThis.WaffleRules)
+        const wf=globalThis.WaffleEditorWorkflows&&(isStackup?globalThis.WaffleAltiumStackup&&globalThis.WaffleStackupUI&&globalThis.WaffleImpedance&&globalThis.WaffleRigidFlex:globalThis.WaffleRules)
           ? WaffleEditorWorkflows
-          : await WaffleLazy.need(isStackup?["WaffleEditorWorkflows","WaffleAltiumStackup","WaffleStackup","WaffleImpedance","WaffleRigidFlex"]:["WaffleEditorWorkflows","WaffleRules"]).then(()=>WaffleEditorWorkflows);
+          : await WaffleLazy.need(isStackup?["WaffleEditorWorkflows","WaffleAltiumStackup","WaffleStackupUI","WaffleImpedance","WaffleRigidFlex"]:["WaffleEditorWorkflows","WaffleRules"]).then(()=>WaffleEditorWorkflows);
         if(!owner())return false;
         return opened=await (isStackup?wf.importStackup:wf.importRules)(workflowContext(action),file);
       }
@@ -2578,7 +2578,7 @@
     case "polygon-pour":case "repour":
       boardCommand(a,"WafflePolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
-      settle();boardCommand(a,"WaffleViaFence",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
+      settle();boardCommand(a,"WaffleViaFenceUI",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
     case "about":globalThis.WaffleAbout?.about();break;case "licenses":globalThis.WaffleAbout?.licenses();break;
     case "add-schematic":addDocument("schematic");break;case "add-pcb":addDocument("pcb");break;
     case "rename-document":fileDialog("renameDocument",[navHost]);break;

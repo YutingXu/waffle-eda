@@ -216,6 +216,7 @@
     "app/packages/drc/drc.js",
     "app/packages/schematic-authoring/dynamic-symbol.js",
     "app/packages/eco-netlist/eco.js",
+    "app/packages/eco-netlist/eco-view.js",
     "app/shell/workbench/edit-selection.js",
     "app/shell/commands-keymap/editor-key-dialogs.js",
     "app/shell/commands-keymap/editor-keys.js",
@@ -335,6 +336,7 @@
     "app/kernel/model/spatial.js",
     "app/shell/navigation/split-tabs.js",
     "app/packages/pcb-stackup/stackup.js",
+    "app/packages/pcb-stackup/stackup-ui.js",
     "app/packages/mcad-dxf/step-import.js",
     "app/shared/geometry-graphics/stroke-font.js",
     "app/packages/library/symbol-editor.js",
@@ -452,13 +454,15 @@
       "TS2741": 1
     },
     "app/packages/pcb-stackup/stackup.js": {
-      "TS2339": 2,
       "TS2353": 2,
       "TS2362": 1,
       "TS2363": 1,
       "TS2365": 2,
-      "TS2769": 1,
       "why": "Layer records extended after creation (key, dielectric), and Number/string inputs compared after coercion."
+    },
+    "app/packages/pcb-stackup/stackup-ui.js": {
+      "TS2769": 1,
+      "why": "Moved from stackup.js with the Layer Stack Manager dialog: a Map built from mapped [key, value] arrays widens to any[][]."
     },
     "app/packages/pcb-routing/timing-vision.js": {
       "TS2322": 1,

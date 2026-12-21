@@ -50,7 +50,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
+| app/packages/eco-netlist/eco-view.js | tool | 1 | Update PCB from schematics and Update schematics from PCB |
 | app/packages/drc/constraints-view.js | tool | 1 | Constraint manager |
 | app/packages/editor-tools/command-bar.js | tool | 1 | Coordinate entry |
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
@@ -58,7 +58,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
 | app/packages/pcb-editing/component-classes.js | tool | 1 | Component classes |
 | app/packages/pcb-editing/pin-swap.js | tool | 1 | Automatic net/pin optimiser |
-| app/packages/pcb-editing/via-fence.js | tool | 1 | Via fencing |
+| app/packages/pcb-editing/via-fence-ui.js | tool | 1 | Via fencing |
 | app/packages/pdn/pdn-view.js | tool | 1 | PDN analyser |
 | app/packages/si/si.js | tool | 1 | Signal integrity |
 | app/packages/thermal/thermal-view.js | tool | 1 | Thermal analysis |
@@ -75,7 +75,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
 | app/packages/editor-tools/logo-creator.js | shell | 1 | Logo creator |
 | app/packages/editor-tools/variants.js | shell | 2 | Variant management and a variant's description |
-| app/packages/eco-netlist/eco.js | shell | 1 | Sync settings (the change order in a dialog) |
+| app/packages/eco-netlist/eco-view.js | shell | 1 | Sync settings (the change order in a dialog) |
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
 | app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |
@@ -89,7 +89,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-autorouter/autorouter.js | shell | 1 | Autorouter |
 | app/packages/pcb-autorouter/fanout.js | shell | 1 | Fanout options |
 | app/packages/pcb-stackup/hdi.js | shell | 1 | HDI via setup |
-| app/packages/pcb-stackup/stackup.js | shell | 1 | Layer stack manager |
+| app/packages/pcb-stackup/stackup-ui.js | shell | 1 | Layer stack manager |
 | app/packages/pcb-stackup/via-stubs.js | shell | 1 | Via stub report |
 | app/packages/pcb-stackup/viastack.js | shell | 2 | Via stack and Via templates |
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
