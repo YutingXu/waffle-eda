@@ -583,6 +583,7 @@ declare var WaffleBoardMarks: WaffleGen<"WaffleBoardMarks">; // app/packages/edi
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
 declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/schematic-authoring/channel-tabs.js
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
+declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/packages/drc/constraints-view.js
 declare var WaffleDatasheetReader: WaffleGen<"WaffleDatasheetReader">; // app/packages/datasheets/datasheet-reader.js
 declare var WaffleDatasheetRecord: WaffleGen<"WaffleDatasheetRecord">; // app/datasheet-record.js
 declare var WaffleDatasheets: WaffleGen<"WaffleDatasheets">; // app/datasheets.js
@@ -807,6 +808,7 @@ declare var WaffleEasyEDAImport: WaffleGen<"WaffleEasyEDAImport">; // app/import
 declare var WaffleEasyEDAProWriter: WaffleGen<"WaffleEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var WaffleEasyEDAStandardWriter: WaffleGen<"WaffleEasyEDAStandardWriter">; // app/export-easyeda-standard.js
 declare var WaffleECO: WaffleGen<"WaffleECO">; // app/eco.js
+declare var WaffleECOView: WaffleGen<"WaffleECOView">; // app/packages/eco-netlist/eco-view.js
 declare var WaffleECOFindings: WaffleGen<"WaffleECOFindings">; // app/packages/eco-netlist/eco-findings.js
 declare var WaffleECOWorker: WaffleGen<"WaffleECOWorker">; // app/packages/eco-netlist/eco-worker.js
 declare var WaffleEditorDemand: WaffleGen<"WaffleEditorDemand">; // app/editor-demand.js
@@ -1222,6 +1224,7 @@ declare var WaffleUpdate: WaffleGen<"WaffleUpdate">; // app/update-check.js
 declare var WaffleVariants: WaffleGen<"WaffleVariants">; // app/variants.js
 declare var WaffleVectorize: WaffleGen<"WaffleVectorize">; // app/vectorize.js
 declare var WaffleViaFence: WaffleGen<"WaffleViaFence">; // app/via-fence.js
+declare var WaffleViaFenceUI: WaffleGen<"WaffleViaFenceUI">; // app/via-fence-ui.js
 declare var WaffleViaStack: WaffleGen<"WaffleViaStack">; // app/viastack.js
 declare var WaffleViaStubs: WaffleGen<"WaffleViaStubs">; // app/via-stubs.js
 declare var WaffleViewConfig: WaffleGen<"WaffleViewConfig">; // app/view-config.js
