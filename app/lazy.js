@@ -272,7 +272,8 @@ globalThis.WaffleLazy = (() => {
     WaffleNaming: {scripts: ["packages/insights/naming.js"], css: ["packages/insights/naming.css"], deps: ["WaffleLayer","WaffleNetIntent"]},
     WaffleSignals: {scripts: ["kernel/model/signals.js"], deps: ["WaffleNetIntent", "WaffleEditSummary"]},
     WaffleDocViews: {scripts: ["shell/navigation/doc-views.js"], css: ["shell/navigation/doc-views.css"], deps: ["WaffleSpatialMotion"]},
-    WaffleRules: {scripts: ["packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js"], css: ["packages/drc/rules-editor.css"], deps: ["WaffleLandContours", "WaffleGeometryCurves", "WaffleDocViews", "WaffleNetIntent", "WaffleSignals", "WaffleAltiumRules", "WaffleDesignQueryRecord", "WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WaffleRooms", "WaffleComponentClasses"]},
+    WaffleRules: {scripts: ["packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js"], deps: ["WaffleLandContours", "WaffleGeometryCurves", "WaffleNetIntent", "WaffleSignals", "WaffleAltiumRules", "WaffleDesignQueryRecord", "WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WaffleRooms", "WaffleComponentClasses"]},
+    WaffleRulesEditor: {scripts: ["packages/drc/rules-editor.js"], css: ["packages/drc/rules-editor.css"], deps: ["WaffleRules", "WaffleDocViews"]},
     WaffleComponentFamilies: {scripts: ["packages/library/component-families.js"]},
     // Library panel, footprint wizard (+ package families) and editors (the panel opens them).
     WaffleLibraryPairing: {scripts: ["packages/library/library-pairing.js"]},
@@ -645,7 +646,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleAI"], "mcp");
   on(["WaffleMessages"], "messages");
   on(["WaffleChecks", "WaffleMessages"], "show-problems");
-  on(["WaffleRules", "WaffleImpedance", "WaffleQuery"], "rules", "import-rules");
+  on(["WaffleRulesEditor", "WaffleImpedance", "WaffleQuery"], "rules", "import-rules");
   on(["WaffleStackup", "WaffleImpedance", "WaffleRigidFlex"], "stackup");
   on(["WaffleAltiumStackup", "WaffleStackup", "WaffleImpedance", "WaffleRigidFlex"], "import-stackup");
   on(["WaffleViaStack"], "viaStack", "viaTemplates");

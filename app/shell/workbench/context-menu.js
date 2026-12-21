@@ -284,17 +284,17 @@ globalThis.WaffleContextMenu = (() => {
   // touched: what fn changes, for the undo journal. A Signals action writes the Signals store (project.signals).
   const SIGNALS = [{fields:["signals"]}];
   function edit(ctx, fn, touched) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }, undefined, touched); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
-  // Rules and Constraints Editor (rules.js) opened on the rules that apply to the object under the pointer.
+  // Rules and Constraints Editor (rules-editor.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
     const L = globalThis.WaffleLazy, i = ctx.item;
     // rulesFor stages a one-shot subject. Finish loading its consumer before staging it.
-    if (L?.modules?.().includes("WaffleRules")) {
-      const modules = [...(L.forAction?.("rules", ctx.kind) || ["WaffleRules"]), "WaffleEditorWorkflows", "WaffleUIKit"];
+    if (L?.modules?.().includes("WaffleRulesEditor")) {
+      const modules = [...(L.forAction?.("rules", ctx.kind) || ["WaffleRulesEditor"]), "WaffleEditorWorkflows", "WaffleUIKit"];
       if (!L.has?.(modules)) await L.need(modules);
     }
     if (!ctx.isCurrent()) return;
     const component = i?.kind === "part" ? i.ref || undefined : undefined;
-    globalThis.WaffleRules?.rulesFor?.({net:ctx.net || undefined, component, layer:ctx.kind === "pcb" ? i?.layer || undefined : undefined});
+    globalThis.WaffleRulesEditor?.rulesFor?.({net:ctx.net || undefined, component, layer:ctx.kind === "pcb" ? i?.layer || undefined : undefined});
     ctx.host.act("rules");
   }
   async function filterByThis(ctx) {

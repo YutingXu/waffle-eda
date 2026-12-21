@@ -47,9 +47,9 @@ async function run(browser) {
     const openRules = async (section) => {
       await page.evaluate(async sec => {
         if (sec) {
-          await WaffleLazy.need("WaffleRules");
+          await WaffleLazy.need("WaffleRulesEditor");
           const h = WaffleNavHost;
-          WaffleRules.open({project: h.project(), doc: h.doc(), defs: h.defs(), edit: h.edit, info: h.info, units: h.units?.(), section: sec});
+          WaffleRulesEditor.open({project: h.project(), doc: h.doc(), defs: h.defs(), edit: h.edit, info: h.info, units: h.units?.(), section: sec});
         } else {
           await WaffleNavHost.act("rules");
         }
@@ -178,7 +178,7 @@ async function run(browser) {
     await page.evaluate(() => {
       const h = WaffleNavHost;
       let current = true, attempts = 0;
-      WaffleRules.open({...WaffleProjectSession.command(h), section:"checks", isCurrent:() => current,
+      WaffleRulesEditor.open({...WaffleProjectSession.command(h), section:"checks", isCurrent:() => current,
         edit(...args) {
           if (!attempts++) return false;
           const ok = h.edit(...args);

@@ -2172,9 +2172,9 @@
         if(!board){info("Open a PCB document to import "+file.name+".");return false;}
         if(board.id!==current)selectDocument(board.id);
         const action=isStackup?"import-stackup":"import-rules",owner=PS.capture(navHost,{document:true});
-        const wf=globalThis.WaffleEditorWorkflows&&(isStackup?globalThis.WaffleAltiumStackup&&globalThis.WaffleStackup&&globalThis.WaffleImpedance&&globalThis.WaffleRigidFlex:globalThis.WaffleRules)
+        const wf=globalThis.WaffleEditorWorkflows&&(isStackup?globalThis.WaffleAltiumStackup&&globalThis.WaffleStackup&&globalThis.WaffleImpedance&&globalThis.WaffleRigidFlex:globalThis.WaffleRulesEditor)
           ? WaffleEditorWorkflows
-          : await WaffleLazy.need(isStackup?["WaffleEditorWorkflows","WaffleAltiumStackup","WaffleStackup","WaffleImpedance","WaffleRigidFlex"]:["WaffleEditorWorkflows","WaffleRules"]).then(()=>WaffleEditorWorkflows);
+          : await WaffleLazy.need(isStackup?["WaffleEditorWorkflows","WaffleAltiumStackup","WaffleStackup","WaffleImpedance","WaffleRigidFlex"]:["WaffleEditorWorkflows","WaffleRulesEditor"]).then(()=>WaffleEditorWorkflows);
         if(!owner())return false;
         return opened=await (isStackup?wf.importStackup:wf.importRules)(workflowContext(action),file);
       }
