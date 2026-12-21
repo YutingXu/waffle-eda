@@ -55,7 +55,7 @@ async function run() {
     assert.equal(M.open({...H, doc:() => copy}, 50, 50, {hit:{item:part, doc:board}}), null, "ignore a late pointer hit from a same-ID board");
     const saved = Object.fromEntries(["WaffleHost","WafflePrefs","WaffleProjectWindowClient","WaffleProjectConnections",
       "WaffleDRCFixes","WaffleDRCWaivers","WaffleShell","WaffleLazy","WaffleReviewAnnotate","WaffleSignalsPanel","WaffleQuery",
-      "WaffleRules","WaffleDRCView","WaffleMessages","WafflePCBDraw"].map(key => [key, globalThis[key]]));
+      "WaffleRulesEditor","WaffleDRCView","WaffleMessages","WafflePCBDraw"].map(key => [key, globalThis[key]]));
     for (const action of [...explorer, ...markers, "object-history", "comment-add", "signals-panel",
       "rules", "query-panel", "drc-check-net", "polygon-slice"]) {
       const item = action === "polygon-slice" ? {kind:"polygon", id:"pour"} : part;
@@ -93,7 +93,7 @@ async function run() {
           const button = $('.nav-menu [data-menu-action="' + action + '"]');
           assert.ok(button && !button.disabled, action);
           Object.assign(globalThis, {WaffleReviewAnnotate:null, WaffleSignalsPanel:null, WaffleQuery:null,
-            WaffleMessages:null, WaffleRules:null, WaffleLazy:{...L, has:() => false, need:() => pending}});
+            WaffleMessages:null, WaffleRulesEditor:null, WaffleLazy:{...L, has:() => false, need:() => pending}});
           button.click();
           if (change === "replace") { owner.project = A.clone(project); owner.newProjectEpoch(); }
           if (change === "switch") host.activeProjectId = () => "other-session";
@@ -103,7 +103,7 @@ async function run() {
             WaffleDRCView:{checkNet:net => calls.push(net)}, WaffleProjectConnections:{open:record},
             WaffleReviewAnnotate:{commentOn:record}, WaffleSignalsPanel:{actions:{newSignal:record}},
             WaffleMessages:{revealProblem:v => { calls.push(v); return true; }}, WafflePCBDraw:{setContextTarget:id => calls.push(id)},
-            WaffleRules:{rulesFor:s => calls.push(s.component)}, WaffleQuery:{fromItem:() => "isPart", toggle:record,
+            WaffleRulesEditor:{rulesFor:s => calls.push(s.component)}, WaffleQuery:{fromItem:() => "isPart", toggle:record,
               applyIndexed:async () => { if (change === "during-query") owner.authoredRevision++; return {ok:true}; }}});
           resume(action === "drc-explain" ? kit : {run:record, targetFor:history.targetFor,
             liveSource:() => ({run:(cmd,o) => calls.push(cmd,o.tab)}),
@@ -302,6 +302,14 @@ async function run() {
     assert.equal(KM.resolve("Ctrl+W", {kind: "schematic", tool: "select", canvas: true, documentId: "d"}), "start-wire");
     assert.equal(KM.resolve("Ctrl+W", {kind: "pcb", tool: "select", canvas: true, documentId: "d"}), "route");
     reset();
+  });
+  await test("keyboard: a refused Close document says why, as the tab's × does", async () => {
+    const refusal = "This document changed during review. Open the comparison again.", told = [], info = H.info, lazy = globalThis.WaffleLazy;
+    H.info = message => told.push(message);
+    globalThis.WaffleLazy = {...lazy, need: name => name === "WaffleDocTabs" ? Promise.resolve({run: () => Promise.reject(Error(refusal))}) : lazy.need(name)};
+    try { await K.closeDocument(); }
+    finally { H.info = info; globalThis.WaffleLazy = lazy; }
+    assert.deepEqual(told, [refusal]);
   });
 
   await test("Single \\ negation: the preference redraws every open sheet", async () => {
