@@ -120,8 +120,8 @@ globalThis.WaffleBOM = (() => {
     };
   }
   const sameText = (a, b) => upper(a) === upper(b);
-  // A report groups every schematic sheet, unless options.forBoard limits it to the sheets the board
-  // implements, as an output package for that board does.
+  // A report groups every schematic sheet, unless options.forBoard limits it to the parts the board
+  // implements (Waffle.boardExpects), as an output package for that board does.
   function pick(project, options = {}) {
     const hasParts = d => d.items.some(i => i.kind === "part");
     const board = options.board == null ? Waffle.boardSelection(project, {}).board || null :
@@ -173,9 +173,11 @@ globalThis.WaffleBOM = (() => {
     };
     const expected = board && sheets.length ? Waffle.boardExpects(project, board) : null;
     const scope = expected && expected.sheets.size !== sheets.length ? expected.sheets : null;
+    // A BOM for one board also leaves out the parts another board holds when the boards share sheets.
+    const held = options.forBoard && expected ? expected.expects : null;
     for (const sheet of sheets) {
       if (source === "pcb" && scope && !scope.has(sheet.id)) continue;
-      for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) sch.push(entry(item, sheet));
+      for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) if (!held || held(item)) sch.push(entry(item, sheet));
     }
     const brd = parts(board).map(item => entry(item, board));
     const duplicates = [], paired = brd.length && sch.length;
