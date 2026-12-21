@@ -389,6 +389,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions), undefined, "the window has no revision the folder lost");
       await act(page, "revisions");
       await revisions(page).getByRole("button", {name: /^New revision from /}).click();
+      await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "E");
       await close(page);
       await saveAll(page);
       assert.ok(!fs.readFileSync(manifest, "utf8").includes("boardRevision."), "and its next save writes none back");
