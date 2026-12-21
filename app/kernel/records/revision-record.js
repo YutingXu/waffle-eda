@@ -12,16 +12,16 @@ globalThis.WaffleRevisionRecord = (() => {
     if (str(w) && w.trim()) return {letter: w.trim(), status: "draft", legacy: true};
     return plain(w) && str(w.letter) && w.letter.trim() ? w : null;
   }
+  const isDraft = w => w?.status === "draft" && !w.legacy;
   const list = p => Array.isArray(p?.revisions) ? p.revisions.filter(r => plain(r) && str(r.id) && str(r.letter)) : [];
   const normalizeLetter = letter => String(letter ?? "").replace(/\s+/g, " ").trim().toUpperCase();
-  function isOpen(p, ref) {
-    const w = working(p);
-    return w?.status === "draft" && !w.legacy && ref != null && (w.id === ref || normalizeLetter(w.letter) === normalizeLetter(ref));
-  }
   // REV2 can itself be a label. Only try the friendly spelling of Rev 2 after literal lookup.
   function lookup(p, ref) {
     const all = list(p), id = plain(ref) ? ref.id : ref;
-    const entry = all.find(r => r.id === id);
+    // Open releases already have an entry. An open draft competes with every stored ID and label.
+    const w = working(p);
+    if (isDraft(w)) all.push(w);
+    const entry = id && all.find(r => r.id === id);
     if (entry || (plain(ref) && id)) return entry || null;
     const key = String((plain(ref) ? ref.letter : ref) ?? "").trim();
     if (!key) return null;
@@ -33,14 +33,20 @@ globalThis.WaffleRevisionRecord = (() => {
       return matches[0] || null;
     }
     const short = key.replace(/^rev(ision)?\s*/i, "");
-    return byLetter(key) || (short && short !== key && !isOpen(p, key) ? byLetter(short) : null);
+    return byLetter(key) || (short && short !== key ? byLetter(short) : null);
   }
   // A saved selection can pin the snapshot as well as its ID or letter.
-  function find(p, ref) {
+  function resolve(p, ref) {
     const entry = lookup(p, ref);
     if (entry && ref?.root != null && ref.root !== entry.root) fail("The selected revision no longer matches its snapshot.");
     return entry;
   }
+  // History callers can only act on stored entries.
+  function find(p, ref) {
+    const entry = resolve(p, ref);
+    return entry === p?.revision ? null : entry;
+  }
+  const isOpen = (p, ref) => isDraft(p?.revision) && resolve(p, ref) === p.revision;
   // A merge can keep several releases with one letter. Old records without
   // IDs can follow a status change only when the stored copy is unambiguous.
   function workingCopies(p, w = working(p)) {
@@ -129,5 +135,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isOpen, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

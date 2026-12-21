@@ -633,7 +633,7 @@ globalThis.WaffleAPI = (() => {
   // One place that knows how each optional module is called. Missing modules are
   // reported by features.list() and fail with a clear message.
   const modules = {
-    bom: () => globalThis.WaffleBOM?.report,
+    bom: () => globalThis.WaffleBOM,
     drc: () => globalThis.WaffleDRC?.batch || (!globalThis.WaffleLazy && globalThis.WaffleRules?.drc),
     erc: () => globalThis.WaffleERC?.run,
     annotate: () => globalThis.WaffleAnnotate?.plan,
@@ -755,6 +755,16 @@ globalThis.WaffleAPI = (() => {
       return () => (!session || session()) && project() === live && options.target?.() === target &&
         folderOf(live) === folder && (!versioned || host.documentId?.() === doc && revision() === rev);
     }
+    // A worker can read another draft, then switch back before its first
+    // transaction or while a proposal is waiting for review. Keep that
+    // observation for the lifetime of this command or extension activation.
+    const group = options.group, bound = group ? capture(false) : options.commandCurrent;
+    let stale = false;
+    const commandCurrent = bound && (() => {
+      if (!stale && !bound()) stale = true;
+      return !stale;
+    });
+    const editIsCurrent = current => commandCurrent?.() !== false && current();
     function checkDeadline() {
       if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
     }
@@ -767,7 +777,7 @@ globalThis.WaffleAPI = (() => {
     function editRequest(mode) {
       const current = capture(), epoch = options.editEpoch?.();
       return {mode, current, denied() {
-        if (!current()) return {applied:0, stale:true};
+        if (!editIsCurrent(current)) return {applied:0, stale:true};
         if (epoch !== options.editEpoch?.() || !allowed(E)) return {applied:0, revoked:true};
         if (options.alive && !options.alive()) return {applied:0, cancelled:true};
         checkDeadline();
@@ -875,11 +885,10 @@ globalThis.WaffleAPI = (() => {
       return out;
     }
     // The checkpoint and the captured proposal never cross the worker boundary.
-    const group = options.group, initialProject = group && project(), drafts = new Map();
+    const drafts = new Map();
     const DRAFT = Symbol(), MAX_DRAFT_BYTES = 8 * 1024 * 1024;
     let draftBytes = 0;
     function runEdit(label, fn, touched, scope) {
-      if (group && project() !== initialProject) throw Error("The script's project changed. Run it again in the new project.");
       const previous = group && group.revision === host.revision?.() && host.revision ? group.checkpoint : null;
       let ran = false;
       const run = () => { fn(); ran = true; };
@@ -947,7 +956,7 @@ globalThis.WaffleAPI = (() => {
       const ready = () => {
         if (options.alive && !options.alive()) return {applied: 0, cancelled: true};
         checkDeadline();
-        if (!current()) return {applied: 0, stale: true};
+        if (!editIsCurrent(current)) return {applied: 0, stale: true};
         if (source !== options.editEpoch?.() || !allowed("edit") || write && !permission["write:edits"] ||
             propose && !permission["propose:edits"]) return {applied: 0, revoked: true};
         return null;
@@ -1685,7 +1694,13 @@ globalThis.WaffleAPI = (() => {
       "external.cancel": [X, runId => (options.external ? options.external.cancel(ext, String(runId ?? "")) : false)],
       "external.configure": [X, tool => { if (!options.external) throw Error(EXTERNAL_UNAVAILABLE); return options.external.configure(ext, String(tool ?? "")); }],
       "features.list": [N, () => Object.keys(modules).filter(k => modules[k]() || globalThis.WaffleLazy?.modules?.().includes(FEATURE_GLOBALS[k]))],
-      "bom": [R, (settings = {}) => withFeature("bom", f => toPlain(f(project(), settings)))],
+      "bom": [R, (settings = {}) => withFeature("bom", bom => {
+        const p = project(), run = () => toPlain(bom.report(p, settings));
+        const lazy = globalThis.WaffleLazy;
+        if (!lazy?.need || globalThis.WaffleQueryFilter || !bom.viewSettings(p, settings).query) return run();
+        const current = capture();
+        return Promise.resolve(lazy.need("WaffleQueryFilter")).then(() => { checkRead(current); return run(); });
+      })],
       "drc": [R, runDRC],
       "erc": [R, (o = {}) => withFeature("erc", f => toPlain(f(project(), o)))],
       "annotate.plan": [R, (o = {}) => withFeature("annotate", f => toPlain(f(project(), o)))],
@@ -1742,6 +1757,7 @@ globalThis.WaffleAPI = (() => {
     function call(method, args = [], inProcess = true) {
       // A callback can read a second project or document, then switch back before commit.
       // Once another call observes the switch, the original token stays invalid.
+      commandCurrent?.();
       if (transaction && !transaction.request.current()) transaction = null;
       if (method === "transaction.begin") return beginTransaction();
       if (method === "transaction.discard") return !!takeTransaction(args[0]);
@@ -1758,6 +1774,9 @@ globalThis.WaffleAPI = (() => {
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
       assertAllowed(method);
+      // A script can wait before opening its first transaction. Its own edits
+      // advance the edit counter, but must stay in the invoking session and draft.
+      if (perm === E && stale) return {applied:0, stale:true};
       const run = () => fn(...(Array.isArray(args) ? args : [args]));
       const reads = perm === R, activate = method === "documents.activate";
       const current = (reads || activate) && capture();
@@ -1787,7 +1806,7 @@ globalThis.WaffleAPI = (() => {
     };
     if (!options.localCommands) options.localCommands = env.commands;
     const api = facade((method, args) => call(method, args, true), env);
-    return {api, call, assertAllowed, registry, handlers, env};
+    return {api, call, commandCurrent, assertAllowed, registry, handlers, env};
   }
 
   // The v1 wire format uses IDs. A deleted ID must not bind to a namesake.
@@ -1807,6 +1826,10 @@ globalThis.WaffleAPI = (() => {
     const steps = [];
     // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object.
     function step(fn, done) {
+      if (globalThis.WaffleRevisionRecord.blocked(p)) {
+        host.info(globalThis.WaffleRevisionRecord.message(p));
+        return false;
+      }
       const before = JSON.stringify(p), held = A.locks.held(p);
       A.locks.begin();
       try { fn(); } catch (e) { p = JSON.parse(before); throw e; }

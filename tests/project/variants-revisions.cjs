@@ -9,7 +9,7 @@ for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messa
   "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
   "waivers", "drc-waivers", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
   "legacy-command-contract", "commands-headless", "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
-  "format-2-values", "format-2-model", "revisions"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "format-2-values", "format-2-model", "revisions", "proposal", "atrium-api", "scripting"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, V = WaffleVariants, RV = WaffleRevisions;
 const example = () => WaffleParts.example();
 const part = (doc, ref) => doc.items.find(i => i.kind === "part" && i.ref === ref);
@@ -325,6 +325,26 @@ require("../support/async-suite.cjs")(async () => {
     draft.letter = "rev2";
     assert.equal(RV.find(q, "Rev REV2"), second, "exact label case wins over a folded match");
     assert.throws(() => compare("Rev2"), /ambiguous/);
+  }
+  // The open draft participates in the same ID and literal lookup as parked drafts.
+  {
+    const q = example();
+    RV.start(q, {letter: "2", date});
+    const open = RV.newFrom(q, null, {letter: "REV2", date}), parked = q.revisions[0];
+    part(q.documents[0], "U1").dnp = true;
+    const run = (name, revision) => WaffleCommandsHeadless.run(q, name, {revision});
+    const live = run("variant_bom");
+    assert.equal(live.total, 6);
+    assert.equal(run("variant_bom", "Rev 2").total, 7);
+    for (const ref of ["REV2", " rev2 ", "Revision REV2", open.id, {id: open.id}, {letter: "REV2"}]) {
+      assert.deepEqual(run("variant_bom", ref), live);
+      for (const name of ["delete_revision", "switch_revision"]) assert.throws(() => run(name, ref), /open draft/);
+    }
+    assert.throws(() => run("variant_bom", {id: open.id, root: parked.root}), /no longer matches/);
+    assert.deepEqual(q.revisions, [parked]);
+    open.id = "2";
+    assert.deepEqual(run("variant_bom", "2"), live, "the open ID wins over a parked label");
+    assert.deepEqual(run("delete_revision", parked.id), {deleted: "2"});
   }
   // Big boards: moving one track costs a few chunks.
   {
@@ -997,6 +1017,9 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(names({variant: null}).includes("U1") && !names({variant: "Lite"}).includes("U1"), "3D/STEP follows the variant");
     // Output jobs take options.variant per output.
     const J = WaffleOutputJobs;
+    const applied = V.apply(q, "Lite");
+    assert.equal(WaffleSchAppearance.resolveSpecialStrings("=VariantName", applied, applied.documents[0]), "Lite",
+      "title blocks name the variant actually rendered, even after applying it clears activeVariant");
     const set = {name: "Per variant", outputs: [{kind: "bom", enabled: true, options: {variant: "Lite", formats: ["csv"]}}, {kind: "pnp", enabled: true, options: {variant: "Lite"}}]};
     const run = J.run(q, set, {date});
     const files = run.files || run.entries || [];
@@ -1047,7 +1070,14 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(doc.name, original);
     } finally { globalThis.WaffleRevisions = RV; }
     assert.ok(WaffleCommandsHeadless.run(s, "list_revisions", {}).working.locked, "read commands still run");
+    const rename = 'const d = await api.documents.active(); return api.transaction(tx => tx.setDocument(d.id, {name:"Late"}));';
+    const blocked = await WaffleScripting.runHeadless(s, rename);
+    assert.equal(blocked.result?.blocked, true);
+    assert.equal(blocked.result.applied, 0);
+    assert.equal(blocked.transactions, 0);
+    assert.deepEqual(blocked.project.documents, s.documents);
     WaffleCommandsHeadless.run(s, "new_revision", {});
+    assert.equal((await WaffleScripting.runHeadless(s, rename)).result.applied, 1);
     WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"});
   }
 

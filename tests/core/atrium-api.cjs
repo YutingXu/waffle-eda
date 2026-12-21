@@ -101,6 +101,22 @@ assert.match(spice,/^C1 FILTER 0 10n$/m,"unit letters are dropped: SPICE reads F
   assert.equal(host.steps.length,0);assert.equal(host.api.proposals.review(draft.handle).applied,oracle.length);
   assert.deepEqual(reviewed,oracle);assert.deepEqual(host.project,scratch);assert.equal(host.steps.length,1);
 }
+// Another callback can read a different draft while the first awaits approval.
+// Switching back does not revive the outstanding edit.
+{
+  let original = true;
+  const h = API.headless(A.clone(base), {commandCurrent:() => original, approve() {
+    original = false;
+    h.api.documents.active();
+    original = true;
+    return true;
+  }});
+  const result = h.api.transaction(tx => tx.setDocument(board.id, {name:"Stale"}));
+  assert.equal(result.stale, true);
+  assert.equal(result.applied, 0);
+  assert.deepEqual(h.steps, []);
+  assert.equal(h.api.documents.active().name, board.name);
+}
 // ------------------------------------------------------------ transactions
 let r=api.transaction("Add via",tx=>{tx.add({kind:"via",x:5,y:5,diameter:.6,drill:.3,layer:"Multi",net:"GND"});});
 assert.equal(r.applied,1);assert.equal(r.added.length,1);assert.equal(h.steps.length,1);
@@ -369,6 +385,29 @@ require("../support/async-suite.cjs")(async()=>{
     assert.deepEqual(await lz.erc(),{violations:[],lazy:true});assert.deepEqual(asked,["WaffleERC"],"the feature loads through WaffleLazy");
     if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
     if(hadLazy)globalThis.WaffleLazy=hadLazy;else delete globalThis.WaffleLazy;
+  }
+  // Loading the BOM alone need not load the query engine. An API report using
+  // a saved filter needs it even if the BOM dialog has never been opened.
+  {
+    const lazy = globalThis.WaffleLazy, filter = globalThis.WaffleQueryFilter, p = A.clone(base);
+    WaffleBOM.saveView(p, {name:"One resistor", query:'part where ref = "R1"'});
+    const api = API.headless(p, {extension:{id:"script", permissions:API.SCRIPT_PERMISSIONS}}).api;
+    const asked = [];
+    try {
+      delete globalThis.WaffleQueryFilter;
+      globalThis.WaffleLazy = {async need(name) {
+        asked.push(name);
+        require("../../app/packages/query/query-filter.js");
+        globalThis.WaffleQueryFilter ??= filter;
+      }};
+      assert.ok(api.bom().rows.length);
+      assert.deepEqual(asked, []);
+      assert.equal((await api.bom({view:"One resistor"})).lineCount, 1);
+      assert.deepEqual(asked, ["WaffleQueryFilter"]);
+    } finally {
+      if (lazy) globalThis.WaffleLazy = lazy; else delete globalThis.WaffleLazy;
+      if (filter) globalThis.WaffleQueryFilter = filter; else delete globalThis.WaffleQueryFilter;
+    }
   }
   // A folder project: a call that reads or edits the project waits until every member and definition is
   // loaded; settings and slides (which load their own source) do not; a permission revoked meanwhile refuses.

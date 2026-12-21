@@ -12,6 +12,7 @@ for(const m of ["sch-objects","wire-edit","auto-wire","edit-selection","sch-plac
 require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");require("../../app/shell/commands-keymap/scripting.js");
 require("../../app/extensions/manifests.js");
 require("../../app/shell/problems-diagnostics/diagnostics.js");
+require("../../app/kernel/runtime/project-session.js");
 const A=Waffle,X=WaffleExtensions;
 const loadedBuiltins=()=>WaffleBuiltinExtensionManifests.map(({manifest})=>manifest.id).filter(id=>
   !!require.cache[require.resolve("../../app/extensions/packages/"+id+".js")]);
@@ -28,6 +29,7 @@ let project=WaffleParts.example(),current=project.documents.find(d=>d.kind==="pc
 const history=[],messages=[],exported=[],actions=[],prompts=[];
 let folderSession; // the saved project's folder session (folder-project.js), the write target while it is open
 const host={
+  capture:()=>WaffleProjectSession.capture(host),
   folderProject:()=>folderSession,project:()=>project,documentId:()=>current,revision:()=>revision,selection:()=>selection,
   select(ids){selection=new Set(ids);X.notify("selectionChanged");},
   edit(fn){const before=JSON.stringify(project);try{fn();}catch(e){project=JSON.parse(before);throw e;}history.push(before);revision++;X.notify("documentChanged");},
@@ -401,6 +403,170 @@ const done=(async()=>{
   assert.deepEqual(await X.execute("renumber.byX"),{changed:0});
 
   // --------------------------------------------- scripts: one undo step, own worker
+  // Switch drafts between worker RPCs, keeping the project, document and edit counter.
+  {
+    const id="test.delayed", original=project, count=history.length, get=host.selection;
+    const late=`const doc=await api.documents.active();
+      await api.selection.get();
+      return api.transaction(tx=>tx.setDocument(doc.id,{name:"Late"}));`;
+    const roundtrip=`await api.selection.get();
+      const doc=await api.documents.active();
+      await api.selection.get();
+      return api.transaction(tx=>tx.setDocument(doc.id,{name:"from "+doc.name}));`;
+    await X.install(pkg({id,permissions:["read:project","ui:command","write:edits"],activationEvents:["onCommand:test.late","onCommand:test.defer","onCommand:test.pending"]},
+      `exports.activate=api=>{
+        api.commands.register("test.late",async()=>{${late}});
+        api.commands.register("test.roundtrip",async()=>{${roundtrip}});
+        api.commands.register("test.dynamic",()=>api.documents.active());
+        api.commands.register("test.defer",async name=>{
+          const doc=await api.documents.active();
+          setTimeout(async()=>{
+            const result=await api.transaction(tx=>tx.setDocument(doc.id,{name}));
+            console.log(name,result.stale?"stale":result.applied);
+          },0);
+        });
+        api.commands.register("test.pending",()=>new Promise(()=>{}));
+      };`));
+    try {
+      project=A.clone(original);
+      host.selection=()=>{project.revision.id="B";return get();};
+      for(const run of [
+        ()=>X.runScript(late),
+        ()=>X.runScript(`const doc=await api.documents.active();
+          return api.transaction(async tx=>{await api.selection.get();tx.setDocument(doc.id,{name:"Late"});});`),
+        async()=>({value:await X.execute("test.late")})
+      ]){
+        project.revision={id:"A",letter:"A"};
+        const result=await run();
+        assert.equal(project.revision.id,"B");
+        assert.equal(result.value?.stale,true,result.error?.message || "late edit must be stale");
+        assert.equal(result.value.applied,0);
+        assert.equal(history.length,count);
+      }
+      const initial=board().name;
+      host.selection=()=>{
+        const away=project.revision.id==="B";
+        project.revision.id=away?"A":"B";
+        board().name=away?"Another":initial;
+        X.notify("activeDocumentChanged");
+        return get();
+      };
+      assert.equal((await X.runScript(roundtrip)).value?.stale,true,"a script cannot reuse reads from another draft");
+      assert.equal((await X.execute("test.roundtrip")).stale,true,"a read from A cannot feed a later edit back in B");
+      host.selection=get;
+      const event=await X.runScript(`const doc=await api.documents.active();
+        const ids=await new Promise(resolve=>{
+          api.events.on("selectionChanged",({ids})=>resolve(ids));
+          console.log("waiting");
+        });
+        console.log("observed");
+        return api.transaction(tx=>tx.setDocument(doc.id,{name:ids[0]}));`,
+        {onLog:(_,text)=>{
+          if(text==="waiting"){project.revision.id="A";X.notify("selectionChanged",{ids:["from A"]});}
+          if(text==="observed")project.revision.id="B";
+        }});
+      assert.equal(event.value?.stale,true,"event data from A cannot feed an edit back in B");
+      const queued=await X.runScript(`return new Promise(resolve=>{
+        api.events.on("selectionChanged",({ids})=>resolve(ids[0]));
+        console.log("waiting");
+      });`,{onLog:(_,text)=>{
+        if(text!=="waiting")return;
+        project.revision.id="A";
+        X.notify("selectionChanged",{ids:["from A"]});
+        project.revision.id="B";
+        Promise.resolve().then(()=>X.notify("selectionChanged",{ids:["from B"]}));
+      }});
+      assert.equal(queued.value,"from B","a payload queued in another draft is discarded before delivery");
+      assert.equal(project.revision.id,"B");
+      assert.equal(board().name,initial);
+      assert.equal(history.length,count);
+      const deferred=async(name,next,expected)=>{
+        await X.execute("test.defer",name);
+        project.revision={id:next,letter:next};
+        const logged=()=>X.logs(id).some(line=>line.text===name+" "+expected);
+        for(let i=0;i<100&&!logged();i++)await wait(5);
+        assert.ok(logged(),name+" "+expected);
+      };
+      await deferred("Same","B",1);
+      assert.equal(board().name,"Same","same-draft background edits still work");
+      await deferred("Detached","C","stale");
+      assert.equal(board().name,"Same");
+      assert.equal(history.length,count+1);
+      const pending=assert.rejects(X.execute("test.pending"),/working project changed/i);
+      await deferred("Concurrent","C",1);
+      project.revision={id:"D",letter:"D"};
+      const [edit,doc]=await Promise.all([X.execute("test.late"),X.execute("test.dynamic")]);
+      assert.equal(edit.applied,1,"a fresh command can edit D");
+      assert.equal(doc.id,current,"a runtime command dispatched during restart waits for re-registration");
+      await pending;
+      assert.equal(board().name,"Late");
+      undo();undo();undo();
+    } finally {
+      host.selection=get;
+      project=original;
+      await X.uninstall(id);
+    }
+  }
+  // No command or panel restarts this listener. The first events in a new draft
+  // must reach fresh subscriptions once, without reviving a revoked listener.
+  {
+    const id="test.listener", original=project, count=history.length, get=host.selection;
+    project=A.clone(original);
+    project.revision={id:"A",letter:"A",status:"draft"};
+    await X.install(pkg({id,activationEvents:["onStartup"],permissions:["read:project","write:edits"]},
+      `exports.activate=async api=>{
+        await new Promise(resolve=>setTimeout(resolve,0));
+        await api.selection.get();
+        api.events.on("activeDocumentChanged",()=>console.log("active"));
+        api.events.on("selectionChanged",async ({ids})=>{
+          const doc=await api.documents.active();
+          const result=await api.transaction(tx=>tx.setDocument(doc.id,{name:ids[0]}));
+          console.log(ids[0],result.applied);
+        });
+      };`));
+    try {
+      await X.activate(id);
+      for(const letter of ["A","B","C"]){
+        project.revision={id:letter,letter,status:"draft"};
+        // On C, emit in the worker's next tick, before activation registers its listeners.
+        if(letter==="C")host.selection=()=>{
+          host.selection=get;
+          X.notify("selectionChanged",{ids:[letter]});
+          return get();
+        };
+        X.notify("activeDocumentChanged");
+        if(letter!=="C")X.notify("selectionChanged",{ids:[letter]});
+        const edited=()=>X.logs(id).some(line=>line.text===letter+" 1");
+        for(let i=0;i<100&&!edited();i++)await wait(5);
+        assert.ok(edited(),"event edit in draft "+letter);
+        assert.equal(board().name,letter);
+      }
+      assert.equal(X.logs(id).filter(line=>line.text==="active").length,3);
+      // A revoke and regrant while activation is pending must not restore queued work.
+      project.revision={id:"D",letter:"D",status:"draft"};
+      host.selection=()=>{
+        host.selection=get;
+        X.notify("selectionChanged",{ids:["D"]});
+        Promise.resolve().then(()=>{
+          X.grant(id,"read:project",false);
+          X.grant(id,"read:project",true);
+        });
+        return get();
+      };
+      X.notify("activeDocumentChanged");
+      await wait(0);
+      await X.activate(id);
+      assert.equal(host.selection,get,"the notification arrived during activation");
+      await wait(0);
+      assert.equal(board().name,"C");
+      assert.equal(history.length,count+3);
+    } finally {
+      host.selection=get;
+      await X.uninstall(id);
+      history.length=count;
+      project=original;
+    }
+  }
   const hist=history.length;
   const performanceLease=WaffleDiagnostics.startPerformance(), privateArgument="DEVELOPER_SCRIPT_PRIVATE_MARKER";
   assert.equal((await X.runScript("return args",{args:privateArgument})).value,privateArgument);
