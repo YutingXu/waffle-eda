@@ -145,6 +145,41 @@ async function removedOutside(browser) {
     assert.deepEqual(await page.evaluate(paths=>paths.map(onDisk),missing),[true,true,true]);
     assert.deepEqual(await page.evaluate(()=>["s4","s5","s6"].map(id=>WaffleNavHost.folderProject().getDocumentRef(id).missing)),[undefined,undefined,undefined]);
     console.log("PASS three open sheets whose files went missing are asked about once, and Restore saved copies writes each back");
+    // Locate reads asynchronously. A file returning and disappearing again creates a new conflict for the same ID.
+    const located=all.find(row=>row.path===missing[0]);
+    await page.evaluate(row=>{
+      WaffleHost.pickFile=async()=>({async arrayBuffer(){
+        if (!window.finishLocate) await new Promise(resolve=>{window.finishLocate=resolve;});
+        return Uint8Array.from(atob(row.base64),c=>c.charCodeAt(0)).buffer;
+      }});
+      outside([row.path]);
+    },located);
+    const locate=page.getByRole("button",{name:"Locate document…",exact:true});
+    await locate.click();
+    await page.waitForFunction(()=>!!window.finishLocate);
+    await page.evaluate(row=>outside([row.path],row),located);
+    assert.deepEqual((await settled()).conflicts,[]);
+    await page.evaluate(path=>outside([path]),located.path);
+    assert.deepEqual((await settled()).conflicts,["s4"]);
+    await page.evaluate(()=>finishLocate());
+    await locate.waitFor();
+    assert.equal(await page.evaluate(path=>onDisk(path),located.path),false,"the old Locate cannot restore a new conflict");
+    await locate.click();
+    await page.waitForFunction(path=>onDisk(path)&&!WaffleNavHost.folderProject().conflicts.size,located.path);
+    console.log("PASS only a fresh Locate can restore a replacement conflict for the same document");
+
+    const two=benchFiles(id=>["s5","s6"].includes(id)).find(f=>f.path===fewer.path);
+    await page.evaluate(async manifest=>{
+      const h=WaffleNavHost;
+      await h.selectDocument("s4");
+      const doc=h.doc(), item={id:"local",kind:"netlabel",text:"VCC",x:0,y:0};
+      h.edit(()=>doc.items.push(item),"Add label",[{doc,items:[item]}]);
+      outside([manifest.path,"S4 ADC.wsch"],manifest);
+    },two);
+    const removal=page.getByRole("dialog",{name:"Document removed",exact:true});
+    await removal.getByText(/S4 ADC was removed/).waitFor();
+    await removal.getByRole("button",{name:"Discard Document",exact:true}).click();
+    await page.waitForFunction(()=>!WaffleNavHost.project().documents.some(doc=>doc.id==="s4"));
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }
