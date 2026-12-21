@@ -47,7 +47,7 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 //   validate(p) / gc(p) / packPlan(p, packs) / storeStats(p)
 globalThis.WaffleRevisionStore = (() => {
   const G = globalThis;
-  const {LIMIT, STATUS, working, workingCopies, list, find, isOpen, locked, releasedIds, newReleases, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
+  const {LIMIT, STATUS, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
   // ASME Y14.35 revision letters: I, O, Q, S, X and Z are skipped (they read as digits).
   const ALPHABET = "ABCDEFGHJKLMNPRTUVWY";
   // Project fields that are history or session state, not design: never in a snapshot, kept as
@@ -510,11 +510,10 @@ globalThis.WaffleRevisionStore = (() => {
   }
   // Only an omitted reference unconditionally means live. A stored ID or letter can also be "working".
   function isWorkingRef(p, ref) {
-    if (ref !== "working") return ref == null || isOpen(p, ref) && !find(p, ref);
+    if (ref !== "working") return ref == null || isOpen(p, ref);
     if (find(p, ref)) fail('Revision "working" is ambiguous. Omit the reference for the working design or select the frozen revision explicitly.');
     return true;
   }
-  const isDraft = w => !!w && !w.legacy && w.status === "draft";
   // Park the open draft: its design becomes its entry's root (replaced each time it is parked). Nothing else changes.
   function park(p, opts = {}) {
     const w = working(p);

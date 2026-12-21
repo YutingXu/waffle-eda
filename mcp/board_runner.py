@@ -65,6 +65,7 @@ MODULES = ModuleTable({
     "datasheet-record": _app("kernel/records/datasheet-record"),
     "links": _app("packages/slides-views/links", "link-record", "model", "hierarchy", "datasheet-record", "design-query-record", "calculation-records"),
     "format-2-upgrades": _app("kernel/format2/format-2-upgrades", "format-2-codec"),
+    "project-session": _app("kernel/runtime/project-session", "uuid-v7"),
     "revision-record": _app("kernel/records/revision-record"),
     "format-2-model": _app("kernel/format2/format-2-model", "revision-record", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
@@ -179,7 +180,7 @@ MODULES = ModuleTable({
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
-    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
+    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
     "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip", "variants", "sexpr"),
