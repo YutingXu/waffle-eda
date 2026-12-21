@@ -749,16 +749,18 @@ globalThis.WaffleAPI = (() => {
     const revision = () => host.revision?.() ?? 0;
     // Bind each wait independently. A host can replace a project with a copy that has
     // identical IDs and edit counter. Reviewed proposals guard their selected rows instead.
-    function capture(versioned = true) {
-      const live = project(), target = options.target?.(), session = host.capture?.();
-      const folder = folderOf(live), doc = host.documentId?.(), rev = revision();
-      return () => (!session || session()) && project() === live && options.target?.() === target &&
-        folderOf(live) === folder && (!versioned || host.documentId?.() === doc && revision() === rev);
+    // The editor's session predicate (WaffleProjectSession.capture) decides whether the design changed,
+    // so a derived copper refill does not count. A host without sessions has one counter for its own edits.
+    function capture({revision: versioned = true, document = versioned} = {}) {
+      const live = project(), target = options.target?.(), session = host.capture?.({revision: versioned});
+      const folder = folderOf(live), doc = host.documentId?.(), rev = !session && versioned && revision();
+      return () => (session ? session() : !versioned || revision() === rev) && project() === live &&
+        options.target?.() === target && folderOf(live) === folder && (!document || host.documentId?.() === doc);
     }
     // A worker can read another draft, then switch back before its first
     // transaction or while a proposal is waiting for review. Keep that
     // observation for the lifetime of this command or extension activation.
-    const group = options.group, bound = group ? capture(false) : options.commandCurrent;
+    const group = options.group, bound = group ? capture({revision: false}) : options.commandCurrent;
     let stale = false;
     const commandCurrent = bound && (() => {
       if (!stale && !bound()) stale = true;
@@ -774,8 +776,8 @@ globalThis.WaffleAPI = (() => {
       checkDeadline();
       if (!current()) throw Error("The design changed while preparing the request.");
     }
-    function editRequest(mode) {
-      const current = capture(), epoch = options.editEpoch?.();
+    function editRequest({mode, versioned = true} = {}) {
+      const current = capture({revision: versioned, document: true}), epoch = options.editEpoch?.();
       return {mode, current, denied() {
         if (!editIsCurrent(current)) return {applied:0, stale:true};
         if (epoch !== options.editEpoch?.() || !allowed(E)) return {applied:0, revoked:true};
@@ -910,13 +912,13 @@ globalThis.WaffleAPI = (() => {
       return !!entry;
     }
     function guardRevision(live, ids) {
-      const rev = host.revision?.(), U = globalThis.WaffleUndoStore, docs = live.documents.filter(d => ids === "all" || ids.has(d.id));
+      const U = globalThis.WaffleUndoStore, docs = live.documents.filter(d => ids === "all" || ids.has(d.id));
       const stamp = d => {
         const v = U?.documentVersions?.(d, live);
         return v && [v.floor, v.items, v.outer, v.pours, v.library, v.project, v.parameters];
       };
-      const stamps = docs.map(stamp), current = capture(false);
-      return () => current() && !host.editInProgress?.() && (rev != null && host.revision?.() === rev ||
+      const stamps = docs.map(stamp), current = capture({revision: false}), unchanged = host.revision && capture({document: false});
+      return () => current() && !host.editInProgress?.() && (unchanged && unchanged() ||
         docs.length > 0 && docs.every((d, i) => stamps[i] && globalThis.WaffleProposal.equal(stamps[i], stamp(d))));
     }
     function change(label, mutate, touched, {mode, work, moved, current}) {
@@ -951,7 +953,7 @@ globalThis.WaffleAPI = (() => {
     function settle(proposal, label, {untrusted = false, review = false, valid, rows: preview} = {}) {
       const P = globalThis.WaffleProposal, live = project(), permission = ext.permissions;
       if (!P) throw Error("Proposals are unavailable in this build.");
-      const source = options.editEpoch?.(), current = valid || capture(false);
+      const source = options.editEpoch?.(), current = valid || capture({revision: false});
       const write = permission?.["write:edits"], propose = permission?.["propose:edits"];
       const ready = () => {
         if (options.alive && !options.alive()) return {applied: 0, cancelled: true};
@@ -1004,7 +1006,7 @@ globalThis.WaffleAPI = (() => {
       }
       // The sheet transform comes with a sheet, or with the first script that changes objects of one.
       if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id)))) {
-        const request = editRequest(mode);
+        const request = editRequest({mode});
         return WaffleLazy.need("WaffleSchPlace").then(() => request.denied() || commit(label, ops, select, mode));
       }
       const work = {...live, library: [...live.library], documents: live.documents.map(d => {
@@ -1015,7 +1017,7 @@ globalThis.WaffleAPI = (() => {
       // A small board move changes only the guarded geometric fields of the copied items.
       // Schematic transforms can also reroute wires; mixed and structural edits use the full diff.
       const moved = ops.length <= 32 && ops.every(o => o?.op === "move") && work.documents.every(d => !docs.has(d.id) || d.kind === "pcb") ? new Map() : null;
-      const active = host.documentId?.(), current = select && capture(false);
+      const active = host.documentId?.(), current = select && capture({revision: false});
       const r = ops.length ? change(label, after => applyOps(after, ops, active, true, moved), docs, {mode, work, moved}) : {applied: 0, added: [], removed: 0};
       return then(r, res => {
         if (select && (res.applied || !ops.length) && current() && host.documentId?.() === active)
@@ -1129,7 +1131,7 @@ globalThis.WaffleAPI = (() => {
       }));
     }
     function runFeature(action, o, mode) {
-      const request = editRequest(mode);
+      const request = editRequest({mode});
       if (action !== "annotate.apply") o = {...o, doc:board(o.doc).id};
       return featureEdits[action](o, request);
     }
@@ -1733,20 +1735,20 @@ globalThis.WaffleAPI = (() => {
       const perm = h[0];
       if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
     }
-    // Private facade messages share one guard for overlapping callbacks at the same
-    // revision. A new target replaces it, so abandoned callbacks cannot pin old projects.
-    let transaction = null;
+    // Private facade messages: each transaction holds the project, draft and document it began on, by its own
+    // token. Edits made meanwhile, its own overlapping transactions included, do not invalidate it: its operations
+    // apply to the design as it is when it commits. Permission is checked at commit, so an empty transaction
+    // needs none. A transaction whose target changed is dropped, so an abandoned callback cannot pin an old project.
+    const transactions = new Map();
     function beginTransaction() {
       checkDeadline();
-      assertAllowed("transaction.commit");
-      if (!transaction || transaction.request.denied()) transaction = {request: editRequest(), token: A.id(), pending: 0};
-      transaction.pending++;
-      return transaction.token;
+      const token = A.id();
+      transactions.set(token, editRequest({versioned: false}));
+      return token;
     }
     function takeTransaction(token) {
-      if (!transaction || transaction.token !== token) return null;
-      const {request} = transaction;
-      if (!--transaction.pending) transaction = null;
+      const request = transactions.get(token);
+      transactions.delete(token);
       return request;
     }
     // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
@@ -1758,14 +1760,13 @@ globalThis.WaffleAPI = (() => {
       // A callback can read a second project or document, then switch back before commit.
       // Once another call observes the switch, the original token stays invalid.
       commandCurrent?.();
-      if (transaction && !transaction.request.current()) transaction = null;
+      for (const [token, request] of transactions) if (!request.current()) transactions.delete(token);
       if (method === "transaction.begin") return beginTransaction();
       if (method === "transaction.discard") return !!takeTransaction(args[0]);
+      let transaction;
       if (method === "transaction.commit") {
-        const request = takeTransaction(args[3]);
-        if (!request) return {applied: 0, stale: true};
-        const denied = request.denied();
-        if (denied) return denied;
+        transaction = takeTransaction(args[3]);
+        if (!transaction) return {applied: 0, stale: true};
         args = args.slice(0, 3);
       }
       const h = handlers[method];
@@ -1774,6 +1775,8 @@ globalThis.WaffleAPI = (() => {
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
       assertAllowed(method);
+      const denied = transaction?.denied();
+      if (denied) return denied;
       // A script can wait before opening its first transaction. Its own edits
       // advance the edit counter, but must stay in the invoking session and draft.
       if (perm === E && stale) return {applied:0, stale:true};
@@ -1783,7 +1786,7 @@ globalThis.WaffleAPI = (() => {
       const folder = (reads || perm === E || activate) && !READS_ON_DEMAND.has(method) && folderOf(project());
       let value;
       if (folder && !folder.completeFor("extension")) {
-        const edit = perm === E && editRequest();
+        const edit = perm === E && (transaction || editRequest());
         value = folder.requireClosure({purpose:"extension"}).then(() => {
           assertAllowed(method);
           if (edit) return edit.denied() || run();

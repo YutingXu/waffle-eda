@@ -8,6 +8,7 @@ require("../../app/packages/schematic-authoring/sch-appearance.js");require("../
 for(const m of ["sch-objects","wire-edit","auto-wire"])require("../../app/packages/schematic-authoring/"+m+".js");
 require("../../app/shell/workbench/edit-selection.js");require("../../app/packages/schematic-authoring/sch-place.js");require("../../app/packages/pcb-editing/pcb-edit.js");
 require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
+require("../../app/kernel/runtime/project-session.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
 const ref=(p,doc,r)=>p.documents.find(d=>d.id===doc.id).items.find(i=>i.ref===r);
@@ -427,6 +428,65 @@ require("../support/async-suite.cjs")(async()=>{
     perms={"read:project":true};complete=false;
     await Promise.resolve(core.call("slides.list")).catch(()=>{});
     assert.deepEqual(loads,["extension","extension"],"slides load their own source");
+  }
+  // Each transaction keeps the project, draft and document it began on. Edits made meanwhile, its own
+  // overlapping or nested transactions included, do not invalidate it, and an empty one needs no edit permission.
+  {
+    const h=API.headless(A.clone(base),{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}}});
+    const tracks=h.project.documents.find(d=>d.id===board.id).items.filter(i=>i.kind==="track").map(i=>i.id);
+    const overlapping=await Promise.all([
+      h.api.transaction("A",async tx=>{await null;tx.move(tracks[0],1,0);}),
+      h.api.transaction("B",async tx=>{await null;await null;tx.move(tracks[1],1,0);})]);
+    assert.deepEqual(overlapping.map(r=>r.applied),[1,1],"overlapping transactions both apply");
+    const outer=await h.api.transaction("Outer",async tx=>{
+      tx.move(tracks[2],1,0);
+      return (await h.api.transaction("Inner",inner=>inner.move(tracks[3],1,0))).applied;
+    });
+    assert.deepEqual([outer.applied,outer.result],[1,1],"a nested transaction keeps the outer edit");
+    assert.deepEqual(h.steps,["A","B","Inner","Outer"]);
+    const ro=API.headless(A.clone(base),{extension:{id:"script",permissions:{"read:project":true}}});
+    assert.deepEqual(await ro.api.transaction(()=>42),{applied:0,result:42},"a read-only script's empty transaction returns its result");
+    assert.deepEqual((await S.runHeadless(base,"return api.transaction(tx => 42)",{write:false})).result,{applied:0,result:42});
+  }
+  // The editor's session predicate decides whether the design changed. A derived copper refill advances only the
+  // render revision, so it makes neither a transaction nor a read that waited stale; an authored edit or a draft
+  // switch still does.
+  {
+    const inner=API.headless(A.clone(base),{});
+    let render=0,authored=0;
+    const host={...inner.host,revision:()=>render,authoredRevision:()=>authored,activeProjectId:()=>"session",projectEpoch:()=>1,
+      capture:o=>WaffleProjectSession.capture(host,o),
+      edit(fn,label){const done=inner.host.edit(fn,label);if(done!==false){render++;authored++;}return done;}};
+    const api=API.create(host,{extension:{id:"script",permissions:{...API.SCRIPT_PERMISSIONS}},approve:()=>true}).api;
+    const refill=()=>{render++;};
+    const tracks=inner.project.documents.find(d=>d.id===board.id).items.filter(i=>i.kind==="track").map(i=>i.id);
+    assert.equal((await api.transaction("Move",async tx=>{await null;refill();tx.move(tracks[0],1,0);})).applied,1,
+      "a refill while the callback waits leaves the transaction current");
+    const had=globalThis.WaffleERC,lazy=globalThis.WaffleLazy;
+    let loaded;
+    try {
+      delete globalThis.WaffleERC;
+      globalThis.WaffleLazy={modules:()=>["WaffleERC"],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleERC={run:()=>({violations:[]})};resolve();};})};
+      let read=api.erc();refill();loaded();
+      assert.deepEqual(await read,{violations:[]},"a refill while a read waits on its module");
+      delete globalThis.WaffleERC;
+      read=api.erc();host.edit(()=>{inner.project.name="Edited";},"Rename");loaded();
+      await assert.rejects(read,/design changed/,"an authored edit while a read waits");
+    } finally {
+      if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
+      if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
+    }
+    let drafted=api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[4],dx:1,dy:0}]});refill();
+    assert.equal(api.proposals.review(drafted.handle).applied,1,"a refill between a draft and its review");
+    drafted=api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[4],dx:1,dy:0}]});host.edit(()=>{inner.project.name="Edited again";},"Rename again");
+    assert.equal(api.proposals.review(drafted.handle).stale,true,"an authored edit between a draft and its review");
+    const late=await api.transaction("Late",async tx=>{await null;inner.project.revision={id:"B",letter:"B"};tx.move(tracks[1],1,0);});
+    assert.deepEqual(late,{applied:0,stale:true,result:undefined},"a draft switch while the callback waits refuses the transaction");
+    const switched=await Promise.all([
+      api.transaction("Before",async tx=>{await null;tx.move(tracks[2],1,0);}),
+      api.transaction("After",async tx=>{await null;await null;inner.project.revision={id:"C",letter:"C"};tx.move(tracks[3],1,0);})]);
+    assert.deepEqual(switched.map(r=>r.applied),[1,0],"only the transaction whose draft changed is refused");
+    assert.deepEqual(inner.steps,["Move","Rename","Proposed edit","Rename again","Before"]);
   }
   // Security regressions: own fields only, no code-bearing proposals.
   {

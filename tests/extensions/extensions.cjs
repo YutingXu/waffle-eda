@@ -29,7 +29,7 @@ let project=WaffleParts.example(),current=project.documents.find(d=>d.kind==="pc
 const history=[],messages=[],exported=[],actions=[],prompts=[];
 let folderSession; // the saved project's folder session (folder-project.js), the write target while it is open
 const host={
-  capture:()=>WaffleProjectSession.capture(host),
+  capture:o=>WaffleProjectSession.capture(host,o),
   folderProject:()=>folderSession,project:()=>project,documentId:()=>current,revision:()=>revision,selection:()=>selection,
   select(ids){selection=new Set(ids);X.notify("selectionChanged");},
   edit(fn){const before=JSON.stringify(project);try{fn();}catch(e){project=JSON.parse(before);throw e;}history.push(before);revision++;X.notify("documentChanged");},
@@ -596,6 +596,28 @@ const done=(async()=>{
   assert.equal(r.ok,false);assert.match(r.error.message,/time limit/);
   const text="return (await api.items.list({kind: 'part'})).length";
   assert.equal((await X.runScript(text)).value,(await WaffleScripting.runHeadless(project,text)).result,"the same text runs headlessly");
+  // Overlapping and nested transactions each apply, and a read-only script's empty transaction returns its
+  // result: the same answers from the editor's worker and from a headless run.
+  {
+    const overlap=`const tracks = (await api.items.list({doc: ${JSON.stringify(board().id)}, kind: "track", fields: ["id"]})).map(t => t.id);
+      const both = await Promise.all([
+        api.transaction("A", async tx => { await api.selection.get(); tx.move(tracks[0], 1, 0); }),
+        api.transaction("B", async tx => { await api.selection.get(); await api.selection.get(); tx.move(tracks[1], 1, 0); })]);
+      const outer = await api.transaction("Outer", async tx => {
+        tx.move(tracks[2], 1, 0);
+        return (await api.transaction("Inner", inner => inner.move(tracks[3], 1, 0))).applied;
+      });
+      return [...both.map(r => r.applied), outer.applied, outer.result];`;
+    const headless=(await WaffleScripting.runHeadless(project,overlap)).result,steps=history.length;
+    assert.deepEqual(headless,[1,1,1,1]);
+    assert.deepEqual((await X.runScript(overlap)).value,headless,"the editor applies every overlapping and nested transaction");
+    assert.equal(history.length,steps+1);
+    const empty="return api.transaction(tx => 42)",remove=`return api.transaction(tx => tx.remove(${JSON.stringify(board().items[0].id)}))`;
+    assert.deepEqual((await X.runScript(empty,{write:false})).value,{applied:0,result:42},"a read-only script's empty transaction returns its result");
+    assert.deepEqual((await WaffleScripting.runHeadless(project,empty,{write:false})).result,{applied:0,result:42});
+    for(const r of [await X.runScript(remove,{write:false}),await WaffleScripting.runHeadless(project,remove,{write:false})])
+      assert.match(r.error.message,/propose:edits or write:edits/,"an edit from a read-only script is still refused");
+  }
 
   // ----------------------------------------------- disable releases the worker
   for(const e of X.list())if(e.enabled)await X.setEnabled(e.id,false);
