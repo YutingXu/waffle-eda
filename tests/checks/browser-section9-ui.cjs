@@ -25,7 +25,7 @@ async function run(browser) {
       const h = globalThis.WaffleNavHost;
       const pcb = h.project().documents.find(d => d.kind === "pcb");
       h.selectDocument(pcb.id);
-      await globalThis.WaffleLazy.need("WaffleConstraints");
+      await globalThis.WaffleLazy.need("WaffleConstraintsView");
       await globalThis.WaffleLazy.need("WaffleSelectPopup");
       await globalThis.WaffleLazy.need("WaffleTestpointManager");
       await globalThis.WaffleLazy.need("WaffleQueryBuilder");
@@ -42,7 +42,7 @@ async function run(browser) {
         lastTouched = touched;
         return origEdit(fn, label, touched, scope);
       };
-      const d = globalThis.WaffleConstraints.open({
+      const d = globalThis.WaffleConstraintsView.open({
         project: h.project(), doc: h.doc(), defs: h.defs(),
         info: h.info, edit: spyEdit, exportFile: h.exportFile
       });
