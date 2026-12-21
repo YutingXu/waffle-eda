@@ -474,7 +474,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         G.window?.focus?.();
         const opts = data.args && typeof data.args === "object" ? {...data.args} : {};
         const panelize = data.action === "panelize";
-        const tool = await G.WaffleLazy?.need?.(panelize ? "WafflePanel" : "WaffleECO");
+        const tool = await G.WaffleLazy?.need?.(panelize ? "WafflePanel" : "WaffleECOView");
         checkWriter(session);
         if (panelize) {
           await tool?.open?.(editor, opts);

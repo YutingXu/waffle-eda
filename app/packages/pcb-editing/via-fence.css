@@ -1,4 +1,4 @@
-/* Via fencing tool (WaffleViaFence.open). Uses shared .ui-tool-surface / .ui-split-workspace primitives. */
+/* Via fencing tool (WaffleViaFenceUI.open). Uses shared .ui-tool-surface / .ui-split-workspace primitives. */
 .via-fence-panel .vf-root {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;min-inline-size:0;overflow:hidden}
 .via-fence-panel .vf-pick {display:block;min-inline-size:0}
 .via-fence-panel .vf-pick > select {inline-size:100%;min-inline-size:0}

@@ -126,7 +126,7 @@ assert.ok(pw&&pw.items[0].severity==="error"&&/typically/.test(pw.items[0].text)
 // Headless entry point on WaffleBOM.
 assert.equal(typeof B.optimise,"function");assert.ok(B.optimise(nb).proposals);
 
-// ------------------------------------------------------------ inline hints (bom.js Lines grid)
+// ------------------------------------------------------------ inline hints (bom-ui.js Lines grid)
 {
   require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
   const hp=WaffleParts.example(),[hs,hb]=hp.documents;

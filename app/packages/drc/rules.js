@@ -106,13 +106,13 @@ globalThis.WaffleRules = (() => {
   // Polygon Connect Style. "polygon" defers to each polygon's own Connect Style;
   // "auto" is the smart per-pad choice made by WafflePolygonPour.
   const CONNECT=[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"],["polygon","As set on the polygon"]];
-  const CONNECT_KINDS=[["th","Through-hole pads"],["smd","SMD pads"],["via","Vias"]];
-  const CONNECT_KEYS=["style","conductorWidth","entries","angle","airGap"];
+  const CONNECT_KINDS=Object.freeze([["th","Through-hole pads"],["smd","SMD pads"],["via","Vias"]]);
+  const CONNECT_KEYS=Object.freeze(["style","conductorWidth","entries","angle","airGap"]);
   // Clearance object-kind matrix, as Altium's Clearance rule: an optional sparse map of
   // "kindA-kindB" (kinds in this order, A not after B) to a gap in mm. A missing cell, or
   // no matrix at all (the default "single value for all" mode), uses the rule's gap.
   // Hole cells are checked only where set: a plated hole lies inside its own pad copper.
-  const CLEAR_KINDS=[["track","Track"],["arc","Arc"],["smd","SMD Pad"],["th","TH Pad"],["via","Via"],["fill","Fill"],["poly","Polygon"],["region","Region"],["text","Text"],["hole","Hole"]];
+  const CLEAR_KINDS=Object.freeze([["track","Track"],["arc","Arc"],["smd","SMD Pad"],["th","TH Pad"],["via","Via"],["fill","Fill"],["poly","Polygon"],["region","Region"],["text","Text"],["hole","Hole"]]);
   const CK_INDEX=new Map(CLEAR_KINDS.map(([k],i)=>[k,i]));
   const clearKey=(a,b)=>CK_INDEX.get(a)<=CK_INDEX.get(b)?a+"-"+b:b+"-"+a;
   const CLEAR_PAIRS=[];for(let i=0;i<CLEAR_KINDS.length;i++)for(let j=i;j<CLEAR_KINDS.length;j++)if(!(CLEAR_KINDS[i][0]==="hole"&&CLEAR_KINDS[j][0]==="hole"))CLEAR_PAIRS.push(CLEAR_KINDS[i][0]+"-"+CLEAR_KINDS[j][0]);
@@ -303,7 +303,7 @@ globalThis.WaffleRules = (() => {
       fields:[L("transition","Bend zone to rigid region",1.5),L("stiffenerGap","Bend zone to stiffener",1),L("coverlayExpansion","Coverlay opening expansion",.1),L("minWeb","Minimum coverlay web",.25)]}
   };
   const RIGID_FLEX=new Set(["flexLayers","flexVias","bendKeepout","bendCrossing","bendRadius","flexCopper","stiffener","flexRouting","flexBuild"]);
-  const ORDER=Object.keys(TYPES);
+  const ORDER=Object.freeze(Object.keys(TYPES));
   // Rule types the design rule check enforces. The others are stored for routing, fanout and fabrication tools.
   const CHECKED=new Set(ORDER.filter(t=>!["routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask","supplyNets"].includes(t)));
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
@@ -313,14 +313,14 @@ globalThis.WaffleRules = (() => {
   // Checks that only run in batch DRC (not online while editing).
   const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
-  const BUILTIN_CHECKS=[
+  const BUILTIN_CHECKS=Object.freeze([
     {type:"netAntennae",title:"Net Antennae",category:"Built-in Checks",help:"Track ends that connect to nothing of their net (stubs)."},
     {type:"courtyard",title:"Missing Courtyard",category:"Built-in Checks",help:"Placed footprints without a courtyard outline."},
     {type:"roomDefinition",title:"Room Definition",category:"Built-in Checks",help:"Components assigned to a room must lie inside it."}
-  ];
+  ]);
   const isCheckableType=t=>CHECKED.has(t)||t==="routingTopology";
-  const CHECKABLE_TYPES=ORDER.filter(isCheckableType);
-  const ALL_CHECK_TYPES=[...CHECKABLE_TYPES,...BUILTIN_CHECKS.map(c=>c.type)];
+  const CHECKABLE_TYPES=Object.freeze(ORDER.filter(isCheckableType));
+  const ALL_CHECK_TYPES=Object.freeze([...CHECKABLE_TYPES,...BUILTIN_CHECKS.map(c=>c.type)]);
   const CATEGORIES=["Electrical","Routing","Mask","Plane","Manufacturing","High Speed","Signal Integrity","Rigid-Flex","Placement"];
   const LEGACY=[["clearance","clearance","gap"],["width","trackWidth","min"],["viaStyle","viaDrill","holeMin"]];
   const SCOPE_KINDS=[["all","All"],["net","Net"],["netclass","Net class"],["diffpair","Differential pair"],["diffpairclass","Differential pair class"],["layer","Layer"],["component","Component"],["componentclass","Component class"],["signal","Signal"],["tag","Tag"]];
