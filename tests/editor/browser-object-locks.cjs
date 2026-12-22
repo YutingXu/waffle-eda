@@ -4,9 +4,9 @@
 // unlocked objects, the locked ones keep every field a lock holds (Waffle.locks.holds) and the status says why, or
 // take the change when it is only to open fields, as a designator's. Where it changes something, it runs
 // again with every second object locked: it changes nothing, or the unlocked ones in one undo step. It runs again where
-// the design takes no edit, on a released revision and in a second window that may not make it: it changes nothing, and
-// the status says why, never that it worked nor that something failed inside. Then gestures,
-// history and the refused edit itself, which starts no check and no pour refill. tests/core/object-locks.cjs has the rule; tests/automation/headless-parity.py the MCP commands.
+// the design takes no edit (a released revision, a document someone else holds, a folder being opened, a second window
+// that may not make it): it changes nothing, its edit is answered false, and the status says why. Neither the status nor
+// the dialog says that it worked or that something failed inside. Then gestures, history and the refused edit itself, which starts no check and no pour refill. tests/core/object-locks.cjs has the rule; tests/automation/headless-parity.py the MCP commands.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url"), {isDeepStrictEqual} = require("node:util");
 const {actions} = require("../../docs/headless-parity.json");
 
@@ -21,6 +21,18 @@ const SKIPS = {pcb: new Set(["align-bottom", "align-grid", "align-hcenter", "ali
   "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw", "align-grid", "cut", "swap-library", "swap-variant-pick", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more"])};
 // The locked wire on the pin of a part that these move follows it (Waffle.locks.AUTOMATIC, attached).
 const FOLLOWS = Object.fromEntries(["spacing-h-more", "spacing-h-less", "align-bottom", "align-hcenter", "align-left", "align-right", "align-vcenter", "distribute-h", "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw"].map(a => [a, ["w1"]]));
+
+// The dialogs that stay open when a control in them edits the design, and report it in their own status line. Every control
+// of them is an action of its own where the design takes no edit.
+const WORKED = ["revisions", "testpoint-manager", "via-stubs", "rule-sets", "multichannel", "fabProfiles"];
+// Where the design takes no edit: how many actions must at least be refused, the reason, and which of the actions that edit are.
+const HELD = "Ann is editing this document. It is read-only here.";
+const REFUSES = {
+  released: {least: 40, reason: /^Rev A is released and read-only/, edits: (_, action) => !/^revision/.test(action)},
+  held: {least: 40, reason: /^Ann is editing/, edits: () => true},
+  opening: {least: 40, reason: /^Opening…/, edits: () => true},
+  window: {least: 6, reason: /^A detached tab can only change its own document/, edits: control => control.wrote.includes("other")}
+};
 
 // These change only open fields (Waffle.locks.OPEN), and so locked objects too.
 const OPEN = {pcb: ["union-create"], schematic: ["annotate-reset", "union-create"]};
@@ -53,9 +65,10 @@ async function open(browser) {
   });
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-  await page.evaluate(async defs => {
+  await page.evaluate(async ([defs, HELD]) => {
     const host = WaffleNavHost, status = document.querySelector("#status"), wait = ms => new Promise(done => setTimeout(done, ms));
-    await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDrawUI", "WaffleUndoStore", "WafflePastePlan", "WaffleRouter", "WafflePolygonPour", "WaffleRevisions", "WaffleRevisionsUI", "WaffleProposal"]);
+    await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDrawUI", "WaffleUndoStore", "WafflePastePlan", "WaffleRouter", "WafflePolygonPour", "WaffleRevisions", "WaffleRevisionsUI", "WaffleProposal", "WaffleCollabLock"]);
+    const lock = globalThis.WaffleCollabLock;
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     // Waits that follow the page's own pace: some rendered frames with the timers between them, and an action's end (or
     // the dialog it opened, or 2 s for a tool that stays).
@@ -66,6 +79,15 @@ async function open(browser) {
       await frames(3);
     };
     let edits = 0; host.onEdit(() => { edits++; });
+    // What the editor answered each edit asked of it.
+    let answers = []; const edit = host.edit; host.edit = (...args) => { const answer = edit(...args); answers.push(answer); return answer; };
+    const dialogs = () => [...document.querySelectorAll("dialog[open]")], usable = dialog => [...dialog?.querySelectorAll("button,input,select,textarea") || []].filter(c => !c.disabled && !c.readOnly && c.offsetParent);
+    const nameOf = c => (c.getAttribute("aria-label") || c.textContent || c.title).trim();
+    const work = c => {
+      if (c.matches("button,[type=checkbox],[type=radio]")) return c.click();
+      if (c.matches("select")) c.selectedIndex = (c.selectedIndex + 1) % c.options.length; else c.value = c.type === "number" ? "2" : "Z";
+      for (const type of ["input", "change"]) c.dispatchEvent(new Event(type, {bubbles: true}));
+    };
     globalThis.lockTest = {
       edits: () => edits,
       wait, status: () => status.textContent, items: () => JSON.parse(JSON.stringify(host.doc().items)),
@@ -85,12 +107,15 @@ async function open(browser) {
         if (kind === "pcb") { doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; doc.rooms = [{id: "room", name: "Room", points: [[2, 2], [50, 2], [50, 28], [2, 28]]}]; }
         doc.items = items.map(i => locked.includes(i.id) ? {...i, locked: true} : {...i});
         project.revision = {letter: "A", status: refuses === "released" ? "released" : "draft", date: "2026-12-20"};
+        this.opened?.(); this.opened = null;
+        globalThis.WaffleCollabLock = refuses === "held" ? {...lock, guard: () => HELD} : lock;
         if (refuses === "window") await this.showInWindow(project, doc.id);
         else { await host.openProject(project); await host.selectDocument(doc.id); }
+        if (refuses === "opening" && !(this.opened = host.beginFolderAdoption({}))) throw Error("The folder did not start to open.");
         host.view().restoreCamera({...host.view().camera(), cx: 30, cy: 20, scale: 14}); host.redraw();
       },
-      // The next projects open where the design takes no edit: "released", or "window", a second window of a main window
-      // that has the project (a stand-in, which counts the edits it is sent).
+      // The next projects open where the design takes no edit (a mode of REFUSES). "window" is a second window of a main
+      // window that has the project (a stand-in, which counts the edits it is sent).
       refuses: null, sent: 0, handed: 0,
       async showInWindow(project, tab) {
         project.id = "main";
@@ -110,22 +135,28 @@ async function open(browser) {
         const now = new Map(items.map(i => [i.id, i])), counts = held ? Waffle.locks.holds : k => k !== "copperBasis";
         return before.filter(was => { const is = now.get(was.id); return !is || Object.keys({...was, ...is}).some(k => k !== "locked" && counts(k) && !same(was[k], is[k])); }).map(i => i.id);
       },
-      // Runs one action as its menu item does, or as its key when that does nothing, and the main button of the dialog it opens.
-      async act(action, kind, items, locked) {
+      // Runs one action as its menu item does, or as its key when that does nothing, and the main button of the dialog it
+      // opens, or the control of that name.
+      async act(action, kind, items, locked, name) {
         for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
         await this.open(kind, items, locked);
+        answers = [];
         const failures = () => Object.values(WaffleDiagnostics.failures()).reduce((a, b) => a + b, 0);
         const id = host.doc().id, before = this.items(), design = JSON.parse(JSON.stringify(host.project())), failed = failures(), sent = this.sent, handed = this.handed, steps = host.undoSteps().history.length, edited = edits, idle = () => host.undoSteps().history.length === steps && !document.querySelector("dialog[open]");
         try {
           await ended(host.act(action));
           if (idle() && !(this.refuses && status.textContent)) await ended(host.executeKey(action));
         } catch { /* An action may refuse by throwing; what it did is what counts. */ }
+        // What the dialog's own status line says, once the control has changed it.
+        const lineOf = () => dialogs().at(-1)?.querySelector(".ui-dialog-status")?.textContent, ready = lineOf();
         // (Not the palette's: it runs what it suggests just then, another action.)
-        const button = [...([...document.querySelectorAll("dialog[open]:not(:has(.nav-palette-foot))")].at(-1)?.querySelectorAll("button") || [])].filter(b => !b.disabled && b.offsetParent && b.matches(".primary,[data-variant=primary],[class*=primary]")).at(-1);
-        if (button) { button.click(); await frames(6); }
-        const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
+        const controls = usable(dialogs().filter(d => !d.querySelector(".nav-palette-foot")).at(-1));
+        const control = name ? controls.find(c => nameOf(c) === name) : controls.filter(b => b.matches("button:is(.primary,[data-variant=primary],[class*=primary])")).at(-1);
+        if (control) { work(control); await frames(6); }
+        const dialog = dialogs().at(-1), line = lineOf();
         const after = host.docById(id)?.items || [], result = {changed: this.changed(before, after, true), open: this.changed(before, after), said: status.textContent + (dialog ? "\n" + dialog.textContent : ""),
-          steps: host.undoSteps().history.length - steps, edits: edits - edited, failed: failures() - failed, sent: this.sent - sent, handed: this.handed - handed, dialog: !!dialog,
+          steps: host.undoSteps().history.length - steps, edits: edits - edited, failed: failures() - failed, sent: this.sent - sent, handed: this.handed - handed, dialog: !!dialog, line: line === ready ? null : line,
+          controls: controls.map(nameOf), missing: !!name && !control, made: answers.filter(a => a !== false).length,
           // What the project holds now that it did not, in the open document or its library, or elsewhere. (Undo leaves stored revision chunks too.)
           wrote: WaffleProposal.diff(design, host.project()).filter(o => !/^revision(Store|Assets)$/.test(o.path?.[0])).map(o => (o.target === "item" ? o.document : o.target === "document" && o.op === "set" ? o.id : o.target === "library" ? id : o.target) === id ? "own" : "other"),
           lost: /unlock in Inspector$/.test(status.textContent) && host.undoSteps().history.length === steps && host.selection().length !== items.length};
@@ -136,7 +167,7 @@ async function open(browser) {
         return result;
       }
     };
-  }, DEFS);
+  }, [DEFS, HELD]);
   return page;
 }
 
@@ -146,28 +177,31 @@ async function everyAction(browser, kind) {
   const items = ITEMS[kind], all = items.map(i => i.id), some = all.filter((_, k) => k % 2), faults = [], changing = [], skipping = new Set(), openOnly = new Set(), controls = new Map(), counts = {};
   let page = await open(browser), refuses = null;
   // An action without an answer in 30 s is tried once more in a new page, and is then a fault: it was not tested.
-  const run = async (action, locked) => {
+  const run = async (action, locked, name) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       let timer;
-      try { return await Promise.race([page.evaluate(([refuses, ...a]) => { if (lockTest.refuses !== refuses) { lockTest.refuses = refuses; lockTest.clean = null; } return lockTest.act(...a); }, [refuses, action, kind, items, locked]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
+      try { return await Promise.race([page.evaluate(([refuses, ...a]) => { if (lockTest.refuses !== refuses) { lockTest.refuses = refuses; lockTest.clean = null; } return lockTest.act(...a); }, [refuses, action, kind, items, locked, name]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
       catch (error) { if (attempt) faults.push(action + (locked.length ? " on locked objects: " : ": ") + error.message); await page.close().catch(() => {}); page = await open(browser); }
       finally { clearTimeout(timer); }
     }
     return null;
   };
   // Where the design takes no edit: an action that edits it (an undo step in the control) changes nothing and says why,
-  // or is handed to the main window; one that asks first (a dialog) does not fail. At least `least` must be refused.
-  async function refusals(mode, least, reason, edits) {
+  // or is handed to the main window; one that asks first (a dialog) does not fail.
+  async function refusals(mode, {least, reason, edits}) {
     let refused = 0; refuses = mode;
-    for (const [action, control] of controls) {
-      const stops = control.steps && edits(control, action);
-      const got = (stops || control.dialog && mode === "released") && await run(action, []);
-      if (!got) continue;
-      if (got.failed) faults.push(action + " (" + mode + ") failed: " + JSON.stringify(got.said));
+    for (const [label, control] of controls) {
+      const {action, name} = control, stops = control.steps && edits(control, action);
+      const got = (stops || control.dialog && !name && mode === "released") && await run(action, [], name);
+      if (!got || got.missing) continue;
+      const fault = text => faults.push(label + " (" + mode + ") " + text);
+      if (got.failed) fault("failed: " + JSON.stringify(got.said));
       if (!stops || got.handed) continue;
       refused++;
-      if (got.steps || got.edits || got.sent || got.wrote.length) faults.push(action + " (" + mode + ") edited the design");
-      if (!reason.test(got.said)) faults.push(action + " (" + mode + ") gave no reason: " + JSON.stringify(got.said));
+      if (got.steps || got.edits || got.sent || got.wrote.length) fault("edited the design");
+      if (got.made) fault("was answered that its edit was made");
+      if (!reason.test(got.said)) fault("gave no reason: " + JSON.stringify(got.said));
+      if (control.line && got.line === control.line) fault("reported in its dialog what it had not done: " + got.line);
     }
     if (refused < least) faults.push("only " + refused + " actions were refused (" + mode + ")");
     return refused;
@@ -175,7 +209,7 @@ async function everyAction(browser, kind) {
   try {
     for (const action of ACTIONS) {
       const control = await run(action, []);
-      if (control) controls.set(action, control);
+      if (control) controls.set(action, {action, ...control});
       if (!control?.open.length) continue;
       changing.push(action);
       const locked = await run(action, all);
@@ -196,8 +230,15 @@ async function everyAction(browser, kind) {
       if (mixed.changed.length) { skipping.add(action); if (mixed.steps !== 1 || !mixed.undone) faults.push(action + " with some locked made " + mixed.steps + " undo steps" + (mixed.steps === 1 ? ", and undo left changes" : "")); }
       else if (/unlock in Inspector/.test(mixed.said) && (mixed.steps || mixed.edits)) faults.push(action + " with some locked was refused and made " + mixed.steps + " undo steps, " + mixed.edits + " edits");
     }
-    counts.released = await refusals("released", 40, /^Rev A is released and read-only/, (_, action) => action !== "revision-new");
-    counts.window = await refusals("window", 6, /^A detached tab can only change its own document/, control => control.wrote.includes("other"));
+    if (kind === "pcb") for (const action of WORKED) {
+      let edits = 0;
+      for (const name of new Set(controls.get(action)?.controls.filter(Boolean))) {
+        const control = await run(action, [], name);
+        if (control?.steps) { edits++; controls.set(action + ", " + name, {action, name, ...control}); }
+      }
+      if (!edits) faults.push(action + ": no control of its dialog edits the design");
+    }
+    for (const mode in REFUSES) counts[mode] = await refusals(mode, REFUSES[mode]);
   } finally { await page.close(); }
   // The control runs must really edit, or the table says nothing.
   for (const action of EDITS[kind]) if (!changing.includes(action)) faults.push(action + " changed nothing unlocked");
@@ -511,7 +552,7 @@ async function run(browser, {kinds = ["pcb", "schematic"]} = {}) {
   await journeys(browser); await aftermath(browser);
   const edits = {};
   for (const kind of kinds) edits[kind] = await everyAction(browser, kind);
-  console.log("PASS locked objects hold: " + Object.entries(edits).map(([kind, n]) => n.locked + " editing actions on a " + kind + " (" + n.released + " refused on a released one, " + n.window + " in a second window)").join(", ") + "; drags, undo, redo, unlock and a refused edit");
+  console.log("PASS locked objects hold: " + Object.entries(edits).map(([kind, {locked, ...refused}]) => locked + " editing actions on a " + kind + " (refused: " + Object.entries(refused).map(([mode, n]) => n + " " + mode).join(", ") + ")").join(", ") + "; drags, undo, redo, unlock and a refused edit");
 }
 
 if (require.main === module) require("../support/standalone-chromium.cjs")({channel: "chrome"}, run, error => { console.error(error); process.exitCode = 1; });

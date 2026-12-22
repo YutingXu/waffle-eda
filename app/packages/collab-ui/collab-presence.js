@@ -1263,13 +1263,14 @@ globalThis.WaffleCollabPresence = (() => {
       for (const id of ids ?? locked.keys()) if (locked.has(id)) return locked.get(id);
       return null;
     }
-    // A silent test for what a field shows as read-only; guardObjects also tells the user who holds the objects.
+    // A silent test for what a field shows as read-only; guardObjects tells the user who holds the objects, and returns it.
     function objectsBlocked(ids) { return !!lockHolder(ids); }
     function guardObjects(ids) {
       const who = lockHolder(ids);
-      if (!who) return false;
-      say(who.name + " is " + (who.act || "editing") + " — wait for them to finish before applying this change", "warning");
-      return true;
+      if (!who) return "";
+      const reason = who.name + " is " + (who.act || "editing") + " — wait for them to finish before applying this change";
+      say(reason, "warning");
+      return reason;
     }
     let commitTimer = 0;
     function onLocal() {
