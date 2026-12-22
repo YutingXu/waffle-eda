@@ -751,9 +751,9 @@ globalThis.WaffleAPI = (() => {
     // identical IDs and edit counter. Reviewed proposals guard their selected rows instead.
     // The editor's session predicate (WaffleProjectSession.capture) decides whether the design changed,
     // so a derived copper refill does not count. A host without sessions has one counter for its own edits.
-    // Work without a revision reads the project again when it applies, so it follows a refresh to a new object.
+    // Work bound to it reads the project again when it applies, so it follows a refresh to a new object.
     function capture({revision: versioned = true, document = versioned} = {}) {
-      const live = project(), target = options.target?.(), session = host.capture?.({revision: versioned, object: versioned});
+      const live = project(), target = options.target?.(), session = host.capture?.({revision: versioned, object: false});
       const folder = host.folderProject?.(), doc = host.documentId?.(), rev = !session && versioned && revision();
       return () => (session ? session() : project() === live && (!versioned || revision() === rev)) &&
         options.target?.() === target && host.folderProject?.() === folder && (!document || host.documentId?.() === doc);
@@ -911,9 +911,12 @@ globalThis.WaffleAPI = (() => {
       const continuous = !ownEdits || ownEdits.unchanged();
       const result = legacy ? host.amend(run, label, touched, scope) : host.edit(run, label, touched, {...scope, previous});
       if (!ran || result === false) return false;
-      const made = alone => {
+      const moved = alone => {
         ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})};
         if (!continuous || !alone) foreignAt = ownEdits.gen;
+      };
+      const made = alone => {
+        moved(alone);
         if (!group) return;
         group.transactions = (group.transactions || 0) + 1;
         if (!legacy && !result?.amended) group.steps = (group.steps || 0) + 1;
@@ -923,10 +926,11 @@ globalThis.WaffleAPI = (() => {
         group.checkpoint = result?.checkpoint || true;
       };
       if (!result?.shown) made(true);
-      else arriving = result.shown.then(view => {
+      else arriving = result.shown.then(answer => {
         arriving = null;
-        if (view) made(view.alone);
-        return !!view;
+        if (answer.unknown) moved(false);
+        else if (answer) made(answer.alone);
+        return answer;
       });
       return true;
     }
@@ -942,7 +946,7 @@ globalThis.WaffleAPI = (() => {
         return v && [v.floor, v.items, v.outer, v.pours, v.library, v.project, v.parameters];
       };
       const stamps = docs.map(stamp), current = capture({revision: false}), unchanged = host.revision && capture({document: false});
-      return () => project() === live && current() && !host.editInProgress?.() && (unchanged && unchanged() ||
+      return () => current() && !host.editInProgress?.() && (unchanged && unchanged() || project() === live &&
         docs.length > 0 && docs.every((d, i) => stamps[i] && globalThis.WaffleProposal.equal(stamps[i], stamp(d))));
     }
     function change(label, mutate, touched, {mode, work, moved, current}) {
@@ -1015,12 +1019,13 @@ globalThis.WaffleAPI = (() => {
         const select = Array.isArray(choice) ? choice : null;
         const count = P.applyChecked(project(), proposal, {select, validate:A.validate, trial:false,
           edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope)});
-        const report = accepted => {
-          if (!accepted) return {applied: 0, blocked: true};
-          host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
+        if (count) host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
+        const report = answer => {
+          if (!answer) return {applied: 0, blocked: true};
+          if (answer.unknown) return {applied: null, unknown: true, error: answer.error};
           const structural = select && proposal.ops.some(o => o.target === "item" && o.op !== "set");
           const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
-          return {applied: count, ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
+          return {applied: count, ...(answer.error ? {error: answer.error} : {}), ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
         };
         return count && arriving ? arriving.then(report) : report(count);
       };
@@ -1550,12 +1555,12 @@ globalThis.WaffleAPI = (() => {
       return {document: d.id, count: list.length};
     }
     function runDRC(o = {}) {
-      const p = project(), doc = board(o.doc), current = capture();
+      const doc = board(o.doc), current = capture();
       return withFeature("drc", batch => {
-        const rules = o.rules || globalThis.WaffleRules?.stored(doc, p) || undefined;
+        const rules = o.rules || globalThis.WaffleRules?.stored(doc, project()) || undefined;
         return then(globalThis.WaffleDRC?.prepare?.(rules), () => {
           checkRead(current);
-          return toPlain(batch(doc, defs(), rules, {project:p, types:o.types, limit:o.limit}));
+          return toPlain(batch(board(doc.id), defs(), rules, {project:project(), types:o.types, limit:o.limit}));
         });
       });
     }

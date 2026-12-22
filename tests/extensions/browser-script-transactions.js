@@ -131,12 +131,13 @@ async function workspaceWindow(page) {
       if (operation === "snapshot") return JSON.parse(JSON.stringify({document: value.document, revision: main.revision, epoch: "main", project: main.project}));
       if (operation !== "command" || value.kind !== "edit") return true;
       const {revision, ops} = value.data;
-      if (revision !== main.revision) throw Error("The project changed. Review the current tab before editing again.");
+      if (revision !== main.revision) return {refused: "The project changed. Review the current tab before editing again."};
       WaffleProposal.applyChecked(main.project, {format: "atrium-ai", version: 2, tool: "workspace-edit", project: main.project.name, source_sha256: null, ops}, {designators: false, trial: false});
       const receipt = {id: value.data.id, revision: ++main.revision};
       const after = main.afterEdit; main.afterEdit = null; after?.();
       setTimeout(main.refresh, 40);
-      return receipt;
+      if (main.gone) throw Error("The project writer is unavailable.");
+      return {...receipt, error: main.unkept};
     }};
     await h.openProject(project, {copy: true, dirty: false});
     await WaffleProjectWindowClient.receive({type: "arrival", tab: board.id});
@@ -147,7 +148,9 @@ async function workspaceWindow(page) {
   const run = source => page.evaluate(async source => {
     const steps = {
       widen: id => { __main.user(() => { __main.track(id).width = 0.77; }); return __main.refresh(); },
+      refill: () => __main.refresh(),
       widenUnseen: id => __main.user(() => { __main.track(id).width = 0.77; }),
+      widenHere: id => { __main.afterEdit = () => WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === id).width = 0.77; }, "Widen"); },
       widenAfterEdit: id => { __main.afterEdit = () => steps.widenUnseen(id); },
       draft: () => { __main.user(() => { __main.project.revision = {id: "draft-b", letter: "B", status: "draft"}; }); return __main.refresh(); }};
     const r = await WaffleExtensions.runScript(source, {timeoutMs: 6000, onLog: (_, text) => { const [what, id] = text.split(" "); steps[what](id); }});
@@ -197,6 +200,42 @@ async function workspaceWindow(page) {
       api.transaction("Second", async tx => { await api.selection.get(); tx.update(b, {width: seen * 2}); })]);`);
   assert.deepEqual(r.value.map(t => [t.applied, !!t.stale]), [[1, false], [0, true]], "a refresh that also holds a user's edit refuses the overlapping transaction");
   assert.deepEqual((await both(tracks[6])).map(t => t[1]), [0.77, 0.77]);
+
+  // A refill in the main window refreshes this one at the same authored revision, as a refill in one window leaves it.
+  r = await run(`const [id] = ${ids(0)}, before = (await api.items.get(id)).points[0][0];
+    const moved = await api.transaction("Move", async tx => {
+      console.log("refill");
+      await new Promise(resolve => setTimeout(resolve, 200));
+      tx.move(id, 1, 0);
+    });
+    return {applied: moved.applied, by: (await api.items.get(id)).points[0][0] - before};`);
+  assert.deepEqual(r.value, {applied: 1, by: 1}, "a copper refill while the callback waits leaves the transaction current");
+
+  // The user edits in this window while the script's first edit is on its way. The main window refuses that edit, as it
+  // refuses the second of two quick edits of the user's; the script's open transaction stops and the reason stays shown.
+  assert.deepEqual(await page.evaluate(id => [0.6, 0.9].map(width =>
+    WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === id).width = width; }, "Widen")), tracks[6]), [true, true]);
+  await page.waitForFunction(id => WaffleNavHost.doc().items.find(i => i.id === id).width === 0.6, tracks[6]);
+  assert.match(await page.evaluate(() => document.getElementById("status").textContent), /Review the current tab/);
+  r = await run(`const [a, b] = ${ids(5, 6)};
+    console.log("widenHere " + b);
+    return Promise.all([
+      api.transaction("First", tx => tx.move(a, 1, 0)),
+      api.transaction("Second", async tx => { await new Promise(resolve => setTimeout(resolve, 200)); tx.move(b, 1, 0); })]);`);
+  assert.deepEqual(r.value.map(t => [t.applied, !!t.stale]), [[1, false], [0, true]], "a user's edit in this window stops the script's open transaction");
+  assert.match(await page.evaluate(() => document.getElementById("status").textContent), /Review the current tab/, "the user is told");
+
+  // An edit the main window made is reported as made when it could not be kept for recovery, and as unknown when no
+  // answer came; the refresh shows either.
+  const [[place]] = await both(tracks[0]);
+  for (const [state, expected] of [[{unkept: "The recovery store is full."}, {applied: 1, error: "The recovery store is full."}], [{gone: true}, {applied: null, unknown: true, error: "The project writer is unavailable."}]]) {
+    await page.evaluate(state => Object.assign(__main, {unkept: undefined, gone: false}, state), state);
+    r = await run(`const {applied, unknown, error} = await api.transaction("Move", tx => tx.move(${JSON.stringify(tracks[0])}, 1, 0)); return {applied, error, ...(unknown && {unknown})};`);
+    assert.deepEqual(r.value, expected);
+    await page.waitForTimeout(150);
+  }
+  await page.evaluate(() => { __main.gone = false; });
+  assert.deepEqual((await both(tracks[0])).map(t => t[0]), [place + 2, place + 2]);
 
   // An extension keeps its worker and its write permission through its own edits and other windows' edits.
   const id = "test.mirror", installing = page.evaluate(id => WaffleExtensions.install({

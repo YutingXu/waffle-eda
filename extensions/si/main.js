@@ -59,6 +59,7 @@ exports.activate = function (api, context) {
     const summary = IB.summary(ibis);
     const value = {name: f.name.replace(/[^\w .()+-]/g, "_").slice(0, 120), kind: "ibis", text: f.text, sha256: sha, added: new Date().toISOString(), summary};
     const r = await proposal("Add IBIS model " + value.name, [{op: "set", target: "project", path: ["simulation", "models", key], after: value}]);
+    if (r?.unknown) { st.notice = {level: "error", text: r.error}; await render(); return {key, applied: null, unknown: true}; }
     if (r?.declined || r?.applied === 0) { st.notice = {level: "info", text: "The IBIS file was not added."}; await render(); return {key, applied: 0}; }
     parsed.set(key, ibis);
     st.notice = {level: "info", text: "Added " + value.name + ": " + summary.components.map(c => c.name).join(", ") + " (" + summary.models.length + " models" + (ibis.warnings.length ? ", " + ibis.warnings.length + " notes" : "") + ")."};

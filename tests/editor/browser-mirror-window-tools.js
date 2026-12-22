@@ -27,7 +27,7 @@ const becomeMirror = page => page.evaluate(() => {
     isMirror: () => true, copyProject: copy,
     submit(before, after) {
       window.__main = copy(after);
-      return new Promise(resolve => setTimeout(resolve, window.__latency || 0)).then(window.__refresh).then(() => ({alone: true}));
+      return new Promise(resolve => setTimeout(resolve, window.__latency || 0)).then(window.__refresh).then(() => ({held: true, alone: true}));
     },
     forward: () => Promise.resolve(true), visibleTabs: t => t, probeHere: () => false, routeProbe: () => false,
   };

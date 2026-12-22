@@ -45,7 +45,7 @@ function setup() {
   for (const f of ["kernel/model/model.js", "packages/library/parts.js", "kernel/model/spatial.js", "packages/drc/altium-rules.js", "packages/drc/rules.js", "packages/connectivity/connectivity.js", "shared/encoding-crypto/zip.js", "shell/commands-keymap/keymap.js", "kernel/transactions/proposal.js",
     "packages/pcb-editing/pcb-appearance.js", "packages/pcb-stackup/stackup.js", "packages/schematic-authoring/sch-objects.js", "packages/schematic-authoring/wire-edit.js", "packages/schematic-authoring/auto-wire.js",
     "shell/workbench/edit-selection.js", "packages/schematic-authoring/sch-place.js", "packages/pcb-editing/pcb-edit.js",
-    "shell/problems-diagnostics/messages.js", "kernel/runtime/atrium-api.js", "kernel/runtime/extension-host-worker.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js", "extensions/manifests.js"]) require(APP + f);
+    "shell/problems-diagnostics/messages.js", "kernel/runtime/project-session.js", "kernel/runtime/atrium-api.js", "kernel/runtime/extension-host-worker.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js", "extensions/manifests.js"]) require(APP + f);
   const {__enc, __dec} = new Function(CODEC + ";return {__enc,__dec};")();
   const X = globalThis.WaffleExtensions, A = globalThis.Waffle;
   const realms = [];

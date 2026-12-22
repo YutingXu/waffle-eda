@@ -128,11 +128,12 @@ require("../support/async-suite.cjs")(async () => {
   const mirrorHost = WaffleHost.workspaceWindow;
   const lazy = globalThis.WaffleLazy;
   globalThis.WaffleLazy = {need:async () => ({diff:()=>[{}]})};
-  WaffleHost.workspaceWindow = async request => { submitted = request.value.data; return {revision:3}; };
-  assert.deepEqual(await client.submit({}, {}, "Edit the displayed snapshot"),{alone:true},"the view holds the edit already");
+  WaffleHost.workspaceWindow = async request => { submitted = request.value.data; return {revision:3,dirty:true}; };
+  assert.deepEqual(await client.submit({}, {}, "Edit the displayed snapshot"),{revision:3,dirty:true,held:true,alone:true},"the receipt; the view holds the edit already");
   assert.deepEqual([submitted.document,submitted.epoch,submitted.revision],[schematic,"recovered writer",3]);
   // An edit settles with the refresh that holds it, and says whether another edit came with it.
-  WaffleNavHost.replaceProject = async view => { shown = view.name; };
+  let sameRevision;
+  WaffleNavHost.replaceProject = async (view, options) => { shown = view.name; sameRevision = options.sameRevision; };
   epoch = "recovered writer";
   for (const [made, settled, alone] of [[5,5,true],[6,8,false]]) {
     WaffleHost.workspaceWindow = async request => request.operation === "command" ? {revision:made} : mirrorHost(request);
@@ -144,8 +145,48 @@ require("../support/async-suite.cjs")(async () => {
     revision = settled;
     await client.receive({type:"change",revision});
     await sent;
-    assert.deepEqual(view,{alone});
+    assert.deepEqual(view,{revision:made,held:true,alone});
   }
+  assert.equal(sameRevision,false);
+  await client.receive({type:"change",revision});
+  assert.equal(sameRevision,true,"a refresh at the revision shown: only copper was refilled");
+  // Another edit submitted here meanwhile is not the caller's, so what the caller planned before it is out of date.
+  // The writer refuses that edit, and says so in its answer; any other rejection leaves the outcome unknown.
+  let answers = [];
+  WaffleHost.workspaceWindow = async request => request.operation === "command" ? answers.shift()() : mirrorHost(request);
+  answers = [() => ({revision:++revision}), () => ({refused:"The project changed."}), () => { throw Error("The main window has gone."); }];
+  const submits = await Promise.allSettled([1,2,3].map(n => client.submit({}, {}, "Edit "+n)));
+  assert.deepEqual(submits[0].value,{revision,held:true,alone:false});
+  assert.deepEqual(submits.slice(1).map(({reason}) => [reason.message,!!reason.unknown]),
+    [["The project changed.",false],["The main window has gone.",true]]);
+  // The wait for the refresh ends without one: the writer no longer has the tab, or has gone while it was asked for it.
+  const said = [], info = WaffleNavHost.info;
+  WaffleNavHost.info = message => said.push(message);
+  const early = client.submit({}, {}, "Edit before a project switch");
+  answers = [() => ({revision:++revision})];
+  WaffleHost.workspaceWindow = async request => { if (request.operation === "command") return answers.shift()(); throw Error("The selected project tab is unavailable."); };
+  assert.deepEqual(await early,{revision,held:false,alone:false});
+  assert.deepEqual(said,["The selected project tab is unavailable."]);
+  let asked;
+  const snapshotAsked = new Promise(resolve => { asked = resolve; });
+  answers = [() => ({revision:++revision})];
+  WaffleHost.workspaceWindow = request => request.operation === "command" ? Promise.resolve(answers.shift()()) : new Promise(() => asked());
+  const orphan = client.submit({}, {}, "Edit before the main window goes");
+  await snapshotAsked;
+  await client.receive({type:"writer-unavailable"});
+  assert.deepEqual(await orphan,{revision,held:false,alone:false});
+  await assert.rejects(client.submit({}, {}, "Edit without a main window"), error => /writer is unavailable/.test(error.message) && !error.unknown);
+  // So does the wait for its answer.
+  WaffleHost.workspaceWindow = mirrorHost;
+  await client.receive({type:"view",tab:schematic});
+  const sending = new Promise(resolve => { WaffleHost.workspaceWindow = () => { resolve(); return new Promise(() => {}); }; });
+  const unanswered = assert.rejects(client.submit({}, {}, "Edit while the main window goes"), {unknown:true});
+  await sending;
+  await client.receive({type:"writer-unavailable"});
+  await unanswered;
+  WaffleHost.workspaceWindow = mirrorHost;
+  await client.receive({type:"view",tab:schematic});
+  WaffleNavHost.info = info;
   globalThis.WaffleLazy = lazy;
 
   // Refusing or failing a switch must not redirect the next refresh to the rejected tab.
@@ -223,7 +264,14 @@ require("../support/async-suite.cjs")(async () => {
   globalThis.Waffle = {locks:{declared:(kind, change) => change}};
   const receipt = await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
     data:{id:uuid(50),document:schematic,epoch:epochOf,revision:7,label:"Edit",ops:[{op:"set",target:"library"}]}}});
-  assert.deepEqual([receipt.revision,authored],[8,9]);
+  assert.deepEqual([receipt.revision,receipt.dirty,receipt.error,authored],[8,true,undefined,9]);
+  // An edit the project holds is never answered as refused, whatever fails after it.
+  const second = () => WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
+    data:{id:uuid(51),document:schematic,epoch:epochOf,revision:9,label:"Edit",ops:[{op:"set",target:"library"}]}}});
+  session.flushDrafts = async () => { throw Error("The recovery store is full."); };
+  assert.deepEqual(await second(),{id:uuid(51),revision:10,error:"The recovery store is full."});
+  assert.match((await second()).refused,/The project changed/,"an edit of an older design is refused");
+  assert.equal(authored,10);
   globalThis.WaffleLazy = lazy;
   // A command from a detached window must not launch its tool in a different project.
   const actions = [];
