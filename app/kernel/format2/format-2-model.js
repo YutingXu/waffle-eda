@@ -1432,6 +1432,8 @@ globalThis.WaffleFormat2Model = (() => {
     if (settings.review) {
       settings.review.records = Object.fromEntries([...list("reviewThread"), ...list("reviewReply")].map(row => [row.id, row]));
     }
+    // A working revision that states no status is the open draft: every reader gets it as one.
+    if (object(settings.revision)) settings.revision.status ??= "draft";
     const {id, name, entryDocument} = file.header;
     const project = {...settings, format: "atrium", version: 1, formatVersion: EDITOR_FORMAT, id, name, documents: [], library: []};
     // The board revisions, and the chunk packs each reads: the reader's to load on demand (revisionPackChunks).
