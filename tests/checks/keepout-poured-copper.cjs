@@ -17,10 +17,12 @@ for (const m of ["model", "nav-common", "spatial", "undo-store", "pcb-appearance
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
 const P = WafflePolygonPour, lazy = WafflePCBDraw;
-// The same module with the rings not kept: every poured feature made whole, every edge on the edge grid.
+// The same module with the rings not kept and no layer skipped: every poured feature made whole, every edge on the edge grid.
 const source = readFileSync(appFile("pcb-draw.js"), "utf8"), marker = "POURED.set(f, copper); ";
+const skipping = "keepoutCopper(i, defs, doc, wanted);";
 assert.ok(source.includes(marker), "pcb-draw.js keeps a poured feature's rings");
-new Function(source.replace(marker, ""))();
+assert.ok(source.includes(skipping), "pcb-draw.js skips the layers no keep-out restricts");
+new Function(source.replace(marker, "").replace(skipping, "keepoutCopper(i, defs, doc);"))();
 const whole = globalThis.WafflePCBDraw;
 globalThis.WafflePCBDraw = lazy;
 assert.notEqual(whole, lazy);
