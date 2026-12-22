@@ -54,6 +54,9 @@ globalThis.WaffleDRCWorker = (() => {
     state.sent = new Map([...(named ? [[request.have, named]] : [...(state.sent || [])].slice(-2)), [mark, numbers]]);
     return {...out, mark, partial:!!known};
   }
+  // The features stay between checks for the pour checker's index and the certificate store, and go once neither
+  // is there (a board without pours whose store a rule change dropped).
+  function releaseFeatures({engine, copper, features}) {if (!engine.store() && !copper?.size()) features.release();}
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
   // changes: {ids, items, reader}. reader is the mirror's journal (live-pour-worker.js): the online
@@ -66,13 +69,20 @@ globalThis.WaffleDRCWorker = (() => {
     let state = boards.get(doc);
     // (request.shorts and .unrouted false: the editor takes the board's shorts and un-routed nets from its own connectivity)
     const shorts = request.shorts !== false, unrouted = request.unrouted !== false;
-    if (!state || state.shorts !== shorts || state.unrouted !== unrouted)
-      boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted}), extras:WaffleDRCFixes.extras(), shorts, unrouted});
+    if (!state || state.shorts !== shorts || state.unrouted !== unrouted) {
+      // One extraction of the board's copper for the certificate store and the pour clearance session.
+      const features = state?.features ?? WaffleRules.kit.featureTable();
+      boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted, features}), extras:WaffleDRCFixes.extras(), shorts, unrouted, features});
+    }
     const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
-    const {engine, extras} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
+    const {engine, extras, features} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
+    // (the features hold while the board's inputs outside its objects do: request.outer, its floor, outer,
+    // project, parameters and library versions)
+    features.key(request.outer);
+    features.prune(doc);
     if (operation === "certificates") {
       let slice = performance.now();
       for (const _ of engine.buildStore()) {
@@ -102,11 +112,12 @@ globalThis.WaffleDRCWorker = (() => {
       let copper;
       if (request.checkPours && online("clearance")) {
         const session = state.copper ??= WaffleDRCPours.session();
-        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader);
+        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,engine.order(doc,version?.seq));
         let step = steps.next();
         while (!step.done) step = steps.next();
         copper = step.value;
       }
+      releaseFeatures(state);
       return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
         ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
         serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},

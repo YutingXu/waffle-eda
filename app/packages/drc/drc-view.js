@@ -148,6 +148,9 @@ globalThis.WaffleDRCView = (() => {
     if (replacesBatch) state.heldBatch = null;
     state.readyAt = key;
     state.pendingAt = state.errorAt = null;
+    // (certsClient is due once the board's findings are current: here, whichever of the board worker's reply and
+    // the connectivity came last)
+    if (enabled && state.wantsStore) S()?.plan?.("drc-certs");
     // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification, and
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
@@ -589,7 +592,6 @@ globalThis.WaffleDRCView = (() => {
         show(d, list, true);
         if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
         if (enabled && (hosted() ? !seeded : state.engine.at()==null)) schedule();
-        else if (enabled && wantsStore) S()?.plan?.("drc-certs");
         owner.invalidate();
         let expanded = false, unit = owner.units();
         const messages = () => toMessages(result, {doc:d, unit, expanded, waivedOpen});
@@ -833,10 +835,12 @@ globalThis.WaffleDRCView = (() => {
   }
   // The certificate store for Clearance (drc-certs.js), built in idle slices once a board is checked
   // and again after anything that dropped it (a full check, a rule change beyond its band).
+  // (a folder opened and not edited yet has no journal: a second request would send its board worker the whole
+  // board again, and the checked state goes with the old one. The first edit's check asks for the store.)
   function certsClient() {
     S()?.client?.({id:"drc-certs", key:d => "drc-certs:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 3000 : 400,
-      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual : stateFor(d).engine.wantsStore(),
+      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual && !globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project()) : stateFor(d).engine.wantsStore(),
       *start(d) {
         const state = stateFor(d);
         if (!hosted()) return yield* state.engine.buildStore(() => certsStamp(d));
@@ -913,7 +917,6 @@ globalThis.WaffleDRCView = (() => {
         else if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
         refreshMessages(d);
-        if (checked.wantsStore) S()?.plan?.("drc-certs");
         return checked;
       }, e => {
         if (!e.cancelled) reportFailure(e);
