@@ -4,6 +4,7 @@
 // follow the board worker's other net-wide findings, in the connectivity's airwire order, and keep that order
 // across edits elsewhere. The pass runs for Un-Routed Net alone (Short-Circuit off online) and not at all with
 // both off. A Manual DRC shows its own un-routed findings once, and the edit after it the editor's.
+// The certificate store is asked for once the findings that wait for that connectivity are current.
 // Run: node tests/checks/browser-drc-unrouted.js
 const assert = require("node:assert/strict");
 const {pathToFileURL} = require("node:url");
@@ -99,6 +100,7 @@ async function run(browser) {
     assert.deepEqual([...r.unrouted].sort(), [...await batchUnrouted()].sort(), "and its un-routed findings once");
     await refillWindow(page);
     await lateArrivals(page);
+    await storeAfterConnectivity(page);
     assert.deepEqual(errors, []);
     console.log("PASS online Un-Routed Net from the editor's connectivity: after the other net-wide findings, in order across edits");
   } finally { await page.close(); }
@@ -221,6 +223,37 @@ async function lateArrivals(page) {
     assert.deepEqual(await fresh(), [], what + ": a fresh full check finds none");
   }
   console.log("late arrivals: the rule query module, the pour engine, a folder project's members: each followed with no edit");
+}
+
+// The board worker's certificate store is asked for once the board's findings are current, also when the
+// connectivity they wait for comes after the worker's reply.
+async function storeAfterConnectivity(page) {
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WaffleLivePourClient", "WaffleConnectivityLive"]);
+    const h = WaffleNavHost, L = WaffleLazy, C = WaffleLivePourClient, live = WaffleConnectivityLive, p = Waffle.project("Store", []);
+    p.documents = [{...Waffle.sheet("pcb", "Store board"), id: "store-board", outline: [[0, 0], [30, 0], [30, 20], [0, 20]],
+      items: [{id: "s1", kind: "track", layer: "Top", net: "A", width: .2, points: [[3, 3], [9, 3]]}, {id: "s2", kind: "track", layer: "Top", net: "B", width: .2, points: [[3, 6], [9, 6]]}]}];
+    WaffleDRCView.setEnabled(false);
+    await h.replaceProject(p, {force: true, dirty: false});
+    window.workerLog = [];
+    globalThis.WaffleLivePourClient = Object.freeze({...C, async check(d, defs, project, still, request, ...rest) {
+      const reply = await C.check(d, defs, project, still, request, ...rest);
+      window.workerLog.push(request.operation);
+      return reply;
+    }});
+    let release; const held = new Promise(r => { release = r; });
+    delete globalThis.WaffleConnectivityLive;
+    globalThis.WaffleLazy = {...L, need: n => (Array.isArray(n) ? n : [n]).includes("WaffleConnectivityLive") ? held.then(() => L.need(n)) : L.need(n)};
+    window.connectivityArrives = () => { globalThis.WaffleConnectivityLive = live; globalThis.WaffleLazy = L; release(); };
+    WaffleDRCView.setEnabled(true);
+  });
+  await page.waitForFunction(() => workerLog.includes("online"));
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await page.evaluate(() => workerLog.filter(o => o === "certificates")), [], "no store while the findings wait for the connectivity");
+  await page.evaluate(() => connectivityArrives());
+  await page.waitForFunction(() => workerLog.includes("certificates"), null, {timeout: 10000}).catch(() => {});
+  assert.deepEqual(await page.evaluate(() => workerLog.filter(o => o === "certificates")), ["certificates"], "the store is built once the findings are current");
+  console.log("certificate store: asked for once the board's findings are current");
 }
 
 module.exports = run;

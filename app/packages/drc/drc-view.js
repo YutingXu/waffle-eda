@@ -148,6 +148,9 @@ globalThis.WaffleDRCView = (() => {
     if (replacesBatch) state.heldBatch = null;
     state.readyAt = key;
     state.pendingAt = state.errorAt = null;
+    // (certsClient is due once the board's findings are current: here, whichever of the board worker's reply and
+    // the connectivity came last)
+    if (enabled && state.wantsStore) S()?.plan?.("drc-certs");
     // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification, and
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
@@ -589,7 +592,6 @@ globalThis.WaffleDRCView = (() => {
         show(d, list, true);
         if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
         if (enabled && (hosted() ? !seeded : state.engine.at()==null)) schedule();
-        else if (enabled && wantsStore) S()?.plan?.("drc-certs");
         owner.invalidate();
         let expanded = false, unit = owner.units();
         const messages = () => toMessages(result, {doc:d, unit, expanded, waivedOpen});
@@ -857,7 +859,6 @@ globalThis.WaffleDRCView = (() => {
         else if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
         refreshMessages(d);
-        if (checked.wantsStore) S()?.plan?.("drc-certs");
         return checked;
       }, e => {
         if (!e.cancelled) reportFailure(e);
