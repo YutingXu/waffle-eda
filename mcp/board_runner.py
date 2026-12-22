@@ -137,6 +137,8 @@ MODULES = ModuleTable({
     # every module that needs "rules" gets both.
     "rules-engine": _app("packages/drc/rules", "model", "land-contours", "geometry-curves", "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "design-query", "query-exchange"),
     "rules": _app("kernel/records/project-rules", "rules-engine"),
+    # A board's Altium source rules as Waffle rules: the Altium import and export.
+    "altium-rule-conversion": _app("packages/drc/altium-rule-conversion", "rules", "altium-rules", "query-exchange"),
     # Signals and tags (format 1.4, app/kernel/model/signals.js): validates project.signals and keeps the legacy mirror.
     "signals": _app("kernel/model/signals", "geometry", "model", "net-intent", "edit-summary"),
     "blocks": _app("packages/schematic-authoring/blocks", "placement"),
@@ -188,7 +190,7 @@ MODULES = ModuleTable({
     "frame-conversion": _app("packages/translator-worker/frame-conversion", "hierarchy", "sch-objects", "sch-appearance", "multichannel", "erc"),
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
     "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
-    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-ids", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "rooms", "component-classes", "zip", "sch-objects"),
+    "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-ids", "altium-library-export", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "board-shape", "pcb-draw", "designator-place", "rules", "altium-rule-conversion", "rooms", "component-classes", "zip", "sch-objects"),
     "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "geometry", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
@@ -289,7 +291,7 @@ MODULES = ModuleTable({
     "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
     "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "pour-marker"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
-    "import-rules": _app("packages/translator-worker/import-rules", "rules", "polygon-pour", optional=True),
+    "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
     "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),

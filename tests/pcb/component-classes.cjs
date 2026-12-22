@@ -4,7 +4,7 @@
 // the selection filter and the headless (MCP) entry point.
 // Fixture: synthetic, the built-in example project (WaffleParts.example).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "altium-rules", "rooms", "component-classes", "rules", "dfa", "pcb-appearance", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "stackup", "altium-rules", "rooms", "component-classes", "rules", "altium-rule-conversion", "dfa", "pcb-appearance", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, CC = WaffleComponentClasses, R = WaffleRules, RM = WaffleRooms;
 const Q = WaffleDesignQueryRecord;
 
@@ -82,7 +82,7 @@ function fixture() {
   assert.equal(q("width", {net: "VIN", component: "R1"}).ruleName, "Width_Sheet");
   assert.notEqual(q("width", {net: "VIN", component: "ZZ9"}).ruleName, "Width_Sheet");
   // Altium rule scope text.
-  const imported = R.fromAltium("RULEKIND=Clearance|NAME=CC|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InComponentClass('Power')|SCOPE2EXPRESSION=All|GAP=10mil");
+  const imported = WaffleAltiumRuleConversion.fromAltium("RULEKIND=Clearance|NAME=CC|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InComponentClass('Power')|SCOPE2EXPRESSION=All|GAP=10mil");
   assert.deepEqual(imported.rule.scope, Q.selector("componentclass", "Power"));
   // DFA spacing: a class-scoped rule with a huge default gap catches only its members.
   const D = WaffleDFA, dfa = R.create();

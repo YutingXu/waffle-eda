@@ -18,7 +18,7 @@
 // Loads the app modules it needs; the caller loads nothing else.
 const files = ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-sources", "stackup", "pcb-pours",
   "pcb-appearance", "altium-rules", "component-classes", "net-intent", "signals", "query", "rules", "project-rules", "viastack",
-  "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "connectivity", "import-rules", "sexpr", "import-kicad"];
+  "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "connectivity", "altium-rule-conversion", "import-rules", "sexpr", "import-kicad"];
 globalThis.CFB ??= require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of files) require(require("./app-source-paths.cjs").appFile(f + ".js"));
 const P = WafflePolygonPour, PP = WafflePCBPours, A = Waffle;

@@ -241,7 +241,7 @@ async function main() {
     "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-editing/teardrops.js": "WaffleTeardrops", "packages/impedance/impedance.js": "WaffleImpedance", "packages/drc/drc.js": "WaffleDRC",
     "shared/geometry-graphics/stroke-font.js": "WaffleStrokeFont", "packages/pcb-pours/pcb-pours.js": "WafflePCBPours", "kernel/geometry/pour-marker.js": "WafflePourMarker",
     "shared/geometry-graphics/vectorize.js": "WaffleVectorize", "packages/pcb-editing/pcb-text-rich.js": "WafflePCBTextRich", "kernel/geometry/mask-openings.js": "WaffleMaskOpenings",
-    "packages/pcb-stackup/stackup-materials.js": "WaffleStackupMaterials", "packages/pcb-stackup/stackup.js": "WaffleStackup", "packages/pcb-stackup/viastack.js": "WaffleViaStack", "packages/pcb-pours/polygon-pour.js": "WafflePolygonPour", "packages/drc/rules.js": "WaffleRules", "packages/drc/rules-editor.js": "WaffleRulesEditor", "packages/pcb-editing/rooms.js": "WaffleRooms", "packages/pcb-editing/component-classes.js": "WaffleComponentClasses", "packages/pcb-editing/pcb-draw.js": "WafflePCBDraw", "packages/pcb-editing/pcb-text.js": "WafflePCBText", "packages/drc/z-clearance.js": "WaffleZClearance", "packages/pcb-stackup/rigid-flex.js": "WaffleRigidFlex", "packages/drc/flex-drc.js": "WaffleFlexDRC", "packages/view3d/flex-fold.js": "WaffleFlexFold",
+    "packages/pcb-stackup/stackup-materials.js": "WaffleStackupMaterials", "packages/pcb-stackup/stackup.js": "WaffleStackup", "packages/pcb-stackup/viastack.js": "WaffleViaStack", "packages/pcb-pours/polygon-pour.js": "WafflePolygonPour", "packages/drc/rules.js": "WaffleRules", "packages/query/query-exchange.js": "WaffleQueryExchange", "packages/drc/altium-rule-conversion.js": "WaffleAltiumRuleConversion", "packages/drc/rules-editor.js": "WaffleRulesEditor", "packages/pcb-editing/rooms.js": "WaffleRooms", "packages/pcb-editing/component-classes.js": "WaffleComponentClasses", "packages/pcb-editing/pcb-draw.js": "WafflePCBDraw", "packages/pcb-editing/pcb-text.js": "WafflePCBText", "packages/drc/z-clearance.js": "WaffleZClearance", "packages/pcb-stackup/rigid-flex.js": "WaffleRigidFlex", "packages/drc/flex-drc.js": "WaffleFlexDRC", "packages/view3d/flex-fold.js": "WaffleFlexFold",
     "packages/editor-tools/variants.js": "WaffleVariants", "packages/schematic-authoring/multichannel.js": "WaffleMultichannel", "packages/query/query.js": "WaffleQuery", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex", "kernel/model/signals.js": "WaffleSignals", "kernel/transactions/edit-summary.js": "WaffleEditSummary", "shell/navigation/doc-views.js": "WaffleDocViews",
     "packages/drc/same-net-clearance.js": "WaffleSameNetClearance", "packages/drc/more-rules.js": "WaffleMoreRules",
     "shell/ui/motion.js": "WaffleMotionUI", "shell/ui/spatial-motion.js": "WaffleSpatialMotion"};
@@ -330,10 +330,10 @@ async function main() {
     "the board core loads first; router.js was present, so only diffpair.js and route-feel.js load");
   assert.equal(globalThis.WafflePourMarker.from, "kernel/geometry/pour-marker.js");
   assert.equal(globalThis.WaffleRouter.eager, true);
-  // The Rules and Constraints Editor brings its dialog and its stylesheet; the board core is already loaded.
+  // The Rules and Constraints Editor brings its dialog, its stylesheet and the Altium rule conversion; the board core is already loaded.
   appended.length = 0;
   assert.equal((await L.need("WaffleRulesEditor")).from, "packages/drc/rules-editor.js");
-  assert.deepEqual(appended, ["packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
+  assert.deepEqual(appended, ["packages/query/query-exchange.js", "packages/drc/altium-rule-conversion.js", "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
   // A failed load rejects, and a later need() retries.
   appended.length = 0; failNext = "packages/drc/drc.js"; // impedance.js already came in with stackup.js
   await assert.rejects(L.need("WaffleDRC"), /Couldn't load packages\/drc\/drc\.js/);

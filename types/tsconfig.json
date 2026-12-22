@@ -37,6 +37,7 @@
     "../app/packages/import-export-altium/altium-bridge.js",
     "../app/packages/import-export-altium/altium-export.js",
     "../app/shared/parsers/altium-ids.js",
+    "../app/packages/drc/altium-rule-conversion.js",
     "../app/packages/drc/altium-rules.js",
     "../app/packages/annotate/annotate.js",
     "../app/packages/pcb-placement/arrange.js",

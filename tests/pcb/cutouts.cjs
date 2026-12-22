@@ -4,7 +4,7 @@
 // Altium ISBOARDCUTOUT regions import as cutouts; drill and pick-and-place follow doc.origin.
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const m of ["model", "parts", "board-shape", "board-shape-editing", "spatial", "pcb-appearance", "pcb-pours", "connectivity", "altium-rules", "rules", "polygon-pour", "router", "autorouter",
+for (const m of ["model", "parts", "board-shape", "board-shape-editing", "spatial", "pcb-appearance", "pcb-pours", "connectivity", "altium-rules", "rules", "altium-rule-conversion", "polygon-pour", "router", "autorouter",
   "fanout", "pcb-import", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const A = Waffle, S = WaffleBoardShape, C = WaffleConnectivity, R = WaffleRules, P = WafflePolygonPour;
@@ -87,7 +87,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
     graphic("mask", "Top mask", top.points), {...graphic("keepout", "Silk", top.points),keepout:true},
     graphic("far", "Silk", [[2,2],[2,3]])]);
   const run = (rules, scopes = false) => R.drc(doc, library, rules, {types:[edgeType],scopes});
-  const importRule = scope => R.replaceWithSource(R.migrate(R.create()), [record(scope)], doc).set;
+  const importRule = scope => WaffleAltiumRuleConversion.replaceWithSource(R.migrate(R.create()), [record(scope)], doc).set;
   const native = R.migrate(R.create());
   native.list.push({id:"native-edge",type:edgeType,name:"Native edge",enabled:true,priority:1,
     scope:WaffleDesignQueryRecord.selector("all"),gap:.25});
@@ -111,11 +111,11 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
   const textOnly = run(importRule("IsText And OnLayer('Top Overlay')"), true);
   assert.deepEqual(textOnly.violations.map(v=>v.id), ["text"]);
   assert.equal(textOnly.emptyScopes.length, 0);
-  assert.equal(R.fromAltium(record("All", "ClearanceObj_Track-ClearanceObj_OutlineEdge:0"),doc).rule, null);
-  assert.equal(R.fromAltium(record("All", "ClearanceObj_Other-ClearanceObj_CavityEdge:0"),doc).rule, null);
-  assert.equal(R.fromAltium(record("All", "ClearanceObj_Track-ClearanceObj_CavityEdge:0"),doc).rule.includeOverlay, true);
-  assert.equal(R.fromAltium(record().replace("SCOPE2EXPRESSION=All", "SCOPE2EXPRESSION=IsTrack"),doc).rule, null);
-  assert.equal(R.fromAltium(record().replace("GENERICCLEARANCE=.25mm", "GENERICCLEARANCE=.3mm"),doc).rule, null);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(record("All", "ClearanceObj_Track-ClearanceObj_OutlineEdge:0"),doc).rule, null);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(record("All", "ClearanceObj_Other-ClearanceObj_CavityEdge:0"),doc).rule, null);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(record("All", "ClearanceObj_Track-ClearanceObj_CavityEdge:0"),doc).rule.includeOverlay, true);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(record().replace("SCOPE2EXPRESSION=All", "SCOPE2EXPRESSION=IsTrack"),doc).rule, null);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(record().replace("GENERICCLEARANCE=.25mm", "GENERICCLEARANCE=.3mm"),doc).rule, null);
   const zero = importRule();
   zero.list.find(r=>r.type===edgeType).gap = 0;
   assert.equal(run(zero).total, 0);

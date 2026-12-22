@@ -3,7 +3,7 @@
 // matrix in the rule model, DRC and Altium import; the added query functions; the built-in
 // "All Nets" / "All Components" classes; and the warning for scopes that match nothing.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules", "altium-rule-conversion"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, Q = WaffleQuery, defs = new Map();
 const track = (id, net, points, width = .2, layer = "Top") => ({kind:"track", id, net, points, width, layer});
 const via = (id, net, x, y, diameter = .6, drill = .3) => ({kind:"via", id, net, x, y, diameter, drill, layer:"Multi"});
@@ -124,16 +124,16 @@ assert.equal(cl(out).length, 1); assert.equal(cl(out)[0].ruleName, "HV"); close(
 
 // 3. Altium import: OBJECTCLEARANCES cells (1/10000 mil) become matrix cells.
 const altium = "RULEKIND=Clearance|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME=Clearance|ENABLED=TRUE|PRIORITY=1|GAP=5mil|GENERICCLEARANCE=5mil|IGNOREPADTOPADCLEARANCEINFOOTPRINT=FALSE|OBJECTCLEARANCES=ClearanceObj_Arc-ClearanceObj_Hole:98425;ClearanceObj_Track-ClearanceObj_Hole:98425;ClearanceObj_SMDPad-ClearanceObj_Hole:98425;ClearanceObj_THPad-ClearanceObj_Hole:98425;ClearanceObj_Via-ClearanceObj_Hole:98425;ClearanceObj_Fill-ClearanceObj_Hole:98425;ClearanceObj_Poly-ClearanceObj_Hole:98425;ClearanceObj_Region-ClearanceObj_Hole:98425;ClearanceObj_Text-ClearanceObj_Hole:98425;ClearanceObj_SMDPad-ClearanceObj_Track:40000;ClearanceObj_Via-ClearanceObj_Via:50000";
-let conv = R.fromAltium(altium);
+let conv = WaffleAltiumRuleConversion.fromAltium(altium);
 assert.ok(conv.rule, conv.reason); assert.equal(conv.rule.gap, .127);
 assert.deepEqual(conv.rule.objects, {"arc-hole":.25, "track-hole":.25, "smd-hole":.25, "th-hole":.25, "via-hole":.25, "fill-hole":.25, "poly-hole":.25, "region-hole":.25, "text-hole":.25, "track-smd":.1016});
 assert.equal(conv.warning, undefined);
-conv = R.fromAltium(altium.replace("OBJECTCLEARANCES=", "OBJECTCLEARANCES=ClearanceObj_Wire-ClearanceObj_Hole:1;"));
+conv = WaffleAltiumRuleConversion.fromAltium(altium.replace("OBJECTCLEARANCES=", "OBJECTCLEARANCES=ClearanceObj_Wire-ClearanceObj_Hole:1;"));
 assert.ok(conv.rule); assert.match(conv.warning, /not read: ClearanceObj_Wire/);
-assert.equal(R.fromAltium(altium.replace(/OBJECTCLEARANCES=[^|]*/, "OBJECTCLEARANCES=  ")).rule.objects, null, "an empty matrix is single-value");
+assert.equal(WaffleAltiumRuleConversion.fromAltium(altium.replace(/OBJECTCLEARANCES=[^|]*/, "OBJECTCLEARANCES=  ")).rule.objects, null, "an empty matrix is single-value");
 // The real-world compound scopes from an Altium board now parse (OnMid, OnOutside, OnMultiLayer, InPolygon, IsTeardrop).
 for (const s of ["not InNetClass('PRIMARY') and (OnMid or OnMultiLayer)", "InNetClass('PRIMARY') and (OnOutside or OnMultiLayer)", "NOT (IsPad or IsVia or IsTeardrop or InPolygon or IsRegion)"])
-  assert.ok(R.fromAltium(altium.replace("SCOPE2EXPRESSION=All", "SCOPE2EXPRESSION=" + s)).rule, s);
+  assert.ok(WaffleAltiumRuleConversion.fromAltium(altium.replace("SCOPE2EXPRESSION=All", "SCOPE2EXPRESSION=" + s)).rule, s);
 
 // 4. Query functions on design objects.
 const p = WaffleParts.example(), pcb = p.documents[1];

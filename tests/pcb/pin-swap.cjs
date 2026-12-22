@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "wire-edit", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "sch-appearance", "altium-export"]) require(appFile(m + ".js"));
+for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "wire-edit", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "sch-appearance", "altium-rule-conversion", "altium-export"]) require(appFile(m + ".js"));
 const A = Waffle, E = WaffleECO, W = WaffleSchAuthor, PS = WafflePinSwap;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
