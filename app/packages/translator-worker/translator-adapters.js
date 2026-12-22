@@ -271,7 +271,10 @@ globalThis.WaffleTranslatorAdapters = (() => {
     // still be compared with the importer’s original whole-board signature.
     globalThis.WafflePolygonPour?.adoptSourceCopper(p);
     P().separate(p,provenance);
-    if (options.release) for (const file of [...files, ...provenance.files]) file.bytes = null;
+    if (options.release) {
+      for (const file of [...files, ...provenance.files]) file.bytes = null;
+      globalThis.gc?.();
+    }
     settle(p,provenance,fidelity,onlyAltium ? globalThis.WaffleAltiumRecords.TICK_GRID : undefined);
     return {model:p,provenance};
   }

@@ -1783,9 +1783,9 @@ globalThis.WaffleFormat2Model = (() => {
         onItem: record => { if (record.kind === "polygon") polygons.set(record.id, record); }})} : {path, file});
     }
     for (const [index, definition] of project.library.entries()) {
-      // Where the engine offers it (the MCP host's): what an import leaves behind for a large library is not reused in
-      // time by JavaScriptCore's own collections: one of 1,800 definitions peaked 550 MB higher.
-      if (state.valuesOnly && index % 100 === 99) globalThis.gc?.();
+      // Where the engine offers it (the MCP host's): what an import leaves behind for its documents and a large library
+      // is not reused in time by JavaScriptCore's own collections: 1,800 definitions peaked 550 MB higher.
+      if (state.valuesOnly && index % 100 === 0) globalThis.gc?.();
       const path = pathFor("libraries/", definition.name, ".wlib");
       if (seededIds) seededIds.owner = definition.id;
       const file = createLibrary(definition, {state, blobs: project.blobs, allocate});
