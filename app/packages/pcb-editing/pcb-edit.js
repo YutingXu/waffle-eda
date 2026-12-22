@@ -1324,7 +1324,7 @@ globalThis.WafflePCBEdit = (() => {
     const reset = (keep = null) => { held = keep; posed = null; snapMark = null; paintOverlay(); };
 
     let properties;
-    const installProperties = ui => properties ??= ui.install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap});
+    const installProperties = ui => properties ??= ui.install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, setField: turnField, changeSnap});
     let requestedDialog = 0;
     function openPropertiesDialog(show) {
       const request = ++requestedDialog, owner = ctx.doc(), selected = ctx.selectionVersion();
