@@ -109,7 +109,7 @@ async function boardRevisions(page) {
   });
   for (const why of await reasons.all()) await why.fill("Bench board");
   await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
-  await dialog.getByText(/Leave the live session to release/).waitFor();
+  await dialog.getByText(/Leave the live session to change board revisions/).waitFor();
   await page.evaluate(() => {
     window.WaffleCollabLive = window.previousLive;
     delete window.previousLive;

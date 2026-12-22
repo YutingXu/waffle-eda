@@ -1,12 +1,15 @@
 "use strict";
 // Two windows on one folder, with board revision drafts (issue 586), at the session and engine level: two folder sessions
 // over one folder, driven as the editor drives one (a design edit, a draft operation, Undo and Redo become session
-// records). Seeded random interleavings of edit, save, new draft, open, start from, release, delete, relabel, note edit,
-// undo and redo in each window, with the other window's saves delivered at random points, and the reviewer's three
-// sequences as fixed cases. After every step, and once both windows have followed and saved:
+// records). Seeded random interleavings of edit, save, new draft, open, start from, release, mark obsolete, delete,
+// relabel, note edit, undo and redo in each window, with the other window's saves delivered at random points, and the
+// reviewer's three sequences as fixed cases. A window can host a live session, whose guest edits too, here with the
+// real session module (tests/support/live-editors.cjs). After every step, and once both windows have followed and saved:
 //  - a draft saved to the folder stays there unless a saved delete removed it, and no save removes another window's work;
 //  - no design edit is lost: each one (a uniquely named track) is in some draft, until a delete or Undo removes it;
 //  - no two entries share an id, no two live entries share a label;
+//  - a live session shares one draft: host and guest show the same design, or it is over for both and the guest keeps
+//    an unsaved copy with every edit it showed;
 //  - both windows and the folder agree on the open draft once they have followed and saved;
 //  - a save fails only for a reason the user can act on (a changed file to review), which the test then resolves;
 //  - work held on a design without a revision ID is current only while that design is open;
@@ -19,6 +22,7 @@
 if (!globalThis.process?.versions?.node) return;
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const live = require("../support/live-editors.cjs");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session"])
@@ -47,14 +51,18 @@ async function window_(storage, name, {lazy = false} = {}) {
   // A change read from disk goes into the document the window shows (by id: a draft operation or Undo may have given
   // it another object), as the editor's install does (folder-project-ui.js install, updateInPlace).
   const install = ({result, old, list, at}) => {
-    const live = list.find(d => d.id === result.id) || old;
-    if (!live) { list.splice(at, 0, result.owner); return result.owner; }
-    for (const k of Object.keys(live)) delete live[k];
-    Object.assign(live, result.owner);
-    if (!list.includes(live)) list.splice(at, 0, live);
-    return live;
+    const shown = list.find(d => d.id === result.id) || old, owner = shown || result.owner;
+    enter(session?.project, () => {
+      if (shown) { for (const k of Object.keys(shown)) delete shown[k]; Object.assign(shown, result.owner); }
+      if (!list.includes(owner)) list.splice(at, 0, owner);
+    });
+    return owner;
   };
-  const session = await WaffleFolderProject.open(storage, {host: storage.host, install, workerFactory: () => {
+  // What the folder puts into the project enters the journal of a hosting window as an outside change (folder-project-ui.js enter).
+  const enter = (project, apply) => w.shared ? w.shared.host.outside(project, apply) : apply();
+  let session;
+  const w = {name, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], diagnostics: [], seq: 0};
+  session = await WaffleFolderProject.open(storage, {host: storage.host, install, installSettings: enter, workerFactory: () => {
     const job = WaffleFolderProjectEngine.create();
     engine ??= job;
     return {async run(op, message, read, readBatch) {
@@ -68,7 +76,7 @@ async function window_(storage, name, {lazy = false} = {}) {
       return result;
     }, close() {}};
   }});
-  const w = {name, session, engine, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], diagnostics: [], seq: 0};
+  Object.assign(w, {session, engine});
   session.on((event, detail) => {
     if (event === "diagnostic") w.diagnostics.push(detail.message);
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
@@ -110,7 +118,9 @@ function changesOf(before, p) {
 // at a follow and when board revisions saved in another window are read (folder-project-ui.js).
 function edit(w, fn, {seal = false, item, fields} = {}) {
   const p = w.session.project, before = snapshot(p), whole = fields ? {fields: clone(settingsOf(p))} : {project: clone({...settingsOf(p), documents: p.documents})};
-  const result = fn(p);
+  let result;
+  const make = () => { result = fn(p); };
+  if (w.shared) w.shared.host.edit(make, {flush: false}); else make();
   const changes = changesOf(before, p);
   if (changes.length) {
     w.session.record(changes, {atomic: true});
@@ -150,17 +160,65 @@ function restore(w, from, to) {
   return true;
 }
 
+// A live session hosted in this window, with one guest: an editor of its own that holds the shared project.
+const inSession = w => !!w.shared?.host.Live.active();
+async function share(w) {
+  const net = live.network(), key = "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456";
+  const derived = fn => {
+    const p = w.session.project, before = snapshot(p);
+    fn();
+    const changes = changesOf(before, p);
+    if (changes.length) w.session.record(changes, {atomic: true});
+  };
+  const host = live.editor(net, "Host", w.session.project, {journal: true, folder: w.session, derived});
+  const guest = live.editor(net, "Guest", Waffle.project("Mine"), {journal: true});
+  await host.Live.start("wss://relay.test", key);
+  await guest.Live.join("wss://relay.test", key, {host: host.id, salt: "S".repeat(22)});
+  await live.until(() => guest.session()?.r && guest.project.id === w.session.project.id, "the guest joined");
+  w.shared = {host, guest, seen: tagsOf(guest.project)};
+}
+const delivered = async () => { for (let i = 0; i < 3; i++) await live.tick(); };
+// What the sessions of all runs did, so that a run without a live session cannot pass for one with it.
+const seen = {ended: 0, "guest edits in the folder": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "guests on another draft": 0};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const shown = p => ({open: p.revision ?? null, tags: [...tagsOf(p)].sort()});
+async function checkShared(w, run, op) {
+  if (!w.shared || w.shared.over) return;
+  const {host, guest} = w.shared;
+  // (What the folder brought goes to the guest without anything else happening here.)
+  if (op === "deliver" && inSession(w)) await live.until(() => !inSession(w) || same(shown(guest.project), shown(w.session.project)), "the guest shows what the folder brought");
+  else host.Live.flush();
+  await delivered();
+  assert.equal(guest.Live.active(), host.Live.active(), "the session is over for both or for nobody");
+  if (inSession(w)) {
+    assert.deepEqual(clone(shown(guest.project)), clone(shown(w.session.project)), "host and guest show the same design");
+    const tags = tagsOf(guest.project), other = "tag-" + (w.name === "1" ? 2 : 1) + "-";
+    if ([...tags].some(t => t.startsWith(other) && !w.shared.seen.has(t))) seen["edits of the other window at the guest"]++;
+    w.shared.seen = tags;
+    return;
+  }
+  w.shared.over = true; seen.ended++;
+  assert.ok(guest.unsaved, "the guest's copy is unsaved");
+  assert.deepEqual([...w.shared.seen].filter(t => !tagsOf(guest.project).has(t) && !run.withdrawn.has(t)), [], "the guest keeps what it showed");
+}
 const drafts = p => RV.list(p).filter(r => r.status === "draft");
 const entryIds = p => new Set([...RV.list(p).map(r => r.id), ...(p.revision?.id ? [p.revision.id] : [])]);
 // (Undo withdraws only what this window made: its own edits, and the drafts and releases its own steps created. One that
 // takes away another window's work is a loss the checks report. Only its Redo brings its edits back as its own again.)
+// In a live session Undo is the session's: this person's edits there. After it, the window's own steps are left alone:
+// they would take back what came from the guest since.
 function step(w, from, to, run, redo) {
   const p = w.session.project, tags = tagsOf(p), ids = entryIds(p), own = t => t.startsWith("tag-" + w.name + "-");
-  if (!restore(w, from, to)) return false;
+  if (inSession(w)) w.shared.host.Live.undo(redo);
+  else if (w.shared || !restore(w, from, to)) return false;
   const now = tagsOf(p), nowIds = entryIds(p);
   for (const t of tags) if (!now.has(t) && own(t)) run.withdrawn.set(t, w.name);
   if (redo) for (const t of now) if (!tags.has(t) && run.withdrawn.get(t) === w.name) run.withdrawn.delete(t);
   for (const id of ids) if (!nowIds.has(id) && w.created.has(id)) w.deleted.add(id);
+  if (inSession(w)) {
+    assert.deepEqual([...tags].filter(t => !now.has(t) && !own(t)), [], "Undo in a session takes back this person's edits only");
+    if (now.size !== tags.size) seen["undone in the session"]++;
+  }
   return true;
 }
 
@@ -250,12 +308,48 @@ const OPS = {
     try { edit(w, p => RV.relabel(p, "working", letter), {fields: true}); } catch (e) { if (e.quiet) return null; throw e; }
     return "relabel " + r.letter + "→" + letter;
   },
+  async obsolete(w, pick) {
+    const list = RV.list(w.session.project).filter(r => r.status !== "draft");
+    if (!list.length) return null;
+    const target = list[Math.floor(pick * list.length)];
+    edit(w, p => RV.setStatus(p, target.id, target.status === "released" ? "obsolete" : "released"), {fields: true});
+    return "Rev " + target.letter + " is " + target.status;
+  },
+  async share(w) { if (w.shared) return null; await share(w); return "share"; },
+  async guestEdit(w, pick, run) {
+    if (!inSession(w) || !w.shared.guest.Live.active()) return null;
+    const {guest} = w.shared, open = guest.project.revision;
+    if (WaffleRevisionRecord.locked(guest.project)) return null;
+    const id = "tag-G" + w.name + "-" + (++run.tags);
+    if (open?.id) run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
+    guest.edit(p => { p.documents.find(d => d.kind === "pcb").items.push({id, kind: "track", points: [[run.tags, 1], [run.tags + 1, 1]], width: 0.2, layer: "Top", net: ""}); });
+    w.shared.seen.add(id); run.guests.add(id);
+    await delivered();
+    return "guest edit " + id;
+  },
+  // A guest's own window goes on to another draft and is alone with it; a guest on an older Waffle sends its draft
+  // to the others instead.
+  async guestDraft(w, pick) {
+    if (!inSession(w)) return null;
+    const {host, guest} = w.shared, session = guest.session(), open = clone(w.session.project.revision ?? null);
+    const other = {id: "0190a000-0000-7000-8000-000000000001", letter: "Z", status: "draft"};
+    if (pick < 0.5) session.t.send("ops", session.r.commit({...clone(guest.project), revision: other}));
+    else guest.edit(p => { p.revision = other; });
+    await delivered();
+    assert.deepEqual(clone(w.session.project.revision ?? null), open, "a guest does not change the open draft");
+    if (pick >= 0.5) {
+      assert.ok(!guest.Live.active() && host.Live.active(), "the guest leaves, the others stay in the session");
+      host.Live.leave();
+    }
+    if (!inSession(w)) seen["guests on another draft"]++;
+    return "the guest goes on to another draft";
+  },
   // (Undo withdraws edits: a design edit Undo took back may leave the other window too, once this one saves.)
   // (Undo and Redo withdraw edits and drafts: what they take away may leave the folder too, once this window saves.)
   async undo(w, pick, run) { return step(w, w.undo, w.redo, run, false) ? "undo" : null; },
   async redo(w, pick, run) { return step(w, w.redo, w.undo, run, true) ? "redo" : null; },
 };
-const WEIGHTS = [["edit", 6], ["save", 4], ["deliver", 4], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["undo", 2], ["redo", 1], ["hold", 2]];
+const WEIGHTS = [["edit", 6], ["save", 4], ["deliver", 4], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["undo", 2], ["redo", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
 const OLDER = [["olderRelease", 2], ["olderNext", 3]];
 const FOLDERS = {open: undefined, none: undefined, older: {revision: {letter: "A", status: "draft"}}};
 
@@ -332,7 +426,7 @@ const stateOf = (p, held) => ({working: p.revision ? {id: p.revision.id, letter:
 // A draft operation waits while a changed file waits for review here (revisions-ui.js reviewPending).
 const DRAFT_OPS = new Set(["newDraft", "open", "startFrom", "release"]);
 async function run(ops, {log = false, after, from = "open"} = {}) {
-  const storage = await folder(FOLDERS[from]), counter = {tags: 0, notes: 0, withdrawn: new Map(), origin: new Map(), parents: new Map(), created: new Map(), step: 0};
+  const storage = await folder(FOLDERS[from]), counter = {tags: 0, notes: 0, withdrawn: new Map(), guests: new Set(), origin: new Map(), parents: new Map(), created: new Map(), step: 0};
   const wins = [await window_(storage, "1"), await window_(storage, "2")];
   let disk = await onDisk(storage);
   const done = [];
@@ -343,6 +437,8 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       const w = wins[step.win], before = union(await heldBy(w)), diskBefore = disk, idsBefore = entryIds(w.session.project);
       const openBefore = clone(w.session.project.revision ?? null);
       const label = DRAFT_OPS.has(step.op) && w.session.conflicts.size ? null : await OPS[step.op](w, step.pick, counter);
+      // (A session holds an edit back for a moment, so a peer's can come first.)
+      if (step.pick < 0.5) for (const x of wins) await checkShared(x, counter, step.op);
       if (label == null) continue;
       done.push(w.name + ": " + label);
       if (log) console.log("  " + done.at(-1));
@@ -385,6 +481,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       }
     }
     if (after) await after(wins);
+    for (const x of wins) await checkShared(x, counter);
     // Both windows follow and save until the folder holds still; then they agree, and every edit either held is there.
     const live = new Set([...union(await heldBy(wins[0])), ...union(await heldBy(wins[1]))]);
     let still = false;
@@ -397,6 +494,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
         if (w.session.dirty) { still = false; await save(w); show("save"); }
       }
     }
+    for (const x of wins) await checkShared(x, counter);
     assert.ok(still, "the windows settle: each has nothing left to save after reading the other's save");
     disk = await onDisk(storage);
     checkLabels("the folder at the end", disk);
@@ -406,6 +504,11 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       assert.deepEqual([s.working?.id, s.list.map(r => r.id).sort()], [disk.working?.id, disk.list.map(r => r.id).sort()], "window " + w.name + " agrees with the folder");
     }
     const missing = [...live].filter(t => !disk.tags.has(t) && !counter.withdrawn.has(t));
+    const copies = new Set(wins.flatMap(w => w.shared?.over ? [...tagsOf(w.shared.guest.project)] : []));
+    for (const t of counter.guests) {
+      if (disk.tags.has(t)) seen["guest edits in the folder"]++;
+      else assert.ok(copies.has(t) || counter.withdrawn.has(t), "guest edit " + t + " is in the folder or in the guest's copy");
+    }
     // No edit lands in another draft: each is in the draft it was made on, or in a draft started from it after.
     observe(wins, counter);
     lineage("the folder", disk.held, disk.working, counter);
@@ -414,7 +517,10 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
   } catch (error) {
     error.steps = done;
     throw error;
-  } finally { await wins[0].session.close().catch(() => {}); }
+  } finally {
+    for (const w of wins) for (const e of w.shared ? [w.shared.host, w.shared.guest] : []) e.Live.leave();
+    await wins[0].session.close().catch(() => {});
+  }
 }
 
 // Lineage (from the reviewer's copy): each draft's origin (fromId) and the step it was first seen. An edit made on
@@ -1267,8 +1373,13 @@ function generate(seed, steps, from) {
   for (let i = 0; i < steps; i++) {
     let x = r() * total, op = weights[0][0];
     for (const [name, weight] of weights) { if ((x -= weight) < 0) { op = name; break; } }
-    ops.push({win: r() < 0.5 ? 0 : 1, op, pick: r()});
+    const win = r() < 0.5 ? 0 : 1, all = (win, ...names) => { for (const op of names) ops.push({win, op, pick: r()}); };
+    // Often a window reads an edit just saved in the other, and its user presses Undo.
+    if (op === "deliver" && r() < 0.5) { all(1 - win, "edit", "save"); all(win, "deliver", "undo"); }
+    else all(win, op);
   }
+  // Every second run has a session from the start.
+  if (seed % 2) ops.unshift({win: 0, op: "share", pick: 0});
   // Each window of an open folder starts with revisions on, saved (a draft open, as both windows read it).
   return from !== "open" ? ops : [{win: 0, op: "newDraft", pick: 0}, {win: 0, op: "save", pick: 0}, {win: 1, op: "deliver", pick: 0}, ...ops];
 }
@@ -1329,5 +1440,6 @@ require("../support/async-suite.cjs")(async () => {
         small.map(s => "window " + (s.win + 1) + " " + s.op + (s.pick ? " " + s.pick.toFixed(2) : "")).join("\n  "));
     }
   }
-  console.log("folder-drafts-two-windows: ok (" + Object.keys(FIXED).length + " fixed sequences, " + seeds.length + " seeds from each of " + Object.keys(FOLDERS).length + " folders, " + steps + " steps)");
+  if (seeds.length >= 24) for (const [what, n] of Object.entries(seen)) assert.ok(n, "no run had a live session with: " + what);
+  console.log("folder-drafts-two-windows: ok (" + Object.keys(FIXED).length + " fixed sequences, " + seeds.length + " seeds from each of " + Object.keys(FOLDERS).length + " folders, " + steps + " steps; live sessions: " + Object.entries(seen).map(([what, n]) => n + " " + what).join(", ") + ")");
 });

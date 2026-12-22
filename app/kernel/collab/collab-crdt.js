@@ -1794,7 +1794,8 @@ globalThis.WaffleCollabCRDT = (() => {
       // project, or (current) the touched objects of a view that validated whole. A plan writes
       // copies, so neither the editor nor the view can change the other.
       const hint = cellPatchHints.get(touched), p = current(hint?.item), touch = touched ? new Set(touched) : null;
-      const full = {apply: () => patchLists(target, p, touch, observers)};
+      // revision: the open board revision the patch leaves, for the session to compare with its own.
+      const {revision} = p, full = {revision, apply: () => patchLists(target, p, touch, observers)};
       if (!touch || !sameIds(target.documents, p.documents) || !sameIds(target.library, p.library)) return full;
       for (let i = 0; i < p.library.length; i++) {
         const def = p.library[i];
@@ -1877,7 +1878,7 @@ globalThis.WaffleCollabCRDT = (() => {
         if (items.length || changed) scopes.push({doc, items});
       }
       if (top.length && !scopes.length) scopes.push({doc: target.documents[0], items: []});
-      return {scopes, apply() {
+      return {scopes, revision, apply() {
         for (const [k, v] of top) if (v === undefined) delete target[k]; else target[k] = clone(v);
         for (const [doc, want] of docWrites) {
           for (const k of Object.keys(doc)) if (k !== "items" && !own(want, k)) delete doc[k];
