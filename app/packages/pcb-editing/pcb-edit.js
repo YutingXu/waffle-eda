@@ -1213,6 +1213,12 @@ globalThis.WafflePCBEdit = (() => {
       const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.()), want = new Set(ids);
       return view ? [...want].map(id => view.byId.get(id)).filter(Boolean) : d.items.filter(i => want.has(i.id));
     }
+    // A side or a rotation set on locked parts shows the padlock cue, as turning them on the board does.
+    function turnField(items, key, value, o) {
+      const locked = key === "side" || key === "angle" ? items.filter(isLocked) : [];
+      if (locked.length) showLockCue(locked);
+      return setField(ctx, items, key, value, o);
+    }
     function guardLocked(ids) {
       const locked = itemsOf(ids).filter(isLocked);
       if (!locked.length) return true;
@@ -1472,7 +1478,7 @@ globalThis.WafflePCBEdit = (() => {
     };
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, unlocked, setField: (items, key, value, o) => setField(ctx, items, key, value, o), pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
+    return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, unlocked, setField: turnField, pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;
