@@ -19,7 +19,7 @@
 // The loader requests startup() on a version change or when an opted-in daily check is due.
 globalThis.WaffleUpdate = (() => {
   const G = globalThis;
-  const APP_VERSION = "0.8.7";             // app/about.js VERSION (tests/update-check.cjs keeps them equal)
+  const APP_VERSION = "0.8.8";             // app/about.js VERSION (tests/update-check.cjs keeps them equal)
   // Ed25519 public key that signs release manifests: 64 hex digits from
   // `scripts/release-manifest.py keygen`. Empty: update checks are not available in this build.
   const PUBLIC_KEY = "7d128edc4ea2da4046ec17ed5ea29ce6866de98d3ad0b356e1a8f5d6e0343fa4";

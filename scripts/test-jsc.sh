@@ -62,6 +62,7 @@ for test_path in $test_paths; do
     browser-declared-edits-*) reason="requires Node, Playwright and Chromium (the declared-edits browser group)" ;;
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
     window-workspace) reason="requires Web Crypto's crypto.randomUUID, which WKWebView has and the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
+    pour-prep-release) reason="requires Node's v8 and vm to expose gc for its release checks (the Node inventory runs it)" ;;
     packed-store) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     collab-transport) reason="requires Web Crypto for authenticated encryption and signatures (the Node job runs it)" ;;
     collab-pair) reason="requires Web Crypto and compression streams (the Node job runs it)" ;;

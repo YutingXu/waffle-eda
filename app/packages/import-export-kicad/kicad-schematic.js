@@ -57,6 +57,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       }
     }
     // Pin names and numbers show as on the sheet (Waffle.pinTextShown); names an import drew as text go on the pins.
+    // A pin without a name has none to hide: KiCad's symbol-wide hide reads back on it, and the next export would differ.
     const trim = new Map(), seenNumbers = new Set(), pinText = A.pinTextShown(def, symbol.pins), written = [];
     for (const [index,pin] of symbol.pins.entries()) {
       if (!activeMode(pin)) continue;
@@ -75,7 +76,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       const style = KR.wafflePinStyleToKiCad(pin), shown = pinText.get(pin);
       if (!pin.hidden) written.push({named: shown.name && !!pin.name, unnamed: !shown.name && !!pin.name, numbered: shown.number, unnumbered: !shown.number});
       put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
-        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
+        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !!pin.name && !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
       if (!activeMode(s)) continue;

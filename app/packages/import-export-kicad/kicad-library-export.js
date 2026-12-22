@@ -337,7 +337,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         const nameSize = posOr(pin.nameSize, 1.27);
         const numSize = posOr(pin.numberSize, 1.27);
         const hidePin = pin.hidden ? " hide" : "";
-        const hideName = pinText.get(pin).name ? "" : " hide";
+        const hideName = !pin.name || pinText.get(pin).name ? "" : " hide";
         const hideNum = pinText.get(pin).number ? "" : " hide";
         const hasPartSwapGroup = pin.partSwapGroup != null && String(pin.partSwapGroup).trim() !== "" && String(pin.partSwapGroup).trim() !== "0";
         if (hasPartSwapGroup) report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");

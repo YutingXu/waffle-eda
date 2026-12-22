@@ -581,5 +581,13 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   // A pin text of no gate (a pin every gate shares) belongs to the pin on whichever gate it is drawn.
   const shared = {end: [0, -7.62], name: "VCC", number: "8"};
   assert.equal(A.pinTextFor({x: 0, y: -7.62, number: "8", part: 2}, [shared], new Set()), shared);
+  // A pin without a name has none to hide. KiCad's symbol-wide hide reads back on it, and the next export stays the same.
+  const bare = hideName => ({id: "bare", name: "Bare", prefix: "R", sourceName: "bare.kicad_sch", symbol: {shapes: [], pins: [{number: "1", x: 0, y: -3.81, electrical: 4, ...(hideName ? {hideName} : {})}]}});
+  const [first, next] = [false, true].map(hideName => {
+    const p = A.project("Pins", [bare(hideName)]), s = p.documents.find(d => d.kind === "schematic");
+    s.items.push({id: "b", kind: "part", def: "bare", ref: "R1", value: "v", x: 50.8, y: 50.8, angle: 0, pinNets: {}});
+    return child(parse(K.exportSheet(p, s).content), "lib_symbols");
+  });
+  assert.deepEqual(next, first, "an unnamed pin is written alike before and after a round trip");
   console.log("PASS KiCad sheet symbols show pin names and numbers as the Waffle sheet does");
 }
