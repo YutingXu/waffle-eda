@@ -18,11 +18,17 @@
     if (editor?.host !== host) editor = {host, session:H().bind(host)};
     return editor;
   }
-  function record(args, {host}) {
+  function record(args, context) {
+    const {host} = active(context);
     const p = host.project(), proposal = {format:"atrium-ai", version:2, project:p.name,
       ops:args.ops, document_ids:p.documents.map(d => d.id)};
-    return {applied:G.WaffleProposal.applyChecked(p,proposal,{validate:G.Waffle.validate,
-      edit:(fn,_,hint,scope) => host.edit(fn,args.label,hint,scope)})};
+    const apply = () => {
+      if (host.project() !== p) throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
+      return {applied:G.WaffleProposal.applyChecked(p,proposal,{validate:G.Waffle.validate,
+        edit:(fn,_,hint,scope) => host.edit(fn,args.label,hint,scope)})};
+    };
+    const loading = G.WaffleProposal.ready(proposal);
+    return loading ? loading.then(apply) : apply();
   }
   function getDocument(host, id) {
     const d = id == null ? host.doc?.() : host.docById(id);
@@ -126,7 +132,7 @@
       G.WaffleUndoStore.reset();
       return {state:"closed"};
     }),
-    "record-edit":write((args,context) => record(args,active(context))),
+    "record-edit":write(record),
     "undo":write((args,context) => ({revision:active(context).host.historyGo(-(args.steps ?? 1))})),
     "redo":write((args,context) => ({revision:active(context).host.historyGo(args.steps ?? 1)})),
     "session-list":(args,context) => active(context).session.list(args),

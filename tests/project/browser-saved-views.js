@@ -142,7 +142,7 @@ module.exports = async function savedViews(browser) {
     assert.equal(filters.incompleteDimmed,false);
 
     const point = await page.evaluate(async () => {
-      const host = WaffleNavHost, D = await WaffleLazy.need("WaffleDrawing");
+      const host = WaffleNavHost, [D] = await WaffleLazy.need(["WaffleDrawing", "WaffleDrawingUI"]);
       await host.selectDocument("draw");
       const doc = host.doc(), box = D.contextFor(host.project(),doc);
       const item = doc.drawing.views[0], bounds = WaffleDrawingViews.box(item,box), [x,y] = D.sheetOrigins(doc.drawing)[0];
@@ -162,7 +162,7 @@ module.exports = async function savedViews(browser) {
       await apply("remove",{id:schematic.id});
       const skipped = (await apply("step")).result;
       const reached = (await apply("step")).result;
-      return {captured:captured.selection,restored:WaffleDrawing.selection(),skipped:skipped.status,reached:reached.view.status};
+      return {captured:captured.selection,restored:WaffleDrawingUI.selection(),skipped:skipped.status,reached:reached.view.status};
     });
     assert.deepEqual(drawing,{captured:["view"],restored:["view"],skipped:"missing-view",reached:"ready"});
     assert.deepEqual(errors,[]);

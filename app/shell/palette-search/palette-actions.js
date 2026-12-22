@@ -288,7 +288,7 @@ globalThis.WafflePaletteActions = (() => {
       ["pcb-polygon", "Polygon pour", "Start the copper boundary"], ["pcb-pour-cutout", "Polygon pour cutout", "Start the copper cutout boundary"], ["pcb-keepout-region", "Keepout region", "Start the keepout boundary"],
       ["pcb-dim-linear", "Linear dimension", "Place the first dimension point"]
     ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {
-      const [D] = await Promise.all([need("WafflePCBDraw"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
+      const [D] = await Promise.all([need("WafflePCBDrawUI"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
       owner(c); D.startAt(id, c.point, c.net);
     }));
     // These commands use the track or net captured when the palette opened.
@@ -318,7 +318,7 @@ globalThis.WafflePaletteActions = (() => {
     const out = [row("drawing-sheet", "Drawing sheet", "Add a page to this drawing", "page sheet fabrication", r => arm(r,"drawing-sheet"))];
     for (const [id, label, detail] of [["board","Board fabrication view","Board outline and holes"], ["assembly","Assembly view","Board components"], ["bom","Bill of materials table","Live board parts table"], ["text","Drawing text","Sheet annotation"], ["line","Drawing line","Start the line at this point"]]) {
       out.push(row("drawing-" + id, label, detail, "draft manufacturing drawing " + id, async ({context:c, values}) => {
-        const D = await need("WaffleDrawing"); owner(c);
+        const D = await need("WaffleDrawingUI"); owner(c);
         const op = id === "line" ? "drawing-line" : id === "text" ? {op:"add_text", text:nonempty(values?.text,"Text")} : {op:"add_view", type:id};
         return D.placeAt(id === "text" || id === "line" ? id : "view", op, c.point);
       }, id === "text" ? {options:[named("text","Text","Text")]} : {}));

@@ -10,7 +10,7 @@
   "dialog | app/packages/library/library-panel.js |  | Library ui.dialog": 1,
   "dialog | app/packages/library/library-panel.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/onboarding-compat/vscode-keys.js |  | hand-built <dialog>": 1,
-  "dialog | app/packages/pcb-pours/polygon-pour.js |  | hand-built <dialog>": 1,
+  "dialog | app/packages/pcb-pours/polygon-pour-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/blocks.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/multichannel-ui.js |  | hand-built <dialog>": 1,
   "dialog | app/packages/schematic-authoring/sch-object-forms.js |  | hand-built <dialog>": 1,

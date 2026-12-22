@@ -158,8 +158,9 @@ require("../support/async-suite.cjs")(async () => {
     // or left unsaved. The revision store keeps exactly the keys it had, without the refused release's chunks (which a
     // private draft would otherwise keep): with no store yet, and with Rev A released and draft B open, where the
     // proposal adds its chunks to the store there is. A partial release is refused by the revision checks behind the lock.
+    let cold;
     for (const present of [false, true]) {
-      const {page, errors} = await open(project("proposal-release-" + present).manifest, undefined, false);
+      const {manifest} = project("proposal-release-" + present), {page, errors} = await open(manifest, undefined, false);
       const result = await page.evaluate(async present => {
         const h = WaffleNavHost, folder = h.folderProject(), status = document.getElementById("status");
         const store = await WaffleLazy.need("WaffleRevisionStore");
@@ -190,7 +191,7 @@ require("../support/async-suite.cjs")(async () => {
             released: WaffleRevisionRecord.locked(headless.project) || (headless.project.revisions || []).length !== count};
         }
         const p = h.project(), storeAfter = storeOf(p);
-        return {answers, working: WaffleRevisionRecord.working(p)?.letter ?? null, released: WaffleRevisionRecord.locked(p) || (p.revisions || []).length !== count,
+        return {answers, release, working: WaffleRevisionRecord.working(p)?.letter ?? null, released: WaffleRevisionRecord.locked(p) || (p.revisions || []).length !== count,
           storeKeys: storeBefore.keys.split(",").filter(Boolean).length,
           sameStore: p === p0 && storeAfter.held === storeBefore.held && storeAfter.object === storeBefore.object && storeAfter.keys === storeBefore.keys,
           steps: h.undoSteps().history.length - steps, dirtyChanged: (folder.dirty || h.isDirty()) !== dirty};
@@ -200,9 +201,39 @@ require("../support/async-suite.cjs")(async () => {
       const refused = {editor: {applied: 0, blocked: true}, shown: READ_ONLY, headless: {applied: 0, blocked: true}, notices: [READ_ONLY], released: false};
       assert.equal(result.storeKeys > 0, present, "the store is there only after Rev A");
       delete result.storeKeys;
+      if (!present) cold = {manifest, release: result.release, notice: READ_ONLY};
+      delete result.release;
       assert.deepEqual(result, {answers: {release: refused, releaseAndNext: refused,
         partial: {editor: PARTIAL, shown: "", headless: PARTIAL, notices: [], released: false}}, working: present ? "B" : null, released: false, sameStore: true, steps: 0, dirtyChanged: false},
         present ? "store present" : "no store");
+      assert.deepEqual(errors, []);
+    }
+    // The same release where nothing has loaded the revision store: every host loads it for the proposal and answers alike.
+    // An edit to the design leaves it unloaded.
+    for (const [name, refused] of [["editor", {applied: 0, blocked: true}], ["headless", {applied: 0, blocked: true}], ["command", {applied: 0}]]) {
+      const {page, errors} = await open(cold.manifest, undefined, false);
+      const result = await page.evaluate(async ({name, release}) => {
+        const h = WaffleNavHost, status = document.getElementById("status"), stores = [], store = () => stores.push(typeof globalThis.WaffleRevisionStore);
+        await WaffleLazy.need("WaffleExtensions");
+        const renamed = await WaffleExtensions.runScript('const d = await api.documents.active(); return api.transaction(tx => tx.setDocument(d.id, {name: "Renamed"}));');
+        await h.act("undo");
+        store();
+        const notices = [], count = (h.project().revisions || []).length;
+        status.textContent = "";
+        let answer;
+        if (name === "editor") {
+          const run = await WaffleExtensions.runScript('return api.proposals.submit(args, "Release");', {args: release});
+          answer = run.error?.message ?? run.value;
+        } else if (name === "headless") answer = await WaffleAPI.headless(Waffle.clone(h.project()), {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}, info: m => notices.push(m)}).api.proposals.submit(release, "Release");
+        else {
+          (await WaffleLazy.need("WafflePrefs")).set("butter.visualHistory", true);
+          answer = (await WaffleButterEditor.apply("butter.visualHistory.record-edit", {ops: release.ops, label: "Release"})).result;
+        }
+        store();
+        return {renamed: renamed.value.applied, stores, answer, notice: notices[0] ?? status.textContent,
+          released: WaffleRevisionRecord.locked(h.project()) || (h.project().revisions || []).length !== count};
+      }, {name, release: cold.release});
+      assert.deepEqual(result, {renamed: 1, stores: ["undefined", "object"], answer: refused, notice: cold.notice, released: false}, name);
       assert.deepEqual(errors, []);
     }
 

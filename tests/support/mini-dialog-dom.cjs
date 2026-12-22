@@ -60,7 +60,8 @@ async function withMiniDialogDom(run) {
     closeButton: run => Object.assign(text("button", "×"), {onclick: run}),
     badge: (value, tone) => { const b = text("span", value, "ui-badge"); if (tone) b.dataset.tone = tone; return b; },
     statusLine: value => { const s = text("div", null, "ui-status-line"); s.append(text("span", value, "ui-status-text")); return s; },
-    spinner: () => text("span", null, "ui-spinner")
+    spinner: () => text("span", null, "ui-spinner"),
+    labelBy() {}, nameTables() {}
   };
   delete require.cache[require.resolve(appFile("kit.js"))];
   globalThis.WaffleUIKit = undefined;

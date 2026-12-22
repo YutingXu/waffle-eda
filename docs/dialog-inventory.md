@@ -25,7 +25,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
 | app/packages/schematic-authoring/multichannel-ui.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
-| app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
+| app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
@@ -56,7 +56,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
-| app/packages/pcb-editing/component-classes.js | tool | 1 | Component classes |
+| app/packages/pcb-editing/component-classes-ui.js | tool | 1 | Component classes |
 | app/packages/pcb-editing/pin-swap.js | tool | 1 | Automatic net/pin optimiser |
 | app/packages/pcb-editing/via-fence-ui.js | tool | 1 | Via fencing |
 | app/packages/pdn/pdn-view.js | tool | 1 | PDN analyser |
@@ -85,13 +85,13 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/ai-assistant/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
 | app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
 | app/packages/slides-views/links-ui.js | shell | 4 | Links: target picker, remove link, broken link and open link |
-| app/packages/pcb-placement/autoplace.js | shell | 2 | Auto place and Plan power planes |
+| app/packages/pcb-placement/autoplace-ui.js | shell | 2 | Auto place and Plan power planes |
 | app/packages/pcb-autorouter/autorouter.js | shell | 1 | Autorouter |
 | app/packages/pcb-autorouter/fanout.js | shell | 1 | Fanout options |
 | app/packages/pcb-stackup/hdi.js | shell | 1 | HDI via setup |
 | app/packages/pcb-stackup/stackup-ui.js | shell | 1 | Layer stack manager |
 | app/packages/pcb-stackup/via-stubs.js | shell | 1 | Via stub report |
-| app/packages/pcb-stackup/viastack.js | shell | 2 | Via stack and Via templates |
+| app/packages/pcb-stackup/viastack-ui.js | shell | 2 | Via stack and Via templates |
 | app/packages/macros/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
 | app/packages/ai-assistant/ai.js | shell | 1 | AI integration and proposed edit review |
 | app/shell/commands-keymap/editor-key-dialogs.js | shell | 1 | PCB and schematic snap grid |
@@ -108,13 +108,13 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-editing/board-shape-ui.js | shell | 1 | Board perimeter |
 | app/packages/pcb-routing/bus-route.js | shell | 1 | Interactive bus routing |
 | app/packages/pcb-editing/layer-sets.js | shell | 1 | Layer sets |
-| app/packages/pcb-routing/length-tuning.js | shell | 2 | Length tuning properties and Length tuning |
-| app/packages/pcb-editing/pcb-draw.js | shell | 1 | Draw tool properties (Place pad and the other draw tools' Tab dialog) |
+| app/packages/pcb-routing/length-tuning-ui.js | shell | 2 | Length tuning properties and Length tuning |
+| app/packages/pcb-editing/pcb-draw-ui.js | shell | 1 | Draw tool properties (Place pad and the other draw tools' Tab dialog) |
 | app/packages/pcb-editing/pcb-selection-inspector.js | shell | 1 | Apply values that break the design rules? |
 | app/packages/pcb-editing/teardrops.js | shell | 1 | Teardrops |
 | app/packages/pcb-routing/xsignals.js | shell | 1 | xSignals |
 | app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
-| app/packages/drawings/drawing.js | shell | 1 | Add drawing, Add drawing view or table, and Place or Edit text |
+| app/packages/drawings/drawing-ui.js | shell | 1 | Add drawing, Add drawing view or table, and Place or Edit text |
 | app/packages/drawings/drawing-titleblock-ui.js | shell | 2 | Title block editor and Drawing templates |
 | app/packages/notebook-authoring/math-editor.js | shell | 1 | Insert or edit an equation |
 | app/packages/notebook-authoring/notebook-image-ui.js | shell | 1 | Image or PDF region selection and Edit image |
@@ -163,7 +163,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/fab-outputs/fab-profiles.js | shell | 1 | Fab profiles |
 | app/packages/translator-worker/import-worker-client.js | shell | 1 | Open Altium project (choose its folder or documents) |
 | app/packages/mcad-dxf/mcad-panel.js | shell | 1 | Export IDX changes and Export IDX response prompts |
-| app/packages/fab-outputs/print.js | shell | 1 | Print and Export PDF |
+| app/packages/fab-outputs/print-ui.js | shell | 1 | Print and Export PDF |
 | app/packages/fab-outputs/print-report.js | shell | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
 | app/packages/mcad-dxf/step-export.js | shell | 1 | Export 3D model |
 | app/packages/library/generic-parts-ui.js | shell | 5 | Place generic component and Place placeholder (one picker), Connector and header generator or Edit connector, Bind to a manufacturer part, Finalise and Add a part of a dynamic connector |
