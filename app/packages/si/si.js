@@ -317,7 +317,8 @@ globalThis.WaffleSI = (() => {
         const e = list[k2];
         if (stamp[e] === tick) continue;
         stamp[e] = tick;
-        if ((Y[e] > y) !== (Y[e + 1] > y)) cross.push({x: X[e] + (y - Y[e]) * (X[e + 1] - X[e]) / (Y[e + 1] - Y[e]), r: R ? R[e] : 0});
+        const ax = X[e], ay = Y[e], bx = X[e + 1], by = Y[e + 1];
+        if ((ay > y) !== (by > y)) cross.push({x: ax + (y - ay) * (bx - ax) / (by - ay), r: R ? R[e] : 0});
       }
       cross.sort((a, b) => b.x - a.x);
       const cur = [];
