@@ -26,6 +26,9 @@ globalThis.WaffleProposal = (() => {
   // (tests/security-proposals.py checks they match). build() emits version 1 only for the text fields.
   const V1_FIELDS = Object.freeze(["value", "ref", "x", "y", "angle"]);
   const V1_TEXT = new Set(["value", "ref"]);
+  // Project fields no operation sets: the lists have operations of their own, and the rest is not an edit. build leaves
+  // out what check refuses.
+  const PROTECTED = new Set(["documents", "library", "atriumCompat", ...globalThis.WaffleRevisionRecord.windowData]);
   const MAX_OPS = 500000, DEPTH = 3;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -75,7 +78,7 @@ globalThis.WaffleProposal = (() => {
   // Operations that turn project `a` into project `b`.
   function diff(a, b) {
     const ops = [];
-    fields(ops, {target: "project"}, a, b, [], 0, new Set(["documents", "library", "atriumCompat"]));
+    fields(ops, {target: "project"}, a, b, [], 0, PROTECTED);
     keyed(ops, "library", {}, a.library || [], b.library || []);
     keyed(ops, "document", {}, a.documents, b.documents, new Set(["items"]),
       (da, db) => keyed(ops, "item", {document: db.id}, da.items || [], db.items || []));
@@ -111,6 +114,19 @@ globalThis.WaffleProposal = (() => {
     return out;
   }
 
+  // A proposal has no place for the bytes a new frozen copy keeps for the next save (revisionAssets): the design it leaves
+  // brings them. One that no longer shows them would leave a revision nobody can read.
+  function checkFrozenBytes(before, after) {
+    const known = new Set((before.revisions || []).map(r => r.id)), held = Object.keys(after.revisionAssets || {});
+    let shown;
+    for (const r of held.length ? after.revisions || [] : []) if (!known.has(r.id)) for (const {sha256} of r.assets || []) {
+      if (!held.some(path => path.includes(sha256))) continue;
+      const R = revisionStore();
+      shown ??= new Set(R.snapshot(after, R.frozenDesign(after)).refs.map(ref => ref.sha256));
+      if (!shown.has(sha256))
+        fail("Rev " + r.letter + " keeps an image or a 3D model that is not saved yet and that the proposed design no longer shows. Save the project before proposing this revision.");
+    }
+  }
   // Version 1 when every edit is a component value or designator change the
   // current review dialog already understands; version 2 otherwise.
   function build(before, after, meta = {}) {
@@ -119,6 +135,7 @@ globalThis.WaffleProposal = (() => {
     const head = {format: "atrium-ai", project: before.name, source_sha256: meta.source_sha256 || null,
       document_ids: before.documents.map(d => d.id).sort()};
     if (!ops.length) return {proposal: null, ops: 0, summary: summarize(ops)};
+    checkFrozenBytes(before, after);
     const items = new Map();
     if (meta.allowV1 !== false && ops.length <= 100) for (const d of before.documents) for (const i of d.items) items.set(i.id, i);
     const v1 = meta.allowV1 !== false && ops.length <= 100 && ops.every(o => o.op === "set" && o.target === "item" &&
@@ -326,9 +343,7 @@ globalThis.WaffleProposal = (() => {
         if (checkCurrent && !owner) fail("Operation " + (n + 1) + " refers to an object that is not in this project.");
         if ((o.target === "project" || o.target === "document") && CODE_FIELDS.has(o.path[0]))
           fail("Operation " + (n + 1) + " edits " + o.path[0] + ", which holds code. Proposals cannot change it.");
-        // (revisionsUnavailable says what the window found unreadable in its folder; revisionAssets are bytes waiting
-        // for a save: neither is an edit, revisions.js.)
-        if (o.target === "project" && ["documents", "library", "atriumCompat", "revisionsUnavailable", "revisionAssets"].includes(o.path[0]) || o.target === "document" && o.path[0] === "items" ||
+        if (o.target === "project" && PROTECTED.has(o.path[0]) || o.target === "document" && o.path[0] === "items" ||
             (o.target === "item" || o.target === "document" || o.target === "library") && o.path[0] === "id")
           fail("Operation " + (n + 1) + " edits a protected field.");
         const key = o.target + "\0" + (o.id || "") + "\0" + o.path.join("\0");

@@ -12,7 +12,11 @@
 //   * replicas drop off (their messages are lost) and catch up on return from a peer with since(vv),
 //     or snapshot + merge when the log was trimmed (trim() runs at random, as the heartbeat does).
 // Afterwards every replica holds the same project, each editor project equals its replica's, and
-// Waffle.validate accepts it. Seeded and reproducible:
+// Waffle.validate accepts it. Each window also has a board history of its own (every field in WaffleRevisionRecord.history),
+// which is not the design: whatever its peers send, older ones included, it stays as it was; a comparison and a review of
+// two such windows find nothing; and a proposal between them holds only what its check accepts. A project field that no
+// list names (LATER_FIELD) is design: it is shared, compared and proposed.
+// Seeded and reproducible:
 //   node tests/project/collab-convergence.cjs                       # the fixed seeds below
 //   node tests/project/collab-convergence.cjs --seeds 1-200 --steps 400 --replicas 4
 //   node tests/project/collab-convergence.cjs --seeds 17 --verbose  # one seed, with a trace
@@ -29,7 +33,9 @@ require("../../app/kernel/model/model.js");
 require("../../app/kernel/format2/format-2-codec.js");
 require("../../app/kernel/transactions/undo-store.js");
 require("../../app/kernel/collab/collab-crdt.js");
+for (const name of ["source-file", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal", "sch-objects", "diff", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore;
+const RV = globalThis.WaffleRevisionStore, P = globalThis.WaffleProposal, HISTORY = globalThis.WaffleRevisionRecord.history, LATER_FIELD = "laterDesignField";
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };
 const seedSpec = arg("seeds", process.env.CONVERGENCE_SEEDS || "3,11,29,58,404,1009");
@@ -63,9 +69,23 @@ function fixture() {
     pcb.items.push({id: "pb" + i, kind: "part", def: "def-r", ref: "R" + (i + 1), value: "10k", x: 5 + 4 * i, y: 8, angle: 0});
   }
   pcb.items.push({id: "poly", kind: "polygon", points: [[0, 0], [10, 0], [10, 10], [0, 10]], layer: "Top", net: "GND"});
+  p[LATER_FIELD] = {n: 0};
+  RV.start(p);
+  RV.freeze(p);
+  RV.newFrom(p);
   A.validate(p);
   return p;
 }
+// The history fields of one window: the project's release and a draft this window alone has parked, and in the fields
+// that hold no revision a value of its own.
+function historyOf(base, name) {
+  const p = clone(base), files = WaffleFormat2Model.revisionFiles({...p, name: "Parked by " + name, revisions: undefined});
+  assert.ok(RV.keepDraft(p, files, {record: {letter: "K"}}), "the window parked a draft");
+  return Object.fromEntries(HISTORY.map(k => [k, p[k] ?? {from: name}]));
+}
+const design = p => Object.fromEntries(Object.entries(p).filter(([k]) => !HISTORY.includes(k)));
+// A snapshot as an older Waffle would send it, with its own history in the shared state.
+const older = snap => { const s = clone(snap); for (const k of HISTORY) s.meta.push([k, {v: {from: "older"}, ts: {c: 0, r: "~"}}]); return s; };
 
 // ---- edits on an editor project ------------------------------------------------------------------
 // In place on one item: returns {doc, item} so the caller can build scoped updates (before/after).
@@ -106,7 +126,8 @@ function structuralEdit(p) {
   if (r < .62 && items.length > 12) { const n = int(3, Math.min(rand() < .3 ? 400 : 40, items.length - 4)); items.splice(int(0, items.length - n), n); return "delete-block"; }
   if (r < .72 && items.length > 1) { const [it] = items.splice(int(0, items.length - 1), 1); items.splice(rand() < .5 ? 0 : items.length, 0, it); return "reorder"; }
   if (r < .8) { d.name = pick(["Board", "Main", "Rev B", "Power"]) + " " + int(1, 9); return "rename"; }
-  if (r < .86) { p.name = "Project " + int(1, 99); return "meta"; }
+  if (r < .83) { p.name = "Project " + int(1, 99); return "meta"; }
+  if (r < .86) { p[LATER_FIELD] = {n: int(1, 99)}; return "later-field"; }
   if (r < .92) { p.documents.splice(int(0, p.documents.length), 0, {id: nid("doc"), kind: "schematic", name: "Sheet " + int(1, 9), grid: 1.27, items: [{id: nid("w"), kind: "wire", points: [[0, 0], [1, 1]]}], outline: [], notes: []}); return "add-doc"; }
   const extra = p.documents.filter(x => x.id !== "doc-sch" && x.id !== "doc-pcb");
   if (extra.length) { p.documents.splice(p.documents.indexOf(pick(extra)), 1); return "delete-doc"; }
@@ -129,11 +150,25 @@ function firstDifference(a, b, at = "") {
   }
   return at + ": editor " + JSON.stringify(a)?.slice(0, 120) + " / replica " + JSON.stringify(b)?.slice(0, 120);
 }
+// Two windows with one design and each its own history.
+function ownHistories(a, b) {
+  const later = {...b, [LATER_FIELD]: {n: -1}};
+  for (const [what, changes] of [["comparison", (x, y) => WaffleDiff.compare(x, y, {validate: false, geometry: false}).changes], ["review", (x, y) => WaffleRevisionReview.compare(x, y).rows]]) {
+    assert.equal(changes(a, b).length, 0, "a " + what + " does not call a window's history design");
+    assert.equal(changes(a, later).length, 1, "a " + what + " shows a design field");
+  }
+  const {proposal} = P.build(a, later, {allowV1: false}), proposed = new Set(proposal.ops.map(o => o.path[0]));
+  assert.ok(proposed.has(LATER_FIELD) && proposed.has("revisions"), "the proposal holds the design and the revisions");
+  P.inspect(proposal, a);
+  for (const k of HISTORY) if (!proposed.has(k))
+    assert.throws(() => P.inspect({...proposal, ops: [{op: "set", target: "project", path: [k], before: a[k], after: b[k]}]}, a), /protected field/, "build leaves out " + k + " because the check refuses it");
+}
 function run(seed, mode = "crdt") {
   rand = rng(seed); uid = 0;
   const session = mode === "session";
   const base = fixture(), names = Array.from({length: REPLICAS}, (_, i) => "r" + i);
-  const R = names.map(name => ({name, r: C.create({replica: name, project: base}), work: clone(base), online: true, inbox: [], away: 0, acked: 0}));
+  const windowOf = name => { const own = historyOf(base, name); return {name, own, work: {...clone(base), ...own}}; };
+  const R = names.map(windowOf).map(x => ({...x, r: C.create({replica: x.name, project: x.work}), online: true, inbox: [], away: 0, acked: 0}));
   const H = R[0];   // session mode: the host
   const counts = {}, trace = [], all = [];
   const note = (k) => { counts[k] = (counts[k] || 0) + 1; };
@@ -156,7 +191,8 @@ function run(seed, mode = "crdt") {
   };
   const patch = (x, touched) => { if (touched && (touched.size ?? touched.length)) { x.r.patch(x.work, touched); remember(x); } };
   const expectSame = (x, what) => {
-    const a = C.canon(x.work), b = C.canon(x.r.project());
+    for (const k of HISTORY) assert.ok(x.work[k] === x.own[k], what + " leaves " + x.name + "'s own " + k + " as it was (seed " + seed + ")");
+    const a = C.canon(design(x.work)), b = C.canon(x.r.project());
     if (a !== b) assert.fail(what + " leaves " + x.name + "'s editor project equal to its replica (seed " + seed + "): " + firstDifference(JSON.parse(a), JSON.parse(b)));
   };
   const send = (from, b) => {
@@ -171,7 +207,7 @@ function run(seed, mode = "crdt") {
     if (session) { sessionSync(x, y); return; }
     for (const [a, b] of [[x, y], [y, x]]) {
       const ops = b.r.since(a.r.vv());
-      if (ops === null) { const res = a.r.merge(clone(b.r.snapshot())); patch(a, res.touched); note("snapshot-merge"); }
+      if (ops === null) { const res = a.r.merge(older(b.r.snapshot())); patch(a, res.touched); note("snapshot-merge"); }
       else if (ops.length) { const res = a.r.receive({ops: clone(ops)}); patch(a, res.touched); note("since"); }
     }
   }
@@ -181,7 +217,7 @@ function run(seed, mode = "crdt") {
     for (const [a, b] of [[x, y], [y, x]]) {   // a catches up from b
       if (b === H) {
         const ops = H.r.since(a.r.vv());
-        if (ops === null) { patch(a, a.r.merge(clone(H.r.snapshot())).touched); note("snapshot-merge"); }
+        if (ops === null) { patch(a, a.r.merge(older(H.r.snapshot())).touched); note("snapshot-merge"); }
         else if (ops.length) { patch(a, a.r.receive({ops: clone(ops)}).touched); note("since"); }
         a.acked = Math.max(a.acked, H.r.vv()[a.name] || 0);   // the host's hello carries its vv
         continue;
@@ -262,7 +298,12 @@ function run(seed, mode = "crdt") {
     // No edit lost: the host holds every edit every guest made.
     if (session) for (const g of R) if (g !== H) assert.equal(H.r.vv()[g.name] || 0, g.r.ownSeq(), "the host holds all of " + g.name + "'s edits (seed " + seed + ")");
     for (let i = 1; i < R.length; i++) assert.equal(results[i], results[0], R[i].name + " and " + R[0].name + " converge (" + mode + ", seed " + seed + ")");
-    for (const x of R) expectSame(x, "the end");
+    const {clock} = R[0].r.snapshot(), batch = {from: "older", ops: HISTORY.map((k, i) => ({t: "meta", k, v: {from: "older"}, ts: {c: clock + 1 + i, r: "older"}, n: i + 1}))};
+    const late = windowOf("late");
+    late.r = C.create({replica: "late", snapshot: older(R[0].r.snapshot())});
+    late.r.patch(late.work, null);
+    for (const x of [...R, late]) { x.r.patch(x.work, x.r.receive(clone(batch), {author: "older"}).touched); expectSame(x, "the end"); }
+    ownHistories(R[0].work, late.work);
     A.validate(JSON.parse(results[0]));
     // Every operation delivered once more, in a new order, to a fresh replica: the same project.
     const fresh = C.create({replica: "fresh", project: base});
@@ -288,7 +329,7 @@ for (const mode of MODES) {
       if (verbose) console.log(mode, "seed", seed, JSON.stringify(r));
     } catch (e) { failures.push({mode, seed, message: e.message.split("\n").slice(0, 2).join(" ").slice(0, 400)}); if (seeds.length === 1 && MODES.length === 1) throw e; }
   }
-  assert.ok(failures.length || totals.paste && totals["snapshot-merge"] !== undefined || seeds.length < 3, "the run covered pastes and catch-ups");
+  assert.ok(failures.length || totals.paste && totals["later-field"] && totals["snapshot-merge"] !== undefined || seeds.length < 3, "the run covered pastes, project fields and catch-ups");
   if (mode === "session") assert.ok(failures.length || totals["own-catch-up"] && totals.ack || seeds.length < 3, "the run covered guests catching the host up");
   summary.push(mode + ": " + ops + " operations; " + Object.entries(totals).sort().map(([k, v]) => k + " " + v).join(", "));
 }

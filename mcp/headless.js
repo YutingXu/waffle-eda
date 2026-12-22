@@ -1313,8 +1313,8 @@ globalThis.WaffleHeadless = (() => {
   // What a plan reports: the number of changes a validated copy holds against the saved project.
   function planned(copy) {
     Waffle.validate(copy);
-    const built = WaffleProposal.build(S.base, copy, {allowV1: false});
-    return built.ops ? unsaved(built.proposal.ops) || {changes: built.ops} : {changes: 0};
+    const ops = WaffleProposal.diff(S.base, copy);
+    return unsaved(ops) || {changes: ops.length};
   }
   function author(fn, op, rename = {}) {
     return ({plan, ...a}) => {
@@ -1547,16 +1547,16 @@ globalThis.WaffleHeadless = (() => {
     if (mode) S.work.atriumCompat = {...mode};
     else delete S.work.atriumCompat;
     if (!S.checkedButter) Waffle.validate(S.work);
-    const built = WaffleProposal.build(S.base, S.work, {allowV1:false, ops:S.checkedButter?.ops});
-    if (!built.ops) return [{ops: 0}];
+    const ops = S.checkedButter?.ops ?? WaffleProposal.diff(S.base, S.work);
+    if (!ops.length) return [{ops: 0}];
     let plan;
-    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, built.proposal.ops, S.checkedButter?.itemPositions);}
+    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, ops, S.checkedButter?.itemPositions);}
     catch (error) {
       if (error.code === "read-only-format") return [{read_only_format:error.message}];
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
       return [{read_only_revision: error.message}];
     }
-    return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
+    return [{ops: ops.length, summary: WaffleProposal.summarize(ops), warnings: editWarnings({ops}), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
   // A revision's snapshot is the design as a save would leave it (revisions.js): the saved files with this design's
   // edits written as folder-save.js plans them, nothing renumbered or rewritten that a save would not touch. Null where

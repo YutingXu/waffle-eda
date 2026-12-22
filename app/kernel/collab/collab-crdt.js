@@ -41,12 +41,15 @@
 // replicas and a register keeps the newest LIMITS.writers contributions (a deterministic cut, so
 // every replica keeps the same ones).
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 globalThis.WaffleCollabCRDT = (() => {
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
-  // Project fields each window keeps to itself: the board revisions and their chunks (revisions.js), read from its own
-  // folder. They can pass the 1 MB a value may carry, and a session refuses every revision change (revisions-ui.js), so
-  // a session never sends them, ignores them from an older peer and leaves them where they are when it patches.
-  const LOCAL_KEYS = new Set(["revisions", "revisionStore", "revisionsUnavailable", "revisionAssets"]);
+  // The project fields that are not registers of the session: the lists of objects, and the board revisions with their
+  // chunks, which each window reads from its own folder. Those can pass the 1 MB a value may carry, and a session refuses
+  // every revision change (revisions-ui.js), so a session never sends them, ignores them from an older peer and leaves
+  // them where they are when it patches. Every loop over a project's fields takes sharedKeys.
+  const UNSHARED = new Set(["documents", "library", ...globalThis.WaffleRevisionRecord.history]);
+  const sharedKeys = (...projects) => new Set(projects.flatMap(Object.keys).filter(k => !UNSHARED.has(k)));
   const maxAuthors = 256;
   const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
     authors: maxAuthors, writers: maxAuthors + 1, clock: 2 ** 48, skew: 1e6, gap: 40000, objects: 2e6});
@@ -576,6 +579,11 @@ globalThis.WaffleCollabCRDT = (() => {
       } else extra.add(r + ":" + n);
     }
 
+    // The one writer of the project's registers.
+    function setMeta(k, reg) {
+      if (UNSHARED.has(k)) return false;
+      meta.set(k, reg); return true;
+    }
     // Applies one checked operation (local or remote). Returns the touched object id.
     function apply(op) {
       if (seen(op.ts.r, op.n)) return null;
@@ -587,8 +595,9 @@ globalThis.WaffleCollabCRDT = (() => {
       if (kind === "meta") {
         // The file's format stamp belongs to the session's owner (the host): anyone else's change of it
         // is counted as seen and has no effect, the same on every replica (security review N4).
-        if (FORMAT_KEYS.has(op.k) && owner !== undefined && op.ts.r !== owner || LOCAL_KEYS.has(op.k)) { stats.filtered++; return null; }
-        meta.set(op.k, writeReg(meta.get(op.k), op.v, op.ts, rank)); return "#meta";
+        if (FORMAT_KEYS.has(op.k) && owner !== undefined && op.ts.r !== owner ||
+            !setMeta(op.k, writeReg(meta.get(op.k), op.v, op.ts, rank))) { stats.filtered++; return null; }
+        return "#meta";
       }
       const x = obj(op.o); x.ver++;
       referencedDefs = null;
@@ -975,8 +984,8 @@ globalThis.WaffleCollabCRDT = (() => {
       return ops;
     }
     function diffMeta(ops, cur, next) {
-      for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
-        if (k === "documents" || k === "library" || k === COMPAT || LOCAL_KEYS.has(k)) continue;
+      for (const k of sharedKeys(cur, next)) {
+        if (k === COMPAT) continue;
         if (k === "review") {
           const a = reviewRows(cur.review), b = reviewRows(next.review);
           if (a && b) {
@@ -1612,7 +1621,7 @@ globalThis.WaffleCollabCRDT = (() => {
             value = {v: reviewHead(value.v), ts: value.ts};
           }
         }
-        meta.set(k, joinReg(meta.get(k), value));
+        setMeta(k, joinReg(meta.get(k), value));
       }
       const importFloor = (r, n) => floor.set(r, Math.max(floor.get(r) || 0, n));
       // A snapshot never raises this replica's own counter: edits "by us" that we never made are forged.
@@ -1745,10 +1754,12 @@ globalThis.WaffleCollabCRDT = (() => {
           else x.f.set(k, {v: clone(v), ts});
         }
       };
-      for (const [k, v] of Object.entries(p)) if (k !== "documents" && k !== "library" && !LOCAL_KEYS.has(k) && v !== undefined) {
+      for (const k of sharedKeys(p)) {
+        const v = p[k];
+        if (v === undefined) continue;
         const rows = k === "review" ? reviewRows(v) : null;
-        if (rows) { seedReview(rows, ts); meta.set(k, {v:clone(reviewHead(v)),ts}); }
-        else meta.set(k, {v: clone(v), ts});
+        if (rows) { seedReview(rows, ts); setMeta(k, {v:clone(reviewHead(v)),ts}); }
+        else setMeta(k, {v: clone(v), ts});
       }
       const lk = spread((p.library || []).length); (p.library || []).forEach((d, i) => add(d, LIB, lk[i], false));
       const dk = spread(p.documents.length);
@@ -1791,8 +1802,7 @@ globalThis.WaffleCollabCRDT = (() => {
       }
       // Project keys (callers' touched sets do not name them: compare them all).
       const top = [];
-      for (const k of new Set([...Object.keys(target), ...Object.keys(p)])) {
-        if (k === "documents" || k === "library") continue;
+      for (const k of sharedKeys(target, p)) {
         if (!own(p, k)) top.push([k]);
         else if (!own(target, k) || canon(target[k]) !== canon(p[k])) top.push([k, p[k]]);
       }
@@ -1936,8 +1946,10 @@ globalThis.WaffleCollabCRDT = (() => {
     }
     function patchLists(target, p, touch, observers) {
       const t = id => !touch || touch.has(id);
-      for (const k of Object.keys(target)) if (k !== "documents" && k !== "library" && !LOCAL_KEYS.has(k) && !own(p, k)) delete target[k];
-      for (const [k, v] of Object.entries(p)) if (k !== "documents" && k !== "library" && (!own(target, k) || canon(target[k]) !== canon(v))) target[k] = clone(v);
+      for (const k of sharedKeys(target, p)) {
+        if (!own(p, k)) delete target[k];
+        else if (!own(target, k) || canon(target[k]) !== canon(p[k])) target[k] = clone(p[k]);
+      }
       const sync = (list, want, inner, docId) => {
         const have = new Map((list || []).map(o => [o.id, o]));
         const observe = touch && observers?.get(docId);

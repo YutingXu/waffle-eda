@@ -52,7 +52,7 @@ globalThis.WaffleRevisionStore = (() => {
   const ALPHABET = "ABCDEFGHJKLMNPRTUVWY";
   // Project fields that are history or session state, not design: never in a snapshot, kept as
   // they are when an older revision's design is restored.
-  const META = new Set(["revisions", "revisionStore", "revisionsUnavailable", "revisionAssets", "releases", "releaseDescriptors", "activeVariant", "review", "atriumCompat", "ui", "view", "history", "variantApplied"]);
+  const META = new Set([...G.WaffleRevisionRecord.history, "releases", "releaseDescriptors", "activeVariant", "review", "atriumCompat", "ui", "view", "history", "variantApplied"]);
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   // A refusal (an invalid label, an unavailable revision, a limit): the user's to act on, never a crash, so it is quiet
