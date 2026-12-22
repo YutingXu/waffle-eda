@@ -314,7 +314,7 @@ async function multichannel(browser) {
 
 // A drawing: the new document, then edits of the drawing (a sheet added, the sheet's size).
 async function drawings(page) {
-  await page.evaluate(() => WaffleLazy.need(["WaffleDrawing"]));
+  await page.evaluate(() => WaffleLazy.need(["WaffleDrawingUI"]));
   await step(page, "add a drawing", async () => {
     await act(page, "add-drawing");
     await page.getByRole("dialog", {name: "Add drawing", exact: true}).getByRole("button", {name: "Add", exact: true}).click();

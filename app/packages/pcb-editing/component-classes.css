@@ -1,4 +1,4 @@
-/* Component classes (component-classes.js) and dynamic connector pins (dynamic-symbol.js). */
+/* Component classes (component-classes-ui.js) and dynamic connector pins (dynamic-symbol.js). */
 /* The class's name over its query identifier on the detail bar. */
 .cc-bar-title {display:grid;justify-items:start;gap:var(--s-4);min-inline-size:0}
 .cc-map-band {padding:var(--s-12) var(--s-16) 0;flex:none}

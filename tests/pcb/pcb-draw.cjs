@@ -5,8 +5,8 @@
 // the router, autorouter and polygon pour; polygon vertex edits; key bindings and lazy loading.
 const assert = require("node:assert/strict");
 for (const m of ["lazy", "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "board-shape", "board-shape-editing", "polygon-pour", "keymap", "router", "autorouter", "pcb-edit",
-  "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Waffle, D = WafflePCBDraw, PP = WafflePolygonPour;
+  "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw", "pcb-draw-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const A = Waffle, D = WafflePCBDraw, DU = WafflePCBDrawUI, PP = WafflePolygonPour;
 const close = (a, b, msg, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, msg + ": " + a + " vs " + b);
 const board = () => { const p = WaffleParts.example(); return {p, d: p.documents.find(x => x.kind === "pcb"), defs: new Map(p.library.map(x => [x.id, x]))}; };
 
@@ -170,12 +170,12 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
 // where the canvas draws it (the tool's netUnder reads the drawn footprint).
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw}, listeners = {};
+  const saved = {window: globalThis.window, document: globalThis.document, DU: globalThis.WafflePCBDrawUI}, listeners = {};
   globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
   globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
-  const file = appFile("pcb-draw.js");
+  const file = appFile("pcb-draw-ui.js");
   delete require.cache[require.resolve(file)]; require(file);
-  const RD = globalThis.WafflePCBDraw, acts = {};
+  const RU = globalThis.WafflePCBDrawUI, acts = {};
   const pad = x => ({kind: "pad", number: "1", x, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"});
   const base = {name: "Default", pads: [pad(0)], shapes: []}, defs = new Map([["alt", {id: "alt", name: "Alt", footprint: base, footprints: [base, {name: "Shifted", pads: [pad(5)], shapes: []}]}]]);
   const part = {id: "u1", kind: "part", def: "alt", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", footprintName: "Shifted", pinNets: {"1": "VCC"}};
@@ -190,14 +190,14 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   const ev = (x, y) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}});
   const clickAt = (x, y) => { for (const t of ["pointerdown", "pointerup"]) for (const fn of listeners[t] || []) fn(ev(x, y)); };
   try {
-    RD.install(host);
+    RU.install(host);
     acts["pcb-fill"](); clickAt(5, 0); clickAt(7, 2);
     const fill = d.items.find(i => i.kind === "graphic" && i.fill);
     assert.ok(fill, "the fill is placed");
     assert.equal(fill.net, "VCC", "the fill takes the net of the drawn pad");
   } finally {
     for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
-    globalThis.WafflePCBDraw = saved.D;
+    globalThis.WafflePCBDrawUI = saved.DU;
   }
 }
 
@@ -328,11 +328,11 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.equal(KM.resolve("P P", sch), "library", "schematic P P still places a component");
   assert.equal(KM.resolve("P D L", sch), "sch-line"); assert.equal(KM.resolve("R", pcb), "prefix", "R is the Altium Reports prefix (rotation is on Space)");
   assert.deepEqual(KM.conflicts(), []);
-  for (const a of D.ACTIONS) {
-    const needed = /^board-/.test(a) ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms"] : a === "pcb-pour-cutout" ? ["WafflePCBDraw","WafflePolygonPour"] : /^polygon-(slice|combine|subtract)$/.test(a) ? ["WafflePCBDraw","WafflePolygonPour","WafflePCBEdit","WaffleRules"] : ["WafflePCBDraw"];
+  for (const a of DU.ACTIONS) {
+    const needed = /^board-/.test(a) ? ["WafflePCBDrawUI","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDrawUI","WaffleRooms"] : a === "pcb-pour-cutout" ? ["WafflePCBDrawUI","WafflePolygonPour"] : /^polygon-(slice|combine|subtract)$/.test(a) ? ["WafflePCBDrawUI","WafflePolygonPour","WafflePCBEdit","WaffleRules"] : ["WafflePCBDrawUI"];
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
-  assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");
+  assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDrawUI"], "a schematic action switches to the board after loading");
   assert.ok(WaffleLazy.files().includes("packages/pcb-editing/pcb-draw.js"));
 }
 
@@ -482,13 +482,13 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); }
   };
   const emit = ev => { for (const fn of listeners.get(ev) || []) fn(); };
-  D.install(mockHost);
+  DU.install(mockHost);
 
-  D.prefs.line.layer = "Top";
-  D.prefs.copper.layer = "Top";
+  DU.prefs.line.layer = "Top";
+  DU.prefs.copper.layer = "Top";
   emit("layer");
-  assert.equal(D.prefs.line.layer, null, "switching layer tab clears explicit line layer override");
-  assert.equal(D.prefs.copper.layer, null, "switching layer tab clears explicit fill/region layer override");
+  assert.equal(DU.prefs.line.layer, null, "switching layer tab clears explicit line layer override");
+  assert.equal(DU.prefs.copper.layer, null, "switching layer tab clears explicit fill/region layer override");
 
   const savedNav = globalThis.WaffleNavCommon, savedDoc = globalThis.document;
   const makeNode = (tag, text, cls) => {
@@ -515,9 +515,9 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
   globalThis.Option = function(text, value) { return {text, value}; };
   try {
     const inspectLabels = id => {
-      D.startAt(id, [0, 0]);
+      DU.startAt(id, [0, 0]);
       const panel = makeNode("div");
-      assert.equal(D.inspectTool(panel), true);
+      assert.equal(DU.inspectTool(panel), true);
       const sec = panel.children[0];
       const rows = sec.children.filter(c => c.tagName === "LABEL");
       const inputs = rows.map(r => r.children.flatMap(x => x.tagName === "SPAN" && x.children.length ? x.children : [x]).find(x => x.tagName === "SELECT" || x.tagName === "INPUT"));
@@ -540,7 +540,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     fillInfo.layerSelect.onchange();
     assert.ok(inspected > 0 && inspectLabels("pcb-fill").labels.includes("Net"), "switching pcb-fill to Top shows Net");
     // A Layer preference left over from another board (here a 2-layer board has no Inner 2) is ignored.
-    D.prefs.copper.layer = "Inner 2"; D.prefs.line.layer = "Inner 2";
+    DU.prefs.copper.layer = "Inner 2"; DU.prefs.line.layer = "Inner 2";
     assert.equal(inspectLabels("pcb-fill").layerSelect.value, "Keepout", "fill ignores a layer this board lacks");
     assert.equal(inspectLabels("pcb-line").layerSelect.value, "Keepout", "line ignores a layer this board lacks");
     emit("layer");
@@ -564,13 +564,13 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
 // The host's pickPoint behaves as the editor's: a tool change resolves it with null.
 require("../support/async-suite.cjs")(async () => {
   const {appFile} = require("../support/app-source-paths.cjs");
-  const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw};
+  const saved = {window: globalThis.window, document: globalThis.document, DU: globalThis.WafflePCBDrawUI};
   const listeners = {}, msgs = [], undo = [];
   globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
   globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
-  const file = appFile("pcb-draw.js");
+  const file = appFile("pcb-draw-ui.js");
   require(appFile("rooms.js")); delete require.cache[require.resolve(file)]; require(file);
-  const RM = WaffleRooms, RD = globalThis.WafflePCBDraw, acts = {};
+  const RM = WaffleRooms, RD = WafflePCBDraw, RU = globalThis.WafflePCBDrawUI, acts = {};
   const part = (id, x, y) => ({id, kind: "part", ref: id.toUpperCase(), def: "d", x, y, angle: 0});
   const d = {...A.sheet("pcb", "Rooms"), items: [part("u1", 2, 2), part("u2", 8, 3), part("u3", 30, 30)]};
   let tool = "select", sel = [], ptr = [0, 0], pick = null, live = null;
@@ -593,7 +593,7 @@ require("../support/async-suite.cjs")(async () => {
   // Escape is the editor's: it ends the shape under way, then the tool.
   const key = k => { fire("keydown", {key: k, code: k, target: canvas, preventDefault() {}, stopImmediatePropagation() {}}); if (k === "Escape") { if (live.live()) live.finish(); else tool = "select"; } };
   try {
-    RD.install(host); RM.install(host);
+    RU.install(host); RM.install(host);
     // Rectangle, nothing selected: the parts whose origin is inside become members.
     acts["room-rect"](); clickAt(0, 0); clickAt(10, 10);
     assert.equal(RM.list(d).length, 1); assert.deepEqual([...d.rooms[0].members].sort(), ["u1", "u2"]); assert.match(msgs.at(-1), /^Room placed with 2 components/);
@@ -606,8 +606,8 @@ require("../support/async-suite.cjs")(async () => {
     acts["room-poly"](); for (const p of [[40, 40], [50, 40], [50, 50], [40, 40]]) clickAt(...p);
     assert.equal(RM.list(d).length, 3); assert.ok(!d.rooms[2].members, "nothing inside: an empty room");
     globalThis.WaffleComponentClasses = {names: () => ["Power"], map: () => new Map([["Power", new Set()]])};
-    RD.prefs.room.bind = "class:Power"; clickAt(60, 60); clickAt(70, 60); clickAt(70, 70); key("Enter");
-    assert.equal(d.rooms[3].componentClass, "Power"); RD.prefs.room.bind = ""; key("Escape");
+    RU.prefs.room.bind = "class:Power"; clickAt(60, 60); clickAt(70, 60); clickAt(70, 70); key("Enter");
+    assert.equal(d.rooms[3].componentClass, "Power"); RU.prefs.room.bind = ""; key("Escape");
     assert.equal(undo.length, 4, "one undo step per room");
     d.rooms.splice(1, 3); undo.length = 0;
     const A0 = d.rooms[0], before = JSON.stringify(A0.points);
@@ -627,7 +627,7 @@ require("../support/async-suite.cjs")(async () => {
 
     // Vertex editing on room A (0,0)-(10,10): nothing selected, so the room is picked through pickPoint.
     acts["room-edit-vertices"](); assert.equal(tool, "pick-point"); await pickAt(5, 5);
-    assert.equal(RD.session.def.kind, "room"); assert.equal(RD.session.room, A0.id, "the pick chooses the room");
+    assert.equal(RU.session.def.kind, "room"); assert.equal(RU.session.room, A0.id, "the pick chooses the room");
     drag([10, 10], [12, 14]);                                         // move a vertex
     assert.deepEqual(A0.points[2], [12, 14]); assert.equal(undo.length, 1);
     d.rooms = JSON.parse(undo.pop()).map(r => Object.assign(A0, r)); assert.equal(JSON.stringify(A0.points), before, "undo restores the shape");
@@ -638,17 +638,17 @@ require("../support/async-suite.cjs")(async () => {
     drag([0, 10], [20, 0]);                                           // crossing the outline is refused
     assert.match(msgs.at(-1), /cross itself. Nothing changed/); assert.equal(undo.length, 2); assert.equal(JSON.stringify(A0.points), before);
     assert.throws(() => RD.deleteVertex([[0, 0], [1, 0], [1, 1]], 0), /three vertices/);
-    key("Escape"); assert.equal(RD.session, null);
+    key("Escape"); assert.equal(RU.session, null);
     // A selected member chooses its room directly; a locked room is refused.
     A0.locked = true; sel = ["u1"]; acts["room-edit-vertices"](); await settle();
-    assert.match(msgs.at(-1), /Room Room is locked/); assert.equal(RD.session, null); sel = [];
+    assert.match(msgs.at(-1), /Room Room is locked/); assert.equal(RU.session, null); sel = [];
     // The DOM-free path: the shared vertex ops on room.points through WaffleRooms.setPoints.
     delete A0.locked;
     assert.throws(() => RM.setPoints(d, A0, RD.moveVertex(A0.points, 0, [5, 15])), /cross itself/);
     RM.setPoints(d, A0, RD.insertVertex(A0.points, 0, [5, -1])); assert.equal(A0.points.length, 5);
   } finally {
     for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
-    delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDraw = saved.D;
+    delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDrawUI = saved.DU;
   }
   // Plated and non-plated slots: model invariants (padNumericSpec / padDimensions), padItem, and PCB List.
   {
@@ -788,7 +788,7 @@ require("../support/async-suite.cjs")(async () => {
       return {doc, listeners, MockEl};
     };
     const {doc: mockDoc} = makeDom();
-    const saved = {window: globalThis.window, document: globalThis.document, Option: globalThis.Option, D: globalThis.WafflePCBDraw, Shell: globalThis.WaffleShell};
+    const saved = {window: globalThis.window, document: globalThis.document, Option: globalThis.Option, DU: globalThis.WafflePCBDrawUI, Shell: globalThis.WaffleShell};
     try {
       globalThis.window = {addEventListener() {}};
       // The Tab dialog is the builder's: a stand-in that puts the body in an open <dialog> and closes as one does.
@@ -798,9 +798,9 @@ require("../support/async-suite.cjs")(async () => {
       }};
       globalThis.document = mockDoc;
       globalThis.Option = function (text, value) { return {text, value: value ?? text}; };
-      delete require.cache[require.resolve(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"))];
-      require(require("../support/app-source-paths.cjs").appFile("pcb-draw.js"));
-      const RD = globalThis.WafflePCBDraw;
+      delete require.cache[require.resolve(require("../support/app-source-paths.cjs").appFile("pcb-draw-ui.js"))];
+      require(require("../support/app-source-paths.cjs").appFile("pcb-draw-ui.js"));
+      const RD = WafflePCBDraw, RU = globalThis.WafflePCBDrawUI;
       const proj = A.project("Keepout UI"), bdoc = proj.documents.find(x => x.kind === "pcb");
       const undoStack = [], redoStack = [];
       let tool = "select";
@@ -808,8 +808,8 @@ require("../support/async-suite.cjs")(async () => {
       let currentItem = null;
       const rebuildInspector = () => {
         inspector.replaceChildren();
-        if (RD.inspectTool(inspector)) return;
-        if (currentItem) { const sec = mockDoc.createElement("section"); inspector.append(sec); RD.inspectItem(sec, currentItem); }
+        if (RU.inspectTool(inspector)) return;
+        if (currentItem) { const sec = mockDoc.createElement("section"); inspector.append(sec); RU.inspectItem(sec, currentItem); }
       };
       const host = {
         project: () => proj, doc: () => bdoc, defs: () => new Map(), selection: () => [],
@@ -824,9 +824,9 @@ require("../support/async-suite.cjs")(async () => {
       const undo = () => { redoStack.push(JSON.stringify(bdoc.items)); bdoc.items = JSON.parse(undoStack.pop()); currentItem = bdoc.items.find(i => i.id === currentItem?.id) || null; rebuildInspector(); };
       const redo = () => { undoStack.push(JSON.stringify(bdoc.items)); bdoc.items = JSON.parse(redoStack.pop()); currentItem = bdoc.items.find(i => i.id === currentItem?.id) || null; rebuildInspector(); };
 
-      RD.install(host);
+      RU.install(host);
       // 1. Placement tool properties (inspectTool) and Tab dialog (openProperties).
-      RD.startAt("pcb-keepout-fill", [0, 0]);
+      RU.startAt("pcb-keepout-fill", [0, 0]);
       rebuildInspector();
       const toolBoxes = inspector.querySelectorAll("input[data-keepout-restriction]");
       assert.equal(toolBoxes.length, 5, "inspectTool renders all 5 keepout restriction checkboxes");
@@ -834,9 +834,9 @@ require("../support/async-suite.cjs")(async () => {
       // Toggle Tracks off in inspectTool
       const trackToolBox = inspector.querySelector('[data-keepout-restriction="track"]');
       trackToolBox.checked = false; trackToolBox.onchange();
-      assert.equal(RD.prefs.keepout.restrictions, 29);
+      assert.equal(RU.prefs.keepout.restrictions, 29);
       // Open Tab dialog and verify it reflects 29, then toggle all remaining off to 0
-      RD.openProperties();
+      RU.openProperties();
       const dlg = mockDoc.body.children.find(c => c.tagName === "DIALOG");
       assert.ok(dlg && dlg.open, "Tab properties dialog opens");
       assert.equal(dlg.querySelector('[data-keepout-restriction="track"]').checked, false);
@@ -844,14 +844,14 @@ require("../support/async-suite.cjs")(async () => {
         const b = dlg.querySelector(`[data-keepout-restriction="${k}"]`);
         b.checked = false; b.onchange();
       }
-      assert.equal(RD.prefs.keepout.restrictions, 0, "unchecking all 5 sets prefs.keepout.restrictions to 0");
+      assert.equal(RU.prefs.keepout.restrictions, 0, "unchecking all 5 sets prefs.keepout.restrictions to 0");
       dlg.close();
       // Finish placing the fill -> item gets keepoutRestrictions: 0
-      RD.startAt("pcb-keepout-fill", [0, 0]);
+      RU.startAt("pcb-keepout-fill", [0, 0]);
       // Complete second corner via keepoutItem/prefs check
-      const placedZero = RD.keepoutItem({type: "fill", a: [0, 0], b: [4, 4]}, {layer: RD.prefs.keepout.layer, keepoutRestrictions: RD.prefs.keepout.restrictions});
+      const placedZero = RD.keepoutItem({type: "fill", a: [0, 0], b: [4, 4]}, {layer: RU.prefs.keepout.layer, keepoutRestrictions: RU.prefs.keepout.restrictions});
       assert.equal(placedZero.keepoutRestrictions, 0);
-      RD.prefs.keepout.restrictions = 31;
+      RU.prefs.keepout.restrictions = 31;
       tool = "select";
 
       // 2. Single-select inspectItem: legacy undefined, partial, 0, and legacy kind:"track" keepout + undo/redo + focus restore.
@@ -888,7 +888,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(inspector.querySelectorAll("input[data-keepout-restriction]").every(b => !b.checked));
     } finally {
       for (const k of ["window", "document", "Option"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
-      globalThis.WafflePCBDraw = saved.D;
+      globalThis.WafflePCBDrawUI = saved.DU;
       if (saved.Shell === undefined) delete globalThis.WaffleShell; else globalThis.WaffleShell = saved.Shell;
     }
   }
@@ -927,9 +927,9 @@ require("../support/async-suite.cjs")(async () => {
     const kicad = WaffleKiCad.exportBoard(baseProj, bDoc.id);
     assert.ok(kicad.content.includes('(layers "F.Cu" "B.Cu")'), "Multi cutout exports across all copper layers in KiCad");
     assert.ok(kicad.content.includes("(copperpour not_allowed)"));
-    assert.deepEqual(WaffleLazy.forAction("pcb-pour-cutout", "pcb"), ["WafflePCBDraw", "WafflePolygonPour"]);
+    assert.deepEqual(WaffleLazy.forAction("pcb-pour-cutout", "pcb"), ["WafflePCBDrawUI", "WafflePolygonPour"]);
     assert.equal(WaffleKeymap.hintKey("pcb-pour-cutout", "pcb"), "P Y");
-    assert.ok(D.TOOLS["pcb-pour-cutout"] && D.ACTIONS.includes("pcb-pour-cutout"));
+    assert.ok(DU.TOOLS["pcb-pour-cutout"] && DU.ACTIONS.includes("pcb-pour-cutout"));
   }
   console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
 });

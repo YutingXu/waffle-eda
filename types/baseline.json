@@ -195,6 +195,7 @@
     "app/packages/view3d/collision-3d.js",
     "app/shell/commands-keymap/commands-headless.js",
     "app/packages/pcb-editing/component-classes.js",
+    "app/packages/pcb-editing/component-classes-ui.js",
     "app/packages/library/component-families.js",
     "app/packages/library/component-swap.js",
     "app/packages/connectivity/connectivity.js",
@@ -212,6 +213,7 @@
     "app/packages/pcb-routing/diffpair.js",
     "app/shell/navigation/document-inspector.js",
     "app/packages/drawings/drawing.js",
+    "app/packages/drawings/drawing-ui.js",
     "app/packages/drc/drc-inspector.js",
     "app/packages/drc/drc-markers.js",
     "app/packages/drc/drc.js",
@@ -277,6 +279,7 @@
     "app/packages/editor-tools/paste-special.js",
     "app/shared/geometry-graphics/path-record.js",
     "app/packages/pcb-editing/pcb-draw.js",
+    "app/packages/pcb-editing/pcb-draw-ui.js",
     "app/packages/pcb-editing/pcb-edit.js",
     "app/packages/import-export-altium/pcb-import.js",
     "app/packages/pcb-editing/pcb-layer-bar.js",
@@ -296,6 +299,7 @@
     "app/packages/pcb-pours/plane-planner.js",
     "app/packages/pcb-pours/pour-anim.js",
     "app/packages/pcb-pours/pour-manager.js",
+    "app/packages/pcb-pours/pour-manager-ui.js",
     "app/shell/prefs-theme-i18n/prefs.js",
     "app/packages/fab-outputs/print-report.js",
     "app/kernel/records/project-rules.js",
@@ -443,7 +447,7 @@
     "app/packages/pcb-routing/multi-route.js": {
       "TS2741": 1
     },
-    "app/packages/pcb-editing/pcb-draw.js": {
+    "app/packages/pcb-editing/pcb-draw-ui.js": {
       "TS2350": 2
     },
     "app/packages/pcb-editing/pcb-text.js": {

@@ -37,7 +37,7 @@ DOC_LOST = ("the document's lostpointercapture cancels it", r'document\.addEvent
 WINDOW_UP = ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", (?:onPointerUp|onUp), true\)')
 CANCEL_OR_LOST = r'for \(const type of \["pointercancel", "lostpointercapture"\]\) {0}\.addEventListener\(type'
 CAPTURE_TOOLS = {
-    "packages/drawings/drawing.js": {"H.canvas()": DOC_LOST},
+    "packages/drawings/drawing-ui.js": {"H.canvas()": DOC_LOST},
     "packages/panelize/panel-ui.js": {"H.canvas()": DOC_LOST},
     "shell/canvas-host/canvas-input.js": {"s.pane.canvas": ("a lost capture ends the contact", r'lost=e\.type==="pointercancel"\|\|e\.type==="lostpointercapture"')},
     "packages/view3d/view3d.js": {"canvas": ("release, cancel and lost capture end it", r'\["pointerup", "pointercancel", "lostpointercapture"\]\) canvas\.addEventListener\(type, end\)')},
@@ -48,7 +48,7 @@ CAPTURE_TOOLS = {
     "shell/extension-host/extensions.js": {"svg": ("a lost capture drops the zoom band", CANCEL_OR_LOST.format("svg"))},
     "packages/notebook-authoring/notebook-image-ui.js": {"overlay": ("a lost capture cancels the crop", r'overlay\.onlostpointercapture=')},
     "packages/history-diff-merge/diff-view.js": {"c": ("a lost capture ends the pan", r'c\.addEventListener\("lostpointercapture", end\)')},
-    "packages/pcb-editing/pcb-draw.js": {"H.canvas()": WINDOW_UP},
+    "packages/pcb-editing/pcb-draw-ui.js": {"H.canvas()": WINDOW_UP},
     "packages/pcb-editing/rooms.js": {"H.canvas()": WINDOW_UP},
     "packages/review/review-annotate.js": {"pane.canvas": ("the window hears the release wherever it lands", r'addEventListener\("pointerup", onUp, true\)')},
     "packages/editor-tools/lasso.js": {"pane.canvas": ("the window hears the release and the cancel", r'window\.addEventListener\("pointercancel"')},

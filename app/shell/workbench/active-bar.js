@@ -21,7 +21,7 @@ globalThis.WaffleActiveBar = (() => {
   const load = () => G.WaffleLazy.need("WaffleActiveBarMenu");
   // The rows of a built-in group (or a drawing's) for a document kind: [{id, label}].
   function rows(key, k) {
-    const group = GROUPS[key] || (k === "drawing" && G.WaffleDrawing?.toolGroups?.[key]);
+    const group = GROUPS[key] || (k === "drawing" && G.WaffleDrawingUI?.toolGroups?.[key]);
     return group ? group.filter(([, , scope]) => !scope || scope === k).map(([id, label]) => ({id, label})) : null;
   }
   // A tool advertises a flyout (its corner mark, aria-haspopup and "hold for more") only where its built-in group has

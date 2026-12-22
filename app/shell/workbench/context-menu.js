@@ -238,7 +238,7 @@ globalThis.WaffleContextMenu = (() => {
   function showProperties() {globalThis.WaffleWorkbench?.revealPanel?.("properties"); document.getElementById("inspector")?.focus?.();}
   function editOutline(ctx) {ctx.host.select([ctx.item.id], ctx.item.id); ctx.host.info("Drag a vertex handle to move it, or a midpoint to add a vertex. Escape ends.");}
   function pourProperties(ctx) {
-    const P = globalThis.WafflePolygonPour, h = ctx.host;
+    const P = globalThis.WafflePolygonPourUI, h = ctx.host;
     if (!P?.open) {h.act("polygon-pour"); return;}
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
   }
@@ -246,7 +246,7 @@ globalThis.WaffleContextMenu = (() => {
     const targetId = ctx.item?.id || null;
     const go = () => {
       if (!ctx.isCurrent()) return;
-      globalThis.WafflePCBDraw?.setContextTarget?.(targetId);
+      globalThis.WafflePCBDrawUI?.setContextTarget?.(targetId);
       ctx.host.act(action);
     };
     const L = globalThis.WaffleLazy, mods = L?.forAction?.(action, ctx.kind);

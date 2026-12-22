@@ -595,6 +595,7 @@ declare var WaffleBOMUI: WaffleGen<"WaffleBOMUI">; // app/packages/bom/bom-ui.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
 declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/schematic-authoring/channel-tabs.js
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
+declare var WaffleComponentClassesUI: WaffleGen<"WaffleComponentClassesUI">; // app/packages/pcb-editing/component-classes-ui.js
 declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/packages/drc/constraints-view.js
 declare var WaffleDatasheetReader: WaffleGen<"WaffleDatasheetReader">; // app/packages/datasheets/datasheet-reader.js
 declare var WaffleDatasheetRecord: WaffleGen<"WaffleDatasheetRecord">; // app/datasheet-record.js
@@ -607,6 +608,7 @@ declare var WaffleDocsFamily: WaffleGen<"WaffleDocsFamily">; // app/shell/naviga
 declare var WaffleDrawingFab: WaffleGen<"WaffleDrawingFab">; // app/packages/drawings/drawing-fab.js
 declare var WaffleDrawingTemplates: WaffleGen<"WaffleDrawingTemplates">; // app/packages/drawings/drawing-templates.js
 declare var WaffleDrawingTitleBlockUI: WaffleGen<"WaffleDrawingTitleBlockUI">; // app/packages/drawings/drawing-titleblock-ui.js
+declare var WaffleDrawingUI: WaffleGen<"WaffleDrawingUI">; // app/packages/drawings/drawing-ui.js
 declare var WaffleDrop: WaffleGen<"WaffleDrop">; // app/drop-receiver.js
 declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/drop-data.js
 declare var WaffleDropEditor: WaffleGen<"WaffleDropEditor">; // app/drop-editor.js
@@ -652,8 +654,11 @@ declare var WafflePaneHost: WaffleGen<"WafflePaneHost">; // app/shell/workbench/
 declare var WaffleParameterManager: WaffleGen<"WaffleParameterManager">; // app/packages/schematic-authoring/parameter-manager.js
 declare var WafflePartChoices: WaffleGen<"WafflePartChoices">; // app/packages/bom/part-choices.js
 declare var WafflePCBAnnotate: WaffleGen<"WafflePCBAnnotate">; // app/packages/annotate/pcb-annotate.js
+declare var WafflePCBDrawUI: WaffleGen<"WafflePCBDrawUI">; // app/packages/pcb-editing/pcb-draw-ui.js
 declare var WafflePickAndPlace: WaffleGen<"WafflePickAndPlace">; // app/packages/fab-outputs/pick-and-place.js
 declare var WafflePointerDrag: WaffleGen<"WafflePointerDrag">; // app/shell/ui/pointer-drag.js
+declare var WafflePolygonPourUI: WaffleGen<"WafflePolygonPourUI">; // app/packages/pcb-pours/polygon-pour-ui.js
+declare var WafflePourManagerUI: WaffleGen<"WafflePourManagerUI">; // app/packages/pcb-pours/pour-manager-ui.js
 declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/project-selection.js
 declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/kernel/runtime/project-session.js
 declare var WaffleProjectWindowClient: WaffleGen<"WaffleProjectWindowClient">; // app/project-window-client.js

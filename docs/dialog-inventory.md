@@ -25,7 +25,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
-| app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
+| app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
@@ -56,7 +56,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/editor-tools/find-replace.js | tool | 1 | Find and replace text |
 | app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
 | app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board shape |
-| app/packages/pcb-editing/component-classes.js | tool | 1 | Component classes |
+| app/packages/pcb-editing/component-classes-ui.js | tool | 1 | Component classes |
 | app/packages/pcb-editing/pin-swap.js | tool | 1 | Automatic net/pin optimiser |
 | app/packages/pcb-editing/via-fence-ui.js | tool | 1 | Via fencing |
 | app/packages/pdn/pdn-view.js | tool | 1 | PDN analyser |
@@ -109,12 +109,12 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-routing/bus-route.js | shell | 1 | Interactive bus routing |
 | app/packages/pcb-editing/layer-sets.js | shell | 1 | Layer sets |
 | app/packages/pcb-routing/length-tuning-ui.js | shell | 2 | Length tuning properties and Length tuning |
-| app/packages/pcb-editing/pcb-draw.js | shell | 1 | Draw tool properties (Place pad and the other draw tools' Tab dialog) |
+| app/packages/pcb-editing/pcb-draw-ui.js | shell | 1 | Draw tool properties (Place pad and the other draw tools' Tab dialog) |
 | app/packages/pcb-editing/pcb-selection-inspector.js | shell | 1 | Apply values that break the design rules? |
 | app/packages/pcb-editing/teardrops.js | shell | 1 | Teardrops |
 | app/packages/pcb-routing/xsignals.js | shell | 1 | xSignals |
 | app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
-| app/packages/drawings/drawing.js | shell | 1 | Add drawing, Add drawing view or table, and Place or Edit text |
+| app/packages/drawings/drawing-ui.js | shell | 1 | Add drawing, Add drawing view or table, and Place or Edit text |
 | app/packages/drawings/drawing-titleblock-ui.js | shell | 2 | Title block editor and Drawing templates |
 | app/packages/notebook-authoring/math-editor.js | shell | 1 | Insert or edit an equation |
 | app/packages/notebook-authoring/notebook-image-ui.js | shell | 1 | Image or PDF region selection and Edit image |

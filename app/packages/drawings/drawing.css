@@ -1,4 +1,4 @@
-/* Drawing documents (drawing.js): the Properties panel sections for a drawing; its rows are the library's .ui-prop-row. */
+/* Drawing documents (drawing-ui.js): the Properties panel sections for a drawing; its rows are the library's .ui-prop-row. */
 .drawing-hint {margin:0;color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
 /* Properties panel. */
 .drawing-actions {display:flex;flex-wrap:wrap;gap:var(--s-4);margin:var(--s-4) 0}

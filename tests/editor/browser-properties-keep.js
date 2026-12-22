@@ -22,7 +22,7 @@ module.exports = async function propertiesKeep(browser) {
     await page.evaluate(async () => {
       // Every module the panel's contents depend on (inspector-host.js selectionInputs): one that loads later builds it again.
       await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBLayerBar", "WaffleComponentClasses", "WafflePCBSelectionInspector", "WaffleViaStack", "WafflePartInspector",
-        "WaffleSupportPlaceUI", "WafflePCBDraw", "WafflePCBText", "WaffleSchObjects", "WaffleLength", "WaffleViaFence", "WaffleDocumentInspector", "WaffleRules", "WaffleStackup", "WaffleSchObjectInspector",
+        "WaffleSupportPlaceUI", "WafflePCBDrawUI", "WafflePCBText", "WaffleSchObjects", "WaffleLength", "WaffleViaFence", "WaffleDocumentInspector", "WaffleRules", "WaffleStackup", "WaffleSchObjectInspector",
         "WaffleMultichannel", "WaffleLibraryStore", "WaffleGenericPartsUI", "WafflePCBTextInspector"].filter(n => WaffleLazy.modules().includes(n)));
       const h = WaffleNavHost, panel = document.getElementById("inspector");
       // What the panel says: its text, its fields and their values, without the rows other modules add
@@ -646,7 +646,7 @@ module.exports = async function propertiesKeep(browser) {
         assert.equal(r.told, r.toldAfresh, label + ": the canvas description names the selection"); return r; };
       const made = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), nets = [...new Set(d.items.map(i => i.net).filter(Boolean))];
-        await WaffleLazy.need(["WafflePCBText", "WafflePCBTextInspector", "WafflePCBDraw"].filter(n => WaffleLazy.modules().includes(n)));
+        await WaffleLazy.need(["WafflePCBText", "WafflePCBTextInspector", "WafflePCBDrawUI"].filter(n => WaffleLazy.modules().includes(n)));
         const g = (id, layer, pts, more) => ({id, kind: "graphic", layer, width: .15, points: pts, ...more});
         const square = (x, y) => [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
         const arc = (x, y) => { const a = {kind: "arc", c: [x, y], r: 1, start: 0, end: 90, ccw: true}; return {arc: a, points: Waffle.arcProjection(a, 5)}; };

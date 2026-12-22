@@ -1,2 +1,2 @@
-/* PCB place and draw tools (pcb-draw.js): Tab properties dialog and Properties hints. */
+/* PCB place and draw tools (pcb-draw-ui.js): Tab properties dialog and Properties hints. */
 .pcbdraw-hint {margin:6px 0 0;color:var(--muted);font-size:var(--fs-11);line-height:1.35}

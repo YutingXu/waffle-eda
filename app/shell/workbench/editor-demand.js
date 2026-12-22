@@ -103,7 +103,7 @@ globalThis.WaffleEditorDemand = (() => {
       if (!requested.has("WaffleCanvasFast") && visibleKind("schematic")) demand("WaffleCanvasFast");
       // Rotate and mirror act at once, also in a drag.
       if (visibleKind("schematic")) for (const name of ["WaffleConnectionPreview", "WaffleSchPlace"]) demand(name);
-      if (!requested.has("WaffleDrawing") && visibleKind("drawing")) demand("WaffleDrawing");
+      if (!requested.has("WaffleDrawingUI") && visibleKind("drawing")) demand("WaffleDrawingUI");
       warmQueryIndex(p, view);
       if (view === lastDoc && p === lastProject) return;
       if (p !== lastProject && !requested.has("WaffleMultichannel") && p.documents.some(s => s.kind === "schematic" && s.items?.some(i => i.kind === "sheetsymbol")))

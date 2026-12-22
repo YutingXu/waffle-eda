@@ -55,7 +55,7 @@ async function run() {
     assert.equal(M.open({...H, doc:() => copy}, 50, 50, {hit:{item:part, doc:board}}), null, "ignore a late pointer hit from a same-ID board");
     const saved = Object.fromEntries(["WaffleHost","WafflePrefs","WaffleProjectWindowClient","WaffleProjectConnections",
       "WaffleDRCFixes","WaffleDRCWaivers","WaffleShell","WaffleLazy","WaffleReviewAnnotate","WaffleSignalsPanel","WaffleQuery",
-      "WaffleRulesEditor","WaffleDRCView","WaffleMessages","WafflePCBDraw"].map(key => [key, globalThis[key]]));
+      "WaffleRulesEditor","WaffleDRCView","WaffleMessages","WafflePCBDrawUI"].map(key => [key, globalThis[key]]));
     for (const action of [...explorer, ...markers, "object-history", "comment-add", "signals-panel",
       "rules", "query-panel", "drc-check-net", "polygon-slice"]) {
       const item = action === "polygon-slice" ? {kind:"polygon", id:"pour"} : part;
@@ -102,7 +102,7 @@ async function run() {
           Object.assign(globalThis, {WaffleDRCFixes:{fix:violation}, WaffleDRCWaivers:{waiveDialog:violation},
             WaffleDRCView:{checkNet:net => calls.push(net)}, WaffleProjectConnections:{open:record},
             WaffleReviewAnnotate:{commentOn:record}, WaffleSignalsPanel:{actions:{newSignal:record}},
-            WaffleMessages:{revealProblem:v => { calls.push(v); return true; }}, WafflePCBDraw:{setContextTarget:id => calls.push(id)},
+            WaffleMessages:{revealProblem:v => { calls.push(v); return true; }}, WafflePCBDrawUI:{setContextTarget:id => calls.push(id)},
             WaffleRulesEditor:{rulesFor:s => calls.push(s.component)}, WaffleQuery:{fromItem:() => "isPart", toggle:record,
               applyIndexed:async () => { if (change === "during-query") owner.authoredRevision++; return {ok:true}; }}});
           resume(action === "drc-explain" ? kit : {run:record, targetFor:history.targetFor,

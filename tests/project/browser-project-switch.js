@@ -541,7 +541,7 @@ async function edits(browser) {
     await page.getByRole("button", {name: "Continue to editor", exact: true}).click();
     await page.evaluate(async () => {
       const H = WaffleNavHost, wait = ms => new Promise(r => setTimeout(r, ms));
-      await WaffleLazy.need(["WaffleCamera", "WaffleMotion", "WaffleConstraints", "WaffleRules", "WafflePCBDraw", "WafflePolygonPour"]);
+      await WaffleLazy.need(["WaffleCamera", "WaffleMotion", "WaffleConstraints", "WaffleRules", "WafflePCBDrawUI", "WafflePolygonPour"]);
       const PP = WafflePolygonPour, poured = Waffle.project("Poured", WaffleParts.catalogue), {d} = makeWaffleBenchmarkBoard(20);
       poured.documents = poured.documents.map(x => x.kind === "pcb" ? d : x);
       d.items.push(PP.make([[1, 1], [45, 1], [45, 33], [1, 33]], {layer: "Top", net: "GND", pourIndex: 0, removeDeadCopper: false}));
