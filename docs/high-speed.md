@@ -106,6 +106,9 @@ commit:
 - **Properties & context menu.** Edit Pattern, Sides, Amplitude, Gap, Miter, Rounding or Target
   directly in Properties, or choose **Retune meander**, **Regenerate meander** or **Remove meander**
   from Properties, the track context menu, or the Length Manager's Placed Meanders list.
+- **Moving one end.** When a part is dragged or a corner of the track is changed, the meander stays editable on
+  the straight track that is left. If the edit redraws the meander's own copper, it is no longer a tuning object,
+  and the status line says so.
 
 ## Stackup material library and dual-side backdrilling
 

@@ -3232,15 +3232,17 @@ globalThis.WaffleLength = (() => {
     const shadow = {...board, items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
     const byId = new Map(shadow.items.map(i => [i.id, i]));
     const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
+    const failed = [];
     for (const def of list) {
       const curDef = trackers.meanderSet.get(def.id) || def;
-      stripMeanderOnShadow(shadow, curDef, byId, null, trackers);
+      if (!stripMeanderOnShadow(shadow, curDef, byId, null, trackers).ok)
+        failed.push({id: def.id, name: def.name, net: def.net, reason: "The meander's straight track could not be found: it keeps its copper and is no longer a tuning object."});
       trackers.meanderSet.delete(def.id);
       trackers.meanderRemove.add(def.id);
     }
     const set = finalizeMeanderSigs(shadow, opts.defs || new Map(), [...trackers.meanderSet.values()]);
     return {add: [...trackers.add.values()], remove: [...trackers.remove], modify: [...trackers.modify.values()],
-      meanders: {set, remove: list.map(m => m.id)}};
+      meanders: {set, remove: list.map(m => m.id)}, failed};
   }
   // Tune every short member of every group (or of `keys`). Members of a pair that are
   // both short are tuned together; pair skew is fixed with intra-pair bumps.

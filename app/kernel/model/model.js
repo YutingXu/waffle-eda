@@ -2737,8 +2737,9 @@ globalThis.Waffle = (() => {
     board.lengthTuning=next.length?{...rest,meanders:next}:rest;
     return {dropped};
   }
-  // Says so of n dropped records.
-  const lostMeanders = n => n ? n + (n === 1 ? " meander" : " meanders") + " can no longer be retuned: some of " + (n === 1 ? "its" : "their") + " tracks stayed." : "";
+  // Says so of n dropped records: some of their tracks stayed, or (changed) the pattern went from their track.
+  const lostMeanders = (n, changed) => n ? n + (n === 1 ? " meander" : " meanders") + " can no longer be retuned: " + (changed ? (n === 1 ? "its track was" : "their tracks were") + " changed."
+    : "some of " + (n === 1 ? "its" : "their") + " tracks stayed.") : "";
   /** The same after a plain move. moves: [item id, dx, dy], the whole step of each object that moveItem moved. */
   function moveMeanders(board, moves){
     if(!board.lengthTuning?.meanders?.length)return null;
@@ -2749,6 +2750,88 @@ globalThis.Waffle = (() => {
       placed.set(id,steps.get(key));
     }
     return transformMeanders(board,placed);
+  }
+  const samePoint=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1])<=1e-4;
+  /** The straight line a..b a meander stands on, on the points its track has now. It stays while both ends are points
+   * of the track. When an end was moved or routed again, it is the line the pattern still stands on, with the straight
+   * track at either side. from, to: the stretch of the line the pattern was laid in. Null when the pattern is gone. */
+  function meanderLine(points, a, b, from, to){
+    if(points.some(p=>samePoint(p,a))&&points.some(p=>samePoint(p,b)))return [a,b];
+    const L=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    if(!(L>1e-6))return null;
+    const ux=(b[0]-a[0])/L,uy=(b[1]-a[1])/L,along=p=>(p[0]-a[0])*ux+(p[1]-a[1])*uy;
+    const on=points.map((p,i)=>({p,i,t:along(p)})).filter(({p})=>Math.abs((p[0]-a[0])*uy-(p[1]-a[1])*ux)<=1e-4);
+    const [w0,w1]=[along(from),along(to)].sort((x,y)=>x-y);
+    // The pattern: where the track leaves the line in that stretch and comes back to it.
+    const bumps=on.flatMap((q,k)=>{const r=on[k+1],mid=r&&(q.t+r.t)/2;return r&&r.i>q.i+1&&mid>=w0&&mid<=w1?[k]:[];});
+    if(!bumps.length)return null;
+    let lo=bumps[0],hi=bumps.at(-1)+1;
+    const way=Math.sign(on[hi].t-on[lo].t),straight=k=>on[k]&&on[k+1]&&on[k+1].i===on[k].i+1&&Math.sign(on[k+1].t-on[k].t)===way;
+    if(!way)return null;
+    while(straight(lo-1))lo--;
+    while(straight(hi))hi++;
+    const ends=[on[lo].p,on[hi].p];
+    return way<0?ends.reverse():ends;
+  }
+  // The same for a pattern of several objects (Altium's), once a or b is no longer an end of one of them: its line, and
+  // the objects that lie on it (kept). A pattern with corners of its own has no such line: while whole, its line joins
+  // its two ends. Null also when what is left is not one chain. (A ring keeps the line it had.)
+  function chainLine(items, a, b, from, to, whole){
+    // (Altium's patterns hold tracks of no length: they join nothing, and go with the objects they lie on.)
+    const long=items.filter(i=>i.points.some(p=>!samePoint(p,i.points[0]))),tips=long.flatMap(i=>[i.points[0],i.points.at(-1)]);
+    const free=tips.filter((p,k)=>!tips.some((q,j)=>j!==k&&samePoint(p,q)));
+    if([a,b].every(end=>tips.some(p=>samePoint(p,end)))||!free.length)return {line:[a,b],kept:items};
+    const rest=[...long],points=[free[0]],runs=[];
+    while(rest.length){
+      const end=points.at(-1),k=rest.findIndex(i=>samePoint(i.points[0],end)||samePoint(i.points.at(-1),end));
+      if(k<0)return null;
+      const [item]=rest.splice(k,1),path=samePoint(item.points[0],end)?item.points:[...item.points].reverse(),lo=points.length-1;
+      points.push(...path.slice(1));runs.push({item,lo,hi:points.length-1});
+    }
+    const line=meanderLine(points,a,b,from,to),[lo,hi]=line?line.map(p=>points.findIndex(q=>samePoint(p,q))).sort((x,y)=>x-y):[];
+    // (An end in the middle of an object leaves no whole objects to replace.)
+    if(line&&runs.some(r=>r.lo===lo)&&runs.some(r=>r.hi===hi)){
+      const on=new Set(runs.filter(r=>r.lo>=lo&&r.hi<=hi).map(r=>r.item)),there=points.slice(lo,hi+1);
+      return {line,kept:items.filter(i=>on.has(i)||!long.includes(i)&&there.some(p=>samePoint(p,i.points[0])))};
+    }
+    const ends=[points[0],points.at(-1)],far=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+    if(far(ends[0],a)+far(ends[1],b)>far(ends[0],b)+far(ends[1],a))ends.reverse();
+    return whole&&!samePoint(...ends)?{line:ends,kept:items}:null;
+  }
+  /** The meander records of a board after an edit: those whose track is gone go with it, and those whose track was moved
+   * or routed again at one end take the line their pattern stands on now. A record without its pattern is dropped.
+   * Returns null when no record changed, else {gone: with their track, dropped: without their pattern}. */
+  function settleMeanders(board){
+    const items=new Map(),names=s=>s?.trackId?[s.trackId,s.partnerTrackId].filter(Boolean):s?.itemIds||[];
+    for(const m of board.lengthTuning?.meanders||[])for(const id of [m?.source?.trackId,m?.source?.partnerTrackId,...m?.source?.itemIds||[]])if(id)items.set(id,null);
+    if(!items.size)return null;
+    for(const i of board.items)if(items.has(i.id))items.set(i.id,i);
+    const gone=pruneOrphanMeanders(board,[...items].flatMap(([id,i])=>i?[]:[id])),list=board.lengthTuning.meanders||[];
+    const round=n=>Math.round(n*1e6)/1e6+0;
+    let changed=false,dropped=0;
+    const next=list.flatMap(m=>{
+      const s=m.source||{},{a,b,pa,pb}=s,own=names(s).map(id=>items.get(id)).filter(i=>i?.points?.length>1),pair=pa&&pb&&(!s.trackId||s.partnerTrackId);
+      if(!a||!b||!own.length||s.trackId&&own.length<names(s).length)return [m];
+      const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1,at=t=>[a[0]+(b[0]-a[0])*t/L,a[1]+(b[1]-a[1])*t/L],[from,to]=(s.window||[0,L]).map(at);
+      const kept=new Set(),lineOf=(k,net,p,q)=>{
+        if(s.trackId)return meanderLine(own[k].points,p,q,from,to);
+        const chain=chainLine(own.filter(i=>!pair||i.net===net),p,q,from,to,own.length===names(s).length);
+        for(const i of chain?.kept||[])kept.add(i.id);
+        return chain?.line;
+      };
+      const line=lineOf(0,m.net,a,b),other=pair?lineOf(1,m.partner,pa,pb):[pa,pb];
+      if(line&&other&&line[0]===a&&line[1]===b&&other[0]===pa&&other[1]===pb)return [m];
+      changed=true;
+      if(!line||!other){dropped++;return [];}
+      const [p,q]=line.map(x=>x.map(round)),length=Math.hypot(q[0]-p[0],q[1]-p[1]),off=((p[0]-a[0])*(b[0]-a[0])+(p[1]-a[1])*(b[1]-a[1]))/L;
+      return [{...m,source:{...s,a:p,b:q,...(!s.trackId&&{itemIds:s.itemIds.filter(id=>kept.has(id))}),...(s.window&&{window:s.window.map(t=>round(Math.max(0,Math.min(length,t-off))))}),
+        ...(pair&&{pa:other[0].map(round),pb:other[1].map(round)})}}];
+    });
+    if(changed){
+      const {meanders,...rest}=board.lengthTuning;
+      board.lengthTuning=next.length?{...rest,meanders:next}:rest;
+    }
+    return changed||gone?{gone,dropped}:null;
   }
   // What a check examined, one shape on every check result (check, dfm_check, list_insights, stress_check, ...): how many
   // documents and which, how many checks or rules ran and which, and how many objects they read (by default every item
@@ -2904,5 +2987,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();
