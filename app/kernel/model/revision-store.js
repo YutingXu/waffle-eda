@@ -492,6 +492,9 @@ globalThis.WaffleRevisionStore = (() => {
     if (str(opts.release)) entry.release = opts.release;
     return entry;
   }
+  // Whether a released entry, as a file holds it, records its checks, with a reason for each that failed.
+  const recordsChecks = ({checks, overrides}) => Array.isArray(checks) && checks.length > 0 && checks.every(c => str(c?.id) && str(c.status) &&
+    (c.status !== "fail" || Array.isArray(overrides) && overrides.some(o => o?.check === c.id && str(o.reason) && o.reason.trim())));
   // The project's own fields a design from a revision leaves as they are: its history and session state (META), its
   // identity, format stamp and name, the releases an older Waffle saved, the revision record, which is set apart, and
   // what the editor holds beside the files (image bytes, import bookkeeping).
@@ -1002,6 +1005,6 @@ globalThis.WaffleRevisionStore = (() => {
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkLabels, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, recordsChecks, checkLabels, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

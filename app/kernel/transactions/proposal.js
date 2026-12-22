@@ -523,8 +523,8 @@ globalThis.WaffleProposal = (() => {
         }
         if (w && !locked && R.normalizeLetter(w.letter) === R.normalizeLetter(r.letter))
           fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
-        if (automated && !(r.checks?.length && r.checks.every(c => c.status !== "fail" || r.overrides?.some(o => o.check === c.id))))
-          fail("Rev " + r.letter + " has no complete record of its release checks. Use Release revision, which runs them.");
+        if (automated && !R.recordsChecks(r))
+          fail("Rev " + r.letter + " has no complete record of its release checks, with a reason for each that failed. Use Release revision, which runs them.");
       } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);
     }
     records.checkDraftId(copy);
