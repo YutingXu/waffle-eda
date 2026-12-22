@@ -6,7 +6,7 @@ const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile, inventoryFrom} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
-  "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap"]) require(appFile(name + ".js"));
+  "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap", "project-session"]) require(appFile(name + ".js"));
 const A = Waffle, U = WaffleUndoStore, L = A.locks;
 globalThis.ATRIUM_UNDO_VERIFY = "throw";
 let passed = 0;
@@ -36,6 +36,39 @@ test("a lock holds every field of an object but the open ones", () => {
   assert.deepEqual(L.refused([{before: via("a", 1), after: {...via("a", 2), locked: true}}]), [], "locked by the edit that changes it");
   assert.equal(L.message([{kind: "part", ref: "R1"}]), "R1 is locked — unlock in Inspector");
   assert.equal(L.message([{kind: "via", net: "N"}, {kind: "track"}]), "2 objects are locked — unlock in Inspector");
+});
+
+test("an edit of several objects takes the unlocked ones and counts the rest", () => {
+  const free = via("a", 1), held = via("b", 2, {locked: true}), tied = o => [{...free, unionId: "u"}, {...held, unionId: "u"}, ...o];
+  const says = (items, o) => { const {items: taken, kept, refusal} = L.group(items, o); return [ids(taken), kept, refusal]; };
+  assert.deepEqual(says([free]), [["a"], "", null]);
+  assert.deepEqual(says([free, held]), [["a"], " (1 locked kept)", null]);
+  assert.deepEqual(says([held]), [[], " (1 locked kept)", "N via is locked — unlock in Inspector"]);
+  assert.deepEqual(says(tied([via("c", 3)])), [[], " (1 locked kept)", "Grouped objects stay together. N via is locked — unlock in Inspector"]);
+  assert.deepEqual(says(tied([]), {moves: new Set()}), [["a"], " (1 locked kept)", null], "an edit that moves nothing may part a union");
+  assert.deepEqual(says(tied([via("c", 3)]), {moves: new Set(["c"])}), [["a", "c"], " (1 locked kept)", null], "so may one that moves other objects");
+  assert.deepEqual([L.kept(0), L.kept(2, {opened: 1}), L.kept(2, {opened: 3})], ["", " (2 locked kept, 1 connection opened)", " (2 locked kept, 3 connections opened)"]);
+  assert.deepEqual([L.kept(1, {followed: [{kind: "wire"}]}), L.kept(0, {followed: [{kind: "wire"}, {kind: "dimension"}]})], [" (1 locked kept, 1 locked wire followed)", " (2 locked objects followed)"]);
+  assert.equal(L.message([{kind: "netlabel", text: "SIG"}]), "SIG is locked — unlock in Inspector");
+});
+
+test("what is kept is counted once the edit has settled, from where each locked object ended", () => {
+  const wire = (id, x) => ({id, kind: "wire", points: [[0, 0], [x, 0]], locked: true}), w = wire("w", 1), z = wire("z", 1);
+  const dim = {id: "d", kind: "graphic", points: [[0, 0], [1, 0]], dimension: {refs: [null, null]}, locked: true}, items = [via("a", 1), w, z, dim];
+  const edit = (...moved) => { L.begin(); L.automatic("attached", [w]); return ids(L.refused(moved.map(i => ({before: i, after: wire(i.id, 3)})))); };
+  const all = L.group(items), parts = L.group([items[0]]);
+  assert.deepEqual([all.kept, parts.kept], [" (3 locked kept)", ""], "no edit yet");
+  assert.deepEqual([edit(w, z), ids(L.followed())], [["z"], ["w"]], "only what is attached may follow in the edit");
+  assert.deepEqual([all.kept, parts.kept], [" (2 locked kept, 1 locked wire followed)", " (1 locked wire followed)"]);
+  L.settled([{before: dim, after: {...dim, points: [[0, 0], [1 + 1e-9, 0]], dimension: {...dim.dimension, anchor: [[0, 0], [1, 0]]}}}]);
+  assert.equal(parts.kept, " (1 locked wire followed)", "rounding and the note of where a dimension was are no move");
+  L.settled([{before: dim, after: {...dim, points: [[0, 0], [2, 0]]}}, {before: z, after: {...z, locked: undefined, points: []}}, {before: z, after: null}]);
+  assert.deepEqual([all.kept, parts.kept], [" (1 locked kept, 2 locked objects followed)", " (2 locked objects followed)"], "what follows from the edit counts; an object unlocked or gone does not");
+  L.settled([{before: w, after: w}]);
+  assert.equal(parts.kept, " (1 locked object followed)", "back where it was: it did not move");
+  const next = L.group(items);
+  assert.equal(next.kept, " (3 locked kept)", "the next edit starts from here");
+  assert.deepEqual([edit(), next.kept], [[], " (3 locked kept)"], "attached, but it stayed");
 });
 
 test("automatic work is declared for the edit in progress, whole or by object, with a reason from the list", () => {
@@ -174,6 +207,19 @@ test("a stale dialog cannot dispatch an edit or fall back to a direct write", ()
   A.editOrThrow(host, write);
   assert.deepEqual([calls, writes], [1, 1]);
   assert.throws(() => A.editOrThrow({edit:() => false}, write), /Nothing was changed/);
+});
+
+test("a refused edit gives the reason of the host it was made on", () => {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "WaffleNavHost");
+  globalThis.WaffleNavHost = {lastInfo: () => "Another host's status"};
+  try {
+    const {p, d} = board([]), session = {id: "window", project: p, projectEpoch: 1};
+    const host = {activeProjectId: () => session.id, session: () => session, projectEpoch: () => 1, project: () => p, doc: () => d,
+      edit: () => false, lastInfo: () => "U1 is locked"};
+    for (const target of [host, WaffleProjectSession.command(host), WaffleProjectSession.command(host, {live: true})])
+      assert.throws(() => A.editOrThrow(target, () => {}), {message: "U1 is locked"});
+    assert.throws(() => A.editOrThrow({edit: () => false}, () => {}), {message: "Nothing was changed."});
+  } finally { if (nav) Object.defineProperty(globalThis, "WaffleNavHost", nav); else delete globalThis.WaffleNavHost; }
 });
 
 // A panel that reports its own result must first learn that the edit was refused: an edit() used as a bare statement,

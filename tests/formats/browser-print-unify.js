@@ -407,7 +407,7 @@ async function slideCleanup(page) {
 async function delayedExports(page) {
   const saved = await page.evaluate(async () => {
     const host = WaffleNavHost, lazy = WaffleLazy, shell = WaffleShell, saved = [];
-    await lazy.need(["WafflePrint", "WaffleFabOutputs", "WaffleUIKit"]);
+    await lazy.need(["WafflePrintUI", "WaffleFabOutputs", "WaffleUIKit"]);
     const board = host.project().documents.find(d => d.kind === "pcb"), sheet = host.project().documents.find(d => d.kind === "schematic");
     for (const pdf of [true, false]) for (const change of [true, false]) {
       await host.selectDocument(board.id);
@@ -422,7 +422,7 @@ async function delayedExports(page) {
           run = options.actions.find(a => a.role === "primary").run;
           return shell.dialog(options);
         }};
-        dialog = pdf ? await WafflePrint.open(ctx,{mode:"pdf"}) : await WaffleFabOutputs.open(ctx);
+        dialog = pdf ? await WafflePrintUI.open(ctx,{mode:"pdf"}) : await WaffleFabOutputs.open(ctx);
         if (!pdf) globalThis.WaffleLazy = {...lazy, need:(name, opts) => name === "WaffleTranslatorClient"
           ? {export:async () => { await wait(); return {files:[{name:"test.GTL",text:"test"}],details:{packageName:"test.zip",options:{date:new Date()}}}; }}
           : lazy.need(name, opts)};

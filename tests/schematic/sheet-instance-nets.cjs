@@ -7,7 +7,7 @@
 // node tests/schematic/sheet-instance-nets.cjs
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "sch-objects", "hierarchy", "multichannel", "uuid-v7", "link-record", "calculation-records", "links", "pcb-list", "sch-similar",
+for (const name of ["model", "sch-objects", "hierarchy", "multichannel", "uuid-v7", "link-record", "calculation-records", "links", "pcb-edit", "pcb-list", "sch-similar",
   "design-query-record", "calculation-intent", "calculation-core", "note-fields", "query-fields", "design-query-parser",
   "design-query-geometry", "design-query-context", "design-query-index", "design-query"]) require(appFile(name + ".js"));
 const A = Waffle, H = WaffleHierarchy, S = WaffleSchObjects, Q = WaffleDesignQuery, defs = new Map();

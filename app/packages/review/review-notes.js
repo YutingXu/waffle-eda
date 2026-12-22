@@ -1,6 +1,6 @@
 "use strict";
 globalThis.WaffleReviewNotes=(()=>{
-  const G=globalThis,M=G.WaffleMarkup,W=G.WaffleSheetWidgets,R=G.WaffleReviewComments;
+  const G=globalThis,M=G.WaffleMarkup,W=G.WaffleSheetWidgets,R=G.WaffleReviewComments,RUI=G.WaffleReviewCommentsUI;
   const el=(tag,text)=>WaffleNavCommon.el(tag, text);
   const names={sticky:"Sticky note",callout:"Callout",reviewChecklist:"Review checklist",inkStroke:"Sketch"};
   const pretty=s=>s[0].toUpperCase()+s.slice(1);
@@ -241,7 +241,7 @@ globalThis.WaffleReviewNotes=(()=>{
         const c=input(s,row.text,done===true,x=>editCurrent(i.id,"Set Review status",live=>W.setDone(host.project(),live,row.id,x),!!row.threadId),{type:"checkbox"});
         c.disabled=done===null;
         if(done===null)s.append(el("span","Review thread missing"));
-        if(row.threadId&&done!==null)btn(s,"Open in Comments",()=>R.focus(row.threadId,true));
+        if(row.threadId&&done!==null)btn(s,"Open in Comments",()=>RUI.focus(row.threadId,true));
       }
       btn(s,"Edit checklist",()=>editChecklist(i));return;
     }
@@ -294,7 +294,7 @@ globalThis.WaffleReviewNotes=(()=>{
     const choices=[["","Unlinked"],...R.threads(project,{doc:doc.id,status:"all"}).map(r=>[r.id,r.text])];
     input(parent,"Review thread",row.threadId || "",v=>{edit(live=>{if(v)live.threadId=v;else{live.done=t?.status==="resolved";delete live.threadId;}});render();},{options:choices});
     if(!t)btn(parent,"Create Review thread",()=>{edit(live=>{live.threadId=makeThread(project,doc,item,live);});render();});
-    else btn(parent,"Open in Comments",()=>{closeDialog();R.focus(t.id,true);});
+    else btn(parent,"Open in Comments",()=>{closeDialog();RUI.focus(t.id,true);});
   }
   function attach(h) {
     if(!h||host===h)return;host=h;

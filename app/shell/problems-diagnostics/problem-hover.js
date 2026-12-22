@@ -229,11 +229,11 @@ globalThis.WaffleProblemHover = (() => {
     const where = first.where;
     if (objects.length || where) parts.push(el("div", "ui-tooltip-detail ui-tooltip-objects", [where, objects.join(", ")].filter(Boolean).join(" · ")));
     const actions = el("div", "ui-tooltip-actions");
-    const fixable = !many && first.kind === "drc" && safe(() => G.WaffleDRCFixes?.hasFix?.(first.raw));
+    const fixable = !many && first.kind === "drc" && safe(() => G.WaffleDRCFixesUI && G.WaffleDRCFixes?.hasFix?.(first.raw));
     if (fixable) actions.append(action(t("problems.hover.fix"), b => {
       const r = b.getBoundingClientRect();
       hide(true);
-      G.WaffleDRCFixes.offer(host, first.raw, {x: r.left, y: r.bottom});
+      G.WaffleDRCFixesUI.offer(host, first.raw, {x: r.left, y: r.bottom});
     }));
     actions.append(action(t("problems.hover.messages"), () => {
       hide(true);

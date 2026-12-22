@@ -281,7 +281,7 @@ async function commands(page) {
 
 // Channels: a sheet symbol that repeats a sheet twice; the board takes a footprint per channel part and a room per channel.
 async function channelSetup() {
-  await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannel", "WaffleRooms"]);
+  await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannelUI", "WaffleRooms"]);
   const A = Waffle, h = WaffleNavHost, p = h.project(), s = p.documents.find(d => d.id === "sheet"), S = WaffleSchObjects;
   const channel = A.sheet("schematic", "Channel"); channel.id = "channel";
   for (const [id, x] of [["C1", 0], ["C2", 20]]) channel.items.push({id, kind: "part", ref: id.replace("C", "R1"), def: "std-r", value: "1k", x, y: 0, angle: 0, pinNets: {}, link: "l" + id});
@@ -314,7 +314,7 @@ async function multichannel(browser) {
 
 // A drawing: the new document, then edits of the drawing (a sheet added, the sheet's size).
 async function drawings(page) {
-  await page.evaluate(() => WaffleLazy.need(["WaffleDrawing"]));
+  await page.evaluate(() => WaffleLazy.need(["WaffleDrawingUI"]));
   await step(page, "add a drawing", async () => {
     await act(page, "add-drawing");
     await page.getByRole("dialog", {name: "Add drawing", exact: true}).getByRole("button", {name: "Add", exact: true}).click();

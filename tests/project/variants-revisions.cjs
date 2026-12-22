@@ -51,6 +51,42 @@ require("../support/async-suite.cjs")(async () => {
     RV.setStatus(q, left.id, "released");
     assert.equal(q.revision.status, "released", "an unambiguous older release still follows its entry");
   }
+  // Work held from a design under no revision follows it into its first draft and no other.
+  {
+    const PS = WaffleProjectSession, letters = p => RV.list(p).map(r => r.letter + ":" + r.status);
+    const open = p => {
+      const s = PS.create(p, p.documents[0].id);
+      const host = {activeProjectId: () => s.id, session: () => s, projectEpoch: () => s.projectEpoch, project: () => s.project,
+        currentId: () => s.current, doc: () => s.project.documents[0], edit: fn => fn()};
+      const held = PS.holdDraft(host), command = PS.command(host);
+      return {host, current: () => { const same = !!held(); assert.equal(command.isCurrent(), same, "an editor and a command agree"); return same; }};
+    };
+    const p = example(), {host, current} = open(p);
+    const first = RV.start(p, {date}), tracked = PS.holdDraft(host);
+    assert.ok(current(), "starting revisions opens no other draft");
+    RV.newFrom(p, null, {date});
+    assert.ok(!current() && !tracked(), "a second draft is another one");
+    RV.switchTo(p, first.id, {date});
+    assert.deepEqual([current(), tracked() !== null], [false, true], "only work held on the draft is current when it is opened again");
+    const q = example(), releasing = open(q);
+    RV.freeze(q, {date});
+    assert.ok(releasing.current(), "a release keeps the draft");
+    delete q.revision;
+    const elsewhere = open(q);
+    RV.newFrom(q, "A", {date});
+    assert.ok(!elsewhere.current(), "a draft from a stored revision replaces the design");
+    assert.deepEqual(letters(q), ["A:released", "B:draft"], "which is parked under its first ID");
+    // Older projects have a working record without an ID.
+    const old = example(); old.revision = {letter: "A", status: "draft"};
+    const older = open(old);
+    RV.relabel(old, "working", "C");
+    const relabelled = open(old);
+    RV.freeze(old, {date});
+    RV.setStatus(old, old.revision.id, "obsolete");
+    assert.ok(old.revision.id && older.current() && relabelled.current(), "a label, a release and its status leave the same draft");
+    old.revision = {letter: "D", status: "draft"};
+    assert.ok(!older.current(), "another revision without an ID is another draft");
+  }
   // Independent selections at each level. A repeated source shares work, while
   // every physical position retains its own quantity and local designators.
   {

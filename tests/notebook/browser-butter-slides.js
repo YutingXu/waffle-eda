@@ -39,8 +39,8 @@ async function test(browser) {
       const live = () => ({...host.captureViewState(),selection:host.selection(),net:host.highlight()});
       host.view().restoreCamera({...host.view().camera(),cx:13.125,cy:-16.25,scale:8.75});
       host.select([sensor.items[0].id]); host.setHighlight("SENSE");
-      await G.WaffleLazy.need("WaffleQuery");
-      G.WaffleQuery.apply("object",{highlight:true},{quiet:true});
+      await G.WaffleLazy.need("WaffleQueryView");
+      G.WaffleQueryView.apply("object",{highlight:true},{quiet:true});
       const snapshot = live(), journal = host.undoSteps().history.length;
       const plan = (await read("start",{presenter:true})).result;
       const plannedWithoutNavigation = host.currentId() === sensor.id && host.view().camera().cx === 13.125;
@@ -57,17 +57,17 @@ async function test(browser) {
       const resumedView = live();
       const presenter = (await read("presenter")).result;
       const stop = (await apply("stop")).result, restored = live();
-      const filter = G.WaffleQuery.applied();
+      const filter = G.WaffleQueryView.applied();
       const retainedEdit = host.project().documents.find(doc => doc.id === top.id).items.some(item => item.id === note.id);
       const update = await apply("update",{id:first.id,notes:"One guarded slide edit"});
       const changed = host.project().slides[0].notes;
       host.act("undo");
       const restoredNote = host.project().slides[0].notes, history = host.undoSteps().history.length;
       const maskedId = sensor.items[0].id;
-      G.WaffleQuery.applyIds(sensor.id,[maskedId],[],{mask:true,highlight:false});
+      G.WaffleQueryView.applyIds(sensor.id,[maskedId],[],{mask:true,highlight:false});
       await apply("start");
       await apply("stop");
-      const navigatorMask = G.WaffleQuery.applied();
+      const navigatorMask = G.WaffleQueryView.applied();
       toggle(false);
       const hidden = (await read("list").catch(error => error.code)) === "butter_disabled";
       return {defaultOn,off,hidden,plan,plannedWithoutNavigation,firstSlide,secondSlide,resumed,presenter,stop,
@@ -117,7 +117,8 @@ async function preparedExports(browser) {
     documentId:"018cc251-f400-7001-8000-000000000002",name:"Photo view",
     camera:{center:[20000000,14000000],flipped:false,referenceScale:30,rotationRadians:{$number:"0.7853981633974483"},scale:30},
     viewport:{pixelHeight:360,pixelWidth:520},selection:[]}}),
-    JSON.stringify({kind:"document",id:"spare",docKind:"schematic",name:"Spare",order:"z",path:"Spare.wsch"}),""].join("\n");
+    // A schematic output reads every schematic sheet (print.js printReads, #465) and no board: this one has no file.
+    JSON.stringify({kind:"document",id:"spare",docKind:"pcb",name:"Spare",order:"z",path:"Spare.wpcb"}),""].join("\n");
   const inFolder = {...files,[root]:manifest,[top]:[files[top].trimEnd(),JSON.stringify(photoRecord),JSON.stringify({...photoRecord,
     id:"photo-off-page",asset:{...photoRecord.asset,sha256:digest(second),byteLength:second.length},
     order:"p",x:80000000,y:80000000}),""].join("\n"),["assets/"+sha]:photo,["assets/"+digest(second)]:second};
@@ -175,7 +176,7 @@ async function preparedExports(browser) {
       const slide = await B.apply("butter.slides.export-pdf",{ids:[first.id]});
       const printReads = host.folderProject().metrics().reads.filter(row => row.purpose === "print").map(row => row.path);
       const prepared = await WafflePrint.prepareDocument(host.project(),{documents:[first.source.documentId],attachments:false},{},result => result);
-      await WafflePrint.output(prepared,"Prepared source.pdf");
+      await (await WaffleLazy.need("WafflePrintUI")).output(prepared,"Prepared source.pdf");
       const stayedOnTop = host.currentId() === first.source.documentId;
       const reads = outputProof.reads.slice(), pdfs = outputProof.pdfs.slice();
       const started = await B.apply("butter.savedViews.present",{ids:[sensor.id]});
@@ -192,7 +193,8 @@ async function preparedExports(browser) {
     assert.ok(result.stayedOnTop);
     assert.deepEqual(result.prints,[{name:"Prepared source.pdf",header:"%PDF-",mounted:true}]);
     await page.waitForFunction(() => !document.getElementById("atrium-print-root"));
-    assert.ok(!result.reads.includes("Spare.wsch") && !result.reads.includes("Sensor.wsch"));
+    assert.ok(result.reads.includes("Sensor.wsch"), "the other sheet names the nets and page links");
+    assert.ok(!result.reads.includes("Spare.wpcb"), "a board the output does not draw is not read, so its missing file cannot fail it");
     assert.ok(result.reads.includes("assets/"+sha));
     assert.ok(!result.printReads.includes("assets/"+digest(second)));
     assert.equal(result.pdfs.length,3);

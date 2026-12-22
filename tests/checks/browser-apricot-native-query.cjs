@@ -114,7 +114,7 @@ async function filter(page,source,diagnostic){
   const settled=await page.waitForFunction(({source,diagnostic})=>{
     const panel=document.querySelector(".panel-query");
     if(diagnostic)return new RegExp(diagnostic,"i").test(panel.querySelector(".query-error").textContent);
-    return globalThis.WaffleQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".ui-status-text").textContent);
+    return globalThis.WaffleQueryView?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".ui-status-text").textContent);
   },{source,diagnostic},{timeout:5000}).then(()=>true,()=>false);
   const status=await panel.locator(".query-error").textContent();
   const tone=await panel.locator(".query-error").getAttribute("data-tone");

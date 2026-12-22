@@ -151,7 +151,7 @@ globalThis.WaffleLinksDesktop = (() => {
   async function reveal(target, editor, {focus = true} = {}) {
     const current = G.WaffleProjectSession.capture(editor, {revision:true, document:true});
     if (target.kind === "comment") {
-      const comments = await G.WaffleLazy.need("WaffleReviewComments");
+      const comments = await G.WaffleLazy.need("WaffleReviewCommentsUI");
       if (!current()) return {status:"cancelled"};
       if (editor.project()?.id === target.projectId) {
         const threadId = editor.project().review?.records?.[target.objectId]?.thread ?? target.objectId;

@@ -2802,12 +2802,13 @@ globalThis.Waffle = (() => {
       copperBasis: "what a pour's copper was last calculated from, written with every repour",
     });
     const holds = field => !Object.hasOwn(OPEN, field);
-    let all = false, exempt = new Set();
-    function begin() { all = false; exempt = new Set(); }
+    // checked: the locked objects that moved with the edit checked last (id -> object), as they followed from it.
+    let all = false, exempt = new Set(), attached = new Set(), checked = new Map();
+    function begin() { all = false; exempt = new Set(); attached = new Set(); }
     function automatic(why, items) {
       if (!Object.hasOwn(AUTOMATIC, why)) throw Error("Unknown automatic edit " + why + ".");
       if (!items) all = true;
-      else for (const i of items) exempt.add(i.id);
+      else for (const i of items) { exempt.add(i.id); if (why === "attached") attached.add(i.id); }
     }
     const declared = (why, fn) => () => { automatic(why); return fn(); };
     // For hosts without the undo journal: the locked objects of a project (held: their text, by document), and later
@@ -2824,12 +2825,13 @@ globalThis.Waffle = (() => {
     // The locked objects, as they were, that the edit in progress may not have changed. changes: [{before, after}],
     // after null for an object that was removed.
     function refused(changes) {
-      if (all) return [];
-      return changes.filter(({before, after}) => is(before) && (!after || is(after)) && !exempt.has(before.id) && !(after && sameFields(before, after))).map(c => c.before);
+      const changed = changes.filter(({before, after}) => is(before) && (!after || is(after)) && !(after && sameFields(before, after)));
+      checked = new Map(changed.filter(c => c.after && attached.has(c.before.id)).map(c => [c.after.id, c.after]));
+      return all ? [] : changed.filter(c => !exempt.has(c.before.id)).map(c => c.before);
     }
     const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
     function label(item) {
-      if (item.ref) return item.ref;
+      if (item.ref || isNetTag(item) && item.text) return item.ref || item.text;
       if (item.kind === "via") return item.net ? item.net + " via" : "Via";
       const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
       return item.net ? k + " (" + item.net + ")" : k;
@@ -2837,17 +2839,53 @@ globalThis.Waffle = (() => {
     const named = items => (items.length === 1 ? label(items[0]) + " is" : items.length + " objects are") + " locked";
     const message = items => named(items) + " — unlock in Inspector";
     const headlessMessage = items => named(items) + ". Unlock with set_locked first. Nothing was changed.";
-    // What a command over many objects adds to its report of the locked ones it left alone.
-    const kept = n => n ? " (" + n + " locked kept)" : "";
-    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept});
+    // What a command over many objects adds to its report: the locked ones it left alone, the routed connections to
+    // them that it opened (opened) and the locked ones that went along with what moved (followed).
+    function kept(n, {opened = 0, followed = []} = {}) {
+      const some = (n, one) => n + " " + one + (n === 1 ? "" : "s"), wires = followed.every(i => i.kind === "wire");
+      const said = [n && n + " locked kept", opened && some(opened, "connection") + " opened", followed.length && some(followed.length, wires ? "locked wire" : "locked object") + " followed"].filter(Boolean);
+      return said.length ? " (" + said.join(", ") + ")" : "";
+    }
+    // Called before an edit: the function it returns gives, once the edit has settled, what the command adds to its
+    // report. left: the ids of the locked objects the command passed over. Those that moved all the same are not kept.
+    function watch() {
+      const before = checked;
+      return (left, opened) => {
+        const followed = checked === before ? new Map() : checked;
+        return kept(left.filter(id => !followed.has(id)).length, {opened, followed: [...followed.values()]});
+      };
+    }
+    // What follows from an edit changes locked objects after the check (a linked copy, a dimension): it tells here how
+    // they were and are ([{before, after}]), and they are judged by where they ended.
+    function settled(changes) {
+      for (const {before, after} of changes) if (is(before) && after && is(after)) {
+        if (samePlace(before, after)) checked.delete(after.id); else checked.set(after.id, after);
+      }
+    }
+    // As sameFields, to the rounding of a recalculated position. (A dimension's anchor only notes where its points were.)
+    const placed = v => JSON.stringify(v, (k, x) => k === "anchor" ? undefined : typeof x === "number" ? +x.toFixed(6) : x);
+    const samePlace = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || placed(a[k]) === placed(b[k]));
+    // What an edit of several objects changes: the unlocked ones (items). Every such edit by a person asks here.
+    // refusal: why it changes nothing, when all are locked or when a union or group, which moves and goes together, has
+    // a locked object among those that would move (moves: their ids; all when left out).
+    // kept, read after the edit, is what it adds to its report. opened: a function that counts the opened connections.
+    // blame: what it adds when the sheet's nets stopped it, as a locked object that stayed behind may be why.
+    function group(items, {moves = null} = {}) {
+      const said = watch(), held = items.filter(is), free = held.length ? items.filter(i => !is(i)) : items, union = i => i.unionId || i.groupId;
+      const unions = new Set(free.filter(i => !moves || moves.has(i.id)).map(union).filter(Boolean)), tied = held.filter(i => unions.has(union(i)));
+      const refusal = tied.length ? "Grouped objects stay together. " + message(tied) : held.length && !free.length ? message(held) : null;
+      return {items: refusal ? [] : free, held, refusal, blame: held.length ? " " + message(held) + "." : "", opened: () => 0, get kept() { return said(held.map(i => i.id), this.opened()); }};
+    }
+    return Object.freeze({is, AUTOMATIC, OPEN, holds, begin, automatic, declared, held, changes, refused, named, message, headlessMessage, kept, watch, settled, group, followed: () => [...checked.values()]});
   })();
   /** host.edit for a panel that reports its own result. edit() returns false when the change was refused (a locked
    *  object, a read-only document, a collaborator's hold) and the status bar says why; this throws that reason
-   *  instead, so that the panel shows it where it would have shown its success. A host without edit runs fn. */
+   *  instead (host.lastInfo), so that the panel shows it where it would have shown its success. A host without edit
+   *  runs fn. */
   function editOrThrow(host, fn, label, touched, scope) {
     if (host.isCurrent?.() === false) throw Error("The project or document changed.");
     if (typeof host.edit !== "function") fn();
-    else if (host.edit(fn, label, touched, scope) === false) throw Error(globalThis.WaffleNavHost?.lastInfo?.() || "Nothing was changed.");
+    else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
   return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

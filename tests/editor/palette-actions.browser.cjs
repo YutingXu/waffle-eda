@@ -241,7 +241,7 @@ async function check(browser, root) {
       if (action === "Highlight net") await wait(() => WaffleNavHost.highlight() === "CLK");
       if (action === "Select all on net") await wait(() => WaffleNavHost.selection().includes("clock-track"));
       if (action === "Show routed length") await wait(() => /CLK.*35.*routed/.test(document.getElementById("status").textContent));
-      if (action === "Edit net class") await wait(() => globalThis.WaffleSignalsPanel?.isOpen());
+      if (action === "Edit net class") await wait(() => globalThis.WaffleSignalsPanelUI?.isOpen());
     }
     await open("@R1-1",boardAnchor); await choose("R1.1","Controller board"); await input.press("Enter");
     assert.equal(await model(),beforeBoardNavigation);
@@ -250,8 +250,8 @@ async function check(browser, root) {
     for (const [title,id] of [["Polygon pour","pcb-polygon"],["Polygon pour cutout","pcb-pour-cutout"],["Keepout region","pcb-keepout-region"],["Linear dimension","pcb-dim-linear"]]) {
       const before = await model(), n = await editCount();
       await open(title,boardAnchor); await commit(title);
-      await wait(id => globalThis.WafflePCBDraw?.session?.id === id,id);
-      assert.deepEqual(await page.evaluate(() => WafflePCBDraw.session.pts[0]),boardAnchor);
+      await wait(id => globalThis.WafflePCBDrawUI?.session?.id === id,id);
+      assert.deepEqual(await page.evaluate(() => WafflePCBDrawUI.session.pts[0]),boardAnchor);
       await clickWorld([22,5]); await clickWorld([22,15]);
       if (id !== "pcb-dim-linear") await page.keyboard.press("Enter");
       if (id === "pcb-polygon") await page.locator("dialog[open]").getByRole("button",{name:"Pour",exact:true}).click();

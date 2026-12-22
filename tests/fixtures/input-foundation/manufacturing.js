@@ -1,6 +1,6 @@
 "use strict";
 globalThis.WaffleManufacturingInputProbe=async function(){
-  await WaffleLazy.need(["WaffleCamera","WaffleDrawing","WafflePanelUI","WaffleContextMenu"]);
+  await WaffleLazy.need(["WaffleCamera","WaffleDrawingUI","WafflePanelUI","WaffleContextMenu"]);
   const H=WaffleNavHost,P=Waffle.project("Drawing and panel input"),board=P.documents.find(d=>d.kind==="pcb");
   board.outline=[[0,0],[32,0],[32,18],[0,18],[0,0]];
   const drawing=WaffleDrawing.create(P,{preset:"empty"}),panel=WafflePanel.create(P,{rows:1,cols:2,spacing:3});
@@ -22,7 +22,7 @@ globalThis.WaffleManufacturingInputProbe=async function(){
   const [ox,oy]=WaffleDrawing.sheetOrigins(drawing.drawing)[0],line=[35+ox,40+oy],target=[line[0]+3,line[1]+3];
   setView(line);const original=position(),before=H.undoSteps().history.length;
   down(250,line);move(250,target);up(250,target);check(position()===original,"one finger on an unselected drawing line pans");setView(line);
-  tap(249,line);down(251,line);move(251,target);check(position()===original&&WaffleDrawing.inputAt(target,v.scale())?.item?.kind==="line"&&!WaffleDrawing.inputAt(line,v.scale())?.item,"one finger previews the drawing line move without changing the document");
+  tap(249,line);down(251,line);move(251,target);check(position()===original&&WaffleDrawingUI.inputAt(target,v.scale())?.item?.kind==="line"&&!WaffleDrawingUI.inputAt(line,v.scale())?.item,"one finger previews the drawing line move without changing the document");
   end(251,target);check(position()===original&&H.undoSteps().history.length===before,"drawing cancellation restores geometry without a history entry");
   down(252,line,"pen");move(252,target,"pen");up(252,target,"pen");
   check(position()!==original&&H.undoSteps().history.length===before+1,"releasing a pen commits the drawing edit once");

@@ -3,7 +3,7 @@
 // Smart polygon connect styles: rule resolution, Auto classification and its
 // reasons, current-sized spokes, per-pad overrides and the starved-thermal DRC.
 const assert=require("node:assert/strict");
-for(const m of ["model","spatial","pcb-appearance","pcb-pours","altium-rules","rules","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","spatial","pcb-appearance","pcb-pours","altium-rules","rules","altium-rule-conversion","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 if(!globalThis.performance)globalThis.performance=require("node:perf_hooks").performance;
 const PP=WafflePolygonPour,R=WaffleRules;
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
@@ -117,7 +117,7 @@ const gndItems=[part("c2","C2","C_0402",20,20,{"1":"VDD","2":"GND"}),part("u2","
     assert.throws(()=>{const c=JSON.parse(JSON.stringify(set));bad(c.list.find(r=>r.id==="pc-gnd"));R.validate(c);});
   assert.throws(()=>R.validate({...set,netCurrents:{GND:-1}}));
   // Altium records convert.
-  const alt=R.fromAltium("RULEKIND=PolygonConnect|NAME=PlaneConnect|ENABLED=TRUE|SCOPE1EXPRESSION=InComponent('U1')|SCOPE2EXPRESSION=All|CONNECTSTYLE=Direct|RELIEFCONDUCTORWIDTH=12mil|RELIEFENTRIES=2|AIRGAPWIDTH=8mil|POLYGONRELIEFANGLE=45 Angle");
+  const alt=WaffleAltiumRuleConversion.fromAltium("RULEKIND=PolygonConnect|NAME=PlaneConnect|ENABLED=TRUE|SCOPE1EXPRESSION=InComponent('U1')|SCOPE2EXPRESSION=All|CONNECTSTYLE=Direct|RELIEFCONDUCTORWIDTH=12mil|RELIEFENTRIES=2|AIRGAPWIDTH=8mil|POLYGONRELIEFANGLE=45 Angle");
   assert.deepEqual([alt.rule.scope,alt.rule.style,alt.rule.entries,alt.rule.angle,alt.rule.conductorWidth],[{languageVersion:1,source:'object where component.designator = "U1"'},"direct",2,45,.3048]);
 }
 // ---- 5. Starved thermal: other-net tracks cut three of four spokes.

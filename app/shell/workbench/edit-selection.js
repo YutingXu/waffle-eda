@@ -121,8 +121,9 @@ globalThis.WaffleEditSelection = (() => {
       return out;
     }
     const terminals=[...owner.values()].filter(t=>!t.line).map(t=>t.at);
+    let whole=[];
     if(attached&&!apart&&terminals.length>1){
-      const whole=enclosed(doc,defs,ids,terminals,query);
+      whole=enclosed(doc,defs,ids,terminals,query);
       for(const item of whole)ids.add(item.id);
       objects=[...objects,...whole];
     }
@@ -148,7 +149,8 @@ globalThis.WaffleEditSelection = (() => {
     const pins=terminals.filter(at=>owner.get(A.pointKey(at)).item.kind!=="netlabel");
     const follow=()=>still&&!turned?attachments.apply(()=>null)
       :attachments.apply(target,{pins:pins.map(target),step:Math.max(doc.grid||1.27,1.27)*2});
-    const move=()=>objects.forEach((item,k)=>A.moveItem(item,...step(item),pose[k]));
+    // (Wires between the moved pins go along whole, a locked one too.)
+    const move=()=>{A.locks.automatic("attached",whole);objects.forEach((item,k)=>A.moveItem(item,...step(item),pose[k]));};
     const groups=(items=doc.items)=>A.pinGroups(items,defs,loose);
     const followers=()=>attachments.affected.filter(i=>i.points),total=length=>followers().reduce((sum,w)=>sum+length(w),0);
     return {
@@ -234,6 +236,7 @@ globalThis.WaffleEditSelection = (() => {
       },
       settle(){
         const here=new Set(doc.items);
+        A.locks.automatic("attached",whole);
         put(accepted.pose);
         for(const {item,was,stretch} of accepted.lines){
           Object.assign(item,was);

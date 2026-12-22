@@ -10,7 +10,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
-  "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "query", "net-intent", "signals", "rules", "drc", "drc-fixes", "import-rules"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "query", "net-intent", "signals", "rules", "altium-rule-conversion", "drc", "drc-fixes", "import-rules"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, R = WaffleRules, I = WaffleImportRules, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const name = "PiDP11IOExpander.PcbDoc", r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
 const p = A.project("PiDP"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
@@ -86,14 +86,14 @@ assert.ok(!parts.every(i => WaffleDRCFixes.hasCourtyard(defs.get(i.def).footprin
   assert.equal(result.kept,0);assert.ok(result.repoured>0,"changed external rules repour the two source polygons");
   assert.deepEqual(WafflePolygonPour.stale(reopened,library,{project:saved}),[]);
 }
-const set = R.migrate(null), again = R.replaceWithSource(set, pcb.sourceRules);
+const set = R.migrate(null), again = WaffleAltiumRuleConversion.replaceWithSource(set, pcb.sourceRules);
 assert.equal(again.converted, out.converted);
 assert.deepEqual(R.normalize(again.set).list.map(x => [x.type, x.name, x.priority]), R.stored(pcb, p).list.map(x => [x.type, x.name, x.priority]));
 // Converted rules replace their whole type; types with no source record keep Waffle's rules.
 const types = new Set(again.set.list.map(x => x.type));
 for (const t of R.normalize(R.migrate(null)).list.map(x => x.type)) assert.ok(types.has(t), t + " kept");
 // Duplicate names get a suffix, like the dialog's uniqueName.
-const dup = R.replaceWithSource(R.migrate(null), [pcb.sourceRules[0], pcb.sourceRules[0]].filter(Boolean));
+const dup = WaffleAltiumRuleConversion.replaceWithSource(R.migrate(null), [pcb.sourceRules[0], pcb.sourceRules[0]].filter(Boolean));
 const names = dup.set.list.map(x => x.name.toLowerCase());
 assert.equal(new Set(names).size, names.length, "unique rule names");
 
@@ -104,14 +104,14 @@ const empty = A.clone(pcb); empty.sourceRules = []; assert.equal(I.apply(empty, 
 // Each unconverted source line stays inspectable after applying and saving the ordinary project.
 const {nativeImportRoundTrip}=require("../support/native-cad.cjs");
 const nativeReload=(project,inputs=[{name,bytes:new Uint8Array(fs.readFileSync(path.join(DIR,name)))}],group)=>nativeImportRoundTrip(project,inputs,group);
-assert.deepEqual(R.sourceReport(pcb.sourceRules,pcb),out.report);
+assert.deepEqual(WaffleAltiumRuleConversion.sourceReport(pcb.sourceRules,pcb),out.report);
 for(const [i,row] of out.report.entries()){
   assert.equal(row.record,i+1);
   if(row.status!=="supported"){assert.equal(row.text,pcb.sourceRules[i]);assert.ok(row.reason);}
 }
 const saved=nativeReload(p),savedBoard=saved.documents.find(d=>d.id===pcb.id);
 assert.deepEqual(savedBoard.sourceRules,pcb.sourceRules);
-assert.deepEqual(R.sourceReport(savedBoard.sourceRules,savedBoard),out.report);
+assert.deepEqual(WaffleAltiumRuleConversion.sourceReport(savedBoard.sourceRules,savedBoard),out.report);
 const src=(kind,name,params,scope="All",second="All",priority=1)=>[
   "RULEKIND="+kind,"NAME="+name,"ENABLED=TRUE","PRIORITY="+priority,"SCOPE1EXPRESSION="+scope,"SCOPE2EXPRESSION="+second,params
 ].filter(Boolean).join("|");
@@ -119,24 +119,24 @@ const src=(kind,name,params,scope="All",second="All",priority=1)=>[
 // An unrecognised higher-priority rule must not expand a fallback to all objects. Disabled rows do not shadow.
 const bad=src("Width","Special","MINLIMIT=1mil|PREFEREDWIDTH=3mil|MAXLIMIT=5mil","InPadClass('P')");
 const good=src("Width","Fallback","MINLIMIT=2mil|PREFEREDWIDTH=3mil|MAXLIMIT=99999mil","All","All",2);
-assert.ok(R.sourceReport([good,bad]).every(r=>r.status==="source-only"&&r.text));
-assert.match(R.sourceReport([good,bad])[0].reason,/Higher-priority/);
-assert.equal(R.sourceReport([good,bad.replace("ENABLED=TRUE","ENABLED=FALSE")])[0].status,"supported");
+assert.ok(WaffleAltiumRuleConversion.sourceReport([good,bad]).every(r=>r.status==="source-only"&&r.text));
+assert.match(WaffleAltiumRuleConversion.sourceReport([good,bad])[0].reason,/Higher-priority/);
+assert.equal(WaffleAltiumRuleConversion.sourceReport([good,bad.replace("ENABLED=TRUE","ENABLED=FALSE")])[0].status,"supported");
 // A higher-priority rule naming a class the board does not have matches nothing (as in Altium): it no
 // longer blocks the fallback. With the class present, or with no class records at all, it still does.
 const withClasses=names=>({sourceClasses:names.map(n=>"RECORD=Class|KIND=3|NAME="+n+"|SUPERCLASS=FALSE")});
-assert.equal(R.sourceReport([good,bad],withClasses(["Other"]))[0].status,"supported");
-assert.match(R.sourceReport([good,bad],withClasses(["Other"]))[1].reason,/class this board does not have/);
-assert.equal(R.sourceReport([good,bad],withClasses(["P"]))[0].status,"source-only");
-assert.equal(R.fromAltium(good).rule.max,2539.9746);
+assert.equal(WaffleAltiumRuleConversion.sourceReport([good,bad],withClasses(["Other"]))[0].status,"supported");
+assert.match(WaffleAltiumRuleConversion.sourceReport([good,bad],withClasses(["Other"]))[1].reason,/class this board does not have/);
+assert.equal(WaffleAltiumRuleConversion.sourceReport([good,bad],withClasses(["P"]))[0].status,"source-only");
+assert.equal(WaffleAltiumRuleConversion.fromAltium(good).rule.max,2539.9746);
 const same=src("Clearance","Same net","NETSCOPE=SameNetOnly|GAP=8mil");
 const other=src("Clearance","Different nets","NETSCOPE=DifferentNets|GAP=6mil","All","All",2);
-assert.deepEqual(R.sourceReport([same,other]).map(r=>r.status),["source-only","supported"]);
+assert.deepEqual(WaffleAltiumRuleConversion.sourceReport([same,other]).map(r=>r.status),["source-only","supported"]);
 
 // Blank authored selectors cannot inherit All, even with a legacy compatibility scope present.
 for(const side of [1,2]){
   const blank=good.replace("SCOPE"+side+"EXPRESSION=All","SCOPE"+side+"EXPRESSION=|SCOPE"+side+"COUNT=1|SCOPE"+side+"_0_KIND=Board");
-  const row=R.sourceReport([blank])[0];
+  const row=WaffleAltiumRuleConversion.sourceReport([blank])[0];
   assert.equal(row.status,"source-only");assert.equal(row.scopeDiagnostics[0].side,side);
   assert.match(row.reason,/query is empty/);
 }
@@ -183,7 +183,7 @@ for(const side of [1,2]){
   }
   check(project);check(require("../support/native-cad.cjs").nativeRoundTrip(project));
   const height=src("Height","Height","MINHEIGHT=0mil|PREFHEIGHT=450mil|MAXHEIGHT=71000mil");
-  assert.equal(R.fromAltium(height).rule.max,1803.4);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(height).rule.max,1803.4);
 }
 
 // Silk clearance and the number of thermal conductors keep their own meanings.
@@ -191,10 +191,10 @@ for(const side of [1,2]){
   const board=A.sheet("pcb","Manufacturing");
   const silk=src("SilkToSilkClearance","Overlay","SILKTOSILKCLEARANCE=0mil");
   const polygon=src("PolygonConnect","Thermal","CONNECTSTYLE=Relief|RELIEFCONDUCTORWIDTH=4mil|RELIEFENTRIES=4|POLYGONRELIEFANGLE=90 Angle|AIRGAPWIDTH=4mil");
-  const out=R.replaceWithSource(R.create(),[silk,polygon],board);
+  const out=WaffleAltiumRuleConversion.replaceWithSource(R.create(),[silk,polygon],board);
   assert.equal(out.set.list.find(r=>r.type==="silkToSilk").gap,0);
   assert.equal(out.report[0].status,"supported");
-  assert.equal(R.sourceReport([silk.replace("0mil","4mil")],board)[0].status,"partial");
+  assert.equal(WaffleAltiumRuleConversion.sourceReport([silk.replace("0mil","4mil")],board)[0].status,"partial");
   const rule=out.set.list.find(r=>r.type==="polygonConnect");
   assert.equal(rule.entries,4);assert.equal(rule.minEntries,0);
   assert.equal(R.create().list.find(r=>r.type==="polygonConnect").minEntries,2);
@@ -281,23 +281,23 @@ for(const side of [1,2]){
   assert.deepEqual(which("modifiedPolygon"),["shelf"]);assert.deepEqual(which("fabricationTestpoint"),["v","v"]);
   const layerDoc={sourceRuleLayers:{"Inner 2":"Inner 4","Inner 1":null},stackup:{layers:[{type:"Plane",key:"Inner 1"}]}};
   const route=src("RoutingLayers","Layer policy","TOP LAYER_V5=TRUE|MID LAYER 2_V5=FALSE|BOTTOM LAYER_V5=FALSE");
-  assert.deepEqual(R.fromAltium(route,layerDoc).rule.excluded,["Inner 1","Inner 4","Bottom"]);
+  assert.deepEqual(WaffleAltiumRuleConversion.fromAltium(route,layerDoc).rule.excluded,["Inner 1","Inner 4","Bottom"]);
   const older={stackup:{...layerDoc.stackup,source:"Altium"},notes:["Mid layers were renumbered to their stack order: Inner 2 → Inner 4."]};
-  assert.deepEqual(R.fromAltium(route,older).rule.excluded,R.fromAltium(route,layerDoc).rule.excluded);
-  assert.equal(R.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 4')"),older).rule,null);
-  assert.deepEqual(R.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 2')"),layerDoc).rule.scope,WaffleDesignQueryRecord.selector("layer","Inner 4"));
+  assert.deepEqual(WaffleAltiumRuleConversion.fromAltium(route,older).rule.excluded,WaffleAltiumRuleConversion.fromAltium(route,layerDoc).rule.excluded);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 4')"),older).rule,null);
+  assert.deepEqual(WaffleAltiumRuleConversion.fromAltium(good.replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=OnLayer('Mid Layer 2')"),layerDoc).rule.scope,WaffleDesignQueryRecord.selector("layer","Inner 4"));
 }
 
 // Component body mode 3 has explicit geometry eligibility. Its source cannot be
 // reproduced by running a collision check on every generated footprint box.
 {
   const line=src("ComponentClearance","Body","GAP=10mil|COLLISIONCHECKMODE=3|VERTICALGAP=10mil|DONOTCHECKWITHOUT3DBODY=TRUE");
-  const res=R.fromAltium(line);
+  const res=WaffleAltiumRuleConversion.fromAltium(line);
   assert.equal(res.rule.mode,"authored");assert.equal(res.rule.skipMissingBody,true);assert.equal(res.rule.gap,.254);
   assert.equal(res.rule.board,false);assert.equal(res.rule.fold,"flat");
-  assert.equal(R.sourceReport([line])[0].status,"partial");assert.equal(R.sourceReport([line])[0].text,line);
-  assert.equal(R.fromAltium(line.replace("CHECKMODE=3","CHECKMODE=2")).rule,null);
-  assert.equal(R.fromAltium(line.replace("VERTICALGAP=10mil","VERTICALGAP=100000mil")).rule.vertical,2540);
+  assert.equal(WaffleAltiumRuleConversion.sourceReport([line])[0].status,"partial");assert.equal(WaffleAltiumRuleConversion.sourceReport([line])[0].text,line);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(line.replace("CHECKMODE=3","CHECKMODE=2")).rule,null);
+  assert.equal(WaffleAltiumRuleConversion.fromAltium(line.replace("VERTICALGAP=10mil","VERTICALGAP=100000mil")).rule.vertical,2540);
 }
 
 // Altium can measure to exposed copper instead of the mask boundary. Tented,
@@ -305,7 +305,7 @@ for(const side of [1,2]){
 {
   const board=A.sheet("pcb","Legend"),rules=R.create();
   const record=src("SilkToSolderMaskClearance","Legend","MINSILKSCREENTOMASKGAP=10mil|CLEARANCETOEXPOSEDCOPPER=TRUE").replace("SCOPE1EXPRESSION=All","SCOPE1EXPRESSION=IsPad");
-  const report=R.replaceWithSource(rules,[record],board);
+  const report=WaffleAltiumRuleConversion.replaceWithSource(rules,[record],board);
   assert.equal(report.report[0].status,"partial"); assert.equal(report.report[0].text,record);
   const pad={kind:"pad",id:"p",x:0,y:0,w:2,h:2,shape:"rect",layer:"Top",maskExpansion:.2,net:"A"};
   const ink={kind:"graphic",id:"l",layer:"Silk",width:.1,points:[[1.25,-1],[1.25,1]]};

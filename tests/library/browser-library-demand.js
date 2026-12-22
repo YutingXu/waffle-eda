@@ -229,7 +229,7 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       const projectId = await page.evaluate(async () => {
         const S = WaffleLibrarySources, L = WaffleLibrary, d = WaffleNavHost.project().library[0];
         L.sourceStore.save([{id: "file-probe", name: "Portable parts", defs: [{...d, value: "original"}]}]);
-        WaffleLibrary.mountPanel().render();
+        WaffleLibraryPanelUI.mountPanel().render();
         const id = "two-window-index", idx = S.emptyIndex();
         S.ingest(idx, {path: "LICENSE", size: 5, mtime: 1}, "terms");
         await S.db.writeIndex(id, idx, S.emptyIndex(), ["LICENSE"], []);
@@ -341,10 +341,10 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
           file({name: kind === "stale" ? "Stale session" : "Reloaded fixture", defs: [keep], tombstones: [tombstone], ...(kind === "stale" ? {componentFamilies: [family(keep)]} : {})});
         duringRead = kind === "stale" ? () => { ++session; } : undefined;
       }, read: () => L.sourceStore.list().find(lib => lib.id === "registry-fixture"),
-      openWithoutPath: () => L.openLibraryFile(ctx, file({name: "Pathless open", defs: [keep]}))};
-      const opened = await L.openLibraryFile(ctx, file({name: "Registry fixture", defs: [gone, keep], componentFamilies: [family(gone)]}, path));
+      openWithoutPath: () => WaffleLibraryPanelUI.openLibraryFile(ctx, file({name: "Pathless open", defs: [keep]}))};
+      const opened = await WaffleLibraryPanelUI.openLibraryFile(ctx, file({name: "Registry fixture", defs: [gone, keep], componentFamilies: [family(gone)]}, path));
       if (opened?.componentFamilies?.[0].members[0].defId !== gone.id) throw Error("Opening failed to retain the family");
-      L.manageLibraries(ctx, done);
+      WaffleLibraryPanelUI.manageLibraries(ctx, done);
     });
     try {
       const table = page.getByRole("dialog", {name: "Library sources", exact: true});

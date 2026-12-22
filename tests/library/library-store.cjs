@@ -2,7 +2,7 @@
 // Library management phase 0: content hashes, readable revisions,
 // library health checks, the per-component record layer (sync seam) and the visual update review.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "library-diff", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
+for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "library-panel-ui", "library-diff", "footprint-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, L = WaffleLibrary, S = WaffleLibraryStore, D = WaffleLibraryDiff;
 const clone = v => JSON.parse(JSON.stringify(v));
 
@@ -110,7 +110,7 @@ made.prefix = "R"; made.value = "10k";
   src.footprint.pads[0].x -= .2; src.rev = 3;
   let st = L.libraryStatus(def, [lib]);
   assert.equal(st.state, "update"); assert.equal(st.fromRev, 1); assert.equal(st.toRev, 3);
-  assert.match(L.stateText(st), /rev 1 → rev 3/);
+  assert.match(WaffleLibraryPanelUI.stateText(st), /rev 1 → rev 3/);
   def.value = "1k"; st = L.libraryStatus(def, [lib]); assert.equal(st.state, "diverged");
   def.value = src.value; delete src.rev; src.footprint.pads[0].x += .2; st = L.libraryStatus(def, [lib]); assert.equal(st.state, "current", "rev is not content");
   // The copy a project takes never carries the entry's own rev; libraryRef does.

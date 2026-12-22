@@ -61,7 +61,7 @@ module.exports = async function run(browser) {
 
     // Build a clean 2-layer board with poured Top and Bottom GND polygons.
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw", "WafflePourManager"]);
+      await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePourManager"]);
       const H = WaffleNavHost, A = Waffle, PP = WafflePolygonPour;
       const d = H.project().documents.find(x => x.kind === "pcb");
       await H.selectDocument(d.id);
@@ -98,9 +98,9 @@ module.exports = async function run(browser) {
     const flyoutLabels = await flyout.locator('[role="menuitem"] > span:first-child').allTextContents();
     assert.deepEqual(flyoutLabels, ["Polygon pour", "Polygon pour cutout", "Solid region", "Fill", "Keepout region", "Keepout track", "Board cutout (polygon)", "Board cutout (rectangle)"]);
     await flyout.getByRole("menuitem", {name: "Polygon pour cutout"}).click();
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "pcb-pour-cutout");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "pcb-pour-cutout");
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     // 2. Place menu contains Polygon pour cutout right after Polygon Pour.
     const placeLabels = await page.evaluate(() =>
@@ -114,7 +114,7 @@ module.exports = async function run(browser) {
     await page.locator("#canvas").focus();
     await page.keyboard.press("p");
     await page.keyboard.press("y");
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "pcb-pour-cutout");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "pcb-pour-cutout");
     await clickWorld(page, [20, 15]);
     await clickWorld(page, [30, 15]);
     await clickWorld(page, [30, 25]);
@@ -122,7 +122,7 @@ module.exports = async function run(browser) {
     await page.keyboard.press("Enter");
     await page.waitForFunction(n => WaffleNavHost.undoSteps().history.length === n + 1, historyBefore);
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     const cutoutId = await page.evaluate(() => {
       const it = WaffleNavHost.doc().items.find(i => i.kind === "polygon" && i.cutout);

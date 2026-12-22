@@ -1,5 +1,5 @@
 "use strict";
-// A chosen short's light follows edits (drc-markers.js lightShort, query.js applyIds/amendIds and the
+// A chosen short's light follows edits (drc-markers.js lightShort, query-view.js applyIds/amendIds and the
 // kept shapes of an applied set, connectivity-live.js copperOf): after every step of seeded random edits
 // made the way the editor makes them (declared edits, Undo, Redo, objects added, removed, moved, given
 // another net, parts moved), on a small board and on one of thousands of objects, what the Filter's
@@ -11,8 +11,8 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-appearance", "net-ties", "viastack", "connectivity", "connectivity-live", "rules",
-  "undo-store", "edit-summary", "query", "problem-marks", "drc-markers"]) require(P.appFile(m + ".js"));
-const A = Waffle, U = WaffleUndoStore, L = WaffleConnectivityLive, R = WaffleRules, Q = WaffleQuery, M = WaffleDRCMarkers;
+  "undo-store", "edit-summary", "query", "query-view", "problem-marks", "drc-markers"]) require(P.appFile(m + ".js"));
+const A = Waffle, U = WaffleUndoStore, L = WaffleConnectivityLive, R = WaffleRules, Q = WaffleQuery, V = WaffleQueryView, M = WaffleDRCMarkers;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -89,7 +89,7 @@ const shapeKeys = s => s ? [...s.lines.map(l => "L" + l.w + ":" + JSON.stringify
 function run(label, seed, count, steps) {
   const r = rng(seed), {project, W, H, F, track, via, part} = board(r, count), defs = new Map([[r2.id, r2]]);
   const ed = editor(project), host = hostOf(ed, defs);
-  Q.attach(host);
+  V.attach(host);
   const pass = () => L.inspect(ed.project.documents[0], defs, U, {project: ed.project});
   let conn = pass();
   const found = R.shortFindings(ed.project.documents[0], defs, R.defaults(), conn).filter(x => !x.subject.bridge);
@@ -103,7 +103,7 @@ function run(label, seed, count, steps) {
   let most = 0, quiet = 0, lit = 0;
   const compare = (step, kind) => {
     const d = doc(), want = freshLight(d, defs, v);
-    assert.deepEqual(shapeKeys(Q.appliedShapes()), shapeKeys(want.shapes), label + " seed " + seed + " step " + step + " (" + kind + "): the highlight is the light chosen afresh");
+    assert.deepEqual(shapeKeys(V.appliedShapes()), shapeKeys(want.shapes), label + " seed " + seed + " step " + step + " (" + kind + "): the highlight is the light chosen afresh");
     assert.deepEqual(host.stroked(), want.ops, label + " seed " + seed + " step " + step + " (" + kind + "): the overlay strokes the shapes of the light");
     most = Math.max(most, want.count);
     if (want.count) lit++;
@@ -150,7 +150,7 @@ function run(label, seed, count, steps) {
     compare(s, kind + (early ? " (change before the pass)" : ""));
   }
   M.lightShort(host, null);
-  assert.equal(Q.appliedShapes(), null, "no short chosen: no light");
+  assert.equal(V.appliedShapes(), null, "no short chosen: no light");
   return {most, quiet, lit};
 }
 
@@ -159,17 +159,17 @@ function run(label, seed, count, steps) {
 function plain(label, seed, count, steps) {
   const r = rng(seed), {project, track, via, part} = board(r, count), defs = new Map([[r2.id, r2]]);
   const ed = editor(project), host = hostOf(ed, defs), doc = () => ed.project.documents[0];
-  Q.attach(host);
+  V.attach(host);
   // Objects of the board and ids of objects to come; a part's pads as subs.
   const ids = doc().items.filter(() => r() < .4).map(i => i.id).concat(["t-later1", "v-later2"]);
   const p = doc().items.find(i => i.kind === "part"), subs = p ? [{id: p.id, at: [p.x, p.y], w: .5, h: .6, ownerId: p.id}] : [];
-  Q.applyIds(doc().id, ids, subs, {select: false, zoom: false, mask: false, highlight: true});
+  V.applyIds(doc().id, ids, subs, {select: false, zoom: false, mask: false, highlight: true});
   const set = new Set(ids);
   const compare = (step, kind) => {
     const d = doc(), present = d.items.filter(i => set.has(i.id)).map(i => i.id), want = Q.shapesOf(d, defs, present, subs), ops = [];
     for (const b of want.boxes) ops.push(["rect", b[0], b[1], b[2] - b[0], b[3] - b[1]].join());
     for (const l of want.lines) for (let k = 1; k < l.points.length; k++) ops.push("w" + (Math.round(l.w * 100) / 100 + 4).toFixed(4) + ":" + ["line", ...l.points[k - 1], ...l.points[k]].join());
-    assert.deepEqual(shapeKeys(Q.appliedShapes()), shapeKeys(want), label + " seed " + seed + " step " + step + " (" + kind + "): the set draws shapesOf its objects");
+    assert.deepEqual(shapeKeys(V.appliedShapes()), shapeKeys(want), label + " seed " + seed + " step " + step + " (" + kind + "): the set draws shapesOf its objects");
     assert.deepEqual(host.stroked(), ops.sort(), label + " seed " + seed + " step " + step + " (" + kind + "): the overlay strokes them");
   };
   const ops = [
@@ -184,7 +184,7 @@ function plain(label, seed, count, steps) {
     ["redo", () => { ed.go(1); }]];
   compare(0, "applied");
   for (let s = 1; s <= steps; s++) { const [kind, op] = pick(r, ops); op(); host.emit("change"); compare(s, kind); }
-  Q.clear(true);
+  V.clear(true);
 }
 test("a set applied without query text follows edits (a small board, and one of thousands)", () => {
   for (const seed of [21, 22, 23, 24]) plain("board 60", seed, 60, quick ? 25 : 60);

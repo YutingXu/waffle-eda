@@ -1,4 +1,4 @@
-/* Signals panel (signals-panel.js): signals, legs, tags, advice and issues. */
+/* Signals panel (signals-panel-ui.js): signals, legs, tags, advice and issues. */
 .panel-signals {flex:1 1 0;display:flex;flex-direction:column;min-height:140px;border-top:1px solid var(--divider)}
 .panel-signals[hidden] {display:none}
 .sig-close {margin-left:auto}

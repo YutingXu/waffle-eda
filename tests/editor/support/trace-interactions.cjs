@@ -14,7 +14,7 @@ async function prepareProject(page) {
     project.documents = project.documents.filter(d => d.kind === "schematic");
     const notebook = Waffle.sheet("schematic", "Engineering notebook");
     notebook.id = "trace-notebook";
-    const D = await WaffleLazy.need("WaffleDrawing");
+    const D = (await WaffleLazy.need(["WaffleDrawing", "WaffleDrawingUI"]))[0];
     const drawing = D.create(project, {name:"Signal flow drawing", preset:"empty"}), sheet = drawing.drawing.sheets[0].id;
     for (let i = 0; i < 120; i++) {
       const x = 15 + i % 10 * 38, y = 18 + Math.floor(i / 10) * 21;
@@ -132,15 +132,15 @@ async function canvasInputs(page, cdp, measure, kind) {
       const [sx, sy] = h.view().worldToScreen(point);
       const x = Math.round(r.left + sx), y = Math.round(r.top + sy);
       if (sx < 50 || sy < 50 || sx > r.width - 50 || sy > r.height - 50 || document.elementFromPoint(x,y) !== canvas) continue;
-      const hit = drawing ? WaffleDrawing.inputAt(h.view().screenToWorld([x-r.left,y-r.top]), h.view().scale()) : h.hit(canvas, x, y);
+      const hit = drawing ? WaffleDrawingUI.inputAt(h.view().screenToWorld([x-r.left,y-r.top]), h.view().scale()) : h.hit(canvas, x, y);
       if (hit?.item?.id === item.id) return {x, y, id:item.id};
     }
     throw Error("No visible " + kind + " object to select");
   }, kind);
   await test("select", () => page.mouse.click(target.x, target.y));
-  const selected = () => page.evaluate(id => (WaffleNavHost.doc().kind === "drawing" ? WaffleDrawing.selection() : WaffleNavHost.selection()).includes(id), target.id);
+  const selected = () => page.evaluate(id => (WaffleNavHost.doc().kind === "drawing" ? WaffleDrawingUI.selection() : WaffleNavHost.selection()).includes(id), target.id);
   assert.ok(await selected(), "click selected the hit object");
-  await page.evaluate(() => WaffleNavHost.doc().kind === "drawing" ? WaffleDrawing.selectIds(WaffleNavHost.doc(), []) : WaffleNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.doc().kind === "drawing" ? WaffleDrawingUI.selectIds(WaffleNavHost.doc(), []) : WaffleNavHost.select([]));
   await test("pen-tap", async () => {
     const press = (type, buttons) => cdp.send("Input.dispatchMouseEvent", {type, x:target.x, y:target.y,
       button:"left", buttons, pointerType:"pen", force:buttons ? .6 : 0, clickCount:1});

@@ -139,13 +139,13 @@ module.exports = async function showInMessages(browser) {
 
     // ---- the Fix buttons of Problems rows belong to those rows (not to the Log row with the same number)
     const fixes = await page.evaluate(async () => {
-      await WaffleLazy.need("WaffleDRCFixes");
+      await WaffleLazy.need("WaffleDRCFixesUI");
       WaffleMessages.clear();
       WaffleMessages.show(WaffleNavHost.messageContext(), {title: "Synthetic", group: "Synthetic shift", focus: false,
         messages: [1, 2, 3].map(n => ({class: "Info", source: "Import", text: "Synthetic shift " + n}))});
       await WaffleChecks.checkDesign(WaffleNavHost, {});
       WaffleMessages.open(WaffleNavHost.messageContext(), {view: "problems", domain: null, fab: false, waived: false});
-      WaffleDRCFixes.decorate();
+      WaffleDRCFixesUI.decorate();
       await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       const rows = [...document.querySelectorAll(".msg-panel tbody tr[data-no]")];
       return rows.map(tr => {

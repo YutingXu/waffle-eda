@@ -52,7 +52,7 @@ module.exports = async function run(browser) {
     // Helper: set up a clean test board with polygons and vias
     async function setupBoard(spec) {
       await page.evaluate(async cfg => {
-        await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw", "WafflePCBEdit", "WaffleRules", "WafflePourManager"]);
+        await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WaffleRules", "WafflePourManager"]);
         const H = WaffleNavHost, PP = WafflePolygonPour;
         const d = H.project().documents.find(x => x.kind === "pcb");
         await H.selectDocument(d.id);
@@ -188,11 +188,11 @@ module.exports = async function run(browser) {
     });
     assert.deepEqual(unselState, {subDisabled: false, slcDisabled: false}, "Subtract & Slice enabled on a right-clicked pour even with a via selected");
     await ctxMenu.locator('[data-menu-action="polygon-slice"]').click();
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "polygon-slice");
-    const seededSliceIds = await page.evaluate(() => WafflePCBDraw.session.sliceIds);
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "polygon-slice");
+    const seededSliceIds = await page.evaluate(() => WafflePCBDrawUI.session.sliceIds);
     assert.deepEqual(seededSliceIds, ["p2"], "Slice from context menu seeds clicked pour when only a via is selected");
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     // Subtract from context menu on unselected pour with via selected -> enters pick-point targeting p2!
     await rightClickP2();
@@ -216,12 +216,12 @@ module.exports = async function run(browser) {
     await page.keyboard.press("t");
     await page.keyboard.press("g");
     await page.keyboard.press("s");
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "polygon-slice");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "polygon-slice");
     await clickWorld(page, [22, 2]);
     await clickWorld(page, [22, 38]);
     await page.keyboard.press("Enter");
     await page.waitForFunction(n => WaffleNavHost.undoSteps().history.length === n + 1, histSlice);
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     const sliceState = await page.evaluate(() => {
       const d = WaffleNavHost.doc();
@@ -244,7 +244,7 @@ module.exports = async function run(browser) {
     await page.keyboard.press("t");
     await page.keyboard.press("g");
     await page.keyboard.press("s");
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "polygon-slice");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "polygon-slice");
     await page.keyboard.press("Tab");
     const propDlg = page.locator("dialog.pcbdraw-props[open]");
     await propDlg.waitFor({state: "visible"});
@@ -255,14 +255,14 @@ module.exports = async function run(browser) {
     await gapInput.dispatchEvent("change");
     await propDlg.getByRole("button", {name: "Resume"}).click();
     await propDlg.waitFor({state: "hidden"});
-    assert.equal(await page.evaluate(() => WafflePCBDraw.prefs.slice.gap), 2, "Tab dialog updated prefs.slice.gap");
+    assert.equal(await page.evaluate(() => WafflePCBDrawUI.prefs.slice.gap), 2, "Tab dialog updated prefs.slice.gap");
     await clickWorld(page, [25, 2]);
     await clickWorld(page, [25, 38]);
     await page.keyboard.press("Enter");
     await page.waitForFunction(n => WaffleNavHost.undoSteps().history.length === n + 1, histSlice);
     const gapCopper = await pourArea(null);
     assert.ok(slicedCopper - gapCopper > 40, `2 mm slice gap removed copper band (0-gap=${slicedCopper.toFixed(1)}, 2mm-gap=${gapCopper.toFixed(1)})`);
-    await page.evaluate(() => { WafflePCBDraw.prefs.slice.gap = 0; WaffleNavHost.act("undo"); });
+    await page.evaluate(() => { WafflePCBDrawUI.prefs.slice.gap = 0; WaffleNavHost.act("undo"); });
     assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc())), beforeSlice, "Undo restores gapped slice cleanly");
 
     // 5. Subtract Polygons: 2-selected (different nets) + single-step Undo

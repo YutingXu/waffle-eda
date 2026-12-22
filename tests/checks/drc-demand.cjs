@@ -2,7 +2,7 @@
 // Online native diagnostics finish at the point of check demand, even with no
 // ordinary findings and no marker painter to pull in the worker's dependency.
 const assert = require("node:assert/strict");
-for (const m of ["model", "nav-common", "spatial", "connectivity", "connectivity-live", "pcb-appearance", "pcb-text", "vectorize",
+for (const m of ["project-session", "model", "nav-common", "spatial", "connectivity", "connectivity-live", "pcb-appearance", "pcb-text", "vectorize",
   "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "drc", "checks", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
@@ -42,6 +42,8 @@ const yieldLoad = async () => {release(); await Promise.resolve();};
 const finish = () => {
   for (const job of [...jobs.values()]) {jobs.delete(job.key); job.fn(() => true, {timeRemaining:() => 100});}
 };
+// Every slice of the queued checks. The scheduler ends a slice by the wall clock, so a busy machine needs several.
+const settle = () => {for (let i = 0; i < 180 && jobs.size; i++) finish();};
 async function test() {
   install(document); cold();
   globalThis.document = {getElementById:id => id === "status-problems" ? badge : null, addEventListener() {}, removeEventListener() {}};
@@ -83,7 +85,7 @@ async function test() {
   assert.equal(V.check(), null); assert.equal(requested, 3, "both requests share the module load");
   jobs.clear(); await yieldLoad();
   assert.deepEqual([...jobs.keys()], ["online-drc:replacement"]);
-  finish();
+  settle();
   const coldFindings = V.violations(document.id);
   assert.ok(coldFindings.some(v => v.type === "netAntennae"), "actual native findings publish with no renderer or further edit");
   assert.deepEqual(V.violations(previous.id), []);
@@ -127,7 +129,7 @@ async function manualOnlineSelection() {
   assert.equal(hasViaStyle(manual.violations), false, "the manual report honors its batch settings");
   assert.equal(hasViaStyle(V.violations(board.id)), false, "the immediate publication uses the batch result");
   assert.ok(K.scheduler.pending("drc", board), "an unseeded online engine queues a same-revision check");
-  finish();
+  settle();
   assert.ok(hasViaStyle(V.violations(board.id)), "online-only findings publish without another edit or toggle");
   assert.equal(hasViaStyle(manual.violations), false, "online refresh leaves the manual report intact");
   const complete = V.violations(board.id);
@@ -148,7 +150,7 @@ async function manualOnlineSelection() {
     const withoutJournal = await V.run();
     assert.equal(hasViaStyle(withoutJournal.violations), false);
     assert.ok(K.scheduler.pending("drc", board), "a host without a journal still queues its online check");
-    finish();
+    settle();
     assert.ok(hasViaStyle(V.violations(board.id)));
   } finally {globalThis.WaffleUndoStore = U;}
   console.log("PASS manual batch selection restores online-only findings through the scheduler");
@@ -208,17 +210,17 @@ async function manualPublicationContinues() {
   try {
     const {before, original, width} = await start();
     assert.ok(manualNotes.some(n => /length module/.test(n)), "the manual result notes the module it ran without");
-    finish();
+    settle();
     await Promise.resolve();
     assert.deepEqual(publish(), before, "Problems and the open inspector survive the same-stamp wait");
     assert.equal(visible(), original, "the same-stamp manual marker rows survive a delayed follow-up");
-    emit("change"); finish();
+    emit("change"); settle();
     await Promise.resolve();
     assert.deepEqual(publish(), before, "repeated revision notifications preserve publication while waiting");
     await release();
     assert.equal(visible(), original, "an optional module becoming ready retains the manual marker rows until the next result");
     assert.deepEqual(publish(), before);
-    finish();
+    settle();
     await Promise.resolve();
     assert.ok(visible().some(v => v.type === "viaStyle"), "the complete online publication adds its missing type");
     assert.equal(publish().count, before.count + 1, "Problems counts the replacement publication");
@@ -229,7 +231,7 @@ async function manualPublicationContinues() {
     assert.equal(jobs.size, 0);
 
     await start();
-    finish();
+    settle();
     assert.ok(inspector.isOpen());
     board.items[0].width = .25;
     U.record(project);
@@ -242,7 +244,7 @@ async function manualPublicationContinues() {
     assert.equal(badge.textContent, "Checking…");
     assert.equal(inspector.isOpen(), false, "an inspector on a genuinely stale finding closes");
     await release();
-    finish();
+    settle();
     assert.ok(visible().some(v => v.type === "viaStyle"));
     assert.ok(!visible().some(v => v.type === "width"), "the interrupted follow-up cannot republish the obsolete width finding");
   } finally {

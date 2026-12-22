@@ -126,6 +126,7 @@ async function setup({demo=true,coldScripts=[]}={}) {
       if(original)owner[method]=function(selector){return original.call(this,selector.replace(/:modal\b/g,"[data-test-modal]").replace(/:invalid\b/g,"[data-test-invalid]"));};
     }
   }
+  prototype.show=function(){this.setAttribute("open","");this.open=true;};
   prototype.showModal=function(){this.setAttribute("data-test-modal","");this.setAttribute("open","");this.open=true;};
   prototype.close=function(){
     if(!this.hasAttribute("open"))return;

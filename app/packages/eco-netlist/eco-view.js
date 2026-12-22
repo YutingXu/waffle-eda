@@ -51,7 +51,7 @@ globalThis.WaffleECOView = (() => {
     if(c.use==="reverse"&&c.alt)return describe(c.alt);
     return describe(c);
   }
-  const hostCtx=H=>({currentProject:()=>H.project(),project:H.project(),doc:H.doc(),edit:H.edit,info:H.info,
+  const hostCtx=H=>({currentProject:()=>H.project(),project:H.project(),doc:H.doc(),edit:H.edit,info:H.info,lastInfo:H.lastInfo,
     pickFile:(accept,opts)=>globalThis.WaffleIO?.pickFile?.(accept,opts),exportFile:(name,text)=>globalThis.WaffleIO?.exportFile?.(name,text)});
   function itemBox(item,def,kind){
     const g=A.geometries(def,kind,item);if(!g)return null;

@@ -13,6 +13,28 @@ globalThis.WaffleRevisionRecord = (() => {
     return plain(w) && str(w.letter) && w.letter.trim() ? w : null;
   }
   const isDraft = w => w?.status === "draft" && !w.legacy;
+  const workingId = p => p?.revision?.id ?? null;
+  // Open projects whose design a folder's design replaced, and which time: without an ID nothing else tells the two.
+  const follows = new WeakMap();
+  const follow = p => { follows.set(p, (follows.get(p) || 0) + 1); };
+  // A project's open draft as an operation, a private draft or a folder keeps it. A draft is its ID, which a rename, a
+  // save and a release keep. Waffle 0.8 wrote working records without one: those are told apart by label and status.
+  const draftState = p => ({projectId: p?.id, workingId: workingId(p), workingStatus: p?.revision?.status ?? null,
+    workingLetter: workingId(p) === null ? working(p)?.letter : undefined, follow: follows.get(p)});
+  const sameState = (a, b) => ["projectId", "workingId", "workingStatus", "workingLetter"].every(key => a[key] === b[key]);
+  // The states an open draft had before it had an ID, by its working record. Every writer that replaces the record of
+  // the same draft passes the new one through carryDraft. A draft opened from its stored design has a new record, so it
+  // is never taken for the design that was open without it.
+  const earlier = new WeakMap();
+  function carryDraft(p, record) {
+    const states = [...earlier.get(p.revision) ?? []], was = draftState(p);
+    if (was.workingId === null && !sameState(was, draftState({...p, revision: record}))) states.push(was);
+    if (states.length) earlier.set(record, states);
+    return record;
+  }
+  // Whether the project still has the draft open that held, its draftState from before, names.
+  const sameDraft = (held, p) => held.workingId !== null ? held.workingId === workingId(p) :
+    [draftState(p), ...earlier.get(p?.revision) ?? []].some(state => sameState(held, state) && held.follow === state.follow);
   const list = p => Array.isArray(p?.revisions) ? p.revisions.filter(r => plain(r) && str(r.id) && str(r.letter)) : [];
   const normalizeLetter = letter => String(letter ?? "").replace(/\s+/g, " ").trim().toUpperCase();
   // REV2 can itself be a label. Only try the friendly spelling of Rev 2 after literal lookup.
@@ -157,5 +179,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingId, draftState, sameState, carryDraft, sameDraft, follow, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

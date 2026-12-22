@@ -5,17 +5,17 @@
 // split layout, tab state, undo/autosave controllers, file/folder session,
 // active-view scope rotated on replace, and close-time onDispose finalizers)
 // belongs to a ProjectSession and is released cleanly on dispose().
+if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 globalThis.WaffleProjectSession = (() => {
-  const G = globalThis;
+  const G = globalThis, {draftState, sameDraft} = G.WaffleRevisionRecord;
 
   // The name a new project has until the user names it (the starter, New Project, Close Project), in the
   // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
   // English default or the active language's.
   let translate;
   function untitledName() {
-    if (typeof document === "undefined") return "Untitled";
-    translate ||= G.WaffleI18n.define({"project.untitled": "Untitled"});
-    return translate("project.untitled");
+    translate ||= G.WaffleI18n?.define({"project.untitled": "Untitled"});
+    return translate ? translate("project.untitled") : "Untitled";
   }
   function untitled(name) {
     const text = String(name ?? "").trim();
@@ -110,13 +110,11 @@ globalThis.WaffleProjectSession = (() => {
   }
 
   // A draft switch can reuse both the project and its document objects.
-  // The working ID survives a rename or a save, unlike a label or a snapshot root.
-  const workingId = project => project?.revision?.id;
   function holdDraft(host, id = host.activeProjectId()) {
-    const held = hold(host, id), expected = workingId(held()?.project);
+    const held = hold(host, id), draft = draftState(held()?.project);
     return () => {
       const owner = held();
-      return owner && workingId(owner.project) === expected ? owner : null;
+      return owner && sameDraft(draft, owner.project) ? owner : null;
     };
   }
 
@@ -143,12 +141,12 @@ globalThis.WaffleProjectSession = (() => {
   // replacement, even if undo restored the same project or edit counter.
   function capture(host, {revision = false, document = false, draft = true} = {}) {
     const id = host.activeProjectId?.(), project = host.project(), folder = host.folderProject?.();
-    const working = workingId(project);
+    const working = draftState(project);
     const epoch = () => host.projectEpoch ? host.projectEpoch() : host.session?.(id)?.projectEpoch;
     const generation = epoch(), stamp = revision && authoredRevision(host);
     const docId = document && host.currentId?.(), doc = document && host.doc?.();
     return () => host.activeProjectId?.() === id && epoch() === generation &&
-      host.project() === project && host.folderProject?.() === folder && (!draft || workingId(project) === working) &&
+      host.project() === project && host.folderProject?.() === folder && (!draft || sameDraft(working, host.project())) &&
       (!revision || authoredRevision(host) === stamp) && (!document || (host.currentId?.() === docId && host.doc?.() === doc));
   }
 
@@ -168,7 +166,7 @@ globalThis.WaffleProjectSession = (() => {
       host.info?.("The project or document changed.");
       return refused;
     };
-    return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, isCurrent, whileCurrent,
+    return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, lastInfo: host.lastInfo, isCurrent, whileCurrent,
       authoredRevision: () => authoredRevision(host),
       edit: whileCurrent((...args) => edit.apply(host, args), false)};
   }
@@ -272,5 +270,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, workingId, capture, command, authoredRevision, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, command, authoredRevision, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
 })();

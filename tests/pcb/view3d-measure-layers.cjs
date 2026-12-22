@@ -1043,7 +1043,7 @@ function make4LayerProject() {
   install("ResizeObserver", class { observe() {} disconnect() {} });
   // The options popover is built by the UI kit; it loads against this document, with the shell's button and close.
   const button = text => Object.assign(elt("button"), {textContent: text ?? ""});
-  install("WaffleUI", {nativeButton: text => button(text), closeButton: () => button("×"), badge: text => button(text), statusLine: text => button(text)});
+  install("WaffleUI", {nativeButton: text => button(text), closeButton: () => button("×"), badge: text => button(text), statusLine: text => button(text), labelBy() {}, nameTables() {}});
   const kitPath = require("../support/app-source-paths.cjs").appFile("kit.js");
   delete require.cache[require.resolve(kitPath)];
   install("WaffleUIKit", undefined);
