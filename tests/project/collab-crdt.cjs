@@ -558,7 +558,8 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
   const U = globalThis.WaffleUndoStore, p = fixture(), board = p.documents[1];
   const a = C.create({replica: "alice", project: p}), b = C.create({replica: "bob", project: p}), seen = clone(p);
   U.reset(); U.mark(p);
-  const cursor = U.itemEdits(p).cursor, quiet = item(p, "v1"), hinted = item(p, "p1b");
+  const cursor = U.itemEdits(p).cursor, quiet = item(p, "v1"), hinted = item(p, "p1b"), verify = globalThis.ATRIUM_UNDO_VERIFY;
+  globalThis.ATRIUM_UNDO_VERIFY = false;
   quiet.x += 5;
   hinted.x += 1; U.record(p, {doc: board, items: [hinted]});
   const range = U.itemEdits(p, cursor, true), sent = a.commit(p, {updates: range.updates, structure: range.structure});
@@ -572,7 +573,7 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
   assert.equal(a.audit(p), null, "an audit in agreement publishes nothing");
   const {audits, repairs, repairedOps} = a.stats();
   assert.deepEqual({audits, repairs, repairedOps}, {audits: 2, repairs: 1, repairedOps: 1});
-  U.reset();
+  U.reset(); globalThis.ATRIUM_UNDO_VERIFY = verify;
 }
 
 // ---- fractional keys ----------------------------------------------------------------------------------

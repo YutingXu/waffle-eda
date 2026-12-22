@@ -8,6 +8,7 @@
 // the wrong project.
 // Runs under Node and JavaScriptCore.
 const assert = require("node:assert/strict");
+globalThis.ATRIUM_UNDO_VERIFY = false; // It changes things unsignalled on purpose, which a strict run (scripts/test-undo-verified.py) throws.
 globalThis.WafflePref = {get: (k, d) => d};
 require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
 const U = WaffleUndoStore;

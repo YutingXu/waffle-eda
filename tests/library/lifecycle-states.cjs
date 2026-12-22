@@ -539,6 +539,7 @@ async function run() {
       H.act("redo");
       assert.equal(H.project().library.find(d => d.id === obs.id).state, "released", "Redo re-applies Part Inspector lifecycle state change");
     } else {
+      globalThis.WaffleDocViews = {showCanvas() {}};
       withMiniDOM(({doc}) => {
         // library-ui counts through the full WaffleI18n (its plural), which lazy.js loads before it in the app.
         for (const m of ["i18n-core", "nav-common", "dialog", "kit", "library-ui", "part-inspector"]) require(appFile(m));
