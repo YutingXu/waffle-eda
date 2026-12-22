@@ -130,6 +130,17 @@ globalThis.WaffleDesignWorker = (() => {
       catch { /* The worker already stopped. */ }
       finish(job,error);
     }
+    // The journal took a record without an editor edit while the job ran: no change event follows, so the caller
+    // would wait for an answer nobody asks for again. A job its caller still wants is asked again as things are now.
+    function askAgain(job) {
+      const at=position(host,epoch);
+      if (same(at,job.where) || !same({...at,disk:job.where.disk,recorded:job.where.recorded},job.where) ||
+        !current(at) || job.isCurrent?.()===false) return false;
+      if (job.sent) worker?.postMessage({type:"cancel",id:job.id});
+      jobs.delete(job.id);
+      ask(job);
+      return true;
+    }
     let warmTimer=0, warmController=null, warmKey="";
     const cancelWarm=()=>{
       if (warmTimer) { clearTimeout(warmTimer); warmTimer=0; }
@@ -161,7 +172,7 @@ globalThis.WaffleDesignWorker = (() => {
         if (data.type==="sync-error") {close(Error(data.error));return;}
         const job=jobs.get(data.id);
         if (!job || data.generation!==job.generation) return;
-        if (!current(job.where) || job.isCurrent?.()===false) {cancel(job);return;}
+        if (!current(job.where) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
         if (data.type==="progress") {
           try { job.onProgress?.(data.result); }
           catch (error) { cancel(job,error); }
@@ -220,23 +231,29 @@ globalThis.WaffleDesignWorker = (() => {
     host.on?.("change",()=>{cancelWarm();warmedKeys.clear();for (const job of jobs.values()) if (!current(job.where)) cancel(job);});
     host.on?.("document",()=>{cancelWarm();});
     host.on?.("panes",()=>{cancelWarm();});
+    function ask(job) {
+      const where=job.where=position(host,epoch), id=job.id=++sequence;
+      job.sent=false;job.generation=undefined;
+      jobs.set(id,job);
+      clearTimeout(job.timer);
+      job.timer=setTimeout(()=>close(Error("The design worker stopped responding.")),timeoutMs);
+      seed(where).then(generation=>{
+        if (!jobs.has(id)) return;
+        if (!current(where) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
+        job.generation=generation;
+        job.span?.start();
+        worker.postMessage({type:"run",id,generation,operation:job.operation,args:job.args,...(job.coalesce && {coalesce:true})});
+        job.sent=true;
+      }).catch(error=>{if (jobs.has(id) && !askAgain(job)) finish(job,error);});
+    }
     function run(operation,args,{signal,isCurrent,onProgress,coalesce}={}) {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
       return new Promise((resolve,reject)=>{
-        const id=++sequence, span=G.WaffleDiagnostics?.performance?.queue("workers",operation);
-        const job={id,where,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
-        jobs.set(id,job);
+        const span=G.WaffleDiagnostics?.performance?.queue("workers",operation);
+        const job={operation,args,coalesce,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
         signal?.addEventListener("abort",job.abort,{once:true});
-        job.timer=setTimeout(()=>close(Error("The design worker stopped responding.")),timeoutMs);
-        seed(where).then(generation=>{
-          if (!jobs.has(id)) return;
-          if (!current(where) || isCurrent?.()===false) {cancel(job);return;}
-          job.generation=generation;
-          job.span?.start();
-          worker.postMessage({type:"run",id,generation,operation,args,...(coalesce && {coalesce:true})});
-          job.sent=true;
-        }).catch(error=>finish(job,error));
+        ask(job);
       });
     }
     // Lazily warm only the opened sheet or PCB's lightweight part/net partitions on idle.

@@ -2,11 +2,12 @@
 
 const assert=require("node:assert/strict");
 const messages=[];
-let clock=0;
+let clock=0, onRun=null;
 Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:()=>clock+=4}});
 globalThis.WaffleWorkerPool={script() {
   return {postMessage(packet) {
     messages.push(packet);
+    if (packet.type==="run" && onRun) {const change=onRun;onRun=null;change();}
     if (packet.type==="run") Promise.resolve().then(()=>this.onmessage({data:{
       type:"result",id:packet.id,generation:packet.generation,
       result:packet.operation==="query-warm" ? {documentId:packet.args?.documentId,warmed:packet.args?.kinds || ["part","net"]} : packet.generation
@@ -96,6 +97,24 @@ require("../support/async-suite.cjs")(async()=>{
   poured.project().documents[0]={...board};revision=5;
   await run(poured);
   assert.deepEqual([...new Set(messages.map(m=>m.type))],["begin","document","items","commit","run"]);
+  // The journal takes a record without an editor edit while a request runs: no change event follows, so the
+  // request is asked again as things are now, once per record. An edit still cancels it, and so does its caller.
+  {
+    const S=globalThis.WaffleUndoStore, moved=host();
+    let recorded=1, rev=1, wanted=true;
+    S.recordedVersion=()=>recorded;moved.revision=()=>rev;
+    const ask=()=>WaffleDesignWorker.run(moved,"find-search",{},{isCurrent:()=>wanted});
+    const sent=change=>{messages.length=0;onRun=change;return stopped(ask());};
+    await ask();
+    assert.equal(await sent(()=>recorded++),null,"a journal record does not lose the request");
+    assert.deepEqual(messages.map(m=>m.type),["run","cancel","begin","commit","run"]);
+    messages.length=0;
+    const seeding=stopped(ask());recorded++;
+    assert.equal(await seeding,null,"nor one that comes while the mirror is brought up to date");
+    assert.equal(await sent(()=>rev++),"AbortError","an edit cancels it");
+    assert.equal(await sent(()=>{recorded++;wanted=false;}),"AbortError","a caller that moved on is not answered");
+    delete S.recordedVersion;
+  }
   // Lazy per-document query-warm: warms only the opened sheet/PCB, deduplicates revisits, cancels on switch/edit.
   {
     const listeners = new Map();
