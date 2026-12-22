@@ -1311,9 +1311,9 @@ globalThis.WaffleExtensions = (() => {
     }
     e.status = "activating"; touch(e);
     const epoch = activationEpoch;
-    // All commands, timers and subscriptions in a worker share one API. An
-    // edit can arrive after the command that scheduled it has returned.
-    const current = e.manifest.permissions?.some(p => p === "write:edits" || p === "propose:edits") ? projectGuard() : null;
+    // All commands, timers and subscriptions in a worker share one API. A
+    // call can arrive after the command that scheduled it has returned.
+    const current = projectGuard();
     const canStart = () => epoch === activationEpoch && e.enabled && exts.get(id) === e && !safeMode();
     const checkEnabled = () => {
       if (!canStart()) throw Error(e.manifest.name + " was stopped before it could start.");
