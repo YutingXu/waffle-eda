@@ -144,7 +144,7 @@ globalThis.WaffleSI = (() => {
   }
   // The hash h carried on over points (FNV-1a of the coordinates).
   function mixPoints(h, points) {
-    for (let j = 0; j < points.length; j++) { const q = points[j]; h = Math.imul(h ^ (+q[0] * 1e4 | 0), 16777619); h = Math.imul(h ^ (+q[1] * 1e4 | 0), 16777619); }
+    for (let j = 0; j < points.length; j++) for (let c = 0; c < 2; c++) h = Math.imul(h ^ (+points[j][c] * 1e4 | 0), 16777619);
     return h;
   }
   // Whether an index built from one set of sources still describes another: the same regions (a
