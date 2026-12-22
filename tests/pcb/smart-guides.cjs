@@ -134,6 +134,38 @@ test("distribute horizontally and vertically gives equal gaps", () => {
   close(bx[1][1] - bx[0][3], bx[2][1] - bx[1][3], 1e-9, "gaps");
 });
 
+// 2 mm wide pads on a row, at these left edges; "*" marks a locked one.
+const row = (...at) => { const items = at.map((x, k) => ({id: "r" + k, kind: "pad", x: parseFloat(x) + 1, y: k % 3, w: 2, h: 1, shape: "rect", layer: "Top", ...(/\*$/.test(x) && {locked: true})})); return [board(items), items.map(i => i.id)]; };
+const placed = (doc, ids, axis, opts) => { const {moves, locked} = G.distribute(doc, defs, ids, axis, opts), by = new Map(moves.map(m => [m.id, m])); return [doc.items.map(i => +(i.x - 1 + (by.get(i.id)?.dx || 0)).toFixed(6)), locked]; };
+test("distribute and space keep locked objects as fixed posts", () => {
+  const cases = [
+    // [left edges, gap, where they go]: equal gaps on each side of a locked one, in the room there is
+    [["0", "3", "12*", "15", "17", "30"], null, [0, 6, 12, 18, 24, 30]],
+    [["0", "3", "5", "12*", "15", "26"], null, [0, 4, 8, 12, 19, 26]],
+    [["0*", "3", "10*", "13", "20*"], null, [0, 5, 10, 15, 20]],
+    // a given gap is counted from the locked one, both ways
+    [["0", "3", "12*", "15", "30"], 1, [6, 9, 12, 15, 18]],
+    [["0*", "9", "20"], 1, [0, 3, 6]], [["0", "9", "20*"], 1, [14, 17, 20]],
+    // and between two of them the room is shared evenly
+    [["0", "5*", "8", "10", "20*", "40"], 1, [2, 5, 10, 15, 20, 23]]
+  ];
+  for (const [at, gap, want] of cases) assert.deepEqual(placed(...row(...at), "x", {gap}), [want, []], at + " gap " + gap);
+  // Where only locked objects would have to move, the plan says which.
+  assert.deepEqual(placed(...row("0", "3*", "20"), "x"), [[0, 3, 20], ["r1"]]);
+  assert.deepEqual(placed(...row("0", "10*", "20"), "x"), [[0, 10, 20], []]);
+  assert.deepEqual(placed(...row("0*", "9*"), "x", {gap: 1}), [[0, 9], ["r1"]]);
+  // A program may ask to move them too.
+  assert.deepEqual(placed(...row("0", "3*", "20"), "x", {locked: true}), [[0, 10, 20], ["r1"]]);
+  // A union with a locked member stays whole.
+  const [doc, ids] = row("0", "3", "6*", "20", "30"); doc.items[1].unionId = doc.items[2].unionId = "u";
+  assert.deepEqual(placed(doc, ids, "x"), [[0, 3, 6, 18, 30], []]);
+  // On a sheet the others stay on the grid, and a wire is still left out.
+  const label = (id, x, extra) => ({id, kind: "part", def: "std-c", ref: id, value: "", x, y: 0, angle: 0, ...extra});
+  const sheet = {kind: "schematic", grid: 1.27, outline: [], items: [label("a", 0), label("b", 12.7), label("c", 50.8, {locked: true}), label("d", 63.5), label("e", 152.4)]};
+  const moves = G.distribute(sheet, defs, sheet.items.map(i => i.id), "x").moves;
+  assert.deepEqual(moves.map(m => [m.id, m.dx]), [["b", 12.7], ["d", 38.1]]);
+});
+
 test("align to grid and make a row / column at pitch", () => {
   const a = part("std-c", .13, 1.01), b = part("std-c", 3.1, .2), c = part("std-c", 5, -.1);
   const doc = board([a, b, c]);

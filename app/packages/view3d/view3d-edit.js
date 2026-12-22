@@ -178,7 +178,8 @@ globalThis.WaffleView3DEdit = (() => {
     if (!m3) return null;
     const offset = Array.isArray(m3.offset) ? m3.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
     const rotation = Array.isArray(m3.rotation) ? m3.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
-    part.model3d = {...(part.model3d || (src.model && !src.stepText && !src.zlib ? null : src)), offset, rotation};
+    part.model3d = {...(part.model3d || (src.model && !src.stepText && !src.zlib ? null : src)), offset, rotation, placed: m3.placed};
+    if (m3.placed == null) delete part.model3d.placed;
     return part.model3d;
   }
 
@@ -1317,7 +1318,6 @@ globalThis.WaffleView3DEdit = (() => {
 
     // ---- pointer hooks
     function onPointerDown(e, p) {
-      if (e.pointerType === "touch") return false;
       const scene = viewer.scene?.();
       if (!scene) return false;
 
@@ -1328,6 +1328,7 @@ globalThis.WaffleView3DEdit = (() => {
 
       if (dragState) return true;
       if (mode === "snap") {
+        if (e.pointerType === "touch") return false; // A finger picks when it is lifted (onTap): it may be about to move the camera.
         if (!guardEditable("STEP face snap")) { setMode(null); return true; }
         handleSnapClick(p[0], p[1]);
         return true;
@@ -1439,6 +1440,15 @@ globalThis.WaffleView3DEdit = (() => {
       if (!dragState.stop) handleDragEnd(e);
       return true;
     }
+
+    // A finger lifted where it landed. True when Snap face took it.
+    function onTap(p) {
+      if (mode !== "snap") return false;
+      handleSnapClick(p[0], p[1]);
+      return true;
+    }
+    // Ends the drag this pointer still holds. One already dropped, that waits for the router, stands.
+    function letGo(pointerId) { if (dragState?.pointerId === pointerId) cancelDrag(); }
 
     function updateSnapHover(x, y) {
       const scene = viewer.scene?.();
@@ -1699,8 +1709,7 @@ globalThis.WaffleView3DEdit = (() => {
       const fieldWith = (value, step, unitText, label, run, title, button) => {
         const box = K.field({type: "number", value, unit: unitText, label}), input = box.querySelector("input");
         input.step = step;
-        input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); run(input); } });
-        return [K.fieldWith(box, mkBtn(button, title, () => run(input))), input];
+        return [K.fieldWith(box, mkBtn(button, title, () => run(input)), {run: () => { if (canAct) run(input); }}), input];
       };
       const sections = [];
       if (hasSel) {
@@ -1727,7 +1736,6 @@ globalThis.WaffleView3DEdit = (() => {
       gapInput.step = u === "mil" ? "5" : "0.1";
       const commitGap = () => { const mm = parseInputMm(gapInput.value); if (Number.isFinite(mm)) snapGap = mm; };
       gapInput.addEventListener("change", commitGap);
-      gapInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitGap(); } });
       sections.push(K.section("STEP face snap", {quiet: true}, K.propRow("Align", snapSeg), K.propRow("Snap gap", gap)));
       return sections;
     }
@@ -1754,6 +1762,8 @@ globalThis.WaffleView3DEdit = (() => {
       onPointerDown,
       onPointerMove,
       onPointerUp,
+      onTap,
+      letGo,
       onKeyDown,
       onContextMenu,
       drawOverlay,

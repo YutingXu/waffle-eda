@@ -142,16 +142,18 @@ globalThis.WaffleAltiumTools = (() => {
     const h = one(o.h, "x", o.hGap), v = one(o.v, "y", o.vGap), m = new Map();
     for (const x of h.moves) m.set(x.id, {...x, dy:0});
     for (const y of v.moves) {const e = m.get(y.id) || {...y, dx:0}; e.dy = y.dy; m.set(y.id, e);}
-    const moves = [...m.values()].filter(x => Math.abs(x.dx) > 1e-12 || Math.abs(x.dy) > 1e-12), moved = new Set(moves.map(x => x.id));
-    return {moves, locked:doc.items.filter(i => i.locked === true && moved.has(i.id)).map(i => i.id), labels:h.labels || v.labels};
+    return {moves:[...m.values()], locked:[...new Set([...h.locked || [], ...v.locked || []])], labels:h.labels || v.labels};
   }
-  // Average gap between neighbours along an axis (Increase / Decrease Spacing steps it by one grid).
+  // Average gap between neighbours along an axis (Increase / Decrease Spacing steps it by one grid). Those between two
+  // locked objects are left out: a step can't change them (distribute).
   function currentGap(doc, defs, ids, axis) {
-    const G = globalThis.WaffleGuides, a = axis === "y" ? 1 : 0, boxes = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean).map(i => G.itemBox(i, defs, doc.kind)).filter(Boolean);
-    if (boxes.length < 2) return null;
-    boxes.sort((p, q) => p[a] + p[a + 2] - q[a] - q[a + 2]);
-    let s = 0; for (let k = 1; k < boxes.length; k++) s += boxes[k][a] - boxes[k - 1][a + 2];
-    return s / (boxes.length - 1);
+    const G = globalThis.WaffleGuides, a = axis === "y" ? 1 : 0, found = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean)
+      .map(i => ({box:G.itemBox(i, defs, doc.kind), locked:A().locks.is(i)})).filter(x => x.box);
+    if (found.length < 2) return null;
+    found.sort(({box:p}, {box:q}) => p[a] + p[a + 2] - q[a] - q[a + 2]);
+    const from = found.findIndex(x => x.locked), to = found.findLastIndex(x => x.locked), gaps = found.slice(1).map((x, k) => x.box[a] - found[k].box[a + 2]);
+    const free = gaps.filter((_, k) => k < from || k >= to), counted = free.length ? free : gaps;
+    return counted.reduce((s, g) => s + g, 0) / counted.length;
   }
 
   // ------------------------------------------------------------------ rooms, corner modes, layer cycle

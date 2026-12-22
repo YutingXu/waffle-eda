@@ -80,6 +80,19 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.deepEqual(WaffleRules.staleTeardrops(pcb, defs), []);
 }
 
+// Distribute works around a locked object, says so when only locked ones would move, and moves them when asked to.
+{
+  const project = A.project("Posts"), pcb = project.documents.find(doc => doc.kind === "pcb"), xs = () => pcb.items.map(i => +i.x.toFixed(6));
+  const run = (at, args) => {
+    pcb.items = at.map((x, k) => ({id: "v" + k, kind: "via", x, y: 0, diameter: 1, drill: .5, net: "", ...(k === 1 && {locked: true})}));
+    return H.run(project, "distribute", {document_id: pcb.id, ids: pcb.items.map(i => i.id), axis: "x", ...args});
+  };
+  run([0, 10, 12, 30]); assert.deepEqual(xs(), [0, 10, 20, 30]);
+  run([0, 10, 12, 30], {gap: 1}); assert.deepEqual(xs(), [8, 10, 12, 14]);
+  assert.throws(() => run([0, 3, 30]), /locked/); assert.deepEqual(xs(), [0, 3, 30]);
+  run([0, 3, 30], {include_locked: true}); assert.deepEqual(xs(), [0, 15, 30]);
+}
+
 // Exact IDs win over a name on an earlier document.
 {
   const project = A.project("Document lookup");

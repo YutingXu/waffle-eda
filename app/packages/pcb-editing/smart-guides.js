@@ -345,7 +345,7 @@ globalThis.WaffleGuides = (() => {
       const members = item.groupId != null || item.unionId ? globalThis.WafflePCBEdit?.mates(doc, item) || [item] : [item];
       for (const member of members) seen.add(member.id);
       const box = A.bounds(members.map(i => itemBox(i, defs, doc.kind)).filter(Boolean).flatMap(b => [[b[0], b[1]], [b[2], b[3]]]));
-      if (box) out.push({item, ids: members.map(i => i.id), box, origin: originOf(item)});
+      if (box) out.push({item, ids: members.map(i => i.id), box, origin: originOf(item), locked: members.some(A.locks.is)});
     }
     return out;
   }
@@ -360,8 +360,8 @@ globalThis.WaffleGuides = (() => {
   }
   // One object's moves; the members of a union or group name it, as they move together or not at all.
   const together = (s, dx, dy) => s.ids.map(id => ({id, dx, dy, ...(s.ids.length > 1 && {unit: s.item.id})}));
-  // plan.locked: ids of locked objects the plan moves. The editor leaves them in place (command), and a program
-  // that named them is refused (commands-headless.js). plan.labels: only net labels were chosen.
+  // plan.locked: ids of locked objects the plan moves (or would have to: distribute). The editor leaves them in place
+  // (command), and a program that named them is refused (commands-headless.js). plan.labels: only net labels were chosen.
   const listed = (list, doc) => {
     const moves = list.filter(m => Math.abs(m.dx) > 1e-12 || Math.abs(m.dy) > 1e-12), ids = new Set(moves.map(m => m.id));
     const chosen = new Set(list.map(m => m.id)), items = doc.items.filter(i => chosen.has(i.id));
@@ -389,20 +389,29 @@ globalThis.WaffleGuides = (() => {
   }
   /**
    * distribute(doc, defs, ids, axis) -> plan. Equal gaps between body boxes along "x"
-   * (horizontally) or "y"; the first and last objects stay. opts.gap fixes the gap instead.
+   * (horizontally) or "y"; the first and last objects stay. opts.gap fixes the gap instead, and only the first stays.
+   * Locked objects are posts that stay too (opts.locked: they move like the others). The room between two posts is
+   * given, so the objects there share it evenly, with opts.gap as well: that gap could hold beside one of the two only.
+   * Outside the posts opts.gap is counted from the nearest one outwards.
    */
   function distribute(doc, defs, ids, axis, opts = {}) {
     const sel = selection(doc, defs, ids), a = axis === "y" ? 1 : 0;
     if (sel.length < (opts.gap != null ? 2 : 3)) return {moves: []};
     sel.sort((p, q) => (p.box[a] + p.box[a + 2]) - (q.box[a] + q.box[a + 2]) || p.box[a] - q.box[a]);
-    const first = sel[0], last = sel.at(-1);
-    const sizes = sel.reduce((s, x) => s + x.box[a + 2] - x.box[a], 0);
-    const gap = opts.gap != null ? opts.gap : (last.box[a + 2] - first.box[a] - sizes) / (sel.length - 1);
-    let at = first.box[a];
-    return plan(doc, sel, s => {
-      const d = at - s.box[a]; at += s.box[a + 2] - s.box[a] + gap;
-      return a ? [0, d] : [d, 0];
+    const at = sel.map(s => s.box[a]), end = sel.length - 1, held = opts.locked ? [] : sel.flatMap((s, k) => s.locked ? [k] : []);
+    const posts = opts.gap == null ? [...new Set([0, ...held, end])] : held.length ? held : [0], step = (k, gap) => sel[k].box[a + 2] - sel[k].box[a] + gap;
+    posts.slice(1).forEach((to, i) => {
+      const from = posts[i], sizes = sel.slice(from, to + 1).reduce((s, x) => s + x.box[a + 2] - x.box[a], 0);
+      const gap = (sel[to].box[a + 2] - sel[from].box[a] - sizes) / (to - from);
+      for (let k = from + 1; k < to; k++) at[k] = at[k - 1] + step(k - 1, gap);
     });
+    if (opts.gap != null) {
+      for (let k = posts[0] - 1; k >= 0; k--) at[k] = at[k + 1] - step(k, opts.gap);
+      for (let k = posts.at(-1) + 1; k <= end; k++) at[k] = at[k - 1] + step(k - 1, opts.gap);
+    }
+    const steps = new Map(sel.map((s, k) => [s, at[k] - s.box[a]])), done = plan(doc, sel, s => a ? [0, steps.get(s)] : [steps.get(s), 0]);
+    // With nothing left to move, locked names those that would have to.
+    return done.moves.length || !held.length ? done : {...done, locked: distribute(doc, defs, ids, axis, {...opts, locked: true}).locked};
   }
   /** alignToGrid(doc, defs, ids, grid?) -> plan moving each object's origin onto the grid. */
   function alignToGrid(doc, defs, ids, grid = doc.grid) {
@@ -486,7 +495,8 @@ globalThis.WaffleGuides = (() => {
   function unlockedPlan(plan, ids, unlocked) {
     const moving = new Set(plan.moves.map(move => move.id)), free = unlocked([...ids, ...moving], {moves: moving});
     const may = new Set(free?.items.map(item => item.id)), moves = plan.moves.filter(move => may.has(move.id));
-    return {free, plan: {...plan, moves}, stuck: free && moving.size && !moves.length ? A.locks.message(free.held.filter(item => moving.has(item.id))) : ""};
+    const held = free?.held.filter(item => plan.locked?.includes(item.id));
+    return {free, plan: {...plan, moves}, stuck: held?.length && !moves.length ? A.locks.message(held) : ""};
   }
 
   function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,unlocked,query,followDesignators}) {

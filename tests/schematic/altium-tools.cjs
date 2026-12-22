@@ -40,6 +40,11 @@ plan=T.alignPlan(parts,defs,["a","b","c"],{h:"none",v:"none"});
 assert.equal(plan.moves.length,0);
 assert.equal(Math.round(T.currentGap(parts,defs,["a","b","c"],"x")*1e6)/1e6,4,"average gap between neighbours");
 parts.items[2].locked=true;assert.deepEqual(T.alignPlan(parts,defs,["a","b","c"],{h:"left"}).locked,["c"]);
+// A step of the spacing counts from the locked objects, and only the gaps it can change.
+const posts={id:"p",kind:"pcb",grid:1,items:[0,4,10,30].map((x,k)=>({id:"v"+k,kind:"via",x,y:0,diameter:1,locked:k===1||k===2})) },all=posts.items.map(i=>i.id);
+assert.equal(+T.currentGap(posts,defs,all,"x").toFixed(6),11,"the gap between the two locked ones is left out");
+plan=T.alignPlan(posts,defs,all,{h:"gap",hGap:2});
+assert.deepEqual([plan.moves.map(m=>[m.id,+m.dx.toFixed(6)]),plan.locked],[[["v0",1],["v3",-17]],[]]);
 
 // ------------------------------------------------------------ rooms, corner modes, layer cycle
 const rb={id:"r",kind:"pcb",items:[{id:"u1",kind:"part",x:1,y:1},{id:"u2",kind:"part",x:9,y:9},{id:"u3",kind:"part",x:50,y:50}],

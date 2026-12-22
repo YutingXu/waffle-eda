@@ -266,7 +266,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const ids = targets(doc, a, {min: 2});
       return G.align(doc, defs, ids, a.mode, a.primary ? {to: "primary", primary: a.primary} : {});
     })},
-    distribute: {run: guided((G, doc, defs, a) => G.distribute(doc, defs, targets(doc, a, {min: a.gap != null ? 2 : 3}), a.axis, a.gap != null ? {gap: a.gap} : {}))},
+    distribute: {run: guided((G, doc, defs, a) => G.distribute(doc, defs, targets(doc, a, {min: a.gap != null ? 2 : 3}), a.axis, {gap: a.gap, locked: a.include_locked}))},
     align_to_grid: {run: guided((G, doc, defs, a) => G.alignToGrid(doc, defs, targets(doc, a), a.grid ?? doc.grid))},
     make_array: {run: guided((G, doc, defs, a) => G.array(doc, defs, targets(doc, a, {min: 2}), a.axis, a.pitch, {ref: a.ref || "origin", align: a.align !== false}))},
     rotate: {run(p, a) {

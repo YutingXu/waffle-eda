@@ -304,6 +304,25 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     "curved": [track("tb", "B", [21.5, 20], [24, 20.5], [26.2, 21.8], [28.2, 23.6], [30, 26])],
     "to another part": [part("b", 33, 24, {pinNets: {1: "B", 2: "C"}}), track("tb", "B", [21.5, 20], [32, 24])]
   };
+  // Fingers, by their numbers: {1: [x, y]} are those on the screen.
+  const cdp = await page.context().newCDPSession(page);
+  const touch = async (type, on = {}) => { await cdp.send("Input.dispatchTouchEvent", {type: "touch" + type, touchPoints: Object.entries(on).map(([id, [x, y]]) => ({id: +id, x, y}))}); await frame(); };
+  const camera = () => page.evaluate(() => { const {yaw, pitch, dist, target} = [...Waffle3D.viewers.values()][0].camera(); return [yaw, pitch, dist, ...target]; });
+  const path3 = async by => [await at3([20, 20]), await at3([20, 20], [2, 1]), await at3([20, 20], by)], shift = ([x, y], dx, dy) => [x + dx, y + dy];
+  const press = async (by = MOVE) => { const [a, b, c] = await path3(by); await touch("Start", {1: a}); await touch("Move", {1: b}); await touch("Move", {1: c}); return c; };
+  const inMove = async (items, selected, defs = [BODY]) => { await open(items, selected, defs); await open3D(); await act("view3d-move"); };
+  await check("a finger in Move drags a part as the mouse does, and a drop that waits for the router stands", async () => {
+    const items = [raised, ...TRACKS.square]; assert.equal(await page.evaluate(() => !!globalThis.WaffleRouter), false, "not loaded yet");
+    await inMove(items, []); const view = await camera();
+    // The router's scripts wait, in their order, until loadRouter().
+    await page.evaluate(() => { const {head} = document, held = []; head.append = s => { if (held.push(s) === 1) globalThis.loadRouter = () => { delete head.append; head.append(...held); }; }; });
+    const at = await press(); await touch("End"); assert.ok(await page.evaluate(() => globalThis.loadRouter && !globalThis.WaffleRouter && WaffleNavHost.drag()?.finishing), "the drop waits");
+    const near = shift(at, 60, 40); await touch("Start", {2: near}); await touch("Start", {2: near, 3: shift(near, 40, 0)}); await touch("End"); await page.evaluate(() => loadRouter()); await settled(); await frame();
+    const byFinger = await state(); assert.deepEqual(await camera(), view, "the camera stays"); assert.equal(byFinger.steps, 1);
+    await touch("Start", {4: near}); await touch("Move", {4: shift(near, 30, 10)}); await touch("End"); const moved = await camera(); assert.equal(moved[2], view[2], "no finger is left behind"); assert.notDeepEqual(moved, view);
+    await open(items, [], [BODY]); await open3D(); await drag(true, [20, 20], MOVE); const byMouse = await state();
+    assert.deepEqual([byFinger.items, byFinger.status, byFinger.selection].map(v => JSON.stringify(v).replace(/"[0-9a-f-]{36}"/g, "0")), [byMouse.items, byMouse.status, byMouse.selection].map(v => JSON.stringify(v).replace(/"[0-9a-f-]{36}"/g, "0")));
+  });
   for (const [name, others] of Object.entries(TRACKS)) await check("a standoff drag changes the height alone, tracks " + name, async () => {
     await open([raised, ...others], ["a"], [BODY]); await open3D(); await lift();
     const s = await state(), rest = list => plain(list).filter(i => i.id !== "a"), a = s.items.find(i => i.id === "a");
@@ -394,6 +413,47 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     assert.notDeepEqual(now.a, start.a); assert.deepEqual([now.b, s.items[1], s.steps], [start.b, items[1], 1]); assert.match(s.status, /\(1 locked kept\)$/);
     await open2(); await act("delete"); s = await state();
     assert.deepEqual([s.items, s.steps, s.status], [[items[1]], 1, "1 object deleted (1 locked kept)"]);
+  });
+  await check("Enter in a field of View options does what its button does", async () => {
+    await openBoth(["a"]); const {a} = await drawn(), field = name => page.getByLabel(name), enter = async (name, value) => { if (value != null) await field(name).fill(value); await field(name).press("Enter"); await page.evaluate(() => WaffleLazy.need(["WaffleNumericFields"])); await page.waitForTimeout(100); };
+    await page.locator(".v3d").getByRole("button", {name: "View options"}).click();
+    await enter(/^3D model Z standoff/, "1"); let s = await state(); assert.deepEqual([s.items[0].bodies3d[0].minZ, s.steps], [1, 1]); assert.match(s.status, /^Set 3D standoff to 1/); assert.deepEqual((await drawn()).a, up(a));
+    await enter(/^Custom rotation angle/, "33"); s = await state(); assert.deepEqual([s.items[0].angle, s.steps], [33, 2]);
+    await enter(/^Custom rotation angle/); s = await state(); assert.deepEqual([s.items[0].angle, s.steps], [66, 3], "as it stands, too");
+    await enter(/^Face snap clearance gap/, "0.4"); assert.equal((await state()).steps, 3); await key("Escape");
+    await turnView(0, 90); await act("view3d-snap-face"); const start = await drawn();
+    for (const id of ["a", "g"]) { const b = start[id]; await page.mouse.click(...await pixel([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]])); await frame(); }
+    s = await state(); assert.ok(Math.abs(s.items[0].bodies3d[0].minZ - 1 - (start.g[5] - start.a[5]) - .4) < 2e-3, "the gap is used: " + s.status);
+  });
+
+  await check("a finger off the parts moves the camera in Move, and a still one takes the part it is on", async () => {
+    await inMove([raised, boxed], [], [BODY, PLAIN]); const view = await camera(), bare = await at3([15, 32]);
+    await touch("Start", {1: bare}); await touch("Move", {1: shift(bare, 40, 10)}); await touch("End"); assert.notDeepEqual(await camera(), view);
+    await touch("Start", {1: await at3([40, 20])}); await touch("End"); const s = await state(); assert.deepEqual([s.selection, s.steps, s.items], [["g"], 0, [raised, boxed]]);
+  });
+  const ENDS = {
+    "a second finger": async at => { const other = shift(at, 80, 0), view = await camera(); await touch("Start", {1: at, 2: other}); await touch("Move", {1: at, 2: shift(other, 60, 0)}); const now = await camera(); assert.ok(now[2] < view[2], "the pinch zooms"); await touch("End"); },
+    "Escape": async at => { const view = await camera(); await key("Escape"); await touch("Move", {1: shift(at, 30, 10)}); assert.deepEqual(await camera(), view, "the finger that is still down does nothing"); await touch("End"); },
+    "a cancelled touch": () => touch("Cancel"),
+    "a lost capture": async () => { await page.evaluate(() => { const c = [...Waffle3D.viewers.values()][0].canvas; for (let id = 1; id < 100; id++) if (c.hasPointerCapture(id)) c.releasePointerCapture(id); }); await frame(); await touch("End"); },
+    "the window losing focus": async () => { await page.evaluate(() => dispatchEvent(new Event("blur"))); await touch("End"); }
+  };
+  for (const [name, end] of Object.entries(ENDS)) await check("a finger's drag ended by " + name + " records nothing", async () => {
+    const items = [raised, ...TRACKS.square]; await inMove(items, ["a"]); const start = await drawn();
+    const at = await press(); assert.equal(await page.evaluate(() => [...Waffle3D.viewers.values()][0].edit().isDragging()), true); await end(at); await settled();
+    const s = await state(); assert.deepEqual([s.items, s.steps], [items, 0]); assert.deepEqual(await drawn(), start);
+    if (name === "Escape") return; await turnView(-90, 40); await press(); await touch("End"); await settled(); assert.equal((await state()).steps, 1, "the next one works");
+  });
+  await check("a locked part refuses a finger too", async () => {
+    await inMove([{...raised, locked: true}], ["a"]); const view = await camera(); await press(); await touch("End"); const s = await state(); assert.match(s.status, /^a is locked/); assert.deepEqual([s.steps, await camera()], [0, view]);
+  });
+  await check("a tap picks a face in Snap face; a moving finger and a pinch move the camera", async () => {
+    await openBoth([]); const start = await drawn(), top = b => pixel([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]]), step = () => page.evaluate(() => document.querySelector("#status").textContent);
+    await turnView(0, 90); await act("view3d-snap-face"); let at = await top(start.a), view = await camera();
+    await touch("Start", {1: at}); await touch("Move", {1: shift(at, 20, 10)}); await touch("End"); assert.notDeepEqual(await camera(), view); assert.match(await step(), /\(1\/2\)/, "a moving finger picks nothing");
+    at = await top(start.a); await touch("Start", {1: at}); await touch("Start", {1: at, 2: shift(at, 60, 0)}); await touch("End"); assert.match(await step(), /\(1\/2\)/, "nor does a pinch");
+    for (const id of ["a", "g"]) { await touch("Start", {1: await top(start[id])}); if (id === "a") assert.match(await step(), /\(1\/2\)/, "not before it is lifted"); await touch("End"); if (id === "a") assert.match(await step(), /^Source face picked on a/); }
+    const s = await state(), a = s.items.find(i => i.id === "a"); assert.equal(s.steps, 1); assert.ok(Math.abs(a.bodies3d[0].maxZ - 2 - (start.g[5] - start.a[5])) < 1e-3);
   });
   await check("a locked part refuses a standoff and Snap face, and says so", async () => {
     await open([{...raised, locked: true}, boxed], ["a"], [BODY, PLAIN]); await open3D(); const start = await drawn();

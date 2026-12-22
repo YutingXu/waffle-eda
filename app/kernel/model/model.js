@@ -1130,16 +1130,26 @@ globalThis.Waffle = (() => {
     // Whether the part's model was placed by hand. A standoff stores the whole pose with only the height changed, which
     // places nothing; it may hold the text of a model the definition only refers to. A placed pose that comes to equal the definition's says so itself (placed: a flip, Snap face).
     function modelPlaced(part,base){
-      const own=part?.model3d,differs=(key,k,turn)=>!!own[key]&&Math.round(((own[key][k]||0)-(base[key]?.[k]||0))*1e6)%turn!==0;
+      const own=part?.model3d;
       if(!own)return false;
       return !base||own.placed===true||["file","stepText","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
-        [0,1].some(k=>differs("offset",k,Infinity))||[0,1,2].some(k=>differs("rotation",k,360e6));
+        poseDiffers(own,base)&&!holdsTurn(own,base);
     }
+    const poseDiffers=(own,base)=>{
+      const differs=(key,k,turn)=>!!own[key]&&Math.round(((own[key][k]||0)-(base[key]?.[k]||0))*1e6)%turn!==0;
+      return [0,1].some(k=>differs("offset",k,Infinity))||[0,1,2].some(k=>differs("rotation",k,360e6));
+    };
+    // A model that is turned when it is read and then stored on the part, by a standoff or a flip, has placed false: the half
+    // turn comes from the side, not from a hand, and doesn't stay if a merge brings the part's flip from another branch.
+    // The mark counts only with that very pose; any other was placed.
+    const holdsTurn=(own,base)=>own?.placed===false&&!!own.offset&&!!own.rotation&&!poseDiffers(own,halfTurn(base));
     const turnedAtRead=(def,m,defs)=>madeOver(def,defs)&&!keepsOldPose(def,m,defs);
     // The model with its pose in the frame of the part as it stands.
     function modelOn(part,def,base,defs){
       const m=ownModel(part,base)?part.model3d:part?.model3d?{...base,...part.model3d}:base||null;
-      return m&&!modelPlaced(part,base)&&turnedAtRead(def,m,defs)?halfTurn(m):m;
+      if(!m||modelPlaced(part,base))return m;
+      const plain=holdsTurn(part?.model3d,base)?{...halfTurn(m),placed:undefined}:m;
+      return turnedAtRead(def,plain,defs)?{...halfTurn(plain),placed:false}:plain;
     }
     // Cuts a copy of a definition loose from the one it mirrors.
     function standalone(def,defs){
