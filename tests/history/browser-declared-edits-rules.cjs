@@ -26,7 +26,7 @@ const closeTracks = () => {
   WaffleUndoStore.record(h.project());
 };
 const violations = async page => {
-  await page.evaluate(async () => { await WaffleLazy.need(["WaffleDRCView", "WaffleDRCWaivers", "WaffleDRCFixes", "WaffleDRCInspector", "WaffleRules", "WaffleWaivers"]); await WaffleDRCView.check(); });
+  await page.evaluate(async () => { await WaffleLazy.need(["WaffleDRCView", "WaffleDRCWaivers", "WaffleDRCFixesUI", "WaffleDRCInspector", "WaffleRules", "WaffleWaivers"]); await WaffleDRCView.check(); });
   await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.doc().id).length + (WaffleDRCView.waived(WaffleNavHost.doc().id) || []).length > 0);
 };
 const pick = type => { globalThis.__v = WaffleDRCView.violations(WaffleNavHost.doc().id).find(v => v.type === type) || (() => { throw Error("No " + type + " violation"); })(); };
@@ -97,7 +97,7 @@ async function fixes(browser) {
         const h = WaffleNavHost, d = h.doc(), v = WaffleDRCView.violations(d.id).find(v => v.type === type && v.id === id);
         const rules = WaffleRules.stored(d, h.project()) || WaffleRules.defaults();
         const f = WaffleDRCFixes.fixesFor(d, h.defs(), rules, v).find(f => f.id.startsWith(fixId)) || (() => { throw Error("No fix " + fixId); })();
-        if (!WaffleDRCFixes.offer(h, v, {x: 400, y: 300})) throw Error("No fix offered for " + type);
+        if (!WaffleDRCFixesUI.offer(h, v, {x: 400, y: 300})) throw Error("No fix offered for " + type);
         const b = [...document.querySelectorAll(".drc-fix-pop .ui-row")].find(b => b.querySelector(".ui-row-title").textContent === f.label) || (() => { throw Error("No button for " + f.label); })();
         b.click();
       }, {type, id, fixId});

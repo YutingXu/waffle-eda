@@ -800,6 +800,7 @@ declare var WaffleDRC: WaffleGen<"WaffleDRC">; // app/drc.js
 declare var WaffleDRCCerts: WaffleGen<"WaffleDRCCerts">; // app/drc-certs.js
 declare var WaffleDRCCerts: WaffleGen<"WaffleDRCCerts">; // app/drc-certs.js
 declare var WaffleDRCFixes: WaffleGen<"WaffleDRCFixes">; // app/drc-fixes.js
+declare var WaffleDRCFixesUI: WaffleGen<"WaffleDRCFixesUI">; // app/packages/drc/drc-fixes-ui.js
 declare var WaffleDRCInspector: WaffleGen<"WaffleDRCInspector">; // app/drc-inspector.js
 declare var WaffleDRCMarkers: WaffleGen<"WaffleDRCMarkers">; // app/drc-markers.js
 declare var WaffleDRCPours: WaffleGen<"WaffleDRCPours">; // app/drc-pours.js

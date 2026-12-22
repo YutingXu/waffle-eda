@@ -1,4 +1,4 @@
-/* Suggested DRC fixes (drc-fixes.js): the popover's placement, the inspector's fix list and the Messages row button. */
+/* Suggested DRC fixes (drc-fixes-ui.js): the popover's placement, the inspector's fix list and the Messages row button. */
 .drc-fix-pop {position:fixed;z-index:var(--z-popover);max-height:calc(100vh - 12px);overflow:auto}
 .drc-fix-list {display:flex;flex-direction:column;gap:4px}
 .drc-fix-button {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:var(--s-8);width:100%;text-align:left}

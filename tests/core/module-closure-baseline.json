@@ -151,7 +151,7 @@
   "shell/palette-search/palette.js|WaffleSearchIndex": 5,
   "shell/problems-diagnostics/checks.js|WaffleERC": 1,
   "shell/problems-diagnostics/checks.js|WaffleLiveSchematic": 1,
-  "shell/problems-diagnostics/problem-hover.js|WaffleDRCFixes": 1,
+  "shell/problems-diagnostics/problem-hover.js|WaffleDRCFixesUI": 1,
   "shell/problems-diagnostics/problem-hover.js|WaffleDRCMarkers": 1,
   "shell/project-io-staging/autosave.js|WaffleForeignDraftUI": 1,
   "shell/project-io-staging/editor-files.js|WaffleImportReports": 1,
