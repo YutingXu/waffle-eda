@@ -415,6 +415,12 @@ if (owner) {
   assert.equal(f.variant, "Lite");
   f = DV.titleFields(DR.contextFor(p, d, {date, variant: null}), 0);
   assert.equal(f.variant, "Base design");
+  // The bill of materials on the sheet is the title block's variant, not the one active in the editor.
+  const listed = variant => DV.tableOf({type: "bom", options: {}}, DR.contextFor(p, d, {date, variant})).rows.map(r => r[2]).join(", ");
+  WaffleVariants.setParts(p, "v-lite", WaffleVariants.rows(p).find(r => r.ref === "R1").keys, {fitted: false});
+  assert.deepEqual([undefined, null, "Lite"].map(v => /\bR1\b/.test(listed(v))), [false, true, false]);
+  // A variant the project does not have refuses, as every output of it does; its name is never printed as if it existed.
+  assert.throws(() => DV.titleFields(DR.contextFor(p, d, {date, variant: "Gone"}), 0), {message: "There is no assembly variant called Gone. Variants: Lite."});
   assert.equal(globalThis.WaffleRevisions, undefined);
   p.revision = {letter: "C", status: "draft", date: "2026-12-02"};
   assert.equal(DV.titleFields(DR.contextFor(p, d, {date}), 0).revision, "A");

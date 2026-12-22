@@ -597,24 +597,24 @@
     const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
-  function advanceRevision(source){
+  function advanceRevision(authored=true){
     revision++;
-    if(source!=="pours")authoredRevision++;
+    if(authored)authoredRevision++;
   }
-  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived,shown=false}={}){
+  function applyChange({undoRecorded=false,source,touched,derived=false,persistDerived,shown=false,sameRevision=false}={}){
     if(lockRevert){
       const r=lockRevert;lockRevert=null;
       if(r.project===project&&r.mirror){
         const after=r.mirror.copyProject(project);
         project=UNDO?.reject(r.state) ?? revive(r.state);current=r.state.current;
-        if(source!=="pours")r.mirror.submit(project,after,r.label).catch(e=>info(e.message));
+        if(source!=="pours")submitEdit(r.mirror,after,r.label);
         assignSelection(r.state.ids||[],r.state.selected);revision++;refreshDefs();refresh();announceChange(SHOWN);return;
       }
       if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();revisionBlocked();announceChange(SHOWN);return;}
       checkpoint0(r.state,r.label);
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
-    advanceRevision(source);if(!derived)starter=false;
+    advanceRevision(source!=="pours"&&!sameRevision);if(!derived)starter=false;
     // Navigator highlights describe the compiled design on the revision that was selected.
     const clearNet=!!schematicNetHighlight&&source!=="pours";
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
@@ -949,7 +949,7 @@
     if(!live||live===held&&edits==="turn"||edits==="setting"&&!drag?.before)return true;
     if(live===held){if(drag||movingObject)noteEnded(held.cancel());return true;}
     submitted=null;settle();
-    submitted?.then(shown=>shown&&run?.());
+    submitted?.then(made=>made.held&&run?.());
     return !submitted;
   }
   // Ends the tool in hand. After a replace of the same project and document (replaced: the "replace" detail with
@@ -1242,8 +1242,14 @@
     project=UNDO?UNDO.reject(before):revive(before);refreshDefs();invalidateViews(doc());refresh();sayLocked(broken);return true;
   }
   const sayReadOnly=()=>info("This Waffle document is read-only.");
-  // A second window's last edit: settles once the refresh that holds it shows, or false when it was refused.
+  // A second window's last edit: what the main window made of it (submitEdit).
   let submitted=null;
+  // The receipt of an edit sent to the main window, once it shows here (ProjectWindowClient.submit); false when it was
+  // refused, {unknown} when no answer came. What went wrong is said.
+  function submitEdit(mirror,after,label){
+    return mirror.submit(project,after,label).then(made=>{if(made.error)info(made.error);return made;},
+      error=>{info(error.message);return error.unknown?{unknown:true,error:error.message}:false;});
+  }
   function applyEdit(fn,label,touched,amending,scope){
     const mirror=mirrorWorkspace();
     if(mirror){
@@ -1253,8 +1259,8 @@
       finally{project=UNDO?.reject(state)??revive(state);current=state.current;refreshDefs();refresh();}
       if(refused){info(refused.message);return false;}
       if(broken.length){sayLocked(broken);return false;}
-      const shown=new Promise(resolve=>{const off=navHost.on("replace",()=>{off();resolve(true);});});
-      submitted=mirror.submit(project,after,label).then(sent=>sent!==false&&shown,e=>{info(e.message);return false;});return true;
+      submitted=submitEdit(mirror,after,label);
+      return scope?{shown:submitted}:true;
     }
     const targets=scope?.documents?.length?scope.documents:[current];
     if(folder()&&targets.some(id=>!folder().canEdit(id))){sayReadOnly();return false;}
@@ -1611,7 +1617,7 @@
     if(o.copy||folder()||fileSession.imported||o.importFileSession)setFileSession(o.importFileSession||{});
     // Close Project or replacing Starter: drop any prior Undo journal and start from a clean baseline.
     if(o.closeProject||wasStarter)resetHistory();
-    showProject(p,targetDocId(p,o),{quiet:o.dirty===false||!!o.starter,same:mirror,nextStarter:!!o.starter});
+    showProject(p,targetDocId(p,o),{quiet:o.dirty===false||!!o.starter,same:mirror,sameRevision:mirror&&!!o.sameRevision,nextStarter:!!o.starter});
     importSessionChanged();
     notifyGitBindingChanged(false);
   }
@@ -2242,7 +2248,8 @@
   // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
   // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
   // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
-  function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,nextStarter=false}={}){
+  // sameRevision: the design is as it was, only its copper refilled, as a refill in this window leaves it.
+  function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,sameRevision=false,nextStarter=false}={}){
     const oldProject=project, oldCurrent=current, replacement=p!==project, replaced=replacement&&!same?undefined:{sameProject:true};
     if(oldProject&&(!replaced||id!==oldCurrent))dropLive();
     project=p;current=id;starter=!!nextStarter;dropForms();if(activeEntry){activeEntry.project=p;activeEntry.current=id;activeEntry.starter=starter;if(replacement){activeEntry.defs=null;activeEntry.defsKey=null;activeEntry.defsOuter=undefined;if(!same){activeEntry.tabState={split:null};activeEntry.newProjectEpoch();}}}
@@ -2255,7 +2262,7 @@
     navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools(id===oldCurrent?replaced:undefined);
     if(clean){revision++;refreshDefs(true);refresh();announceChange(SHOWN);}
-    else change({derived:quiet,shown:true});
+    else change({derived:quiet,shown:true,sameRevision});
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");
     if(!deferFit)fit();
   }
@@ -3997,7 +4004,7 @@
   startWorkbench();
   extensionHost=({
     project:navHost.project,documentId:navHost.currentId,defs:navHost.defs,revision:navHost.revision,selection:navHost.selection,
-    documentRefs:navHost.documentRefs,folderProject:folder,capture:o=>PS.capture(navHost,o),
+    documentRefs:navHost.documentRefs,folderProject:folder,projectEpoch:navHost.projectEpoch,capture:o=>PS.capture(navHost,o),
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},
     edit,amend,editInProgress:()=>!!(drag||pan),afterWorkspaceGesture,info,lastInfo:navHost.lastInfo,units:unit,activate:id=>selectDocument(id),
     locate:locateDocumentItem,

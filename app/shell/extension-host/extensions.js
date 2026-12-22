@@ -1039,9 +1039,15 @@ globalThis.WaffleExtensions = (() => {
   function saveGrant(e, g) { const all = ls.get(GRANTS, {}), k = grantKey(e); if (g) all[k] = g; else { delete all[k]; openWrites.delete(k); } ls.set(GRANTS, all); }
   // e.perms is the live object the API checks on every call; revocation edits it in place.
   // A write grant covers the project it was given for, in this session: the saved project's folder session
-  // (folder-project.js, its owner while it is open here), else the unsaved project.
-  const openWrites = new Map();
-  const writeTarget = () => host?.folderProject?.() || host?.project?.();
+  // (folder-project.js, its owner while it is open here), else the project itself: its epoch (project-session.js),
+  // which a workspace window's refresh keeps.
+  const openWrites = new Map(), epochTargets = new Map();
+  function writeTarget() {
+    const folder = host?.folderProject?.(), epoch = host?.projectEpoch?.();
+    if (folder || epoch === undefined) return folder || host?.project?.();
+    if (!epochTargets.has(epoch)) epochTargets.set(epoch, {});
+    return epochTargets.get(epoch);
+  }
   const targetName = () => host?.project?.()?.name || "This open project";
   function recordWrite(e) {
     const target = writeTarget();
@@ -1388,10 +1394,10 @@ globalThis.WaffleExtensions = (() => {
     if (!expr) return true;
     return String(expr).split("&&").every(term => { const t = term.trim(), neg = t.startsWith("!"), k = t.replace(/^!/, "").trim(); return !!ctx[k] !== neg; });
   }
-  // The project, its draft and (from the editor's own capture) its session. A host that cannot say more is captured
-  // by the kernel from what it does say.
+  // The project, its draft and (from the editor's own capture) its session, through a refresh to a new object: what
+  // waits on it reads the project again. A host that cannot say more is captured by the kernel from what it does say.
   function projectGuard() {
-    return host.capture?.() ?? globalThis.WaffleProjectSession.capture(host);
+    return host.capture?.({object: false}) ?? globalThis.WaffleProjectSession.capture(host, {object: false});
   }
   function activationOwner(id) {
     let declared;

@@ -16,7 +16,8 @@ globalThis.WaffleRevisionRecord = (() => {
   const workingId = p => p?.revision?.id ?? null;
   // Open projects whose design a folder's design replaced, and which time: without an ID nothing else tells the two.
   const follows = new WeakMap();
-  const follow = p => { follows.set(p, (follows.get(p) || 0) + 1); };
+  // times: a workspace window's copy takes the count of the project in the main window (its draftState).
+  const follow = (p, times = (follows.get(p) || 0) + 1) => { follows.set(p, times); };
   // A project's open draft as an operation, a private draft or a folder keeps it. A draft is its ID, which a rename, a
   // save and a release keep. Waffle 0.8 wrote working records without one: those are told apart by label and status.
   const draftState = p => ({projectId: p?.id, workingId: workingId(p), workingStatus: p?.revision?.status ?? null,

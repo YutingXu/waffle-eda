@@ -808,7 +808,7 @@ Collect edits and apply them as one guarded proposal and one undo step.
 - **Parameters:**
   - `label` (string): Undo label (optional; `transaction(fn)` works).
   - `fn` (function(tx)): Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline, sheet})` (`sheet` is a schematic's `{size, orientation}`, the choices of Properties › Document settings), `addDefinition(def) → id`, `select(ids)`. May be async.
-- **Returns:** `{applied, added: [ids], removed, result}`; `{applied: 0, declined: true}` when the user discards a review. `result` is what `fn` returned.
+- **Returns:** `{applied, added: [ids], removed, result}`; `{applied: 0, declined: true}` when the user discards a review; the other results of `proposals.review`. `result` is what `fn` returned.
 - **Limit:** Operations per transaction: 200,000.
 
 Every operation is checked against the model rules and the whole project is validated afterwards; if anything fails, nothing changes and the error names the operation. With `propose:edits` the user reviews the changes and may keep a subset. Reads inside `fn` see the project as it was before. Object kinds that can be added: part, wire, track, graphic, label, netlabel, junction, via, pad.
@@ -843,7 +843,7 @@ Review one retained draft once. The editor always asks for an explicit selection
 - **Permission:** propose:edits or write:edits
 - **Parameters:**
   - `handle` (string): The handle returned to this context by proposals.draft.
-- **Returns:** `{applied}` or zero with declined, stale, blocked, cancelled or revoked. A replaced project or changed planner input requires a fresh draft.
+- **Returns:** `{applied}` or zero with declined, stale, blocked, cancelled or revoked. In a workspace window, where the project's main window makes the edit: `{applied, error}` when it was made but could not be kept for recovery, and `{applied: null, unknown: true, error}` when the main window did not answer, so the edit may have been made. A replaced project or changed planner input requires a fresh draft.
 
 ```js
 if (draft.handle) await api.proposals.review(draft.handle);
