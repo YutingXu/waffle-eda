@@ -1422,7 +1422,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const clearSelection = () => { selection = {pads: new Set(), shapes: new Set()}; hover = null; };
     const restore = state => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); refresh(); };
     const hist = createHistory({snapshot, restore, refresh, dlg, name: () => fp().name || draft.name, save: () => save(false),
-      reveal: ctx.asTab ? () => globalThis.WaffleDocViews?.show(tabId) : null});
+      reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const change = (fn, keepSelection = true) => hist.change(fn, keepSelection ? null : clearSelection);
     const {undo, redo, doUndo, tryClose} = hist;
     const selectedPads = () => [...selection.pads].map(i => fp().pads[i]).filter(Boolean);

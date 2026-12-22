@@ -659,7 +659,7 @@ globalThis.WaffleLibraryView = (() => {
   }
 
   // A project switch closes the tab (WaffleDocViews closes every view on the nav host's "replace").
-  const close = () => G.WaffleDocViews?.close?.(ID);
+  const close = () => G.WaffleDocViews.close(ID);
   G.WaffleNavCommon?.ready?.(host => {
     host.registerAction("library-workspace", () => open());
   });

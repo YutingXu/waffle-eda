@@ -384,7 +384,7 @@ globalThis.WaffleSymbolEditor = (() => {
       clearSel(); refresh();
     }
     const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false),
-      reveal: ctx.asTab ? () => globalThis.WaffleDocViews?.show(tabId) : null});
+      reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const {undo, redo, change, doUndo, tryClose} = hist;
     const selPins = () => [...selection.pins].map(i => model.pins[i]).filter(Boolean);
     const selShapes = () => [...selection.shapes].map(i => model.shapes[i]).filter(Boolean);

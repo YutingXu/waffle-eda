@@ -101,11 +101,11 @@ globalThis.WaffleLibraryPanelUI = (() => {
       parent.append(section);
       return section;
     },
-    // Host an editor in a shared WaffleDocViews editor tab (Design B) or fall back to ui.dialog.
+    // Host an editor in a shared WaffleDocViews editor tab (Design B) or in ui.dialog.
     // The tab holds a non-modal <dialog open>, as the Rules editor's tab does (rules-editor.js), so code that looks
     // for the open library dialog (the canvas input, the palette, the camera) finds it.
     editorSurface(title, cls = "", {tabId, icon = "book", hostTab = false} = {}) {
-      if (!hostTab || !globalThis.WaffleDocViews) return ui.dialog(title, cls);
+      if (!hostTab) return ui.dialog(title, cls);
       const wrap = ui.el("dialog", null, "ui-panel lib-editor-surface " + cls);
       wrap.setAttribute("aria-label", title);
       const head = ui.el("header", null, "lib-dialog-head");
@@ -122,7 +122,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
     // second editor. A modal open (the dock, the wizard's "Open in Footprint Editor" with a new draft) still builds.
     showOpenTab(tabId, asTab) {
       const V = globalThis.WaffleDocViews;
-      if (!asTab || !V?.isOpen(tabId)) return null;
+      if (!asTab || !V.isOpen(tabId)) return null;
       V.show(tabId);
       return document.getElementById("doc-view-" + tabId)?.querySelector(":scope > dialog")?.editor || {};
     },
