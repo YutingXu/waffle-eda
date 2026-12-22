@@ -92,7 +92,7 @@ globalThis.WaffleFormat2Units = (() => {
   function exactWriter(grid) {
     const step = grid?.numerator ?? 0, per = grid?.denominator ?? 0, names = new Map(), words = new Map(), encoder = new TextEncoder();
     const last = {id: new Uint8Array(0), word: new Uint8Array(0), path: []};
-    let bytes = new Uint8Array(1 << 16), size = 0, count = 0, item = null, next = 0, ticks = [0, 0];
+    let bytes = new Uint8Array(1 << 16), size = 0, count = 0, item = [], next = 0, ticks = [0, 0];
     function room(n) {
       if (size + n <= bytes.length) return;
       const larger = new Uint8Array(Math.max(bytes.length * 2, size + n));
@@ -140,10 +140,9 @@ globalThis.WaffleFormat2Units = (() => {
     put(step); put(per);
     return {
       add(owner, id, recordKind, property, value, kind) {
-        const key = owner + "\0" + id + "\0" + recordKind;
-        if (key !== item) {
-          if (item !== null) put(0);
-          item = key; next = 0; ticks = [0, 0];
+        if (id !== item[1] || recordKind !== item[2] || owner !== item[0]) {
+          if (count) put(0);
+          item = [owner, id, recordKind]; next = 0; ticks = [0, 0];
           text(id, "id"); name(owner); name(recordKind);
         }
         const path = letters[kind] + property, index = names.get(path);

@@ -355,12 +355,12 @@ const headless=(files,source_rules)=>{
   const split=ans.indexOf("\n");return {head:JSON.parse(ans.slice(0,split)),project:JSON.parse(ans.slice(split+1))};
 };
 const file={name,data:fs.readFileSync(path.join(DIR,name)).toString("base64")};
-{ // The Node host takes the project's text in pieces (mcp/headless.js jsonPieces): together they are its JSON text.
+{ // The hosts take the answer in pieces (mcp/headless.js jsonPieces): together they are its head's line and the project's text.
   WaffleHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{},inPieces:true}}),JSON.stringify([file]));
   const pieces=[];
   for(;;){const piece=WaffleHeadless('{"op":"translated_text"}').slice(3);if(!piece)break;pieces.push(piece);}
-  const text=pieces.join("");
-  assert.ok(pieces.length>1);assert.equal(JSON.stringify(JSON.parse(text)),text);
+  const answer=pieces.join(""),end=answer.indexOf("\n"),head=answer.slice(0,end),text=answer.slice(end+1);
+  assert.ok(pieces.length>1);assert.equal(JSON.stringify(JSON.parse(head)),head);assert.equal(JSON.parse(head).folder_provenance.files.length,1);assert.equal(JSON.stringify(JSON.parse(text)),text);
   assert.deepEqual(JSON.parse(text).documents.map(d=>d.kind).sort(),["pcb","schematic"]);
 }
 for(const mode of ["use","keep"]){

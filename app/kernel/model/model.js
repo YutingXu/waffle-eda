@@ -180,8 +180,14 @@ globalThis.Waffle = (() => {
     // A whole millionth below 1e6 has at most twelve significant decimal digits.
     // Dividing the rounded integer back tests the exact binary64 value, including its neighbors.
     if (!(magnitude < 1e9) || (magnitude < 1e6 && Math.round(n * 1e6) / 1e6 === n)) return n;
+    // Clear of a tie, the twelve digits as an integer over a power of ten are that decimal's double, without its text.
+    let power = 3;
+    while (power < 22 && magnitude * TENS[power] < 1e11) power++;
+    const scaled = magnitude * TENS[power], digits = Math.round(scaled);
+    if (scaled >= 1e11 && Math.abs(Math.abs(scaled - digits) - .5) > 1e-3) return Math.sign(n) * digits / TENS[power];
     return Number(n.toPrecision(12));
   }
+  const TENS = Array.from({length: 23}, (_, power) => Number("1e" + power));
   const pointKey = p => p.map(n => Math.round(n * 10000)).join(",");
   const same = (a, b) => pointKey(a) === pointKey(b);
   // Snap in integer nanometres when the step is a whole number of them (every mil and

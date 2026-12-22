@@ -18,7 +18,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
     "kicadInstances", "kicadInstanceList"]);
 
   function rebindReferences(value, ids) {
-    const seen = new WeakSet(), replace = id => ids.get(id) ?? id;
+    const replace = id => ids.get(id) ?? id;
     const instance = value => value.split("/").map(part => {
       const delimiter = part.lastIndexOf("#");
       return delimiter < 0 ? replace(part) : replace(part.slice(0, delimiter)) + part.slice(delimiter);
@@ -28,12 +28,13 @@ globalThis.WaffleTranslatorProvenance = (() => {
       return delimiter < 0 ? replace(value) : replace(value.slice(0, delimiter)) + "@" + instance(value.slice(delimiter + 1));
     };
     function visit(node, field) {
-      if (!node || typeof node !== "object" || seen.has(node)) return;
-      seen.add(node);
+      // Most values are coordinates, so nothing is made for an array or a number.
       if (Array.isArray(node)) {
-        for (const [index, child] of node.entries()) {
-          if (typeof child === "string" && referenceLists.has(field)) node[index] = replace(child);
-          else visit(child);
+        const list = referenceLists.has(field);
+        for (let index = 0; index < node.length; index++) {
+          const child = node[index];
+          if (typeof child === "string") { if (list) node[index] = replace(child); }
+          else if (child && typeof child === "object") visit(child);
         }
         return;
       }
@@ -43,11 +44,13 @@ globalThis.WaffleTranslatorProvenance = (() => {
         for (const [key] of changes) delete node[key];
         for (const [, key, child] of changes) node[key] = child;
       }
-      for (const [name, child] of Object.entries(node)) {
+      for (const name of referenceTables.has(field) ? Object.keys(node) : keys) {
+        const child = node[name];
         const isMeanderSource = name === "source" && child && typeof child === "object" && !Array.isArray(child) &&
           (Array.isArray(child.itemIds) || typeof child.trackId === "string" || typeof child.partnerTrackId === "string");
         if (vendorFields.has(name) && !isMeanderSource) continue;
-        if (typeof child !== "string") visit(child, name);
+        if (child && typeof child === "object") visit(child, name);
+        else if (typeof child !== "string") continue;
         else if (referenceFields.has(name)) node[name] = replace(child);
         else if (name === "instanceId" || name === "channel") node[name] = instance(child);
         else if (name === "link") node[name] = channelLink(child);
@@ -87,7 +90,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
       priorOwners.add(owner.id);
     }
     for (const {owner, stable, fallback} of proposed) {
-      const key = counts.get(stable) === 1 ? stable : fallback;
+      const key = counts.get(stable) === 1 ? stable : JSON.stringify(fallback());
       const old = owner.id, known = previous.get(key);
       let next = known || (UUID.isV7(old) ? old : UUID.next());
       if (used.has(next) || next !== old && priorOwners.has(next)) next = UUID.next();
@@ -117,10 +120,10 @@ globalThis.WaffleTranslatorProvenance = (() => {
       }
     }
     const proposed = [], take = (owner, stable, fallback) => proposed.push({
-      owner, stable: stable && JSON.stringify(stable), fallback: JSON.stringify(fallback)
+      owner, stable: stable && JSON.stringify(stable), fallback
     });
     const names = list => list.map(fileName).sort();
-    take(project, ["project", digest(names(files))], ["project", exact]);
+    take(project, ["project", digest(names(files))], () => ["project", exact]);
     const boardScopes = new Map();
     for (const [index, doc] of project.documents.entries()) {
       const source = docs.get(doc.id) || [], title = [doc.kind, doc.sourceName || doc.name];
@@ -128,19 +131,19 @@ globalThis.WaffleTranslatorProvenance = (() => {
       const location = source.length ? inputDigest(source) : exact;
       const address = digest([location, ...title, index]);
       if (doc.kind === "pcb") boardScopes.set(doc.id, fileScope);
-      take(doc, source.length && ["document", fileScope, doc.kicadUuid || ""], ["document", address]);
+      take(doc, source.length && ["document", fileScope, doc.kicadUuid || ""], () => ["document", address]);
       for (const [ordinal, item] of (doc.items || []).entries()) {
         const altium = /^a[uc]-[a-z0-9]+$/.test(item.id || "") ? item.id : null;
         const vendor = item.kicadSourceId || altium;
         take(item, vendor && ["item", fileScope, item.kind, vendor],
-          ["item", address, item.kind, ordinal]);
+          () => ["item", address, item.kind, ordinal]);
       }
     }
     for (const [index, definition] of project.library.entries()) {
       const source = libraries.get(definition.id) || [], location = source.length ? inputDigest(source) : exact;
       const altium = /^a[uc]-[a-z0-9]+$/.test(definition.id || "") ? definition.id : null;
       const origin = definition.source, member = origin?.member || origin?.libref || altium;
-      take(definition, member && ["library", digest(names(source)), member], ["library", location, index]);
+      take(definition, member && ["library", digest(names(source)), member], () => ["library", location, index]);
     }
     // The compatibility view uses stable scratch signal IDs. Assign native IDs
     // only when a foreign design actually adopts those signals.
@@ -148,22 +151,22 @@ globalThis.WaffleTranslatorProvenance = (() => {
     if (generated) project.signals = clone(WaffleSignals.fromLegacy(project));
     for (const [index, signal] of (project.signals?.signals ?? []).entries()) {
       const scope = (signal.boards ?? [...boardScopes.keys()]).map(id => boardScopes.get(id) ?? id).sort();
-      take(signal, ["signal", digest(scope), signal.kind, signal.name], ["signal", exact, index]);
+      take(signal, ["signal", digest(scope), signal.kind, signal.name], () => ["signal", exact, index]);
     }
     const previous = parsePrior(prior, UUID);
     // An output identity is scoped to its job. Different boards can both
     // contribute an imported profile carrying the same source option name.
     for (const [index, job] of (project.outputJobs ?? []).entries()) {
       const scope = boardScopes.get(job.board);
-      take(job, ["outputJob", scope, job.name], ["outputJob", exact, index]);
+      take(job, ["outputJob", scope, job.name], () => ["outputJob", exact, index]);
       for (const [ordinal, output] of job.outputs.entries()) {
         const name = output.id;
         delete output.id;
-        take(output, ["output", scope, job.name, name], ["output", exact, index, ordinal]);
+        take(output, ["output", scope, job.name, name], () => ["output", exact, index, ordinal]);
       }
     }
     for (const [index, variant] of (project.variants ?? []).entries()) {
-      take(variant, ["variant", exact, variant.name], ["variant", exact, index]);
+      take(variant, ["variant", exact, variant.name], () => ["variant", exact, index]);
     }
     const {ids, bindings: identityBindings} = assignIdentities(proposed, previous, new Set(), new Set(), UUID);
     if (ids.size) {
@@ -200,7 +203,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
     const proposed = pending.map(({variant, index}) => ({
       owner: variant,
       stable: JSON.stringify(["variant", exact, variant.name]),
-      fallback: JSON.stringify(["variant", exact, index])
+      fallback: () => ["variant", exact, index]
     }));
     const previous = parsePrior(prior, UUID);
     const {ids, bindings} = assignIdentities(proposed, previous, new Set(boundIds), new Set(boundIds), UUID);

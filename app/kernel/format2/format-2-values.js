@@ -52,8 +52,13 @@ globalThis.WaffleFormat2Values = (() => {
   // path is the encoder's own list, a step pushed on the way in and popped on the way out: a residual gets a copy.
   function physical(value, kind, path, onResidual) {
     if (kind === "length" && typeof value === "number") {
-      const exact = Math.round(value * U.NM_PER_MM);
+      const scaled = value * U.NM_PER_MM, exact = Math.round(scaled);
       if (Number.isSafeInteger(exact) && U.mm(exact) === value) return exact || 0;
+      // Clear of a tie, the double rounds as its decimal does; only a residual needs the decimal's exact fraction.
+      if ((!onResidual || onResidual.numberOnly) && Math.abs(exact) < 2 ** 36 && Math.abs(Math.abs(scaled - exact) - .5) > 1e-3) {
+        onResidual?.(path.slice(), null, "nm", exact || 0, value, kind);
+        return exact || 0;
+      }
     }
     const result = U.quantity(value, kind);
     if (result.residual && onResidual) onResidual(path.slice(), result.residual, kind === "length" ? "nm" : "nanodeg", result.value, value, kind);

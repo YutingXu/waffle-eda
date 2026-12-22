@@ -200,6 +200,22 @@ globalThis.WafflePCBPours=(()=>{
     hashWords[0]=a;hashWords[1]=b;
     return n;
   }
+  // String(x)+"," as character codes at the end of out. Returns their number, or 0 for a number that is not a plain
+  // decimal of at most fifteen digits (the shortest text of such a double is its only one that short).
+  const DIGITS=new Uint8Array(32),TENS=Array.from({length:16},(_,power)=>Number("1e"+power));
+  function numberDigits(x,out=DIGITS){
+    const size=Math.abs(x);
+    if(!(size<1e9)||size<1e-6&&x!==0)return 0;
+    let decimals=0,m=Math.round(size);
+    while(m/TENS[decimals]!==size){if(++decimals>15)return 0;m=Math.round(size*TENS[decimals]);if(m>=1e15)return 0;}
+    let at=out.length;out[--at]=44;
+    for(let k=0;m>0||k<=decimals;k++){
+      if(k===decimals&&k)out[--at]=46;
+      const next=Math.floor(m/10);out[--at]=48+m-next*10;m=next;
+    }
+    if(x<0)out[--at]=45;
+    return out.length-at;
+  }
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
     // The stamp's two running words, in a typed array: as variables of this function, read by the
@@ -221,11 +237,25 @@ globalThis.WafflePCBPours=(()=>{
         published[0]=p;published[1]=q;
       }
     }
+    // A number's text, hashed from its digits where they are few: an import stamps its board several times, and
+    // the texts of a large board's coordinates are far larger than the board.
+    function digits(x){
+      const n=numberDigits(x);let a=H[0],b=H[1];
+      for(let i=DIGITS.length-n;i<DIGITS.length;i++){const c=DIGITS[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+      H[0]=a;H[1]=b;
+      if(published&&n){
+        let p=published[0],q=published[1];
+        for(let i=DIGITS.length-n;i<DIGITS.length;i++){const c=DIGITS[i];p=Math.imul(p^c,16777619);q=Math.imul(q,33)^c;}
+        published[0]=p;published[1]=q;
+      }
+      return n>0;
+    }
     function value(v){
       if(Array.isArray(v)){text("[");for(const x of v)value(x);text("]");}
       else if(v!==null&&typeof v==="object"){
         text("{");for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}text("}");
       }else if(typeof v==="number"){
+        if(!sink&&digits(globalThis.Waffle?.projectNumber?Waffle.projectNumber(v):v))return;
         let token=numberText.get(v);
         if(token===undefined){token=String(globalThis.Waffle?.projectNumber?Waffle.projectNumber(v):v)+",";numberText.set(v,token);}
         text(token);
@@ -1206,7 +1236,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (no decoding needed to read them).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

@@ -4,6 +4,7 @@ Board tools share a long-lived engine. App modules load lazily in dependency
 order, and optional modules can be absent from a build. Scripts and translation
 run in disposable workers.
 """
+import binascii
 import ctypes as c
 import ctypes.util
 from functools import lru_cache
@@ -498,6 +499,7 @@ def _bind(lib):
         "JSContextGroupClearExecutionTimeLimit": (None, [ref]),
         # Private as well: JSGarbageCollect only schedules a collection.
         "JSSynchronousGarbageCollectForDebugging": (None, [ref]),
+        "JSObjectGetTypedArrayBytesPtr": (c.c_void_p, [ref, ref, exception]),
     }
     for table, required in ((signatures, True), (optional, False)):
         for name, (ret, args) in table.items():
@@ -624,6 +626,12 @@ class JavaScriptCore:
         if self.lib.JSObjectCallAsFunction(self.context, install, None, 1, (c.c_void_p * 1)(make_function(self.context, None, gc)), None):
             self.gc = gc  # ctypes must retain the callback until JSGlobalContextRelease.
 
+    def byte_array(self, size):
+        """A new Uint8Array, for run(), and the address of its bytes for the host to fill. The caller unprotects it."""
+        array = c.c_void_p(self.evaluate("new Uint8Array(%d)" % size))
+        self.lib.JSValueProtect(self.context, array)
+        return array, self.lib.JSObjectGetTypedArrayBytesPtr(self.context, array, None)
+
     def ensure(self, names):
         for name, path in resolve(names):
             if name not in self.loaded:
@@ -716,6 +724,9 @@ class JavaScriptCore:
             guard = _TERMINATE(should_stop)
         try:
             for index, payload in enumerate(payloads):
+                if isinstance(payload, c.c_void_p):  # A value of the scripts' own (byte_array).
+                    args[index] = payload
+                    continue
                 string = self.lib.JSStringCreateWithUTF8CString(payload)
                 if not string:
                     raise ValueError("Expected a UTF-8 project file.")
@@ -1247,6 +1258,8 @@ class BoardRunner:
             command = [self.node, "--expose-gc", *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:
             request.update(modules=modules, timeoutS=timeout, memory=memory, memoryHint=_memory_hint(memory))
+            if request.get("args", {}).get("direction") == "import":
+                request["inputs"], body = _input_pieces(body)
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
         head = json.dumps(request, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         parts = (head, body) if companion is None else (head, body, companion)
@@ -1483,11 +1496,43 @@ def _script_child():
     _write_parts(sys.stdout.buffer, out_parts)
 
 
+def _input_pieces(body):
+    """An import's files without their base64 text, each with that text's length, and the texts as one body.
+
+    The in-process child reads a large source a piece at a time from it, and never holds the text."""
+    spans = [match.span(1) for match in re.finditer(rb'"data"\s*:\s*"([^"\\]*)"', body)]
+    edges = [0, *(at for span in spans for at in span), len(body)]
+    files = json.loads(b"".join(body[start:end] for start, end in zip(edges[::2], edges[1::2])))
+    if len(files) != len(spans):
+        raise ValueError("Each design file needs its data.")
+    for file, (start, end) in zip(files, spans):
+        del file["data"]
+        file["length"], file["size"] = end - start, (end - start) // 4 * 3 - body[max(start, end - 2):end].count(b"=")
+    return files, memoryview(body)[slice(*spans[0])] if len(spans) == 1 else b"".join(body[start:end] for start, end in spans)
+
+
+def _read_inputs(context, stream, files, timeout):
+    """Give the child's scripts an import's files (headless.js translateInput), decoded 1 MB of base64 at a time."""
+    for file in files:
+        left, size, at = file.pop("length"), file.pop("size"), 0
+        data, address = context.byte_array(size)
+        while left:
+            piece = stream.read(min(left, 1 << 20))
+            raw = binascii.a2b_base64(piece)
+            if not raw or at + len(raw) > size:
+                raise ValueError("The design file is damaged.")
+            c.memmove(address + at, raw, len(raw))
+            left, at = left - len(piece), at + len(raw)
+        context.run((json.dumps({"op": "translate_input", "args": {"file": file}}).encode("ascii"), data), "WaffleHeadless", timeout=timeout)
+        context.lib.JSValueUnprotect(context.context, data)
+
+
 def _translate_child():
     stream = sys.stdin.buffer
     header_size, body_size, companion_size = _frame_header(stream=stream)
     request = json.loads(stream.read(header_size))
     modules, timeout, memory = tuple(request.pop("modules")), request.pop("timeoutS"), request.pop("memory")
+    inputs = request.pop("inputs", None)
     _memory_guard(memory, task="translation", hint=request.pop("memoryHint", ""))
     success = False
     try:
@@ -1497,11 +1542,10 @@ def _translate_child():
         context = JavaScriptCore(lib, modules)
         try:
             header = json.dumps(request, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-            imports = request.get("args", {}).get("direction") == "import"
+            imports = inputs is not None
             if imports:
                 context.expose_gc()
-                # The files' text is let go before the import runs (headless.js translateInput).
-                context.run((b'{"op":"translate_input"}', stream.read(body_size)), "WaffleHeadless", timeout=timeout)
+                _read_inputs(context, stream, inputs, timeout)
                 context.evaluate("globalThis.gc?.()")
                 parts = (header,)
             else:
@@ -1522,9 +1566,8 @@ def _translate_child():
                     del data, raw
                 return
             if imports:
-                while out:
+                while out := _split(context.run((b'{"op":"translated_text"}',), "WaffleHeadless", timeout=timeout))[1]:
                     _write_parts(sys.stdout.buffer, (out.encode("utf-8", "surrogatepass"),))
-                    _, out = _split(context.run((b'{"op":"translated_text"}',), "WaffleHeadless", timeout=timeout))
                 return
             success = True
         finally:
