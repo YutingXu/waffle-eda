@@ -87,10 +87,16 @@ const A = Waffle, H = WaffleCommandsHeadless;
     pcb.items = at.map((x, k) => ({id: "v" + k, kind: "via", x, y: 0, diameter: 1, drill: .5, net: "", ...(k === 1 && {locked: true})}));
     return H.run(project, "distribute", {document_id: pcb.id, ids: pcb.items.map(i => i.id), axis: "x", ...args});
   };
-  run([0, 10, 12, 30]); assert.deepEqual(xs(), [0, 10, 20, 30]);
-  run([0, 10, 12, 30], {gap: 1}); assert.deepEqual(xs(), [8, 10, 12, 14]);
+  const says = ({skipped, kept, locked_moved}) => [skipped, kept, locked_moved], stayed = "locked objects stayed where they are";
+  let r = run([0, 10, 12, 30]); assert.deepEqual(xs(), [0, 10, 20, 30]); assert.deepEqual(says(r), [["v1"], [stayed], []]);
+  r = run([0, 10, 12, 30], {gap: 1}); assert.deepEqual(xs(), [8, 10, 12, 14]); assert.deepEqual(says(r), [["v1"], [stayed], []]);
+  // The given gap can't hold on both sides of what lies between two locked objects.
+  r = run([9, 0, 3], {gap: 1}); assert.deepEqual(xs(), [4, 0, 2]); assert.deepEqual(says(r), [["v1"], [stayed], []]);
+  pcb.items = [0, 3, 9].map((x, k) => ({id: "v" + k, kind: "via", x, y: 0, diameter: 1, drill: .5, net: "", ...(k !== 1 && {locked: true})}));
+  r = H.run(project, "distribute", {document_id: pcb.id, ids: ["v0", "v1", "v2"], axis: "x", gap: 1}); assert.deepEqual(xs(), [0, 4.5, 9]);
+  assert.deepEqual(says(r), [["v0", "v2"], [stayed, "objects between two locked ones share the room there evenly, not at the given gap"], []]);
   assert.throws(() => run([0, 3, 30]), /locked/); assert.deepEqual(xs(), [0, 3, 30]);
-  run([0, 3, 30], {include_locked: true}); assert.deepEqual(xs(), [0, 15, 30]);
+  r = run([0, 3, 30], {include_locked: true}); assert.deepEqual(xs(), [0, 15, 30]); assert.deepEqual(says(r), [undefined, undefined, ["v1"]]);
 }
 
 // Exact IDs win over a name on an earlier document.

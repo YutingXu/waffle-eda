@@ -152,7 +152,7 @@ COMMANDS = {
     "align": cmd("Align objects' bounding boxes left, right, top, bottom or on their centres.", "edit", ("smart-guides",),
                  dict(SEL, mode={"enum": ["left", "right", "top", "bottom", "hcenter", "vcenter"]}, primary=S(description="Align to this object instead of the selection bounds."),
                       include_locked=LOCKED), ["mode", needs(*TARGETS)], group="move and align"),
-    "distribute": cmd("Distribute objects with equal gaps (or a fixed gap) along x or y.", "edit", ("smart-guides",),
+    "distribute": cmd("Distribute objects with equal gaps (or a fixed gap) along x or y. Locked objects stay as fixed posts (listed as skipped): between two of them the others are spaced evenly, a gap counts outwards from them.", "edit", ("smart-guides",),
                       dict(SEL, axis={"enum": ["x", "y"]}, gap=MM(-1000), include_locked=LOCKED), ["axis", needs(*TARGETS)], group="move and align"),
     "align_to_grid": cmd("Move each object's origin onto the grid (default: the document grid).", "edit", ("smart-guides",),
                          dict(SEL, grid={"type": "number", "minimum": 0.001, "maximum": 100}, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),

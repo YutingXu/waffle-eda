@@ -40,6 +40,9 @@ plan=T.alignPlan(parts,defs,["a","b","c"],{h:"none",v:"none"});
 assert.equal(plan.moves.length,0);
 assert.equal(Math.round(T.currentGap(parts,defs,["a","b","c"],"x")*1e6)/1e6,4,"average gap between neighbours");
 parts.items[2].locked=true;assert.deepEqual(T.alignPlan(parts,defs,["a","b","c"],{h:"left"}).locked,["c"]);
+// Wires in the selection follow the parts, so the spacing doesn't count them.
+const wired={id:"s",kind:"schematic",grid:1,items:[...[0,20,40].map((x,k)=>({id:"t"+k,kind:"polygon",points:[[x,0],[x+4,0],[x+4,4]]})),{id:"w",kind:"wire",points:[[9,0],[11,0]]}]};
+assert.ok(Math.abs(T.currentGap(wired,defs,["t0","t1","t2","w"],"x")-16)<.5);
 // A step of the spacing counts from the locked objects, and only the gaps it can change.
 const posts={id:"p",kind:"pcb",grid:1,items:[0,4,10,30].map((x,k)=>({id:"v"+k,kind:"via",x,y:0,diameter:1,locked:k===1||k===2})) },all=posts.items.map(i=>i.id);
 assert.equal(+T.currentGap(posts,defs,all,"x").toFixed(6),11,"the gap between the two locked ones is left out");

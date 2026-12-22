@@ -147,8 +147,7 @@ globalThis.WaffleAltiumTools = (() => {
   // Average gap between neighbours along an axis (Increase / Decrease Spacing steps it by one grid). Those between two
   // locked objects are left out: a step can't change them (distribute).
   function currentGap(doc, defs, ids, axis) {
-    const G = globalThis.WaffleGuides, a = axis === "y" ? 1 : 0, found = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean)
-      .map(i => ({box:G.itemBox(i, defs, doc.kind), locked:A().locks.is(i)})).filter(x => x.box);
+    const G = globalThis.WaffleGuides, a = axis === "y" ? 1 : 0, found = G.selection(doc, defs, ids);
     if (found.length < 2) return null;
     found.sort(({box:p}, {box:q}) => p[a] + p[a + 2] - q[a] - q[a + 2]);
     const from = found.findIndex(x => x.locked), to = found.findLastIndex(x => x.locked), gaps = found.slice(1).map((x, k) => x.box[a] - found[k].box[a + 2]);

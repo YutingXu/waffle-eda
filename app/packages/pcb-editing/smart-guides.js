@@ -392,7 +392,7 @@ globalThis.WaffleGuides = (() => {
    * (horizontally) or "y"; the first and last objects stay. opts.gap fixes the gap instead, and only the first stays.
    * Locked objects are posts that stay too (opts.locked: they move like the others). The room between two posts is
    * given, so the objects there share it evenly, with opts.gap as well: that gap could hold beside one of the two only.
-   * Outside the posts opts.gap is counted from the nearest one outwards.
+   * Outside the posts opts.gap is counted from the nearest one outwards. plan.posts: their ids; plan.shared: opts.gap was not used everywhere.
    */
   function distribute(doc, defs, ids, axis, opts = {}) {
     const sel = selection(doc, defs, ids), a = axis === "y" ? 1 : 0;
@@ -411,6 +411,7 @@ globalThis.WaffleGuides = (() => {
     }
     const steps = new Map(sel.map((s, k) => [s, at[k] - s.box[a]])), done = plan(doc, sel, s => a ? [0, steps.get(s)] : [steps.get(s), 0]);
     // With nothing left to move, locked names those that would have to.
+    if (held.length) Object.assign(done, {posts: held.flatMap(k => sel[k].ids), shared: opts.gap != null && posts.some((k, i) => i && k - posts[i - 1] > 1)});
     return done.moves.length || !held.length ? done : {...done, locked: distribute(doc, defs, ids, axis, {...opts, locked: true}).locked};
   }
   /** alignToGrid(doc, defs, ids, grid?) -> plan moving each object's origin onto the grid. */
@@ -529,5 +530,5 @@ globalThis.WaffleGuides = (() => {
       ? distribute(doc(), defs(), ids, action === "distribute-h" ? "x" : "y") : align(doc(), defs(), ids, action.slice(6)));
   }
 
-  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, unlockedPlan, outcome, command, itemBox, style: STYLE};
+  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, unlockedPlan, outcome, command, itemBox, selection, style: STYLE};
 })();

@@ -227,6 +227,12 @@ globalThis.WaffleView3DEdit = (() => {
     return null;
   }
 
+  // Whether setting the standoff to z (applyLocalZDelta, absolute) would leave the part as it is.
+  function standsAt(part, def, z) {
+    const m3 = resolvedModel3d(part, def), bodies = part.bodies3d?.length ? part.bodies3d : def?.footprint?.bodies3d || [];
+    return (m3 ? [m3.offset?.[2]] : bodies.map(b => b.type === "step" ? b.dz : b.minZ)).every(at => nm(+at || 0) === z);
+  }
+
   function applyLocalZDelta(doc, part, defs, dzWorld, opts = {}) {
     const def = defs.get(part.def);
     const side = part.layer === "Bottom" ? "Bottom" : "Top";
@@ -277,6 +283,9 @@ globalThis.WaffleView3DEdit = (() => {
     if (free.refusal) return {ok: false, changed: [], message: free.refusal};
     if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
       return {ok: false, updated: 0, changed: [], message: NO_STANDOFF};
+    }
+    if (opts.absolute !== false && parts.every(p => standsAt(p, defs.get(p.def), nm(+standoffZ || 0)))) {
+      return {ok: false, updated: 0, changed: [], message: "The standoff is already set to that."};
     }
     let done;
     const ok = runEdit(ctx, () => { done = applyStandoff(doc, defs, parts.map(p => p.id), +standoffZ || 0, opts.absolute !== false); },
@@ -1016,7 +1025,7 @@ globalThis.WaffleView3DEdit = (() => {
       let done;
       const ok = !!runEdit(ctx, () => { done = change(); }, label, () => [{doc, ...done}]);
       if (ok) ctx.info?.(label);
-      return {ok};
+      return {ok, still: true}; // No drag began, so none ends.
     }
     const from = [part.x, part.y];
     ctx.drag.begin(part, from, hooks);
@@ -1339,7 +1348,8 @@ globalThis.WaffleView3DEdit = (() => {
         ctx.activate?.();
         const hit = viewer.pickAt(p[0], p[1], false), id = hit.inst?.kind === "component" && hit.inst.id;
         if (!id) return false; // Off the components a drag orbits.
-        let ids = selectedIds();
+        const before = selectedIds();
+        let ids = before;
         if (!ids.includes(id)) {
           const press = ctx.pick(id);
           if (!press.length) return false;
@@ -1349,7 +1359,7 @@ globalThis.WaffleView3DEdit = (() => {
         const item = docOf(ctx).items.find(i => i.id === id), start = hit.point;
         if (!item) return false;
         ctx.drag.begin(item, boardPoint(start), hold(ids, {
-          pointerId: e.pointerId, startScreen: p.slice(), startPoint: start.slice(),
+          before, pointerId: e.pointerId, startScreen: p.slice(), startPoint: start.slice(),
           plane: dragPlaneFor(start, zAxisLock), vertical: zAxisLock
         }));
         if (G.WafflePointerDrag?.follow) {
@@ -1447,8 +1457,13 @@ globalThis.WaffleView3DEdit = (() => {
       handleSnapClick(p[0], p[1]);
       return true;
     }
-    // Ends the drag this pointer still holds. One already dropped, that waits for the router, stands.
-    function letGo(pointerId) { if (dragState?.pointerId === pointerId) cancelDrag(); }
+    // Ends the drag this pointer still holds, as if it had never pressed. One already dropped, that waits for the router, stands.
+    function letGo(pointerId) {
+      if (dragState?.pointerId !== pointerId) return;
+      const {before} = dragState;
+      cancelDrag();
+      viewer.select?.(before);
+    }
 
     function updateSnapHover(x, y) {
       const scene = viewer.scene?.();
@@ -1512,7 +1527,7 @@ globalThis.WaffleView3DEdit = (() => {
       viewer.select?.([item.id]);
       const hooks = hold([item.id], {pointerId: null, startPoint: [item.x, -item.y, scene.thickness], lifted: true});
       const applied = applyFaceSnap(ctx, plan, hooks);
-      if (!applied.ok) dragState = null;
+      if (!applied.ok || applied.still) dragState = null;
       if (applied.message) ctx.info?.(applied.message);
       viewer.refresh?.();
       // Reset to step 1 so user can snap another face or press Esc to finish.
