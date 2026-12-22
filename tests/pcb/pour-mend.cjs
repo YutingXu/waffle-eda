@@ -376,6 +376,30 @@ assert.equal(how("lower").mended,true);
   }
   assert.ok(mended>30,"random moves were mended: "+mended);
 }
+// A refill lets go of the preparations it cannot build on before its first pour starts, not one by one
+// as their pours get their turn (dropUnusable); the others stay for theirs.
+{
+  refill("before the settings change",null);
+  const boxes=[];
+  const changed=["upper","under","obstacle"];
+  for(const id of changed)boxes.push(I.itemBox(find(id),defs));
+  for(const id of ["upper","under"])find(id).arcApproximation=(+find(id).arcApproximation||.0125)+.001;
+  move("obstacle",.1,.1)();
+  for(const id of changed)boxes.push(I.itemBox(find(id),defs));
+  job(changed,boxes);
+  const g=I.liveWorkerSteps(doc,defs,{project,known:new Set(),failed:{},area,mirrorSignatures:new WeakMap()});
+  let x=g.next();
+  while(!x.done&&!x.value?.task)x=g.next();
+  assert.ok(!x.done,"the first pour asks for its solve");
+  assert.ok(!area.sessions.has("upper"),"the first pour is under way");
+  assert.ok(area.sessions.get("under").prepared===null,"a later pour whose setting changed holds its old preparation no longer");
+  assert.ok(area.sessions.get("lower").prepared&&area.sessions.get("far").prepared,"the others hold theirs");
+  while(!x.done)x=x.value?.task?g.next(I.core.solve(x.value.task)):g.next();
+  assert.deepEqual(x.value.failed,[]);
+  const exact=P.repourAll(doc,defs,{project,reuse:false}).regions;
+  assert.equal(JSON.stringify(x.value.drawing.pours),JSON.stringify(exact),"the refill equals a full repour");
+  assert.ok(x.value.stats.polygons.lower.preparedItems.mended,"and mended what it kept");
+}
 assert.ok(followed>50&&listedPlaces>50,"mended tasks listed their changed places: "+followed+" tasks, "+listedPlaces+" places");
 assert.ok(keptShapes>1000&&hashedOnce>50,"kept shapes were checked: "+keptShapes+", mended pours whose hashing was: "+hashedOnce);
 console.log("pour-mend: "+steps+" jobs, every refilled pour equals a full repour");

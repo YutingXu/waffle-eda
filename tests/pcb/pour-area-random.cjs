@@ -224,6 +224,16 @@ function workerRefill(ed, doc, mirror, area, mirrorSignatures, resend, hold) {
 const prepared = {mended: 0, stands: 0, full: 0};
 // Sessions the bound dropped (run's bound option).
 const bounded = {dropped: 0};
+// What the bound kept of a run's sessions: they fit it, or one is left, and the last refill's largest is
+// among them.
+function checkBound(before, kept, bound, refilled) {
+  const bytes = before.map(([, s]) => s.bytes), last = new Set(refilled);
+  assert.ok(bytes.every(n => Number.isFinite(n) && n >= 0), "every session has its size");
+  const total = [...kept.values()].reduce((sum, s) => sum + s.bytes, 0);
+  assert.ok(total <= bound || kept.size === 1, "the kept sessions fit the bound");
+  const refilledSizes = before.filter(([id]) => last.has(id)).map(([, s]) => s.bytes);
+  if (refilledSizes.length) assert.ok([...kept].some(([id, s]) => last.has(id) && s.bytes === Math.max(...refilledSizes)), "the largest session of the last refill is kept");
+}
 function holder() {
   const table = I.scopeTable();
   const hold = {log: null, unlisted: false};
@@ -295,11 +305,12 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
     if (worker) {
       const w = keeper ? workerRefill(ed, doc, keeper.of(doc, area.changedItems), area, mirrorSignatures, null, keeper.hold) :
         workerRefill(ed, doc, mirrorOf(doc, area.changedItems), area, mirrorSignatures, resend ? () => mirrorOf(doc, null) : null);
-      // The worker bounds its sessions after every refill (live-pour-worker.js SESSION_SHAPES).
+      // The worker bounds its sessions after every refill (live-pour-worker.js SESSION_BYTES).
       if (bound != null) {
-        const before = area.sessions.size;
-        I.boundSessions(area.sessions, bound);
-        bounded.dropped += before - area.sessions.size;
+        const before = [...area.sessions], refilled = Object.keys(w.polygons);
+        I.boundSessions(area.sessions, bound, refilled);
+        checkBound(before, area.sessions, bound, refilled);
+        bounded.dropped += before.length - area.sessions.size;
       }
       if (keeper) for (const s of Object.values(w.polygons)) { const p = s?.preparedItems; if (p) { prepared[p.mended ? "mended" : p.stands ? "stands" : "full"]++; if (p.full) prepared[p.full] = (prepared[p.full] || 0) + 1; } }
       inc = {failed: w.failed, stats: {polygons: w.polygons}};
@@ -399,9 +410,26 @@ test("the worker's jobs on a mirror kept as the worker keeps it (rows replaced i
   assert.ok(prepared.mended - before.mended > 10 && prepared.stands - before.stands > 10 && prepared.full - before.full > 5,
     "the worker's jobs mended and kept preparations, and prepared in full where they could not: " + JSON.stringify(prepared));
 }, "kept");
-test("the worker's sessions bounded to a few pours' shapes (live-pour-worker.js SESSION_SHAPES): stored copper equals a full repour", () => {
+test("which sessions the bound drops: the last refill's stay first, the largest of them first, then the newest of the others", () => {
+  const kept = (sizes, bytes, refilled) => {
+    const sessions = new Map(Object.entries(sizes).map(([id, n]) => [id, {bytes: n}]));
+    I.boundSessions(sessions, bytes, refilled);
+    return [...sessions.keys()].join("");
+  };
+  // Oldest to newest, as the map keeps them; "c", "d" and "e" are the last refill's.
+  const sizes = {a: 10, b: 20, c: 50, d: 5, e: 30};
+  assert.equal(kept(sizes, 115, ["c", "d", "e"]), "abcde", "everything fits");
+  assert.equal(kept(sizes, 105, ["c", "d", "e"]), "bcde", "the oldest is dropped");
+  assert.equal(kept(sizes, 95, ["c", "d", "e"]), "acde", "a smaller one stays where the one before it does not fit");
+  assert.equal(kept(sizes, 80, ["c", "d", "e"]), "ce", "the last refill's largest take the room, whatever their order");
+  assert.equal(kept(sizes, 55, ["c", "d", "e"]), "cd", "then its smaller ones");
+  assert.equal(kept(sizes, 1, ["c", "d", "e"]), "c", "the first stays however large it is");
+  assert.equal(kept(sizes, 35, []), "de", "a refill of no pour keeps the newest");
+  assert.equal(kept({}, 10, ["a"]), "", "no session");
+});
+test("the worker's sessions bounded to a few pours' (live-pour-worker.js SESSION_BYTES): stored copper equals a full repour", () => {
   const before = bounded.dropped;
-  for (const seed of [161, ...(quick ? [] : [162]), ...more(1700)]) run("board 40, bounded sessions", bench(40), {seed, steps: quick ? 10 : 20, worker: true, kept: true, bound: 600});
+  for (const seed of [161, ...(quick ? [] : [162]), ...more(1700)]) run("board 40, bounded sessions", bench(40), {seed, steps: quick ? 10 : 20, worker: true, kept: true, bound: 600000});
   for (const seed of [171, ...more(1800)]) run("via grid, bounded sessions", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, bound: 0});
   console.log("  sessions dropped: " + (bounded.dropped - before));
   assert.ok(bounded.dropped - before > 10, "the bound dropped sessions");

@@ -8071,14 +8071,44 @@ globalThis.WafflePolygonPour=(()=>{
     const L=session?.last;
     return L&&sameIslandSettings(L.job.P,P)&&earlier.length===L.earlier.length&&earlier.every((r,k)=>r===L.earlier[k])&&L.solved.islands.every(isl=>areaFinished.has(isl))?L:null;
   }
-  // The area sessions a live refill keeps (live-pour-worker.js): those of the pours refilled most
-  // recently, newest first, while their input shapes (session.cost) add up to at most `shapes`, and
-  // always the newest. A dropped pour prepares and solves in full at its next refill, as a pour
-  // refilled for the first time does. Map order is refill order: pourSteps deletes a pour's session
-  // before it refills the pour and sets it again after.
-  function boundSessions(sessions,shapes){
-    let total=0,newest=true;
-    for(const [id,s] of [...sessions].reverse()){total+=s?.cost||0;if(total>shapes&&!newest)sessions.delete(id);newest=false;}
+  // What a kept session holds, in bytes of heap and buffers: about 500 for each shape of its
+  // preparation and of the inputs a solution is kept with, 20 for each number of the finished
+  // copper's rings and 25 for each row the preparation read (fitted to the sessions of the boards
+  // tests/pcb/pour-area-random.cjs makes). An estimate: a session's parts share arrays, and following
+  // them all after every refill would be slow. Shapes alone miss most of what a pour with few shapes
+  // and much copper holds.
+  function sessionBytes(session,shapes){
+    let words=0;
+    for(const isl of session.last.solved.islands){words+=isl.ring.length;for(const h of isl.holes)words+=h.ring.length;}
+    const inputs=a=>a?.inputs?.records.length||0;
+    return 500*(shapes+inputs(session.stage1)+inputs(session.stage2))+20*words+25*(session.prepared?.sources.size||0);
+  }
+  // The area sessions a live refill keeps (live-pour-worker.js), up to `bytes` in all: first those of
+  // the pours it refilled (`refilled`, their ids), the largest first, then the others from the newest
+  // back; one that does not fit is dropped and a smaller one after it may stay. The first always
+  // stays. The next edit is mostly beside the last and refills the same pours: where they do not all
+  // fit, dropping the oldest would drop each of them just before its turn, and the largest take
+  // longest to prepare again. A dropped pour prepares and solves in full at its next refill, as a
+  // pour refilled for the first time does. Map order is refill order: pourSteps deletes a pour's
+  // session before it refills the pour and sets it again after.
+  function boundSessions(sessions,bytes,refilled){
+    const newest=[...sessions].reverse(),last=new Set(refilled);
+    let total=0;
+    for(const [id,s] of [...newest.filter(([id])=>last.has(id)).sort((a,b)=>b[1].bytes-a[1].bytes),...newest.filter(([id])=>!last.has(id))]){
+      if(total&&total+s.bytes>bytes)sessions.delete(id);else total+=s.bytes;
+    }
+  }
+  // The preparations a refill of the pours `ids` cannot build on, the rules or the pour's own settings
+  // having changed since: let go before the first pour starts. Each would otherwise stay until its
+  // pour's turn, and a change to every pour makes the new ones beside all the old.
+  function dropUnusable(doc,defs,ids,options){
+    const sessions=options.area?.sessions;
+    if(!sessions?.size)return;
+    const wanted=new Set(ids),rules=areaRulesText(doc,options,defs);
+    for(const p of polygons(doc)){
+      const s=wanted.has(p.id)?sessions.get(p.id):null;
+      if(s?.prepared&&(s.prepared.rules!==rules||s.prepared.key!==areaPreparationKey(doc,settings(p),options)))s.prepared=null;
+    }
   }
   // While the board holds every region it was finished into (L.regions), those are its copper as
   // they are: no island is looked at.
@@ -8226,7 +8256,9 @@ globalThis.WafflePolygonPour=(()=>{
       // last: what the pour was finished from, for a refill in which nothing it reads changed (standingPour).
       const J2=s2.job,last={earlier,solved,stage2:!!s2.task,regions:regions.slice(),arcs:J2.stats.arcs,
         job:{P:J2.P,layer:J2.layer,net:J2.net,S:J2.S,ox:J2.ox,oy:J2.oy,links:J2.links,areaExact:true,nShapes:job.nShapes}};
-      area.sessions.set(p.id,{stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0,final,last});
+      const session={stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0,final,last};
+      session.bytes=sessionBytes(session,session.cost);
+      area.sessions.set(p.id,session);
     }
     if(rc){
       if(solvedHere)REUSE.stats.solved++;
@@ -10019,6 +10051,7 @@ globalThis.WafflePolygonPour=(()=>{
     let all=staleFromSignatures(doc,sigs);
     const ids=runnableStale(doc,defs,options,all,sigs,failed,eligible);
     if(!ids.length)return {ids,all,next:[]};
+    dropUnusable(doc,defs,ids,options);
 
     // The board's own signature reads no pour: with solve workers it is hashed while every pour
     // waits on its solve (repourParallel's options.idle), and what is left of it after the last one.
