@@ -414,6 +414,36 @@ test("a layer's copper index makes again only the poured regions a refill replac
   const fill = index("Inner 2");
   assert.ok(fill.at(7, 7) >= 0 && fill.net(fill.at(7, 7)) === "GND" && fill.at(12, 7) < 0, "the drawn fill");
 });
+test("a layer's drawn copper keeps its index while its rings are the same, and reads as an even-odd count at any size", () => {
+  // Inner 2: a strip of 70,000 vertices within one row of the grid (its counts need more than two bytes), and a
+  // fill of another net over its left end; a small pour, away from both, is refilled.
+  const strip = [[0, 0]], T = 35000; for (let i = 0; i < T; i++) strip.push([i / 700, .1 + (i % 2) * .05]); for (let i = T; i > 0; i--) strip.push([i / 700, -.05 * (i % 2)]);
+  const p = plainBoard([{id: "f1", kind: "graphic", fill: true, net: "GND", layer: "Inner 2", points: strip}, {id: "f2", kind: "graphic", fill: true, net: "P3V3", layer: "Inner 2", points: rect(-1, -1, 9, 9)},
+    {id: "s2", kind: "polygon", net: "GND", layer: "Inner 2", removeDeadCopper: false, points: rect(54, 30, 59, 39)}]), doc = p.documents[0];
+  PP.apply(doc, defs, {project: p});
+  const copper = new Map(), index = () => drain(SI.contextSteps(doc, defs, {project: p, copper, trust: new Set()})).layer("Inner 2"), r = rng(5);
+  const reads = (c, note) => {
+    const fills = doc.items.filter(i => i.fill && i.layer === "Inner 2");
+    const odd = (q, x, y) => { let c = 0; for (let i = 0, n = q.length; i < n; i++) { const [x1, y1] = q[i], [x2, y2] = q[(i + 1) % n]; if ((y1 > y) !== (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1)) c++; } return c & 1; };
+    const crossings = (ax, ay, bx, by) => { let c = 0; for (const {points: q} of fills) for (let i = 0, n = q.length; i < n; i++) { const [x1, y1] = q[i], [x2, y2] = q[(i + 1) % n], s1 = (bx - ax) * (y1 - ay) - (by - ay) * (x1 - ax), s2 = (bx - ax) * (y2 - ay) - (by - ay) * (x2 - ax),
+      s3 = (x2 - x1) * (ay - y1) - (y2 - y1) * (ax - x1), s4 = (x2 - x1) * (by - y1) - (y2 - y1) * (bx - x1); if (s1 * s2 < 0 && s3 * s4 < 0) c++; } return c; };
+    for (let k = 0; k < 120; k++) {
+      const x = r() * 54 - 2, y = k % 3 ? r() * .3 - .1 : r() * 12 - 2, bx = x + r() * 3 - 1.5, by = y + r() - .5, on = fills.findIndex(f => odd(f.points, x, y));
+      assert.equal(c.net(c.at(x, y)), on < 0 ? null : fills[on].net, note + ": at " + x + ", " + y);
+      assert.equal(c.cuts(x, y, bx, by, []).length, crossings(x, y, bx, by), note + ": cuts " + [x, y, bx, by]);
+    }
+  };
+  const first = index(); reads(first, "as drawn");
+  const f2 = doc.items.find(i => i.id === "f2");
+  doc.items.find(i => i.id === "s2").points = rect(54, 32, 59, 39); f2.points = f2.points.map(q => [...q]);
+  PP.apply(doc, defs, {project: p, only: PP.inspectCopper(doc, defs, {project: p}).stale.slice(), derived: true});
+  const refilled = index();
+  assert.notEqual(refilled, first, "a refill makes the layer's index again");
+  assert.equal(refilled.drawn, first.drawn, "the same rings, in new arrays: kept");
+  f2.points = f2.points.map(([x, y]) => [x, y + .02]);
+  const moved = index(); assert.notEqual(moved.drawn, first.drawn, "a moved ring: made again"); reads(moved, "moved");
+  f2.net = "P5V"; const named = index(); assert.notEqual(named.drawn, moved.drawn, "another net: made again"); reads(named, "renamed");
+});
 // ---------------------------------------------------------------- rigid-flex
 // A flex region whose substack has its own copper list: a flex piece takes its reference from the net's whole
 // run on the layer as the substack reads it. CLK1 has two Top tracks in the flex region, A and C (and B in the

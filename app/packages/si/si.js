@@ -165,9 +165,9 @@ globalThis.WaffleSI = (() => {
   // has an index of its own (ringIndexSteps), so that a refill makes again only those of the regions it
   // replaced (extra.last: the layer's last index, its parts by region); the drawn copper (fills, polygons
   // not poured, a Plane layer's outline and cutouts) has one, kept while its rings are the same (sameDrawn).
-  // at(x, y): the first region in the
-  // layer's order that covers the point (the poured regions, then the drawn ones), or -1 (void); cuts:
-  // where a segment crosses a copper edge. pours and fills are the layer's lists from copperSources.
+  // at(x, y): the first region in the layer's order that covers the point (the poured regions, then the drawn
+  // ones), or -1 (void); cuts: where a segment crosses a copper edge. pours and fills are the layer's lists
+  // from copperSources.
   function* copperIndexSteps(key, type, pours, fills, outline, notes, extra) {
     const St = S(), regs = [], Pours = globalThis.WafflePCBPours, last = extra?.last || null, parts = [], made = new Map();
     pours = pours || []; fills = fills || [];
