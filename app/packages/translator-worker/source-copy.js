@@ -71,7 +71,8 @@ globalThis.WaffleSourceCopy = (() => {
     return result;
   }
 
-  function sameProofs(rows, retained, owners) {
+  // A fresh conversion's row matches the retained one, or the import's grid gives it back (it kept no row).
+  function sameProofs(rows, retained, owners, grid) {
     const M = globalThis.WaffleFormat2Model;
     const key = row => JSON.stringify([row.owner,row.id,row.recordKind,row.property]);
     const proofs = new Map();
@@ -83,6 +84,7 @@ globalThis.WaffleSourceCopy = (() => {
     return rows.every(row=>{
       if (!owners.has(row.owner)) return true;
       const proof = proofs.get(key(row));
+      if (proof === undefined && grid && M.gridReproduces(grid,row)) return true;
       return !!M.restoreResidual({...row,value:row.nativeValue},proof) &&
         BigInt(row.numerator)*BigInt(proof.denominator) === BigInt(proof.numerator)*BigInt(row.denominator);
     });
@@ -168,7 +170,7 @@ globalThis.WaffleSourceCopy = (() => {
     const scope = group.precision;
     const hasResiduals = native.residuals.some(row=>owners.has(row.owner));
     if (hasResiduals && scope && (scope.version !== 1 || !scope.scopeId ||
-        !scope.documents?.includes(target.id) || !sameProofs(native.residuals,scope.rows,owners)))
+        !scope.documents?.includes(target.id) || !sameProofs(native.residuals,scope.rows,owners,group.exactGrid)))
       throw Error("The retained precision does not match the selected Altium source. No copy was written.");
     const {project, members} = M.manifest(native.manifest);
     const files = new Map(native.files.map(row=>[row.path,row.file]));

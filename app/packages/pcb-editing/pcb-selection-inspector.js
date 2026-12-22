@@ -244,8 +244,6 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const s = info.kinds.size > 1 && !allKeepout ? section : globalThis.WaffleNavHost.ui.section(panel, (allKeepout ? "Keep-outs" : kindLabel(info.kind)) + " · " + info.items.length);
       const apply = (key, value, values) => setField(ctx, info.items, key, value, {doc: d, values});
       const commit = (key, value) => {
-        // Side and rotation move placed parts: locked parts refuse edits in place.
-        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate")) { ctx.inspect(); return; }
         const chk = ruleCheck(ctx.doc(), ctx.project(), ids, key, value);
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };

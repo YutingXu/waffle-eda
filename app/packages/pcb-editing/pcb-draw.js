@@ -388,7 +388,7 @@ globalThis.WafflePCBDraw = (() => {
     if (dim.circle && dim.circle.id != null) add("=" + dim.circle.id);
   }
   function syncDimension(d, byId) {
-    const dim = d.dimension, a = dim.anchor;
+    const was = d.locked && {...d, dimension: {...d.dimension}}, dim = d.dimension, a = dim.anchor;
     let n = 0;
     if (Array.isArray(a) && a.length === d.points.length) {
       const deltas = d.points.map((p, k) => [p[0] - a[k][0], p[1] - a[k][1]]);
@@ -398,6 +398,7 @@ globalThis.WafflePCBDraw = (() => {
     const pts = resolveDimension(d, byId);
     if (pts) { d.points = pts; n++; }
     dim.anchor = d.points.map(p => p.slice());
+    if (was) A().locks.settled([{before: was, after: d}]);
     return n;
   }
   // The dimensions the edits since the last sync can have moved, or null when the summary cannot say.

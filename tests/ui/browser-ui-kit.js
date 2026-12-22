@@ -1522,7 +1522,7 @@ async function toolEdges(browser, touch) {
       const quiet = label => K.button(label, {variant:"quiet", size:"sm"});
       const bar = K.toolbar([quiet("Options"), "->", quiet("Clear")], {label:"Find"}), body = K.el("div");
       body.append(bar, K.propRow("Find", K.field({value:"R1", label:"Find"})));
-      const handle = T.open({id:"edge-probe", title:"Find and replace", defaultSize:{w:560, h:320}, rememberPosition:false,
+      const handle = T.open({id:"edge-probe", isCurrent:() => true, title:"Find and replace", defaultSize:{w:560, h:320}, rememberPosition:false,
         build:() => ({content:body, footer:K.button("Find all", {variant:"primary"})})});
       const measure = async () => {
         await wait(400);

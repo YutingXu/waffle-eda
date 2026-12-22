@@ -317,8 +317,8 @@ globalThis.WaffleImportExport = (() => {
     const result = await writer(format,snapshot(project),options);
     signal?.throwIfAborted();
     // Exact values the project lacks for these documents (left out at import, or in a record it could not read): the report says so.
-    const R = G.WaffleImportReports, documents = new Set(documentId ? [documentId] : project.documents.map(d => d.id));
-    const lacking = G.WaffleImportSidecars?.exportNotes(R?.retained() || [],R?.unreadable() || [],documents) || [];
+    const documents = new Set(documentId ? [documentId] : project.documents.map(d => d.id));
+    const lacking = Array.isArray(provenance) && G.WaffleImportSidecars ? G.WaffleImportSidecars.exportNotes(provenance,documents) : [];
     if (lacking.length && Array.isArray(result?.report?.kinds)) result.report.kinds.push({kind:"Exact source values",approximated:lacking.length,
       references:lacking.map(reason => ({status:"approximated",reason}))});
     if (result?.report?.direction !== "export" || result.report.translator !== format || !Array.isArray(result.report.kinds) || (!result.details?.binding && !result.files?.length))

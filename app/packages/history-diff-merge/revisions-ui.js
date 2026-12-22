@@ -88,7 +88,7 @@ globalThis.WaffleRevisionsUI = (() => {
     const edit = (fn, label, touched) => {
       if (!current()) return;
       let out;
-      RV().allow(() => { const run = () => { out = fn(live()); }; if (host?.edit) host.edit(run, label, touched); else if (typeof ctx?.edit === "function") ctx.edit(run, undefined, touched); else run(); });
+      G.WaffleRevisionRecord.allow(() => { const run = () => { out = fn(live()); }; if (host?.edit) host.edit(run, label, touched); else if (typeof ctx?.edit === "function") ctx.edit(run, undefined, touched); else run(); }, live());
       sync(true);
       return out;
     };
@@ -144,7 +144,7 @@ globalThis.WaffleRevisionsUI = (() => {
   }
   function paintBanner(p) {
     const R = RV(), w = R.working(p);
-    if (!R.locked(p)) { banner?.remove(); banner = null; return; }
+    if (!G.WaffleRevisionRecord.locked(p)) { banner?.remove(); banner = null; return; }
     if (!banner) {
       // A floating library notice over the canvas (shell/ui/components.css): dot, text, actions.
       banner = el("div", null, "ui-notice revision-banner", {role: "status", "data-floating": "", "data-tone": "success"});
@@ -600,7 +600,7 @@ globalThis.WaffleRevisionsUI = (() => {
   }
   function release(ctx = {}) {
     const R = RV(), c = ctxOf(ctx), p = c.live(), w = R.working(p);
-    if (R.locked(p)) { c.info(R.message(p)); return open(ctx); }
+    if (G.WaffleRevisionRecord.locked(p)) { c.info(R.message(p)); return open(ctx); }
     return open(ctx, {view: w ? "release" : "overview"});
   }
   // A small list dialog: choose a frozen revision (and, to start a new revision, the working design).
