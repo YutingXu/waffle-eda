@@ -2734,6 +2734,7 @@ class Automation:
             raise ToolError("Import cancelled before the destination was published.", "cancelled")
 
     def save_import_folder(self, folder, head, provenance, data, files, destination_name=None):
+        from board_runner import ToolLimit
         from project_archive import install
         modules = ("folder-project-mcp", "format-2-models", "translator-provenance", "revision-store")
         if b'"pourSignatures":' in data or b'"sourceFill":true' in data:
@@ -2743,9 +2744,24 @@ class Automation:
         timeout, memory = self.limits("folder_project")  # Over all the steps together, for time and memory.
         memory.steps, deadline = True, time.monotonic() + timeout
 
+        def late():
+            return ToolLimit("The operation exceeded its time limit of %g s and was stopped." % timeout)
+
         def step(args, body=None):
-            self.check_import_cancellation()
-            return runner.headless("folder_project", args, body, modules, timeout=max(1, math.ceil(deadline - time.monotonic())), memory=memory)
+            try:
+                self.check_import_cancellation()
+                if (left := deadline - time.monotonic()) <= 0:
+                    raise late()
+            except (ToolError, ToolLimit):  # Given up between two steps: the engine still holds the project.
+                if args["action"] == "initial_next":
+                    runner.headless("folder_project", {"action": "initial_stop"}, modules=modules, timeout=5)
+                raise
+            try:
+                return runner.headless("folder_project", args, body, modules, timeout=left, memory=memory)
+            except ToolLimit:
+                if time.monotonic() < deadline:
+                    raise
+                raise late() from None
         converted, _ = step({"action": "initial", "report": head["report"], "provenance": provenance, "sources": [
             {"name": file["name"], "path": file["path"], "sha256": _hash(raw), "byteLength": len(raw)}
             for file, raw in zip(files, originals)]}, data)

@@ -1,0 +1,3 @@
+{"kind":"importBindings","formatVersion":"2.0","id":"compat"}
+{"kind":"input","id":"input-000000","byteLength":21,"metadata":{},"name":"Board.PcbDoc","sha256":"146f8c225d918004b55f59274814c17856f02219f2440c2f1f1c8ac13e7d26fe"}
+{"kind":"projection","id":"projection","documents":["board"],"names":["Board.PcbDoc"],"provenance":{"exactValues":"x1:4:f433cd1bf5e60941:fzIAAnQxAAABAAAFYm9hcmQAAAEAAAV0cmFjawEABAAAAWwAAAZwb2ludHMCAmQBAwEEBAEBAQAABXdpZHRoAQAbWNgdnJnJPwAAAnAxAQAAAQAABHBhcnQBAAIAAAFjAAAFYW5nbGUBAGPicbo1PyhAAA==","version":1},"report":{"kinds":[],"translator":"altium"}}

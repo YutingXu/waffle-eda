@@ -224,15 +224,23 @@ globalThis.WaffleMCPFolder = (() => {
   // originals stay with the host, which sends their digests and stores each at the path the last answer names.
   const PIECE = 6 << 20;
   function initial({report, provenance, sources}, body) {
+    writing = undefined;
     writing = write(JSON.parse(body), report, provenance, sources);
-    return writing.next().value;
+    return writeStep();
   }
+  // The project is let go with its last step, a step that throws, or a host that gives up (initial_stop).
+  function writeStep() {
+    const steps = writing;
+    writing = undefined;
+    const {value, done} = steps.next();
+    if (!done) writing = steps;
+    return value;
+  }
+  function initialStop() { writing = undefined; return [{}]; }
   function initialNext() {
     if (!writing) throw Error("Start the new project before taking its next step.");
     globalThis.gc?.(); // Between steps little is live. The system helper and the Node worker expose it.
-    const {value, done} = writing.next();
-    if (done) writing = undefined;
-    return value;
+    return writeStep();
   }
   function *write(project, report, provenance, sources) {
     const I = globalThis.WaffleImportSidecars, G = globalThis.WaffleFormat2Models;
@@ -303,7 +311,7 @@ globalThis.WaffleMCPFolder = (() => {
     return [{missing: path}];
   }
   const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
-    read_rules: readRules, export_provenance: exportProvenance, initial, initial_next:initialNext, template};
+    read_rules: readRules, export_provenance: exportProvenance, initial, initial_next:initialNext, initial_stop:initialStop, template};
   function run(args, body) {
     const action = actions[args.action];
     if (!action) throw Error("Unknown native folder reader operation.");

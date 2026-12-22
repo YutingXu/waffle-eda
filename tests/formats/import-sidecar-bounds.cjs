@@ -13,7 +13,7 @@ globalThis.WaffleImportReports = {retainedForSession:session => installed.find(i
 require(require("../support/app-source-paths.cjs").appFile("project-archive-ui.js"));
 require("../../mcp/folder-project.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars, Z = WaffleProjectArchive, U = WaffleProjectArchiveUI;
-const {nativeSave} = require("../support/native-save.cjs");
+const {nativeSave} = require("../support/native-save.cjs"), {exactRows} = require("../support/exact-values.cjs");
 const H = WaffleMCPFolder, B = WaffleBase64, enc = new TextEncoder(), MAX_CELLS = 4000000;
 
 const original = enc.encode("original source bytes"), sha256 = F.sha256(original);
@@ -64,6 +64,15 @@ assert.equal(S.probe(withBlock(block), kept1200.refs[0]), null);
 const large = S.probe(withBlock(past), kept1200.refs[0]), broken = S.probe(withBlock(block.slice(0, -4)), kept1200.refs[0]);
 assert.deepEqual([large.limit, large.reason], [true, "exact source values of more than 64 MiB"]);
 assert.deepEqual([broken.limit, broken.reason], [false, "The exact source values are damaged"]);
+// A changed character would decode to another value: the block's digest refuses it, and a block without a digest.
+const changed = block.replace(/.{4}$/s, tail => (tail[0] === "A" ? "B" : "A") + tail.slice(1));
+for (const text of [changed, block.replace(/^(x1:\d+:)[0-9a-f]{16}:/, "$1")])
+  assert.equal(S.probe(withBlock(text), kept1200.refs[0]).reason, "The exact source values are damaged");
+// A record this format version wrote (tests/fixtures/compat/stores, never edited) reads back as the same values.
+const stored = S.parse(fs.readFileSync(path.join(__dirname, "../fixtures/compat/stores/import-record-exact-values-x1.jsonl")));
+assert.deepEqual(exactRows(stored.metadata.provenance.exactValues).map(r => [r.owner, r.id, r.recordKind, r.property, r.unit, r.nativeValue, r.numerator, r.denominator]), [
+  ["board", "t1", "track", "/points/0/0", "nm", 64, "127", "2"], ["board", "t1", "track", "/points/0/1", "nm", 3, "127", "50"],
+  ["board", "t1", "track", "/width", "nm", 200000, "2000003", "10"], ["board", "p1", "part", "/angle", "nanodeg", 347876543211, "1739382716053", "5"]]);
 assert.throws(() => S.parse(withBlock(past), kept1200.refs[0]), {code:"import-record-limit"});
 
 // Exactly at the limit, the values are written and read back.
@@ -128,6 +137,11 @@ async function main() {
   const folder = new Map([[name, manifest], [overRef.path, over], [S.logical(sha256), original]]);
   const read = async p => folder.get(p) ?? (p === S.IGNORE ? enc.encode(S.ignoreText) : disk(p));
   const opened = await Z.verifyClosure({manifestPath:name, read});
+  // Save as ZIP reads a readable record's originals from the import (original) and an unreadable one's from its path.
+  const saving = await Z.verifyClosure({manifestPath:name, read, original:async (binding, row) => disk(S.logical(row.sha256))});
+  assert.deepEqual(saving.unreadable.map(u => u.path), [overRef.path]);
+  assert.deepEqual(saving.files.get(S.logical(sha256)), original);
+  assert.equal(saving.version, opened.version);
   const plain = await Z.verifyClosure({manifestPath:name, read:async p => p === S.IGNORE ? enc.encode(S.ignoreText) : disk(p)});
   assert.deepEqual(opened.indexes.map(b => b.ref.id), plain.indexes.map(b => b.ref.id), "the readable records still open");
   assert.deepEqual(opened.unreadable.map(u => [u.path, u.limit, u.reason]), [[overRef.path, true, limitMessage.slice(0, -1)]]);
@@ -210,6 +224,16 @@ async function main() {
   const [none, bare] = write({huge:new Array(MAX_CELLS + 10).fill(7)});
   assert.equal(none.retained_inputs, 0, "no record, no retained input");
   assert.deepEqual([none.originals, [...bare.keys()].some(path => path.endsWith("/source"))], [[], false], "nor its original");
+  assert.throws(() => H.run({action:"initial_next"}), /Start the new project/);
+  // A host that gives up, or a step that fails, leaves no project behind.
+  const start = model => H.run({action:"initial", report:{translator:"altium", kinds:[]}, provenance:{version:1}, sources:[]}, JSON.stringify(model));
+  start(mini);
+  H.run({action:"initial_stop"});
+  assert.throws(() => H.run({action:"initial_next"}), /Start the new project/);
+  start({...mini, documents:[{...board, items:[{kind:"no such kind", id:"x"}]}]});
+  let failed;
+  for (let n = 0; n < 100 && !failed; n++) try { H.run({action:"initial_next"}); } catch (error) { failed = error; } // silent: probe
+  assert.ok(failed && !/Start the new project/.test(failed.message), "the step fails: " + failed?.message);
   assert.throws(() => H.run({action:"initial_next"}), /Start the new project/);
   // Reopen it with the over-limit record beside its own.
   files.set(made.manifest, F.serialize(F.edit(M.parse(files.get(made.manifest)), {put:[overRef]})));
