@@ -711,7 +711,7 @@ globalThis.WaffleOutputJobs = (() => {
       if (!ctx.project.documents.some(d => d.kind === "drawing")) return {files: [], warnings: [], status: "skipped", message: "The project has no drawings.", summary: "skipped"};
       if (!want.length) want = documentsOf(ctx, "drawing").map(d => d.id);
       if (!want.length) return {files: [], warnings: [], status: "skipped", message: "No drawing shows " + ctx.board.name + ".", summary: "skipped"};
-      const r = DR.build(ctx.project, {documents: want, paper: opt.paper || undefined, date: ctx.date});
+      const r = DR.build(ctx.project, {documents: want, paper: opt.paper || undefined, date: ctx.date, board: covered(ctx).board?.id});
       const base = opt.name ? expand(opt.name, ctx.vars).replace(/\.pdf$/i, "") : safe(ctx.vars.project) + "-Drawings";
       return {files: [{name: base + ".pdf", data: r.bytes()}], warnings: r.notes, summary: r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + ", embedded font"};
     },

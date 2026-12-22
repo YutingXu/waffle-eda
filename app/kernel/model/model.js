@@ -675,14 +675,13 @@ globalThis.Waffle = (() => {
     const print = JSON.stringify([[...sheets].sort(), away && [[...away.links].sort(), [...away.refs].sort()]]);
     return {sheets, away, print, expects: part => !away || !holdsPart(away, part) || holdsPart(own, part)};
   }
-  // What an output or a command for one board is about: the board, the sheets it implements, the drawings and panels
+  // What an output or a command for one board is about: the board, the sheets it implements, the drawings
   // that show it or no board at all, and the parts it expects. Without a board it is about the whole project.
   function coverage(project, board) {
     if (!board) return {board:null, sheets:null, hasDocument:() => true, hasPart:() => true};
     const {sheets, expects} = boardExpects(project, board);
     const shows = {pcb:d => d.id === board.id, schematic:d => sheets.has(d.id),
-      drawing:d => globalThis.WaffleDrawing?.shownWith(project, d, board) !== false,
-      panel:d => globalThis.WafflePanel?.sourceBoards(project, d, {allowIncomplete:true}).includes(board) !== false};
+      drawing:d => globalThis.WaffleDrawing?.shownWith(project, d, board) !== false};
     return {board, sheets, hasPart:expects, hasDocument:d => shows[d.kind]?.(d) ?? true};
   }
   function childSheet(project, doc, symbol) {

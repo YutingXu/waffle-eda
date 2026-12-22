@@ -540,7 +540,7 @@ globalThis.WafflePrint = (() => {
     const D = globalThis.WaffleDrawing;
     if (!D) throw Error("Drawings need the drawing module (drawing.js).");
     const r = D.pages(ctx.project, job.doc, {date: ctx.o.date instanceof Date ? ctx.o.date : null,
-      dateText:exportDay(ctx.project,ctx.o.date), color:ctx.o.color});
+      dateText:exportDay(ctx.project,ctx.o.date), color:ctx.o.color, board:ctx.o.board});
     for (const n of r.notes) ctx.note(job.doc.name + ": " + n);
     // drawing2: a sheet larger than the paper is tiled at 1:1 (6 mm overlap, glue lines, "tile n of m"),
     // exactly as export_drawing and the drawing output job tile it; Tile off prints each sheet whole.

@@ -716,11 +716,11 @@ globalThis.WaffleBOM = (() => {
     return before !== views(project).length;
   }
   // The variant the grid shows: the one with this ID, "" for the base design, or the active one when none is chosen.
-  // missing: the variant is gone. An output refuses a removed ID. The grid shows the active selection and says so.
+  // lost: says which variant is gone. An output refuses a removed ID. The grid shows the active selection and says so.
   function viewVariant(project, id) {
-    if (id === "") return {id, missing: false};
+    if (id === "") return {id, lost: ""};
     const V = globalThis.Waffle.variants, pinned = V.find(project, {id});
-    return {id: (pinned || V.current(project))?.id ?? "", missing: id == null ? !!V.lost(project) : !pinned};
+    return {id: (pinned || V.current(project))?.id ?? "", lost: id != null ? pinned ? "" : "The variant chosen here no longer exists." : V.lost(project) ? "The active assembly variant no longer exists." : ""};
   }
   // Settings for a report: the named view (settings.view), then explicit settings.
   // Views pin variant IDs only ("" is the base design). A pin to a removed variant refuses, as an output's pin does.

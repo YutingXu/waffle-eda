@@ -206,7 +206,7 @@ globalThis.WaffleReleasePreview = (() => {
       const first = kind => env.project.documents.find(d => d.kind === kind && covered.hasDocument(d));
       if (kind === "drawing" && globalThis.WaffleDrawing) {
         const d = first("drawing");
-        if (d) page = WaffleDrawing.build(env.project, {documents: [d.id]}).pages[0];
+        if (d) page = WaffleDrawing.build(env.project, {documents: [d.id], board: covered.board?.id}).pages[0];
       } else if (kind === "pdf" && globalThis.WafflePrint) {
         const d = first("schematic") || first("pcb");
         if (d) page = WafflePrint.build(env.project, {...(env.out?.options || {}), documents: [d.id], title: env.project.name}).pages[0];
