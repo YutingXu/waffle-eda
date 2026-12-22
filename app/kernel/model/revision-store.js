@@ -269,6 +269,12 @@ globalThis.WaffleRevisionStore = (() => {
     if (snap.payloads?.length) { if (!plain(p.revisionAssets)) p.revisionAssets = {}; for (const x of snap.payloads) p.revisionAssets[x.path] = {mediaType: x.mediaType, data: G.WaffleBase64.encode(x.bytes)}; }
     return {root: enc.root, stored: {chunks: enc.chunks.size, bytes}, assets: snap.refs};
   }
+  // The first revision frozen or parked since `before` that names bytes only this window holds (revisionAssets), if any.
+  function unsavedCopy(before, after) {
+    const saved = new Set(list(before).map(r => r.root));
+    const waiting = new Set(Object.keys(after.revisionAssets || {}).filter(path => !own(before.revisionAssets || {}, path)));
+    return waiting.size ? list(after).find(r => !saved.has(r.root) && model().revisionAssetPaths([r]).some(path => waiting.has(path))) : undefined;
+  }
   // Whether this build can read a stored snapshot: null, or the reason it can't (a newer format, damage). Reads only the
   // manifest's first line, so a list can say so before anyone opens the revision.
   function snapshotReadable(store, root, projectId) {
@@ -993,7 +999,7 @@ globalThis.WaffleRevisionStore = (() => {
     const before = designOf(p, a, working), after = designOf(p, b, working);
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
-  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
+  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, unsavedCopy, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
     validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

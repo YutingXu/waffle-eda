@@ -114,18 +114,11 @@ globalThis.WaffleProposal = (() => {
     return out;
   }
 
-  // A proposal has no place for the bytes a new frozen copy keeps for the next save (revisionAssets): the design it leaves
-  // brings them. One that no longer shows them would leave a revision nobody can read.
+  // A proposal has no place for the bytes a frozen copy keeps for the next save, and neither the design it leaves nor a
+  // partly applied one is sure to bring them. Without them nobody could read the revision.
   function checkFrozenBytes(before, after) {
-    const known = new Set((before.revisions || []).map(r => r.id)), held = Object.keys(after.revisionAssets || {});
-    let shown;
-    for (const r of held.length ? after.revisions || [] : []) if (!known.has(r.id)) for (const {sha256} of r.assets || []) {
-      if (!held.some(path => path.includes(sha256))) continue;
-      const R = revisionStore();
-      shown ??= new Set(R.snapshot(after, R.frozenDesign(after)).refs.map(ref => ref.sha256));
-      if (!shown.has(sha256))
-        fail("Rev " + r.letter + " keeps an image or a 3D model that is not saved yet and that the proposed design no longer shows. Save the project before proposing this revision.");
-    }
+    const entry = after.revisionAssets && revisionStore().unsavedCopy(before, after);
+    if (entry) fail("Rev " + entry.letter + " keeps an image or a 3D model that is not saved yet. Save the project before proposing this revision.");
   }
   // Version 1 when every edit is a component value or designator change the
   // current review dialog already understands; version 2 otherwise.

@@ -12,10 +12,12 @@
 //   * replicas drop off (their messages are lost) and catch up on return from a peer with since(vv),
 //     or snapshot + merge when the log was trimmed (trim() runs at random, as the heartbeat does).
 // Afterwards every replica holds the same project, each editor project equals its replica's, and
-// Waffle.validate accepts it. Each window also has a board history of its own (every field in WaffleRevisionRecord.history),
-// which is not the design: whatever its peers send, older ones included, it stays as it was; a comparison and a review of
-// two such windows find nothing; and a proposal between them holds only what its check accepts. A project field that no
-// list names (LATER_FIELD) is design: it is shared, compared and proposed.
+// Waffle.validate accepts it. Each window also has a board history of its own: the fields that parking a design with an
+// unsaved image and missing one of its files add to a project. It is not the design. No window sends it, and it stays
+// as it was whatever peers send, older ones included. A comparison and a review of two such windows find nothing. A
+// proposal between them holds the revisions, nothing else of the window and only what its check accepts, and none is
+// built while a revision in it needs unsaved bytes. A project field that no list names (LATER_FIELD) is design: it is
+// shared, compared and proposed.
 // Seeded and reproducible:
 //   node tests/project/collab-convergence.cjs                       # the fixed seeds below
 //   node tests/project/collab-convergence.cjs --seeds 1-200 --steps 400 --replicas 4
@@ -35,7 +37,7 @@ require("../../app/kernel/transactions/undo-store.js");
 require("../../app/kernel/collab/collab-crdt.js");
 for (const name of ["source-file", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal", "sch-objects", "diff", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore;
-const RV = globalThis.WaffleRevisionStore, P = globalThis.WaffleProposal, HISTORY = globalThis.WaffleRevisionRecord.history, LATER_FIELD = "laterDesignField";
+const RV = globalThis.WaffleRevisionStore, P = globalThis.WaffleProposal, LATER_FIELD = "laterDesignField";
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };
 const seedSpec = arg("seeds", process.env.CONVERGENCE_SEEDS || "3,11,29,58,404,1009");
@@ -76,13 +78,18 @@ function fixture() {
   A.validate(p);
   return p;
 }
-// The history fields of one window: the project's release and a draft this window alone has parked, and in the fields
-// that hold no revision a value of its own.
+// What a window adds to the project it opened: a parked draft with an image no save has written, and the note that a file
+// it needs is missing.
 function historyOf(base, name) {
-  const p = clone(base), files = WaffleFormat2Model.revisionFiles({...p, name: "Parked by " + name, revisions: undefined});
-  assert.ok(RV.keepDraft(p, files, {record: {letter: "K"}}), "the window parked a draft");
-  return Object.fromEntries(HISTORY.map(k => [k, p[k] ?? {from: name}]));
+  const p = clone(base), parked = clone(base);
+  parked.documents[0].items.push({id: "image", kind: "image", x: 0, y: 0, w: 1, h: 1, src: "data:image/png;base64," + Buffer.from("Image of " + name).toString("base64")});
+  const entry = RV.keepDraft(p, WaffleFormat2Model.revisionFiles(parked), {record: {id: "parked", letter: "K"}});
+  RV.checkSnapshots(p, p.revisionStore, {packsOf: {}, missingAssets: new Set(WaffleFormat2Model.revisionAssetPaths([entry]))});
+  return Object.fromEntries(Object.entries(p).filter(([k]) => k !== "revision" && C.canon(p[k]) !== C.canon(base[k])));
 }
+// The fields come from those operations, not from the product's list, so a field the list misses fails here.
+const HISTORY = Object.keys(historyOf(fixture(), "any")), PROPOSED = ["revisions", "revisionStore"];
+assert.ok(PROPOSED.every(k => HISTORY.includes(k)) && HISTORY.length > PROPOSED.length, "a window has a history of its own");
 const design = p => Object.fromEntries(Object.entries(p).filter(([k]) => !HISTORY.includes(k)));
 // A snapshot as an older Waffle would send it, with its own history in the shared state.
 const older = snap => { const s = clone(snap); for (const k of HISTORY) s.meta.push([k, {v: {from: "older"}, ts: {c: 0, r: "~"}}]); return s; };
@@ -157,11 +164,17 @@ function ownHistories(a, b) {
     assert.equal(changes(a, b).length, 0, "a " + what + " does not call a window's history design");
     assert.equal(changes(a, later).length, 1, "a " + what + " shows a design field");
   }
-  const {proposal} = P.build(a, later, {allowV1: false}), proposed = new Set(proposal.ops.map(o => o.path[0]));
-  assert.ok(proposed.has(LATER_FIELD) && proposed.has("revisions"), "the proposal holds the design and the revisions");
-  P.inspect(proposal, a);
-  for (const k of HISTORY) if (!proposed.has(k))
-    assert.throws(() => P.inspect({...proposal, ops: [{op: "set", target: "project", path: [k], before: a[k], after: b[k]}]}, a), /protected field/, "build leaves out " + k + " because the check refuses it");
+  // The parked draft is new to the first project and parked again in the second. Showing its image in the design is not
+  // enough: a review can leave that out.
+  const draft = b.revisions.at(-1), shown = {...later, documents: RV.designOf({...b, revisionsUnavailable: undefined}, draft.id).documents};
+  for (const before of [{...a, revisions: a.revisions.filter(r => r.id !== draft.id)}, a]) {
+    for (const after of [later, shown]) assert.throws(() => P.build(before, after, {allowV1: false}), /not saved yet/, "a proposal cannot carry a revision's unsaved bytes");
+    const {proposal} = P.build(before, {...later, revisionAssets: undefined}, {allowV1: false});
+    assert.deepEqual(new Set(proposal.ops.map(o => o.path[0])), new Set([LATER_FIELD, ...PROPOSED]), "a proposal holds the design and the revisions");
+    P.inspect(proposal, before);
+    for (const k of HISTORY) if (!PROPOSED.includes(k))
+      assert.throws(() => P.inspect({...proposal, ops: [{op: "set", target: "project", path: [k], before: before[k], after: b[k]}]}, before), /protected field/, "a proposal cannot set " + k);
+  }
 }
 function run(seed, mode = "crdt") {
   rand = rng(seed); uid = 0;
@@ -196,6 +209,7 @@ function run(seed, mode = "crdt") {
     if (a !== b) assert.fail(what + " leaves " + x.name + "'s editor project equal to its replica (seed " + seed + "): " + firstDifference(JSON.parse(a), JSON.parse(b)));
   };
   const send = (from, b) => {
+    assert.ok(!b.ops.some(op => HISTORY.includes(op.k)), from.name + " sends nothing of its own history (seed " + seed + ")");
     all.push(b);
     for (const y of R) if (y !== from) {
       if (!y.online || !from.online) { note("lost"); continue; }   // the transport drops it; catch-up repairs it later
