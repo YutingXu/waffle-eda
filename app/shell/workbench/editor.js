@@ -1285,7 +1285,7 @@
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
         const r=pcbEdit?.settle?.(d,d===d0||scope?touched:undefined),changedDefs=[];globalThis.WaffleDynamicSymbol?.settle?.(project,d,changedDefs);
-        if(tuning(d)?.length)A.pruneOrphanMeanders(d);
+        if(!r&&tuning(d)?.length)A.pruneOrphanMeanders(d);
         // The meanders that went along with moved tracks, or lost theirs.
         if(tuning(d)!==tuned.get(d))retuned.push(d);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
@@ -3212,6 +3212,8 @@
         if(rejectLocked(d.before,named))d.says="";
         else{
           const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
+          // (A drag deletes nothing: a meander that went with its track was routed away.)
+          if(st?.meanders?.gone)d.routing=[d.routing,A.lostMeanders(st.meanders.gone,true)].filter(Boolean).join(" · ");
           const ch=chSettle(hint);
           if(ch.length){invalidateViews(doc(),ch);A.locks.settled(lockedChanges(d.before,hint));}
           // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.

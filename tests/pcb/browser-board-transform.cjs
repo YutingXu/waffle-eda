@@ -314,6 +314,15 @@ module.exports = async function run(browser) {
         await act("undo"); assert.deepEqual((await state()).items, start.items); assert.deepEqual(await tuning(), before, "undo takes the record back too");
         await act("redo"); assert.deepEqual((await state()).items, after.items); assert.deepEqual((await tuning())?.meanders, left);
       });
+    await check("a tuned track's meander after a drag routed the track away: said, and undo brings it back", async () => {
+      const line = (id, points) => ({...tuned, id, points}), before = {meanders: [{...meander, source: {...meander.source, a: [14, 20], b: [22, 20]}}]};
+      await open([...ends, line("l", [[12, 20], [14, 20]]), line("t", [[14, 20], [17, 20], [17, 18], [19, 18], [19, 20], [22, 20]]), line("z", [[22, 20], [28, 20]])], ["R1"], "", {lengthTuning: before});
+      const start = await state(); await move([10.5, 20]); await page.mouse.down(); await move([14, 16]); await move([22.5, 12]); await page.mouse.up(); await frame();
+      const after = await state(); assert.ok(!after.items.some(i => i.id === "t"), "control: the re-route took the tuned track out");
+      assert.equal((await tuning())?.meanders, undefined); assert.match(after.status, /1 meander can no longer be retuned: its track was redrawn\./);
+      await act("undo"); assert.deepEqual((await state()).items, start.items); assert.deepEqual(await tuning(), before);
+      await act("redo"); assert.deepEqual((await state()).items, after.items); assert.equal((await tuning())?.meanders, undefined);
+    });
     assert.deepEqual(failures, []);
     assert.deepEqual(errors, []);
     console.log("ok board transform: " + Object.keys(KINDS).length + " kinds × " + Object.keys(GESTURES).length + " gestures × rotate and flip, shared centre, locks, kept dimensions, pan, shortcut sets, 3D");

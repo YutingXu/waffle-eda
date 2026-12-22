@@ -704,7 +704,7 @@ function makeBoard() {
     const from = copy(doc);
     if (reversed) { t.points.reverse(); move(t.points); t.points.reverse(); } else move(t.points);
     const first = t.points[0], last = t.points.at(-1), kept = doc.lengthTuning;
-    assert.deepEqual(settle(doc), {dropped: 0}, what);
+    assert.deepEqual(settle(doc), {gone: 0, dropped: 0}, what);
     assert.deepEqual(copy(kept), from.lengthTuning, what + ": the record is replaced, not written to");
     const points = removed(doc);
     assert.deepEqual([points[0], points.at(-1)], [first, last], what);
@@ -731,7 +731,7 @@ function makeBoard() {
     const [first, second] = L.meanders(doc).map(m => m.id), t = track(doc);
     assert.ok(second);
     t.points = [[5, 25], [27, 25], ...t.points.filter(p => p[0] > 32)];
-    assert.deepEqual(settle(doc), {dropped: 1});
+    assert.deepEqual(settle(doc), {gone: 0, dropped: 1});
     assert.deepEqual(L.meanders(doc).map(m => m.id), [second]);
     assert.ok(first && removed(doc).length <= 4);
   }
@@ -739,7 +739,7 @@ function makeBoard() {
   {
     const doc = tuned();
     track(doc).points = [[3, 17], [55, 17], [55, 20]];
-    assert.deepEqual(settle(doc), {dropped: 1});
+    assert.deepEqual(settle(doc), {gone: 0, dropped: 1});
     assert.equal(L.meanders(doc).length, 0);
     assert.equal(A.lostMeanders(1, true), "1 meander can no longer be retuned: its track was redrawn.");
   }
@@ -760,13 +760,13 @@ function makeBoard() {
     };
     const doc = pair(), on = id => doc.items.find(i => i.id === id).points;
     on("DP_P")[0] = [3, 17]; on("DP_N")[0] = [3, 17.4];
-    assert.deepEqual(settle(doc), {dropped: 0});
+    assert.deepEqual(settle(doc), {gone: 0, dropped: 0});
     const plan = L.removeMeanderPlan(doc, null, {defs}); assert.deepEqual(plan.failed, []);
     assert.deepEqual(plan.modify.map(m => [m.set.points[0], m.set.points.length <= 3]).sort(), [[[3, 17], true], [[3, 17.4], true]].sort());
     const one = pair(); one.items[1].points = [[5, 20.4], [5, 30], [55, 30]];
-    assert.deepEqual(settle(one), {dropped: 1});
+    assert.deepEqual(settle(one), {gone: 0, dropped: 1});
   }
-  // Altium's accordion is a chain of tracks: its line follows the chain's free ends. A chain that is not whole stays.
+  // Altium's accordion is a chain of tracks: its line follows the chain's free ends.
   {
     const path = [[5, 20], [16, 20], [16, 22], [18, 22], [18, 20], [55, 20]];
     const altium = () => {
@@ -777,10 +777,17 @@ function makeBoard() {
       return doc;
     };
     const doc = altium(); assert.equal(settle(doc), null);
-    doc.items[0].points[0] = [3, 17]; assert.deepEqual(settle(doc), {dropped: 0});
+    doc.items[0].points[0] = [3, 17]; assert.deepEqual(settle(doc), {gone: 0, dropped: 0});
     L.applyPlan(doc, L.removeMeanderPlan(doc, null, {defs}));
-    assert.deepEqual(doc.items.map(i => i.points), [[[3, 17], [55, 20]]]);
-    const cut = altium(); cut.items.splice(2, 1); cut.items[0].points[0] = [3, 17]; assert.equal(settle(cut), null);
+    assert.deepEqual(doc.items.map(i => i.points), [[[3, 17], [16, 20]], [[16, 20], [55, 20]]], "the lead stays as it was routed");
+    // Routed again past its first bump: what is left is no chain, so the record goes. Without its first track it is one.
+    const cut = altium(); cut.items.splice(1, 3); cut.items[0].points = [[14, 14], [18, 18]]; assert.deepEqual(settle(cut), {gone: 0, dropped: 1});
+    const led = altium(); led.items.shift(); assert.deepEqual(settle(led), {gone: 0, dropped: 0}); assert.deepEqual(led.lengthTuning.meanders[0].source.a, [16, 20]);
+    const straight = altium(); straight.items.splice(0, 4); assert.deepEqual(settle(straight), {gone: 0, dropped: 1});
+    // Broken in the middle with both ends in place, Remove joins the ends again.
+    const inside = altium(); inside.items.splice(2, 1); assert.equal(settle(inside), null);
+    L.applyPlan(inside, L.removeMeanderPlan(inside, null, {defs})); assert.deepEqual(inside.items.map(i => i.points), [[[5, 20], [55, 20]]]);
+    const none = altium(); none.items = []; assert.deepEqual(settle(none), {gone: 1, dropped: 0});
   }
 }
 

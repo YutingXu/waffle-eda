@@ -485,7 +485,7 @@ interface WaffleModelAPI {
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
-  settleMeanders(board: any): {dropped: number} | null;
+  settleMeanders(board: any): {gone: number, dropped: number} | null;
   transformMeanders(board: any, placed: Map<string, WaffleBoardTransform>): {dropped: number} | null;
   lostMeanders(n: number, redrawn?: boolean): string;
   moveMeanders(board: any, moves: Iterable<[string, number, number]>): {dropped: number} | null;
