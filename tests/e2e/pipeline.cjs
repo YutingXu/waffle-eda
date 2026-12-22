@@ -1373,8 +1373,8 @@ const SOURCE_MUTATIONS = {
   "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", find:"PCB.boardStrokeWidth(i)",
     replace:"(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"},
   // Revert the import's quantisation: the import keeps the foreign file's exact numbers, which its first save rounds.
-  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", find:"{rows, witness} = globalThis.WaffleFormat2Model.quantize(p, grid);",
-    replace:"{rows, witness} = {rows:[], witness:null};"},
+  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", find:"exactValues = globalThis.WaffleFormat2Model.quantize(p, grid);",
+    replace:"exactValues = undefined;"},
 };
 function applySourceMutation(name, readText) {
   const m = SOURCE_MUTATIONS[name];

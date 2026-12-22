@@ -11,18 +11,14 @@ globalThis.WaffleTranslatorAdapters = (() => {
     return {name:f.name, ...(f.path ? {path:f.path} : {}), sha256:WaffleSourceFile.sha256(bytes), bytes, documents:[], library:[]};
   }
   // The import holds what its native file will hold (format-2-model.js quantize). The exact values the
-  // rounding drops are its precision (translator-precision.js), as a saved import's binding gives them,
-  // until its first save binds them (format-2-model.js fromEditor).
+  // rounding drops are one block (provenance.exactValues, format-2-units.js exactWriter), read only by an export
+  // (translator-precision.js); precision says which documents they belong to until a draft gives the import its scope.
   // Text the native file cannot hold is repaired here, so the import reports it as a save would.
-  // grid: the source's coordinate grid, when every selected design file is on it (an Altium tick). The rows then
-  // hold only the values off it; provenance.exactGrid tells each reader of exact values the rule, and
-  // provenance.exactWitness which values it covers (format-2-model.js gridWitness).
+  // grid: the source's coordinate grid, when every selected design file is on it (an Altium tick): it shortens the block.
   function settle(p, provenance, fidelity, grid) {
-    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), {rows, witness} = globalThis.WaffleFormat2Model.quantize(p, grid);
+    const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), exactValues = globalThis.WaffleFormat2Model.quantize(p, grid);
     const repaired = F.textRepairs() - repairedBefore;
-    if (grid && witness) Object.assign(provenance, {exactGrid:grid, exactWitness:witness});
-    else if (grid) fidelity.note("The source's exact values on its own grid are more than an import can keep: they are rounded to 1 nm.");
-    if (rows.length || grid) provenance.precision = {version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows};
+    if (exactValues) Object.assign(provenance, {exactValues, precision:{version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows:[]}});
     if (repaired) {
       const note = F.textRepairNote(repaired);
       p.importNotes = provenance.notes = [...(provenance.notes || []), note];

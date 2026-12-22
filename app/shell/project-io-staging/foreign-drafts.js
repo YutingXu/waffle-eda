@@ -49,9 +49,9 @@ globalThis.WaffleForeignDrafts = (() => {
       signal?.throwIfAborted();
       requireValue(entries?.some(e => e.adopted !== false && e.provenance?.files?.length),
         "The original files are missing from this import.");
-      // An import's precision rows stay here: the worker converts the quantised model, and the rows join its residuals below.
-      const origin={...entries[0].provenance};
-      delete origin.precision;
+      // An import's exact values stay here: the worker converts the quantised model.
+      const {precision,exactValues,...origin}=entries[0].provenance;
+      void precision;void exactValues;
       const converted = await job.run("convert",{project:model,manifest,entryDocument:model.documents[0]?.id,
         deferModelEncoding:true,provenance:{...origin,files:origin.files.map(withoutBytes)}});
       const imports = entries.map(e => {
@@ -61,7 +61,7 @@ globalThis.WaffleForeignDrafts = (() => {
           return pinned && pinned.sha256===file.sha256 && pinned.byteLength===(file.byteLength ?? file.bytes?.byteLength)
             ? withoutBytes(file) : file;
         });
-        return {...e,index:existing,provenance:{...e.provenance,files},...(e.scopeId === originalScope ? {residuals:G.WaffleFormat2Model.withPrecision(converted.residuals,e.provenance.precision)} : {})};
+        return {...e,index:existing,provenance:{...e.provenance,files},...(e.scopeId === originalScope ? {residuals:converted.residuals} : {})};
       });
       // Compress and serialize the native members on the worker while the editor prepares
       // the binding. Source buffers stay on the editor side; native buffers transfer back.
@@ -126,7 +126,7 @@ globalThis.WaffleForeignDrafts = (() => {
         source.report.notes = [...(source.report.notes || []),...record.notes];
         for (const note of record.notes) G.WaffleNavHost.info(note);
       }
-      // The binding now holds the import's precision rows (import-sidecars.js exportProvenance reads them there).
+      // The import has its scope now (import-sidecars.js exportProvenance).
       delete source.provenance.precision;
       return record.head.stamp;
     } catch (e) { records.delete(id); if (!record.head) discover(id,false); throw e; }

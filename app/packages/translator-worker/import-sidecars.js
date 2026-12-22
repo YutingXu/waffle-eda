@@ -370,6 +370,7 @@ globalThis.WaffleImportSidecars = (() => {
     if (probe) {
       const table = records.at(-1)?.table;
       if (table) { const cells = tableCells(table); limited(cells <= MAX_CELLS, rowLimit(cells)); }
+      checkBlock((table?.values ?? records.at(-1))?.provenance?.exactValues);
       const ref = refFor(header.id,inputs);
       check(!expected || expected.id === ref.id && expected.path === ref.path, "Retained binding does not match its manifest reference.");
       return null;
@@ -379,6 +380,7 @@ globalThis.WaffleImportSidecars = (() => {
       metadata?.kind === "projection" && metadata.id === "projection" && Array.isArray(metadata.documents) && Array.isArray(metadata.names) &&
       metadata.report && typeof metadata.report.translator === "string" && Array.isArray(metadata.report.kinds) &&
       metadata.provenance && !Object.hasOwn(metadata.provenance,"files"), "Invalid retained import projection.");
+    checkBlock(metadata.provenance.exactValues);
     const ref = refFor(header.id,inputs);
     check(!expected || expected.id === ref.id && expected.path === ref.path, "Retained binding does not match its manifest reference.");
     return {ref,metadata,inputs};
@@ -391,15 +393,17 @@ globalThis.WaffleImportSidecars = (() => {
       "Missing or corrupt retained original " + item.name + " (" + item.sha256 + ").");
     return raw(bytes);
   }
-  // An import whose exact values were left out (omitted) has none: no rows, no grid rule, no witness. Every writer
+  // An import whose exact values were left out (omitted) has none: no block, no rows, no grid rule, no witness. Every writer
   // (prepareSteps) and reader (exportProvenance) of an import's exact values takes them from here.
   function exactOf(entry) {
     const {files, precision, ...provenance} = entry.provenance || {};
     if (!entry.omitted) return {provenance, files, precision, lost:false};
-    const {exactGrid, exactWitness, ...rest} = provenance;
-    void exactGrid; void exactWitness;
-    return {provenance:rest, files, precision:undefined, lost:true};
+    return {provenance:inexact(provenance), files, precision:undefined, lost:true};
   }
+  function inexact({exactValues, exactGrid, exactWitness, ...rest}) { void exactValues; void exactGrid; void exactWitness; return rest; }
+  // An import's block of exact values (format-2-units.js exactWriter), checked whole against the reader's bounds when it is
+  // written and when it is read. Only an export decodes its values (translator-precision.js).
+  function checkBlock(text) { if (text !== undefined) G.WaffleFormat2Units.exactReader(text); }
   function* prepareSteps(entries, {locate,signal} = {}) {
     const refs=[], files=new Map(), originals=new Map(), notes=[], kept=new Set();
     for (const e of entries) {
@@ -437,6 +441,8 @@ globalThis.WaffleImportSidecars = (() => {
       const compare = cachedCompare(), write = canonicalWriter(compare);
       // The reader's bounds are kept here, so a project never holds an index it cannot read back.
       const attempt = value => {
+        try { checkBlock(value.provenance.exactValues); }
+        catch (error) { if (error.code !== LIMIT) throw error; return {overflow:error.message}; }
         const {projection, overflow} = storedProjection(value,write,compare);
         if (overflow) return {overflow};
         const index = enc.encode([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection].map(write).join("\n")+"\n");
@@ -449,14 +455,14 @@ globalThis.WaffleImportSidecars = (() => {
       for (const row of meta.residuals || []) { const keys = Object.keys(row); shapes.set(keys.sort().join(), keys.length); }
       const least = shapes.size * 3 < (meta.residuals?.length ?? 0) ? meta.residuals.length * [...shapes.values()].reduce((a,b) => Math.min(a,b)) : 0;
       let {index, overflow} = least > MAX_CELLS ? {overflow:least+" table cells or more, at most "+MAX_CELLS} : attempt(meta);
-      if (overflow && (meta.residuals || provenance.exactWitness)) {
-        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm. The grid
-        // rule and its witness go too: no value of the import is then exact, as without the rule, and the note counts both.
-        // The witness names its count in its header (format-2-model.js gridWitness), so it is not decoded here.
+      if (overflow && (meta.residuals || provenance.exactValues || provenance.exactWitness)) {
+        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm. The note
+        // counts them all: rows, the block's and an older record's witnessed values, each named in its header.
+        const held = provenance.exactValues ? G.WaffleFormat2Units.exactCount(provenance.exactValues) : 0;
         const witnessed = Number(/^w1:(\d{1,9}):/.exec(String(provenance.exactWitness ?? "").slice(0, 13))?.[1] ?? 0);
-        const count = (meta.residuals?.length ?? 0) + witnessed, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
-        const {residuals, ...rest} = meta, {exactGrid, exactWitness, ...plain} = provenance;
-        void residuals; void exactGrid; void exactWitness;
+        const count = (meta.residuals?.length ?? 0) + held + witnessed, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
+        const {residuals, ...rest} = meta, plain = inexact(provenance);
+        void residuals;
         // The record says so too (omitted), and later outputs from the project repeat it (exportNotes).
         ({index, overflow} = attempt({...rest,provenance:plain,omitted:{exactValues:count},report:{...rest.report,notes:[...(rest.report?.notes || []),note]}}));
         if (!overflow) notes.push(note);
@@ -497,14 +503,13 @@ globalThis.WaffleImportSidecars = (() => {
       report:m.report,provenance:{...m.provenance,files},...(m.binding ? {binding:m.binding} : {}),...(m.residuals ? {residuals:m.residuals} : {}),...(m.ruleRows ? {ruleRows:m.ruleRows} : {}),...(m.omitted ? {omitted:m.omitted} : {})};
   }
   function exportProvenance(entry) {
-    // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
+    // Rows come from records of 0.8.7 and earlier; an import's own values ride in its provenance (exactValues).
     const {provenance:exact,files,precision:quantized,lost}=exactOf(entry), provenance=files ? {...exact,files} : exact;
     const rows=lost ? [] : entry.residuals ?? entry.binding?.residuals ?? quantized?.rows ?? [];
     // Exact values left out at import ride on the group as the note every output repeats (exportNotes).
     const lacking=entry.omitted?.exactValues ? {exactNote:t("import_bindings.exportOmitted",{file:entry.names?.[0] ?? entry.scopeId,
       count:String(entry.omitted.exactValues)}),exactDocuments:entry.documents || []} : {};
-    // An import with a source grid has exact values even without rows (format-2-model.js exactValue).
-    if(!rows.length && !provenance.exactGrid)return entry.omitted ? {...provenance,...lacking} : entry.provenance;
+    if(!rows.length && !provenance.exactValues && !provenance.exactGrid)return entry.omitted ? {...provenance,...lacking} : entry.provenance;
     return {...provenance,...lacking,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
   }
   // An import record the project opened without, as a group that holds only that note.
@@ -524,7 +529,8 @@ globalThis.WaffleImportSidecars = (() => {
           row.recordKind === "label" && row.property.startsWith("/sourceTextBox/") ||
           row.recordKind === "part" && /^\/(?:boardLabels|hiddenBoardLabels)\//.test(row.property)
         ));
-        if (rows.length || group.exactGrid) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
+        if (rows.length || group.exactValues || group.exactGrid) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
+        if (group.exactValues) reduced.exactValues=group.exactValues;
         if (group.exactGrid) Object.assign(reduced,{exactGrid:group.exactGrid,exactWitness:group.exactWitness});
       }
       for (const drawing of Array.isArray(group?.drillDrawings)?group.drillDrawings:[]) {

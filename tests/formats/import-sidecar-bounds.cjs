@@ -56,6 +56,29 @@ assert.equal(griddedGroup.exactNote, leftOut.replace("1000", "1500"), "only the 
 const within = record(S.prepareSync([entry({residuals:rows(10), provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]));
 assert.deepEqual([within.metadata.provenance.exactGrid, within.metadata.provenance.exactWitness], [grid, "w1:500:AAAAAAAAAAA="]);
 
+// A block of exact values (format-2-units.js exactWriter) stays as it is, and is checked when it is written and when read.
+const writer = WaffleFormat2Units.exactWriter(grid);
+for (let i = 0; i < 1200; i++) writer.add("doc-1", "item-" + i, "track", "/width", 0.00000254 * (i % 40 + 1), "length");
+const block = writer.text(), inBlock = exactValues => entry({provenance:{version:1, exactValues, files:[{name:"Board.PcbDoc", bytes:original, sha256}]}});
+const kept1200 = S.prepareSync([inBlock(block)]), held = record(kept1200);
+assert.deepEqual(kept1200.notes, []);
+assert.equal(held.metadata.provenance.exactValues, block);
+assert.equal(held.metadata.residuals, undefined, "no rows beside it");
+assert.equal(S.exportProvenance(S.restore(held)).exactValues, block, "an export reads it");
+assert.deepEqual(S.prepareSync([S.restore(held)]).files.get(kept1200.refs[0].path), kept1200.files.get(kept1200.refs[0].path), "a later save writes the same record");
+// Past the block's bound the import keeps its record without it, with the same note.
+const past = "x1:1234567:" + "A".repeat(64 * 1048576), overBlock = S.prepareSync([inBlock(past)]), lacking = record(overBlock);
+assert.match(overBlock.notes[0], /its 1234567 exact source values are more than a project can keep \(exact source values of more than 64 MiB\) and were left out/);
+assert.deepEqual([lacking.metadata.omitted, lacking.metadata.provenance.exactValues], [{exactValues:1234567}, undefined]);
+// A reader names the bound, or the damage, in a record written by something else.
+const withBlock = text => enc.encode([...new TextDecoder().decode(kept1200.files.get(kept1200.refs[0].path)).split("\n").slice(0, 2),
+  S.canonical({kind:"projection", id:"projection", documents:["doc-1"], names:["Board.PcbDoc"], report:{translator:"altium", kinds:[]}, provenance:{version:1, exactValues:text}})].join("\n") + "\n");
+assert.equal(S.probe(withBlock(block), kept1200.refs[0]), null);
+const large = S.probe(withBlock(past), kept1200.refs[0]), broken = S.probe(withBlock(block.slice(0, -4)), kept1200.refs[0]);
+assert.deepEqual([large.limit, large.reason], [true, "exact source values of more than 64 MiB"]);
+assert.deepEqual([broken.limit, broken.reason], [false, "The exact source values are damaged"]);
+assert.throws(() => S.parse(withBlock(past), kept1200.refs[0]), {code:"import-record-limit"});
+
 // Exactly at the limit, the values are written and read back.
 const base = Number(cells) - MAX_CELLS;
 const atLimit = S.prepareSync([entry({residuals:[...rows(999), {...row(999), samples:new Array(MAX_CELLS - base).fill(7)}]})]);
@@ -173,9 +196,9 @@ async function main() {
   const body = provenance => B.encode(enc.encode(JSON.stringify({project:mini, report:{translator:"altium", kinds:[]},
     provenance:{version:1, ...provenance, files:[{name:"Board.PcbDoc", path:"Board.PcbDoc", sha256}]},
     sources:[{name:"Board.PcbDoc", path:"Board.PcbDoc", data:B.encode(original)}]})));
-  const [made, json] = H.run({action:"initial"}, body({precision:{version:1, scopeId:"import", documents:[board.id], rows:rows(MAX_CELLS / 8 + 1).map(r => ({...r, owner:board.id}))}}));
+  const [made, json] = H.run({action:"initial"}, body({exactValues:past, precision:{version:1, scopeId:"import", documents:[board.id], rows:[]}}));
   assert.equal(made.retained_inputs, 1);
-  assert.match(made.notes[0], /its 500001 exact source values are more than a project can keep/);
+  assert.match(made.notes[0], /its 1234567 exact source values are more than a project can keep/);
   const [none] = H.run({action:"initial"}, body({huge:new Array(MAX_CELLS + 10).fill(7)}));
   assert.equal(none.retained_inputs, 0, "no record, no retained input");
   // Reopen it with the over-limit record beside its own.
@@ -188,7 +211,7 @@ async function main() {
   assert.equal(head.import_notes.length, 1);
   assert.match(head.import_notes[0], /is larger than Waffle reads/);
   const [proof] = H.run({action:"export_provenance"}), [scoped] = H.run({action:"export_provenance", documentId:board.id});
-  const leftOut = "Board.PcbDoc: 500001 exact source values were left out when it was imported. This output uses them rounded to 1 nm.";
+  const leftOut = "Board.PcbDoc: 1234567 exact source values were left out when it was imported. This output uses them rounded to 1 nm.";
   assert.deepEqual(proof.import_notes, [leftOut,
     "The import record " + overRef.path + " could not be read. This output has none of its exact source values and uses values rounded to 1 nm."]);
   assert.deepEqual(scoped.import_notes, [leftOut], "an output of the board says only what concerns the board");

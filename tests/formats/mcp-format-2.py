@@ -659,9 +659,9 @@ class FolderTests(unittest.TestCase):
         outputs = self.temp / "generated"
         outputs.mkdir()
         index = next((root / ".waffle/imports").rglob("bindings-*.json"))
-        metadata = next(row for line in index.read_bytes().splitlines() if (row := json.loads(line)).get("residuals"))
-        self.assertNotIn("residuals", metadata.get("binding", {}))
-        self.assertTrue(any(row["nativeValue"] == 12123456789 for row in metadata["residuals"]))
+        metadata = next(row for line in index.read_bytes().splitlines() if (row := json.loads(line))["kind"] == "projection")
+        self.assertNotIn("residuals", metadata)
+        self.assertRegex(metadata.get("table", {}).get("values", metadata)["provenance"]["exactValues"], r"^x1:[1-9]\d*:")
 
         def exported(project, translator, suffix):
             docs = self.cli(project, "list_documents")["documents"]

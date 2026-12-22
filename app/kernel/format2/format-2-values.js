@@ -51,15 +51,12 @@ globalThis.WaffleFormat2Values = (() => {
   const named = (path, property) => path.concat(property);
 
   function physical(value, kind, path, onResidual) {
-    let result;
-    if (kind === "length") {
-      if (typeof value === "number") {
-        const exact = Math.round(value * U.NM_PER_MM);
-        if (Number.isSafeInteger(exact) && U.mm(exact) === value) return exact || 0;
-      }
-      result = U.length(value);
-    } else result = U.angle(kind === "clockwise" ? -value : value, {signed: kind === "sweep"});
-    if (result.residual && onResidual) onResidual(path, result.residual, kind === "length" ? "nm" : "nanodeg", result.value);
+    if (kind === "length" && typeof value === "number") {
+      const exact = Math.round(value * U.NM_PER_MM);
+      if (Number.isSafeInteger(exact) && U.mm(exact) === value) return exact || 0;
+    }
+    const result = U.quantity(value, kind);
+    if (result.residual && onResidual) onResidual(path, result.residual, kind === "length" ? "nm" : "nanodeg", result.value, value, kind);
     return result.value;
   }
   function mapArray(value, convert, path) {

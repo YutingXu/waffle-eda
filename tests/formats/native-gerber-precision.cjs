@@ -65,10 +65,10 @@ async function main() {
   assert.deepEqual(legs(film),legs(oracle));
   assert.deepEqual(gp07(film.GTL),gp07(oracle.GTL));
   const counts = S.manufacturingProvenance(R.provenance(),boardOf(project).id);
-  // The board's film values are all on Altium's tick grid: the grid, not rows, carries them (format-2-model.js gridResidual).
-  assert.ok(counts.length === 1 && counts[0].exactGrid && Array.isArray(counts[0].precision.rows));
-  assert.deepEqual(Object.keys(counts[0]),["precision","exactGrid","exactWitness"]);
-  assert.ok(counts[0].precision.rows.every(row => row.owner === boardOf(project).id));
+  // The import's block carries the board's film values (format-2-units.js exactWriter), not rows.
+  assert.equal(counts.length,1);
+  assert.deepEqual(Object.keys(counts[0]),["precision","exactValues"]);
+  assert.deepEqual(counts[0].precision.rows,[]);
   project.parameters = {...project.parameters, "Bench check":"Unrelated edit"};
   assert.deepEqual(legs(await plot(project)),legs(oracle));
 

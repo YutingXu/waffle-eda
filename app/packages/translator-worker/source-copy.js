@@ -71,9 +71,11 @@ globalThis.WaffleSourceCopy = (() => {
     return result;
   }
 
-  // A fresh conversion's row matches the retained one, or the import's grid gives it back (it kept no row).
-  function sameProofs(rows, retained, owners, grid) {
-    const M = globalThis.WaffleFormat2Model;
+  // A fresh conversion's row matches the import's exact value: its row, its block's value, or its grid's (no row kept).
+  function sameProofs(rows, retained, owners, {exactGrid:grid, exactValues}) {
+    const M = globalThis.WaffleFormat2Model, same = (a,b) => BigInt(a.numerator)*BigInt(b.denominator) === BigInt(b.numerator)*BigInt(a.denominator);
+    const block = exactValues && globalThis.WaffleFormat2Units.exactReader(exactValues);
+    let item, values;
     const key = row => JSON.stringify([row.owner,row.id,row.recordKind,row.property]);
     const proofs = new Map();
     for (const row of retained || []) {
@@ -84,9 +86,14 @@ globalThis.WaffleSourceCopy = (() => {
     return rows.every(row=>{
       if (!owners.has(row.owner)) return true;
       const proof = proofs.get(key(row));
+      if (proof === undefined && block) {
+        if (item?.owner !== row.owner || item.id !== row.id) { item = row; values = block.item(row.owner,row.id); }
+        const held = values?.get(row.property);
+        if (held) return held.recordKind === row.recordKind && held.unit === row.unit && held.nativeValue === row.nativeValue &&
+          same({numerator:BigInt(row.nativeValue)*BigInt(row.denominator)+BigInt(row.numerator),denominator:row.denominator},held);
+      }
       if (proof === undefined && grid && M.gridReproduces(grid,row)) return true;
-      return !!M.restoreResidual({...row,value:row.nativeValue},proof) &&
-        BigInt(row.numerator)*BigInt(proof.denominator) === BigInt(proof.numerator)*BigInt(row.denominator);
+      return !!M.restoreResidual({...row,value:row.nativeValue},proof) && same(row,proof);
     });
   }
 
@@ -170,7 +177,7 @@ globalThis.WaffleSourceCopy = (() => {
     const scope = group.precision;
     const hasResiduals = native.residuals.some(row=>owners.has(row.owner));
     if (hasResiduals && scope && (scope.version !== 1 || !scope.scopeId ||
-        !scope.documents?.includes(target.id) || !sameProofs(native.residuals,scope.rows,owners,group.exactGrid)))
+        !scope.documents?.includes(target.id) || !sameProofs(native.residuals,scope.rows,owners,group)))
       throw Error("The retained precision does not match the selected Altium source. No copy was written.");
     const {project, members} = M.manifest(native.manifest);
     const files = new Map(native.files.map(row=>[row.path,row.file]));

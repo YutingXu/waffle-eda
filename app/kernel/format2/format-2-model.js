@@ -371,48 +371,22 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function residual(state, owner, id, recordKind) {
     if (!state?.trackResiduals) return undefined;
-    return (path, quantity, unit, value) => {
+    return (path, quantity, unit, value, number, physicalKind) => {
       const property = "/" + path.map(part => String(part).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
-      // A value the import's source grid gives back needs no row (gridReproduces), only its witness.
-      if (state.grid && gridReproduces(state.grid, {unit, nativeValue: value, ...quantity})) return state.witness.add(owner, id, recordKind, property, value);
+      // An import keeps the numbers themselves, in one block (quantize).
+      if (state.exact) return state.exact.add(owner, id, recordKind, property, number, physicalKind);
       state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity,
         fingerprint: residualFingerprint(owner, id, property, value)});
     };
   }
-  // The grid rule's witness: for each value the grid gives back, a 64-bit hash of its owner, item id, item kind, property and
-  // native value (WaffleGeometry.fnvDjb2: FNV-1a and djb2 lanes), grouped by item. At export the rule applies to a
-  // field only if the hash of its current value is in its item's set: an edited value, a new or pasted item or a
-  // value another build changed keeps its stored value, as a row that no longer matches does. Text: "w1:", the number
-  // of values, ":" and the base64 of [u32 items text bytes][items text: owner \t id \n ...][u32 count per item][u32 lane pairs, sorted].
+  // Records of the builds between 0.8.7 and the exact-value block (format-2-units.js exactWriter) name a source grid
+  // (provenance.exactGrid) and, for each value that grid gives back, a 64-bit hash of its owner, item id, item kind, property
+  // and native value (provenance.exactWitness; WaffleGeometry.fnvDjb2: FNV-1a and djb2 lanes), grouped by item. They are
+  // read, not written: the rule applies to a field only if the hash of its current value is in its item's set. Text: "w1:",
+  // the number of values, ":" and the base64 of [u32 items text bytes][items text: owner \t id \n ...][u32 count per
+  // item][u32 lane pairs, sorted].
   const WITNESS_LIMIT = 64 * 1048576;
   const witnessHash = (owner, id, kind, property, value) => G.WaffleGeometry.fnvDjb2(owner + "\0" + id + "\0" + kind + "\0" + property + "\0" + value);
-  function gridWitness() {
-    const items = new Map(), keys = [];
-    let lanes = new Uint32Array(1 << 16), slots = new Uint32Array(1 << 15), n = 0;
-    return {
-      add(owner, id, kind, property, value) {
-        const key = owner + "\t" + id;
-        let slot = items.get(key);
-        if (slot === undefined) { slot = keys.length; items.set(key, slot); keys.push(key); }
-        if (2 * n + 2 > lanes.length) { const next = new Uint32Array(lanes.length * 2); next.set(lanes); lanes = next; const s = new Uint32Array(slots.length * 2); s.set(slots); slots = s; }
-        const [a, b] = witnessHash(owner, id, kind, property, value);
-        lanes[2 * n] = a; lanes[2 * n + 1] = b; slots[n++] = slot;
-      },
-      // The witness text, or null past WITNESS_LIMIT (its values then keep their stored nanometres).
-      encode() {
-        const order = Array.from({length: n}, (_, i) => i).sort((i, j) => slots[i] - slots[j] || lanes[2 * i] - lanes[2 * j] || lanes[2 * i + 1] - lanes[2 * j + 1]);
-        const text = encodeText(keys.join("\n")), counts = new Uint32Array(keys.length), pairs = new Uint32Array(2 * n);
-        order.forEach((i, k) => { counts[slots[i]]++; pairs[2 * k] = lanes[2 * i]; pairs[2 * k + 1] = lanes[2 * i + 1]; });
-        const bytes = new Uint8Array(8 + text.length + 4 * counts.length + 4 * pairs.length), view = new DataView(bytes.buffer);
-        view.setUint32(0, text.length, true); bytes.set(text, 4);
-        view.setUint32(4 + text.length, keys.length, true);
-        bytes.set(new Uint8Array(counts.buffer), 8 + text.length);
-        bytes.set(new Uint8Array(pairs.buffer), 8 + text.length + 4 * counts.length);
-        const encoded = "w1:" + n + ":" + G.WaffleBase64.encode(bytes);
-        return encoded.length <= WITNESS_LIMIT ? encoded : null;
-      },
-    };
-  }
   // How many values a witness text holds, without decoding it; null for one that is not a witness.
   function witnessCount(text) {
     const count = typeof text === "string" && text.length <= WITNESS_LIMIT ? /^w1:(\d{1,9}):/.exec(text.slice(0, 13)) : null;
@@ -631,7 +605,7 @@ globalThis.WaffleFormat2Model = (() => {
         if (exact?.length) {
           // The same source leaf has the same address after an independent
           // conversion or a reorder. Only fully identical leaves share a digest.
-          const fractions = Object.fromEntries(exact.map(([path, ...amount]) => [JSON.stringify(path), amount]));
+          const fractions = Object.fromEntries(exact.map(([path, quantity, unit, native]) => [JSON.stringify(path), [quantity, unit, native]]));
           let geometry = value;
           if (kind === "copperRegion" && item.source === "altium" && item.polygon != null) {
             // The editor indexes copper contacts after importing the original rings.
@@ -1970,13 +1944,12 @@ globalThis.WaffleFormat2Model = (() => {
   // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
   // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
   // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
-  // import itself makes no pour stale. Returns the exact values the rounding dropped (rows), but for those the
-  // source grid gives back (gridResidual), which the first save binds as the import's precision residuals (fromEditor),
-  // and the witness of those the grid gives back (gridWitness; null without a grid or past its limit).
+  // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
+  // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
   function quantize(project, grid) {
     assignMissingIds(project);
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true, grid,
-      witness: grid ? gridWitness() : null};
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
+      exact: U.exactWriter(grid)};
     const read = readBack(writeProject(project, {}, state));
     const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
     project.documents = project.documents.map(doc => {
@@ -1989,14 +1962,7 @@ globalThis.WaffleFormat2Model = (() => {
     });
     project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));
     for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);
-    return {rows: state.residuals, witness: state.witness?.encode() ?? null};
-  }
-  // A quantised import (quantize) hands its precision rows to its first save, as rows of that save's own.
-  // A value the save rounds itself has a newer exact value: its own row replaces the import's.
-  function withPrecision(residuals, precision) {
-    if (!precision?.rows?.length) return residuals;
-    const key = row => row.owner + "\0" + row.id + "\0" + row.property, own = new Set(residuals.map(key));
-    return [...precision.rows.filter(row => !own.has(key(row))).map(row => ({...row})), ...residuals];
+    return state.exact.text();
   }
   // The save's writer: copper verified on the live values is certified again over the written ones.
   function writeProject(project, options, state) {
@@ -2028,9 +1994,10 @@ globalThis.WaffleFormat2Model = (() => {
     }
     const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false};
     const result = writeProject(project, options, state);
+    // The scope of an import's exact values (translator-adapters.js settle) is not its record's: the values themselves are.
     if (provenance?.precision) {
       const {precision, ...rest} = provenance;
-      if (state.trackResiduals) state.residuals = withPrecision(state.residuals, precision);
+      void precision;
       provenance = rest;
     }
     const encodeModel = options.encodeModel ?? G.WaffleFormat2Models?.encode;
@@ -2056,6 +2023,6 @@ globalThis.WaffleFormat2Model = (() => {
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
     parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual, gridReproduces, exactValue, witnessOf, witnessCount,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, withPrecision, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();
