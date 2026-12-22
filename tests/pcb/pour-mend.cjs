@@ -79,10 +79,47 @@ function checkSent(name,sent){
     followed++;listedPlaces+=listed.size;
   }
 }
+// A kept shape is its words in a page its pour's shapes share (PourCore KeptShape), and everything
+// remembered about it goes by the view of its ring or tags. So: a shape gives the same view each time
+// it is read; a place no changed row wrote holds the shape, and the views, it had; a refill hashes only
+// rings it had not hashed (a view made twice would be hashed again, or taken for a changed ring); and
+// what a preparation held before a refill, its shapes' words and its arc table, reads the same after it.
+const words=e=>e&&[e.cls,e.sign,!!e.hatch,...e.ring,"tags",...(e.tags||[])].join();
+let keptShapes=0,hashedOnce=0;
+function keptBefore(){
+  const out=new Map();
+  for(const [id,s] of area.sessions){
+    const k=s.prepared;if(!k?.kept)continue;
+    const shapes=k.kept.task.shapes.slice();
+    out.set(id,{kept:k,shapes,rings:shapes.map(e=>e.ring),tags:shapes.map(e=>e.tags),words:shapes.map(words),table:k.arcs,arcs:Array.from(k.arcs)});
+  }
+  return out;
+}
+function checkKept(name,before,result){
+  for(const [id,s] of area.sessions){
+    const k=s.prepared,was=before.get(id);if(!k?.kept)continue;
+    const T=k.kept.task.shapes;
+    assert.ok(T.every(e=>e instanceof core.KeptShape&&e.ring===e.ring&&e.tags===e.tags),name+": pour "+id+" gives one view a shape");
+    keptShapes+=T.length;
+    if(!was)continue;
+    assert.deepEqual(was.shapes.map(words),was.words,name+": pour "+id+": the shapes held before read the same");
+    assert.deepEqual(Array.from(was.table),was.arcs,name+": pour "+id+": the arc table held before reads the same");
+    const how=result.stats.polygons[id]?.preparedItems||{};
+    if(was.kept!==k||!how.mended&&!how.stands)continue;
+    const held=new Set(was.rings);let fresh=0,same=0;
+    T.forEach((e,j)=>{
+      if(!held.has(e.ring))fresh+=e.ring.length/2;
+      if(e===was.shapes[j]){same++;assert.ok(e.ring===was.rings[j]&&e.tags===was.tags[j],name+": pour "+id+" place "+j+" has the views it had");}
+    });
+    assert.ok(how.stands?same===T.length:same>0,name+": pour "+id+" keeps the shapes no changed row gave");
+    const hashed=result.stats.polygons[id].area?.stage1?.indexedPrimitives;
+    if(how.mended&&hashed!=null){assert.ok(hashed<=fresh,name+": pour "+id+" hashed "+hashed+" vertices, "+fresh+" are of new rings");hashedOnce++;}
+  }
+}
 // One job: the edit, a refill of `only` (every pour without it) with the sessions, stored as the
 // editor stores it, and a full repour of the same board to compare with.
 function refill(name,ids,change,only){
-  const sent=sendTasks();
+  const sent=sendTasks(),held=keptBefore();
   const before=ids?ids.map(id=>find(id)).filter(Boolean).map(i=>I.itemBox(i,defs)):null;
   change?.();
   job(ids,ids?[...before,...ids.map(id=>find(id)).filter(Boolean).map(i=>I.itemBox(i,defs))]:null);
@@ -93,7 +130,7 @@ function refill(name,ids,change,only){
   const of=(r,id)=>JSON.stringify(r.regions.filter(x=>x.polygon===id));
   for(const p of doc.items)if(p.kind==="polygon"&&(!only||only.includes(p.id)))
     assert.ok(of(result,p.id)===of(exact,p.id),name+": pour "+p.id+" differs from a full repour");
-  checkSent(name,sent);
+  checkSent(name,sent);checkKept(name,held,result);
   steps++;
   return id=>result.stats.polygons[id]?.preparedItems||{};
 }
@@ -275,6 +312,57 @@ assert.equal(how("lower").mended,true);
   how=refill("a row far away moves after a failed refill",["near-far"],move("near-far",.2,.1));
   how=refill("and the obstacle moves again",["obstacle"],move("obstacle",-.2,.1));
 }
+// Two preparations that begin with the same one: the first is abandoned half way (an edit came), and in
+// the other order both run at once, their steps taking turns. Each appends its own arcs after the ones
+// they share, so each must have a table of its own from there.
+{
+  const table=()=>area.sessions.get("upper").prepared;
+  const from=table(),upper=find("upper"),plain=from.arcs.slice();
+  assert.ok(plain.length>300,"the pour has true arcs: "+plain.length/3);
+  const idle=Array.from({length:14},(_,k)=>({kind:"track",id:"idle-"+k,layer:"Bottom",net:"SIG",points:[[1,1],[2,1]],width:.1}));
+  const steps=change=>{
+    // (rows that give the pour nothing between the others: a preparation pauses every so many rows)
+    const d={...doc,items:doc.items.flatMap(i=>[i.net==="SIG"&&i.kind==="via"?{...i,x:i.x+change}:i,...idle])};
+    const a={sessions:area.sessions,dirtyBoxes:[doc.outline.flat()],changedItems:new Set(d.items.filter(i=>i.net==="SIG"&&i.kind==="via").map(i=>i.id)),narrowed:true};
+    const o=I.heldRules(d,{project,area:a});
+    const g=I.prepareSteps(d,defs,upper,{...o,areaPrevious:from,slices:true}),alone=I.prepare(d,defs,upper,{...o,areaPrevious:{...from,arcs:plain}});
+    return {g,alone,job:null};
+  };
+  const turn=x=>{const r=x.g.next();if(r.done)x.job=r.value;return !r.done;};
+  const check=(x,label)=>{
+    assert.deepEqual(Array.from(x.job.arcs),Array.from(x.alone.arcs),label+": the arc table");
+    assert.deepEqual(x.job.task.shapes.map(words),x.alone.task.shapes.map(words),label+": the task");
+    assert.ok(x.job.stats.preparedItems.reused>50,label+": it keeps the shapes of the rows that stay");
+    assert.deepEqual(Array.from(from.arcs),Array.from(plain),label+": the table both began with");
+    assert.ok(x.job.arcs.length>plain.length,label+": it appended arcs");
+  };
+  const left=steps(.11);assert.ok(turn(left),"a preparation pauses among its rows");
+  const next=steps(.17);while(turn(next));
+  check(next,"after an abandoned preparation");
+  const a=steps(.21),b=steps(.27);while(!a.job||!b.job)for(const x of [a,b])if(!x.job)turn(x);
+  check(a,"beside another preparation");check(b,"beside another preparation");
+  while(turn(left));check(left,"the abandoned one, had it gone on");
+  // The next one takes up where the last left its table: no copy, the same values.
+  const L=I.arcList(null);for(let k=0;k<500;k++)L.push(k,k+.5,1);
+  const t=L.table(),one=I.arcList(t),two=I.arcList(t);one.push(-1,-1,-1);two.push(-2,-2,-2);
+  const o=one.table(),w=two.table();
+  assert.ok(o.buffer===t.buffer&&w.buffer!==t.buffer,"the room after a table is given to one");
+  assert.deepEqual([o[1500],w[1500],o.length,w.length,t.length],[-1,-2,1503,1503,1500]);
+  assert.deepEqual(Array.from(o.subarray(0,1500)),Array.from(t));assert.deepEqual(Array.from(w.subarray(0,1500)),Array.from(t));
+}
+// The packed task of kept shapes is the one of the same shapes held as arrays, with and without arcs.
+{
+  let packed=0;
+  for(const s of area.sessions.values()){
+    const t=s.prepared?.kept?.task;if(!t)continue;
+    const plain={...t,shapes:t.shapes.map(e=>({cls:e.cls,ring:Int32Array.from(e.ring),sign:e.sign,tags:e.tags&&Int32Array.from(e.tags)}))};
+    for(const previewOnly of [false,true]){
+      const a=core.pack({...t,previewOnly}).task,b=core.pack({...plain,previewOnly}).task;
+      assert.deepEqual(a.head,b.head);assert.deepEqual(a.data,b.data);packed+=a.nShapes;
+    }
+  }
+  assert.ok(packed>400);
+}
 // A long run of small moves of every kind of row, each compared with a full repour.
 {
   let seed=7;const r=()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
@@ -289,4 +377,5 @@ assert.equal(how("lower").mended,true);
   assert.ok(mended>30,"random moves were mended: "+mended);
 }
 assert.ok(followed>50&&listedPlaces>50,"mended tasks listed their changed places: "+followed+" tasks, "+listedPlaces+" places");
+assert.ok(keptShapes>1000&&hashedOnce>50,"kept shapes were checked: "+keptShapes+", mended pours whose hashing was: "+hashedOnce);
 console.log("pour-mend: "+steps+" jobs, every refilled pour equals a full repour");
