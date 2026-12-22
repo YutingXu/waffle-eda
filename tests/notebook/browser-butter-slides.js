@@ -39,8 +39,8 @@ async function test(browser) {
       const live = () => ({...host.captureViewState(),selection:host.selection(),net:host.highlight()});
       host.view().restoreCamera({...host.view().camera(),cx:13.125,cy:-16.25,scale:8.75});
       host.select([sensor.items[0].id]); host.setHighlight("SENSE");
-      await G.WaffleLazy.need("WaffleQuery");
-      G.WaffleQuery.apply("object",{highlight:true},{quiet:true});
+      await G.WaffleLazy.need("WaffleQueryView");
+      G.WaffleQueryView.apply("object",{highlight:true},{quiet:true});
       const snapshot = live(), journal = host.undoSteps().history.length;
       const plan = (await read("start",{presenter:true})).result;
       const plannedWithoutNavigation = host.currentId() === sensor.id && host.view().camera().cx === 13.125;
@@ -57,17 +57,17 @@ async function test(browser) {
       const resumedView = live();
       const presenter = (await read("presenter")).result;
       const stop = (await apply("stop")).result, restored = live();
-      const filter = G.WaffleQuery.applied();
+      const filter = G.WaffleQueryView.applied();
       const retainedEdit = host.project().documents.find(doc => doc.id === top.id).items.some(item => item.id === note.id);
       const update = await apply("update",{id:first.id,notes:"One guarded slide edit"});
       const changed = host.project().slides[0].notes;
       host.act("undo");
       const restoredNote = host.project().slides[0].notes, history = host.undoSteps().history.length;
       const maskedId = sensor.items[0].id;
-      G.WaffleQuery.applyIds(sensor.id,[maskedId],[],{mask:true,highlight:false});
+      G.WaffleQueryView.applyIds(sensor.id,[maskedId],[],{mask:true,highlight:false});
       await apply("start");
       await apply("stop");
-      const navigatorMask = G.WaffleQuery.applied();
+      const navigatorMask = G.WaffleQueryView.applied();
       toggle(false);
       const hidden = (await read("list").catch(error => error.code)) === "butter_disabled";
       return {defaultOn,off,hidden,plan,plannedWithoutNavigation,firstSlide,secondSlide,resumed,presenter,stop,

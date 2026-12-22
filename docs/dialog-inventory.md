@@ -16,14 +16,14 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/calculations/calculation-sheet.js | shell | 1 | Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
-| app/packages/erc/erc.js | shell | 1 | Project options |
+| app/packages/erc/erc-ui.js | shell | 1 | Project options |
 | app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
 | app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 1 | Command palette in palette.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
-| app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
+| app/packages/schematic-authoring/multichannel-ui.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
@@ -74,11 +74,11 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/editor-tools/find-similar-dialog.js | shell | 1 | Find similar objects on boards and schematics |
 | app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
 | app/packages/editor-tools/logo-creator.js | shell | 1 | Logo creator |
-| app/packages/editor-tools/variants.js | shell | 2 | Variant management and a variant's description |
+| app/packages/editor-tools/variants-ui.js | shell | 2 | Variant management and a variant's description |
 | app/packages/eco-netlist/eco-view.js | shell | 1 | Sync settings (the change order in a dialog) |
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
-| app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |
+| app/packages/schematic-authoring/multichannel-ui.js | shell | 1 | Multichannel |
 | app/packages/schematic-authoring/parameter-manager.js | shell | 1 | Parameter manager |
 | app/packages/schematic-authoring/sheet-sync.js | shell | 1 | Synchronise sheet entries and ports |
 | app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |

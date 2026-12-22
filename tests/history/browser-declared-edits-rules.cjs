@@ -147,7 +147,7 @@ async function ruleRecords(browser) {
     await closeDialogs(page);
     // Messages outlives the compiling tab. Batch checks also publish results
     // from a read-only context. Each Options click must start a fresh edit.
-    await need(page, ["WaffleChecks", "WaffleERC", "WaffleRules", "WaffleMessages", "WaffleUIKit"]);
+    await need(page, ["WaffleChecks", "WaffleERCUI", "WaffleRules", "WaffleMessages", "WaffleUIKit"]);
     const erc = "dialog.erc-options[open]";
     for (const source of ["erc", "compile", "batch"]) {
       await page.evaluate(async source => {

@@ -54,7 +54,7 @@ async function run() {
     const copy = A.clone(board);
     assert.equal(M.open({...H, doc:() => copy}, 50, 50, {hit:{item:part, doc:board}}), null, "ignore a late pointer hit from a same-ID board");
     const saved = Object.fromEntries(["WaffleHost","WafflePrefs","WaffleProjectWindowClient","WaffleProjectConnections",
-      "WaffleDRCFixes","WaffleDRCWaivers","WaffleShell","WaffleLazy","WaffleReviewAnnotate","WaffleSignalsPanel","WaffleQuery",
+      "WaffleDRCFixes","WaffleDRCWaivers","WaffleShell","WaffleLazy","WaffleReviewAnnotate","WaffleSignalsPanel","WaffleQuery","WaffleQueryView",
       "WaffleRulesEditor","WaffleDRCView","WaffleMessages","WafflePCBDrawUI"].map(key => [key, globalThis[key]]));
     for (const action of [...explorer, ...markers, "object-history", "comment-add", "signals-panel",
       "rules", "query-panel", "drc-check-net", "polygon-slice"]) {
@@ -92,7 +92,7 @@ async function run() {
           else M.open(host, 50, 50, {target, hit, clientX:50, clientY:50});
           const button = $('.nav-menu [data-menu-action="' + action + '"]');
           assert.ok(button && !button.disabled, action);
-          Object.assign(globalThis, {WaffleReviewAnnotate:null, WaffleSignalsPanel:null, WaffleQuery:null,
+          Object.assign(globalThis, {WaffleReviewAnnotate:null, WaffleSignalsPanel:null, WaffleQuery:null, WaffleQueryView:null,
             WaffleMessages:null, WaffleRulesEditor:null, WaffleLazy:{...L, has:() => false, need:() => pending}});
           button.click();
           if (change === "replace") { owner.project = A.clone(project); owner.newProjectEpoch(); }
@@ -103,7 +103,7 @@ async function run() {
             WaffleDRCView:{checkNet:net => calls.push(net)}, WaffleProjectConnections:{open:record},
             WaffleReviewAnnotate:{commentOn:record}, WaffleSignalsPanel:{actions:{newSignal:record}},
             WaffleMessages:{revealProblem:v => { calls.push(v); return true; }}, WafflePCBDrawUI:{setContextTarget:id => calls.push(id)},
-            WaffleRulesEditor:{rulesFor:s => calls.push(s.component)}, WaffleQuery:{fromItem:() => "isPart", toggle:record,
+            WaffleRulesEditor:{rulesFor:s => calls.push(s.component)}, WaffleQuery:{fromItem:() => "isPart"}, WaffleQueryView:{toggle:record,
               applyIndexed:async () => { if (change === "during-query") owner.authoredRevision++; return {ok:true}; }}});
           resume(action === "drc-explain" ? kit : {run:record, targetFor:history.targetFor,
             liveSource:() => ({run:(cmd,o) => calls.push(cmd,o.tab)}),

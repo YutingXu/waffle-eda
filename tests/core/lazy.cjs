@@ -245,7 +245,7 @@ async function main() {
     "shared/geometry-graphics/stroke-font.js": "WaffleStrokeFont", "packages/pcb-pours/pcb-pours.js": "WafflePCBPours", "kernel/geometry/pour-marker.js": "WafflePourMarker",
     "shared/geometry-graphics/vectorize.js": "WaffleVectorize", "packages/pcb-editing/pcb-text-rich.js": "WafflePCBTextRich", "kernel/geometry/mask-openings.js": "WaffleMaskOpenings",
     "packages/pcb-stackup/stackup-materials.js": "WaffleStackupMaterials", "packages/pcb-stackup/stackup.js": "WaffleStackup", "packages/pcb-stackup/viastack.js": "WaffleViaStack", "packages/pcb-pours/polygon-pour.js": "WafflePolygonPour", "packages/drc/rules.js": "WaffleRules", "packages/drc/rules-editor.js": "WaffleRulesEditor", "packages/pcb-editing/rooms.js": "WaffleRooms", "packages/pcb-editing/component-classes.js": "WaffleComponentClasses", "packages/pcb-editing/pcb-draw.js": "WafflePCBDraw", "packages/pcb-editing/pcb-text.js": "WafflePCBText", "packages/drc/z-clearance.js": "WaffleZClearance", "packages/pcb-stackup/rigid-flex.js": "WaffleRigidFlex", "packages/drc/flex-drc.js": "WaffleFlexDRC", "packages/view3d/flex-fold.js": "WaffleFlexFold",
-    "packages/editor-tools/variants.js": "WaffleVariants", "packages/schematic-authoring/multichannel.js": "WaffleMultichannel", "packages/query/query.js": "WaffleQuery", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex", "kernel/model/signals.js": "WaffleSignals", "kernel/transactions/edit-summary.js": "WaffleEditSummary", "shell/navigation/doc-views.js": "WaffleDocViews",
+    "packages/editor-tools/variants.js": "WaffleVariants", "packages/editor-tools/variants-ui.js": "WaffleVariantsUI", "packages/schematic-authoring/multichannel.js": "WaffleMultichannel", "packages/query/query.js": "WaffleQuery", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex", "kernel/model/signals.js": "WaffleSignals", "kernel/transactions/edit-summary.js": "WaffleEditSummary", "shell/navigation/doc-views.js": "WaffleDocViews",
     "packages/drc/same-net-clearance.js": "WaffleSameNetClearance", "packages/drc/more-rules.js": "WaffleMoreRules",
     "shell/ui/motion.js": "WaffleMotionUI", "shell/ui/spatial-motion.js": "WaffleSpatialMotion"};
   globalThis.document = {
@@ -284,7 +284,7 @@ async function main() {
   variantSheet.onload();
   const [bom] = await Promise.all([a, b]);
   assert.equal(bom.from, "packages/bom/bom.js");
-  assert.deepEqual(appended, ["shared/encoding-crypto/zip.js", "packages/editor-tools/variants.js", "packages/editor-tools/variants.css", "packages/schematic-authoring/multichannel.js", "shell/ui/kit.js", "packages/bom/part-choices.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js", "shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], "deps first, each file once, with CSS");
+  assert.deepEqual(appended, ["shared/encoding-crypto/zip.js", "packages/editor-tools/variants.js", "packages/editor-tools/variants-ui.js", "packages/editor-tools/variants.css", "packages/schematic-authoring/multichannel.js", "shell/ui/kit.js", "packages/bom/part-choices.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js", "shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], "deps first, each file once, with CSS");
   assert.equal(L.pending("WaffleBOM"), false);
   assert.equal(L.has(["WaffleBOM", "WaffleZip"]), true);
   const bomLoad = loadCounts();
@@ -370,6 +370,20 @@ async function main() {
   assert.equal(loadCounts().failed,1,"a successful retry preserves the earlier failure");
   session.stop();
   assert.equal(D.performance,null);
+  // An engine and its UI in one entry: a file loaded by hand (a Node harness) is not loaded again.
+  {
+    const kept = [globalThis.WaffleVariants, globalThis.WaffleVariantsUI], engine = {};
+    L.release("WaffleVariants");
+    globalThis.WaffleVariants = engine; delete globalThis.WaffleVariantsUI; appended.length = 0;
+    assert.equal(L.has("WaffleVariants"), false, "its UI is still to load");
+    assert.equal(await L.need("WaffleVariants"), engine);
+    assert.deepEqual(appended.filter(f => f.endsWith(".js")), ["packages/editor-tools/variants-ui.js"], "the engine is not loaded again");
+    globalThis.WaffleVariantsUI = {}; appended.length = 0;
+    assert.equal(L.has("WaffleVariants"), true, "both files loaded by hand");
+    assert.equal(await L.need("WaffleVariants"), engine);
+    assert.deepEqual(appended, []);
+    [globalThis.WaffleVariants, globalThis.WaffleVariantsUI] = kept;
+  }
   // prefetch never throws and loads on idle.
   appended.length = 0; L.prefetch(["WaffleSwap", "WaffleNope"]); assert.equal(appended.length, 0, "nothing before idle");
   for (let i = 0; i < 20 && !appended.length; i++) await new Promise(r => setTimeout(r, 30));

@@ -281,7 +281,7 @@ async function commands(page) {
 
 // Channels: a sheet symbol that repeats a sheet twice; the board takes a footprint per channel part and a room per channel.
 async function channelSetup() {
-  await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannel", "WaffleRooms"]);
+  await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannelUI", "WaffleRooms"]);
   const A = Waffle, h = WaffleNavHost, p = h.project(), s = p.documents.find(d => d.id === "sheet"), S = WaffleSchObjects;
   const channel = A.sheet("schematic", "Channel"); channel.id = "channel";
   for (const [id, x] of [["C1", 0], ["C2", 20]]) channel.items.push({id, kind: "part", ref: id.replace("C", "R1"), def: "std-r", value: "1k", x, y: 0, angle: 0, pinNets: {}, link: "l" + id});

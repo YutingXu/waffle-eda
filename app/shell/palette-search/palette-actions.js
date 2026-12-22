@@ -294,7 +294,7 @@ globalThis.WafflePaletteActions = (() => {
     // These commands use the track or net captured when the palette opened.
     out.push(row("pcb-tune", "Tune track length", ctx.net || "Interactive length tuning", "track delay length tuning routing", r => arm(r, "length-tune", ctx.track), {kind:"command", boost}));
     out.push(row("pcb-class", "Edit net class", ctx.net || "Signals and tags", "net class tag membership rules", async ({context:c}) => {
-      const S = await need("WaffleSignalsPanel"); owner(c); return S.show(c.host, c.net || "");
+      const S = await need("WaffleSignalsPanelUI"); owner(c); return S.show(c.host, c.net || "");
     }, {kind:"command", boost}));
     return out;
   }
@@ -385,7 +385,7 @@ globalThis.WafflePaletteActions = (() => {
       });
       const board = d.kind === "pcb" ? d : project.documents.find(x => x.kind === "pcb" && docs?.has(x.id));
       if (board) {
-        include("class", "Edit net class", async () => {const S = await need("WaffleSignalsPanel"); if (!current()) return; h.selectDocument(board.id); S.show(h, t.net);});
+        include("class", "Edit net class", async () => {const S = await need("WaffleSignalsPanelUI"); if (!current()) return; h.selectDocument(board.id); S.show(h, t.net);});
         include("length", "Show routed length", async () => {
           const L = await need("WaffleLength");
           if (!current()) return;

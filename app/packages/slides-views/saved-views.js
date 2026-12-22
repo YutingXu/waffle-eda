@@ -233,11 +233,11 @@ globalThis.WaffleSavedViews = (() => {
     const host = editor(context), live = host?.captureViewState();
     if (!live || host.project().id !== context.project.id)
       unavailable("missing_viewport", "Use an open design canvas or supply the view state explicitly.");
-    const applied = G.WaffleQuery?.applied();
+    const applied = G.WaffleQueryView?.applied();
     let scope;
     if (applied?.docId === live.documentId && (applied.scope || applied.text)) {
       const source = applied.scope ?? applied.text;
-      const converted = typeof source === "string" ? G.WaffleQueryExchange.fromClassic(source,{layer:G.WaffleQuery.layerKey}) : {ok:true, scope:source};
+      const converted = typeof source === "string" ? G.WaffleQueryExchange.fromClassic(source) : {ok:true, scope:source};
       if (converted.ok) scope = converted.scope;
       else if (!transient) unavailable("invalid_filter", "The current filter cannot be saved as a native query. " + converted.diagnostics[0]?.message);
     }
@@ -245,7 +245,7 @@ globalThis.WaffleSavedViews = (() => {
     const savedFilter = scope && {scope, mask:!!applied.modes.mask, highlight:!!applied.modes.highlight};
     return {...live, camera:camera(live.camera), selection, netHighlight:host.highlight(),
       ...(savedFilter ? {filter:savedFilter} : transient && applied?.docId === live.documentId ?
-        {liveMask:G.WaffleQuery.snapshotMask()} : {})};
+        {liveMask:G.WaffleQueryView.snapshotMask()} : {})};
   }
 
   async function resolveReturn(prior, doc, revision, context) {
@@ -328,20 +328,20 @@ globalThis.WaffleSavedViews = (() => {
     const ratio = Math.min(pane.viewport.pixelWidth / plan.viewport.pixelWidth, pane.viewport.pixelHeight / plan.viewport.pixelHeight);
     const savedCamera = restore(plan.camera, ratio);
     if (savedCamera.rotation && !G.WaffleCanvasInput) await G.WaffleLazy.need("WaffleCanvasInput");
-    if ((plan.filter || plan.liveMask) && !G.WaffleQuery) await G.WaffleLazy.need("WaffleQuery");
+    if ((plan.filter || plan.liveMask) && !G.WaffleQueryView) await G.WaffleLazy.need("WaffleQueryView");
     if (host.doc().kind === "drawing" && !G.WaffleDrawingUI) await G.WaffleLazy.need("WaffleDrawingUI");
     guard();
     if (!host.applyViewState({...plan, camera:savedCamera})) unavailable("busy_canvas", "The design canvas is unavailable.");
     if (host.doc().kind === "drawing") G.WaffleDrawingUI.selectIds(host.doc(), plan.selection);
-    G.WaffleQuery?.clear(true);
+    G.WaffleQueryView?.clear(true);
     if (plan.liveMask) {
       const {ids, subs, modes} = plan.liveMask;
-      G.WaffleQuery.applyIds(plan.documentId, ids, subs, modes);
+      G.WaffleQueryView.applyIds(plan.documentId, ids, subs, modes);
     }
     if (plan.filter?.status === "complete") {
       const {ids, subitems} = highlightRecords(plan.filter, host.doc(), host.defs());
       const scope = plan.filter.authoredScope;
-      G.WaffleQuery.applyIds(plan.documentId, ids, subitems, {mask:plan.filter.mask, highlight:plan.filter.highlight},
+      G.WaffleQueryView.applyIds(plan.documentId, ids, subitems, {mask:plan.filter.mask, highlight:plan.filter.highlight},
         {scope,text:scope?.bindings?.length ? "" : scope?.source});
     }
     return true;
