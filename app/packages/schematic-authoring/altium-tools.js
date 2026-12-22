@@ -253,22 +253,22 @@ globalThis.WaffleAltiumTools = (() => {
     return dlg;
   }
   function applyPlan(plan, label, grid) {
-    const d = host.doc(), defs = host.defs(), G = globalThis.WaffleGuides, locked = new Set(plan.locked || []);
-    const moves = plan.moves.filter(m => !locked.has(m.id));
-    if (!moves.length && !grid) {info(locked.size ? "Locked objects were kept in place." : "Nothing to move."); return 0;}
+    const d = host.doc(), defs = host.defs(), G = globalThis.WaffleGuides, {free, plan:{moves}, stuck} = G.unlockedPlan(plan, host.selection(), host.unlocked);
+    if (!free) return 0;
+    if (!moves.length && !grid) {if (stuck) info(stuck); else info("Nothing to move."); return 0;}
     const query = b => host.view().query(d, defs, b), result = G.applyPlan(d, defs, {...plan, moves}, null, {query, trial:true});
-    if (moves.length && !result.moves.length) {info(G.outcome(d, result)); return 0;}
+    if (moves.length && !result.moves.length) {info(G.outcome(d, result) + free.blame); return 0;}
     let n = result.moves.length, offGrid = "";
     // The plan reports the objects it moved and the wires that followed them.
     const touched = new Set();
-    host.edit(() => {
+    if (host.edit(() => {
       result.apply(touched);
       if (grid) {
-        const g = G.applyPlan(d, defs, G.alignToGrid(d, defs, host.selection().filter(id => !locked.has(id))), touched, {query});
+        const g = G.applyPlan(d, defs, G.alignToGrid(d, defs, free.items.map(i => i.id)), touched, {query});
         offGrid = g.why; n = new Set([...result.moves, ...g.moves].map(m => m.id)).size;
       }
-    }, undefined, () => [{doc:d, items:[...touched]}]);
-    info((label ? label + ": " : "") + G.outcome(d, result, n).replace(/\.$/, "") + (locked.size ? " (" + locked.size + " locked kept)" : "") + (offGrid ? ", not all to the grid: " + offGrid : "") + ".");
+    }, undefined, () => [{doc:d, items:[...touched]}]) === false) return 0;
+    info((label ? label + ": " : "") + G.outcome(d, result, n).replace(/\.$/, "") + free.kept + (offGrid ? ", not all to the grid: " + offGrid : "") + ".");
     return n;
   }
   function applyAlign(o) {
