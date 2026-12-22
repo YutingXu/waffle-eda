@@ -3800,7 +3800,7 @@
     },
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},
     editInProgress:()=>!!pan||!!drag||liveTools.some(t=>t.live()),
-    // The contract of a live operation kept by a module (pcb-draw.js, drawing.js): see liveTools.
+    // The contract of a live operation kept by a module (pcb-draw-ui.js, drawing-ui.js): see liveTools.
     addLiveTool:t=>{liveTools.push(t);},liveTool,settle:()=>settle(),
     captureViewState(){
       if(in3D(activePane)||!canvas.clientWidth||!canvas.clientHeight)return null;

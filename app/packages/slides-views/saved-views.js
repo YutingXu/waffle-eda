@@ -241,7 +241,7 @@ globalThis.WaffleSavedViews = (() => {
       if (converted.ok) scope = converted.scope;
       else if (!transient) unavailable("invalid_filter", "The current filter cannot be saved as a native query. " + converted.diagnostics[0]?.message);
     }
-    const selection = host.doc().kind === "drawing" ? G.WaffleDrawingUI.selection() : context.selection;
+    const selection = host.doc().kind === "drawing" ? G.WaffleDrawingUI?.selection() ?? [] : context.selection;
     const savedFilter = scope && {scope, mask:!!applied.modes.mask, highlight:!!applied.modes.highlight};
     return {...live, camera:camera(live.camera), selection, netHighlight:host.highlight(),
       ...(savedFilter ? {filter:savedFilter} : transient && applied?.docId === live.documentId ?
